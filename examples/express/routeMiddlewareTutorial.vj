@@ -1,0 +1,105 @@
+/// VJ Express - Route, Middleware, Request, Response Tutorial
+///
+/// A small walkthrough that keeps the current camelCase API names visible:
+/// - createApp, getRoute, useMiddleware, listen
+/// - getHeader, getParam, getQuery
+/// - sendText, sendJson, setStatus
+///
+/// Usage:
+///   vj run examples/express/routeMiddlewareTutorial.vj
+///
+/// Try:
+///   curl http://localhost:3005/
+///   curl -H "Authorization: Bearer demo-token" http://localhost:3005/api/users/42?format=json
+///   curl -H "Authorization: Bearer demo-token" http://localhost:3005/api/users/42?format=text
+///   curl http://localhost:3005/api/status
+
+import json from "std/json";
+import string from "std/string";
+import {
+    App, Request, Response,
+    createApp, getRoute, useMiddleware
+} from "vj-express/mod";
+import { run } from "vj-express/appServer";
+import { getHeader, getParam, getQuery } from "vj-express/request";
+import { sendJson, sendText, setStatus } from "vj-express/response";
+
+func requireDemoToken(req: Request, res: Response, next: func() -> void) -> void {
+    let token = getHeader(req, "Authorization");
+    if token == "Bearer demo-token" {
+        next();
+        return;
+    }
+
+    let unauthorized = setStatus(res, 401);
+    let body = json.object();
+    let _ = json.objectSet(body, "error", "Unauthorized");
+    let _ = json.objectSet(body, "hint", "Use Authorization: Bearer demo-token");
+    sendJson(unauthorized, body);
+}
+
+func handleHome(req: Request, res: Response) -> void {
+    let _ = req.method;
+    sendText(res, "VJ Express tutorial: route, middleware, request, and response");
+}
+
+func handleUser(req: Request, res: Response) -> void {
+    let userId = getParam(req, "id");
+    let format = getQuery(req, "format");
+
+    if format == "text" {
+        let message = string.concat("user ", userId);
+        sendText(res, message);
+        return;
+    }
+
+    let accept = getHeader(req, "Accept");
+    let body = json.object();
+    let _ = json.objectSet(body, "id", userId);
+    let _ = json.objectSet(body, "format", format);
+    let _ = json.objectSet(body, "accept", accept);
+    let _ = json.objectSet(body, "message", "Route, middleware, request, and response are wired together.");
+    sendJson(res, body);
+}
+
+func handleStatus(req: Request, res: Response) -> void {
+    let body = json.object();
+    let _ = json.objectSet(body, "status", "ok");
+    let _ = json.objectSet(body, "path", req.path);
+    sendJson(res, body);
+}
+
+func buildApp() -> App {
+    let app = createApp();
+    let app2 = useMiddleware(app, "/api", requireDemoToken);
+    let app3 = getRoute(app2, "/", handleHome);
+    let app4 = getRoute(app3, "/api/users/:id", handleUser);
+    return getRoute(app4, "/api/status", handleStatus);
+}
+
+func main() -> void {
+    print("=== VJ Express - Route, Middleware, Request, Response Tutorial ===\n");
+    print("Routes:");
+    print("  GET /               -> handleHome");
+    print("  GET /api/users/:id  -> handleUser");
+    print("  GET /api/status     -> handleStatus");
+    print("");
+    print("Middleware:");
+    print("  useMiddleware(app, \"/api\", requireDemoToken)");
+    print("");
+    print("Requests:");
+    print("  getHeader(req, \"Authorization\")");
+    print("  getParam(req, \"id\")");
+    print("  getQuery(req, \"format\")");
+    print("");
+    print("Responses:");
+    print("  sendText(res, ...)");
+    print("  sendJson(res, ...)");
+    print("  setStatus(res, 401)");
+    print("");
+    print("Server listening at http://localhost:3005");
+    print("Press Ctrl+C to stop\n");
+    run(buildApp(), 3005);
+}
+
+main();

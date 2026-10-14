@@ -1,0 +1,18 @@
+/// Negative contract fixture for the maintained std.httpRouter boundary.
+///
+/// A route handler must return Response. An async function returning void is
+/// rejected during complete static checking before the server can start.
+
+import { PathParameter, Route } from "std.httpRouter";
+import { Request } from "std.httpTypes";
+
+async func invalidAsyncRoute(_request: Request, _parameters: [PathParameter]) -> void {
+    return;
+}
+
+func main() -> void {
+    let routes = [
+        Route { method: "GET", pattern: "/async", handler: invalidAsyncRoute },
+    ];
+    let _ = routes;
+}

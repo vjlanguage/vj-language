@@ -1,0 +1,12 @@
+struct Point {
+    x: int,
+    label: string,
+}
+
+func main() -> int {
+    let point = Point { x: 7, label: "boxed" };
+    let dynamic: any = point;
+    assert(dynamic.x == 7, "explicit any variable preserves struct field access");
+    assert(dynamic.label == "boxed", "explicit any variable preserves string field access");
+    return 0;
+}

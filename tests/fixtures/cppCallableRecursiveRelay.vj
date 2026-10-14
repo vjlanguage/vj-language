@@ -1,0 +1,13 @@
+type Transform = func(int) -> int
+
+func relay(callback: Transform, remaining: int) -> Transform {
+    if remaining == 0 { return callback }
+    return relay(callback, remaining - 1)
+}
+
+func makeTransform() -> Transform { return (value: int) => value + 2 }
+
+func main() -> int {
+    let callback = relay(makeTransform(), 3)
+    return callback(40)
+}

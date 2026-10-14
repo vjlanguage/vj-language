@@ -1,0 +1,5 @@
+async func child() -> void {}
+
+async func main() -> void {
+    await child();
+}

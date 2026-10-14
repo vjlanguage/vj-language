@@ -1,0 +1,8 @@
+activity consumeAny(value: any) effect external;
+
+func release() {
+    input payload: object;
+    consumeAny(payload.customer);
+    output customer from payload.customer;
+    publish payload.profile as profile;
+}

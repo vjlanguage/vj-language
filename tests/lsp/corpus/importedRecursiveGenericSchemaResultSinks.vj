@@ -1,0 +1,4 @@
+export struct ImportedTree<T> {
+    value: T?,
+    children: [ImportedTree<T>?]?,
+}

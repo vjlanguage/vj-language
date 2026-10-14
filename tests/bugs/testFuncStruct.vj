@@ -1,0 +1,49 @@
+/// Test struct with function fields cross-module
+
+import {
+    NoFunc, nofuncGetC,
+    OneFunc, onefuncCreate, onefuncGetC, onefuncGetA,
+    MultiFunc, multifuncCreate, multifuncGetC
+} from "../fixtures/stdlib/funcStruct";
+
+func myHandler(x: string) -> string {
+    return "local";
+}
+
+func main() -> int {
+    let nf = NoFunc { a: "hello", b: "world", c: 42 };
+    mut c = nofuncGetC(nf);
+    assert(c == 42, "cross-module plain struct keeps integer field");
+    assert(nf.a == "hello", "cross-module plain struct keeps first string field");
+    assert(nf.b == "world", "cross-module plain struct keeps second string field");
+
+    let of2 = OneFunc { a: "test", b: "foo", handler: myHandler, c: 99 };
+    c = onefuncGetC(of2);
+    assert(c == 99, "cross-module struct keeps local function-field payload");
+    assert(onefuncGetA(of2) == "test",
+        "cross-module struct keeps sibling string fields");
+    assert(of2.b == "foo",
+        "cross-module struct keeps second sibling string field");
+    assert(of2.handler("ignored") == "local",
+        "locally created function field stays callable");
+
+    let of = onefuncCreate();
+    c = onefuncGetC(of);
+    assert(c == 0, "library-created function struct keeps integer field");
+    assert(of.a == "", "library-created function struct keeps first string field");
+    assert(of.b == "", "library-created function struct keeps second string field");
+    assert(of.handler("ignored") == "default",
+        "library-created function field stays callable");
+
+    let mf = multifuncCreate();
+    c = multifuncGetC(mf);
+    assert(c == 0, "multi-function struct keeps integer field");
+    assert(mf.a == "", "multi-function struct keeps first string field");
+    assert(mf.b == "", "multi-function struct keeps second string field");
+    assert(mf.h1("ignored") == "default",
+        "first function field stays callable");
+    assert(mf.h2("ignored") == "default",
+        "second function field stays callable");
+
+    return 0;
+}

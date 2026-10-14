@@ -1,0 +1,16 @@
+struct Counter {
+    value: int;
+}
+
+func change(counter: Counter) -> Counter {
+    counter.value = 9;
+    return counter;
+}
+
+func main() -> int {
+    let original = Counter { value: 1 };
+    mut copied = original;
+    copied.value = 2;
+    let changed = change(original);
+    return original.value * 100 + copied.value * 10 + changed.value;
+}

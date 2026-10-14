@@ -1,0 +1,26 @@
+/// Phase A mailbox API shape (send / tryReceive / close).
+///
+/// Messages are integers in Phase A. CAF from
+/// third_party/vendor/actor-framework backs this surface in Phase B.
+/// No `actor` / `channel` syntax. No FPS / hard-RT claim.
+
+export func create() -> any {
+    return _mailbox_create()
+}
+
+export func send(mailbox: any, message: int) -> bool {
+    return _mailbox_send(mailbox, message)
+}
+
+/// Returns the next message, or null when the mailbox is empty / closed.
+export func tryReceive(mailbox: any) -> any {
+    return _mailbox_try_receive(mailbox)
+}
+
+export func close(mailbox: any) -> bool {
+    return _mailbox_close(mailbox)
+}
+
+export func isMailbox(value: any) -> bool {
+    return _mailbox_is_mailbox(value)
+}

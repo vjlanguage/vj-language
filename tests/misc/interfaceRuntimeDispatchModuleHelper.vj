@@ -1,0 +1,22 @@
+export interface Speaker {
+    func speak() -> string;
+}
+
+export struct Dog {
+    name: string
+}
+
+impl Speaker for Dog {
+    func speak() -> string {
+        return "woof";
+    }
+}
+
+export func callSpeaker(speaker: Speaker) -> string {
+    return speaker.speak();
+}
+
+export func makeSpeaker() -> Speaker {
+    let dog: Dog = Dog { name: "Milo" };
+    return dog;
+}

@@ -1,0 +1,171 @@
+/// VJ Express - Custom Middleware Example
+///
+/// Demonstrates how to implement custom middleware patterns:
+/// - Request timing/logging
+/// - Authentication
+/// - Request modification
+/// - Response decoration
+///
+/// Usage:
+///   vj run examples/express/middleware.vj
+///
+/// Try:
+///   curl http://localhost:3000/                    # Public route
+///   curl http://localhost:3000/api/public          # Public API
+///   curl http://localhost:3000/api/protected       # 401 without auth
+///   curl -H "Authorization: Bearer secret123" \
+///        http://localhost:3000/api/protected       # Authenticated
+
+import string from "std/string";
+import json from "std/json";
+import time from "std/time";
+import {
+    App, Request, Response,
+    createApp
+} from "vj-express/mod";
+import {
+    enableCors, getRoute, getRouteWithNextMiddleware, useGlobalMiddleware
+} from "vj-express/appRoutes";
+import { run } from "vj-express/appServer";
+import { getHeader } from "vj-express/request";
+import { sendHtml, sendJson, setStatus } from "vj-express/response";
+
+// ============================================================================
+// Custom Middleware Implementations
+// ============================================================================
+
+func timingMiddleware(req: Request, res: Response, next: func() -> void) -> void {
+    let _ = res.connId;
+    let startedAt = time.now();
+    let requestId = string.concat("req-", string.strFloat(startedAt));
+    next();
+    let elapsedMs = (time.now() - startedAt) * 1000.0;
+    mut logLine = string.concat("[", requestId);
+    logLine = string.concat(logLine, "] ");
+    logLine = string.concat(logLine, req.method);
+    logLine = string.concat(logLine, " ");
+    logLine = string.concat(logLine, req.path);
+    logLine = string.concat(logLine, " completed in ");
+    logLine = string.concat(logLine, string.strFloat(elapsedMs));
+    logLine = string.concat(logLine, "ms");
+    print(logLine);
+}
+
+/// Rate limiting middleware (simplified - counts in memory)
+mut requestCount = 0;
+
+func rateLimitMiddleware(req: Request, res: Response, next: func() -> void) -> void {
+    let _ = req.path;
+    requestCount = requestCount + 1;
+
+    if requestCount > 100 {
+        let limited = setStatus(res, 429);
+        let body = json.object();
+        let _ = json.objectSet(body, "error", "Too Many Requests");
+        let _ = json.objectSet(body, "message", "Rate limit exceeded");
+        sendJson(limited, body);
+        return;
+    }
+
+    next();
+}
+
+/// Authentication middleware - checks Authorization header
+func authMiddleware(req: Request, res: Response, next: func() -> void) -> void {
+    let authHeader = getHeader(req, "Authorization");
+    if authHeader == "Bearer secret123" || authHeader == "Bearer admin456" {
+        next();
+        return;
+    }
+
+    let unauthorized = setStatus(res, 401);
+    let body = json.object();
+    let _ = json.objectSet(body, "error", "Unauthorized");
+    let _ = json.objectSet(body, "message", "Please provide a valid Bearer token");
+    sendJson(unauthorized, body);
+}
+
+// ============================================================================
+// Route Handlers
+// ============================================================================
+
+/// Public home page
+func handleHome(req: Request, res: Response) -> void {
+    let _ = req.path;
+    sendHtml(res, "<html><body><h1>Welcome!</h1><p>This is a public page.</p><p>Use /api/public, /api/protected, or /api/profile to test middleware behavior.</p></body></html>");
+}
+
+/// Public API endpoint
+func handlePublicApi(req: Request, res: Response) -> void {
+    let _ = req.method;
+    let body = json.object();
+    let _ = json.objectSet(body, "message", "This is a public API");
+    sendJson(res, body);
+}
+
+/// Protected API endpoint - requires authentication
+func handleProtectedApi(req: Request, res: Response) -> void {
+    let authHeader = getHeader(req, "Authorization");
+    mut userId = "user-1";
+    if authHeader == "Bearer admin456" {
+        userId = "admin-1";
+    }
+
+    let body = json.object();
+    let _ = json.objectSet(body, "message", "Welcome to the protected API!");
+    let _ = json.objectSet(body, "user_id", userId);
+    sendJson(res, body);
+}
+
+/// User profile - requires authentication
+func handleProfile(req: Request, res: Response) -> void {
+    let authHeader = getHeader(req, "Authorization");
+    mut userId = "user-1";
+    if authHeader == "Bearer admin456" {
+        userId = "admin-1";
+    }
+    let body = json.object();
+    let _ = json.objectSet(body, "user_id", userId);
+    let _ = json.objectSet(body, "name", "Demo User");
+    let _ = json.objectSet(body, "email", "user@example.com");
+    sendJson(res, body);
+}
+
+// ============================================================================
+// Main Application
+// ============================================================================
+
+func buildApp() -> App {
+    let app = createApp();
+    let app2 = enableCors(app);
+    let app3 = useGlobalMiddleware(app2, timingMiddleware);
+    let app4 = useGlobalMiddleware(app3, rateLimitMiddleware);
+    let app5 = getRoute(app4, "/", handleHome);
+    let app6 = getRoute(app5, "/api/public", handlePublicApi);
+    let app7 = getRouteWithNextMiddleware(app6, "/api/protected", handleProtectedApi, authMiddleware);
+    return getRouteWithNextMiddleware(app7, "/api/profile", handleProfile, authMiddleware);
+}
+
+func main() {
+    print("=== VJ Express - Middleware Example ===\n");
+    print("Middleware Chain:");
+    print("  1. Global timing middleware (logs request duration)");
+    print("  2. Global rate limiting middleware (max 100 requests)");
+    print("  3. Route-level auth middleware for protected routes");
+    print("");
+    print("Routes:");
+    print("  GET /              -> Public (no auth required)");
+    print("  GET /api/public    -> Public API (no auth required)");
+    print("  GET /api/protected -> Protected (requires auth)");
+    print("  GET /api/profile   -> User profile (requires auth)");
+    print("");
+    print("Auth tokens:");
+    print("  Bearer secret123   -> user-1");
+    print("  Bearer admin456    -> admin-1");
+    print("");
+    print("Server listening at http://localhost:3000");
+    print("Press Ctrl+C to stop\n");
+    run(buildApp(), 3000);
+}
+
+main();

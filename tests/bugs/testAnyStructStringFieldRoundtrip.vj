@@ -1,0 +1,18 @@
+import string from "std/string";
+
+struct Payload {
+    status: int,
+    code: string
+}
+
+func main() -> int {
+    let payload = Payload {
+        status: 418,
+        code: "TEAPOT"
+    };
+    let arr = [payload];
+    let first = arr[0];
+    assert(first.status == 418, "int field survives any-array roundtrip expected=418 actual=" + string.str(first.status));
+    assert(first.code == "TEAPOT", "string field survives any-array roundtrip expected=TEAPOT actual=" + first.code);
+    return 0;
+}

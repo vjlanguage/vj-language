@@ -1,0 +1,17 @@
+/// P3-04 positive control: an ordinary synchronous listener handler remains
+/// valid when it has no known BLOCKING callee.
+
+import express from "vj-express/mod";
+import { Request } from "vj-express/request";
+import { Response } from "vj-express/response";
+import { sendText } from "vj-express/response";
+
+func healthyRoute(_req: Request, res: Response) -> void {
+    let _ = sendText(res, "healthy");
+}
+
+func main() -> void {
+    let app = express.createApp();
+    let routed = express.getRoute(app, "/healthy", healthyRoute);
+    assert(routed.router.routeRecords != null, "positive listener route registered");
+}

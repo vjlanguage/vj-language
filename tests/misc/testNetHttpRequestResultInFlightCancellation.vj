@@ -1,0 +1,25 @@
+/// B05: an owner-loop cancellation source aborts an admitted stalled custom-method request.
+import { Result } from "std.result"
+import std.net as net
+import std.task as task
+
+func main() -> int {
+    let token = task.createCancellationTokenAfter(25)
+    assert(task.isCancellationToken(token))
+    assert(!task.isTokenCancelled(token))
+
+    let result = net.httpRequestResultWithCancellation(
+        "PUT", "http://127.0.0.1:18129/request-stall", "", "payload", token)
+    let cancelled = match result {
+        Result::Err(error) =>
+            error.domain == "net" &&
+            error.code == "cancelled" &&
+            error.operation == "httpRequest" ? 0 : 1,
+        Result::Ok(_) => 2,
+        _ => 3,
+    }
+    assert(task.isTokenCancelled(token))
+    assert(!task.cancelToken(token))
+    assert(task.closeCancellationToken(token))
+    return cancelled
+}

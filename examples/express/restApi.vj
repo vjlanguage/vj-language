@@ -1,0 +1,191 @@
+/// VJ Express - REST API Example
+///
+/// A complete REST API example demonstrating CRUD operations,
+/// route parameters, JSON handling, and CORS support.
+///
+/// Usage:
+///   vj run examples/express/restApi.vj
+///
+/// Endpoints:
+///   GET    /api/users          - List all users
+///   GET    /api/users/:id      - Get user by ID
+///   POST   /api/users          - Create new user
+///   PUT    /api/users/:id      - Update user
+///   DELETE /api/users/:id      - Delete user
+///
+/// Example requests:
+///   curl http://localhost:3000/api/users
+///   curl http://localhost:3000/api/users/1
+///   curl -X POST -H "Content-Type: application/json" \
+///        -d '{"name":"Alice"}' http://localhost:3000/api/users
+
+import string from "std/string";
+import json from "std/json";
+import {
+    App, Request, Response,
+    createApp, deleteRoute, getRoute, postRoute, putRoute
+} from "vj-express/mod";
+import { enableCors, enableLogger } from "vj-express/appRoutes";
+import { getBodyValue, getParam } from "vj-express/request";
+import { run } from "vj-express/appServer";
+import { sendJson, setStatus } from "vj-express/response";
+
+// ============================================================================
+// In-Memory Data Store (simulated)
+// ============================================================================
+
+/// Get all users (simulated database)
+func getUsers() -> string {
+    return "[{\"id\": 1, \"name\": \"Alice\"}, {\"id\": 2, \"name\": \"Bob\"}, {\"id\": 3, \"name\": \"Charlie\"}]";
+}
+
+/// Get user by ID (simulated)
+func getUserById(id: string) -> string {
+    if id == "1" {
+        return "{\"id\": 1, \"name\": \"Alice\", \"email\": \"alice@example.com\"}";
+    } else if id == "2" {
+        return "{\"id\": 2, \"name\": \"Bob\", \"email\": \"bob@example.com\"}";
+    } else if id == "3" {
+        return "{\"id\": 3, \"name\": \"Charlie\", \"email\": \"charlie@example.com\"}";
+    } else {
+        return "";  // Not found
+    }
+}
+
+// ============================================================================
+// Route Handlers
+// ============================================================================
+
+/// GET /api/users - List all users
+func handleListUsers(req: Request, res: Response) -> void {
+    let users = getUsers();
+    sendJson(res, json.parseLoose(users));
+}
+
+/// GET /api/users/:id - Get user by ID
+func handleGetUser(req: Request, res: Response) -> void {
+    let userId = getParam(req, "id");
+    let user = getUserById(userId);
+
+    if string.len(user) == 0 {
+        // User not found
+        let errRes = setStatus(res, 404);
+        let errorBody = json.object();
+        let _ = json.objectSet(errorBody, "error", "User not found");
+        let _ = json.objectSet(errorBody, "id", userId);
+        sendJson(errRes, errorBody);
+    } else {
+        sendJson(res, json.parseLoose(user));
+    }
+}
+
+/// POST /api/users - Create new user
+func handleCreateUser(req: Request, res: Response) -> void {
+    // Parse request body
+    let body = getBodyValue(req);
+    let name = json.objectGetString(body, "name");
+
+    // Validate name
+    if string.len(name) == 0 {
+        let errRes = setStatus(res, 400);
+        let body = json.object();
+        let _ = json.objectSet(body, "error", "Name is required");
+        sendJson(errRes, body);
+        return;
+    }
+
+    // Simulate creating user (in real app, would save to database)
+    mut newUser = "{\"id\": 4, \"name\": \"";
+    newUser = string.concat(newUser, name);
+    newUser = string.concat(newUser, "\", \"created\": true}");
+
+    let createdRes = setStatus(res, 201);
+    sendJson(createdRes, json.parseLoose(newUser));
+}
+
+/// PUT /api/users/:id - Update user
+func handleUpdateUser(req: Request, res: Response) -> void {
+    let userId = getParam(req, "id");
+    let existing = getUserById(userId);
+
+    if string.len(existing) == 0 {
+        let errRes = setStatus(res, 404);
+        let body = json.object();
+        let _ = json.objectSet(body, "error", "User not found");
+        sendJson(errRes, body);
+        return;
+    }
+
+    // Parse request body
+    let body = getBodyValue(req);
+    let name = json.objectGetString(body, "name");
+
+    // Simulate update
+    mut updatedUser = "{\"id\": ";
+    updatedUser = string.concat(updatedUser, userId);
+    updatedUser = string.concat(updatedUser, ", \"name\": \"");
+    updatedUser = string.concat(updatedUser, name);
+    updatedUser = string.concat(updatedUser, "\", \"updated\": true}");
+
+    sendJson(res, json.parseLoose(updatedUser));
+}
+
+/// DELETE /api/users/:id - Delete user
+func handleDeleteUser(req: Request, res: Response) -> void {
+    let userId = getParam(req, "id");
+    let existing = getUserById(userId);
+
+    if string.len(existing) == 0 {
+        let errRes = setStatus(res, 404);
+        let body = json.object();
+        let _ = json.objectSet(body, "error", "User not found");
+        sendJson(errRes, body);
+        return;
+    }
+
+    // Simulate delete (in real app, would delete from database)
+    mut result = "{\"id\": ";
+    result = string.concat(result, userId);
+    result = string.concat(result, ", \"deleted\": true}");
+
+    sendJson(res, json.parseLoose(result));
+}
+
+/// GET / - API root/health check
+func handleRoot(req: Request, res: Response) -> void {
+    let body = json.object();
+    let _ = json.objectSet(body, "name", "VJ Express REST API");
+    let _ = json.objectSet(body, "version", "1.0.0");
+    let _ = json.objectSet(body, "status", "healthy");
+    sendJson(res, body);
+}
+
+func buildApp() -> App {
+    let app = createApp();
+    let app2 = enableLogger(app);
+    let app3 = enableCors(app2);
+    let app4 = getRoute(app3, "/", handleRoot);
+    let app5 = getRoute(app4, "/api/users", handleListUsers);
+    let app6 = getRoute(app5, "/api/users/:id", handleGetUser);
+    let app7 = postRoute(app6, "/api/users", handleCreateUser);
+    let app8 = putRoute(app7, "/api/users/:id", handleUpdateUser);
+    return deleteRoute(app8, "/api/users/:id", handleDeleteUser);
+}
+
+func main() -> void {
+    print("=== VJ Express - REST API Example ===\n");
+
+    print("REST API Endpoints:");
+    print("  GET    /              -> Health check");
+    print("  GET    /api/users     -> List all users");
+    print("  GET    /api/users/:id -> Get user by ID");
+    print("  POST   /api/users     -> Create new user");
+    print("  PUT    /api/users/:id -> Update user");
+    print("  DELETE /api/users/:id -> Delete user");
+    print("");
+    print("Server listening at http://localhost:3000");
+    print("Press Ctrl+C to stop\n");
+    run(buildApp(), 3000);
+}
+
+main();

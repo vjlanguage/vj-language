@@ -1,0 +1,57 @@
+/// @file 12GameSimple.vj
+/// @brief Simple game using structs
+/// @category Examples
+
+struct Vector2 {
+    x: float,
+    y: float
+}
+
+struct Player {
+    name: string,
+    health: int
+}
+
+struct GameState {
+    player: Player,
+    round: int
+}
+
+func main() {
+    println("╔════════════════════════════════════╗");
+    println("║      Game with Structs             ║");
+    println("╚════════════════════════════════════╝\n");
+    
+    // Create player
+    let player = Player {
+        name: "Hero",
+        health: 100
+    };
+    
+    // Create game
+    let game = GameState {
+        player: player,
+        round: 1
+    };
+    
+    // Display state
+    println("Game State:");
+    print("  Round: ");
+    println(str(game.round));
+    print("  Player: ");
+    println(game.player.name);
+    print("  Health: ");
+    println(str(game.player.health));
+    
+    // Combat simulation
+    println("");
+    println("Combat:");
+    let newHealth = 100 - 15;
+    println("Player takes 15 damage!");
+    print("Health: 100 -> ");
+    println(str(newHealth));
+    
+    if newHealth > 0 {
+        println("Player is still alive!");
+    }
+}

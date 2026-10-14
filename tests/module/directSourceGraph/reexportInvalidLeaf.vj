@@ -1,0 +1,7 @@
+export struct InvalidMarker {
+    value: int;
+}
+
+func uncalled() -> int {
+    return "invalid";
+}

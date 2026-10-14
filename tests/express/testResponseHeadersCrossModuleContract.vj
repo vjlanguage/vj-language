@@ -1,0 +1,30 @@
+/// Regression: Response.headers must survive cross-module transport so
+/// response send paths can preserve custom headers on the wire.
+
+import string from "std/string";
+import { createResponse, setHeader } from "vj-express/response";
+import {
+    headerFieldCount,
+    headerNodeType,
+    headerValue
+} from "./responseHeadersCrossModuleHelper";
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected, label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func main() -> int {
+    let res0 = createResponse(9, 9);
+    let res1 = setHeader(res0, "X-Test", "works");
+    let res2 = setHeader(res1, "Cache-Control", "max-age=60");
+
+    expectEqual("cross-module headers node type stays object", headerNodeType(res2), "object");
+    expectEqual("cross-module header X-Test survives", headerValue(res2, "X-Test"), "works");
+    expectEqual("cross-module header Cache-Control survives", headerValue(res2, "Cache-Control"), "max-age=60");
+    expectEqualInt("cross-module header field count survives", headerFieldCount(res2), 2);
+    return 0;
+}

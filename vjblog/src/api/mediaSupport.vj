@@ -1,0 +1,105 @@
+import string from "std.string";
+
+export func parsePositiveInt(value: string) -> int {
+    let trimmed = string.trim(value);
+    if string.len(trimmed) == 0 { return -1; }
+    let digits = "0123456789";
+    mut result = 0;
+    mut i = 0;
+    while i < string.len(trimmed) {
+        let digit = string.indexOf(digits, string.substring(trimmed, i, i + 1));
+        if digit < 0 { return -1; }
+        result = result * 10 + digit;
+        i = i + 1;
+    }
+    return result;
+}
+
+export func maxUploadBytes() -> int { return 10 * 1024 * 1024; }
+export func supportedUploadSummary() -> string { return "PNG, JPEG, WEBP, GIF, PDF, ZIP, TXT, JSON, CSV, MP3, WAV, OGG, MP4, WEBM, MOV up to 10 MB"; }
+export func uploadFileRequiredMessage() -> string { return "A browser-selected file is required."; }
+export func uploadFilenameRequiredMessage() -> string { return "Every uploaded file must have a browser-provided filename."; }
+export func uploadPayloadEmptyMessage() -> string { return "The uploaded file payload was empty."; }
+export func unsupportedUploadTypeMessage(summary: string) -> string { return string.concat("Unsupported upload type. Allowed types: ", summary); }
+export func uploadTooLargeMessage() -> string { return "Uploaded file exceeds the 10 MB limit."; }
+export func uploadWriteFailedMessage() -> string { return "Could not write the uploaded file to disk."; }
+export func createMediaMetadataFailedMessage() -> string { return "Could not persist media metadata."; }
+export func altTextRequiredMessage() -> string { return "Alt text is required."; }
+export func replacementLimitMessage() -> string { return "Only one replacement file can be submitted at a time."; }
+export func replacementFileRequiredMessage() -> string { return "A browser-selected replacement file is required."; }
+export func replacementPayloadEmptyMessage() -> string { return "The replacement file payload was empty."; }
+export func replacementMimeMismatchMessage() -> string { return "Replacement file must keep the same MIME type as the current asset."; }
+export func replacementTooLargeMessage() -> string { return "Replacement file exceeds the 10 MB limit."; }
+export func replacementWriteFailedMessage() -> string { return "Could not write the replacement file to disk."; }
+export func replacementMetadataUpdateFailedMessage() -> string { return "Could not update media metadata after replacing the file."; }
+export func updateMediaMetadataFailedMessage() -> string { return "Could not update media metadata."; }
+export func deleteStoredFileFailedMessage() -> string { return "Could not remove the stored media file from disk."; }
+export func deleteMetadataFailedMessage() -> string { return "Could not remove the media metadata row."; }
+
+func extension(name: string) -> string {
+    mut i = string.len(name) - 1;
+    while i >= 0 {
+        if string.substring(name, i, i + 1) == "." { return string.toLower(string.substring(name, i, string.len(name))); }
+        i = i - 1;
+    }
+    return "";
+}
+
+export func guessMimeType(name: string) -> string {
+    let ext = extension(name);
+    if ext == ".png" { return "image/png"; }
+    if ext == ".jpg" || ext == ".jpeg" { return "image/jpeg"; }
+    if ext == ".webp" { return "image/webp"; }
+    if ext == ".gif" { return "image/gif"; }
+    if ext == ".pdf" { return "application/pdf"; }
+    if ext == ".zip" { return "application/zip"; }
+    if ext == ".txt" { return "text/plain"; }
+    if ext == ".json" { return "application/json"; }
+    if ext == ".csv" { return "text/csv"; }
+    if ext == ".mp3" { return "audio/mpeg"; }
+    if ext == ".wav" { return "audio/wav"; }
+    if ext == ".ogg" { return "audio/ogg"; }
+    if ext == ".mp4" { return "video/mp4"; }
+    if ext == ".webm" { return "video/webm"; }
+    if ext == ".mov" { return "video/quicktime"; }
+    return "application/octet-stream";
+}
+
+func allowed(mime: string) -> bool {
+    return mime == "image/png" || mime == "image/jpeg" || mime == "image/webp" || mime == "image/gif" || mime == "application/pdf" || mime == "application/zip" || mime == "text/plain" || mime == "application/json" || mime == "text/csv" || mime == "audio/mpeg" || mime == "audio/wav" || mime == "audio/ogg" || mime == "video/mp4" || mime == "video/webm" || mime == "video/quicktime";
+}
+
+func signature(mime: string, contents: string) -> bool {
+    if mime == "image/png" { return string.indexOf(contents, "PNG") >= 0; }
+    if mime == "image/jpeg" { return string.indexOf(contents, "JFIF") >= 0 || string.indexOf(contents, "Exif") >= 0; }
+    if mime == "image/webp" || mime == "audio/wav" { return string.len(contents) >= 12 && string.startsWith(contents, "RIFF"); }
+    if mime == "image/gif" { return string.startsWith(contents, "GIF87a") || string.startsWith(contents, "GIF89a"); }
+    if mime == "application/pdf" { return string.startsWith(contents, "%PDF-"); }
+    if mime == "application/zip" { return string.startsWith(contents, "PK"); }
+    if mime == "audio/ogg" { return string.startsWith(contents, "OggS"); }
+    if mime == "video/mp4" || mime == "video/quicktime" { return string.len(contents) >= 12 && string.substring(contents, 4, 8) == "ftyp"; }
+    if mime == "video/webm" { return string.indexOf(string.toLower(contents), "webm") >= 0; }
+    return true;
+}
+
+export func isValidUpload(name: string, mimeType: string, contents: string) -> bool {
+    let mime = string.toLower(string.trim(mimeType));
+    let lowered = string.toLower(contents);
+    return string.len(name) > 0 && allowed(mime) && guessMimeType(name) == mime && string.indexOf(lowered, "<script") < 0 && string.indexOf(lowered, "<svg") < 0 && string.indexOf(lowered, "javascript:") < 0 && signature(mime, contents);
+}
+
+func fileName(path: string) -> string {
+    let slash = string.indexOf(path, "/");
+    mut last = slash;
+    mut i = slash + 1;
+    while i >= 0 && i < string.len(path) { if string.substring(path, i, i + 1) == "/" { last = i; } i = i + 1; }
+    if last < 0 { return path; }
+    return string.substring(path, last + 1, string.len(path));
+}
+
+export func absoluteStoragePath(rootDir: string, storagePath: string) -> string {
+    if string.startsWith(storagePath, "/") { return string.concat(rootDir, storagePath); }
+    return string.concat(rootDir, string.concat("/", storagePath));
+}
+
+export func relativeStoragePathForStoredUpload(storagePath: string) -> string { return string.concat("/media/uploads/", fileName(storagePath)); }

@@ -1,0 +1,47 @@
+/// VJLANG-STDLIB-LAYER-002.5: filesystem-aware resolveWithin / resolveSymlinks.
+import path from "std/path"
+import fs from "std/fs"
+import env from "std/env"
+
+func main() -> int {
+    let rawRoot = env.get("VJ_RESOLVE_WITHIN_ROOT")
+    assert(rawRoot != "", "VJ_RESOLVE_WITHIN_ROOT must be set")
+
+    fs.mkdirAll(path.join(rawRoot, "a/sub"))
+    fs.write(path.join(rawRoot, "a/b.txt"), "hello")
+
+    let root = path.resolveSymlinks(rawRoot)
+    assert(root != "", "root must resolve to a real path")
+
+    let resolved = path.resolveWithin(root, "a/b.txt")
+    assert(resolved != "", "normal file resolves")
+    assert(path.startsWith(resolved, root) || resolved == root, "resolved is under root")
+
+    let missingResolved = path.resolveWithin(root, "a/missing.txt")
+    assert(missingResolved != "", "missing final component resolves")
+
+    assert(path.resolveWithin(root, "/etc/passwd") == "", "absolute child rejected")
+
+    assert(path.resolveWithin(root, "../x") == "", "leading dotdot rejected")
+
+    assert(path.resolveWithin(root, "../../x") == "", "double dotdot rejected")
+
+    assert(path.resolveWithin(root, "a/../../x") == "", "dotdot escaping rejected")
+
+    let symlinkResult = env.get("VJ_RESOLVE_WITHIN_HAS_SYMLINK")
+    if symlinkResult == "1" {
+        let escaped = path.resolveWithin(root, "escape_link/x")
+        assert(escaped == "", "symlink escape rejected")
+    }
+
+    let existingReal = path.resolveSymlinks(path.join(root, "a/b.txt"))
+    assert(existingReal != "", "resolveSymlinks on existing file")
+
+    let missingReal = path.resolveSymlinks(path.join(root, "nonexistent"))
+    assert(missingReal == "", "resolveSymlinks on missing returns empty")
+
+    println("RESOLVE_WITHIN_OK")
+    return 0
+}
+
+main()

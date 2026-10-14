@@ -1,0 +1,152 @@
+import * as net from "std/net";
+import * as json from "std/json";
+import * as string from "std/string";
+import { App, createApp } from "vj-express/app";
+import { appUseRouter, getRoute, postRouteWithMiddleware, useErrorMiddleware } from "vj-express/appRoutes";
+import { dispatchRequest } from "vj-express/appServer";
+import { HttpError } from "vj-express/middlewareCore";
+import { Request, getHeader, getParam, getQuery } from "vj-express/request";
+import { Response, sendJson } from "vj-express/response";
+import { Router, createRouter } from "vj-express/routerCore";
+import { addRouteFn, useRouter } from "vj-express/router";
+
+let mut checkHandlerContracts = true;
+
+func handleHealth(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let mut body = json.object();
+    let _ = json.objectSet(body, "status", "ok");
+    sendJson(res, body);
+}
+
+func handlePing(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let mut body = json.object();
+    let _ = json.objectSet(body, "ping", true);
+    sendJson(res, body);
+}
+
+func handlePost(req: Request, res: Response) -> void {
+    let mut slug = getParam(req, "slug");
+    if checkHandlerContracts {
+        assert(req.route.method == "GET", "post route keeps route method");
+        assert(req.baseUrl == "/api/posts", "post route keeps baseUrl");
+    }
+    let mut body = json.object();
+    let _ = json.objectSet(body, "slug", slug);
+    let _ = json.objectSet(body, "base_url", req.baseUrl);
+    sendJson(res, body);
+}
+
+func handleInspect(req: Request, res: Response) -> void {
+    if checkHandlerContracts {
+        assert(req.method == "POST", "inspect route method parsed");
+        assert(req.path == "/inspect", "inspect route path parsed");
+        assert(req.query == "tag=ga", "inspect route query parsed");
+        assert(getQuery(req, "tag") == "ga", "inspect route query helper parsed");
+        assert(getHeader(req, "x-trace-id") == "trace-42", "inspect route header parsed");
+        assert(req.hostname == "api.example.test", "inspect route hostname strips port");
+        assert(req.protocol == "https", "inspect route protocol parsed");
+        assert(req.ip == "203.0.113.9", "inspect route ip parsed");
+    }
+    let mut body = json.object();
+    let _ = json.objectSet(body, "inspect", "ok");
+    sendJson(res, body);
+}
+
+func traceInspectMiddleware(req: Request, res: Response, next: func() -> void) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    next();
+}
+
+func appError(err: HttpError, req: Request, res: Response) -> void {
+    let _ = req.path;
+    let mut body = json.object();
+    let _ = json.objectSet(body, "app_error", true);
+    let _ = json.objectSet(body, "code", err.code);
+    sendJson(res, body);
+}
+
+func makeHttpEvent(method: string, path: string, connId: int) -> string {
+    return "{\"type\":\"http\",\"method\":\"" + method + "\",\"uri\":\"" + path + "\",\"body\":\"\",\"headers\":{},\"conn_id\":" + string.str(connId) + ",\"server_id\":1}";
+}
+
+func makeHttpEventWithHeaders(method: string, path: string, body: string, headers: string, connId: int) -> string {
+    return "{\"type\":\"http\",\"method\":\"" + method + "\",\"uri\":\"" + path + "\",\"body\":\"" + body + "\",\"headers\":" + headers + ",\"conn_id\":" + string.str(connId) + ",\"server_id\":1}";
+}
+
+func createPostsRouter() -> Router {
+    let mut router = createRouter();
+    return addRouteFn(router, "GET", "/:slug", handlePost);
+}
+
+func createV1Router() -> Router {
+    let mut router = createRouter();
+    return addRouteFn(router, "GET", "/info", handleHealth);
+}
+
+func createApiRouter() -> Router {
+    let mut router = createRouter();
+    let mut router2 = addRouteFn(router, "GET", "/ping", handlePing);
+    let mut router3 = useRouter(router2, "/v1", createV1Router());
+    return useRouter(router3, "/posts", createPostsRouter());
+}
+
+func buildApp() -> App {
+    let mut app = createApp();
+    let mut app2 = useErrorMiddleware(app, appError);
+    let mut app3 = getRoute(app2, "/health", handleHealth);
+    let mut app4 = postRouteWithMiddleware(app3, "/inspect", handleInspect, traceInspectMiddleware);
+    return appUseRouter(app4, "/api", createApiRouter());
+}
+
+func main() -> int {
+    let mut iteration = 0;
+    while iteration < 8 {
+        let mut app = buildApp();
+        let mut healthConnId = 200 + (iteration * 5);
+        let mut inspectConnId = healthConnId + 1;
+        let mut pingConnId = healthConnId + 2;
+        let mut postConnId = healthConnId + 3;
+        let mut errorConnId = healthConnId + 4;
+
+        let mut healthHandled = dispatchRequest(app, makeHttpEvent("GET", "/health", healthConnId));
+        let mut inspectHandled = dispatchRequest(app, makeHttpEventWithHeaders(
+            "POST",
+            "/inspect?tag=ga",
+            "",
+            "{\"content-type\":\"application/json\",\"host\":\"api.example.test:443\",\"x-forwarded-proto\":\"https\",\"x-forwarded-for\":\"203.0.113.9, 10.0.0.1\",\"x-trace-id\":\"trace-42\"}",
+            inspectConnId
+        ));
+        let mut pingHandled = dispatchRequest(app, makeHttpEvent("GET", "/api/ping", pingConnId));
+        let mut postHandled = dispatchRequest(app, makeHttpEvent("GET", "/api/posts/hello-world", postConnId));
+        let mut infoHandled = dispatchRequest(app, makeHttpEvent("GET", "/api/v1/info", postConnId + 1000));
+        let mut errorHandled = dispatchRequest(app, makeHttpEvent("POST", "/health", errorConnId));
+
+        if iteration == 0 {
+            assert(healthHandled, "health dispatch returns true");
+            assert(net.responseStatus(1, healthConnId) == 200, "health transport status stays 200");
+            assert(net.responseBody(1, healthConnId) == "{\"status\":\"ok\"}", "health transport body is written");
+            assert(inspectHandled, "inspect dispatch returns true");
+            assert(net.responseStatus(1, inspectConnId) == 200, "inspect transport status stays 200");
+            assert(net.responseBody(1, inspectConnId) == "{\"inspect\":\"ok\"}", "inspect transport body is written");
+            assert(pingHandled, "mounted ping dispatch returns true");
+            assert(net.responseStatus(1, pingConnId) == 200, "mounted ping transport status stays 200");
+            assert(net.responseBody(1, pingConnId) == "{\"ping\":true}", "mounted ping transport body is written");
+            assert(postHandled, "mounted post dispatch returns true");
+            assert(net.responseStatus(1, postConnId) == 200, "mounted post transport status stays 200");
+            assert(net.responseBody(1, postConnId) == "{\"slug\":\"hello-world\",\"base_url\":\"/api/posts\"}", "mounted post transport body is written");
+            assert(infoHandled, "nested info dispatch returns true");
+            assert(net.responseBody(1, postConnId + 1000) == "{\"status\":\"ok\"}", "nested info transport body is written");
+            assert(errorHandled, "method mismatch dispatch returns true");
+            assert(net.responseStatus(1, errorConnId) == 200, "method mismatch transport status stays 200");
+            assert(net.responseBody(1, errorConnId) == "{\"app_error\":true,\"code\":\"METHOD_NOT_ALLOWED\"}", "method mismatch transport body is written");
+            checkHandlerContracts = false;
+        }
+
+        iteration = iteration + 1;
+    }
+
+    return 0;
+}

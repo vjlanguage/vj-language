@@ -1,0 +1,253 @@
+#pragma once
+
+#include "vj/component_frame_layout.hpp"
+#include "vj/component_string_contract.hpp"
+#include "vj/variant_runtime.hpp"
+#include "vj/optional_runtime.hpp"
+#include "vj/language_runtime.hpp"
+#include "vj/component_scalar_cfg_abi.h"
+#include <functional>
+#include <mutex>
+#include <stdexcept>
+
+namespace vj::engine::cpp {
+
+class CheckedComponentProgram;
+
+// Program-owned immutable execution facts. Only admitted-program construction
+// can create a populated plan; a copied plan has no execution-owner authority.
+class ComponentOperationPlan final {
+    friend class CheckedComponentProgram;
+public:
+    enum class Kind : std::uint8_t { Boundary, Literal, RecordBuild, RecordRead,
+        RecordUpdate, RecordCopy, ArrayBuild, ArrayRead, ArrayUpdate, ArrayCopy,
+        ArrayLength, ArrayAppend, VariantBuild, VariantTag, VariantPayload,
+        VariantCopy, VariantIs, OptionalNone, OptionalWrap, OptionalHas,
+        OptionalUnwrap, String };
+    // The artifact loader has already authenticated the complete operation
+    // record and its frame relation. This constructor only binds that
+    // immutable record to the execution frame; it is intentionally separate
+    // from restore(), which performs the admission checks.
+    static ComponentOperationPlan restore_authenticated(
+        std::uint32_t function, std::uint32_t instruction, Kind kind,
+        std::uint32_t result, std::uint32_t result_shape,
+        std::uint32_t aggregate_shape, std::int64_t literal,
+        VJCompilerHostIdentity string, std::uint32_t module,
+        const ComponentFrameLayout& frame,
+        std::span<const VjCppScalarCfgCallArgument> operands) noexcept {
+        ComponentOperationPlan p;
+        p.kind_ = kind;
+        p.function_ = function;
+        p.instruction_ = instruction;
+        p.result_ = result;
+        p.result_shape_ = result_shape;
+        p.aggregate_shape_ = aggregate_shape;
+        p.literal_ = literal;
+        p.string_ = string;
+        p.module_ = module;
+        p.frame_ = &frame;
+        p.operands_ = operands;
+        return p;
+    }
+private:
+    Kind kind_ = Kind::Boundary;
+    std::uint32_t function_ = 0, instruction_ = 0, result_ = UINT32_MAX, module_ = 0;
+    std::uint32_t result_shape_ = 0, aggregate_shape_ = 0;
+    std::int64_t literal_ = 0;
+    VJCompilerHostIdentity string_{};
+    const ComponentFrameLayout* frame_ = nullptr;
+    std::span<const VjCppScalarCfgCallArgument> operands_;
+    static std::optional<ComponentOperationPlan> resolve(std::uint32_t function,
+        std::uint32_t instruction, const VjCppScalarCfgInstruction& op,
+        std::span<const VjCppScalarCfgCallArgument> arguments,
+        const ComponentFrameLayout& frame, std::string& error) {
+        ComponentOperationPlan p;
+        p.function_=function; p.instruction_=instruction; p.frame_=&frame;
+        p.module_=op.host_module_index;
+        switch(op.opcode) {
+        case VJ_CPP_OPCODE_STRING_CONSTANT: p.kind_=Kind::Literal; break;
+        case VJ_CPP_OPCODE_RECORD_PRIMITIVE:
+            switch(op.immediate) {
+            case 1:p.kind_=Kind::RecordBuild;break;
+            case 2:case 5:p.kind_=Kind::RecordRead;break;
+            case 3:p.kind_=Kind::RecordUpdate;break;
+            case 4:p.kind_=Kind::RecordCopy;break;
+            default:error="record plan has an unsupported admitted operation";return {};
+            } break;
+        case VJ_CPP_OPCODE_ARRAY_PRIMITIVE:
+            switch(op.immediate) {
+            case 1:p.kind_=Kind::ArrayBuild;break;
+            case 2:case 7:p.kind_=Kind::ArrayRead;break;
+            case 3:p.kind_=Kind::ArrayUpdate;break;
+            case 4:p.kind_=Kind::ArrayCopy;break;
+            case 5:p.kind_=Kind::ArrayLength;break;
+            case 6:p.kind_=Kind::ArrayAppend;break;
+            default:error="array plan has an unsupported admitted operation";return {};
+            } break;
+        case VJ_CPP_OPCODE_CALL_HOST:
+            if(op.host_module_index==variant_runtime_module) {
+                switch(static_cast<VariantOperation>(op.host_function_ordinal)) {
+                case VariantOperation::Construct:p.kind_=Kind::VariantBuild;break;
+                case VariantOperation::Tag:p.kind_=Kind::VariantTag;break;
+                case VariantOperation::Payload:p.kind_=Kind::VariantPayload;break;
+                case VariantOperation::Copy:p.kind_=Kind::VariantCopy;break;
+                case VariantOperation::Is:p.kind_=Kind::VariantIs;break;
+                default:error="variant plan has an unsupported admitted operation";return {};
+                }
+            } else if(op.host_module_index==optional_runtime_module) {
+                switch(static_cast<OptionalOperation>(op.host_function_ordinal)) {
+                case OptionalOperation::None:p.kind_=Kind::OptionalNone;break;
+                case OptionalOperation::Wrap:p.kind_=Kind::OptionalWrap;break;
+                case OptionalOperation::HasValue:p.kind_=Kind::OptionalHas;break;
+                case OptionalOperation::Unwrap:p.kind_=Kind::OptionalUnwrap;break;
+                default:error="optional plan has an unsupported admitted operation";return {};
+                }
+            } else {
+                p.string_=static_cast<VJCompilerHostIdentity>(op.host_function_ordinal);
+                const auto* c=vj_compiler_host_contract(p.string_);
+                const bool language_string = op.host_module_index == language_value_module &&
+                    ComponentStringContract::supports(p.string_);
+                if((c && c->module==op.host_module_index && ComponentStringContract::supports(p.string_)) || language_string)
+                    p.kind_=Kind::String;
+            } break;
+        default:break;
+        }
+        if(p.kind_==Kind::Boundary)return p;
+        const auto& ranges=frame.ranges().values;
+        if(op.result>=ranges.size() || (p.kind_!=Kind::Literal &&
+            (op.first_call_argument>arguments.size() || op.call_argument_count>arguments.size()-op.first_call_argument))) {
+            error="operation plan has an invalid admitted destination/operand extent";return {};
+        }
+        p.result_=op.result;p.result_shape_=ranges[op.result].shape;p.literal_=op.immediate;
+        if(p.kind_!=Kind::Literal)p.operands_=arguments.subspan(op.first_call_argument,op.call_argument_count);
+        for(const auto arg:p.operands_)if(arg.value>=ranges.size()){
+            error="operation plan operand is outside its admitted frame";return {};
+        }
+        if(p.kind_!=Kind::Literal && p.kind_!=Kind::String) {
+            const bool construct=p.kind_==Kind::RecordBuild || p.kind_==Kind::ArrayBuild ||
+                p.kind_==Kind::VariantBuild || p.kind_==Kind::OptionalNone || p.kind_==Kind::OptionalWrap;
+            if(!construct && p.operands_.empty()){
+                error="operation plan lacks its admitted source";return {};
+            }
+            p.aggregate_shape_=construct?p.result_shape_:ranges[p.operands_[0].value].shape;
+        }
+        return p;
+    }
+public:
+    static std::optional<ComponentOperationPlan> restore(
+        std::uint32_t function, std::uint32_t instruction, Kind kind,
+        std::uint32_t result, std::uint32_t result_shape,
+        std::uint32_t aggregate_shape, std::int64_t literal,
+        VJCompilerHostIdentity string, std::uint32_t module, const ComponentFrameLayout& frame,
+        std::span<const VjCppScalarCfgCallArgument> operands, std::string& error) {
+        error.clear();
+        ComponentOperationPlan p;
+        p.kind_ = kind;
+        p.function_ = function;
+        p.instruction_ = instruction;
+        p.result_ = result;
+        p.result_shape_ = result_shape;
+        p.aggregate_shape_ = aggregate_shape;
+        p.literal_ = literal;
+        p.string_ = string;
+        p.module_ = module;
+        p.frame_ = &frame;
+        const auto& ranges = frame.ranges().values;
+        if (kind != Kind::Boundary && (result >= ranges.size() || ranges[result].shape != result_shape)) {
+            error = "execution image operation destination differs from its frame";
+            return {};
+        }
+        const bool constructs_without_operands = kind == Kind::RecordBuild || kind == Kind::ArrayBuild ||
+            kind == Kind::VariantBuild || kind == Kind::OptionalNone || kind == Kind::OptionalWrap;
+        if (kind != Kind::Literal && kind != Kind::String && kind != Kind::Boundary &&
+            ((!constructs_without_operands && operands.empty()) || std::any_of(operands.begin(), operands.end(),
+                [&](const auto& operand) { return operand.value >= ranges.size(); }))) {
+            error = "execution image operation operand differs from its frame";
+            return {};
+        }
+        p.operands_ = operands;
+        return p;
+    }
+    Kind kind() const noexcept { return kind_; }
+    // Allocation is an immutable property of the published operation plan.
+    // Every executor must use this fact instead of re-deriving allocation from
+    // an opcode or from the destination shape at a later boundary.
+    bool requires_allocation() const noexcept {
+        switch(kind_){
+        case Kind::String:return ComponentStringContract::allocates(string_);
+        case Kind::ArrayBuild:case Kind::ArrayUpdate:case Kind::ArrayAppend:return true;
+        default:return false;
+        }
+    }
+    bool nonallocating() const noexcept {
+        return kind_!=Kind::Boundary && !requires_allocation();
+    }
+    std::uint32_t function() const noexcept { return function_; }
+    std::uint32_t instruction() const noexcept { return instruction_; }
+    std::uint32_t result() const noexcept { return result_; }
+    std::uint32_t result_shape() const noexcept { return result_shape_; }
+    std::uint32_t aggregate_shape() const noexcept { return aggregate_shape_; }
+    std::int64_t literal() const noexcept { return literal_; }
+    VJCompilerHostIdentity string_identity() const noexcept { return string_; }
+    std::uint32_t module() const noexcept { return module_; }
+    const ComponentFrameLayout* frame() const noexcept { return frame_; }
+    auto operands() const noexcept { return operands_; }
+};
+
+// A function's operation table is eager for source publication and lazy for
+// authenticated artifact hydration. Its vector-compatible surface keeps the
+// execution tiers on one ABI while moving unused operation objects out of
+// ordinary startup.
+class ComponentOperationTable final {
+    using Values = std::vector<ComponentOperationPlan>;
+    struct LazyState {
+        std::once_flag once;
+        std::function<void(Values&)> materialize;
+        explicit LazyState(std::function<void(Values&)> value)
+            : materialize(std::move(value)) {}
+    };
+    mutable Values values_;
+    std::size_t expected_size_ = 0;
+    std::shared_ptr<LazyState> lazy_;
+    void ensure() const {
+        if (!lazy_) return;
+        const auto lazy = lazy_;
+        std::call_once(lazy->once, [this, lazy] {
+            Values materialized;
+            materialized.reserve(expected_size_);
+            lazy->materialize(materialized);
+            if (materialized.size() != expected_size_)
+                throw std::logic_error("authenticated operation table materialized an unexpected size");
+            values_ = std::move(materialized);
+        });
+    }
+public:
+    using const_iterator = Values::const_iterator;
+    using iterator = Values::iterator;
+    ComponentOperationTable() = default;
+    ComponentOperationTable(ComponentOperationTable&&) noexcept = default;
+    ComponentOperationTable& operator=(ComponentOperationTable&&) noexcept = default;
+    ComponentOperationTable(const ComponentOperationTable&) = delete;
+    ComponentOperationTable& operator=(const ComponentOperationTable&) = delete;
+    void reserve(std::size_t count) { values_.reserve(count); expected_size_ = values_.size(); }
+    void push_back(ComponentOperationPlan value) {
+        lazy_.reset(); values_.push_back(std::move(value)); expected_size_ = values_.size();
+    }
+    void set_lazy(std::size_t count, std::function<void(Values&)> materialize) {
+        values_.clear(); expected_size_ = count;
+        lazy_ = std::make_shared<LazyState>(std::move(materialize));
+    }
+    [[nodiscard]] std::size_t size() const noexcept { return expected_size_; }
+    [[nodiscard]] bool empty() const noexcept { return expected_size_ == 0; }
+    const ComponentOperationPlan& operator[](std::size_t index) const { ensure(); return values_[index]; }
+    ComponentOperationPlan& operator[](std::size_t index) { ensure(); return values_[index]; }
+    const ComponentOperationPlan* data() const { ensure(); return values_.data(); }
+    ComponentOperationPlan* data() { ensure(); return values_.data(); }
+    const_iterator begin() const { ensure(); return values_.begin(); }
+    const_iterator end() const { ensure(); return values_.end(); }
+    iterator begin() { ensure(); return values_.begin(); }
+    iterator end() { ensure(); return values_.end(); }
+    operator const Values&() const { ensure(); return values_; }
+};
+
+} // namespace vj::engine::cpp

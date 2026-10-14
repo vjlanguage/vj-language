@@ -1,0 +1,41 @@
+/// B06-02: each libuv network completion must expose its await continuation
+/// and Promise reaction before the next network completion is dispatched.
+
+import eventLoop from "std.eventLoop";
+import promise from "std.promise";
+import task from "std.task";
+
+async func firstNetwork() -> int {
+    let handle = task.tcpLoopback();
+    let value = await handle;
+    task.close(handle);
+    println("NETWORK_A_CONT");
+    return value as int;
+}
+
+async func secondNetwork() -> int {
+    let handle = task.tcpLoopback();
+    let value = await handle;
+    task.close(handle);
+    println("NETWORK_B_CONT");
+    return value as int;
+}
+
+async func main() -> int {
+    let first = firstNetwork();
+    let second = secondNetwork();
+    promise.then(first, (value: any) => {
+        assert((value as int) == 1, "first network result");
+        println("NETWORK_THEN_A");
+        return null;
+    }, null);
+    promise.then(second, (value: any) => {
+        assert((value as int) == 1, "second network result");
+        println("NETWORK_THEN_B");
+        return null;
+    }, null);
+
+    eventLoop.drainUntilIdle();
+    println("TASK_NETWORK_MICROTASK_INTERLEAVING_OK");
+    return 0;
+}

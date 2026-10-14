@@ -1,0 +1,24 @@
+import json from "std/json";
+
+func expect(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label);
+}
+
+func main() -> int {
+    let obj = json.object();
+    let nested = json.object();
+    json.objectSet(nested, "name", "vj");
+    json.objectSet(obj, "child", nested);
+    json.objectSet(obj, "title", "hello");
+
+    let child = json.objectGetObject(obj, "child");
+    let missing = json.objectGetObject(obj, "missing");
+    let wrongType = json.objectGetObject(obj, "title");
+
+    expect("objectGetObject keeps object node", json.nodeType(child), "object");
+    expect("objectGetObject keeps nested field readable", json.objectGetString(child, "name"), "vj");
+    expect("objectGetObject defaults missing field to object", json.nodeType(missing), "object");
+    expect("objectGetObject defaults wrong type to object", json.nodeType(wrongType), "object");
+    expect("objectGetObject keeps missing nested field readable", json.objectGetString(missing, "name"), "");
+    return 0;
+}

@@ -1,0 +1,4 @@
+func release() {
+    input values: [string];
+    artifact packaged from values;
+}

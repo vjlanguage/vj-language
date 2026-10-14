@@ -1,0 +1,13 @@
+/// Regression: create-only aggregate should remain field-safe.
+
+import { App, createApp } from "./minimalRouteCreateOnly";
+
+func buildApp() -> App {
+    return createApp();
+}
+
+func main() -> int {
+    let app = buildApp();
+    assert(app.enableLogging == false, "create-only aggregate returns app struct");
+    return 0;
+}

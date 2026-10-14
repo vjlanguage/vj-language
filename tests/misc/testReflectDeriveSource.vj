@@ -1,0 +1,57 @@
+import json from "std.json";
+
+export struct DeriveAddress {
+    city: string
+    postalCode: int
+}
+
+export struct DeriveUser {
+    id: int
+    name: string
+    address: DeriveAddress
+    tags: [string]
+}
+
+export enum DeriveColor {
+    Red
+    Green
+    Some(int, string)
+}
+
+func handwrittenUserToJson(value: DeriveUser) -> string {
+    return "{\"id\":" + json.stringifyValue(value.id) +
+           ",\"name\":" + json.stringifyValue(value.name) +
+           ",\"address\":" + json.stringifyValue(value.address) +
+           ",\"tags\":" + json.stringifyValue(value.tags) + "}"
+}
+
+func handwrittenUserSchema() -> string {
+    return "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},\"name\":{\"type\":\"string\"},\"address\":{\"type\":\"object\",\"x-vj-type\":\"DeriveAddress\"},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}}}"
+}
+
+func handwrittenUserToDebug(value: DeriveUser) -> string {
+    return "DeriveUser{id=" + json.stringifyValue(value.id) +
+           ", name=" + json.stringifyValue(value.name) +
+           ", address=" + json.stringifyValue(value.address) +
+           ", tags=" + json.stringifyValue(value.tags) + "}"
+}
+
+func main() -> int {
+    let user = DeriveUser {
+        id: 7,
+        name: "Ada",
+        address: DeriveAddress { city: "Paris", postalCode: 75001 },
+        tags: ["admin", "writer"]
+    }
+    assert(deriveUserToJson(user) == handwrittenUserToJson(user),
+           "generated serializer must preserve field order and JSON values")
+    assert(deriveUserSchema() == handwrittenUserSchema(),
+           "generated schema adapter must be deterministic")
+    assert(deriveUserToDebug(user) == handwrittenUserToDebug(user),
+           "generated debug representation must include named fields")
+    assert(deriveAddressSchema() == "{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\"},\"postalCode\":{\"type\":\"integer\"}}}",
+           "nested struct schema must retain its own fields")
+    assert(deriveColorSchema() == "{\"oneOf\":[{\"const\":\"Red\"},{\"const\":\"Green\"},{\"const\":\"Some\",\"x-vj-payload\":\"int, string\"}],\"x-vj-type\":\"DeriveColor\"}",
+           "enum derive must retain variant order and payload declarations")
+    return 0
+}

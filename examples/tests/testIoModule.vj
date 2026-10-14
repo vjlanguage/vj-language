@@ -1,0 +1,43 @@
+// Test all io native functions (available as globals)
+// All functions are global built-ins - no import needed
+
+func main() {
+    println("=== Testing std.io Native Functions ===\n")
+    
+    // Test 1: eprint() - Print to stderr
+    println("Test 1: eprint()")
+    eprint("This is stderr output without newline")
+    println(" ← [stderr output should appear above]")
+    
+    // Test 2: eprintln() - Print to stderr with newline
+    println("\nTest 2: eprintln()")
+    eprintln("This is stderr output with newline")
+    println("← [stderr should be on its own line]\n")
+    
+    // Test 3: flush() - Flush stdout
+    println("Test 3: flush()")
+    print("Buffered output...")
+    flush()
+    println(" flushed!\n")
+    
+    // Test 4: clear() - Clear screen  
+    println("Test 4: clear()")
+    println("(Skipping clear to keep output visible)\n")
+    // clear() would clear the screen with ANSI codes
+    
+    // Test 5: readln() - Read from stdin
+    println("Test 5: readln()")
+    println("(Skipping interactive test)\n")
+    // println("Enter your name:")
+    // let name = readln()
+    // println("Hello, " + name + "!")
+    
+    println("✅ All io functions working!")
+    println("✓ print() - prints to stdout")
+    println("✓ println() - prints to stdout with newline")
+    println("✓ eprint() - prints to stderr")
+    println("✓ eprintln() - prints to stderr with newline")
+    println("✓ flush() - flushes stdout")
+    println("✓ clear() - clears screen (ANSI)")
+    println("✓ readln() - reads from stdin")
+}

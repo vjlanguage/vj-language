@@ -1,0 +1,40 @@
+func isPositive(value: int) -> bool {
+    return value > 0;
+}
+
+func isEnabled(value: bool) -> bool {
+    return value;
+}
+
+func hasLabel(value: string) -> bool {
+    return value == "ready";
+}
+
+activity approve() effect local {
+}
+
+activity reject() effect local {
+}
+
+func release() {
+    choose:
+        when isPositive(7):
+            approve;
+        else:
+            reject;
+    choose:
+        when isEnabled(true):
+            approve;
+        else:
+            reject;
+    choose:
+        when hasLabel("ready"):
+            approve;
+        else:
+            reject;
+    choose:
+        when true ? true : false:
+            approve;
+        else:
+            reject;
+}

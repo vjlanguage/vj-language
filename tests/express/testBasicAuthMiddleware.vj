@@ -1,0 +1,77 @@
+/// Regression: Basic Auth is a real Express middleware factory, not only a
+/// standalone decode helper.
+
+import net from "std/net";
+import string from "std/string";
+import { dispatchRequest } from "vj-express/appServer";
+import { basicAuthMiddleware } from "vj-express/middleware";
+import { App, Request, Response, createApp, getRoute, useMiddleware } from "vj-express/mod";
+import { sendText } from "vj-express/response";
+
+mut privateHits = 0;
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected, label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func expectContains(label: string, haystack: string, needle: string) -> void {
+    expectTrue(label, string.indexOf(haystack, needle) >= 0);
+}
+
+func privateHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    privateHits = privateHits + 1;
+    let _ = sendText(res, "private ok");
+}
+
+func makeApp() -> App {
+    let app = createApp();
+    let protected = useMiddleware(app, "/private", basicAuthMiddleware("admin", "secret"));
+    return getRoute(protected, "/private", privateHandler);
+}
+
+func makeEvent(connId: int, authorization: string) -> string {
+    mut headers = "{}";
+    if string.hasText(authorization) {
+        headers = "{\"authorization\":\"" + authorization + "\"}";
+    }
+    return "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"/private\",\"body\":\"\",\"headers\":" + headers + ",\"conn_id\":" + string.str(connId) + ",\"server_id\":47}";
+}
+
+func testMissingCredentialsChallenge() -> void {
+    privateHits = 0;
+    let handled = dispatchRequest(makeApp(), makeEvent(21, ""));
+    expectTrue("missing credentials dispatch returns", handled);
+    expectEqualInt("missing credentials do not reach route", privateHits, 0);
+    mut headers = net.responseHeaders(47, 21);
+    expectContains("missing credentials emits Basic challenge", headers, "WWW-Authenticate: Basic realm=\"VJ Express\"");
+}
+
+func testWrongCredentialsChallenge() -> void {
+    privateHits = 0;
+    let handled = dispatchRequest(makeApp(), makeEvent(22, "Basic YWRtaW46d3Jvbmc="));
+    expectTrue("wrong credentials dispatch returns", handled);
+    expectEqualInt("wrong credentials do not reach route", privateHits, 0);
+    mut headers = net.responseHeaders(47, 22);
+    expectContains("wrong credentials emits Basic challenge", headers, "WWW-Authenticate: Basic realm=\"VJ Express\"");
+}
+
+func testValidCredentialsContinue() -> void {
+    privateHits = 0;
+    let handled = dispatchRequest(makeApp(), makeEvent(23, "Basic YWRtaW46c2VjcmV0"));
+    expectTrue("valid credentials dispatch returns", handled);
+    expectEqualInt("valid credentials reach route once", privateHits, 1);
+    mut headers = net.responseHeaders(47, 23);
+    expectContains("valid credentials sends private response", headers, "Content-Type: text/plain");
+}
+
+func main() -> int {
+    testMissingCredentialsChallenge();
+    testWrongCredentialsChallenge();
+    testValidCredentialsContinue();
+    return 0;
+}

@@ -1,0 +1,194 @@
+import env from "std.env"
+import strings from "std.string"
+import json from "std.json"
+import { JsonField, JsonValue } from "std.jsonValue"
+import { Header, Request, Response, ServerConfig, serve } from "std.http"
+
+func textValue(value: JsonValue) -> string {
+    match value {
+        JsonValue::String(text) => { return text; }
+        _ => { return ""; }
+    }
+    return ""
+}
+
+func durationNumber(text: string) -> int {
+    let size = strings.byteLen(text)
+    if size == 0 || size > 7 { return -1; }
+    if size > 1 && strings.substring(text, 0, 1) == "0" { return -1; }
+    mut result = 0
+    mut index = 0
+    while index < size {
+        let digit = strings.indexOf("0123456789", strings.substring(text, index, index + 1))
+        if digit < 0 { return -1; }
+        result = result * 10 + digit
+        index = index + 1
+    }
+    if result > 1000000 { return -1; }
+    return result
+}
+
+func validBatchId(text: string) -> bool {
+    let size = strings.byteLen(text)
+    if size == 0 || size > 64 { return false; }
+    mut index = 0
+    while index < size {
+        if strings.indexOf("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-", strings.substring(text, index, index + 1)) < 0 {
+            return false
+        }
+        index = index + 1
+    }
+    return true
+}
+
+struct Event {
+    valid: bool,
+    service: string,
+    duration: int,
+    failed: bool,
+}
+
+func decodeEvent(value: JsonValue) -> Event {
+    mut service = ""
+    mut duration = -1
+    mut failed = false
+    mut validFailure = false
+    match value {
+        JsonValue::Object(fields) => {
+            for field in fields {
+                if field.key == "service" { service = textValue(field.value); }
+                if field.key == "durationMs" { duration = durationNumber(textValue(field.value)); }
+                if field.key == "failed" {
+                    validFailure = false
+                    match field.value {
+                        JsonValue::Bool(flag) => { failed = flag; validFailure = true; }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    return Event { valid: (service == "api" || service == "worker" || service == "scheduler") && duration >= 0 && validFailure, service: service, duration: duration, failed: failed }
+}
+
+func integerField(name: string, number: int) -> JsonField {
+    return JsonField { key: name, value: JsonValue::Integer(number) }
+}
+
+func summary(service: string, count: int, duration: int, failures: int) -> JsonValue {
+    return JsonValue::Object([
+        JsonField { key: "service", value: JsonValue::String(service) },
+        integerField("count", count),
+        integerField("totalDurationMs", duration),
+        integerField("failures", failures),
+    ])
+}
+
+func aggregate(value: JsonValue) -> JsonValue {
+    mut batchId = ""
+    mut events: [JsonValue] = []
+    match value {
+        JsonValue::Object(fields) => {
+            for field in fields {
+                if field.key == "batchId" { batchId = textValue(field.value); }
+                if field.key == "events" {
+                    events = []
+                    match field.value {
+                        JsonValue::Array(items) => { events = items; }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    if !validBatchId(batchId) || events.length == 0 || events.length > 256 { return JsonValue::Null; }
+    mut apiCount = 0
+    mut workerCount = 0
+    mut schedulerCount = 0
+    mut apiDuration = 0
+    mut workerDuration = 0
+    mut schedulerDuration = 0
+    mut apiFailures = 0
+    mut workerFailures = 0
+    mut schedulerFailures = 0
+    for raw in events {
+        let event = decodeEvent(raw)
+        if !event.valid { return JsonValue::Null; }
+        if event.service == "api" {
+            apiCount = apiCount + 1
+            apiDuration = apiDuration + event.duration
+            if event.failed { apiFailures = apiFailures + 1; }
+        }
+        if event.service == "worker" {
+            workerCount = workerCount + 1
+            workerDuration = workerDuration + event.duration
+            if event.failed { workerFailures = workerFailures + 1; }
+        }
+        if event.service == "scheduler" {
+            schedulerCount = schedulerCount + 1
+            schedulerDuration = schedulerDuration + event.duration
+            if event.failed { schedulerFailures = schedulerFailures + 1; }
+        }
+    }
+    return JsonValue::Object([
+        JsonField { key: "batchId", value: JsonValue::String(batchId) },
+        integerField("accepted", events.length),
+        JsonField { key: "totals", value: JsonValue::Array([
+            summary("api", apiCount, apiDuration, apiFailures),
+            summary("worker", workerCount, workerDuration, workerFailures),
+            summary("scheduler", schedulerCount, schedulerDuration, schedulerFailures),
+        ]) },
+    ])
+}
+
+func response(status: int, body: string) -> Response {
+    return Response { status: status, body: body, headers: [
+        Header { name: "content-type", value: "application/json; charset=utf-8" },
+        Header { name: "cache-control", value: "no-store" },
+        Header { name: "x-content-type-options", value: "nosniff" },
+    ] }
+}
+
+func jsonMediaType(request: Request) -> bool {
+    mut count = 0
+    mut valid = false
+    for header in request.headers {
+        if strings.toLower(header.name) == "content-type" {
+            count = count + 1
+            let pieces = strings.split(header.value, ";")
+            valid = strings.toLower(strings.trim(pieces[0])) == "application/json"
+        }
+    }
+    return count == 1 && valid
+}
+
+async func dispatch(request: Request) -> Response {
+    if request.method == "GET" && request.path == "/health" {
+        return response(200, "{\"status\":\"ok\",\"service\":\"telemetry-aggregate\"}")
+    }
+    if request.method != "POST" || request.path != "/v1/aggregate" {
+        return response(404, "{\"error\":\"not_found\"}")
+    }
+    if !jsonMediaType(request) { return response(415, "{\"error\":\"unsupported_media_type\"}"); }
+    let result = aggregate(json.parseValue(request.body))
+    match result {
+        JsonValue::Null => { return response(400, "{\"error\":\"invalid_batch\"}"); }
+        _ => { return response(200, json.stringifyValue(result)); }
+    }
+    return response(400, "{\"error\":\"invalid_batch\"}")
+}
+
+func portNumber() -> int {
+    let port = durationNumber(env.get("BENCHMARK_PORT"))
+    if port <= 0 || port > 65535 { return 0; }
+    return port
+}
+
+async func main() -> int {
+    let port = portNumber()
+    if port == 0 { return 1; }
+    await serve(ServerConfig { host: "127.0.0.1", port: port, maxRequestBodyBytes: 65536 }, dispatch)
+    return 0
+}

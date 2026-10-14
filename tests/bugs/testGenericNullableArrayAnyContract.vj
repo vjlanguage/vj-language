@@ -1,0 +1,23 @@
+import { ArrayBox, buildArrayBoxAny, updateArrayBoxAny } from "./genericNullableArrayModuleHelper"
+
+import json from "std.json"
+
+func main() -> int {
+    let mut dynamic: ArrayBox<int> = buildArrayBoxAny() as ArrayBox<int>
+    assert(dynamic.values[0] == 7 && dynamic.values[1] == null && dynamic.values[2] == 9,
+           "generic nullable array any initial values failed")
+
+    dynamic.values[1] = 8
+    let returned: ArrayBox<int> = updateArrayBoxAny(dynamic, 2, 10) as ArrayBox<int>
+    assert(returned.values[1] == 8 && returned.values[2] == 10,
+           "generic nullable array any update failed")
+
+    let encoded = json.stringifyValue(returned)
+    assert(encoded == "{\"values\":[7,8,10]}",
+           "generic nullable array any JSON encoding failed")
+    let roundTrip: object = json.parseValue(encoded) as object
+    assert((roundTrip.values as [int])[0] == 7 && (roundTrip.values as [int])[1] == 8 &&
+        (roundTrip.values as [int])[2] == 10,
+           "generic nullable array any JSON round trip failed")
+    return 0
+}

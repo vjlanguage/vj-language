@@ -1,0 +1,7 @@
+export func addOne(value: int) -> int {
+    return value + 1;
+}
+
+export func alwaysThrow(value: int) -> int {
+    throw "linked throw";
+}

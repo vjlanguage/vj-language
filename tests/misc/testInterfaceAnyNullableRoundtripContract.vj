@@ -1,0 +1,34 @@
+interface Counter {
+    func value() -> int;
+}
+
+struct CounterBox {
+    value: int
+}
+
+impl Counter for CounterBox {
+    func value(self: CounterBox) -> int {
+        return self.value;
+    }
+}
+
+func main() -> int {
+    let counter: Counter = CounterBox { value: 42 };
+    let maybe: Counter? = counter;
+    let dynamic: any = maybe;
+    let recovered: Counter? = dynamic as Counter?;
+    if recovered {
+        assert(recovered.value() == 42,
+               "nullable interface should preserve dispatch across any roundtrip");
+    } else {
+        assert(false, "nullable interface should not be lost across any roundtrip");
+    }
+
+    let empty: Counter? = null;
+    let emptyDynamic: any = empty;
+    let emptyRecovered: Counter? = emptyDynamic as Counter?;
+    if emptyRecovered {
+        assert(false, "null interface should remain null across any roundtrip");
+    }
+    return 0;
+}

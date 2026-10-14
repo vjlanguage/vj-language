@@ -1,0 +1,12 @@
+import { sumNine, makeNineAdder } from "./crossModuleNineFixedCallableHelper"
+
+func main() -> int {
+    let direct: any = sumNine;
+    assert(direct(1, 2, 3, 4, 5, 6, 7, 8, 9) == 45,
+           "cross-module nine-parameter function survives any invocation");
+
+    let captured: any = makeNineAdder(10);
+    assert(captured(1, 2, 3, 4, 5, 6, 7, 8, 9) == 55,
+           "cross-module captured nine-parameter closure survives any invocation");
+    return 0;
+}

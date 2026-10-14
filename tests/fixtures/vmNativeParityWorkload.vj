@@ -1,0 +1,24 @@
+import json from "std.json";
+
+struct ProfileRecord {
+    name: string;
+    count: int;
+}
+
+func transform(record: ProfileRecord) -> string {
+    let payload = json.object();
+    let _ = json.objectSet(payload, "name", record.name);
+    let _ = json.objectSet(payload, "count", record.count);
+    let encoded = json.stringifyValue(payload);
+    let decoded = json.parseObject(encoded);
+    return json.objectGetString(decoded, "name") + ":" + string.str(json.objectGetInt(decoded, "count"));
+}
+
+func main() {
+    let records = [
+        ProfileRecord{name: "alpha", count: 1},
+        ProfileRecord{name: "beta", count: 2}
+    ];
+    print(transform(records[0]));
+    print(transform(records[1]));
+}

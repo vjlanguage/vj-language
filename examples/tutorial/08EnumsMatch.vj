@@ -1,0 +1,37 @@
+/// @file 08EnumsMatch.vj
+/// @brief Pattern matching with enums
+/// @category Basic Examples
+enum Color {
+    Red,
+    Green,
+    Blue
+}
+
+func testColorMatch() -> string {
+    let c = Color::Blue;
+    return match c {
+        Color::Red => "red",
+        Color::Green => "green",
+        Color::Blue => "blue",
+        _ => "unknown"
+    };
+}
+
+func testNumbers() -> string {
+    let num = 2;
+    return match num {
+        1 => "one",
+        2 => "two",
+        3 => "three",
+        _ => "other"
+    };
+}
+
+func main() {
+    println("=== Match Expression Test ===");
+    let name = testColorMatch();
+    println("Color name: " + name);
+    let numName = testNumbers();
+    println("Number name: " + numName);
+    println("\nMatch expressions working!");
+}

@@ -1,0 +1,15 @@
+// VLDD-005: object is semantic-only; runtime identity is the dynamic object tag.
+func main() -> int {
+    let o: object = { n: 1 }
+    let a: any = o
+    let back: object = a as object
+    let n: int = back.n as int
+    if n != 1 {
+        print("roundtrip mismatch")
+        return 1
+    }
+    print("ok")
+    return 0
+}
+
+main()

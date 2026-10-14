@@ -1,0 +1,33 @@
+/// P3-01 async: awaiting a Promise must preserve the canonical Result value.
+
+import { Result } from "std.result"
+import task from "std.task"
+
+async func successfulResult() -> Result<int, string> {
+    let timer = task.timer(1)
+    let value: any = await timer
+    task.close(timer)
+    return Result::Ok(value as int)
+}
+
+async func retryableResult() -> Result<int, string> {
+    return Result::Err("retry")
+}
+
+async func main() -> int {
+    let success = await successfulResult()
+    let retry = await retryableResult()
+
+    let successCheck = match success {
+        Result::Ok(value) => value == 1 ? 0 : 1,
+        _ => 1,
+    }
+    let retryCheck = match retry {
+        Result::Err(message) => message == "retry" ? 0 : 1,
+        _ => 1,
+    }
+    assert(successCheck == 0, "await must preserve successful Result payload")
+    assert(retryCheck == 0, "await must preserve retryable Result payload")
+    println("STD_RESULT_ASYNC_OK")
+    return 0
+}

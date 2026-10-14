@@ -1,0 +1,26 @@
+enum Signal<T> {
+    Idle,
+    Value(T),
+    Pair(int, string),
+    Record { code: int, label: string }
+}
+
+func score(signal: Signal<int>) -> int {
+    return match signal {
+        Signal::Idle => 1,
+        Signal::Value(value) => value,
+        Signal::Pair(code, label) => code + len(label),
+        Signal::Record { code, label } => code + len(label),
+        _ => 0,
+    }
+}
+
+func main() -> int {
+    assert(score(Signal::Idle) == 1, "unit enum declaration contract")
+    assert(score(Signal::Value(7)) == 7, "tuple enum declaration contract")
+    assert(score(Signal::Pair(8, "pair")) == 12, "multi-field enum declaration contract")
+    assert(score(Signal::Record(9, "record")) == 15, "record enum declaration contract")
+    return 0
+}
+
+main()

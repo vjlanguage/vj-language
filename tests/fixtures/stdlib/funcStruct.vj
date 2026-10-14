@@ -1,0 +1,66 @@
+/// NON-GA QUARANTINE: internal fixture module.
+/// Fixture-only exports in this file stay outside public stdlib entrypoints and the Stage 9 GA naming scope.
+/// Bug test: struct with function fields cross-module
+
+func defaultHandler(x: string) -> string {
+    return "default";
+}
+
+// Struct with NO function fields
+export struct NoFunc {
+    a: string,
+    b: string,
+    c: int
+}
+
+export func nofuncGetC(s: NoFunc) -> int {
+    return s.c;
+}
+
+// Struct with ONE function field
+export struct OneFunc {
+    a: string,
+    b: string,
+    handler: func(string) -> string,
+    c: int
+}
+
+export func onefuncCreate() -> OneFunc {
+    return OneFunc {
+        a: "",
+        b: "",
+        handler: defaultHandler,
+        c: 0
+    };
+}
+
+export func onefuncGetC(s: OneFunc) -> int {
+    return s.c;
+}
+
+export func onefuncGetA(s: OneFunc) -> string {
+    return s.a;
+}
+
+// Struct with MULTIPLE function fields
+export struct MultiFunc {
+    a: string,
+    h1: func(string) -> string,
+    b: string,
+    h2: func(string) -> string,
+    c: int
+}
+
+export func multifuncCreate() -> MultiFunc {
+    return MultiFunc {
+        a: "",
+        h1: defaultHandler,
+        b: "",
+        h2: defaultHandler,
+        c: 0
+    };
+}
+
+export func multifuncGetC(s: MultiFunc) -> int {
+    return s.c;
+}

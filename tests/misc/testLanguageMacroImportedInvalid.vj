@@ -1,0 +1,5 @@
+import { providerOnly } from "./languageMacroModuleLocalProvider"
+
+func main() -> int {
+    return @providerOnly(1)
+}

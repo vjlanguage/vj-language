@@ -1,0 +1,7 @@
+let absent: string? = null
+async func pause() -> int { return 0 }
+async func main() -> int {
+    await pause()
+    if absent != null { return -1 }
+    return 42
+}

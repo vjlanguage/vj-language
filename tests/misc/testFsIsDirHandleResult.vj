@@ -1,0 +1,41 @@
+/// P3-01 filesystem resource boundary: isDirHandleResult preserves kind.
+import fs from "std.fs"
+import { Result } from "std.result"
+
+func assertKind(result: Result<bool, object>, expected: bool, message: string) {
+    match result {
+        Result::Ok(value) => { assert(value == expected, message) },
+        Result::Err(error) => { assert(false, message) },
+        _ => { assert(false, message) }
+    }
+}
+
+func main() -> int {
+    let filePath = fs.tempFileChecked("vj-is-dir-handle-result-file-", ".tmp")
+    let fileOpened: Result<any, object> = fs.openResult(filePath, "w+")
+    match fileOpened {
+        Result::Ok(handle) => {
+            assertKind(fs.isDirHandleResult(handle), false, "file must report Ok(false)")
+            assert(fs.close(handle), "file handle must close")
+            assertKind(fs.isDirHandleResult(handle), false, "closed file must retain non-directory kind")
+        },
+        Result::Err(error) => { assert(false, "temporary file must open") },
+        _ => { assert(false, "openResult must produce a Result variant") }
+    }
+    assert(fs.deleteChecked(filePath), "temporary file cleanup must succeed")
+
+    let dirPath = fs.tempDirChecked("vj-is-dir-handle-result-dir-")
+    let dirOpened: Result<any, object> = fs.openDirResult(dirPath)
+    match dirOpened {
+        Result::Ok(handle) => {
+            assertKind(fs.isDirHandleResult(handle), true, "directory must report Ok(true)")
+            assert(fs.close(handle), "directory handle must close")
+            assertKind(fs.isDirHandleResult(handle), true, "closed directory must retain directory kind")
+        },
+        Result::Err(error) => { assert(false, "temporary directory must open") },
+        _ => { assert(false, "openDirResult must produce a Result variant") }
+    }
+    assert(fs.deleteChecked(dirPath), "temporary directory cleanup must succeed")
+    print("FS_IS_DIR_HANDLE_RESULT_OK")
+    return 0
+}

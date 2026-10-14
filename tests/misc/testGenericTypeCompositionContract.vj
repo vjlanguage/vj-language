@@ -1,0 +1,29 @@
+struct TypeBox<T> {
+    value: T
+}
+
+type Nested<T> = TypeBox<[T?]>;
+type CallbackShape<T> = fn(TypeBox<*int>, TypeBox<&int>) -> T?;
+
+func inspectNested<T>(value: Nested<T>) -> int {
+    if value.value[0] != null {
+        return 7
+    }
+    return 0
+}
+
+func acceptsComposedTypes(
+    pointer: TypeBox<*int>,
+    reference: TypeBox<&int>,
+    optional: TypeBox<(*int)?>,
+    callback: CallbackShape<int>
+) -> int {
+    return 11
+}
+
+func main() -> int {
+    let nested: Nested<int> = TypeBox { value: [7, null] }
+    let result = inspectNested(nested)
+    assert(result == 7, "nested generic array and optional argument should preserve type")
+    return 0
+}

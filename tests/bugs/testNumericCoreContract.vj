@@ -1,0 +1,26 @@
+func main() -> int {
+    let maximum: int = 9223372036854775807;
+    let minimum: int = maximum + 1;
+    assert(minimum == -9223372036854775808, "minimum signed integer literal is representable");
+    assert(minimum < 0, "int addition wraps at 64 bits");
+    assert(minimum - 1 == maximum, "int subtraction wraps at 64 bits");
+    assert(maximum * 2 == -2, "int multiplication wraps at 64 bits");
+    assert(-minimum == minimum,
+           "integer negation wraps at 64 bits");
+
+    assert(-7 / 3 == -2, "integer division truncates toward zero");
+    assert(-7 % 3 == -1, "integer remainder follows the dividend sign");
+    assert(minimum / -1 == minimum,
+           "minimum integer division wraps at 64 bits");
+    assert(minimum % -1 == 0,
+           "minimum integer remainder is defined");
+
+    assert(1 << 63 == minimum, "left shift uses 64-bit wrapping bits");
+    let shiftedNegative: int = -8 >> 2;
+    assert(shiftedNegative == -2, "right shift preserves the sign bit");
+
+    let mixed: float = 2 + 0.5;
+    assert(mixed == 2.5, "mixed numeric arithmetic promotes int to float");
+    assert(3 < 3.5, "mixed numeric comparison uses float semantics");
+    return 0;
+}

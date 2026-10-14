@@ -1,0 +1,8 @@
+import { rateLimitConsume } from "intrinsic.http"
+import { writeStdout } from "intrinsic.io"
+
+func main() -> int {
+    let decision = rateLimitConsume("scope", "address", 0, 2)
+    writeStdout("UNEXPECTED_SIDE_EFFECT")
+    return decision.remaining
+}

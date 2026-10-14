@@ -1,0 +1,38 @@
+/// Node.js usage parity: await inside for and try/catch.
+/// Ordering and failure propagation must match ordinary control flow.
+
+import task from "std.task";
+
+async func tick() -> int {
+    let timer = task.timer(5);
+    let value = await timer;
+    task.close(timer);
+    return value as int;
+}
+
+async func failStep() -> int {
+    throw "await failure";
+}
+
+async func main() -> int {
+    mut sum = 0;
+    for (let mut i = 0; i < 3; i = i + 1) {
+        let one = await tick();
+        sum = sum + (one as int);
+    }
+    assert(sum == 3, "for-loop await must accumulate timer results");
+
+    mut caught = false;
+    try {
+        let ignored: any = await failStep();
+        assert(false, "failed await must not return a value");
+        assert(ignored == null, "unreachable after failed await");
+    } catch (error) {
+        assert(error == "await failure", "await must preserve thrown value");
+        caught = true;
+    }
+    assert(caught, "try/catch around await must catch");
+
+    println("ASYNC_AWAIT_CONTROL_FLOW_OK");
+    return 0;
+}

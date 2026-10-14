@@ -1,0 +1,39 @@
+struct NumberBox {
+    value: int,
+
+    func operator-(self: NumberBox) -> NumberBox {
+        return NumberBox { value: -self.value }
+    }
+
+    func operator!(self: NumberBox) -> bool {
+        return self.value == 0
+    }
+
+    func operator~(self: NumberBox) -> NumberBox {
+        return NumberBox { value: ~self.value }
+    }
+
+    func operator[](self: NumberBox, index: int) -> int {
+        return self.value + index
+    }
+
+    func operator==(self: NumberBox, other: NumberBox) -> bool {
+        return self.value == other.value
+    }
+}
+
+func main() -> int {
+    let value = NumberBox { value: 5 }
+    let negative = -value
+    let inverted = ~value
+    assert(negative.value == -5, "operator- returns the negated field")
+    assert(inverted.value == ~5, "operator~ returns the bitwise-inverted field")
+    let zero = NumberBox { value: 0 }
+    assert((!zero) == true, "operator! recognizes a zero value")
+    assert((!value) == false, "operator! rejects a nonzero value")
+    assert(value[7] == 12, "operator[] receives and applies the index")
+    let same = NumberBox { value: 5 }
+    assert(value == same, "operator== compares user-defined values")
+
+    return 0
+}

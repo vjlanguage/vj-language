@@ -1,0 +1,43 @@
+// Test defer statement functionality
+func testBasicDefer() {
+    print("Start");
+    defer print("Deferred\n");
+    print("End");
+}
+
+func testMultipleDefer() {
+    print("\n=== Multiple Defer (LIFO) ===");
+    defer print("First defer\n");
+    defer print("Second defer\n");
+    defer print("Third defer\n");
+    print("Function body\n");
+}
+
+func testDeferWithReturn() {
+    print("\n=== Defer with Return ===");
+    defer print("Cleanup executed\n");
+    print("Before return");
+    return;
+}
+
+func testDeferNestedScopes() {
+    print("\n=== Nested Scopes ===");
+    defer print("Outer defer 1\n");
+    {
+        defer print("Inner defer\n");
+        print("Inside block\n");
+    }
+    defer print("Outer defer 2\n");
+    print("After block\n");
+}
+
+func main() {
+    print("=== Defer Statement Tests ===\n");
+    testBasicDefer();
+    testMultipleDefer();
+    testDeferWithReturn();
+    testDeferNestedScopes();
+    print("\n=== All Tests Complete ===");
+}
+
+main();

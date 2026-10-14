@@ -1,0 +1,14 @@
+activity mapNullableObject(value: any) -> object? effect external;
+
+activity reduceNullableObject(left: object?, right: object?) -> object? effect local {
+    return left;
+}
+
+activity consume(value: int) effect external;
+
+func release() {
+    map item in records as nullableObjectValues:
+        mapNullableObject(item);
+    reduce nullableObjectValues with reduceNullableObject as totalNullableObject
+    consume(totalNullableObject);
+}

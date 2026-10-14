@@ -1,0 +1,7 @@
+import { createApp, getEnv } from "vj-express/app";
+
+func main() -> int {
+    let app = createApp();
+    assert(getEnv(app) == "development", "createApp defaults to development");
+    return 0;
+}

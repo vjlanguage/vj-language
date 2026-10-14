@@ -1,0 +1,4 @@
+func release() {
+    input message: string;
+    publish message as published;
+}

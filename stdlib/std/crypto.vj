@@ -1,0 +1,142 @@
+/// Standard library crypto module
+/// Wraps vj/crypto.hpp — new code should prefer Ed25519 / EdDSA JWT.
+/// See docs/design/crypto-selection.md for algorithm choice.
+
+/// SHA-256 digest as lowercase hex (64 chars).
+export func sha256Hex(data: string) -> string {
+    return _crypto_sha256_hex(data)
+}
+
+/// Generate Ed25519 key pair as `"<public_hex>|<secret_hex>"` (32- and 64-byte keys).
+export func ed25519KeypairHex() -> string {
+    return _crypto_ed25519_keypair()
+}
+
+/// Sign compact JWT with EdDSA (Ed25519). Pass empty header for default `{"alg":"EdDSA","typ":"JWT"}`.
+export func jwtSignEddsa(secret_key_hex: string, payload_json: string, header_json: string) -> string {
+    return _crypto_jwt_sign_eddsa(secret_key_hex, payload_json, header_json)
+}
+
+/// Extract the authenticated JWT header key id. Returns empty for malformed or
+/// missing-kid tokens; callers must still verify the signature and claims.
+export func jwtHeaderKid(jwt: string) -> string {
+    return _crypto_jwt_header_kid(jwt)
+}
+
+/// Return the compact JSON payload for policy validation. Signature and claim
+/// validation must still be performed before trusting the returned fields.
+export func jwtPayloadJson(jwt: string) -> string {
+    return _crypto_jwt_payload_json(jwt)
+}
+
+/// Verify EdDSA JWT signature only (no exp/iss/aud checks).
+export func jwtVerifyEddsa(public_key_hex: string, jwt: string) -> bool {
+    return _crypto_jwt_verify_eddsa(public_key_hex, jwt)
+}
+
+/// Validate EdDSA JWT signature and claims. Returns 0 on success (see crypto.h VjJwtStatus).
+export func jwtValidateEddsa(public_key_hex: string, jwt: string, now_unix: int,
+                               expected_iss: string, expected_aud: string,
+                               leeway_sec: int, require_exp: bool) -> int {
+    return _crypto_jwt_validate_eddsa(public_key_hex, jwt, now_unix,
+                                      expected_iss, expected_aud, leeway_sec, require_exp)
+}
+
+/// Stable internal names for VjJwtStatus values. Callers must map these to
+/// safe public errors rather than exposing parser, key, or token details.
+export func jwtValidationStatusName(status: int) -> string {
+    if status == 0 { return "ok"; }
+    if status == 1 { return "format"; }
+    if status == 2 { return "algorithm"; }
+    if status == 3 { return "signature"; }
+    if status == 4 { return "expired"; }
+    if status == 5 { return "not_yet_valid"; }
+    if status == 6 { return "issuer"; }
+    if status == 7 { return "audience"; }
+    if status == 8 { return "payload"; }
+    if status == 9 { return "required_claim"; }
+    return "unknown";
+}
+
+/// Verify HS256 JWT (legacy interop).
+export func jwtVerifyHs256(secret: string, jwt: string) -> bool {
+    return _crypto_jwt_verify_hs256(secret, jwt)
+}
+
+/// Verify HS384 JWT (legacy interop).
+export func jwtVerifyHs384(secret: string, jwt: string) -> bool {
+    return _crypto_jwt_verify_hs384(secret, jwt)
+}
+
+/// Verify HS512 JWT (legacy interop).
+export func jwtVerifyHs512(secret: string, jwt: string) -> bool {
+    return _crypto_jwt_verify_hs512(secret, jwt)
+}
+
+/// Verify RS256 JWT using RSA public key PEM (legacy interop).
+export func jwtVerifyRs256(public_pem: string, jwt: string) -> bool {
+    return _crypto_jwt_verify_rs256(public_pem, jwt)
+}
+
+/// Sign RS256 JWT. Empty password for unencrypted PKCS#8 PEM; empty header for default RS256 header.
+export func jwtSignRs256(private_pem: string, password: string, payload_json: string,
+                           header_json: string) -> string {
+    return _crypto_jwt_sign_rs256(private_pem, password, payload_json, header_json)
+}
+
+/// RSA-OAEP SHA-256 encrypt; returns base64 ciphertext. Optional label (empty for none).
+export func rsaOaepEncrypt(public_pem: string, plaintext: string, label: string) -> string {
+    return _crypto_rsa_oaep_encrypt(public_pem, plaintext, label)
+}
+
+/// RSA-OAEP SHA-256 decrypt from base64 ciphertext. Optional label must match encryption.
+export func rsaOaepDecrypt(private_pem: string, password: string, ciphertext_b64: string,
+                             label: string) -> string {
+    return _crypto_rsa_oaep_decrypt(private_pem, password, ciphertext_b64, label)
+}
+
+/// RSA-OAEP SHA-1 encrypt (legacy interop only). Returns base64 ciphertext.
+export func rsaOaepSha1Encrypt(public_pem: string, plaintext: string, label: string) -> string {
+    return _crypto_rsa_oaep_sha1_encrypt(public_pem, plaintext, label)
+}
+
+/// RSA-OAEP SHA-1 decrypt from base64 ciphertext (legacy interop only).
+export func rsaOaepSha1Decrypt(private_pem: string, password: string, ciphertext_b64: string,
+                                  label: string) -> string {
+    return _crypto_rsa_oaep_sha1_decrypt(private_pem, password, ciphertext_b64, label)
+}
+
+/// PKCS#1 v1.5 RSA encrypt (legacy interop only; prefer OAEP-SHA256). Returns base64 ciphertext.
+export func rsaPkcs1Encrypt(public_pem: string, plaintext: string) -> string {
+    return _crypto_rsa_pkcs1_encrypt(public_pem, plaintext)
+}
+
+/// PKCS#1 v1.5 RSA decrypt from base64 ciphertext (legacy interop only).
+export func rsaPkcs1Decrypt(private_pem: string, password: string, ciphertext_b64: string) -> string {
+    return _crypto_rsa_pkcs1_decrypt(private_pem, password, ciphertext_b64)
+}
+
+/// Hash a password with bcrypt. Work factor defaults to 12 when outside 4..31.
+export func bcryptHash(password: string, workFactor: int) -> string {
+    return _crypto_bcrypt_hash(password, workFactor)
+}
+
+/// Verify a bcrypt password hash with constant-time comparison.
+export func bcryptVerify(password: string, hash: string) -> bool {
+    return _crypto_bcrypt_verify(password, hash)
+}
+
+/// Generate a URL-safe NanoID (21 chars, ai/nanoid compatible).
+export func nanoid() -> string {
+    return _crypto_nanoid()
+}
+
+/// Generate a lowercase UUID v4 string.
+export func uuid() -> string {
+    return _crypto_uuid()
+}
+
+/// Generate cryptographically random bytes (CSPRNG). Returns Bytes or null on failure.
+export func randomBytes(length: int) -> any {
+    return _crypto_random_bytes(length)
+}

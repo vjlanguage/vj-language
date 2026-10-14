@@ -1,0 +1,21 @@
+func main() -> int {
+    let word1 = "VJ";
+    let word2 = "is";
+    let word3 = "awesome";
+
+    let step1 = word1 + " ";
+    let step2 = step1 + word2;
+    let step3 = step2 + " ";
+    let step4 = step3 + word3;
+    let step5 = step4 + "!";
+    let sentence = word1 + " " + word2 + " " + word3 + "!";
+
+    assert(step1 == "VJ ", "first concatenation preserves trailing space");
+    assert(step2 == "VJ is", "second concatenation appends middle word");
+    assert(step3 == "VJ is ", "third concatenation preserves separator spacing");
+    assert(step4 == "VJ is awesome", "fourth concatenation appends final word");
+    assert(step5 == "VJ is awesome!", "fifth concatenation appends punctuation");
+    assert(sentence == "VJ is awesome!", "single chained concatenation preserves order");
+
+    return 0;
+}

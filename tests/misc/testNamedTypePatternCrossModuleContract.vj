@@ -1,0 +1,16 @@
+import { ImportedId, makeImportedId } from "./namedTypePatternCrossModuleHelper"
+
+func classify(value: ImportedId) -> int {
+    return match value {
+        ImportedId(number) => number + 1,
+        _ => 0,
+    }
+}
+
+func main() -> int {
+    assert(classify(makeImportedId()) == 42,
+           "cross-module named type-pattern alias mismatch")
+    return 0
+}
+
+main()

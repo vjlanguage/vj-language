@@ -1,0 +1,38 @@
+/// F-P3-05: Promise.any — first fulfill; all-reject AggregateError-like.
+
+import promise from "std.promise";
+import eventLoop from "std.eventLoop";
+import array from "std.array";
+
+func main() -> int {
+    let empty = promise.any([]);
+    assert(promise.state(empty) == "rejected", "any([]) must reject");
+    let emptyErr = promise.result(empty) as promise.AggregateError;
+    assert(emptyErr.name == "AggregateError", "any([]) AggregateError name");
+    assert(array.len(emptyErr.errors) == 0, "any([]) empty errors");
+
+    let pending = promise.create((resolve: any, reject: any) => {
+        let _r = resolve;
+        let _j = reject;
+    });
+    let winner = promise.resolve(13);
+    let raced = promise.any([pending, winner, promise.reject(1)]);
+    eventLoop.drainOnce();
+    assert(promise.state(raced) == "fulfilled", "any takes first fulfill");
+    assert(promise.result(raced) == 13, "any exposes first value");
+
+    let allBad = promise.any([
+        promise.reject(1),
+        promise.reject(2),
+    ]);
+    eventLoop.drainOnce();
+    assert(promise.state(allBad) == "rejected", "any all-reject must reject");
+    let agg = promise.result(allBad) as promise.AggregateError;
+    assert(agg.name == "AggregateError", "all-reject AggregateError name");
+    assert(array.len(agg.errors) == 2, "all-reject errors length");
+    assert(array.getAt(agg.errors, 0) == 1, "errors[0]");
+    assert(array.getAt(agg.errors, 1) == 2, "errors[1]");
+
+    println("PROMISE_ANY_OK");
+    return 0;
+}

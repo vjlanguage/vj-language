@@ -1,0 +1,6 @@
+import { sourceValue } from "./reexportContractSource"
+import { sourceValue } from "./reexportContractSource"
+
+func main() -> int {
+    return sourceValue()
+}

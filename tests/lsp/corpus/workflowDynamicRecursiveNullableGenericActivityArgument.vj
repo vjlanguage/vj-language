@@ -1,0 +1,15 @@
+struct Tree<T> {
+    value: T?,
+    children: [Tree<T>?]?,
+}
+
+func makeTree() -> Tree<int> {
+    return Tree { value: 41, children: [Tree { value: null, children: null }, null] };
+}
+
+activity consume(payload: Tree<int>?) effect external;
+
+func release() {
+    input position: int;
+    consume() with (makeTree().children[position]);
+}

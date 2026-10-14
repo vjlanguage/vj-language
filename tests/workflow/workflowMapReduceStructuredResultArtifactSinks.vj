@@ -1,0 +1,108 @@
+import { ImportedEnvelope as Envelope } from "./importedGenericSchema"
+
+import { ImportedTree as Tree } from "./importedRecursiveGenericSchema"
+
+import { ImportedObjectEnvelope as ObjectEnvelope } from "./importedGenericObjectSchema"
+
+import { ImportedEnvelopeAlias as EnvelopeAlias } from "./importedGenericAliasSchema"
+
+struct Payload {
+    value: int,
+}
+
+struct Order {
+    id: int,
+}
+
+struct LocalEnvelope<T> {
+    value: T,
+    history: [T],
+}
+
+struct LocalTree<T> {
+    value: T,
+    children: [LocalTree<T>],
+}
+
+activity mapObject(value: any) -> object effect external;
+
+activity mapPayload(value: any) -> Payload effect external;
+
+activity mapEnvelope(value: any) -> LocalEnvelope<Order> effect external;
+
+activity mapTree(value: any) -> LocalTree<int> effect external;
+
+activity mapImportedEnvelope(value: any) -> Envelope<Order> effect external;
+
+activity mapImportedTree(value: any) -> Tree<int> effect external;
+
+activity mapImportedObjectEnvelope(value: any) -> ObjectEnvelope<Order> effect external;
+
+activity mapImportedAlias(value: any) -> EnvelopeAlias<Order> effect external;
+
+activity mergeObject(left: object, right: object) -> object effect local {
+    return left;
+}
+
+activity mergePayload(left: Payload, right: Payload) -> Payload effect local {
+    return left;
+}
+
+activity mergeEnvelope(left: LocalEnvelope<Order>, right: LocalEnvelope<Order>) -> LocalEnvelope<Order> effect local {
+    return left;
+}
+
+activity mergeTree(left: LocalTree<int>, right: LocalTree<int>) -> LocalTree<int> effect local {
+    return left;
+}
+
+activity mergeImportedEnvelope(left: Envelope<Order>, right: Envelope<Order>) -> Envelope<Order> effect local {
+    return left;
+}
+
+activity mergeImportedTree(left: Tree<int>, right: Tree<int>) -> Tree<int> effect local {
+    return left;
+}
+
+activity mergeImportedObjectEnvelope(left: ObjectEnvelope<Order>, right: ObjectEnvelope<Order>) -> ObjectEnvelope<Order> effect local {
+    return left;
+}
+
+activity mergeImportedAlias(left: EnvelopeAlias<Order>, right: EnvelopeAlias<Order>) -> EnvelopeAlias<Order> effect local {
+    return left;
+}
+
+func release() {
+    map item in records as objectValues:
+        mapObject(item);
+    reduce objectValues with mergeObject as totalObject
+    artifact packagedReducedObject from totalObject;
+    map item in records as payloadValues:
+        mapPayload(item);
+    reduce payloadValues with mergePayload as totalPayload
+    artifact packagedReducedPayload from totalPayload;
+    map item in records as envelopeValues:
+        mapEnvelope(item);
+    reduce envelopeValues with mergeEnvelope as totalEnvelope
+    artifact packagedReducedEnvelope from totalEnvelope;
+    map item in records as treeValues:
+        mapTree(item);
+    reduce treeValues with mergeTree as totalTree
+    artifact packagedReducedTree from totalTree;
+    map item in records as importedEnvelopeValues:
+        mapImportedEnvelope(item);
+    reduce importedEnvelopeValues with mergeImportedEnvelope as totalImportedEnvelope
+    artifact packagedImportedEnvelope from totalImportedEnvelope;
+    map item in records as importedTreeValues:
+        mapImportedTree(item);
+    reduce importedTreeValues with mergeImportedTree as totalImportedTree
+    artifact packagedImportedTree from totalImportedTree;
+    map item in records as importedObjectEnvelopeValues:
+        mapImportedObjectEnvelope(item);
+    reduce importedObjectEnvelopeValues with mergeImportedObjectEnvelope as totalImportedObjectEnvelope
+    artifact packagedImportedObjectEnvelope from totalImportedObjectEnvelope;
+    map item in records as importedAliasValues:
+        mapImportedAlias(item);
+    reduce importedAliasValues with mergeImportedAlias as totalImportedAlias
+    artifact packagedImportedAlias from totalImportedAlias;
+}

@@ -1,0 +1,10 @@
+{
+  "name": "vj-example-project",
+  "version": "0.1.0",
+  "description": "Example VJ project",
+  "main": "main.vj",
+  "scripts": {
+    "start": "vj run main.vj",
+    "test": "vj test"
+  }
+}

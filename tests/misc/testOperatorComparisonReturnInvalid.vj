@@ -1,0 +1,6 @@
+struct Value {
+    value: int,
+    func operator==(self: Value, other: Value) -> int {
+        return self.value
+    }
+}

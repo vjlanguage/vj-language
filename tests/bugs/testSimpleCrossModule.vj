@@ -1,0 +1,8 @@
+import { createRouter } from "vj-express/routerCore";
+
+func main() -> int {
+    let router = createRouter();
+    assert(router.routeCount == 0, "cross-module router import should construct an empty router");
+    assert(router.count == 0, "cross-module router import should preserve canonical count field");
+    return 0;
+}

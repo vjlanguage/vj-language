@@ -1,0 +1,6 @@
+import { JsonValue, JsonField } from "std.jsonValue"
+func main() -> int {
+    let field = JsonField { key: "answer", value: JsonValue::Integer(42) }
+    let object = JsonValue::Object([field])
+    return 42
+}

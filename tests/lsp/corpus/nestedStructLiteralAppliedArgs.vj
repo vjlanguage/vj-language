@@ -1,0 +1,15 @@
+struct Leaf<T> {
+    value: T,
+}
+
+struct BoxT<T> {
+    value: T,
+}
+
+func main() {
+    let openBox = BoxT { value: { field: 1 } };
+    let openPayload = openBox.value;
+    let box = BoxT { value: Leaf { value: 1 } };
+    let payload = box.value;
+    let result = payload.value;
+}

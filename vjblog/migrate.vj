@@ -1,0 +1,21 @@
+import fs from "std.fs";
+import string from "std.string";
+import io from "std.io";
+import env from "std.env";
+import schema from "vjblog/src/db/schemaTyped";
+
+async func main() -> int {
+    mut root = string.trim(env.get("VJBLOG_ROOT"));
+    if string.len(root) == 0 { root = fs.entryDirectory(); }
+    root = fs.absolutePath(root);
+    let _ = fs.createDirectory(root);
+    let dataDir = string.concat(root, "/data");
+    let _data = fs.createDirectory(dataDir);
+    let dbUrl = string.concat("sqlite:", string.concat(dataDir, "/vjblog.db"));
+    if !(await schema.schemaBootstrap(dbUrl)) {
+        io.print("VJBlog migration or provisioning failed");
+        return 1;
+    }
+    io.print(string.concat("VJBlog schema ready: ", dbUrl));
+    return 0;
+}

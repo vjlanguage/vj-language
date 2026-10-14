@@ -1,0 +1,35 @@
+/// F-S2-02: deep sync calls before/around await still complete (native+VM).
+
+import eventLoop from "std.eventLoop";
+import promise from "std.promise";
+
+func deepAdd(n: int, acc: int) -> int {
+    if ((n as int) <= 0) {
+        return acc as int;
+    }
+    return deepAdd((n as int) - 1, (acc as int) + 1) as int;
+}
+
+async func work() -> int {
+    println("IN");
+    let depth = deepAdd(128, 0);
+    assert((depth as int) == 128, "deep sync before await");
+    let hop = await 1;
+    let depth2 = deepAdd(64, hop as int);
+    assert((depth2 as int) == 65, "deep sync after await");
+    let settled = await promise.resolve(depth2);
+    assert((settled as int) == 65, "await after deep");
+    println("AFTER");
+    return settled as int;
+}
+
+func main() -> int {
+    println("START");
+    let p = work();
+    println("GOT");
+    eventLoop.drainUntilIdle();
+    assert(promise.state(p) == "fulfilled", "work promise fulfilled");
+    assert((promise.result(p) as int) == 65, "work result");
+    println("NATIVE_AWAIT_DEEP_STACK_OK");
+    return 0;
+}

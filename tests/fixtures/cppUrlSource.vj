@@ -1,0 +1,16 @@
+import url from "std.url";
+
+func main() -> int {
+    let query = url.parseQuery("?a=one&a=two&space=x+y&utf=%C3%A9&bad=%E0%A4&literal=%ZZ&eq=x=y&&empty");
+    if query.length != 8 { return 1; }
+    let duplicates = url.getAll(query, "a");
+    if duplicates.length != 2 || duplicates[0] != "one" || duplicates[1] != "two" { return 2; }
+    if url.first(query, "space") != "x y" { return 3; }
+    if url.first(query, "utf") != "é" { return 4; }
+    if url.first(query, "bad") != "�" { return 5; }
+    if url.first(query, "literal") != "%ZZ" { return 6; }
+    if url.first(query, "eq") != "x=y" { return 7; }
+    if url.positiveQueryInteger("42", 0) != 42 { return 8; }
+    if url.positiveQueryInteger("9007199254740992", 7) != 7 { return 9; }
+    return 42;
+}

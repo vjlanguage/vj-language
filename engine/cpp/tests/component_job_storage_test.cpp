@@ -1,0 +1,75 @@
+#include "vj/component_job_storage.hpp"
+#include <cassert>
+#include <stdexcept>
+#include <cstdlib>
+#include <new>
+#include <thread>
+#include <type_traits>
+using namespace vj::engine::cpp;
+// Deterministic failure injection applies only to this standalone test binary.
+thread_local int allocation_budget=-1;
+void* operator new(std::size_t bytes){
+    if(allocation_budget==0){allocation_budget=-1;throw std::bad_alloc{};}
+    if(allocation_budget>0)--allocation_budget;
+    if(auto* value=std::malloc(bytes?bytes:1))return value;throw std::bad_alloc{};
+}
+void* operator new[](std::size_t bytes){return ::operator new(bytes);}
+void operator delete(void* pointer)noexcept{std::free(pointer);}
+void operator delete[](void* pointer)noexcept{std::free(pointer);}
+void operator delete(void* pointer,std::size_t)noexcept{std::free(pointer);}
+void operator delete[](void* pointer,std::size_t)noexcept{std::free(pointer);}
+
+int main(){
+    for(int budget=0;budget<3;++budget){
+        ComponentJobStorage failing(64,8);allocation_budget=budget;bool failed=false;
+        try{(void)failing.push(4);}catch(const std::bad_alloc&){failed=true;}
+        allocation_budget=-1;assert(failed&&failing.depth()==0);
+        auto valid=failing.push(4);assert(valid&&failing.pop(*valid));
+    }
+
+    ComponentJobStorage stack(64,8),foreign(64,8);
+    bool thread_rejected=false;
+    std::thread other([&]{try{(void)stack.push(1);}catch(const std::logic_error&){thread_rejected=true;}});other.join();assert(thread_rejected);
+    auto first=stack.push(4);assert(first);assert(stack.retained_words()==8);assert(stack.retained_record_capacity()>=1);
+    std::uint64_t* address=nullptr;
+    stack.with_words(*first,[&](auto words){address=words.data();words[0]=42;});
+    allocation_budget=0;bool growth_failed=false;
+    try{(void)stack.push(12);}catch(const std::bad_alloc&){growth_failed=true;}
+    allocation_budget=-1;assert(growth_failed&&stack.depth()==1);
+    stack.with_words(*first,[&](auto words){assert(words.data()==address&&words[0]==42);});
+    auto second=stack.push(12);assert(second);
+    stack.with_words(*first,[&](auto words){assert(words.data()==address&&words[0]==42);});
+    allocation_budget=0;
+    stack.with_pair_words(*first,*second,[&](auto from,auto to){
+        to[0]=from[0];assert(!stack.pop(*second)&&!stack.push(1));
+    });
+    allocation_budget=-1;
+    stack.with_pair_words(*first,*first,[](auto a,auto b){assert(a.data()==b.data());});
+    std::size_t visited=0;
+    allocation_budget=0;
+    assert(stack.visit_words([&](const auto&,auto words){
+        static_assert(std::is_const_v<typename decltype(words)::element_type>);
+        ++visited;assert(words[0]==42);assert(!stack.pop(*second)&&!stack.push(1));return true;
+    }));
+    allocation_budget=-1;assert(visited==2);
+    visited=0;assert(!stack.visit_words([&](const auto&,auto){++visited;return false;}));assert(visited==1);
+    auto foreign_frame=foreign.push(1);assert(foreign_frame);
+    bool pair_rejected=false;try{stack.with_pair_words(*first,*foreign_frame,[](auto,auto){});}catch(const std::logic_error&){pair_rejected=true;}assert(pair_rejected);
+    bool reentry_rejected=false;
+    stack.visit_words([&](const auto&,auto){try{stack.with_words(*first,[](auto){});}catch(const std::logic_error&){reentry_rejected=true;}return true;});assert(reentry_rejected);
+    try{stack.with_pair_words(*first,*second,[](auto,auto){throw 1;});}catch(int){}
+    try{stack.visit_words([](const auto&,auto)->bool{throw 1;});}catch(int){}
+    assert(!stack.pop(*first));assert(!foreign.pop(*second));
+    bool rejected=false;try{foreign.with_words(*first,[](auto){});}catch(const std::logic_error&){rejected=true;}assert(rejected);
+    assert(stack.pop(*second));auto reused=stack.push(12);assert(reused);
+    assert(!stack.pop(*second));assert(!stack.push(65));
+    stack.with_words(*first,[&](auto words){assert(words[0]==42);assert(!stack.push(1));assert(!stack.pop(*reused));});
+    assert(stack.pop(*reused));assert(stack.pop(*first));assert(stack.depth()==0);
+    assert(stack.retained_words()>=20); // segmented capacity is retained while idle
+    auto zero=stack.push(0);assert(zero);stack.with_words(*zero,[](auto words){assert(words.empty());});assert(stack.pop(*zero));
+    ComponentJobStorage bounded(8,8,2);auto z1=bounded.push(0),z2=bounded.push(0);assert(z1&&z2&&!bounded.push(0));
+    bool threw=false;try{stack.with_words(*zero,[](auto){});}catch(const std::logic_error&){threw=true;}assert(threw);
+    auto exceptionFrame=stack.push(1);assert(exceptionFrame);
+    try{stack.with_words(*exceptionFrame,[](auto){throw 1;});}catch(int){}assert(stack.pop(*exceptionFrame));
+    auto full=stack.push(64);assert(full);assert(!stack.push(1));assert(stack.pop(*full));
+}

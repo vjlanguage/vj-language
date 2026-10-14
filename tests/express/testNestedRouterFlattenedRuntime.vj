@@ -1,0 +1,110 @@
+/// Regression: runtime dispatch relies on flattened routes and typed mount data.
+
+import string from "std/string";
+import json from "std/json";
+import { App, createApp } from "vj-express/app";
+import { appUseRouter, getRoute } from "vj-express/appRoutes";
+import { dispatchRequest } from "vj-express/appServer";
+import { Request, getParam } from "vj-express/request";
+import { Response, sendJson } from "vj-express/response";
+import { createRouter } from "vj-express/routerCore";
+import { addRouteFn, useRouter } from "vj-express/router";
+
+mut usersHandlerCalls = 0;
+mut infoHandlerCalls = 0;
+mut healthHandlerCalls = 0;
+mut lastUserId = "";
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected,
+        label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func resetState() -> void {
+    usersHandlerCalls = 0;
+    infoHandlerCalls = 0;
+    healthHandlerCalls = 0;
+    lastUserId = "";
+}
+
+func handleUser(req: Request, res: Response) -> void {
+    usersHandlerCalls = usersHandlerCalls + 1;
+    lastUserId = getParam(req, "id");
+    let body = json.object();
+    let _ = json.objectSet(body, "user", true);
+    sendJson(res, body);
+}
+
+func handleInfo(req: Request, res: Response) -> void {
+    let _ = req.path;
+    infoHandlerCalls = infoHandlerCalls + 1;
+    let body = json.object();
+    let _ = json.objectSet(body, "info", true);
+    sendJson(res, body);
+}
+
+func handleHealth(req: Request, res: Response) -> void {
+    let _ = req.path;
+    healthHandlerCalls = healthHandlerCalls + 1;
+    let body = json.object();
+    let _ = json.objectSet(body, "health", true);
+    sendJson(res, body);
+}
+
+func makeHttpEvent(path: string) -> string {
+    return "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"" + path + "\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}";
+}
+
+func createUsersRouter() -> App {
+    let users = createRouter();
+    let users2 = addRouteFn(users, "GET", "/list", handleInfo);
+    let users3 = addRouteFn(users2, "GET", "/:id", handleUser);
+
+    let v1 = createRouter();
+    let v12 = useRouter(v1, "/users", users3);
+    let v13 = addRouteFn(v12, "GET", "/info", handleInfo);
+
+    let app = createApp();
+    let app2 = getRoute(app, "/health", handleHealth);
+    return appUseRouter(app2, "/v1", v13);
+}
+
+func testFlattenedNestedParamRoute() -> void {
+    resetState();
+    let app = createUsersRouter();
+    let handled = dispatchRequest(app, makeHttpEvent("/v1/users/42"));
+    expectTrue("flattened nested param dispatch returns", handled);
+    expectEqualInt("nested param route runs once", usersHandlerCalls, 1);
+    expectEqual("flattened nested param preserved", lastUserId, "42");
+}
+
+func testFlattenedNestedStaticRoute() -> void {
+    resetState();
+    let app = createUsersRouter();
+    let handled = dispatchRequest(app, makeHttpEvent("/v1/info"));
+    expectTrue("flattened nested static dispatch returns", handled);
+    expectEqualInt("flattened nested static route runs once", infoHandlerCalls, 1);
+}
+
+func testFlattenedTopLevelRoute() -> void {
+    resetState();
+    let app = createUsersRouter();
+    let handled = dispatchRequest(app, makeHttpEvent("/health"));
+    expectTrue("flattened top-level dispatch returns", handled);
+    expectEqualInt("flattened top-level route runs once", healthHandlerCalls, 1);
+}
+
+func main() -> int {
+    testFlattenedNestedParamRoute();
+    testFlattenedNestedStaticRoute();
+    testFlattenedTopLevelRoute();
+    return 0;
+}

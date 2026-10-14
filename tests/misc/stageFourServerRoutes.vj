@@ -1,0 +1,23 @@
+/// Cross-module helpers for the Stage Four durable server (VJLANG-LT-029.3).
+/// Keep route constants and reply formatting on a named export boundary.
+import string from "std.string"
+
+export func usersRoute() -> string {
+    return "/users"
+}
+
+export func errorRoute() -> string {
+    return "/error"
+}
+
+export func missingRoute() -> string {
+    return "/missing"
+}
+
+export func formatOk(status: int) -> string {
+    return "OK " + string.str(status)
+}
+
+export func formatErr(status: int) -> string {
+    return "ERR " + string.str(status)
+}

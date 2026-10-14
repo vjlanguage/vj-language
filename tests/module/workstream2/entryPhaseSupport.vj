@@ -1,0 +1,11 @@
+import { leafPhaseValue } from "./entryPhaseLeaf";
+
+let phaseBase = 21;
+
+func phaseLocalHelper() -> int {
+    return leafPhaseValue() + phaseBase;
+}
+
+export func phaseEntryValue() -> int {
+    return phaseLocalHelper() + 1;
+}

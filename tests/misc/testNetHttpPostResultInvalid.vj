@@ -1,0 +1,18 @@
+/// P3-01 network boundary: POST transport failure is a typed Err payload,
+/// not the legacy empty-string sentinel.
+import { Result } from "std.result"
+import std.net as net
+
+func main() -> int {
+    let result = net.httpPostResult(
+        "http://127.0.0.1:18128/missing", "request-body", "text/plain")
+    return match result {
+        Result::Err(error) =>
+            error.domain == "net" &&
+            error.code == "transport" &&
+            error.operation == "httpPost" &&
+            error.url == "http://127.0.0.1:18128/missing" ? 0 : 1,
+        Result::Ok(body) => body == "" ? 2 : 3,
+        _ => 4,
+    }
+}

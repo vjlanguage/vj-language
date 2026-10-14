@@ -1,0 +1,12 @@
+func acceptsNullable(value: int?) -> bool {
+    return value == null
+}
+
+func main() -> int {
+    let value = null;
+    assert(acceptsNullable(value), "null value preserves nullable compatibility")
+    assert(acceptsNullable(null), "null literal crosses the nullable function boundary")
+    return 0;
+}
+
+assert(main() == 0, "null type contract completes successfully")

@@ -1,0 +1,9 @@
+import std.fs as fs
+
+async func invalidPublicBlockingCall() -> string {
+    return fs.tempDir("vj-async-temp-dir-invalid-")
+}
+
+func main() -> int {
+    return 0
+}

@@ -1,0 +1,15 @@
+struct Payload {
+    value: int,
+}
+
+func makePayload() -> Payload {
+    return Payload { value: 41 };
+}
+
+activity consume(value: int) effect local {
+    println("workflow-schema-result-with-division=${value}");
+}
+
+func release() {
+    consume() with (makePayload().value / 1);
+}

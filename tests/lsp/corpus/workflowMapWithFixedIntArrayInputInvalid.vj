@@ -1,0 +1,14 @@
+activity normalizeFixedInts(value: any, extra: [int; 3]) -> int effect local {
+    return extra[0];
+}
+
+activity normalizeFixedMatrices(value: any, extra: [[int; 2]; 2]) -> int effect local {
+    return extra[0][0];
+}
+
+func release() {
+    input fixedNumbers: [int; 3];
+    input fixedMatrices: [[int; 2]; 2];
+    map item in records as normalized:
+        normalizeFixedInts(item, fixedMatrices);
+}

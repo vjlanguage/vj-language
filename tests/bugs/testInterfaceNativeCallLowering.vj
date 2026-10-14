@@ -1,0 +1,96 @@
+interface Speaker {
+    func speak() -> string;
+    func echo(prefix: string) -> string;
+    func score() -> int;
+    func add(delta: int) -> int;
+    func active() -> bool;
+    func choose(enabled: bool) -> bool;
+    func ratio() -> float;
+    func scale(factor: float) -> float;
+}
+
+struct Person {
+    name: string;
+    scoreValue: int;
+}
+
+impl Speaker for Person {
+    func speak(self: Person) -> string {
+        return self.name;
+    }
+
+    func echo(self: Person, prefix: string) -> string {
+        return prefix;
+    }
+
+    func score(self: Person) -> int {
+        return self.scoreValue;
+    }
+
+    func add(self: Person, delta: int) -> int {
+        return self.scoreValue + delta;
+    }
+
+    func active(self: Person) -> bool {
+        return true;
+    }
+
+    func choose(self: Person, enabled: bool) -> bool {
+        return enabled;
+    }
+
+    func ratio(self: Person) -> float {
+        return 1.5;
+    }
+
+    func scale(self: Person, factor: float) -> float {
+        return factor;
+    }
+}
+
+func invoke(speaker: Speaker) -> string {
+    return speaker.speak();
+}
+
+func invokeScore(speaker: Speaker) -> int {
+    return speaker.score();
+}
+
+func invokeEcho(speaker: Speaker, prefix: string) -> string {
+    return speaker.echo(prefix);
+}
+
+func invokeAdd(speaker: Speaker, delta: int) -> int {
+    return speaker.add(delta);
+}
+
+func invokeActive(speaker: Speaker) -> bool {
+    return speaker.active();
+}
+
+func invokeChoose(speaker: Speaker, enabled: bool) -> bool {
+    return speaker.choose(enabled);
+}
+
+func invokeRatio(speaker: Speaker) -> float {
+    return speaker.ratio();
+}
+
+func invokeScale(speaker: Speaker, factor: float) -> float {
+    return speaker.scale(factor);
+}
+
+func main() -> int {
+    let person = Person { name: "native", scoreValue: 7 };
+    assert(person.scoreValue == 7, "direct struct integer field access failed");
+    let result = invoke(person);
+    assert(result == "native", "interface string dispatch failed");
+    assert(invokeEcho(person, "prefix") == "prefix", "interface string argument dispatch failed");
+    assert(invokeScore(person) == 7, "interface integer receiver dispatch failed");
+    assert(invokeAdd(person, 5) == 12, "interface integer argument dispatch failed");
+    assert(invokeActive(person), "interface boolean dispatch failed");
+    assert(!invokeChoose(person, false), "interface boolean argument dispatch failed");
+    assert(invokeRatio(person) == 1.5, "interface float dispatch failed");
+    assert(invokeScale(person, 2.5) == 2.5, "interface float argument dispatch failed");
+    return 0;
+}

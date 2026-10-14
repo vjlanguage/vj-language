@@ -1,0 +1,16 @@
+mut observedValue = 0;
+
+func main() -> int {
+    observedValue = 0;
+
+    let update = (a: int, b: int) => {
+        let _ = a;
+        mut updated = b;
+        updated = 7;
+        observedValue = updated;
+    };
+
+    update(1, 2);
+    assert(observedValue == 7, "lambda parameter local copy survives");
+    return 0;
+}

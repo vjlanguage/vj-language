@@ -1,0 +1,10 @@
+// GAP-033-01.02 negative contract: typed structs are not silently converted
+// into JSON-backed object literal fields.
+struct Point {
+    x: int,
+}
+
+func main() -> int {
+    let invalid = { point: Point { x: 1 } }
+    return 0
+}

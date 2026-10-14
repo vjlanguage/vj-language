@@ -1,0 +1,142 @@
+import crypto from "std.crypto";
+import string from "std.string";
+
+func lastIndexOf(value: string, needle: string) -> int {
+    let vlen = string.len(value);
+    let nlen = string.len(needle);
+    if nlen == 0 || nlen > vlen {
+        return -1;
+    }
+
+    mut i = vlen - nlen;
+    while i >= 0 {
+        if string.substring(value, i, i + nlen) == needle {
+            return i;
+        }
+        i = i - 1;
+    }
+    return -1;
+}
+
+func splitExtension(name: string) -> string {
+    let dot = lastIndexOf(name, ".");
+    if dot <= 0 {
+        return "";
+    }
+    return string.substring(name, dot, string.len(name));
+}
+
+func splitBaseName(name: string) -> string {
+    let dot = lastIndexOf(name, ".");
+    if dot <= 0 {
+        return name;
+    }
+    return string.substring(name, 0, dot);
+}
+
+func slugifyUploadName(value: string, fallback: string) -> string {
+    let s = string.toLower(string.trim(value));
+    mut out = "";
+    mut i = 0;
+    while i < string.len(s) {
+        let ch = string.substring(s, i, i + 1);
+        if string.indexOf("abcdefghijklmnopqrstuvwxyz0123456789", ch) >= 0 {
+            out = string.concat(out, ch);
+        } else if ch == "." || ch == "-" || ch == "_" {
+            out = string.concat(out, ch);
+        } else if ch == " " {
+            out = string.concat(out, "-");
+        }
+        i = i + 1;
+    }
+    while string.indexOf(out, "--") >= 0 {
+        out = string.replace(out, "--", "-");
+    }
+    if string.len(out) == 0 {
+        return fallback;
+    }
+    return out;
+}
+
+/// Return the only filename representation retained for uploaded media.
+/// The original multipart name is untrusted input and must never reach storage
+/// paths or persisted metadata unchanged.
+export func safeUploadFileName(value: string, fallback: string) -> string {
+    let trimmed = string.trim(value);
+    if string.len(trimmed) > 0 &&
+       string.indexOf(trimmed, "/") < 0 &&
+       string.indexOf(trimmed, "\\") < 0 &&
+       !string.startsWith(trimmed, ".") &&
+       string.indexOf(trimmed, "..") < 0 {
+        return trimmed;
+    }
+    mut safeName = slugifyUploadName(trimmed, fallback);
+    while string.startsWith(safeName, ".") {
+        safeName = string.substring(safeName, 1, string.len(safeName));
+    }
+    if string.len(safeName) == 0 {
+        return fallback;
+    }
+    return safeName;
+}
+
+/// Build a collision-resistant upload path: `{uploadsDir}/{slug}-{nanoid}{ext}`.
+export func uniqueUploadStoragePath(uploadsDir: string, originalName: string, fallback: string) -> string {
+    let safeName = safeUploadFileName(originalName, fallback);
+    let base = slugifyUploadName(splitBaseName(safeName), fallback);
+    let ext = splitExtension(safeName);
+    mut id = crypto.nanoid();
+    let fullName = string.concat(string.concat(base, "-"), string.concat(id, ext));
+    return string.concat(uploadsDir, string.concat("/", fullName));
+}
+
+/// Fallback filename when the browser omits multipart filename but bytes are present.
+export func bodyMediaFallbackFilename(mimeType: string) -> string {
+    let mime = string.toLower(string.trim(mimeType));
+    if mime == "image/jpeg" || mime == "image/jpg" {
+        return "body-media-upload.jpg";
+    }
+    if mime == "image/webp" {
+        return "body-media-upload.webp";
+    }
+    if mime == "image/gif" {
+        return "body-media-upload.gif";
+    }
+    if mime == "image/svg+xml" {
+        return "body-media-upload.svg";
+    }
+    if mime == "application/pdf" {
+        return "body-media-upload.pdf";
+    }
+    if mime == "application/zip" {
+        return "body-media-upload.zip";
+    }
+    if mime == "text/plain" {
+        return "body-media-upload.txt";
+    }
+    if mime == "application/json" {
+        return "body-media-upload.json";
+    }
+    if mime == "text/csv" {
+        return "body-media-upload.csv";
+    }
+    if mime == "audio/mpeg" {
+        return "body-media-upload.mp3";
+    }
+    if mime == "audio/wav" {
+        return "body-media-upload.wav";
+    }
+    if mime == "audio/ogg" {
+        return "body-media-upload.ogg";
+    }
+    if mime == "video/mp4" {
+        return "body-media-upload.mp4";
+    }
+    if mime == "video/webm" {
+        return "body-media-upload.webm";
+    }
+    if mime == "video/quicktime" {
+        return "body-media-upload.mov";
+    }
+    return "body-media-upload.png";
+}

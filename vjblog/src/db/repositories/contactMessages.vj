@@ -1,0 +1,241 @@
+import db from "std.db";
+import string from "std.string";
+
+func rowToMessage(rows: int) -> object {
+    return {
+        id: string.str(db.getInt(rows, 0)),
+        name: db.getStr(rows, 1),
+        email: db.getStr(rows, 2),
+        subject: db.getStr(rows, 3),
+        message: db.getStr(rows, 4),
+        status: db.getStr(rows, 5),
+        created_at: db.getStr(rows, 6),
+    };
+}
+
+func normalizedStatusFilter(statusFilter: string) -> string {
+    let trimmed = string.trim(statusFilter);
+    if trimmed == "new" || trimmed == "handled" {
+        return trimmed;
+    }
+    return "";
+}
+
+func searchPattern(searchQuery: string) -> string {
+    let trimmed = string.trim(searchQuery);
+    if string.len(trimmed) == 0 {
+        return "";
+    }
+    return string.concat("%", string.concat(trimmed, "%"));
+}
+
+export func createRow(dbUrl: string, name: string, email: string, subject: string, message: string) -> int {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return -1;
+    }
+
+    let rc = db.execParams(
+        conn,
+        "INSERT INTO contact_messages (name, email, subject, message, status) VALUES (?, ?, ?, ?, ?)",
+        [name, email, subject, message, "new"]
+    );
+    if rc < 0 {
+        db.close(conn);
+        return -1;
+    }
+
+    let id = db.lastInsertId(conn);
+    db.close(conn);
+    return id;
+}
+
+export func countAll(dbUrl: string) -> int {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return 0;
+    }
+
+    mut rows = db.query(conn, "SELECT COUNT(*) FROM contact_messages");
+    if rows == -1 {
+        db.close(conn);
+        return 0;
+    }
+
+    mut count = 0;
+    if db.next(rows) {
+        count = db.getInt(rows, 0);
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return count;
+}
+
+export func countByStatus(dbUrl: string, status: string) -> int {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return 0;
+    }
+
+    mut rows = db.queryParams(conn, "SELECT COUNT(*) FROM contact_messages WHERE status = ?", [status]);
+    if rows == -1 {
+        db.close(conn);
+        return 0;
+    }
+
+    mut count = 0;
+    if db.next(rows) {
+        count = db.getInt(rows, 0);
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return count;
+}
+
+export func countFiltered(dbUrl: string, statusFilter: string, searchQuery: string) -> int {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return 0;
+    }
+
+    let normalizedStatus = normalizedStatusFilter(statusFilter);
+    let pattern = searchPattern(searchQuery);
+    mut rows = -1;
+    let baseCount = "SELECT COUNT(*) FROM contact_messages";
+    if string.len(normalizedStatus) > 0 {
+        if string.len(pattern) > 0 {
+            rows = db.queryParams(conn,
+                baseCount + " WHERE status = ? AND (name LIKE ? OR email LIKE ? OR subject LIKE ? OR message LIKE ?)",
+                [normalizedStatus, pattern, pattern, pattern, pattern]
+            );
+        } else {
+            rows = db.queryParams(conn,
+                baseCount + " WHERE status = ?",
+                [normalizedStatus]
+            );
+        }
+    } else if string.len(pattern) > 0 {
+        rows = db.queryParams(conn,
+            baseCount + " WHERE name LIKE ? OR email LIKE ? OR subject LIKE ? OR message LIKE ?",
+            [pattern, pattern, pattern, pattern]
+        );
+    } else {
+        rows = db.query(conn, baseCount);
+    }
+    if rows == -1 {
+        db.close(conn);
+        return 0;
+    }
+
+    mut count = 0;
+    if db.next(rows) {
+        count = db.getInt(rows, 0);
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return count;
+}
+
+export func latest(dbUrl: string) -> object? {
+    let rows = listFilteredPage(dbUrl, "", "", 1, 0);
+    if (rows).length == 0 {
+        return null;
+    }
+    return rows[0];
+}
+
+export func listAll(dbUrl: string) -> [object] {
+    return listFilteredPage(dbUrl, "", "", 1000000, 0);
+}
+
+export func findById(dbUrl: string, messageId: int) -> object? {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return null;
+    }
+
+    mut rows = db.queryParams(
+        conn,
+        "SELECT id, name, email, subject, message, status, created_at FROM contact_messages WHERE id = ? LIMIT 1",
+        [messageId]
+    );
+    if rows == -1 {
+        db.close(conn);
+        return null;
+    }
+
+    mut message: object? = null;
+    if db.next(rows) {
+        message = rowToMessage(rows);
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return message;
+}
+
+export func listFilteredPage(dbUrl: string, statusFilter: string, searchQuery: string, limit: int, offset: int) -> [object] {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return [];
+    }
+
+    let normalizedStatus = normalizedStatusFilter(statusFilter);
+    let pattern = searchPattern(searchQuery);
+    mut rows = -1;
+    let baseSelect = "SELECT id, name, email, subject, message, status, created_at FROM contact_messages";
+    let orderBy = " ORDER BY CASE status WHEN 'new' THEN 0 ELSE 1 END, id DESC LIMIT ? OFFSET ?";
+    if string.len(normalizedStatus) > 0 {
+        if string.len(pattern) > 0 {
+            rows = db.queryParams(conn,
+                baseSelect + " WHERE status = ? AND (name LIKE ? OR email LIKE ? OR subject LIKE ? OR message LIKE ?)" + orderBy,
+                [normalizedStatus, pattern, pattern, pattern, pattern, limit, offset]
+            );
+        } else {
+            rows = db.queryParams(conn,
+                baseSelect + " WHERE status = ?" + orderBy,
+                [normalizedStatus, limit, offset]
+            );
+        }
+    } else if string.len(pattern) > 0 {
+        rows = db.queryParams(conn,
+            baseSelect + " WHERE name LIKE ? OR email LIKE ? OR subject LIKE ? OR message LIKE ?" + orderBy,
+            [pattern, pattern, pattern, pattern, limit, offset]
+        );
+    } else {
+        rows = db.queryParams(conn, baseSelect + orderBy, [limit, offset]);
+    }
+    if rows == -1 {
+        db.close(conn);
+        return [];
+    }
+
+    mut out: [object] = [];
+    while db.next(rows) {
+        out.append(rowToMessage(rows));
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return out;
+}
+
+export func deleteById(dbUrl: string, messageId: int) -> bool {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+
+    let rc = db.execParams(conn, "DELETE FROM contact_messages WHERE id = ?", [messageId]);
+    db.close(conn);
+    return rc >= 0;
+}
+
+export func markHandledById(dbUrl: string, messageId: int) -> bool {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+
+    let rc = db.execParams(conn, "UPDATE contact_messages SET status = 'handled' WHERE id = ?", [messageId]);
+    db.close(conn);
+    return rc >= 0;
+}

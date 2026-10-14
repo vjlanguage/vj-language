@@ -1,0 +1,8 @@
+func makeObject() -> object {
+    return {value: {count: 7}};
+}
+
+func release() {
+    let {value: {count}} = makeObject();
+    output invalid from count;
+}

@@ -1,0 +1,18 @@
+func main() -> int {
+    let left: any = [1, "value", 2.5, null];
+    let right: any = [1, "value", 2.5, null];
+    let changed: any = [1, "value", 3.5, null];
+    assert(left == right, "any arrays with equal mixed elements compare equal")
+    assert(left != changed, "any arrays detect changed mixed elements")
+    let nullableLeft: [int?] = [1, null, 3];
+    let nullableRight: [int?] = [1, null, 3];
+    let nullableChanged: [int?] = [1, 2, 3];
+    assert(nullableLeft == nullableRight, "nullable arrays with equal elements compare equal")
+    assert(nullableLeft != nullableChanged, "nullable arrays detect changed elements")
+    let nestedLeft: any = [[1, null], ["value", 2.5]];
+    let nestedRight: any = [[1, null], ["value", 2.5]];
+    let nestedChanged: any = [[1, null], ["value", 4.5]];
+    assert(nestedLeft == nestedRight, "nested any arrays compare equal recursively")
+    assert(nestedLeft != nestedChanged, "nested any arrays detect recursive differences")
+    return 0;
+}

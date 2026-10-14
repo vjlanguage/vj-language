@@ -1,0 +1,39 @@
+/// Regression: rebuilding an App with direct handler arrays taken from a
+/// mounted Router must remain field-safe.
+
+import string from "std/string";
+import { App, appWithCoreState, createApp } from "vj-express/app";
+import { Router, createRouter } from "vj-express/routerCore";
+import { addRouteFn, useRouter } from "vj-express/router";
+import { Request } from "vj-express/request";
+import { Response } from "vj-express/response";
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected,
+        label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func handle(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.serverId;
+}
+
+func rebuildWithDirects(app: App, mergedRouter: Router) -> App {
+    return appWithCoreState(app, mergedRouter, app.middleware, app.errorMiddleware,
+        app.enableLogging, app.enableCors, app.env,
+        app.settings, app.locals);
+}
+
+func main() -> int {
+    let child0 = createRouter();
+    let child = addRouteFn(child0, "GET", "/x", handle);
+
+    let mut app = createApp();
+    let merged = useRouter(app.router, "/api", child);
+    let rebuilt = rebuildWithDirects(app, merged);
+
+    expectEqualInt("rebuilt app keeps router direct handler count", len(rebuilt.router.directHandlers), 1);
+    expectEqualInt("rebuilt app keeps router route record count", len(rebuilt.router.routeRecords), 1);
+    expectEqualInt("rebuilt app keeps router direct index", rebuilt.router.routeRecords[0].directIndex, 0);
+    return 0;
+}

@@ -1,0 +1,12 @@
+import math from "std.math";
+import { sqrt as squareRoot, absInt as absoluteInt, random as randomValue } from "std.math";
+
+func main() -> int {
+    assert(math.sqrt(9.0) == 3.0, "namespace deterministic math wrapper works");
+    assert(squareRoot(16.0) == 4.0, "named deterministic math wrapper works");
+    assert(absoluteInt(-7) == 7, "integer math wrapper works");
+    let _ = randomValue();
+    return 0;
+}
+
+main();

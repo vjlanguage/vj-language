@@ -1,0 +1,34 @@
+{
+  "stage_name": "Stage9",
+  "slug": "stage9",
+  "completion_signal": "STAGE9_COMPLETE",
+  "skill_name": "stage9-loop-generated",
+  "skill_description": "Generated loop skill for the completed Stage 9 queue.",
+  "goal": "Stage9 is complete on the current documented scope. Preserve the completed queue state and do not reopen Stage9 unless a human adds new unchecked Stage9 items.",
+  "docs": [
+    "docs/stages/stage9c-express-execution-todo.md",
+    "docs/stages/stage9c-express-commercial-readiness.md",
+    "docs/stages/stage9-ga-launch-gate.md",
+    "docs/stages/stage9-product-release-todo.md"
+  ],
+  "queue": [
+    "`docs/stages/stage9c-express-execution-todo.md` - complete",
+    "`docs/stages/stage9c-express-commercial-readiness.md` - complete",
+    "`docs/stages/stage9-ga-launch-gate.md` - complete",
+    "`docs/stages/stage9-product-release-todo.md` - complete"
+  ],
+  "execution_policy": [
+    "Do not reopen Stage9 work from automation alone.",
+    "Do not invent new Stage9 tasks just to keep the loop busy.",
+    "If a human wants more work, create a new queue outside Stage9."
+  ],
+  "rules": [
+    "If the state says the current active item is `none` and the Stage 9 queue is complete, stop immediately.",
+    "Do not reopen completed Stage9 checkboxes unless a human edits the Stage9 docs to add new unchecked items.",
+    "Do not perform loop-maintenance churn as fake progress."
+  ],
+  "intro": "Stage9 is already complete on the current documented scope.",
+  "active_item": "none; the Stage 9 release queue is complete on the current documented scope",
+  "recent_result": "Stage9 was closed on the current documented scope; preserve this completed state.",
+  "blockers": "none; Stage9 is complete"
+}

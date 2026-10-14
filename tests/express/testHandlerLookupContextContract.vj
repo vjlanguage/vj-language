@@ -1,0 +1,64 @@
+/// Regression: handler lookup/runtime failures should carry handler, route,
+/// method, and module context in the typed Express error payload.
+
+import json from "std/json";
+import { App, appWithCoreState, createApp } from "vj-express/app";
+import { dispatchRequest } from "vj-express/appServer";
+import { useErrorMiddleware } from "vj-express/appRoutes";
+import { Router, addRouteFn, createRouter, useRouter } from "vj-express/router";
+import { Request } from "vj-express/request";
+import { Response } from "vj-express/response";
+import { HttpError } from "vj-express/middlewareCore";
+
+mut lastErrorCode = "";
+mut lastErrorDetails = null;
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label);
+}
+
+func runtimeFailingRoute(_req: Request, _res: Response) -> void {
+    let zero = 0;
+    let _ = 1 / zero;
+}
+
+func captureError(err: HttpError, _req: Request, _res: Response) -> void {
+    lastErrorCode = err.code;
+    lastErrorDetails = err.details;
+}
+
+func makeHttpEvent(method: string, path: string) -> string {
+    return "{\"type\":\"http\",\"method\":\"" + method + "\",\"uri\":\"" + path + "\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}";
+}
+
+func rebuildApp(app: App, router: Router) -> App {
+    return appWithCoreState(app, router, app.middleware, app.errorMiddleware, app.enableLogging,
+        app.enableCors, app.env, app.settings, app.locals);
+}
+
+func main() -> int {
+    let child0 = createRouter();
+    let child = addRouteFn(child0, "GET", "/boom", runtimeFailingRoute);
+
+    let app0 = createApp();
+    let mounted = useRouter(app0.router, "/api", child);
+    mut app = rebuildApp(app0, mounted);
+    app = useErrorMiddleware(app, captureError);
+
+    let handled = dispatchRequest(app, makeHttpEvent("GET", "/api/boom"));
+    expectTrue("mounted runtime failure dispatch returns", handled);
+    expectEqual("mounted runtime failure code", lastErrorCode, "ROUTE_HANDLER_RUNTIME_ERROR");
+    expectEqual("mounted runtime failure details handler", json.objectGetString(lastErrorDetails, "handler"), "runtimeFailingRoute");
+    expectEqual("mounted runtime failure details method", json.objectGetString(lastErrorDetails, "method"), "GET");
+    expectEqual("mounted runtime failure details path", json.objectGetString(lastErrorDetails, "path"), "/api/boom");
+    expectEqual("mounted runtime failure details module", json.objectGetString(lastErrorDetails, "module"), "/api");
+    let routeDetails = json.objectGetObject(lastErrorDetails, "route");
+    expectTrue("mounted runtime failure details include route object", json.nodeType(routeDetails) == "object");
+    expectEqual("mounted runtime failure route method", json.objectGetString(routeDetails, "method"), "GET");
+    expectEqual("mounted runtime failure route path", json.objectGetString(routeDetails, "path"), "/api/boom");
+    return 0;
+}

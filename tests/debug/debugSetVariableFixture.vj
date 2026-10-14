@@ -1,0 +1,8 @@
+func main() -> int {
+    let x = 1;
+    let flag = false;
+    let label = "before";
+    // Break here so DAP setVariable can rewrite locals before return.
+    let probe = x;
+    return x;
+}

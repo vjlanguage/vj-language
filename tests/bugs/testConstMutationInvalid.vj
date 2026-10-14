@@ -1,0 +1,6 @@
+func main() {
+    const Limit: int = 41;
+    Limit = 42;
+}
+
+main()

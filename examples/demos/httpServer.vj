@@ -1,0 +1,60 @@
+import json from "std.json";
+import { Option } from "std.result"
+
+// Simple HTTP server that returns JSON {"message": "helloworld"}
+
+import net from "std.net"
+
+func main() {
+    let server = net.listen("http://0.0.0.0:8080")
+
+    if str(server) == "null" || str(server) == "-1" {
+        println("ERROR: Failed to start server")
+        return
+    }
+
+    println("Server started on http://localhost:8080")
+    println("Ctrl+C to stop")
+
+    // Event loop (infinite until Ctrl+C)
+    while true {
+        let eventResult = net.serverPoll(server, 100)
+
+        if match eventResult {
+            Option::Some(event) => event == "shutdown",
+            _ => false,
+        } {
+            break
+        }
+
+        if match eventResult {
+            Option::Some(_) => true,
+            _ => false,
+        } {
+            let event = match eventResult {
+                Option::Some(value) => value,
+                _ => "",
+            }
+            println("Event: " + event)
+
+            // Parse connection ID from event JSON using native JSON functions
+            let connId = json.getInt(event, "conn")
+            let eventType = json.get(event, "type")
+
+            println("  connId: " + str(connId))
+            println("  eventType: " + eventType)
+
+            // Only reply to HTTP events (not close events)
+            if eventType == "http" {
+                println("  Sending response...")
+                // Return JSON response
+                let responseBody = '{"message":"helloworld"}'
+                let headers = "Content-Type: application/json\r\nConnection: close\r\n"
+                let result = net.serverReply(server, connId, 200, headers, responseBody)
+                println("  Reply result: " + str(result))
+            }
+        }
+    }
+
+    net.serverStop(server)
+}

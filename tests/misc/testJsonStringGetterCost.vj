@@ -1,0 +1,19 @@
+import json from "std.json";
+
+func main() -> int {
+    let payload = json.parseObject("{\"name\":\"VJ\",\"empty\":\"\",\"count\":42}");
+    mut checksum = 0;
+    for i in 0..2000 {
+        assert(json.objectGetString(payload, "name") == "VJ",
+               "present string field keeps its value");
+        assert(json.objectGetString(payload, "empty") == "",
+               "present empty string keeps its value");
+        assert(json.objectGetString(payload, "missing") == "",
+               "missing field returns the empty string");
+        assert(json.objectGetString(payload, "count") == "",
+               "non-string field returns the empty string");
+        checksum = checksum + i;
+    }
+    assert(checksum == 1999000, "repeated string lookups preserve loop semantics");
+    return 0;
+}

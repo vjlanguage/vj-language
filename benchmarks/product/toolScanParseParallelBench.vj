@@ -1,0 +1,99 @@
+/// Stage Three compiler-tool product benchmark (VJLANG-LT-022.4).
+/// Three host-local lanes: scan, parse-shaped check, parallel work.
+/// Wall-clock timing is external (/usr/bin/time -p); do not claim QPS.
+
+import fs from "std.fs"
+import task from "std.task"
+
+const SCAN_ITERS = 48
+const PARSE_ITERS = 32
+const PARALLEL_ITERS = 24
+
+func scanPath(path: string) -> int {
+    assert(fs.exists(path), "scan lane path exists: " + path)
+    let size = fs.fileSize(path)
+    assert(size > 0, "scan lane size positive: " + path)
+    return size
+}
+
+func parseShapedCheck(path: string) -> int {
+    // Lightweight parse-shaped work: existence + size + name suffix check,
+    // without claiming a full compiler front-end measurement.
+    assert(fs.exists(path), "parse lane path exists")
+    let size = fs.fileSize(path)
+    assert(size > 0, "parse lane size positive")
+    assert(path != "", "parse lane path non-empty")
+    return size
+}
+
+func scanBuildZig() -> int {
+    return scanPath("build.zig")
+}
+
+func scanAgents() -> int {
+    return scanPath("AGENTS.md")
+}
+
+func scanMakefile() -> int {
+    return scanPath("Makefile")
+}
+
+func benchScan() -> int {
+    mut i = 0
+    mut bytes = 0
+    while i < SCAN_ITERS {
+        bytes = bytes + scanPath("build.zig")
+        bytes = bytes + scanPath("AGENTS.md")
+        i = i + 1
+    }
+    return i
+}
+
+func benchParse() -> int {
+    mut i = 0
+    while i < PARSE_ITERS {
+        let a = parseShapedCheck("build.zig")
+        let b = parseShapedCheck("AGENTS.md")
+        assert(a > 0 && b > 0, "parse lane sizes")
+        i = i + 1
+    }
+    return i
+}
+
+func benchParallel() -> int {
+    mut i = 0
+    mut batches = 0
+    while i < PARALLEL_ITERS {
+        let first: any = task.spawn(scanBuildZig)
+        let second: any = task.spawn(scanAgents)
+        let third: any = task.spawn(scanMakefile)
+        assert(task.waitFor(first, 100) > 0, "parallel lane build.zig")
+        assert(task.waitFor(second, 100) > 0, "parallel lane AGENTS.md")
+        assert(task.waitFor(third, 100) > 0, "parallel lane Makefile")
+        assert(task.close(first), "parallel lane closes first")
+        assert(task.close(second), "parallel lane closes second")
+        assert(task.close(third), "parallel lane closes third")
+        batches = batches + 1
+        i = i + 1
+    }
+    return batches
+}
+
+func main() -> int {
+    let scans = benchScan()
+    assert(scans == SCAN_ITERS, "scan lane iteration count")
+    println("TOOL_BENCH_SCAN=" + str(scans))
+
+    let parses = benchParse()
+    assert(parses == PARSE_ITERS, "parse lane iteration count")
+    println("TOOL_BENCH_PARSE=" + str(parses))
+
+    let parallel = benchParallel()
+    assert(parallel == PARALLEL_ITERS, "parallel lane iteration count")
+    println("TOOL_BENCH_PARALLEL=" + str(parallel))
+
+    println("TOOL_BENCH_OK")
+    return 0
+}
+
+main()

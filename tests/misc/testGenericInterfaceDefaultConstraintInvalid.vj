@@ -1,0 +1,13 @@
+interface NonPrimitive {
+    func check() -> int;
+}
+
+interface InvalidContract<T: NonPrimitive = int> {
+    func accept(value: T) -> int;
+}
+
+func main() -> int {
+    return 0;
+}
+
+main();

@@ -1,0 +1,6 @@
+import { sourceNamespace } from "./namespaceExportBarrel";
+
+func readNamespaceExport() -> int {
+    let result = sourceNamespace.sourceValue();
+    return result;
+}

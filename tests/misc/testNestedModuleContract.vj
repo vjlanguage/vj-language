@@ -1,0 +1,17 @@
+mod math {
+    func add(left: int, right: int) -> int {
+        return left + right
+    }
+
+    mod nested {
+        func twice() -> int {
+            return 8
+        }
+    }
+}
+
+func main() -> int {
+    assert(math::add(2, 3) == 5, "direct module member call resolves")
+    assert(math::nested::twice() == 8, "nested module member call resolves")
+    return 0
+}

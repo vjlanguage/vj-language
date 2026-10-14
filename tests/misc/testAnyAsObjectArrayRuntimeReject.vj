@@ -1,0 +1,9 @@
+func main() -> int {
+    let a: any = [{ x: 1 }, "bad"]
+    let rows: [object] = a as [object]
+    print("should not reach")
+    print(rows[0].x)
+    return 0
+}
+
+main()

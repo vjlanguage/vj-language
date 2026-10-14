@@ -1,0 +1,8 @@
+func echoText(value: string) -> string {
+    return value;
+}
+
+func main() -> int {
+    let text = echoText("owned literal");
+    return 42;
+}

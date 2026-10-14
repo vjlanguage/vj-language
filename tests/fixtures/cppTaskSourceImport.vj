@@ -1,0 +1,2 @@
+import {PendingNumber, child} from "./cppTaskSourceModule.vj";
+async func main() -> int { let pending: PendingNumber = child(); return (await pending) + 1; }

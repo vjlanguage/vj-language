@@ -1,0 +1,31 @@
+/// VJ-RUNTIME-SUPERSET-P3-01: canonical Option<T>/Result<T,E> representation.
+
+import { Option, Result } from "std.result"
+
+func optionScore(value: Option<int>) -> int {
+    return match value {
+        Option::None => 0,
+        Option::Some(item) => item,
+        _ => -1,
+    }
+}
+
+func resultScore(value: Result<int, string>) -> int {
+    return match value {
+        Result::Ok(item) => item,
+        Result::Err(message) => len(message),
+        _ => -1,
+    }
+}
+
+func main() -> int {
+    assert(optionScore(Option::None) == 0,
+           "canonical Option None must carry the absent discriminant")
+    assert(optionScore(Option::Some(7)) == 7,
+           "canonical Option Some must carry one typed payload")
+    assert(resultScore(Result::Ok(11)) == 11,
+           "canonical Result Ok must carry the success payload")
+    assert(resultScore(Result::Err("retry")) == 5,
+           "canonical Result Err must carry the error payload")
+    return 0
+}

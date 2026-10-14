@@ -1,0 +1,49 @@
+import std.math as math
+
+func main() {
+    // Seeded PRNG: same seed → same sequence
+    math.seed(42)
+    let a1 = math.randomInt(0, 100)
+    let a2 = math.randomInt(0, 100)
+    let a3 = math.randomInt(0, 100)
+
+    math.seed(42)
+    let b1 = math.randomInt(0, 100)
+    let b2 = math.randomInt(0, 100)
+    let b3 = math.randomInt(0, 100)
+
+    assert(a1 == b1, "seed(42) first draw mismatch")
+    assert(a2 == b2, "seed(42) second draw mismatch")
+    assert(a3 == b3, "seed(42) third draw mismatch")
+
+    // random() in [0, 1) for many draws
+    math.seed(99)
+    let n = 200
+    let mut i = 0
+    while i < n {
+        let r = math.random()
+        assert(r >= 0.0, "random() returned negative")
+        assert(r < 1.0, "random() returned >= 1.0")
+        i = i + 1
+    }
+
+    // randomInt swaps when min > max
+    math.seed(7)
+    i = 0
+    while i < 50 {
+        let v = math.randomInt(90, 10)
+        assert(v >= 10, "randomInt swap: below min")
+        assert(v <= 90, "randomInt swap: above max")
+        i = i + 1
+    }
+
+    // randomInt with equal bounds
+    let same = math.randomInt(5, 5)
+    assert(same == 5, "randomInt(5,5) should return 5")
+
+    // seed() returns true
+    let ok = math.seed(1)
+    assert(ok == true, "seed should return true")
+
+    println("MATH_PRNG_OK")
+}

@@ -1,0 +1,22 @@
+struct Item { value: int; }
+type Getter = func() -> int
+
+func recordGetter(item: Item) -> Getter {
+    let getter = () => item.value
+    mut changed = item
+    changed.value = 99
+    return getter
+}
+
+func arrayGetter(values: [int]) -> Getter {
+    let getter = () => values[0]
+    mut changed = values
+    changed[0] = 99
+    return getter
+}
+
+func main() -> int {
+    let record = recordGetter(Item { value: 20 })
+    let array = arrayGetter([22])
+    return record() + array()
+}

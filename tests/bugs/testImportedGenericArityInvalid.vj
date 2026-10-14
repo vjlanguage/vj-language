@@ -1,0 +1,11 @@
+import { TypeBox } from "./genericPointerReferenceModuleHelper"
+
+func invalidImportedArity(value: TypeBox<int, string>) -> int {
+    return 1
+}
+
+func main() -> int {
+    return 0
+}
+
+main()

@@ -1,0 +1,412 @@
+import markdown from "std.markdown"
+import strings from "std.string"
+
+struct HtmlTag {
+    found: bool,
+    start: int,
+    end: int,
+    name: string,
+    closing: bool,
+}
+
+func scanTag(html: string, start: int) -> HtmlTag {
+    if start < 0 || start >= strings.len(html) || strings.substring(html, start, start + 1) != "<" {
+        return HtmlTag { found: false, start: start, end: start, name: "", closing: false }
+    }
+    mut index = start + 1
+    mut closing = false
+    if index < strings.len(html) && strings.substring(html, index, index + 1) == "/" {
+        closing = true
+        index = index + 1
+    }
+    let nameStart = index
+    while index < strings.len(html) {
+        let ch = strings.substring(html, index, index + 1)
+        if strings.indexOf("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", ch) < 0 { break; }
+        index = index + 1
+    }
+    if index == nameStart { return HtmlTag { found: false, start: start, end: start, name: "", closing: false }; }
+    let tagEnd = strings.indexOfFrom(html, ">", start)
+    if tagEnd < 0 { return HtmlTag { found: false, start: start, end: start, name: "", closing: false }; }
+    if tagEnd < 0 { return HtmlTag { found: false, start: start, end: start, name: "", closing: false }; }
+    return HtmlTag {
+        found: true,
+        start: start,
+        end: tagEnd + 1,
+        name: strings.toLower(strings.substring(html, nameStart, index)),
+        closing: closing,
+    }
+}
+
+func normalizeSource(source: string) -> string {
+    mut value = strings.replace(source, "\r\n", "\n")
+    value = strings.replace(value, "\r", "\n")
+    value = strings.replace(value, "<!--more-->", "")
+    return strings.replace(value, "<!-- more -->", "")
+}
+
+func isQuoteLine(line: string) -> bool {
+    return strings.startsWith(strings.trim(line), "> ")
+}
+
+func prepareBlockquoteBreaks(source: string) -> string {
+    // Keep the fast path aligned with isQuoteLine(), which trims indentation.
+    // A marker anywhere in the source is enough to require the line scan.
+    if !strings.contains(source, "> ") {
+        return source
+    }
+    let lines = strings.split(source, "\n")
+    mut parts: [string] = []
+    mut index = 0
+    while index < lines.length {
+        if index > 0 { parts.append("\n"); }
+        let line = lines[index]
+        parts.append(line)
+        if isQuoteLine(line) && index + 1 < lines.length && isQuoteLine(lines[index + 1]) &&
+            !strings.endsWith(line, "  ") {
+            parts.append("  ")
+        }
+        index = index + 1
+    }
+    return strings.concatParts(parts)
+}
+
+func replaceParagraphBreaks(html: string) -> string {
+    if !strings.contains(html, "\n") { return html; }
+    mut parts: [string] = []
+    mut index = 0
+    mut blockquoteDepth = 0
+    mut inParagraph = false
+    while index < strings.len(html) {
+        let nextTag = strings.indexOfFrom(html, "<", index)
+        if nextTag < 0 {
+            let remainder = strings.substring(html, index, strings.len(html))
+            if inParagraph && blockquoteDepth == 0 { parts.append(strings.replace(remainder, "\n", "<br>\n")); }
+            else { parts.append(remainder); }
+            break
+        }
+        let tagStart = nextTag
+        let text = strings.substring(html, index, tagStart)
+        if inParagraph && blockquoteDepth == 0 { parts.append(strings.replace(text, "\n", "<br>\n")); }
+        else { parts.append(text); }
+        let tag = scanTag(html, tagStart)
+        if !tag.found {
+            parts.append("<")
+            index = tagStart + 1
+        } else {
+            parts.append(strings.substring(html, tag.start, tag.end))
+            if tag.name == "blockquote" {
+                if tag.closing { blockquoteDepth = blockquoteDepth - 1; }
+                else { blockquoteDepth = blockquoteDepth + 1; }
+            }
+            if tag.name == "p" { inParagraph = !tag.closing; }
+            index = tag.end
+        }
+    }
+    return strings.concatParts(parts)
+}
+
+func collapseTagWhitespace(html: string) -> string {
+    // The scanner also handles two or more consecutive newlines; only skip
+    // it when the source has no tag-newline marker at all.
+    if !strings.contains(html, ">\n") { return html; }
+    mut parts: [string] = []
+    mut cursor = 0
+    while cursor < strings.len(html) {
+        let index = strings.indexOfFrom(html, ">\n", cursor)
+        if index < 0 {
+            parts.append(strings.substring(html, cursor, strings.len(html)))
+            break
+        }
+        let afterNewline = index + 1
+        let nextTag = strings.indexOfFrom(html, "<", afterNewline)
+        if nextTag < 0 {
+            parts.append(strings.substring(html, cursor, strings.len(html)))
+            break
+        }
+        let gap = strings.substring(html, afterNewline, nextTag)
+        mut onlyNewlines = strings.len(gap) > 0
+        mut gapIndex = 0
+        while onlyNewlines && gapIndex < strings.len(gap) {
+            if strings.substring(gap, gapIndex, gapIndex + 1) != "\n" { onlyNewlines = false; }
+            gapIndex = gapIndex + 1
+        }
+        if onlyNewlines {
+            parts.append(strings.substring(html, cursor, index + 1))
+            parts.append(strings.substring(html, nextTag, nextTag + 1))
+            cursor = nextTag + 1
+        } else {
+            parts.append(strings.substring(html, cursor, afterNewline))
+            cursor = afterNewline
+        }
+    }
+    return strings.concatParts(parts)
+}
+
+func normalizeTaskLists(html: string) -> string {
+    if !strings.contains(html, "task-list") && !strings.contains(html, "<input") {
+        return html;
+    }
+    mut value = strings.replace(html, " class=\"contains-task-list\"", "")
+    value = strings.replace(value, " class=\"task-list-item\"", "")
+    value = strings.replace(value, " class=\"task-list-item-checkbox\"", "")
+    mut parts: [string] = []
+    mut index = 0
+    while index < strings.len(value) {
+        let candidate = strings.indexOfFrom(value, "<input", index)
+        if candidate < 0 {
+            parts.append(strings.substring(value, index, strings.len(value)))
+            index = strings.len(value)
+            break
+        }
+        let start = candidate
+        parts.append(strings.substring(value, index, start))
+        let tag = scanTag(value, start)
+        if !tag.found || tag.name != "input" {
+            parts.append("<")
+            index = start + 1
+            continue
+        }
+        let opening = strings.substring(value, tag.start, tag.end)
+        mut nextIndex = tag.end
+        if strings.contains(opening, "type=\"checkbox\"") &&
+            (strings.contains(opening, "disabled=\"\"") || strings.contains(opening, " disabled")) {
+            parts.append("<input type=\"checkbox\" disabled")
+            if strings.contains(opening, "checked=\"\"") || strings.contains(opening, " checked") {
+                parts.append(" checked")
+            }
+            parts.append("> ")
+            if nextIndex < strings.len(value) && strings.substring(value, nextIndex, nextIndex + 1) == "\n" {
+                nextIndex = nextIndex + 1
+            }
+        } else { parts.append(opening); }
+        index = nextIndex
+    }
+    return strings.concatParts(parts)
+}
+
+func slugifyHeading(value: string) -> string {
+    let lower = strings.toLower(strings.trim(value))
+    let characters = strings.split(lower, "")
+    mut parts: [string] = []
+    mut lastWasHyphen = false
+    mut index = 0
+    while index < characters.length {
+        let character = characters[index]
+        if strings.indexOf("abcdefghijklmnopqrstuvwxyz0123456789", character) >= 0 {
+            parts.append(character)
+            lastWasHyphen = false
+        } else if character == " " || character == "-" || character == "_" {
+            if parts.length > 0 && !lastWasHyphen { parts.append("-"); lastWasHyphen = true; }
+        }
+        index = index + 1
+    }
+    mut slug = strings.concatParts(parts)
+    while strings.endsWith(slug, "-") { slug = strings.substring(slug, 0, strings.len(slug) - 1); }
+    if slug == "" { return "section"; }
+    return slug
+}
+
+func rewriteHeadings(html: string) -> string {
+    if !strings.contains(html, "<h") { return html; }
+    mut parts: [string] = []
+    mut cursor = 0
+    while cursor < strings.len(html) {
+        let found = strings.indexOfFrom(html, "<h", cursor)
+        if found < 0 {
+            parts.append(strings.substring(html, cursor, strings.len(html)))
+            break
+        }
+        let start = found
+        let tag = scanTag(html, start)
+        if !tag.found || tag.closing || strings.len(tag.name) != 2 || !strings.startsWith(tag.name, "h") ||
+            strings.indexOf("123456", strings.substring(tag.name, 1, 2)) < 0 {
+            parts.append(strings.substring(html, cursor, start + 1))
+            cursor = start + 1
+            continue
+        }
+        let closingTag = strings.concat("</", strings.concat(tag.name, ">"))
+        let closing = strings.indexOfFrom(html, closingTag, tag.end)
+        if closing < 0 {
+            parts.append(strings.substring(html, cursor, strings.len(html)))
+            break
+        }
+        let innerStart = tag.end
+        let innerEnd = closing
+        let inner = strings.substring(html, innerStart, innerEnd)
+        parts.append(strings.substring(html, cursor, tag.start))
+        parts.append("<")
+        parts.append(tag.name)
+        parts.append(" id=\"")
+        parts.append(slugifyHeading(inner))
+        parts.append("\">")
+        parts.append(inner)
+        parts.append(closingTag)
+        cursor = innerEnd + strings.len(closingTag)
+    }
+    return strings.concatParts(parts)
+}
+
+func attributeValue(tag: string, name: string) -> string {
+    let prefix = strings.concat(" ", strings.concat(name, "=\""))
+    let found = strings.indexOf(tag, prefix)
+    if found < 0 { return ""; }
+    let start = found + strings.len(prefix)
+    let end = strings.indexOfFrom(tag, "\"", start)
+    if end < 0 { return ""; }
+    return strings.substring(tag, start, end)
+}
+
+func escapeHtml(value: string) -> string {
+    mut escaped = strings.replace(value, "&", "&amp;")
+    escaped = strings.replace(escaped, "<", "&lt;")
+    escaped = strings.replace(escaped, ">", "&gt;")
+    escaped = strings.replace(escaped, "\"", "&quot;")
+    return strings.replace(escaped, "'", "&#39;")
+}
+
+func mediaKind(url: string) -> string {
+    if !strings.startsWith(url, "/media/uploads/") { return ""; }
+    let pathWithoutQuery = strings.split(url, "?")[0]
+    let path = strings.toLower(strings.split(pathWithoutQuery, "#")[0])
+    if strings.endsWith(path, ".mp3") || strings.endsWith(path, ".wav") || strings.endsWith(path, ".ogg") { return "audio"; }
+    if strings.endsWith(path, ".mp4") || strings.endsWith(path, ".webm") || strings.endsWith(path, ".mov") { return "video"; }
+    return ""
+}
+
+func rewriteAnchors(html: string) -> string {
+    if !strings.contains(html, "<a ") { return html; }
+    mut parts: [string] = []
+    mut cursor = 0
+    while cursor < strings.len(html) {
+        let found = strings.indexOfFrom(html, "<a ", cursor)
+        if found < 0 {
+            parts.append(strings.substring(html, cursor, strings.len(html)))
+            break
+        }
+        let start = found
+        let tag = scanTag(html, start)
+        if !tag.found || tag.name != "a" {
+            parts.append(strings.substring(html, cursor, start + 1))
+            cursor = start + 1
+            continue
+        }
+        let closingTag = "</a>"
+        let closing = strings.indexOfFrom(html, closingTag, tag.end)
+        if closing < 0 {
+            parts.append(strings.substring(html, cursor, strings.len(html)))
+            break
+        }
+        let end = closing + strings.len(closingTag)
+        let inner = strings.substring(html, tag.end, closing)
+        let opening = strings.substring(html, tag.start, tag.end)
+        let url = attributeValue(opening, "href")
+        let kind = mediaKind(url)
+        parts.append(strings.substring(html, cursor, start))
+        if kind != "" {
+            parts.append("<")
+            parts.append(kind)
+            parts.append(" controls preload=\"metadata\" src=\"")
+            parts.append(escapeHtml(url))
+            parts.append("\" title=\"")
+            parts.append(escapeHtml(inner))
+            parts.append("\"></")
+            parts.append(kind)
+            parts.append(">")
+        } else if (strings.startsWith(url, "http://") || strings.startsWith(url, "https://")) &&
+            !strings.contains(opening, " target=") {
+            let title = attributeValue(opening, "title")
+            parts.append("<a href=\"")
+            parts.append(escapeHtml(url))
+            parts.append("\"")
+            if title != "" {
+                parts.append(" title=\"")
+                parts.append(title)
+                parts.append("\"")
+            }
+            parts.append(" target=\"_blank\" rel=\"noreferrer\">")
+            parts.append(inner)
+            parts.append(closingTag)
+        } else {
+            parts.append(strings.substring(html, start, end))
+        }
+        cursor = end
+    }
+    return strings.concatParts(parts)
+}
+
+func rewriteImages(html: string) -> string {
+    if !strings.contains(html, "<img") { return html; }
+    mut parts: [string] = []
+    mut cursor = 0
+    while cursor < strings.len(html) {
+        let found = strings.indexOfFrom(html, "<img", cursor)
+        if found < 0 {
+            parts.append(strings.substring(html, cursor, strings.len(html)))
+            break
+        }
+        let start = found
+        let tag = scanTag(html, start)
+        if !tag.found || tag.name != "img" {
+            parts.append(strings.substring(html, cursor, start + 1))
+            cursor = start + 1
+            continue
+        }
+        let opening = strings.substring(html, tag.start, tag.end)
+        let src = attributeValue(opening, "src")
+        parts.append(strings.substring(html, cursor, start))
+        if src == "" || strings.contains(opening, " loading=") || strings.contains(opening, " decoding=") ||
+            strings.contains(opening, " referrerpolicy=") {
+            parts.append(opening)
+        } else {
+            let alt = attributeValue(opening, "alt")
+            let title = attributeValue(opening, "title")
+            parts.append("<img src=\"")
+            parts.append(escapeHtml(src))
+            parts.append("\" alt=\"")
+            parts.append(escapeHtml(alt))
+            parts.append("\"")
+            if title != "" {
+                parts.append(" title=\"")
+                parts.append(escapeHtml(title))
+                parts.append("\"")
+            }
+            parts.append(" loading=\"lazy\" decoding=\"async\"")
+            if strings.startsWith(src, "http://") || strings.startsWith(src, "https://") {
+                parts.append(" referrerpolicy=\"no-referrer\"")
+            }
+            parts.append(">")
+        }
+        cursor = tag.end
+    }
+    return strings.concatParts(parts)
+}
+
+func trimTrailingNewlines(value: string) -> string {
+    mut end = strings.len(value)
+    while end > 0 {
+        let last = strings.substring(value, end - 1, end)
+        if last == "\n" || last == "\r" { end = end - 1; }
+        else { break; }
+    }
+    return strings.substring(value, 0, end)
+}
+
+/// Render VJBlog Markdown semantics on top of the replacement Markdown owner.
+export func renderBodyHtml(source: string) -> string {
+    let prepared = prepareBlockquoteBreaks(normalizeSource(source))
+    mut html = markdown.renderHtml(prepared)
+    html = strings.replace(html, "<!-- raw HTML omitted -->\n", "")
+    html = strings.replace(html, "<!-- raw HTML omitted -->", "")
+    html = strings.replace(html, "<br />", "<br>")
+    html = strings.replace(html, "<hr />", "<hr>")
+    html = replaceParagraphBreaks(html)
+    html = strings.replace(html, "<li><p>", "<li>")
+    html = strings.replace(html, "</p></li>", "</li>")
+    html = normalizeTaskLists(html)
+    html = rewriteHeadings(html)
+    html = rewriteAnchors(html)
+    html = rewriteImages(html)
+    html = collapseTagWhitespace(html)
+    return trimTrailingNewlines(html)
+}

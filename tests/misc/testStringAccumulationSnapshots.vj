@@ -1,0 +1,35 @@
+import string from "std.string";
+
+// A deferred materializer must not turn these immutable snapshots into aliases
+// of a subsequently mutated parts buffer.
+func earlierSnapshot(suffix: string) -> string {
+    mut result = "";
+    result = string.concat(result, "a");
+    let saved = result;
+    result = string.concat(result, suffix);
+    return saved;
+}
+
+func branchSnapshot(count: int) -> string {
+    mut result = "";
+    for i in 0..count {
+        let saved = result;
+        result = string.concat(result, "x");
+        if i == 2 { return saved; }
+    }
+    return result;
+}
+
+func main() -> int {
+    let invoke: any = earlierSnapshot;
+    for i in 0..1000 {
+        assert(invoke("b") == "a", "return the snapshot, not the final accumulation");
+        assert(earlierSnapshot("中文") == "a", "Unicode suffix cannot mutate a saved prefix");
+        assert(branchSnapshot(0) == "", "zero appends preserve the empty result");
+        assert(branchSnapshot(2) == "xx", "normal loop exit observes final content");
+        assert(branchSnapshot(4) == "xx", "early return observes pre-append content");
+    }
+    return 0;
+}
+
+main();

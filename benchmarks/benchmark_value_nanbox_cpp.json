@@ -1,0 +1,35 @@
+{
+  "name": "VjValue NaN-box (C++ ValueView)",
+  "benchmarks": [
+    {
+      "name": "value/cpp_view_pack_unpack",
+      "iterations": 100,
+      "warmup_iterations": 10,
+      "mean_ns": 4627.07,
+      "stddev_ns": 32.49,
+      "min_ns": 4542,
+      "max_ns": 4875,
+      "median_ns": 4625.00,
+      "p95_ns": 4667.00,
+      "p99_ns": 4875.00,
+      "ops_per_sec": 216119.49,
+      "bytes_processed": 0,
+      "throughput_mbps": 0.00
+    },
+    {
+      "name": "value/cpp_view_type_checks",
+      "iterations": 100,
+      "warmup_iterations": 10,
+      "mean_ns": 26870.00,
+      "stddev_ns": 4089.30,
+      "min_ns": 26042,
+      "max_ns": 56167,
+      "median_ns": 26167.00,
+      "p95_ns": 27583.00,
+      "p99_ns": 56167.00,
+      "ops_per_sec": 37216.23,
+      "bytes_processed": 0,
+      "throughput_mbps": 0.00
+    }
+  ]
+}

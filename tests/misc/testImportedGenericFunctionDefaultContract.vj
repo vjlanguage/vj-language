@@ -1,0 +1,11 @@
+import { importedDefault, importedConstrained } from "./genericFunctionDefaultModuleHelper"
+
+func main() -> int {
+    let first: any = importedDefault();
+    let second: any = importedConstrained();
+    assert(first == 5,
+           "imported generic function applies its default type argument")
+    assert(second == 6,
+           "imported constrained generic function applies its default type argument")
+    return 0;
+}

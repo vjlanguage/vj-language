@@ -1,0 +1,74 @@
+/// Example: VJ HTTP application using the canonical asynchronous router.
+///
+/// Demonstrates the maintained typed HTTP standard library for web applications.
+///
+/// Usage:
+///   vj run examples/demos/expressDemo.vj
+///
+/// Then visit:
+///   http://localhost:3000/
+///   http://localhost:3000/users/123
+///   http://localhost:3000/api/users
+
+import { ServerConfig, Header, Request, Response } from "std.http";
+import httpRouter from "std.httpRouter";
+import { PathParameter, Route } from "std.httpRouter";
+import string from "std/string";
+
+// ============================================================================
+// Route Handlers
+// ============================================================================
+
+/// Home page handler.
+async func handleHome(_request: Request, _parameters: [PathParameter]) -> Response {
+    return Response {
+        status: 200,
+        headers: [Header { name: "content-type", value: "text/html; charset=utf-8" }],
+        body: "<h1>Welcome to VJ HTTP!</h1><p>A typed asynchronous web framework</p>",
+    };
+}
+
+/// API endpoint - list users
+async func handleApiUsers(_request: Request, _parameters: [PathParameter]) -> Response {
+    return Response {
+        status: 200,
+        headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
+        body: "[{\"id\": 1, \"name\": \"Alice\"}, {\"id\": 2, \"name\": \"Bob\"}]",
+    };
+}
+
+/// User profile by ID
+async func handleUser(_request: Request, parameters: [PathParameter]) -> Response {
+    mut userId = "";
+    mut index = 0;
+    while index < parameters.length {
+        if parameters[index].name == "id" { userId = parameters[index].value; }
+        index = index + 1;
+    }
+    mut response = string.concat("{\"id\": ", userId);
+    response = string.concat(response, ", \"name\": \"User ");
+    response = string.concat(response, userId);
+    response = string.concat(response, "\"}");
+    return Response {
+        status: 200,
+        headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
+        body: response,
+    };
+}
+
+// ============================================================================
+// Main Application
+// ============================================================================
+
+async func main() -> int {
+    let routes: [Route] = [
+        Route { method: "GET", pattern: "/", handler: handleHome },
+        Route { method: "GET", pattern: "/api/users", handler: handleApiUsers },
+        Route { method: "GET", pattern: "/users/:id", handler: handleUser },
+    ];
+    await httpRouter.serve(
+        ServerConfig { host: "0.0.0.0", port: 3000, maxRequestBodyBytes: 1048576 },
+        routes,
+    );
+    return 0;
+}

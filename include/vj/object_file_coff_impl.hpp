@@ -1,0 +1,7 @@
+#pragma once
+
+#include "vj/object_file.hpp"
+
+namespace vj::codegen {
+ObjectFileInfo* object_file_read_coff_impl(const char* path);
+}  // namespace vj::codegen

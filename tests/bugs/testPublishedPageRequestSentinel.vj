@@ -1,0 +1,90 @@
+import json from "std/json";
+import string from "std/string";
+import time from "std/time";
+import fs from "std/fs";
+import env from "std/env";
+import { Request, createRequest } from "vj-express/request";
+import { configEnsureDirs, configFromRoot } from "vjblog/config/app";
+import schema from "vjblog/src/db/schema";
+import pages from "vjblog/src/db/repositories/pages";
+import settingsRepo from "vjblog/src/db/repositories/settings";
+import publishedPageRequestSupport from "vjblog/src/public/publishedPageRequestSupport";
+
+func blogRoot() -> string {
+    let value = string.trim(env.get("VJBLOG_TEST_ROOT"));
+    if string.len(value) > 0 {
+        return value;
+    }
+    return "/tmp/vjblog-published-page-request";
+}
+
+func uniqueToken() -> string {
+    let raw = string.strFloat(time.now());
+    let noDot = string.replace(raw, ".", "");
+    let noDash = string.replace(noDot, "-", "");
+    return string.replace(noDash, "+", "");
+}
+
+func uniqueRoot() -> string {
+    return string.concat(blogRoot(), string.concat("-", uniqueToken()));
+}
+
+func resetTestDatabase(dataDir: string) -> void {
+    let dbPath = string.concat(dataDir, "/vjblog.db");
+    if fs.exists(dbPath) {
+        fs.delete(dbPath);
+    }
+}
+
+func requestFor(path: string) -> Request {
+    return createRequest(json.parseObject(
+        "{\"method\":\"GET\",\"uri\":\"" + path + "\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}"
+    ));
+}
+
+func main() -> int {
+    let config = configFromRoot(uniqueRoot());
+    resetTestDatabase(config.dataDir);
+    assert(configEnsureDirs(config), "config bootstrap succeeds");
+    assert(schema.schemaBootstrap(config.dbUrl), "schema bootstrap succeeds");
+
+    let settings = settingsRepo.loadBaseline(config.dbUrl);
+    let missingRequest = publishedPageRequestSupport.buildPublicPageRouteRenderRequest(
+        requestFor("/page/missing-managed-page"),
+        config.dbUrl,
+        "VJ Blog",
+        settings,
+        "missing-managed-page"
+    );
+    assert(missingRequest == "{}", "missing slug keeps string sentinel request");
+
+    let pageId = pages.createPage(
+        config.dbUrl,
+        "About VJ Blog",
+        "about",
+        "Managed about excerpt",
+        "# Managed About\n\nThis about page is owned by the CMS.",
+        "<h1 id=\"managed-about\">Managed About</h1><p>This about page is owned by the CMS.</p>",
+        "published",
+        1,
+        2,
+        "",
+        0,
+        "About VJ Blog",
+        "Managed about SEO"
+    );
+    assert(pageId > 0, "managed page persists");
+
+    let hitRequest = publishedPageRequestSupport.buildPublicPageRouteRenderRequest(
+        requestFor("/page/about"),
+        config.dbUrl,
+        "VJ Blog",
+        settings,
+        "about"
+    );
+    assert(hitRequest != "{}", "published page request returns render object");
+    assert(json.readObjectText(hitRequest, "contentTemplateName") == "public/page/detail", "published page request keeps content template name");
+    let resolvedPageModel = json.objectGetObject(hitRequest, "resolvedPageModel");
+    assert(json.readObjectText(resolvedPageModel, "headTitle") == "About VJ Blog", "published page request keeps resolved head title");
+    return 0;
+}

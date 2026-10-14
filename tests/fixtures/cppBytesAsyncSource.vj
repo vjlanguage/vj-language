@@ -1,0 +1,16 @@
+import * as bytes from "std.bytes"
+
+async func makePayload() -> Bytes {
+    return bytes.fromString("AbC")
+}
+
+async func readFirst(payload: Bytes) -> int? {
+    return bytes.at(payload, 0)
+}
+
+async func main() -> int {
+    let payload = await makePayload()
+    let optionalFirst = await readFirst(payload)
+    if (let first = optionalFirst) { return first - 23 }
+    return -1
+}

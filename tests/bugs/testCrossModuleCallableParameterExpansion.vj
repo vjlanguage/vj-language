@@ -1,0 +1,63 @@
+/// VJ - Cross-module callable parameter expansion contract
+
+import { applyWide, applyMixed, applyWideMixed, applyWideFloat, applyVariadic } from "./crossModuleCallableParameterExpansionHelper"
+import array from "std.array"
+
+func main() -> int {
+    let offset = 10
+    let wide = (first: int, second: int, third: int, fourth: int, fifth: int, sixth: int, seventh: int) =>
+        offset + first + second + third + fourth + fifth + sixth + seventh
+    if applyWide(wide) != 38 {
+        return 1
+    }
+
+    let mixedOffset = 20
+    let mixed = (value: int, ratio: float, label: string, enabled: bool) =>
+        enabled && ratio == 2.5 && label == "mixed" ? mixedOffset + value : -1
+    if applyMixed(mixed) != 25 {
+        return 2
+    }
+
+    let wideMixed = (first: int, ratio: float, firstLabel: string, enabled: bool,
+                     second: int, scale: float, secondLabel: string) =>
+        enabled && ratio == 2.5 && scale == 1.5 && firstLabel == "first" &&
+                secondLabel == "second" ? first + second : -1
+    if applyWideMixed(wideMixed) != 12 {
+        return 3
+    }
+
+    let capturedOffset = 100
+    let capturedWideMixed = (first: int, ratio: float, firstLabel: string, enabled: bool,
+                             second: int, scale: float, secondLabel: string) =>
+        enabled && ratio == 2.5 && scale == 1.5 && firstLabel == "first" &&
+                secondLabel == "second" ? capturedOffset + first + second : -1
+    if applyWideMixed(capturedWideMixed) != 112 {
+        return 4
+    }
+
+    let wideFloat = (first: float, second: float, third: float, fourth: float,
+                     fifth: float, sixth: float, seventh: float) =>
+        first + second + third + fourth + fifth + sixth + seventh
+    if applyWideFloat(wideFloat) != 28.0 {
+        return 5
+    }
+
+    let capturedFloatOffset = 100.0
+    let capturedWideFloat = (first: float, second: float, third: float, fourth: float,
+                             fifth: float, sixth: float, seventh: float) =>
+        capturedFloatOffset + first + second + third + fourth + fifth + sixth + seventh
+    if applyWideFloat(capturedWideFloat) != 128.0 {
+        return 6
+    }
+
+    let variadicOffset = 30
+    let variadic = (label: string, rest: any...) =>
+        label == "wide" ? variadicOffset + array.len(rest as [any]) : -1
+    if applyVariadic(variadic) != 37 {
+        return 7
+    }
+
+    return 0
+}
+
+assert(main() == 0, "cross-module callable parameter expansion preserves closure calls")

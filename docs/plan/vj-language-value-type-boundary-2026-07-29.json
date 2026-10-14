@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "authority": "VJLANG-FOUNDATION-004",
+  "types": {
+    "any": {"role": "dynamic_interop_value", "public_annotation": true, "assignable_to": ["any"], "requires_explicit_narrowing_to": "concrete_types", "member_access": "rejected_until_narrowed", "runtime_check": "as_T"},
+    "unknown": {"role": "compiler_inference_state", "public_annotation": false, "assignable_to": [], "requires_explicit_narrowing_to": "none", "member_access": "rejected_until_narrowed", "runtime_check": "none"},
+    "object": {"role": "open_dynamic_object", "public_annotation": true, "assignable_to": ["any"], "requires_explicit_narrowing_to": "concrete_field_types", "member_access": "allowed_and_projects_unknown", "runtime_check": "as_T_for_dynamic_targets"},
+    "JsonValue": {"role": "library_owned_json_wire_value", "public_annotation": true, "assignable_to": ["JsonValue", "JsonValueOrNull"], "requires_explicit_narrowing_to": "concrete_types", "member_access": "through_json_or_object_helpers", "runtime_check": "fromAny_or_as_T"},
+    "nullable": {"role": "T_or_null_value", "public_annotation": true, "assignable_to": ["same_inner_type_nullable"], "requires_explicit_narrowing_to": "non_nullable_inner_type", "member_access": "after_null_check_or_safe_navigation", "runtime_check": "null_check_or_as_T"},
+    "struct": {"role": "nominal_product_value", "public_annotation": true, "assignable_to": ["same_struct", "implemented_interfaces", "any"], "requires_explicit_narrowing_to": "none", "member_access": "typed_declared_fields", "runtime_check": "as_Struct_from_dynamic_value"},
+    "enum": {"role": "nominal_tagged_value", "public_annotation": true, "assignable_to": ["same_enum", "declared_unions", "any"], "requires_explicit_narrowing_to": "variant_payloads", "member_access": "declared_variants_only", "runtime_check": "as_Enum_from_dynamic_value"},
+    "interface": {"role": "declared_behavior_contract", "public_annotation": true, "assignable_to": ["implemented_interfaces", "any"], "requires_explicit_narrowing_to": "interface_from_any", "member_access": "declared_methods_and_fields", "runtime_check": "as_Interface_from_dynamic_value"},
+    "union": {"role": "explicit_sum_of_types", "public_annotation": true, "assignable_to": ["same_union", "compatible_unions", "any"], "requires_explicit_narrowing_to": "member_types", "member_access": "after_match_or_narrowing", "runtime_check": "match_or_as_T"}
+  },
+  "rules": {
+    "inference": "infer concrete initializer types; retain unknown for unresolved inference; never silently promote unresolved values to any",
+    "annotation": "annotations constrain assignment and calls; explicit any opts into a dynamic boundary",
+    "narrowing": "null checks, match, typed helpers, and as T are the only supported boundary operations",
+    "implicit_dynamic_conversion": "forbidden",
+    "vm_native_parity": "the matrix describes language meaning; VM and native must agree or report an explicit target limitation",
+    "diagnostic_contract": "hard-any and public-unknown violations are compile-time errors with source location",
+    "editor_contract": "language-server type completions and diagnostics must expose the same public types and narrowing rules"
+  },
+  "verification": {
+    "compiler_positive": ["tests/misc/testAnyAsCastNarrowContract.vj", "tests/misc/testAnyAsObjectNarrowContract.vj", "tests/misc/testJsonValueModuleContract.vj", "tests/misc/testJsonValueExplicitAsCast.vj", "tests/misc/testJsonValueOrNullQuestionForm.vj", "tests/misc/testMatchNarrowingContract.vj", "tests/misc/testNamedTypePatternContract.vj"],
+    "compiler_negative": ["tests/misc/testAnyImplicitAssignForbidden.vj", "tests/misc/testAnyMemberAccessForbidden.vj", "tests/misc/testJsonValueImplicitAssignForbidden.vj", "tests/misc/testUnknownTypeSurfaceInvalid.vj", "tests/misc/testObjectVsAnyAssignInvalid.vj"],
+    "vm_native_parity": ["tests/misc/testAnyAsIntNarrowContract.vj", "tests/misc/testNullTypeNativeContract.vj", "tests/misc/testTypedErrorAbiParityMatrix.vj", "tests/misc/testInterfaceAnyRoundtripContract.vj", "tests/misc/testInterfaceUnionAnyRoundtripContract.vj"],
+    "docs": ["docs/design/types.md", "docs/reference/language-reference.md"],
+    "editor": ["vscode-vj/server/src/diagnostics.ts", "vscode-vj/server/src/server.ts"]
+  }
+}

@@ -1,0 +1,48 @@
+import array from "std.array";
+import string from "std.string";
+
+struct Item {
+    value: int
+}
+
+struct AggregateBundle {
+    first: [Item]
+    second: [Item]
+    third: [Item]
+    fourth: [Item]
+    fifth: [Item]
+    sixth: [Item]
+    seventh: [Item]
+    eighth: [Item]
+}
+
+func makeBundle(first: [Item], second: [Item], third: [Item], fourth: [Item],
+                fifth: [Item], sixth: [Item], seventh: [Item], eighth: [Item]) -> AggregateBundle {
+    return AggregateBundle {
+        first: first, second: second, third: third, fourth: fourth,
+        fifth: fifth, sixth: sixth, seventh: seventh, eighth: eighth
+    }
+}
+
+func main() {
+    mut populated: [Item] = [];
+    populated = array.push(populated, Item { value: 7 });
+    let empty: [Item] = [];
+    let bundle = makeBundle(populated, empty, empty, empty, empty, empty, empty, empty);
+    mut result = string.str(array.len(bundle.first));
+    result = string.concat(result, "|");
+    result = string.concat(result, string.str(array.len(bundle.second)));
+    result = string.concat(result, "|");
+    result = string.concat(result, string.str(array.len(bundle.third)));
+    result = string.concat(result, "|");
+    result = string.concat(result, string.str(array.len(bundle.fourth)));
+    result = string.concat(result, "|");
+    result = string.concat(result, string.str(array.len(bundle.fifth)));
+    result = string.concat(result, "|");
+    result = string.concat(result, string.str(array.len(bundle.sixth)));
+    result = string.concat(result, "|");
+    result = string.concat(result, string.str(array.len(bundle.seventh)));
+    result = string.concat(result, "|");
+    result = string.concat(result, string.str(array.len(bundle.eighth)));
+    print(result);
+}

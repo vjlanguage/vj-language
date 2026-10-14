@@ -1,0 +1,29 @@
+/// P3-01 filesystem resource boundary: tellResult preserves file offsets.
+import fs from "std.fs"
+import { Result } from "std.result"
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-tell-result-", ".tmp")
+    let opened: Result<any, object> = fs.openResult(path, "w")
+    match opened {
+        Result::Ok(handle) => {
+            assert(fs.writeChunk(handle, "payload") == 7,
+                   "temporary file must accept the payload")
+            let position: Result<int, object> = fs.tellResult(handle)
+            assert(match position {
+                Result::Ok(value) => value == 7,
+                _ => false,
+            }, "tellResult must preserve the current byte offset")
+            assert(fs.close(handle), "told file must close successfully")
+        },
+        Result::Err(error) => {
+            assert(false, "temporary file must open before tellResult")
+        },
+        _ => {
+            assert(false, "openResult must produce a Result variant")
+        }
+    }
+    assert(fs.deleteChecked(path), "temporary file cleanup must succeed")
+    print("FS_TELL_RESULT_OK")
+    return 0
+}

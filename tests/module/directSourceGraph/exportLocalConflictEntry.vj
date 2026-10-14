@@ -1,0 +1,9 @@
+import io from "std.io";
+let firstValue: int = 1;
+let secondValue: int = 2;
+export { firstValue as Duplicate, secondValue as Duplicate };
+
+func main() -> int {
+    io.print("UNEXPECTED_USER_EFFECT");
+    return 0;
+}

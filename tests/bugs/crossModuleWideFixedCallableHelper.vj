@@ -1,0 +1,8 @@
+export func sumSeven(first: int, second: int, third: int, fourth: int, fifth: int, sixth: int, seventh: int) -> int {
+    return first + second + third + fourth + fifth + sixth + seventh;
+}
+
+export func makeWideAdder(offset: int) -> any {
+    return (first: int, second: int, third: int, fourth: int, fifth: int, sixth: int, seventh: int) =>
+        offset + first + second + third + fourth + fifth + sixth + seventh;
+}

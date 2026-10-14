@@ -1,0 +1,8 @@
+export struct Box<T> { value: T }
+export type BoxAlias<T> = Box<T>
+export enum Choice { Unit, Single(int), Pair(int, int), Record { code: int, amount: int } }
+export func buildBox(value: int) -> Box<int> { return Box { value: value } }
+export func buildNestedBox(value: int) -> Box<Box<int>> {
+    let inner = Box { value: value }
+    return Box { value: inner }
+}

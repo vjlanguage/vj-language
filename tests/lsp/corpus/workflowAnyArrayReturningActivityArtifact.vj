@@ -1,0 +1,5 @@
+activity produce(value: int) -> [any] effect external;
+
+func release() {
+    artifact packaged from produce(41);
+}

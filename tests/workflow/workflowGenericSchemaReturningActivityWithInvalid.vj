@@ -1,0 +1,16 @@
+struct Order {
+    id: int,
+}
+
+struct Envelope<T> {
+    value: T,
+    history: [T],
+}
+
+activity produce(value: int) -> Envelope<Order> effect external;
+
+activity consume(value: Envelope<Order>) effect external;
+
+func release() {
+    consume() with produce("wrong");
+}

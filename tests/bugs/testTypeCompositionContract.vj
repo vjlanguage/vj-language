@@ -1,0 +1,23 @@
+type Fixed = [int; 2];
+type NullableFixed = [int; 2]?;
+type RefFixed = &[int; 2];
+type PtrNullable = *int?;
+type NullablePointer = (*int)?;
+type NullableReference = (&int)?;
+type NullableFunction = (fn(int) -> int)?;
+type ComposedCallback = fn(&int?) -> [int; 2]?;
+
+func identity(value: int) -> int {
+    return value;
+}
+
+func main() -> int {
+    let values: [int; 2] = [1, 2];
+    let maybeValues: [int; 2]? = values;
+    let callback: fn(int) -> int = identity;
+    let result = callback(values[0]);
+    assert(result == 1, "composed callback preserves fixed-array element dispatch")
+    assert(maybeValues != null, "nullable fixed-array alias accepts a fixed array value")
+    let _ = maybeValues;
+    return 0;
+}

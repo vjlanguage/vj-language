@@ -1,0 +1,13 @@
+import string from "std.string";
+
+func main() -> int {
+    for i in 0..2000 {
+        assert(string.trim("  alpha  ") == "alpha", "space trim");
+        assert(string.trim("\talpha\n") == "alpha", "tab trim");
+        assert(string.trim("\r\nalpha\r\n") == "alpha", "control trim");
+        assert(string.trim("  beta  ") == "beta", "beta trim");
+    }
+    return 0;
+}
+
+main();

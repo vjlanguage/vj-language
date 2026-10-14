@@ -1,0 +1,61 @@
+; Recursive function calls
+; Source: func factorial_rec(n: i32) -> i32 {
+;   if (n <= 1) return 1
+;   return n * factorial_rec(n - 1)
+; }
+
+function i32 @factorial_rec(i32 %n) {
+entry:
+    %base_cond = le i32 %n, 1
+    branch %base_cond, base_case, recursive_case
+
+base_case:
+    ret i32 1
+
+recursive_case:
+    %n_minus_1 = sub i32 %n, 1
+    %rec_result = call i32 @factorial_rec(i32 %n_minus_1)
+    %result = mul i32 %n, %rec_result
+    ret i32 %result
+}
+
+; Source: func fibonacci(n: i32) -> i32 {
+;   if (n <= 1) return n
+;   return fibonacci(n - 1) + fibonacci(n - 2)
+; }
+
+function i32 @fibonacci(i32 %n) {
+entry:
+    %base_cond = le i32 %n, 1
+    branch %base_cond, base_case, recursive_case
+
+base_case:
+    ret i32 %n
+
+recursive_case:
+    %n_minus_1 = sub i32 %n, 1
+    %n_minus_2 = sub i32 %n, 2
+    %fib_1 = call i32 @fibonacci(i32 %n_minus_1)
+    %fib_2 = call i32 @fibonacci(i32 %n_minus_2)
+    %result = add i32 %fib_1, %fib_2
+    ret i32 %result
+}
+
+; Source: func gcd(a: i32, b: i32) -> i32 {
+;   if (b == 0) return a
+;   return gcd(b, a % b)
+; }
+
+function i32 @gcd(i32 %a, i32 %b) {
+entry:
+    %is_zero = eq i32 %b, 0
+    branch %is_zero, base_case, recursive_case
+
+base_case:
+    ret i32 %a
+
+recursive_case:
+    %remainder = mod i32 %a, %b
+    %result = call i32 @gcd(i32 %b, i32 %remainder)
+    ret i32 %result
+}

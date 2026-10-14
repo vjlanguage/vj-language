@@ -1,0 +1,9 @@
+func normalize(value: float) -> float {
+    return value + 1.5;
+}
+
+activity consume(value: float) effect external;
+
+func release() {
+    consume() with normalize("wrong");
+}

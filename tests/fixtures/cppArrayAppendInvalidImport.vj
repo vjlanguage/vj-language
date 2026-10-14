@@ -1,0 +1,2 @@
+import { valid } from "./cppArrayAppendInvalidModule.vj"
+func main() -> int { return 0; }

@@ -1,0 +1,42 @@
+import json from "std.json";
+import string from "std.string";
+import { createRequest, getHeader } from "vj-express/request";
+
+func main() -> int {
+    let mixed = createRequest(json.parseObject("{\"method\":\"GET\",\"uri\":\"/\",\"headers\":{\"Host\":\"example.com:3000\",\"Cookie\":\"sid=abc; theme=dark%20mode\",\"X-Forwarded-Proto\":\"https\",\"X-Forwarded-For\":\" 198.51.100.7, 198.51.100.8\",\"X-Real-IP\":\"203.0.113.9\"}}"));
+    assert(mixed.hostname == "example.com", "mixed-case Host derives hostname");
+    assert(json.objectGetString(mixed.cookies, "sid") == "abc", "mixed-case Cookie derives cookies");
+    assert(json.objectGetString(mixed.cookies, "theme") == "dark mode", "cookie decoding is preserved");
+    assert(mixed.protocol == "https" && mixed.secure, "mixed-case protocol derives secure state");
+    assert(mixed.ip == "198.51.100.7", "first forwarded address precedes real IP");
+    assert(getHeader(mixed, "host") == "example.com:3000", "raw header retains port");
+
+    let fallback = createRequest(json.parseObject("{\"method\":\"GET\",\"uri\":\"/\",\"headers\":{\"HOST\":\"[2001:db8::1]:443\",\"X-Forwarded-For\":\"\",\"X-Real-IP\":\"203.0.113.9\"}}"));
+    assert(fallback.hostname == "2001:db8::1", "mixed-case IPv6 host parses brackets and port");
+    assert(fallback.ip == "203.0.113.9", "empty forwarded address retains real-IP fallback");
+    assert(fallback.protocol == "http" && !fallback.secure, "missing protocol keeps defaults");
+
+    let precedence = createRequest(json.parseObject("{\"headers\":{\"host\":\"canonical.example\",\"Host\":\"other.example\"}}"));
+    assert(precedence.hostname == "canonical.example", "nonempty exact lowercase field keeps precedence");
+    assert(getHeader(precedence, "HOST") == "canonical.example", "public lookup keeps lowercase precedence");
+    let values = createRequest(json.parseObject("{\"headers\":{\"X-Padded\":\"  padded  \",\"X-Empty\":\"first\",\"x-EMPTY\":\"\",\"Count\":42,\"Flag\":true,\"Items\":[1,2],\"Meta\":{\"a\":1},\"Null\":null}}"));
+    assert(getHeader(values, "x-padded") == "  padded  ", "ordinary lookup preserves spaces");
+    assert(string.trim(getHeader(values, "X-PADDED")) == "padded", "trimmed intrinsic preserves case-insensitive lookup");
+    assert(getHeader(values, "x-padded") == "  padded  ", "trim does not mutate stored value");
+    assert(getHeader(values, "x-empty") == "", "last case-insensitive empty value wins");
+    assert(getHeader(values, "missing") == "", "missing value is empty");
+    assert(string.trim(getHeader(values, "missing")) == "", "trimmed missing value is empty");
+    assert(getHeader(values, "count") == "42", "number text coercion");
+    assert(getHeader(values, "flag") == "true", "boolean text coercion");
+    assert(getHeader(values, "items") == "[1,2]", "array text coercion");
+    assert(getHeader(values, "meta") == "{\"a\":1}", "object text coercion");
+    assert(getHeader(values, "null") == "null", "null text coercion");
+    let exactEmpty = createRequest(json.parseObject("{\"headers\":{\"x-empty\":\"\"}}"));
+    assert(getHeader(exactEmpty, "x-empty") == "", "exact empty header remains present without fallback rewriting");
+    let exactNumber = createRequest(json.parseObject("{\"headers\":{\"x-count\":42}}"));
+    assert(getHeader(exactNumber, "x-count") == "42", "exact non-string header keeps text coercion");
+    let empty = createRequest(json.parseObject("{\"headers\":{}}"));
+    assert(empty.hostname == "" && empty.ip == "" && empty.protocol == "http" && !empty.secure,
+           "empty headers retain derived defaults");
+    return 0;
+}

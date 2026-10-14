@@ -1,0 +1,5 @@
+func main() {
+    let values: [int; 2] = [1, 2, 3]
+}
+
+main()

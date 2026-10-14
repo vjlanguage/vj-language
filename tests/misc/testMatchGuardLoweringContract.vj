@@ -1,0 +1,20 @@
+func main() -> int {
+    let scalar = match 3 {
+        value if value > 5 => 10,
+        value if value == 3 => 20,
+        _ => 0
+    };
+    let nested = match [2, 9] {
+        [head, value] if head == 1 => value,
+        [head, value] if head == 2 => value + head,
+        _ => 0
+    };
+    let fallback = match 8 {
+        value if value < 0 => 1,
+        _ => 2
+    };
+    assert(scalar == 20, "guard failure falls through to the next arm");
+    assert(nested == 11, "nested guard uses bound pattern values");
+    assert(fallback == 2, "guard failure reaches wildcard fallback");
+    return 0;
+}

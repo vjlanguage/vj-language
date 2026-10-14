@@ -1,0 +1,44 @@
+/// P3-01 filesystem resource boundary: tellResult preserves invalid handles.
+import fs from "std.fs"
+import { Result } from "std.result"
+import json from "std.json"
+
+func assertInvalidHandle(result: Result<int, object>) {
+    match result {
+        Result::Ok(value) => {
+            assert(false, "an invalid handle must not produce Result::Ok")
+        },
+        Result::Err(error) => {
+            assert(json.objectGetString(error as any, "domain") == "fs",
+                   "error domain must be stable")
+            assert(json.objectGetString(error as any, "operation") == "tell",
+                   "error operation must be stable")
+            assert(json.objectGetString(error as any, "code") == "invalidHandle",
+                   "error code must be stable")
+        },
+        _ => {
+            assert(false, "tellResult must produce a Result variant")
+        }
+    }
+}
+
+func main() -> int {
+    assertInvalidHandle(fs.tellResult(42))
+    let path = fs.tempFileChecked("vj-tell-invalid-result-", ".tmp")
+    let opened: Result<any, object> = fs.openResult(path, "r")
+    match opened {
+        Result::Ok(handle) => {
+            assert(fs.close(handle), "test handle must close before invalid tell")
+            assertInvalidHandle(fs.tellResult(handle))
+        },
+        Result::Err(error) => {
+            assert(false, "temporary file must open before invalid tell test")
+        },
+        _ => {
+            assert(false, "openResult must produce a Result variant")
+        }
+    }
+    assert(fs.deleteChecked(path), "temporary file cleanup must succeed")
+    print("FS_TELL_RESULT_INVALID_OK")
+    return 0
+}

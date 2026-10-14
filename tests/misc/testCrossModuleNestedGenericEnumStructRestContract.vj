@@ -1,0 +1,15 @@
+import { ImportedEnvelope, ImportedLeaf, ImportedPayload } from "./genericEnumInlineMatchHelper"
+
+func main() -> int {
+    let payload: ImportedPayload<int> = ImportedPayload { value: 3, items: [4, 5, 6] };
+    let nested: ImportedEnvelope<int> = ImportedEnvelope::Nested(ImportedLeaf::Value(payload));
+    let score = match nested {
+        ImportedEnvelope::Nested(
+            ImportedLeaf::Value(_)
+        ) if len(payload.items) == 3 =>
+            payload.value + 4 + len(payload.items) - 1,
+        _ => 0,
+    };
+    assert(score == 9, "cross-module nested generic enum struct rest mismatch");
+    return 0;
+}

@@ -1,0 +1,22 @@
+import string from "std.string";
+import datetime from "std.datetime";
+
+export func xmlEscape(value: string) -> string {
+    let escapedAmp = string.replace(value, "&", "&amp;");
+    let escapedLt = string.replace(escapedAmp, "<", "&lt;");
+    let escapedGt = string.replace(escapedLt, ">", "&gt;");
+    let escapedQuote = string.replace(escapedGt, "\"", "&quot;");
+    return string.replace(escapedQuote, "'", "&apos;");
+}
+
+export func cdataSafe(value: string) -> string {
+    return string.replace(value, "]]>", "]]]]><![CDATA[>");
+}
+
+export func toRfc822(datetimeText: string) -> string {
+    let parsed = datetime.parseUtc(datetimeText, "%Y-%m-%d %H:%M:%S");
+    if parsed == null {
+        return string.concat(datetimeText, " GMT");
+    }
+    return datetime.formatUtc(parsed ?? 0, "%a, %d %b %Y %H:%M:%S GMT");
+}

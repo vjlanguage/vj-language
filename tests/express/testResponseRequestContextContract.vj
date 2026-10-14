@@ -1,0 +1,102 @@
+/// Regression: canonical dispatch should expose request context on Response so
+/// handlers observe stable lifecycle linkage without depending on raw router
+/// metadata or a fake res.req compatibility object.
+
+import net from "std/net";
+import { appUseRouter, getRoute } from "vj-express/appRoutes";
+import { dispatchRequest } from "vj-express/appServer";
+import { createApp } from "vj-express/app";
+import { Request } from "vj-express/request";
+import { Response, headersSent, sendStatus, sendText } from "vj-express/response";
+import { addRouteFn, createRouter } from "vj-express/router";
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected, label);
+}
+
+func makeHttpEvent(path: string) -> string {
+    return "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"" + path + "?lang=vj\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}";
+}
+
+func handleRoot(req: Request, res: Response) -> void {
+    let _ = req.path;
+    expectEqual("root res.req method", res.req.method, "GET");
+    expectEqual("root res.req path", res.req.path, "/health");
+    expectEqual("root res.req original_url", res.req.originalUrl, "/health?lang=vj");
+    expectEqual("root res.req base_url", res.req.baseUrl, "");
+    expectEqual("root res.req route_path", res.req.routePath, "/health");
+}
+
+func handlePost(req: Request, res: Response) -> void {
+    let _ = req.baseUrl;
+    expectEqual("mounted res.req method", res.req.method, "GET");
+    expectEqual("mounted res.req path", res.req.path, "/api/posts/hello-world");
+    expectEqual("mounted res.req original_url", res.req.originalUrl, "/api/posts/hello-world?lang=vj");
+    expectEqual("mounted res.req base_url", res.req.baseUrl, "/api");
+    expectEqual("mounted res.req route_path", res.req.routePath, "/api/posts/:slug");
+}
+
+func handlePostStatus(req: Request, res: Response) -> void {
+    let _ = req.baseUrl;
+    expectEqual("mounted res.req method", res.req.method, "GET");
+    expectEqual("mounted res.req path", res.req.path, "/api/posts/hello-world");
+    expectEqual("mounted res.req original_url", res.req.originalUrl, "/api/posts/hello-world?lang=vj");
+    expectEqual("mounted res.req base_url", res.req.baseUrl, "/api");
+    expectEqual("mounted res.req route_path", res.req.routePath, "/api/posts/:slug");
+    expectTrue("mounted response lifecycle sendStatus succeeds", sendStatus(res, 404));
+    expectTrue("mounted response lifecycle sees sent state after sendStatus", headersSent(res));
+    expectTrue("mounted response lifecycle blocks a second send", !sendText(res, "later"));
+}
+
+func createApiRouter() -> any {
+    let router = createRouter();
+    return addRouteFn(router, "GET", "/posts/:slug", handlePost);
+}
+
+func createApiStatusRouter() -> any {
+    let router = createRouter();
+    return addRouteFn(router, "GET", "/posts/:slug", handlePostStatus);
+}
+
+func buildApp() -> any {
+    let app = getRoute(createApp(), "/health", handleRoot);
+    return appUseRouter(app, "/api", createApiRouter());
+}
+
+func buildStatusApp() -> any {
+    let app = getRoute(createApp(), "/health", handleRoot);
+    return appUseRouter(app, "/api", createApiStatusRouter());
+}
+
+func testRootResponseContext() -> void {
+    let ok = dispatchRequest(buildApp(), makeHttpEvent("/health"));
+    expectTrue("root response context dispatch returns", ok);
+}
+
+func testMountedResponseContext() -> void {
+    let ok = dispatchRequest(buildApp(), makeHttpEvent("/api/posts/hello-world"));
+    expectTrue("mounted response context dispatch returns", ok);
+}
+
+func testMountedResponseLifecycle() -> void {
+    let ok = dispatchRequest(buildStatusApp(), makeHttpEvent("/api/posts/hello-world"));
+    expectTrue("mounted response lifecycle dispatch returns", ok);
+    expectEqualInt("mounted response lifecycle transport status", net.responseStatus(1, 1), 404);
+    expectEqual("mounted response lifecycle transport body", net.responseBody(1, 1), "Not Found");
+}
+
+func main() -> int {
+    testRootResponseContext();
+    testMountedResponseContext();
+    testMountedResponseLifecycle();
+    return 0;
+}
+

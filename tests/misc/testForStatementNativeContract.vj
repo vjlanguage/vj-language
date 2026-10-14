@@ -1,0 +1,42 @@
+func main() -> int {
+    let mut sumValue = 0
+
+    for (let mut loopValue = 0; loopValue < 5; loopValue = loopValue + 1) {
+        {
+            let iterationValue = loopValue
+            if iterationValue == 1 {
+                continue
+            }
+            if iterationValue == 4 {
+                break
+            }
+            sumValue = sumValue + iterationValue
+        }
+    }
+
+    let loopValue = 99
+    assert(sumValue == 5, "for continue reaches increment and break exits the loop")
+    assert(loopValue == 99, "for initializer bindings are scoped to the loop")
+
+    let mut emptyClauseValue = 0
+    for (; emptyClauseValue < 3; ) {
+        emptyClauseValue = emptyClauseValue + 1
+    }
+    assert(emptyClauseValue == 3, "for supports omitted initializer and increment clauses")
+
+    let mut cleanupCount = 0
+    for (let mut transferValue = 0; transferValue < 3;
+         transferValue = transferValue + 1) {
+        {
+            defer cleanupCount = cleanupCount + 1
+            if transferValue == 1 {
+                continue
+            }
+            if transferValue == 2 {
+                break
+            }
+        }
+    }
+    assert(cleanupCount == 3, "for control transfers run nested deferred cleanup")
+    return 0
+}

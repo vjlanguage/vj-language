@@ -1,0 +1,15 @@
+type UserId = int;
+
+func score(value: UserId) -> int {
+    return match value {
+        UserId(number) => number + 1,
+        _ => 0,
+    }
+}
+
+func main() -> int {
+    assert(score(41) == 42, "named alias type pattern binds the underlying value")
+    return 0
+}
+
+main()

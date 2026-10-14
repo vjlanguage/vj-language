@@ -1,0 +1,6 @@
+activity consume(values: [float]) effect external;
+
+func release() {
+    input items: [float];
+    consume() with items;
+}

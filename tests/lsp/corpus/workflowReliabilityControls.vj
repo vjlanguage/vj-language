@@ -1,0 +1,24 @@
+activity prepare(value: int) effect local {
+    println(value);
+}
+
+func release() {
+    retry max 2:
+        prepare(7);
+    timeout 1000ms body:
+        prepare(8);
+    onTimeout:
+        prepare(9);
+}
+
+func recover() {
+    try {
+        prepare(10);
+    }
+    catch(error) {
+        prepare(11);
+    }
+    finally {
+        prepare(12);
+    }
+}

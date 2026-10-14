@@ -1,0 +1,5 @@
+func release() {
+    delay 5ms
+    timer 7ms
+    awaitEvent "order.approved" timeout 9ms
+}

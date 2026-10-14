@@ -1,0 +1,9 @@
+export func makeAliasPayload(offset: int) -> object {
+    let callback = (value: int) => value + offset
+    return {
+        primary: callback,
+        mirror: callback,
+        nested: { callback: callback },
+        callbacks: [callback, callback],
+    }
+}

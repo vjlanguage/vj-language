@@ -1,0 +1,36 @@
+// Computed array indexes must preserve nullable path identity across a guard.
+
+struct Box<T> {
+    value: T
+}
+
+func readOffset(values: [Box<int?>], index: int, offset: int) -> int {
+    if values[index + offset].value != null {
+        return values[index + offset].value
+    }
+    return 0
+}
+
+func readGrouped(values: [Box<int?>], index: int, offset: int) -> int {
+    if values[index + (offset * 1)].value != null {
+        return values[index + (offset * 1)].value
+    }
+    return 0
+}
+
+func main() -> int {
+    let boxes: [Box<int?>] = [
+        Box { value: 4 },
+        Box { value: null },
+        Box { value: 9 },
+    ]
+    assert(readOffset(boxes, 0, 0) == 4,
+           "computed index reads a non-null nullable field")
+    assert(readOffset(boxes, 0, 1) == 0,
+           "computed index preserves null narrowing")
+    assert(readOffset(boxes, 1, 1) == 9,
+           "computed index reads the guarded offset element")
+    assert(readGrouped(boxes, 0, 2) == 9,
+           "grouped computed index preserves nullable narrowing")
+    return 0
+}

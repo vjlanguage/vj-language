@@ -1,0 +1,30 @@
+enum TestEnum {
+    Variant1,
+    Variant2
+}
+
+impl TestEnum {
+    func name(self: TestEnum) -> string {
+        return "TestEnum";
+    }
+
+    func value(self: TestEnum) -> int {
+        return 42;
+    }
+}
+
+func main() -> int {
+    let variant1 = TestEnum.Variant1;
+    let variant2 = TestEnum.Variant2;
+
+    assert(TestEnum::name(variant1) == "TestEnum",
+           "impl method formatting preserves enum receiver name result");
+    assert(TestEnum::value(variant1) == 42,
+           "first enum variant keeps impl method integer result");
+    assert(TestEnum::name(variant2) == "TestEnum",
+           "second enum variant keeps impl method name result");
+    assert(TestEnum::value(variant2) == 42,
+           "second enum variant keeps impl method body result");
+
+    return 0;
+}

@@ -1,0 +1,6 @@
+func main() -> int {
+    // Soft phase: bare non-object values cannot initialize `object`.
+    // Use json.asObject(...) to narrow dynamic any values.
+    let o: object = 1
+    return 0
+}

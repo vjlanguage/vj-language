@@ -1,0 +1,26 @@
+import json from "std.json";
+import array from "std.array";
+import string from "std.string";
+
+func main() -> int {
+    for i in 0..100 {
+        let value = json.parseValue("{\"a\\u0000b\":1,\"\":2,\"中文\":3}");
+        let keys = json.objectKeys(value);
+        assert(len(keys) == 3, "all keys are present");
+        assert(string.len(keys[0]) == 3, "typed key preserves embedded NUL");
+        let binaryKey = array.getAt(keys, 0);
+        assert(string.len(binaryKey) == 3, "embedded NUL does not truncate a key");
+        assert(string.substring(binaryKey, 2, 3) == "b", "bytes after NUL are preserved");
+        assert(array.getAt(keys, 1) == "", "empty key is preserved");
+        assert(array.getAt(keys, 2) == "中文", "Unicode key is preserved");
+        assert(json.stringifyValue(value) == "{\"a\\u0000b\":1,\"\":2,\"中文\":3}",
+               "key and corresponding scalar survive reconstruction");
+    }
+    let nestedText = "{\"a\":7,\"a\\u0000b\":[{\"x\\u0000y\":true},null,3],\"\":{\"中文\":[]}}";
+    let nested = json.parseValue(nestedText);
+    assert(json.stringifyValue(nested) == nestedText,
+           "prefix-distinct keys and nested arrays preserve their corresponding values");
+    return 0;
+}
+
+main();

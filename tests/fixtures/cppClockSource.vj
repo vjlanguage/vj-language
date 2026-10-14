@@ -1,0 +1,9 @@
+import { now, unixTimeMilliseconds, monotonicTimeMilliseconds } from "std.clock"
+func main() -> int {
+    let seconds = now()
+    let milliseconds = unixTimeMilliseconds()
+    let first = monotonicTimeMilliseconds()
+    let second = monotonicTimeMilliseconds()
+    if seconds <= 0 || milliseconds <= 0 || second < first { return 1; }
+    return 42;
+}

@@ -1,0 +1,22 @@
+// Test basic math operations
+
+func main() {
+    println("=== Math Tests ===");
+
+    // Test addition
+    let sum = 2 + 3;
+    println("2 + 3 =");
+    println(sum);
+
+    // Test multiplication  
+    let product = 4 * 5;
+    println("4 * 5 =");
+    println(product);
+
+    // Test subtraction
+    let diff = 10 - 3;
+    println("10 - 3 =");
+    println(diff);
+
+    println("=== All tests passed ===");
+}

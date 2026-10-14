@@ -1,0 +1,23 @@
+struct Box<T> {
+    value: T,
+}
+
+func main() -> int {
+    let box = Box { value: 7 };
+    let mut observed = 0;
+    try {
+        throw box;
+    }
+    catch (other: Box<string>) {
+        observed = 10;
+    }
+    catch (caught: Box<int>) {
+        assert(caught.value == 7, "applied generic catch should preserve the matched payload");
+        observed = 20;
+    }
+    catch (fallback) {
+        observed = 30;
+    }
+    assert(observed == 20, "applied generic catch should select the matching type branch");
+    return 0;
+}

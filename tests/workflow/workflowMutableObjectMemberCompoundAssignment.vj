@@ -1,0 +1,13 @@
+func makeCounter() -> object {
+    return {value: 10};
+}
+
+func release() {
+    let mut counter = makeCounter();
+    counter.value += 1;
+    counter.value -= 2;
+    counter.value *= 3;
+    counter.value /= 3;
+    counter.value %= 4;
+    output result from counter;
+}

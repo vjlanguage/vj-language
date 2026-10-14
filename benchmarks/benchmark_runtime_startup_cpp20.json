@@ -1,0 +1,23 @@
+{
+  "name": "Runtime Startup Benchmarks",
+  "benchmarks": [
+    {
+      "name": "Runtime core bootstrap",
+      "iterations": 1000,
+      "warmup_iterations": 10,
+      "mean_ns": 1307.26,
+      "stddev_ns": 71.99,
+      "min_ns": 1166,
+      "max_ns": 2500,
+      "median_ns": 1292.00,
+      "p95_ns": 1375.00,
+      "p99_ns": 1458.00,
+      "ops_per_sec": 764957.60,
+      "bytes_processed": 0,
+      "throughput_mbps": 0.00,
+      "baseline_mean_ns": 0.00,
+      "change_percent": 0.00,
+      "status": "no_baseline"
+    }
+  ]
+}

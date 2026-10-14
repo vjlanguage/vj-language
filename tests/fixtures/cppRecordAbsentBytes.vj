@@ -1,0 +1,6 @@
+struct OptionalBinary { body: Bytes? }
+
+func main() -> Bytes? {
+    let record = OptionalBinary { body: null }
+    return record.body
+}

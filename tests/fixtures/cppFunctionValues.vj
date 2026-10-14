@@ -1,0 +1,12 @@
+type Transform = func(int) -> int
+
+func addTwo(value: int) -> int { return value + 2 }
+
+func relay(callback: Transform) -> Transform { return callback }
+
+func invoke(callback: Transform, value: int) -> int { return callback(value) }
+
+func main() -> int {
+    let callback = relay(addTwo)
+    return invoke(callback, 40)
+}

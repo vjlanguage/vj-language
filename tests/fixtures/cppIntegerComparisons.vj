@@ -1,0 +1,16 @@
+func main() -> int {
+    mut left = -7;
+    mut right = 3;
+    if left >= right { return 1; }
+    if left > right { return 2; }
+    if !(left <= right) { return 3; }
+    if !(left != right) { return 4; }
+    if right <= left { return 5; }
+    if !(right >= left) { return 6; }
+    if !(right > left) { return 7; }
+    if left != left { return 8; }
+    if !(left <= left) { return 9; }
+    if !(left >= left) { return 10; }
+    if !!false { return 11; }
+    return 42;
+}

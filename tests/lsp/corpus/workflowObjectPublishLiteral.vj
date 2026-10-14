@@ -1,0 +1,3 @@
+func release() {
+    publish ({value: 42, tags: [true, null]}) as published;
+}

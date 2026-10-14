@@ -1,0 +1,84 @@
+/// Regression: response content negotiation should have a typed handler contract.
+
+import json from "std/json";
+import net from "std/net";
+import string from "std/string";
+import { ResponseFormatHandlers, createResponse, formatResponse, formatResponseHandlers, headersSent } from "vj-express/response";
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected, label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func main() -> int {
+    let _ = net.responseReset(1, 1);
+    let typedRes = createResponse(1, 1);
+    let typedPayload = json.object();
+    let _ = json.objectSet(typedPayload, "ok", true);
+    let typedOk = formatResponseHandlers(typedRes, "application/json", ResponseFormatHandlers {
+        html: "",
+        json: typedPayload,
+        text: "",
+        xml: ""
+    });
+    expectTrue("typed formatResponseHandlers accepts native json payload", typedOk);
+    expectTrue("typed formatResponseHandlers marks response sent", headersSent(typedRes));
+
+    let _ = net.responseReset(1, 2);
+    let legacyRes = createResponse(1, 2);
+    let typedMap = json.object();
+    let typedMapPayload = json.object();
+    let _ = json.objectSet(typedMapPayload, "typed_map", true);
+    let _ = json.objectSet(typedMap, "json", typedMapPayload);
+    let typedMapOk = formatResponse(legacyRes, "application/json", typedMap);
+    expectTrue("canonical formatResponse accepts typed handler map", typedMapOk);
+    expectTrue("canonical formatResponse marks response sent", headersSent(legacyRes));
+
+    let _ = net.responseReset(1, 3);
+    let typedTextRes = createResponse(1, 3);
+    let typedTextMap = json.object();
+    let _ = json.objectSet(typedTextMap, "text", "hello");
+    let typedTextOk = formatResponse(typedTextRes, "text/plain", typedTextMap);
+    expectTrue("canonical formatResponse accepts typed text handler map", typedTextOk);
+    expectTrue("canonical formatResponse typed text marks response sent", headersSent(typedTextRes));
+
+    let _ = net.responseReset(1, 4);
+    let xmlRes = createResponse(1, 4);
+    let xmlOk = formatResponseHandlers(xmlRes, "application/xml", ResponseFormatHandlers {
+        html: "",
+        json: null,
+        text: "",
+        xml: "<ok>true</ok>"
+    });
+    expectTrue("typed formatResponseHandlers sends xml payload", xmlOk);
+    expectTrue("typed formatResponseHandlers xml marks response sent", headersSent(xmlRes));
+    expectTrue("typed formatResponseHandlers xml blocks second send", !formatResponseHandlers(xmlRes, "application/xml", ResponseFormatHandlers {
+        html: "",
+        json: null,
+        text: "",
+        xml: "<ok>false</ok>"
+    }));
+
+    let _ = net.responseReset(1, 5);
+    let rejectedRes = createResponse(1, 5);
+    let rejectedOk = formatResponseHandlers(rejectedRes, "application/pdf", ResponseFormatHandlers {
+        html: "",
+        json: null,
+        text: "",
+        xml: ""
+    });
+    expectTrue("typed formatResponseHandlers sends 406 fallback", rejectedOk);
+    expectTrue("typed formatResponseHandlers 406 marks response sent", headersSent(rejectedRes));
+    expectEqualInt("typed formatResponseHandlers 406 status", net.responseStatus(1, 5), 406);
+    expectTrue("typed formatResponseHandlers 406 blocks second send", !formatResponseHandlers(rejectedRes, "application/pdf", ResponseFormatHandlers {
+        html: "",
+        json: null,
+        text: "",
+        xml: ""
+    }));
+
+    return 0;
+}

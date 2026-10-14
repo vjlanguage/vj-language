@@ -1,0 +1,54 @@
+func loopControlValue() -> int {
+    let mut counterValue = 0
+    let mut sumValue = 0
+
+    while counterValue < 5 {
+        counterValue = counterValue + 1
+        {
+            let iterationValue = counterValue
+            if iterationValue == 2 {
+                continue
+            }
+            if iterationValue == 4 {
+                break
+            }
+            sumValue = sumValue + iterationValue
+        }
+    }
+
+    return sumValue * 10 + counterValue
+}
+
+func deferOnLoopTransfer() -> int {
+    let mut counterValue = 0
+    let mut cleanupCount = 0
+
+    while counterValue < 4 {
+        counterValue = counterValue + 1
+        {
+            defer cleanupCount = cleanupCount + 1
+            if counterValue == 2 {
+                continue
+            }
+            if counterValue == 3 {
+                break
+            }
+        }
+    }
+
+    return cleanupCount * 10 + counterValue
+}
+
+func main() -> int {
+    let mut untouchedValue = 0
+    while false {
+        untouchedValue = 1
+    }
+
+    assert(untouchedValue == 0, "false while conditions skip the body")
+    assert(loopControlValue() == 44,
+        "while reevaluates its condition and preserves nested break/continue control")
+    assert(deferOnLoopTransfer() == 33,
+        "while transfers execute deferred nested-block cleanup")
+    return 0
+}

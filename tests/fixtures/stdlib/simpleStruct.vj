@@ -1,0 +1,15 @@
+/// NON-GA QUARANTINE: internal fixture module.
+/// Fixture-only exports in this file stay outside public stdlib entrypoints and the Stage 9 GA naming scope.
+/// Simple struct without function fields
+
+export struct SimpleStruct {
+    name: string,
+    value: int
+}
+
+export func createSimple() -> SimpleStruct {
+    return SimpleStruct {
+        name: "test",
+        value: 42
+    };
+}

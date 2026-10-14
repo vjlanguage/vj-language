@@ -1,0 +1,76 @@
+struct Payload {
+    value: int,
+}
+
+struct Order {
+    id: int,
+}
+
+struct Envelope<T> {
+    value: T,
+    history: [T],
+}
+
+struct Tree<T> {
+    value: T,
+    children: [Tree<T>],
+}
+
+activity mapFloat(value: any) -> float effect external;
+
+activity mapBool(value: any) -> bool effect external;
+
+activity mapString(value: any) -> string effect external;
+
+activity mapNull(value: any) -> null effect external;
+
+activity mapObject(value: any) -> object effect external;
+
+activity mapPayload(value: any) -> Payload effect external;
+
+activity mapEnvelope(value: any) -> Envelope<Order> effect external;
+
+activity mapTree(value: any) -> Tree<int> effect external;
+
+activity consumeFloatValuesWith(values: [float]) effect external;
+
+activity consumeBoolValuesWith(values: [bool]) effect external;
+
+activity consumeStringValuesWith(values: [string]) effect external;
+
+activity consumeNullValuesWith(values: [null]) effect external;
+
+activity consumeObjectValuesWith(values: [object]) effect external;
+
+activity consumePayloadValuesWith(values: [Payload]) effect external;
+
+activity consumeEnvelopeValuesWith(values: [Envelope<Order>]) effect external;
+
+activity consumeTreeValuesWith(values: [Tree<int>]) effect external;
+
+func release() {
+    map item in records as floatValues:
+        mapFloat(item);
+    consumeFloatValuesWith() with (floatValues);
+    map item in records as boolValues:
+        mapBool(item);
+    consumeBoolValuesWith() with (boolValues);
+    map item in records as stringValues:
+        mapString(item);
+    consumeStringValuesWith() with (stringValues);
+    map item in records as nullValues:
+        mapNull(item);
+    consumeNullValuesWith() with (nullValues);
+    map item in records as objectValues:
+        mapObject(item);
+    consumeObjectValuesWith() with (objectValues);
+    map item in records as payloadValues:
+        mapPayload(item);
+    consumePayloadValuesWith() with (payloadValues);
+    map item in records as envelopeValues:
+        mapEnvelope(item);
+    consumeEnvelopeValuesWith() with (envelopeValues);
+    map item in records as treeValues:
+        mapTree(item);
+    consumeTreeValuesWith() with (treeValues);
+}

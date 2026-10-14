@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="VJ Language mark">
+  <defs>
+    <linearGradient id="vj-gradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0ea5e9" />
+      <stop offset="50%" stop-color="#7c3aed" />
+      <stop offset="100%" stop-color="#ef4444" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#vj-gradient)" />
+  <path d="M18 18h9l5 17 5-17h9L34 50h-4L18 18z" fill="#ffffff" />
+  <path d="M47 18h-7v18c0 4-2 6-6 6h-3v8h4c8 0 12-4 12-13V18z" fill="#ffffff" />
+</svg>

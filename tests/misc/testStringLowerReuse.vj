@@ -1,0 +1,14 @@
+import string from "std.string";
+
+func main() -> int {
+    for i in 0..300 {
+        assert(string.toLower("content-type") == "content-type", "unchanged header");
+        assert(string.toLower("Content-TYPE") == "content-type", "changed header");
+        assert(string.toLower("") == "", "empty string");
+        assert(string.toLower("ÄΣ中文") == "äσ中文", "Unicode conversion");
+        assert(string.toLower("äσ中文") == "äσ中文", "unchanged Unicode");
+    }
+    return 0;
+}
+
+main();

@@ -1,0 +1,22 @@
+import collections from "std.collections"
+
+func main() -> int {
+    let map = collections.mapNew()
+    assert(collections.mapSet(map, "language", "vj"), "collections mapSet should succeed")
+    assert(collections.mapHas(map, "language"), "collections mapHas should find the inserted key")
+    assert(collections.mapGet(map, "language") == "vj", "collections mapGet should return the value")
+
+    let setHandle = collections.setNew()
+    assert(collections.setAdd(setHandle, "grammar"), "collections setAdd should succeed")
+    assert(collections.setHas(setHandle, "grammar") && collections.setSize(setHandle) == 1,
+           "collections set should contain one inserted value")
+
+    let vector = collections.vecNew()
+    collections.vecPush(vector, "parser")
+    assert(collections.vecGet(vector, 0) == "parser", "collections vector should return pushed values")
+
+    collections.mapFree(map)
+    collections.setFree(setHandle)
+    collections.vecFree(vector)
+    return 0
+}

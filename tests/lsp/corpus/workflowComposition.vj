@@ -1,0 +1,19 @@
+activity prepare() effect local {
+    println("prepare");
+}
+
+activity publish() effect local {
+    println("publish");
+}
+
+func release() {
+    join all:
+        prepare;
+        publish;
+    join any:
+        prepare;
+        publish;
+    race firstSuccess:
+        prepare;
+        publish;
+}

@@ -1,0 +1,22 @@
+func hotValue() -> int {
+    return 73
+}
+
+func managedValue(value: string) -> string {
+    return value
+}
+
+func main() -> int {
+    mut result = 0
+    for i in 0..250000 {
+        result = hotValue()
+    }
+    mut managedResult = ""
+    for i in 0..1500 {
+        managedResult = managedValue("managed")
+    }
+    if managedResult != "managed" {
+        return 1
+    }
+    return result
+}

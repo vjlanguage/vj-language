@@ -1,0 +1,13 @@
+struct Box {
+    value: int,
+    func add(self: Box, delta: int) -> int {
+        return self.value + delta;
+    }
+}
+
+func main() {
+    let box = Box { value: 1 };
+    let _ = box.add(box, 2);
+}
+
+main();

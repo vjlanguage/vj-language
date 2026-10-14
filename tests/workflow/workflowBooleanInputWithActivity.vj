@@ -1,0 +1,6 @@
+activity consume(value: bool) effect external;
+
+func release() {
+    input enabled: bool;
+    consume() with enabled;
+}

@@ -1,0 +1,11 @@
+// This fixture intentionally does not import std.reflect. It proves that a
+// minimal-metadata native artifact remains a normal executable.
+struct MinimalPayload {
+    value: int
+}
+
+func main() -> int {
+    let payload = MinimalPayload { value: 42 }
+    assert(payload.value == 42, "minimal metadata must not change typed access")
+    return 0
+}

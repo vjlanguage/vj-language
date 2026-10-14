@@ -1,0 +1,17 @@
+mut fallbackCalls: int = 0
+func fallbackInt() -> int { fallbackCalls = fallbackCalls + 1; return 42; }
+func presentZero() -> int? { return 0; }
+func absentInt() -> int? { return null; }
+func presentFalse() -> bool? { return false; }
+func absentBool() -> bool? { return null; }
+func main() -> int {
+    let zero = presentZero() ?? fallbackInt()
+    if zero != 0 || fallbackCalls != 0 { return 1; }
+    let missing = absentInt() ?? fallbackInt()
+    if missing != 42 || fallbackCalls != 1 { return 2; }
+    let preserved = presentFalse() ?? true
+    if preserved { return 3; }
+    let fallback = absentBool() ?? true
+    if !fallback { return 4; }
+    return 42;
+}

@@ -1,0 +1,48 @@
+func returnFromNestedBlock() -> int {
+    {
+        return 9
+    }
+}
+
+func deferredBlockUpdate() -> int {
+    let mut resultValue = 0
+    {
+        defer resultValue = resultValue + 1
+        resultValue = 4
+    }
+    return resultValue
+}
+
+func main() -> int {
+    let mut totalValue = 0
+
+    {
+        let innerValue = 3
+        totalValue = totalValue + innerValue
+        {
+            let nestedValue = 4
+            totalValue = totalValue + nestedValue
+        }
+    }
+
+    if true {
+        {
+            totalValue = totalValue + 1
+        }
+    } else {
+        totalValue = totalValue + 100
+    }
+
+    let mut loopValue = 0
+    while loopValue < 2 {
+        {
+            totalValue = totalValue + 1
+        }
+        loopValue = loopValue + 1
+    }
+
+    assert(totalValue == 10, "nested block statements preserve scope and control-flow execution")
+    assert(deferredBlockUpdate() == 5, "block exit runs deferred cleanup")
+    assert(returnFromNestedBlock() == 9, "return from nested block propagates out of the function")
+    return 0
+}

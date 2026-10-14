@@ -1,0 +1,58 @@
+{
+  "VEJS Escaped Output": {
+    "prefix": "vejs-echo",
+    "body": [
+      "<%= ${1:value} %>"
+    ],
+    "description": "Insert escaped VEJS output"
+  },
+  "VEJS Raw Output": {
+    "prefix": "vejs-raw",
+    "body": [
+      "<%- ${1:html} %>"
+    ],
+    "description": "Insert raw VEJS output"
+  },
+  "VEJS If Block": {
+    "prefix": "vejs-if",
+    "body": [
+      "<% if ${1:condition} %>",
+      "  ${2}",
+      "<% end %>"
+    ],
+    "description": "Insert a VEJS if block"
+  },
+  "VEJS For Block": {
+    "prefix": "vejs-for",
+    "body": [
+      "<% for ${1:item} in ${2:items} %>",
+      "  ${3}",
+      "<% end %>"
+    ],
+    "description": "Insert a VEJS for block"
+  },
+  "VEJS Include": {
+    "prefix": "vejs-include",
+    "body": [
+      "<% include \"${1:partials/card}\" %>"
+    ],
+    "description": "Insert a VEJS include directive"
+  },
+  "VEJS Layout Skeleton": {
+    "prefix": "vejs-layout",
+    "body": [
+      "<!DOCTYPE html>",
+      "<html lang=\"en\">",
+      "<head>",
+      "  <meta charset=\"UTF-8\">",
+      "  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">",
+      "  <title><%= ${1:title} %></title>",
+      "</head>",
+      "<body>",
+      "  ${2}",
+      "</body>",
+      "</html>"
+    ],
+    "description": "Insert a VEJS layout skeleton"
+  }
+}

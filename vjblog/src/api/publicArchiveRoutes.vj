@@ -1,0 +1,203 @@
+import db from "std.db"
+import { Database, SqlValue } from "std.db"
+import { Header, Request, Response } from "std.http"
+import { JsonField, JsonValue } from "std.jsonValue"
+import json from "std.json"
+import { PathParameter, Route } from "std.httpRouter"
+import httpRouter from "std.httpRouter"
+import url from "std.url"
+import strings from "std.string"
+
+const PUBLIC_POST: string = "(posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP))"
+
+func text(value: SqlValue) -> string {
+    match value {
+        SqlValue::String(value) => { return value; }
+        SqlValue::Integer(value) => { return strings.fromInt(value); }
+        SqlValue::Bool(value) => {
+            if value { return "true"; }
+            return "false";
+        }
+        SqlValue::Float(value) => { return json.stringifyValue(JsonValue::Float(value)); }
+        SqlValue::Null => { return ""; }
+    }
+}
+
+func integer(value: SqlValue) -> int {
+    match value {
+        SqlValue::Integer(value) => { return value; }
+        SqlValue::Bool(value) => {
+            if value { return 1; }
+            return 0;
+        }
+        _ => { return 0; }
+    }
+}
+
+func field(key: string, value: string) -> JsonField {
+    return JsonField { key: key, value: JsonValue::String(value) }
+}
+
+func errorResponse(status: int, code: string, message: string) -> Response {
+    let payload = JsonValue::Object([
+        field("error", code),
+        field("message", message),
+    ])
+    return Response {
+        status: status,
+        headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
+        body: json.stringifyValue(payload),
+    }
+}
+
+func validYear(value: string) -> bool {
+    if strings.len(value) != 4 { return false; }
+    mut index = 0
+    while index < 4 {
+        let digit = strings.substring(value, index, index + 1)
+        if digit < "0" || digit > "9" { return false; }
+        index = index + 1
+    }
+    return true
+}
+
+func normalizedMonth(value: string) -> string {
+    let trimmed = strings.trim(value)
+    if strings.len(trimmed) == 1 && trimmed >= "1" && trimmed <= "9" {
+        return strings.concat("0", trimmed)
+    }
+    return trimmed
+}
+
+func validMonth(value: string) -> bool {
+    let month = normalizedMonth(value)
+    return strings.len(month) == 2 && month >= "01" && month <= "12"
+}
+
+func requestedPage(request: Request) -> int {
+    let values = url.getAll(url.parseQuery(request.query), "page")
+    if values.length != 1 { return 1; }
+    return url.positiveQueryInteger(values[0], 1)
+}
+
+func archivePost(row: [SqlValue]) -> JsonValue {
+    return JsonValue::Object([
+        field("id", text(row[0])),
+        field("title", text(row[1])),
+        field("slug", text(row[2])),
+        field("excerpt", text(row[3])),
+        field("published_at", text(row[4])),
+        field("author_username", text(row[5])),
+        field("author_display_name", text(row[6])),
+    ])
+}
+
+func archivePage(rows: [[SqlValue]], page: int, total: int, year: string, month: string) -> Response {
+    let totalPages = (total + 9) / 10
+    mut items: [JsonValue] = []
+    for row in rows {
+        items.append(archivePost(row))
+    }
+    let payload = JsonValue::Object([
+        JsonField { key: "items", value: JsonValue::Array(items) },
+        field("page", strings.fromInt(page)),
+        field("page_size", "10"),
+        field("total_items", strings.fromInt(total)),
+        field("total_pages", strings.fromInt(totalPages)),
+        field("year", year),
+        field("month", month),
+    ])
+    return Response {
+        status: 200,
+        headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
+        body: json.stringifyValue(payload),
+    }
+}
+
+async func handleArchiveIndex(database: Database, _request: Request) -> Response {
+    let rows = await db.query(database,
+        "SELECT strftime('%Y', COALESCE(posts.published_at, posts.created_at)) AS year, strftime('%m', COALESCE(posts.published_at, posts.created_at)) AS month, COUNT(*) AS post_count FROM posts WHERE " + PUBLIC_POST + " GROUP BY strftime('%Y', COALESCE(posts.published_at, posts.created_at)), strftime('%m', COALESCE(posts.published_at, posts.created_at)) ORDER BY year DESC, month DESC",
+        [])
+    mut items: [JsonValue] = []
+    for row in rows {
+        let year = text(row[0])
+        let month = text(row[1])
+        items.append(JsonValue::Object([
+            field("year", year),
+            field("month", month),
+            field("post_count", text(row[2])),
+            field("label", strings.concat(year, strings.concat("-", month))),
+        ]))
+    }
+    return Response {
+        status: 200,
+        headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
+        body: json.stringifyValue(JsonValue::Object([
+            JsonField { key: "items", value: JsonValue::Array(items) },
+        ])),
+    }
+}
+
+async func handleArchivePeriod(database: Database, request: Request, year: string, month: string) -> Response {
+    let normalizedYear = strings.trim(year)
+    let hasMonth = month != ""
+    if !validYear(normalizedYear) || (hasMonth && !validMonth(month)) {
+        if hasMonth {
+            return errorResponse(400, "invalid_archive", "Archive year or month is invalid.")
+        }
+        return errorResponse(400, "invalid_archive", "Archive year must be a four-digit year.")
+    }
+    let normalized = normalizedMonth(month)
+    mut countSql = ""
+    if hasMonth {
+        countSql = "SELECT COUNT(*) FROM posts WHERE " + PUBLIC_POST + " AND strftime('%Y', COALESCE(posts.published_at, posts.created_at)) = ? AND strftime('%m', COALESCE(posts.published_at, posts.created_at)) = ?"
+    } else {
+        countSql = "SELECT COUNT(*) FROM posts WHERE " + PUBLIC_POST + " AND strftime('%Y', COALESCE(posts.published_at, posts.created_at)) = ?"
+    }
+    mut countParameters: [SqlValue] = [SqlValue::String(normalizedYear)]
+    if hasMonth { countParameters.append(SqlValue::String(normalized)); }
+    let countRows = await db.query(database, countSql, countParameters)
+    mut total = 0
+    if countRows.length > 0 { total = integer(countRows[0][0]); }
+    if total <= 0 {
+        if hasMonth {
+            return errorResponse(404, "not_found", "Archive month not found.")
+        }
+        return errorResponse(404, "not_found", "Archive year not found.")
+    }
+
+    let totalPages = (total + 9) / 10
+    let requested = requestedPage(request)
+    mut page = requested
+    if page > totalPages { page = totalPages; }
+    let offset = (page - 1) * 10
+    mut listSql = ""
+    if hasMonth {
+        listSql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, '') FROM posts LEFT JOIN users ON users.id = posts.author_id WHERE " + PUBLIC_POST + " AND strftime('%Y', COALESCE(posts.published_at, posts.created_at)) = ? AND strftime('%m', COALESCE(posts.published_at, posts.created_at)) = ? ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC LIMIT 10 OFFSET ?"
+    } else {
+        listSql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, '') FROM posts LEFT JOIN users ON users.id = posts.author_id WHERE " + PUBLIC_POST + " AND strftime('%Y', COALESCE(posts.published_at, posts.created_at)) = ? ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC LIMIT 10 OFFSET ?"
+    }
+    mut listParameters: [SqlValue] = [SqlValue::String(normalizedYear)]
+    if hasMonth { listParameters.append(SqlValue::String(normalized)); }
+    listParameters.append(SqlValue::Integer(offset))
+    let rows = await db.query(database, listSql, listParameters)
+    mut responseMonth = ""
+    if hasMonth { responseMonth = normalized; }
+    return archivePage(rows, page, total, normalizedYear, responseMonth)
+}
+
+async func handleArchiveYear(database: Database, request: Request, parameters: [PathParameter]) -> Response {
+    return await handleArchivePeriod(database, request, httpRouter.parameter(parameters, "year"), "")
+}
+
+async func handleArchiveMonth(database: Database, request: Request, parameters: [PathParameter]) -> Response {
+    return await handleArchivePeriod(database, request, httpRouter.parameter(parameters, "year"), httpRouter.parameter(parameters, "month"))
+}
+
+export func publicArchiveRoutes(database: Database) -> [Route] {
+    return [
+        Route { method: "GET", pattern: "/api/archive", handler: (_request: Request, _parameters: [PathParameter]) => handleArchiveIndex(database, _request) },
+        Route { method: "GET", pattern: "/api/archive/:year", handler: (request: Request, parameters: [PathParameter]) => handleArchiveYear(database, request, parameters) },
+        Route { method: "GET", pattern: "/api/archive/:year/:month", handler: (request: Request, parameters: [PathParameter]) => handleArchiveMonth(database, request, parameters) },
+    ]
+}

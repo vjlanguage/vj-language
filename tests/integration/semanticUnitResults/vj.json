@@ -1,0 +1,9 @@
+{
+  "manifestVersion": 1,
+  "name": "semantic-unit-results",
+  "version": "1.0.0",
+  "entry": "implicitAsyncMain.vj",
+  "exports": {
+    ".": "implicitAsyncMain.vj"
+  }
+}

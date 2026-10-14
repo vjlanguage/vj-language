@@ -1,0 +1,49 @@
+func buildPayload(source: any, index: int) -> any {
+    let values = [
+        1,
+        2,
+        3,
+    ]
+    let selected = source
+        .items
+        [index]
+    let payload = {
+        values: values,
+        selected: selected,
+        nested: {
+            label: "asi",
+            values: [
+                values[0],
+                values[1],
+            ],
+        },
+    }
+    return payload
+}
+
+func main() -> int {
+    let source: any = {
+        items: [
+            { value: 10 },
+            { value: 20 },
+        ],
+    }
+    let payload = buildPayload(
+        source,
+        1,
+    )
+    let total = 1
+        + 2
+
+    assert(payload.selected.value == 20,
+           "ASI preserves indexed access into nested object literals")
+    assert(payload.nested.label == "asi",
+           "ASI preserves nested object literal fields")
+    assert(payload.nested.values[1] == 2,
+           "ASI preserves nested array literal indexing")
+    assert(total == 3,
+           "ASI preserves continuation of a multiline arithmetic expression")
+    return 0
+}
+
+main()

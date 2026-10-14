@@ -1,0 +1,10 @@
+import { Result } from "std.result"
+import std.fs as fs
+
+async func invalidPublicBlockingCall() -> Result<any, object> {
+    return fs.openDirResult("/tmp/vj-async-open-dir-result-effect-invalid")
+}
+
+func main() -> int {
+    return 0
+}

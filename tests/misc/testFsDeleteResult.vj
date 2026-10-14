@@ -1,0 +1,48 @@
+import fs from "std.fs"
+import { Result } from "std.result"
+import json from "std.json"
+
+func assertDeleteError(error: any) -> int {
+    assert(json.objectGetString(error, "domain") == "fs", "Result error domain must be stable")
+    assert(json.objectGetString(error, "operation") == "delete", "Result error operation must be stable")
+    assert(json.objectGetString(error, "code") == "notFound", "missing path must produce notFound Err")
+    return 1
+}
+
+func main() -> int {
+    let temp = fs.tempFileChecked("vj-delete-result-", ".tmp")
+    let success: Result<bool, object> = fs.deleteResult(temp)
+    mut successObserved = false
+    match success {
+        Result::Ok(deleted) => {
+            assert(deleted, "existing file delete must produce Result::Ok(true)")
+            assert(!fs.exists(temp), "Result::Ok delete must remove the file")
+            successObserved = true
+        },
+        Result::Err(error) => {
+            assert(false, "existing file must not produce Result::Err")
+        },
+        _ => {
+            assert(false, "filesystem delete must produce a Result variant")
+        }
+    }
+    assert(successObserved, "existing file must produce Result::Ok")
+
+    let failure: Result<bool, object> = fs.deleteResult(temp)
+    mut failureObserved = false
+    match failure {
+        Result::Ok(deleted) => {
+            assert(false, "deleted path must not produce Result::Ok")
+        },
+        Result::Err(error) => {
+            assert(assertDeleteError(error as any) == 1, "delete Err payload must be inspected")
+            failureObserved = true
+        },
+        _ => {
+            assert(false, "filesystem delete must produce a Result variant")
+        }
+    }
+    assert(failureObserved, "missing path must produce Result::Err")
+    print("FS_DELETE_RESULT_OK")
+    return 0
+}

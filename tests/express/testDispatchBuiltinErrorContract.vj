@@ -1,0 +1,115 @@
+/// Regression: dispatch builtins preserve the latest runtime failure snapshot
+/// instead of collapsing everything into a bare true/false.
+
+import json from "std/json";
+import dispatch from "std.dispatch";
+import { Request, createRequest } from "vj-express/request";
+import { Response, createResponse, getHeader, setHeader } from "vj-express/response";
+
+mut observedHeaderValue = "";
+
+func failingHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    let zero = 0;
+    let _ = 1 / zero;
+}
+
+func okHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func headerMutationHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let updated = setHeader(res, "X-Test", "works");
+    observedHeaderValue = getHeader(updated, "X-Test");
+}
+
+func main() -> int {
+    let req = createRequest(json.parseObject("{\"method\":\"GET\",\"uri\":\"/boom\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}"));
+    let res = createResponse(1, 1);
+
+    let _ = dispatch.clearError();
+    assert(!dispatch.hasError(), "dispatch snapshot starts clear");
+
+    let failed = dispatch.tryCall2(failingHandler, req, res);
+    assert(!failed, "failing direct dispatch returns false");
+    assert(dispatch.hasError(), "dispatch snapshot captures failure");
+    assert(dispatch.errorKind() == "runtime_error", "dispatch snapshot kind");
+    assert(dispatch.errorCodeName() == "DIVIDE_BY_ZERO", "dispatch snapshot code name");
+    assert(dispatch.errorMessage() == "Division by zero", "dispatch snapshot message");
+
+    let _ = dispatch.clearError();
+    assert(!dispatch.hasError(), "dispatch snapshot clears explicitly");
+    assert(dispatch.errorKind() == "", "cleared dispatch snapshot kind is empty");
+    assert(dispatch.errorCodeName() == "", "cleared dispatch snapshot code name is empty");
+    assert(dispatch.errorMessage() == "", "cleared dispatch snapshot message is empty");
+    assert(dispatch.errorFile() == "", "cleared dispatch snapshot file is empty");
+
+    let missing = dispatch.tryNamedCall2("missing_handler", req, res);
+    assert(!missing, "missing named dispatch returns false");
+    assert(dispatch.hasError(), "missing named dispatch captures snapshot");
+    assert(dispatch.errorKind() == "resolution_error", "missing named dispatch kind");
+    assert(dispatch.errorCodeName() == "HANDLER_NOT_FOUND", "missing named dispatch code name");
+    assert(
+        dispatch.errorMessage() == "Handler not found: missing_handler",
+        "missing named dispatch message"
+    );
+
+    let _ = dispatch.clearError();
+    assert(!dispatch.hasError(), "dispatch snapshot clears after missing handler");
+    assert(dispatch.errorKind() == "", "missing-handler clear resets kind text");
+
+    let nonCallable = dispatch.tryCall2("not callable", req, res);
+    assert(!nonCallable, "non-callable direct dispatch returns false");
+    assert(dispatch.hasError(), "non-callable direct dispatch captures snapshot");
+    assert(dispatch.errorKind() == "resolution_error", "non-callable direct dispatch kind");
+    assert(
+        dispatch.errorCodeName() == "NON_CALLABLE_DISPATCH_TARGET",
+        "non-callable direct dispatch code name"
+    );
+    assert(
+        dispatch.errorMessage() == "Dispatch target is not callable",
+        "non-callable direct dispatch message"
+    );
+
+    let _ = dispatch.clearError();
+    assert(!dispatch.hasError(), "dispatch snapshot clears after non-callable target");
+    assert(dispatch.errorMessage() == "", "non-callable clear resets message text");
+
+    let nullCallable = dispatch.tryCall2(null, req, res);
+    assert(!nullCallable, "null direct dispatch returns false");
+    assert(dispatch.hasError(), "null direct dispatch captures snapshot");
+    assert(dispatch.errorKind() == "resolution_error", "null direct dispatch kind");
+    assert(
+        dispatch.errorCodeName() == "NON_CALLABLE_DISPATCH_TARGET",
+        "null direct dispatch code name"
+    );
+    assert(
+        dispatch.errorMessage() == "Dispatch target is not callable",
+        "null direct dispatch message"
+    );
+
+    let _ = dispatch.clearError();
+    assert(!dispatch.hasError(), "dispatch snapshot clears after null target");
+    assert(dispatch.errorCodeName() == "", "null-target clear resets code name text");
+
+    let ok = dispatch.tryCall2(okHandler, req, res);
+    assert(ok, "successful direct dispatch returns true");
+    assert(!dispatch.hasError(), "successful direct dispatch leaves no snapshot");
+
+    observedHeaderValue = "";
+    headerMutationHandler(req, res);
+    assert(observedHeaderValue == "works", "direct call preserves reassigned response header state");
+
+    observedHeaderValue = "";
+    let headerOk = dispatch.tryCall2(headerMutationHandler, req, res);
+    assert(headerOk, "header mutation handler returns true");
+    assert(
+        observedHeaderValue == "works",
+        "dispatch builtin preserves reassigned response header state"
+    );
+
+    return 0;
+}

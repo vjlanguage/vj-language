@@ -1,0 +1,3 @@
+import { write } from "std.io"
+func unused() -> int { return _vjClockUnixSeconds(); }
+func main() -> int { write("CLOCK_PRIVATE_SIDE_EFFECT_SENTINEL"); return 0; }

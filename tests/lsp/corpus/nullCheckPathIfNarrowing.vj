@@ -1,0 +1,11 @@
+struct NullableHolder {
+    value: int?,
+}
+
+func readHolder(holder: NullableHolder) -> int {
+    if holder.value != null {
+        let result = holder.value;
+        return result;
+    }
+    return 0;
+}

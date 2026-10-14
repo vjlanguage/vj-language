@@ -1,0 +1,28 @@
+/// Minimal aggregate fixture using imported type aliases directly.
+
+import { App as _App, RouteHandler as _RouteHandler, createApp as _createApp } from "vj-express/app";
+import { getRoute as _getRoute } from "vj-express/appRoutes";
+import { dispatchRequest as _dispatchRequest } from "vj-express/appServer";
+import { Request as _Request } from "vj-express/request";
+import { Response as _Response, sendJson as _sendJson } from "vj-express/response";
+
+export type App = _App;
+export type RouteHandler = _RouteHandler;
+export type Request = _Request;
+export type Response = _Response;
+
+export func createApp() -> App {
+    return _createApp();
+}
+
+export func getRoute(app: App, path: string, handler: RouteHandler) -> App {
+    return _getRoute(app, path, handler);
+}
+
+export func dispatchRequest(app: App, eventJson: string) -> bool {
+    return _dispatchRequest(app, eventJson);
+}
+
+export func sendJson(res: Response, data: any) -> bool {
+    return _sendJson(res, data);
+}

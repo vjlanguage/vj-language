@@ -1,0 +1,78 @@
+{
+  "name": "Representative Express/Web Benchmark Suite",
+  "provenance": {
+    "schema_version": 1,
+    "canonical_command": "zig build bench-express -- -i 5 -f json -o <baseline-raw.json>",
+    "build_mode": "Debug (zig build default)",
+    "fixture_sha256": {
+      "benchmarks/express/routerProfileBench.vj": "b9cab52d22cb8d8a11abf5c6a0e1f89d8b8dfee280c0411a6e25681f0542a82a",
+      "benchmarks/express/smallProdAppBench.vj": "6dfda2e5494e783ed6d7a5e10a06f43df304fbd0b1157f173ca6dc7ff404713e",
+      "benchmarks/express/nestedRouterErrorBench.vj": "584a0c9a43b40156a535662793e4326558d5f6ab95a1710426dc4daab3890ab3"
+    },
+    "benchmark_owner_sha256": "942601389a4305a29b58edd3bfc2abdc68dd2e6a628e05a563cde3ed910a1373",
+    "source_commit": "dae6c995d90ccc3e5acd856f69eb67a6d9e54283",
+    "collected_at": "2026-08-24T06:38:35+00:00",
+    "zig_version": "0.16.0",
+    "host": {
+      "system": "Darwin",
+      "machine": "arm64",
+      "platform": "macOS-26.6.2-arm64-arm-64bit-Mach-O"
+    }
+  },
+  "benchmarks": [
+    {
+      "name": "express/run_router_profile_matrix",
+      "iterations": 5,
+      "warmup_iterations": 2,
+      "mean_ns": 2459430808.4,
+      "stddev_ns": 17717963.25,
+      "min_ns": 2438896291,
+      "max_ns": 2482269125,
+      "median_ns": 2459907459.0,
+      "p95_ns": 2482269125.0,
+      "p99_ns": 2482269125.0,
+      "ops_per_sec": 0.41,
+      "bytes_processed": 0,
+      "throughput_mbps": 0.0,
+      "baseline_mean_ns": 0.0,
+      "change_percent": 0.0,
+      "status": "no_baseline"
+    },
+    {
+      "name": "express/run_small_prod_app_cycle",
+      "iterations": 5,
+      "warmup_iterations": 2,
+      "mean_ns": 1036811200.0,
+      "stddev_ns": 23961198.37,
+      "min_ns": 1012409458,
+      "max_ns": 1076503750,
+      "median_ns": 1024505708.0,
+      "p95_ns": 1076503750.0,
+      "p99_ns": 1076503750.0,
+      "ops_per_sec": 0.96,
+      "bytes_processed": 0,
+      "throughput_mbps": 0.0,
+      "baseline_mean_ns": 0.0,
+      "change_percent": 0.0,
+      "status": "no_baseline"
+    },
+    {
+      "name": "express/run_nested_router_error_cycle",
+      "iterations": 5,
+      "warmup_iterations": 2,
+      "mean_ns": 1003573925.0,
+      "stddev_ns": 23170743.69,
+      "min_ns": 975309708,
+      "max_ns": 1035718375,
+      "median_ns": 995298125.0,
+      "p95_ns": 1035718375.0,
+      "p99_ns": 1035718375.0,
+      "ops_per_sec": 1.0,
+      "bytes_processed": 0,
+      "throughput_mbps": 0.0,
+      "baseline_mean_ns": 0.0,
+      "change_percent": 0.0,
+      "status": "no_baseline"
+    }
+  ]
+}

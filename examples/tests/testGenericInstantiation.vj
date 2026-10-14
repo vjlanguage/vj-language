@@ -1,0 +1,29 @@
+// Test generic type instantiation
+// This file tests creating concrete instances of generic types
+
+struct Box<T> {
+    value: T;
+}
+
+struct Pair<A, B> {
+    first: A;
+    second: B;
+}
+
+func main() {
+    println("Testing generic type instantiation");
+    
+    // Test 1: Declare variable with generic type
+    let intBox: Box<int>;
+    println("Box<int> type declaration");
+    
+    // Test 2: Declare variable with different generic type
+    let strBox: Box<string>;
+    println("Box<string> type declaration");
+    
+    // Test 3: Declare variable with two type parameters
+    let pair: Pair<int, string>;
+    println("Pair<int, string> type declaration");
+    
+    println("All generic instantiation tests passed!");
+}

@@ -1,0 +1,20 @@
+import json from "std.json"
+
+import helper from "./crossModuleMixedJsonConversionHelper.vj"
+
+func main() -> int {
+    let state: any = helper.makeMixedState();
+    let encoded = json.stringifyValue(state);
+    assert(encoded == "{\"enabled\":true,\"ratio\":2.5,\"missing\":null,\"items\":[1,\"value\",false],\"nested\":{\"name\":\"inner\",\"score\":4.25}}",
+           "mixed state JSON encoding preserves field order and values");
+    let restored: any = helper.roundTripMixedState(encoded);
+    assert(restored.enabled == true, "mixed state round trip preserves boolean fields");
+    assert(restored.ratio == 2.5, "mixed state round trip preserves float fields");
+    assert(restored.missing == null, "mixed state round trip preserves null fields");
+    assert(restored.items[0] == 1, "mixed state round trip preserves integer array fields");
+    assert(restored.items[1] == "value", "mixed state round trip preserves string array fields");
+    assert(restored.items[2] == false, "mixed state round trip preserves boolean array fields");
+    assert(restored.nested.name == "inner", "mixed state round trip preserves nested strings");
+    assert(restored.nested.score == 4.25, "mixed state round trip preserves nested floats");
+    return 0;
+}

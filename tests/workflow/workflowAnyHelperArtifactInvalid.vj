@@ -1,0 +1,7 @@
+func makeAny(value: int) -> any {
+    return {value: value, tags: [true, null]};
+}
+
+func release() {
+    artifact packaged from makeAny("wrong");
+}

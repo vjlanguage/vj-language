@@ -1,0 +1,8 @@
+func main() -> int {
+    let o: object = { n: 1 }
+    let x: int = o.n
+    print(x)
+    return 0
+}
+
+main()

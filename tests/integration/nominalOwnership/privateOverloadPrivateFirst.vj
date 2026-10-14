@@ -1,0 +1,10 @@
+import io from "std.io"
+mod utilities {
+    func choose(value: bool) -> int { return 9 }
+    pub func choose(value: int) -> int { return value + 1 }
+}
+func main() -> int {
+    let result = utilities::choose(true)
+    io.print("UNEXPECTED_EFFECT")
+    return result
+}

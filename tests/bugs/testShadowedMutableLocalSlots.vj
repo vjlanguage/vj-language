@@ -1,0 +1,23 @@
+func main() -> int {
+    let mut value = 1;
+
+    if true {
+        let mut value = 2;
+        value = value + 3;
+        assert(value == 5, "inner mutable local keeps its own slot");
+    }
+
+    value = value + 4;
+    assert(value == 5, "outer mutable local keeps its own slot");
+
+    let mut total = value;
+    {
+        let mut total = 9;
+        total = total + 1;
+        assert(total == 10, "block-local mutable keeps its own slot");
+    }
+
+    total = total + 2;
+    assert(total == 7, "outer block mutable keeps its own slot");
+    return 0;
+}

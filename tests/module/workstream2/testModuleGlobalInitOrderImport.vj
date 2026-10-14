@@ -1,0 +1,7 @@
+import { supportOrderValue } from "./globalInitOrderSupport";
+
+func main() -> int {
+    assert(supportOrderValue() == 42,
+           "imported global initializers should run after their dependency module globals");
+    return 0;
+}

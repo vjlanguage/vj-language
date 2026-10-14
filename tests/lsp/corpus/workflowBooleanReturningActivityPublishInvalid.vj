@@ -1,0 +1,5 @@
+activity produceBool(value: int) -> bool effect external;
+
+func release() {
+    publish produceBool("wrong") as published;
+}

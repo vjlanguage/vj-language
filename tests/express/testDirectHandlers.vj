@@ -1,0 +1,284 @@
+/// Regression: canonical express app routes accept direct function handlers.
+
+import json from "std/json";
+import { createApp } from "vj-express/app";
+import { getRoute, useErrorMiddleware, useGlobalMiddleware, useMiddleware } from "vj-express/appRoutes";
+import { dispatchRequest } from "vj-express/appServer";
+import { HttpError } from "vj-express/middlewareCore";
+import { matchRouteInfo, matchResultMatched, findMatchingRouteRecord,
+         pathExtractParams } from "vj-express/router";
+import { Request, getParam } from "vj-express/request";
+import { Response } from "vj-express/response";
+import { importedHandler, makeTaggedHandler } from "./directHandlersImportHelperLib";
+
+let mut directCalls = 0;
+let mut middlewareCalls = 0;
+let mut lastUserId = "";
+let mut errorHandlerCalls = 0;
+let mut nextControlCalls = 0;
+let mut lastErrorCode = "";
+let mut lastErrorDetails = null;
+let mut taggedCallbackCalls = 0;
+
+func handleUser(req: Request, res: Response) -> void {
+    directCalls = directCalls + 1;
+    lastUserId = getParam(req, "id");
+}
+
+func trackRequest(req: Request, res: Response, next: func() -> void) -> void {
+    middlewareCalls = middlewareCalls + 1;
+    next();
+}
+
+func nextTrackingMiddleware(req: Request, res: Response, next: func() -> void) -> void {
+    nextControlCalls = nextControlCalls + 1;
+    next();
+}
+
+func nextHaltMiddleware(req: Request, res: Response, next: func() -> void) -> void {
+    nextControlCalls = nextControlCalls + 10;
+}
+
+func runtimeFailingRoute(req: Request, res: Response) -> void {
+    let zero = 0;
+    let _ = 1 / zero;
+}
+
+func countErrorHandler(err: HttpError, req: Request, res: Response) -> void {
+    errorHandlerCalls = errorHandlerCalls + 1;
+    lastErrorCode = err.code;
+    lastErrorDetails = err.details;
+}
+
+func makeHttpEvent(method: string, path: string) -> string {
+    let mut event = "{\"type\":\"http\",\"method\":\"";
+    event = event + method;
+    event = event + "\",\"uri\":\"";
+    event = event + path;
+    event = event + "\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}";
+    return event;
+}
+
+func testDirectHandlerRoute() -> void {
+    let mut app = createApp();
+    app = getRoute(app, "/users/:id", handleUser);
+
+    let matchResult = matchRouteInfo(app.router, "GET", "/users/42");
+    assert(matchResultMatched(matchResult), "direct route matched");
+    assert(findMatchingRouteRecord(app.router, "GET", "/users/42").directIndex >= 0, "direct route flagged");
+    assert(pathExtractParams("/users/:id", "/users/42")[0].value == "42", "direct route param extracted");
+
+    let handled = dispatchRequest(app, makeHttpEvent("GET", "/users/42"));
+    assert(handled, "dispatchRequest used direct route handler");
+    assert(directCalls == 1, "direct handler invoked once");
+    assert(lastUserId == "42", "direct handler received param");
+}
+
+func testDispatchRequestUsesDirectHandler() -> void {
+    directCalls = 0;
+    lastUserId = "";
+
+    let mut app = createApp();
+    app = getRoute(app, "/users/:id", handleUser);
+
+    let handled = dispatchRequest(app, makeHttpEvent("GET", "/users/84"));
+    assert(handled, "dispatchRequest handled event");
+    assert(directCalls == 1, "dispatchRequest invoked direct handler");
+    assert(lastUserId == "84", "dispatchRequest passed params");
+}
+
+func testDirectMiddlewareRunsBeforeDirectHandler() -> void {
+    directCalls = 0;
+    middlewareCalls = 0;
+    lastUserId = "";
+
+    let mut app = createApp();
+    app = useMiddleware(app, "/users", trackRequest);
+    app = getRoute(app, "/users/:id", handleUser);
+
+    let handled = dispatchRequest(app, makeHttpEvent("GET", "/users/55"));
+    assert(handled, "dispatchRequest handled middleware route");
+    assert(middlewareCalls == 1, "direct middleware invoked");
+    assert(directCalls == 1, "direct handler invoked after middleware");
+    assert(lastUserId == "55", "direct handler still received params after middleware");
+}
+
+func testGlobalMiddlewareWithNext() -> void {
+    directCalls = 0;
+    nextControlCalls = 0;
+
+    let mut app = createApp();
+    app = useGlobalMiddleware(app, nextTrackingMiddleware);
+    app = getRoute(app, "/global", handleUser);
+
+    let handled = dispatchRequest(app, makeHttpEvent("GET", "/global"));
+    assert(handled, "global next middleware runs");
+    assert(nextControlCalls == 1, "global next middleware invoked");
+    assert(directCalls == 1, "route executed after global middleware");
+}
+
+func testScopedMiddlewareWithNextCanHalt() -> void {
+    directCalls = 0;
+    nextControlCalls = 0;
+
+    let mut app = createApp();
+    app = useMiddleware(app, "/users", nextHaltMiddleware);
+    app = getRoute(app, "/users/:id", handleUser);
+
+    let handled = dispatchRequest(app, makeHttpEvent("GET", "/users/101"));
+    assert(handled, "middleware halt request");
+    assert(nextControlCalls == 10, "halt middleware invoked");
+    assert(directCalls == 0, "route skipped when next not called");
+}
+
+func testMixedCanonicalMiddlewares() -> void {
+    directCalls = 0;
+    middlewareCalls = 0;
+    nextControlCalls = 0;
+
+    let mut app = createApp();
+    app = useMiddleware(app, "/users", trackRequest);
+    app = useMiddleware(app, "/users", nextTrackingMiddleware);
+    app = useMiddleware(app, "/users", trackRequest);
+    app = getRoute(app, "/users/:id", handleUser);
+
+    let handled = dispatchRequest(app, makeHttpEvent("GET", "/users/77"));
+    assert(handled, "canonical middleware path request handled");
+    assert(middlewareCalls == 2, "canonical explicit-next middleware runs");
+    assert(nextControlCalls == 1, "canonical next-control middleware runs");
+    assert(directCalls == 1, "route still runs after canonical middleware chain");
+}
+
+func testDirectRouteNotFoundEntersErrorHandler() -> void {
+    errorHandlerCalls = 0;
+    directCalls = 0;
+    lastErrorCode = "";
+    lastErrorDetails = null;
+
+    let mut app = createApp();
+    app = useErrorMiddleware(app, countErrorHandler);
+    app = getRoute(app, "/users/:id", handleUser);
+
+    let handled = dispatchRequest(app, makeHttpEvent("GET", "/missing"));
+    assert(handled, "missing route dispatch returns");
+    assert(errorHandlerCalls == 1, "error middleware called on missing route");
+    assert(lastErrorCode == "NOT_FOUND", "missing route code propagated");
+    assert(json.objectGetString(lastErrorDetails, "path") == "/missing", "missing route details path");
+    assert(json.objectGetString(lastErrorDetails, "method") == "GET", "missing route details method");
+    assert(directCalls == 0, "direct handler not executed on missing route");
+}
+
+func testMethodNotAllowedEntersErrorHandler() -> void {
+    errorHandlerCalls = 0;
+    directCalls = 0;
+    lastErrorCode = "";
+    lastErrorDetails = null;
+
+    let mut app = createApp();
+    app = useErrorMiddleware(app, countErrorHandler);
+    app = getRoute(app, "/users/:id", handleUser);
+
+    let handled = dispatchRequest(app, makeHttpEvent("POST", "/users/99"));
+    assert(handled, "method not allowed dispatch returns");
+    assert(errorHandlerCalls == 1, "error middleware called on method not allowed");
+    assert(lastErrorCode == "METHOD_NOT_ALLOWED", "method not allowed code propagated");
+    assert(json.objectGetString(lastErrorDetails, "path") == "/users/99", "method not allowed details path");
+    assert(json.objectGetString(lastErrorDetails, "method") == "POST", "method not allowed details method");
+    assert(json.nodeType(json.objectGet(lastErrorDetails, "allowed_methods")) == "array", "method not allowed includes allowed methods");
+    assert(directCalls == 0, "direct handler not executed on wrong method");
+}
+
+func testImportedDirectHandlerInvocation() -> void {
+    directCalls = 0;
+    errorHandlerCalls = 0;
+
+    let mut app = createApp();
+    app = getRoute(app, "/imported/:id", importedHandler);
+    let matchResult = matchRouteInfo(app.router, "GET", "/imported/77");
+    assert(matchResultMatched(matchResult), "imported direct route matched");
+    assert(findMatchingRouteRecord(app.router, "GET", "/imported/77").directIndex >= 0, "imported direct route flagged");
+
+    let handled = dispatchRequest(app, makeHttpEvent("GET", "/imported/77"));
+    assert(handled, "imported direct handler dispatch path");
+    assert(errorHandlerCalls == 0, "imported direct handler did not raise error");
+    assert(directCalls == 0, "imported direct handler had no side effects in test module");
+    assert(directCalls == 0, "local direct counter unchanged");
+}
+
+func testLocalClosureDirectHandler() -> void {
+    directCalls = 0;
+
+    let localClosure = (req: Request, res: Response) => {
+        directCalls = directCalls + 1;
+        let _ = req.path;
+        let _ = res.serverId;
+    };
+    let mut app = createApp();
+    app = getRoute(app, "/local/:slug", localClosure);
+
+    let handled = dispatchRequest(app, makeHttpEvent("GET", "/local/alpha"));
+    assert(handled, "local closure handler dispatch path");
+    assert(directCalls == 1, "local closure handler invoked");
+}
+
+func callbackTracker() -> void {
+    taggedCallbackCalls = taggedCallbackCalls + 1;
+}
+
+func testImportedFactoryDirectHandler() -> void {
+    directCalls = 0;
+    taggedCallbackCalls = 0;
+
+    let mut app = createApp();
+    let h = makeTaggedHandler(callbackTracker, "tag", "alpha");
+    app = getRoute(app, "/factory/:id", h);
+
+    let matchResult = matchRouteInfo(app.router, "GET", "/factory/77");
+    assert(matchResultMatched(matchResult), "imported factory direct route matched");
+    assert(findMatchingRouteRecord(app.router, "GET", "/factory/77").directIndex >= 0, "imported factory direct route flagged");
+
+    let handled = dispatchRequest(app, makeHttpEvent("GET", "/factory/77"));
+    assert(handled, "imported factory direct handler dispatch path");
+    assert(taggedCallbackCalls == 1, "imported factory callback invoked");
+    assert(directCalls == 0, "imported factory callback should not invoke local route counter");
+}
+
+func testDirectRouteRuntimeFailureEntersErrorHandler() -> void {
+    errorHandlerCalls = 0;
+    directCalls = 0;
+    lastErrorCode = "";
+    lastErrorDetails = null;
+
+    let mut app = createApp();
+    app = useErrorMiddleware(app, countErrorHandler);
+    app = getRoute(app, "/boom", runtimeFailingRoute);
+
+    let handled = dispatchRequest(app, makeHttpEvent("GET", "/boom"));
+    assert(handled, "direct route runtime failure dispatch returns");
+    assert(errorHandlerCalls == 1, "error handler called on direct route runtime failure");
+    assert(lastErrorCode == "ROUTE_HANDLER_RUNTIME_ERROR", "direct route runtime failure code propagated");
+    assert(json.objectGetString(lastErrorDetails, "handler") == "runtimeFailingRoute", "direct route runtime failure details handler");
+    assert(json.objectGetString(lastErrorDetails, "path") == "/boom", "direct route runtime failure details path");
+    assert(json.objectGetString(lastErrorDetails, "method") == "GET", "direct route runtime failure details method");
+    let directDispatchFailure = json.objectGetObject(lastErrorDetails, "dispatch_failure");
+    assert(json.objectGetString(directDispatchFailure, "kind") == "runtime_error", "direct route runtime failure dispatch kind");
+    assert(json.objectGetString(directDispatchFailure, "code") == "DIVIDE_BY_ZERO", "direct route runtime failure dispatch code");
+    assert(json.objectGetString(directDispatchFailure, "message") == "Division by zero", "direct route runtime failure dispatch message");
+    assert(directCalls == 0, "direct handler not run on direct runtime failure");
+}
+
+func main() -> int {
+    testDirectHandlerRoute();
+    testDispatchRequestUsesDirectHandler();
+    testDirectMiddlewareRunsBeforeDirectHandler();
+    testGlobalMiddlewareWithNext();
+    testScopedMiddlewareWithNextCanHalt();
+    testMixedCanonicalMiddlewares();
+    testDirectRouteNotFoundEntersErrorHandler();
+    testMethodNotAllowedEntersErrorHandler();
+    testImportedDirectHandlerInvocation();
+    testImportedFactoryDirectHandler();
+    testDirectRouteRuntimeFailureEntersErrorHandler();
+    testLocalClosureDirectHandler();
+    return 0;
+}

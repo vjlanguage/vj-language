@@ -1,0 +1,17 @@
+import db from "std.db"
+import { SqlValue } from "std.dbTypes"
+func integer(value: SqlValue) -> int {
+    match value {
+        SqlValue::Integer(number) => { return number; }
+        _ => { return -1; }
+    }
+    return -2
+}
+async func main() -> int {
+    let database = await db.open("sqlite::memory:")
+    let first = db.query(database, "SELECT ?", [SqlValue::Integer(20)])
+    let second = db.query(database, "SELECT ?", [SqlValue::Integer(22)])
+    let left = await first
+    let right = await second
+    return integer(left[0][0]) + integer(right[0][0])
+}

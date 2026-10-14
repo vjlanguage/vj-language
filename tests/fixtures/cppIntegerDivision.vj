@@ -1,0 +1,10 @@
+func divide(a: int, b: int) -> int { return a / b }
+func remainder(a: int, b: int) -> int { return a % b }
+func main() -> int {
+    if divide(7, 3) != 2 || divide(-7, 3) != -2 { return -1 }
+    if divide(7, -3) != -2 || divide(-7, -3) != 2 { return -2 }
+    if remainder(-7, 3) != -1 || remainder(7, -3) != 1 { return -3 }
+    let minimum = -9223372036854775807 - 1
+    if divide(minimum, -1) != minimum || remainder(minimum, -1) != 0 { return -4 }
+    return divide(126, 3)
+}

@@ -1,0 +1,3 @@
+export func makeValue() -> int {
+    return 7;
+}

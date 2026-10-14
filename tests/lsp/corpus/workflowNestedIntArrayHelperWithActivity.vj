@@ -1,0 +1,9 @@
+func makeMatrix(value: int) -> [[int]] {
+    return [[value, 42], [43, 44]];
+}
+
+activity consume(value: [[int]]) effect external;
+
+func release() {
+    consume() with makeMatrix(41);
+}

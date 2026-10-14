@@ -1,0 +1,23 @@
+import { Box, buildBox } from "./genericImplModuleHelper"
+
+func applyConverted(callback: func(value: int) -> int, value: int) -> int {
+    return callback(value);
+}
+
+func main() -> int {
+    let box: Box<int> = buildBox(7);
+    assert(box.map(42) == 42,
+           "imported generic impl dispatches its interface method")
+    assert(box.convert<int>(7) == 7,
+           "imported generic impl accepts an explicit method type argument")
+    assert(box.convert() == 7,
+           "imported generic impl applies a method type default")
+    assert(box.defaultValue() == 7,
+           "imported generic impl applies a default-only method")
+    let convertInt = (value: int) => box.convert<int>(value);
+    assert(convertInt(7) == 7,
+           "imported generic methods remain callable through closures")
+    assert(applyConverted(convertInt, 7) == 7,
+           "imported generic method closures satisfy typed callbacks")
+    return 0;
+}

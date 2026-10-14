@@ -1,0 +1,5 @@
+func main() -> int {
+    let notArray = 1
+    let values = [0, ...notArray]
+    return values[0]
+}

@@ -1,0 +1,14 @@
+import objectUtil from "std.object";
+import { get as objectGet, set as objectSet } from "std.object";
+
+func main() -> int {
+    let value = objectUtil.create();
+    let _ = objectSet(value, "name", "vj");
+    assert(objectUtil.has(value, "name"), "namespace object observation works");
+    assert(objectGet(value, "name") == "vj", "named object observation works");
+    assert(objectUtil.keyCount(value) == 1, "object key count works");
+    assert(objectUtil.keys(value)[0] == "name", "object keys works");
+    return 0;
+}
+
+main();

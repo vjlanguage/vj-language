@@ -1,0 +1,59 @@
+/// Regression: typed middleware metadata carries structured kinds and direct indexes.
+
+import string from "std/string";
+import { createApp } from "vj-express/app";
+import { useErrorMiddleware, useGlobalMiddleware } from "vj-express/appRoutes";
+import { middlewareEntryRecordAt, middlewareIsError, middlewareIsWithNext,
+         middlewareKindName } from "vj-express/middlewareChainCore";
+import { HttpError } from "vj-express/middlewareCore";
+import { Request } from "vj-express/request";
+import { Response } from "vj-express/response";
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected,
+        label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func noopNext(req: Request, res: Response, next: func() -> void) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    next();
+}
+
+func typedError(err: HttpError, req: Request, res: Response) -> void {
+    let _ = err.code;
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func testTypedMiddlewareEntryKindContract() -> void {
+    let app0 = createApp();
+    let app1 = useGlobalMiddleware(app0, noopNext);
+    let app2 = useErrorMiddleware(app1, typedError);
+
+    let middlewareEntry = middlewareEntryRecordAt(app2.middleware, 0);
+    expectEqualInt("withNext middleware entry kind tag stays typed", middlewareEntry.kindTag, 1);
+    expectEqualInt("withNext middleware entry index stays direct", middlewareEntry.handlerIndex, 0);
+    expectTrue("withNext middleware entry helper stays typed", middlewareIsWithNext(middlewareEntry));
+    expectEqual("withNext middleware debug projection stays stable", middlewareKindName(middlewareEntry.kindTag), "withNext");
+
+    let typedErrorEntry = middlewareEntryRecordAt(app2.errorMiddleware, 0);
+    expectEqualInt("typed error middleware entry kind tag stays typed", typedErrorEntry.kindTag, 3);
+    expectEqualInt("typed error middleware entry index stays direct", typedErrorEntry.handlerIndex, 0);
+    expectTrue("typed error middleware entry helper stays typed", middlewareIsError(typedErrorEntry));
+    expectEqual("typed error middleware debug projection stays stable", middlewareKindName(typedErrorEntry.kindTag), "error");
+    expectEqualInt("typed error middleware chain contains one entry", app2.errorMiddleware.count, 1);
+}
+
+func main() -> int {
+    testTypedMiddlewareEntryKindContract();
+    return 0;
+}

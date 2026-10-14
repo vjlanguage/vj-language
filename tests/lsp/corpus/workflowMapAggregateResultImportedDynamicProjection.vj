@@ -1,0 +1,25 @@
+import { ImportedEnvelope as Envelope } from "./importedGenericSchema"
+
+import { ImportedTree as Tree } from "./importedRecursiveGenericSchema"
+
+struct Order {
+    id: int,
+}
+
+activity mapImportedEnvelope(value: any) -> Envelope<Order> effect external;
+
+activity mapImportedTree(value: any) -> Tree<int> effect external;
+
+func release() {
+    input position: int;
+    map item in records as envelopeValues:
+        mapImportedEnvelope(item);
+    output dynamicEnvelopeValue from envelopeValues[position].value.id;
+    publish envelopeValues[position].value.id as publishedDynamicEnvelopeValue;
+    artifact packagedDynamicEnvelopeValue from envelopeValues[position].value.id;
+    map item in records as treeValues:
+        mapImportedTree(item);
+    output dynamicTreeValue from treeValues[position].value;
+    publish treeValues[position].value as publishedDynamicTreeValue;
+    artifact packagedDynamicTreeValue from treeValues[position].value;
+}

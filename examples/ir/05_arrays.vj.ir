@@ -1,0 +1,99 @@
+; Array operations
+; Source: func sum_array(arr: [10 x i32]) -> i32 {
+;   var sum = 0
+;   var i = 0
+;   while (i < 10) { sum = sum + arr[i]; i = i + 1 }
+;   return sum
+; }
+
+function i32 @sum_array([10 x i32] %arr) {
+entry:
+    jump loop_head
+
+loop_head:
+    %sum = phi i32 [0, entry], [%sum_next, loop_body]
+    %i = phi i64 [0, entry], [%i_next, loop_body]
+    %cond = lt i64 %i, 10
+    branch %cond, loop_body, loop_exit
+
+loop_body:
+    %element = array.get [10 x i32] %arr, i64 %i
+    %sum_next = add i32 %sum, %element
+    %i_next = add i64 %i, 1
+    jump loop_head
+
+loop_exit:
+    ret i32 %sum
+}
+
+; Source: func find_max(arr: [5 x i32]) -> i32 {
+;   var max = arr[0]
+;   var i = 1
+;   while (i < 5) {
+;     if (arr[i] > max) max = arr[i]
+;     i = i + 1
+;   }
+;   return max
+; }
+
+function i32 @find_max([5 x i32] %arr) {
+entry:
+    %first = array.get [5 x i32] %arr, i64 0
+    jump loop_head
+
+loop_head:
+    %max = phi i32 [%first, entry], [%new_max, loop_continue]
+    %i = phi i64 [1, entry], [%i_next, loop_continue]
+    %cond = lt i64 %i, 5
+    branch %cond, loop_body, loop_exit
+
+loop_body:
+    %element = array.get [5 x i32] %arr, i64 %i
+    %is_greater = gt i32 %element, %max
+    branch %is_greater, update_max, loop_continue
+
+update_max:
+    jump loop_continue
+
+loop_continue:
+    %new_max = phi i32 [%element, update_max], [%max, loop_body]
+    %i_next = add i64 %i, 1
+    jump loop_head
+
+loop_exit:
+    ret i32 %max
+}
+
+; Source: func array_contains(arr: [8 x i32], value: i32) -> i1 {
+;   var i = 0
+;   while (i < 8) {
+;     if (arr[i] == value) return true
+;     i = i + 1
+;   }
+;   return false
+; }
+
+function i1 @array_contains([8 x i32] %arr, i32 %value) {
+entry:
+    jump loop_head
+
+loop_head:
+    %i = phi i64 [0, entry], [%i_next, loop_continue]
+    %cond = lt i64 %i, 8
+    branch %cond, loop_body, not_found
+
+loop_body:
+    %element = array.get [8 x i32] %arr, i64 %i
+    %is_equal = eq i32 %element, %value
+    branch %is_equal, found, loop_continue
+
+found:
+    ret i1 1
+
+loop_continue:
+    %i_next = add i64 %i, 1
+    jump loop_head
+
+not_found:
+    ret i1 0
+}

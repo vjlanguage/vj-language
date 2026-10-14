@@ -1,0 +1,8 @@
+/// @file 10ModulesConstTest.vj
+/// @brief Test global constants
+
+let PI: float = 3.14159;
+
+func main() {
+    println("PI = " + str(PI));
+}

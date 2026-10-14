@@ -1,0 +1,30 @@
+import string from "std/string";
+import { Request } from "vj-express/request";
+import { Response } from "vj-express/response";
+import { Router, createRouter, mountedRouterCount } from "vj-express/routerCore";
+import { addRouteFn } from "vj-express/router";
+import { mergeRoutersNs } from "./routerNamespaceDirectReturnHelper";
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected, label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func hx(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func makeChild() -> Router {
+    let router = createRouter();
+    return addRouteFn(router, "GET", "/x", hx);
+}
+
+func main() -> int {
+    let parent = createRouter();
+    let child = makeChild();
+    let merged = mergeRoutersNs(parent, "/api", child);
+
+    expectEqualInt("namespace direct-return wrapper keeps route count", merged.count, 1);
+    expectEqualInt("namespace direct-return wrapper keeps mount count", mountedRouterCount(merged), 1);
+    return 0;
+}

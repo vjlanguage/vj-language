@@ -1,0 +1,4 @@
+func release() {
+    output result from {orderId: 41, tags: [true, null]};
+    publish {orderId: 41, tags: [true, null]} as published;
+}

@@ -1,0 +1,7 @@
+<!DOCTYPE html>
+<section class="legacy">
+  <h1><%= legacy.title %></h1>
+  <% if legacy.enabled %>
+    <p><%= legacy.message %></p>
+  <% end %>
+</section>

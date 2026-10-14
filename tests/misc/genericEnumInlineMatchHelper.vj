@@ -1,0 +1,17 @@
+export struct ImportedPayload<T> {
+    value: T,
+    items: [T],
+}
+
+export enum ImportedLeaf<T> {
+    Empty,
+    Value(T),
+}
+
+export enum ImportedEnvelope<T> {
+    Struct(ImportedPayload<T>),
+    Items([T]),
+    Object(T),
+    Objects([T]),
+    Nested(ImportedLeaf<T>),
+}

@@ -1,0 +1,25 @@
+interface Transform<T> {
+    func apply(value: T) -> T;
+}
+
+struct Counter<T> {
+    value: T,
+}
+
+impl<T> Transform<T> for Counter<T> {
+    func apply(value: T) -> T {
+        return value;
+    }
+}
+
+func runTransform(transform: Transform<int>, value: int) -> int {
+    return transform.apply(value);
+}
+
+func main() -> int {
+    let counter: Counter<int> = Counter { value: 42 };
+    assert(runTransform(counter, 9) == 9, "generic interface parameter should dispatch");
+    return 0;
+}
+
+main()

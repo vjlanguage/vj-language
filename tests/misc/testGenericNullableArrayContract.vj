@@ -1,0 +1,62 @@
+type Scalar = int | string;
+
+struct Box<T> {
+    value: T
+}
+
+func first<T>(values: [T]) -> T {
+    return values[0]
+}
+
+func consume(values: [Box<int?>]) -> int {
+    if values[0].value != null {
+        return values[0].value
+    }
+    return 1
+}
+
+func consumeAt(values: [Box<int?>], index: int) -> int {
+    if values[index].value != null {
+        return values[index].value
+    }
+    return 1
+}
+
+func truthyAt(values: [int?], index: int) -> int {
+    if values[index] {
+        return values[index]
+    }
+    return 0
+}
+
+func makeBoxes() -> [Box<int?>] {
+    return [Box { value: 8 }, Box { value: null }]
+}
+
+func main() -> int {
+    let boxes: [Box<int?>] = [
+        Box { value: 7 },
+        Box { value: null },
+    ]
+    let firstBox = first(boxes)
+    assert(firstBox.value != null, "generic nullable array preserves a present value")
+    assert(firstBox.value == 7, "generic nullable array preserves the first value")
+    assert(consume([Box { value: 6 }, Box { value: null }]) == 6,
+           "generic nullable array narrows a direct element")
+    assert(consumeAt([Box { value: 10 }, Box { value: null }], 0) == 10,
+           "generic nullable array narrows an indexed element")
+    assert(truthyAt([null, 12], 1) == 12 && truthyAt([null, 12], 0) == 0,
+           "nullable array truthiness narrowing preserves values and null")
+    let returnedBoxes = makeBoxes()
+    assert(returnedBoxes[0].value == 8 && returnedBoxes[1].value == null,
+           "generic nullable array return values preserve fields")
+
+    let unionValues: [Scalar] = [1, "vj"]
+    assert(unionValues[0] == 1, "union array preserves its integer element")
+    assert(unionValues[1] == "vj", "union array preserves its string element")
+
+    let nullableValues: [int?] = [null, 9]
+    assert(nullableValues[0] == null, "nullable array preserves null elements")
+    assert(nullableValues[1] == 9, "nullable array preserves present elements")
+    return 0;
+}

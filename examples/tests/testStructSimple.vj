@@ -1,0 +1,9 @@
+// Test struct without generics
+struct Box {
+    value: int;
+}
+
+func main() {
+    let b = Box { value: 42 };
+    println("Box value: " + str(b.value));
+}

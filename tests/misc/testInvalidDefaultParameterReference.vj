@@ -1,0 +1,9 @@
+const fallback = 7;
+
+func invalid(value: int = fallback) -> int {
+    return value;
+}
+
+func main() -> int {
+    return invalid();
+}

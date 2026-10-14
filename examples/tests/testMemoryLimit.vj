@@ -1,0 +1,21 @@
+// Test memory limit enforcement
+// This program should be killed when memory exceeds 100MB
+func allocateMemory() {
+    println("Starting memory allocation test...");
+    println("Memory limit: 100 MB");
+    println("Allocating memory in loop...");
+    // Allocate memory in a loop
+    // Each iteration allocates approximately 1MB
+    let mut i = 0;
+    while(i < 200) {
+        // Allocate a large array to consume memory
+        let largeArray = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+        println("Allocated block");
+        i = i + 1;
+    }
+    println("ERROR: Should not reach here - should be killed by memory limit!");
+}
+
+func main() {
+    allocateMemory();
+}

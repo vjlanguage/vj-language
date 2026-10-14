@@ -1,0 +1,7 @@
+export struct ImportedRecord {
+    value: int,
+}
+
+export func makeImportedRecord() -> ImportedRecord {
+    return ImportedRecord { value: 41 };
+}

@@ -1,0 +1,39 @@
+{
+  "stage_name": "Stage11",
+  "slug": "stage11",
+  "completion_signal": "STAGE11_COMPLETE",
+  "skill_name": "stage11-loop-generated",
+  "skill_description": "Generated loop skill for the Stage 11 camelCase convergence queue covering stdlib, stdlib/express, vjblog, examples, tests, and naming gates.",
+  "goal": "Advance the Stage11 camelCase convergence queue one smallest checkbox at a time until the intended VJ-facing source surfaces are camelCase-first.",
+  "docs": [
+    "docs/stages/stage11-overview.md",
+    "docs/stages/stage11-vj-camelcase-convergence.md",
+    "docs/stages/stage11-loop-engineering.md",
+    "docs/stages/stage9-vj-camelcase-migration.md"
+  ],
+  "queue": [
+    "`docs/stages/stage11-vj-camelcase-convergence.md` - active whole-surface queue",
+    "`stdlib` - first closure wave",
+    "`stdlib/express` and `vjblog` - second closure wave",
+    "`examples` - third closure wave",
+    "`canonical tests` - fourth closure wave",
+    "`gate/docs/deferred debt` - final closure wave"
+  ],
+  "execution_policy": [
+    "Work only from the exact smallest unchecked checkbox.",
+    "Do not treat policy wording cleanup alone as progress unless it closes the current checkbox itself.",
+    "Prefer direct renames and source convergence over compatibility aliases or wrapper surfaces."
+  ],
+  "rules": [
+    "`current active item` must be the exact text of the smallest unchecked Stage11 checkbox.",
+    "Keep the same item active until it is actually complete.",
+    "Check the `VJ Language C++ source-layer root cause` first when the blocker is really in parser behavior, module resolution, formatter/linter behavior, diagnostics, import resolution, runtime symbol loading, or other language/tooling ownership.",
+    "Do not preserve old snake_case VJ behavior through alias exports, duplicate module surfaces, or wrapper helpers.",
+    "Queue order is fixed: `stdlib`, then `stdlib/express`/`vjblog`, then `examples`, then canonical tests, then gate/docs/deferred debt.",
+    "Run one focused verification step only. Do not widen into unrelated checks."
+  ],
+  "intro": "Continue the Stage11 loop.",
+  "active_item": "rename the remaining underscore `.vj` filenames under `stdlib/`",
+  "recent_result": "Stage11 queue initialized from the whole-surface camelCase convergence docs. The first active item is the smallest executable checkbox in `docs/stages/stage11-vj-camelcase-convergence.md`: `rename the remaining underscore `.vj` filenames under `stdlib/``.",
+  "blockers": "none yet; begin from the current `stdlib` active item"
+}

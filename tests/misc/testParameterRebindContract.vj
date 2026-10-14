@@ -1,0 +1,46 @@
+import { createResponse, getHeader, setHeader } from "vj-express/response";
+import { Response } from "vj-express/response";
+
+struct Box {
+    value: int
+}
+
+mut observedInt = 0;
+mut observedBox = 0;
+mut observedResponseHeader = "";
+
+func rebindInt(a: int, b: int) -> void {
+    let _ = a;
+    mut updated = b;
+    updated = 7;
+    observedInt = updated;
+}
+
+func rebindBox(a: int, box: Box) -> void {
+    let _ = a;
+    mut updated = box;
+    updated = Box { value: 9 };
+    observedBox = updated.value;
+}
+
+func rebindResponse(a: int, res: Response) -> void {
+    let _ = a;
+    mut updated = res;
+    updated = setHeader(updated, "X-Test", "works");
+    observedResponseHeader = getHeader(updated, "X-Test");
+}
+
+func main() -> int {
+    observedInt = 0;
+    rebindInt(1, 2);
+    assert(observedInt == 7, "int parameter local copy survives");
+
+    observedBox = 0;
+    rebindBox(1, Box { value: 3 });
+    assert(observedBox == 9, "plain struct parameter local copy survives");
+
+    observedResponseHeader = "";
+    rebindResponse(1, createResponse(1, 1));
+    assert(observedResponseHeader == "works", "response struct parameter local copy survives");
+    return 0;
+}

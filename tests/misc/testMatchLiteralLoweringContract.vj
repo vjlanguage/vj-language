@@ -1,0 +1,26 @@
+func main() -> int {
+    let integer = match 2 {
+        1 => 10,
+        2 => 20,
+        _ => 0
+    };
+    let text = match "ok" {
+        "no" => 1,
+        "ok" => 2,
+        _ => 0
+    };
+    let flag = match true {
+        false => 1,
+        true => 2,
+        _ => 0
+    };
+    let array = match [1, 2] {
+        [1, 2] => 4,
+        _ => 0
+    };
+    assert(integer == 20, "integer literal match lowering");
+    assert(text == 2, "string literal match lowering");
+    assert(flag == 2, "boolean literal match lowering");
+    assert(array == 4, "nested array literal match lowering");
+    return 0;
+}

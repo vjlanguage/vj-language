@@ -1,0 +1,17 @@
+/// Regression: lambda function values stored in structs remain callable
+/// through the natural field path.
+
+struct Wrapper {
+    f: func(int) -> int
+}
+
+func main() -> int {
+    let double = (x: int) => x * 2;
+    let wrapper = Wrapper { f: double };
+    let fieldRef = wrapper.f;
+
+    assert(fieldRef(5) == 10, "lambda stored in struct field stays callable");
+    assert(wrapper.f(7) == 14, "lambda field can be called directly after access");
+    return 0;
+}
+

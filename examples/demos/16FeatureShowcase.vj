@@ -1,0 +1,96 @@
+// Comprehensive Feature Showcase
+// Demonstrates all major working language features
+
+// === Structs ===
+
+struct Point {
+    x: int,
+    y: int
+}
+
+struct Rectangle {
+    width: int,
+    height: int
+}
+
+// === Functions ===
+
+func createPoint(x: int, y: int) -> Point {
+    return Point { x: x, y: y }
+}
+
+func area(rect: Rectangle) -> int {
+    return rect.width * rect.height
+}
+
+func isLarge(rect: Rectangle) -> bool {
+    return area(rect) > 100
+}
+
+// Number operations
+func double(n: int) -> int {
+    return n * 2
+}
+
+func isEven(n: int) -> bool {
+    return n % 2 == 0
+}
+
+// Recursion
+func factorial(n: int) -> int {
+    if n <= 1 {
+        return 1
+    }
+    return n * factorial(n - 1)
+}
+
+// === Main Demo ===
+
+func main() {
+    println("VJ Language Feature Showcase")
+    println("")
+    
+    // Structs and functions
+    println("Structs and Functions:")
+    let p1 = createPoint(10, 20)
+    println(p1.x)
+    println(p1.y)
+    
+    let rect = Rectangle { width: 15, height: 10 }
+    let rectArea = area(rect)
+    println(rectArea)
+    println(isLarge(rect))
+    println("")
+    
+    // Number operations
+    println("Number Operations:")
+    println(double(21))
+    println(isEven(10))
+    println(isEven(7))
+    println("")
+    
+    // Recursion
+    println("Recursion:")
+    println(factorial(5))
+    println("")
+    
+    // Control flow
+    println("Control Flow:")
+    let mut counter = 0
+    while counter < 3 {
+        println(counter)
+        counter = counter + 1
+    }
+    println("")
+    
+    // Conditionals
+    println("Conditionals:")
+    if rectArea > 100 {
+        println("Large rectangle")
+    } else {
+        println("Small rectangle")
+    }
+    println("")
+    
+    println("Completed successfully")
+}

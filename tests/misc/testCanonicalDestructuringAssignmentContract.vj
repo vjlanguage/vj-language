@@ -1,0 +1,17 @@
+struct Point {
+    x: int,
+    y: int,
+}
+
+func main() -> int {
+    mut first = 0;
+    mut second = 0;
+    (first, second) = (7, 9);
+
+    let point = Point { x: 11, y: 13 };
+    { x: first, y: second } = point;
+
+    assert(first == 11 && second == 13,
+           "canonical destructuring assignment preserves bound fields")
+    return 0;
+}

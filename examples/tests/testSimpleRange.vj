@@ -1,0 +1,5 @@
+func main() {
+    match 5 {
+        1..10 => print("matched"),
+        _ => print("not matched")
+    }}

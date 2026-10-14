@@ -1,0 +1,14 @@
+struct Envelope {
+    nickname: string?,
+    history: [int?]?,
+}
+
+func makeEnvelope() -> Envelope {
+    return Envelope { nickname: "ready", history: [] };
+}
+
+func release() {
+    output nickname from makeEnvelope().nickname;
+    publish makeEnvelope().nickname as published;
+    artifact packaged from makeEnvelope().nickname;
+}

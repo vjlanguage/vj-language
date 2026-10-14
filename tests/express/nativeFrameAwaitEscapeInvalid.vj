@@ -1,0 +1,10 @@
+/// Negative contract fixture: a raw frame cannot cross an await suspension.
+
+async func invalidNative(frame: *any, sink: *any) -> int {
+    let value = await 1;
+    let _ = frame;
+    let _ = sink;
+    return value as int;
+}
+
+func main() -> void {}

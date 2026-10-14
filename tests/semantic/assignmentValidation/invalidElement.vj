@@ -1,0 +1,3 @@
+import io from "std.io"
+func bad() -> void { mut values: [string] = []; values = [1]; }
+func main() -> int { io.print("UNEXPECTED_USER_EFFECT"); return 0; }

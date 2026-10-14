@@ -1,0 +1,23 @@
+/// JV-001: std.jsonValue recursive union is importable and hard-any safe.
+import jsonValue from "std/jsonValue";
+
+func takesNull(v: jsonValue.JsonValueOrNull) -> bool {
+    return v == null;
+}
+
+func main() -> int {
+    let n: jsonValue.JsonValueOrNull = null;
+    let b: jsonValue.JsonValue = true;
+    let i: jsonValue.JsonValue = 42;
+    let f: jsonValue.JsonValue = 1.5;
+    let s: jsonValue.JsonValue = "vj";
+    let o: jsonValue.JsonValue = {a: 1};
+    let arr: [jsonValue.JsonValue] = [b, i, s, o];
+    let nested: jsonValue.JsonValue = arr;
+
+    assert(takesNull(n), "null accepted as JsonValueOrNull");
+    assert(!takesNull(b), "bool is not null");
+    assert(f != null, "float value present");
+    assert(nested != null, "nested array value present");
+    return 0;
+}

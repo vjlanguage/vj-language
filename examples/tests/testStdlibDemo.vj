@@ -1,0 +1,66 @@
+import time from "std.time";
+import fs from "std.fs";
+
+// Demo: Using file system and time modules together
+
+func main() {
+    println("=== VJ Standard Library Demo ===\n");
+    
+    // Get current timestamp and format it
+    let now = time.now();
+    let timestampStr = time.format(now, "%Y-%m-%d %H:%M:%S");
+    
+    println("Current time: " + timestampStr);
+    
+    // Create a log file with timestamp
+    let filename = "demo_log.txt";
+    let logEntry = "[" + timestampStr + "] Demo started\n";
+    
+    // Write to file
+    println("\nWriting to log file: " + filename);
+    if (fs.write(filename, logEntry)) {
+        println("  ✓ Log file created");
+    }
+    
+    // Sleep a bit
+    println("\nWaiting 500ms...");
+    time.sleep(500);
+    
+    // Append another entry
+    let now2 = time.now();
+    let timestampStr2 = time.format(now2, "%Y-%m-%d %H:%M:%S");
+    let logEntry2 = "[" + timestampStr2 + "] Processing complete\n";
+    
+    if (fs.append(filename, logEntry2)) {
+        println("  ✓ Log entry appended");
+    }
+    
+    // Read the log file
+    println("\nReading log file:");
+    let content = fs.read(filename);
+    println(content);
+    
+    // Show file info
+    let size = fs.fileSize(filename);
+    println("File size: " + str(size) + " bytes");
+    
+    // Show current directory
+    let cwd = fs.cwd();
+    println("Current directory: " + cwd);
+    
+    // Show date components
+    println("\nCurrent date breakdown:");
+    println("  Year:   " + str(time.year()));
+    println("  Month:  " + str(time.month()));
+    println("  Day:    " + str(time.day()));
+    println("  Hour:   " + str(time.hour()));
+    println("  Minute: " + str(time.minute()));
+    println("  Second: " + str(time.second()));
+    
+    // Cleanup
+    println("\nCleaning up...");
+    fs.delete(filename);
+    println("  ✓ Log file removed");
+    
+    println("\n=== Demo Complete ===");
+}

@@ -1,0 +1,30 @@
+/// F-S1-02: async→async Promise chain resumes on the microtask path.
+
+import eventLoop from "std.eventLoop";
+
+async func inner(n: int) -> int {
+    return (n as int) + 1;
+}
+
+async func middle(n: int) -> int {
+    let a = await inner(n);
+    let b = await inner(a as int);
+    return b as int;
+}
+
+async func work() -> int {
+    println("IN");
+    let v = await middle(10);
+    assert((v as int) == 12, "nested async chain");
+    println("AFTER");
+    return v as int;
+}
+
+func main() -> int {
+    println("START");
+    let p = work();
+    println("GOT");
+    eventLoop.drainUntilIdle();
+    println("VM_AWAIT_NESTED_ASYNC_OK");
+    return 0;
+}

@@ -1,0 +1,27 @@
+func makeObject(seed: int) -> any {
+    return {
+        count: seed,
+        values: [seed, seed + 1],
+        nested: { ready: true, label: "comptime" }
+    };
+}
+
+func makeTuple(seed: int) -> any {
+    return (seed, seed + 1, "tuple");
+}
+
+func main() -> int {
+    let objectValue = comptime makeObject(40);
+    let tupleValue = comptime makeTuple(40);
+    assert(objectValue.count == 40, "comptime object return preserves scalar fields");
+    assert(objectValue.values[1] == 41,
+           "comptime object return preserves nested array fields");
+    assert(objectValue.nested.ready,
+           "comptime object return preserves nested object fields");
+    assert(objectValue.nested.label == "comptime",
+           "comptime object return preserves nested string fields");
+    assert(tupleValue[0] == 40, "comptime tuple return preserves the first position");
+    assert(tupleValue[1] == 41, "comptime tuple return preserves the second position");
+    assert(tupleValue[2] == "tuple", "comptime tuple return preserves the final position");
+    return 0;
+}

@@ -1,0 +1,5 @@
+import { _vjEnvironmentGet as ordinaryFunction } from "./cppHostNameSpoofModule.vj"
+
+func main() -> int {
+    return ordinaryFunction("PATH")
+}

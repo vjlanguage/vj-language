@@ -1,0 +1,95 @@
+/// @file 04ControlFlow.vj
+/// @brief Control flow statements
+/// @category Basic Examples
+///
+/// This example demonstrates if/else, loops, and other control flow.
+func main() {
+    // === If/Else Statements ===
+    println("=== If/Else ===");
+    let age = 20;
+    if age >= 18 {
+        println("You are an adult");
+    }
+    // If/Else
+    let score = 85;
+    if score >= 90 {
+        println("Grade: A");
+    } elif score >= 80 {
+        println("Grade: B");
+    } elif score >= 70 {
+        println("Grade: C");
+    } elif score >= 60 {
+        println("Grade: D");
+    } else {
+        println("Grade: F");
+    }
+    // Ternary expression
+    let status = age >= 18 ? "adult" : "minor";
+    println("Status: " + status);
+    // === While Loop ===
+    println("");
+    println("=== While Loop ===");
+    let mut count = 0;
+    while count < 5 {
+        println("Count: " + str(count));
+        count += 1;
+    }
+    // While with break
+    let mut n = 0;
+    while true {
+        if n >= 3 {
+            break;
+        }
+        println("n = " + str(n));
+        n += 1;
+    }
+    // === For Loop ===
+    println("");
+    println("=== For Loop ===");
+    // Range-based for loop (exclusive - 0 to 4)
+    for i in 0..5 {
+        println("i = " + str(i));
+    }
+    // Inclusive range (1 to 5)
+    println("Inclusive range 1..=5:");
+    for i in 1..5 {
+        print(str(i) + " ");
+    }
+    println("");
+    // C-style for loop
+    println("C-style for loop:");
+    for (let mut j = 0; j < 3; j += 1) {
+        println("j = " + str(j));
+    }
+    // === Continue Statement ===
+    println("");
+    println("=== Continue ===");
+    for i in 0..5 {
+        if i == 2 {
+            continue;
+        }
+        // Skip iteration when i is 2
+        println("i = " + str(i));
+    }
+    // === Break Statement ===
+    println("");
+    println("=== Break ===");
+    for i in 0..10 {
+        if i == 3 {
+            println("Breaking at i = 3");
+            break;
+        }
+        println("i = " + str(i));
+    }
+    // === Nested Loops ===
+    println("");
+    println("=== Nested Loops ===");
+    for i in 0..3 {
+        for j in 0..3 {
+            print("(" + str(i) + "," + str(j) + ") ");
+        }
+        println("");
+    }
+    println("");
+    println("Control flow example complete!");
+}

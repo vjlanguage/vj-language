@@ -1,0 +1,13 @@
+export struct ReexportBox<T> {
+    value: T,
+}
+
+impl<T> ReexportBox<T> {
+    func get() -> T {
+        return self.value;
+    }
+}
+
+export func makeReexportedBox() -> ReexportBox<int> {
+    return ReexportBox { value: 0 };
+}

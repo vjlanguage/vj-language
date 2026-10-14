@@ -1,0 +1,11 @@
+func makeObject() -> object {
+    return {group: {target: {count: 10}}, other: 20};
+}
+
+func release() {
+    input group: string;
+    input field: string;
+    let values = makeObject();
+    values[group][field].count = 7;
+    output invalid from values;
+}

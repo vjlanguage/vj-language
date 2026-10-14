@@ -1,0 +1,43 @@
+import {
+    BoxAlias,
+    TypeBox,
+    pointerWitness,
+    referenceWitness,
+    nullablePointerWitness
+} from "./genericPointerReferenceModuleHelper"
+
+func importedPointerType(box: TypeBox<*int>) -> int {
+    return 4
+}
+
+func importedReferenceType(box: TypeBox<&int>) -> int {
+    return 5
+}
+
+func importedNullablePointerType(box: TypeBox<(*int)?>) -> int {
+    return 6
+}
+
+func importedAliasPointerType(box: BoxAlias<*int>) -> int {
+    return 7
+}
+
+func importedAliasReferenceType(box: BoxAlias<&int>) -> int {
+    return 8
+}
+
+func importedAliasNullablePointerType(box: BoxAlias<(*int)?>) -> int {
+    return 9
+}
+
+func main() -> int {
+    let pointer = pointerWitness
+    let reference = referenceWitness
+    let nullablePointer = nullablePointerWitness
+    assert(pointer != null, "imported generic pointer signature remains callable")
+    assert(reference != null, "imported generic reference signature remains callable")
+    assert(nullablePointer != null, "imported nullable pointer signature remains callable")
+    return 0
+}
+
+main()

@@ -1,0 +1,7 @@
+func makeMatrix(value: int) -> [[int]] {
+    return [[value, 42], [43, 44]];
+}
+
+func release() {
+    publish makeMatrix("ready") as published;
+}

@@ -1,0 +1,260 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+vj_build_script="${repo_root}/scripts/maintenance/vj_build.sh"
+
+usage() {
+    cat <<'EOF'
+Usage: scripts/build/tooling/release_validate.sh
+
+Run the canonical Stage 9 native-host release validation sequence:
+1. release policy checks
+2. native-host release build through install-vj-release
+3. shipped artifact smoke commands on the rebuilt native artifact
+
+This script is intentionally native-host only. Cross-target packaging evidence
+still follows the documented release wrappers and host/toolchain rules in
+docs/project/RELEASE.md.
+EOF
+}
+
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+    usage
+    exit 0
+fi
+
+host_os="$(uname -s)"
+host_arch="$(uname -m)"
+
+release_target=""
+release_subpath=""
+release_zig_target=""
+release_binary=""
+release_stdlib_dir=""
+release_exe_name=""
+release_identity=""
+release_build_prefix=""
+
+case "${host_os}:${host_arch}" in
+    Darwin:arm64|Darwin:aarch64)
+        release_target="release-macos-aarch64"
+        release_subpath="macos-aarch64"
+        release_zig_target="aarch64-macos.11.0.0"
+        release_exe_name="vj"
+        ;;
+    Darwin:x86_64)
+        release_target="release-macos-x86_64"
+        release_subpath="macos-x86_64"
+        release_zig_target="x86_64-macos.10.15.0"
+        release_exe_name="vj"
+        ;;
+    Linux:x86_64)
+        release_target="release-linux-x86_64"
+        release_subpath="linux-x86_64"
+        release_exe_name="vj"
+        ;;
+    Linux:arm64|Linux:aarch64)
+        release_target="release-linux-aarch64"
+        release_subpath="linux-aarch64"
+        release_exe_name="vj"
+        ;;
+    *)
+        echo "unsupported native-host release validation lane: ${host_os} ${host_arch}" >&2
+        echo "document a host-specific release validation entrypoint before claiming Stage 9 closure for this host" >&2
+        exit 1
+        ;;
+esac
+
+release_identity="$(tr -d '\r\n' < VERSION)"
+if [[ -z "${release_identity}" ]]; then
+    echo "VERSION must contain the current release identity before release validation can stage a public bundle root" >&2
+    exit 1
+fi
+
+run_cmd() {
+    echo "+ $*"
+    if [[ "${1:-}" == "zig" && "${2:-}" == "build" ]]; then
+        shift 2
+        "$vj_build_script" "$@"
+        return
+    fi
+    "$@"
+}
+
+run_cmd_in_dir() {
+    local dir="$1"
+    shift
+    echo "+ (cd $dir && $*)"
+    (
+        cd "$dir"
+        "$@"
+    )
+}
+
+policy_checks=(
+    "check-vjblog-release-artifacts"
+    "check-release-target-sources"
+    "check-release-platform-matrix"
+    "check-release-target-inventory"
+    "check-release-target-drivers"
+    "check-release-target-verification"
+    "check-release-support-tiers"
+    "check-release-artifact-layout"
+    "check-release-artifact-contract"
+    "check-release-archive-naming"
+    "check-release-bundle-layout"
+    "check-release-checksum-manifest"
+    "check-release-candidate-checksum-manifest"
+    "check-release-reproducibility"
+    "check-release-host-prerequisites"
+    "check-release-smoke-version"
+    "check-release-smoke-hello-world"
+    "check-release-smoke-basic-module-import"
+    "check-release-shipped-artifact-smoke"
+    "check-release-install-modes"
+    "check-release-install-binary-inventory"
+    "check-release-aux-tools-public-install-contract"
+    "check-release-unpack-and-run"
+    "check-release-ga-naming-scope"
+    "check-release-package-manager-install"
+    "check-release-vjpm-ga-decision"
+    "check-release-vjpm-source-contract"
+    "check-release-vjpm-truth-surface"
+    "check-release-uninstall-steps"
+    "check-release-upgrade-replacement"
+    "check-release-prerelease-leftovers"
+    "check-release-upgrade-baseline"
+    "check-release-upgrade-observation"
+    "check-release-upgrade-pair-readiness"
+    "check-release-rollback-policy"
+    "check-release-rollback-state"
+    "check-release-validation-sequence"
+)
+
+echo "native_release_target=${release_target}"
+echo "native_release_subpath=${release_subpath}"
+
+for target in "${policy_checks[@]}"; do
+    run_cmd make "${target}"
+done
+
+release_build_prefix="$(mktemp -d "${TMPDIR:-/tmp}/vj-release-raw.XXXXXX")"
+cleanup_release_build() {
+    if [[ -n "${release_build_prefix}" ]]; then
+        rm -rf "${release_build_prefix}"
+    fi
+}
+trap cleanup_release_build EXIT
+
+release_target_args=(-Doptimize=ReleaseFast -Drelease_subpath="${release_subpath}")
+if [ -n "$release_zig_target" ]; then
+    release_target_args+=("-Dtarget=$release_zig_target")
+fi
+release_target_args+=(--prefix "${release_build_prefix}")
+run_cmd zig build "${release_target_args[@]}" install-vj-release
+
+mapfile -t release_roots < <(
+    find "${release_build_prefix}/targets" -type f \
+        -path "*/${release_subpath}/bin/${release_exe_name}" -perm -111 -print \
+        | sed "s#/bin/${release_exe_name}\$##" | sort -u
+)
+if [[ "${#release_roots[@]}" -ne 1 ]]; then
+    echo "expected exactly one release artifact root below ${release_build_prefix}, found ${#release_roots[@]}" >&2
+    printf '  %s\n' "${release_roots[@]}" >&2
+    exit 1
+fi
+release_root="${release_roots[0]}"
+release_binary="${release_root}/bin/${release_exe_name}"
+release_stdlib_dir="${release_root}/stdlib"
+echo "native_release_artifact_root=${release_root}"
+echo "native_release_binary=${release_binary}"
+
+# `install-vj-release` emits raw target output with optional dynamic backends
+# flat under lib/. The shipped stage moves those plugins under lib/vj/, which
+# is the runtime loader's public bundle contract. Materialize that same
+# target-root layout before exercising the rebuilt artifact through vjblog.
+case "${host_os}" in
+    Darwin) release_network_backend_name="libvj_network_backend.dylib" ;;
+    Linux) release_network_backend_name="libvj_network_backend.so" ;;
+    *) echo "unsupported native network backend layout: ${host_os}" >&2; exit 1 ;;
+esac
+release_network_backend="${release_root}/lib/${release_network_backend_name}"
+if [[ ! -f "${release_network_backend}" ]]; then
+    echo "native release artifact is missing ${release_network_backend}" >&2
+    exit 1
+fi
+run_cmd mkdir -p "${release_root}/lib/vj"
+run_cmd cp "${release_network_backend}" "${release_root}/lib/vj/${release_network_backend_name}"
+
+# A release candidate must exercise the real VJBlog API listener through HTTP
+# with the same native artifact that will be staged below. The runner owns its
+# server lifecycle and fails on every asserted HTTP or persistence regression.
+# The target root itself is the canonical isolated namespace: it contains the
+# matching `bin/vj` and `stdlib/` paths that the candidate process resolves.
+run_cmd env VJ_ARTIFACT_ROOT="${release_root}" \
+    VJ_CANDIDATE_BIN="${release_binary}" bash vjblog/tests/integration/test_jwt_api_http.sh
+
+bundle_stage_dir="$(mktemp -d "${TMPDIR:-/tmp}/vj-release-validate.XXXXXX")"
+cleanup() {
+    rm -rf "${bundle_stage_dir}"
+}
+trap cleanup EXIT
+
+bundle_root="${bundle_stage_dir}/${release_identity}"
+bundle_binary="${bundle_root}/bin/${release_exe_name}"
+bundle_stdlib_dir="${bundle_root}/stdlib"
+bundle_lib_dir="${bundle_root}/lib"
+bundle_docs_dir="${bundle_root}/docs"
+bundle_changelog="${bundle_root}/CHANGELOG.md"
+bundle_version_file="${bundle_root}/VERSION"
+bundle_version_notes="${bundle_root}/VERSION-NOTES.md"
+smoke_work_dir="${bundle_stage_dir}/smoke"
+smoke_home_dir="${bundle_stage_dir}/home"
+hello_smoke="${smoke_work_dir}/hello_world.vj"
+module_import_smoke="${smoke_work_dir}/basic_module_import_smoke.vj"
+clean_smoke_path="/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin"
+
+run_cmd mkdir -p "${bundle_root}/bin"
+run_cmd cp "${release_binary}" "${bundle_binary}"
+run_cmd cp -R "${release_stdlib_dir}" "${bundle_stdlib_dir}"
+run_cmd mkdir -p "${bundle_lib_dir}"
+run_cmd cp -R "${release_root}/lib/." "${bundle_lib_dir}/"
+run_cmd mkdir -p "${bundle_docs_dir}"
+run_cmd cp -R docs/. "${bundle_docs_dir}/"
+run_cmd cp CHANGELOG.md "${bundle_changelog}"
+run_cmd cp VERSION "${bundle_version_file}"
+run_cmd cp VERSION-NOTES.md "${bundle_version_notes}"
+run_cmd mkdir -p "${smoke_work_dir}"
+run_cmd mkdir -p "${smoke_home_dir}"
+
+cat > "${hello_smoke}" <<'EOF'
+func main() {
+    println("Hello, World!");
+}
+EOF
+
+cat > "${module_import_smoke}" <<'EOF'
+import std.io as io
+import * as math from "std/math"
+
+func main() -> int {
+    io.println("abs=", math.abs(-7))
+    assert(math.abs(-7) == 7, "basic module import smoke keeps std/math callable")
+    return 0
+}
+EOF
+
+echo "native_release_bundle_root=${bundle_root}"
+echo "native_release_bundle_binary=${bundle_binary}"
+echo "native_release_bundle_stdlib=${bundle_stdlib_dir}"
+echo "native_release_bundle_docs=${bundle_docs_dir}"
+echo "native_release_bundle_changelog=${bundle_changelog}"
+echo "native_release_bundle_version=${bundle_version_file}"
+echo "native_release_bundle_version_notes=${bundle_version_notes}"
+echo "native_release_smoke_home=${smoke_home_dir}"
+echo "native_release_smoke_path=${clean_smoke_path}"
+
+run_cmd env HOME="${smoke_home_dir}" PATH="${clean_smoke_path}" "${bundle_binary}" --version
+run_cmd_in_dir "${smoke_work_dir}" env HOME="${smoke_home_dir}" PATH="${clean_smoke_path}" "${bundle_binary}" run "${hello_smoke}"
+run_cmd_in_dir "${smoke_work_dir}" env HOME="${smoke_home_dir}" PATH="${clean_smoke_path}" "${bundle_binary}" run "${module_import_smoke}"

@@ -1,0 +1,26 @@
+/// F-A1-01: language await is promise.awaitValue, not task.waitFor.
+/// Nested await of async (Promise) plus await of task.timer both work.
+
+import eventLoop from "std.eventLoop";
+import promise from "std.promise";
+import task from "std.task";
+
+async func delayed() -> int {
+    let timer = task.timer(0);
+    let _ = await timer;
+    task.close(timer);
+    return 7;
+}
+
+async func main() -> int {
+    println("START");
+    let value = await delayed();
+    assert((value as int) == 7, "await async Promise");
+    println("NESTED");
+    let p = promise.resolve(9);
+    let plain = await p;
+    assert((plain as int) == 9, "await Promise");
+    println("PROMISE");
+    println("AWAIT_NOT_WAITFOR_OK");
+    return 0;
+}

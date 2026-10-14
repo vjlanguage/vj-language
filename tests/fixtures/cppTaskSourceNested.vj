@@ -1,0 +1,3 @@
+async func inner() -> int { return 41; }
+async func outer() -> Task<int> { return inner(); }
+async func main() -> int { let nested: Task<Task<int>> = outer(); return (await (await nested)) + 1; }

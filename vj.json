@@ -1,0 +1,8 @@
+{
+  "manifestVersion": 1,
+  "workspace": {
+    "members": [
+      "vjblog"
+    ]
+  }
+}

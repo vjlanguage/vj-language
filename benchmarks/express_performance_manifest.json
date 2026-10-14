@@ -1,0 +1,48 @@
+{
+  "suite": "express-performance-evidence",
+  "status": "perf-lab",
+  "owner_surface": [
+    "benchmarks/express/routerProfile.vj",
+    "tests/express/testStress.vj"
+  ],
+  "notes": [
+    "Performance claims should be recorded from a ReleaseFast-built $VJ_ARTIFACT_ROOT/bin/vj and not from debug-heavy runs whose logging can skew timing.",
+    "Regression thresholds are only recorded after the baseline measurements have stabilized enough to enforce them."
+  ],
+  "regression_thresholds": [
+    {
+      "name": "router-profile small-service floor",
+      "command": "./scripts/benchmarks/express_perf.sh benchmarks/express/routerProfile.vj",
+      "max_real_seconds": 3.0,
+      "min_iterations_per_sec": 1800,
+      "basis": "ReleaseFast baseline recorded 2026-06-29",
+      "scope": "current 5500+ iteration router/app matrix"
+    }
+  ],
+  "claims": [
+    {
+      "name": "router-profile performance evidence",
+      "claim": "Public router performance claims are backed by the router profile perf-lab command.",
+      "command": "./scripts/benchmarks/express_perf.sh benchmarks/express/routerProfile.vj",
+      "evidence": "./scripts/benchmarks/express_perf.sh --manifest"
+    },
+    {
+      "name": "express-stress performance evidence",
+      "claim": "Public broader Express perf claims are backed by the stress perf-lab command.",
+      "command": "./scripts/benchmarks/express_perf.sh tests/express/testStress.vj",
+      "evidence": "./scripts/benchmarks/express_perf.sh --manifest"
+    }
+  ],
+  "commands": [
+    {
+      "name": "router-profile",
+      "command": "./scripts/benchmarks/express_perf.sh benchmarks/express/routerProfile.vj",
+      "description": "Profile the explicit Express input matrix across route count, param routes, nested routers, middleware depth, request body size, and response size."
+    },
+    {
+      "name": "express-stress",
+      "command": "./scripts/benchmarks/express_perf.sh tests/express/testStress.vj",
+      "description": "Profile the broader Express routing and request-handling stress surface."
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+/// F-H1-01: async main stays alive for libuv timer await (no user waitFor).
+
+import task from "std.task";
+
+async func main() -> int {
+    println("START");
+    let timer = task.timer(25);
+    let _ = await timer;
+    task.close(timer);
+    println("ASYNC_MAIN_DRAIN_OK");
+    return 0;
+}

@@ -1,0 +1,9 @@
+func main() -> int {
+    let mut value = 3
+    let prefix = ++value
+    let postfix = value--
+    assert(prefix == 4, "prefix increment returns the updated value")
+    assert(postfix == 4, "postfix decrement returns the previous value")
+    assert(value == 3, "postfix decrement still updates the variable")
+    return 0
+}

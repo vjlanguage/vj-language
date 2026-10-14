@@ -1,0 +1,27 @@
+/// F-S1-01: multi-await resumes via microtask drain (AFTER before TIMER).
+
+import eventLoop from "std.eventLoop";
+import promise from "std.promise";
+
+async func work() -> int {
+    println("IN");
+    eventLoop.setTimeout(() => {
+        println("TIMER");
+    }, 0);
+    let a = await 1;
+    let b = await promise.resolve(2);
+    let c = (a as int) + (b as int);
+    let d = await c;
+    assert((d as int) == 3, "multi-await compose");
+    println("AFTER");
+    return d as int;
+}
+
+func main() -> int {
+    println("START");
+    let p = work();
+    println("GOT");
+    eventLoop.drainUntilIdle();
+    println("VM_AWAIT_MICROTASK_RESUME_OK");
+    return 0;
+}

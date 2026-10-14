@@ -1,0 +1,36 @@
+/// LT-016.5: failure diagnostics when a secret would escape redaction.
+import string from "std/string"
+
+func redactToken(fields: object) -> object {
+    let mut out: object = {};
+    if fields.token != null {
+        out.token = "[REDACTED]";
+    }
+    return out;
+}
+
+func assertNoCleartextSecret(fields: object, key: string) {
+    if key == "token" {
+        let value = fields.token as string;
+        if value != "[REDACTED]" {
+            throw "logging failure: cleartext secret escaped for field token";
+        }
+    }
+}
+
+func main() -> int {
+    let safe = redactToken({token: "secret-session"});
+    assertNoCleartextSecret(safe, "token");
+    let mut failed = false;
+    try {
+        assertNoCleartextSecret({token: "secret-session"}, "token");
+    }
+    catch(e: string) {
+        failed = e == "logging failure: cleartext secret escaped for field token";
+    }
+    // Simulate a broken sink that skipped redaction.
+    assert(failed, "cleartext secret must produce a stable diagnostic");
+    return 0;
+}
+
+main();

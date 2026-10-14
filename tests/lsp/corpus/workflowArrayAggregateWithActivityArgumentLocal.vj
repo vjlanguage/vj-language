@@ -1,0 +1,9 @@
+import json from "std.json"
+
+activity consume(value: any) effect local {
+    println("workflow-array-aggregate=${json.stringifyValue(value)}");
+}
+
+func release() {
+    consume() with ([42, "ready", true, null]);
+}

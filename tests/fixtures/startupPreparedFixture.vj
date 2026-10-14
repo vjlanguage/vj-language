@@ -1,0 +1,13 @@
+mut preparedValue = 41;
+
+func __vj_prepare() {
+    preparedValue = 41;
+}
+
+func main() {
+    println("source-main");
+}
+
+func __vj_deserialize_main() {
+    println(preparedValue + 1);
+}

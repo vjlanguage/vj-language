@@ -1,0 +1,110 @@
+/// VJLANG-CWAVE-001: declarative parse, nested commands, short clusters.
+import args from "std/args"
+import objectUtil from "std/object"
+import array from "std/array"
+import string from "std/string"
+import json from "std/json"
+
+func expectOk(label: string, result: object) -> bool {
+    if objectUtil.get(result, "ok") != true {
+        println(string.concat("FAIL ", label))
+        println(json.readObjectStringDefault(result, "error", ""))
+        return false
+    }
+    return true
+}
+
+func main() {
+    let root = args.parserCreate("tool [global] <cmd> ...")
+    let _ = args.addFlag(root, "verbose", "verbose", "v", "verbose output")
+    let _ = args.addOption(root, "config", "config", "c", "string", false, "config path")
+
+    let migrate = args.parserCreate("run migrations")
+    let _ = args.addFlag(migrate, "dryRun", "dry-run", "n", "do not write")
+    let _ = args.addOption(migrate, "steps", "steps", "s", "int", false, "step count")
+    let _ = args.addPositional(migrate, "name", true, "migration name")
+
+    let db = args.parserCreate("database commands")
+    let _ = args.addCommand(db, "migrate", migrate)
+    let _ = args.addCommand(root, "db", db)
+
+    let r1 = args.parse(root, [
+        "tool", "db", "migrate", "--dry-run", "--steps=2", "init"
+    ])
+    if !expectOk("nested", r1) {
+        return
+    }
+    let path1 = objectUtil.get(r1, "commandPath") as [string]
+    if array.len(path1) != 2 || path1[0] != "db" || path1[1] != "migrate" {
+        println("FAIL path")
+        return
+    }
+    let values1 = objectUtil.asObject(objectUtil.get(r1, "values"))
+    if objectUtil.get(values1, "dryRun") != true {
+        println("FAIL dryRun")
+        return
+    }
+    if objectUtil.get(values1, "steps") != 2 {
+        println("FAIL steps")
+        return
+    }
+    if json.readObjectStringDefault(values1, "name", "") != "init" {
+        println("FAIL name")
+        return
+    }
+
+    let r2b = args.parse(root, [
+        "tool", "db", "migrate", "-n", "-s", "3", "init"
+    ])
+    if !expectOk("shorts", r2b) {
+        return
+    }
+    let values2 = objectUtil.asObject(objectUtil.get(r2b, "values"))
+    if objectUtil.get(values2, "dryRun") != true || objectUtil.get(values2, "steps") != 3 {
+        println("FAIL short opts")
+        return
+    }
+
+    let flat = args.parserCreate("flat")
+    let _ = args.addFlag(flat, "a", "alpha", "a", "a")
+    let _ = args.addFlag(flat, "b", "bravo", "b", "b")
+    let _ = args.addFlag(flat, "c", "charlie", "c", "c")
+    let r3 = args.parse(flat, ["flat", "-abc"])
+    if !expectOk("cluster", r3) {
+        return
+    }
+    let values3 = objectUtil.asObject(objectUtil.get(r3, "values"))
+    if objectUtil.get(values3, "a") != true || objectUtil.get(values3, "b") != true || objectUtil.get(values3, "c") != true {
+        println("FAIL cluster values")
+        return
+    }
+
+    let r4 = args.parse(root, ["tool", "nope"])
+    if objectUtil.get(r4, "ok") != false {
+        println("FAIL unknown command should error")
+        return
+    }
+
+    let r5 = args.parse(root, ["tool", "--help"])
+    if objectUtil.get(r5, "helpRequested") != true {
+        println("FAIL help")
+        return
+    }
+    let help = json.readObjectStringDefault(r5, "helpText", "")
+    if !string.contains(help, "Commands:") {
+        println("FAIL help text")
+        return
+    }
+
+    let r6 = args.parse(flat, ["flat", "-a", "--", "x", "y"])
+    if !expectOk("rest", r6) {
+        return
+    }
+    let rest = objectUtil.get(r6, "rest") as [string]
+    if array.len(rest) != 2 || rest[0] != "x" || rest[1] != "y" {
+        println("FAIL rest")
+        return
+    }
+
+    println("ARGS_PARSE_OK")
+}

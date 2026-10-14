@@ -1,0 +1,104 @@
+import reflect from "std.reflect";
+import collections from "std.collections";
+import fs from "std.fs";
+
+export struct ReflectWidget {
+    value: int
+    label: string
+    values: [int]
+
+    pub func describe(self: ReflectWidget) -> string {
+        return "widget"
+    }
+}
+
+// Keep the metadata fixture source-visible for cache invalidation (methods).
+
+func main() -> int {
+    assert(reflect.frameCount() == 0,
+           "standard metadata must not expose live frame snapshots")
+    let standardModuleId = reflect.moduleByName("testReflectL0")
+    if (standardModuleId > 0) {
+        assert(reflect.moduleSourceLength(standardModuleId) == 0,
+               "standard metadata must not retain source snapshots")
+        assert(reflect.moduleSourceSlice(standardModuleId, 0, 1) == "",
+               "standard metadata must reject source retrieval")
+    }
+    let intId = reflect.typeByName("int");
+    assert(intId != 0, "int must have a canonical type ID");
+    assert(reflect.typeId(42) == intId, "typeId must resolve int values");
+    assert(reflect.typeName(42) == "int", "typeName must be diagnostic-only int text");
+    assert(reflect.kindOf(42) == "int", "kindOf must report the canonical kind");
+    assert(reflect.is(42, intId), "is must match the canonical type ID");
+    assert(reflect.isAssignable(42, reflect.typeByName("any")),
+           "int must be assignable to any");
+    let intInfo = reflect.typeInfo(42)
+    assert(intInfo.id == intId && intInfo.name == "int" && intInfo.kind == "int",
+           "typeInfo should expose a stable structural summary")
+    assert(intInfo.fieldCount == 0 && intInfo.methodCount == 0,
+           "primitive TypeInfo should expose empty structural counts")
+    assert(intInfo.parameterCount == 0 && intInfo.variantCount == 0 &&
+           intInfo.elementTypeId == 0 && intInfo.parentCount == 0,
+           "primitive TypeInfo should expose empty graph edges")
+    let intInfoById = reflect.typeInfoById(intInfo.id)
+    assert(intInfoById.id == intInfo.id && intInfoById.name == intInfo.name &&
+           intInfoById.kind == intInfo.kind,
+           "TypeInfo should be reconstructible from its canonical ID")
+    let widgetByName = reflect.typeInfoByName("ReflectWidget")
+    assert(widgetByName.id > 0 && widgetByName.name == "ReflectWidget" &&
+           widgetByName.fieldCount == 3,
+           "public type-name discovery should produce the same TypeInfo summary")
+    assert(reflect.typeId(null) == reflect.typeByName("null"),
+           "null must have a canonical type ID");
+    let mapHandle = collections.typedMapNew()
+    let mapId = reflect.typeByName("map")
+    assert(mapId > 0 && reflect.typeId(mapHandle) == mapId &&
+               reflect.kindOf(mapHandle) == "map",
+           "live typed-map handles must be reflected as map values")
+    assert(collections.typedMapFree(mapHandle),
+           "typed-map handle should remain safely releasable after reflection")
+    let reflectPath = "/tmp/vj-reflect-l0-resource.txt"
+    fs.delete(reflectPath)
+    let fileHandle = fs.open(reflectPath, "w")
+    assert(fs.isFileHandle(fileHandle), "resource fixture must create a native file handle")
+    assert(reflect.kindOf(fileHandle) == "opaque",
+           "file resources must expose opaque kind")
+    assert(reflect.typeId(fileHandle) > 0 &&
+               reflect.typeId(fileHandle) == reflect.typeByName("opaque"),
+           "file resources must expose a canonical opaque ID")
+    assert(fs.close(fileHandle), "reflected file resource should remain closable")
+    assert(fs.delete(reflectPath), "reflection resource fixture cleanup")
+    let widgetId = reflect.typeByName("ReflectWidget");
+    assert(widgetId != 0, "struct metadata must have a canonical type ID");
+    assert(reflect.moduleDocumentation(reflect.moduleOfType(widgetId)) == "",
+           "standard metadata must not retain module documentation")
+    assert(reflect.typeSourceStartOffset(widgetId) == 0 &&
+               reflect.typeSourceEndOffset(widgetId) == 0,
+           "standard metadata must not retain type source spans")
+    assert(reflect.fieldCount(widgetId) == 3,
+           "struct fields must preserve declaration count");
+    assert(reflect.fieldName(widgetId, 0) == "value",
+           "struct field order must be preserved");
+    assert(reflect.fieldName(widgetId, 1) == "label",
+           "struct field names must be preserved");
+    assert(reflect.fieldName(widgetId, 2) == "values" &&
+               reflect.typeElementId(reflect.fieldTypeId(widgetId, 2)) == intId,
+           "array type descriptors must preserve their element edge");
+    assert(reflect.typeInfoById(reflect.fieldTypeId(widgetId, 2)).elementTypeId == intId,
+           "TypeInfo must expose the canonical array element edge")
+    assert(reflect.fieldDefaultKind(widgetId, 0) == 0 &&
+               reflect.fieldDefaultSourceLine(widgetId, 0) == 0,
+           "standard metadata must not retain field defaults")
+    assert(reflect.fieldTypeId(widgetId, 0) == intId,
+           "struct field type IDs must be canonical");
+    assert(reflect.methodCount(widgetId) == 1,
+           "struct methods must preserve declaration count");
+    assert(reflect.methodName(widgetId, 0) == "describe",
+           "struct method names must be exposed in declaration order");
+    assert(reflect.methodFunctionId(widgetId, 0) > 0,
+           "struct methods must retain their canonical function descriptor edge");
+    let widget = ReflectWidget { value: 1, label: "demo", values: [1, 2] }
+    let methodResult = reflect.methodCall(widgetId, 0, widget, [])
+    assert(methodResult == "widget", "reflected method invocation must preserve the receiver ABI")
+    return 0;
+}

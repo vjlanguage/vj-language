@@ -1,0 +1,19 @@
+struct Order {
+    id: int,
+}
+
+struct Envelope<T> {
+    value: T,
+    history: [T],
+}
+
+func makeEnvelope() -> Envelope<Order> {
+    return Envelope { value: Order { id: 41 }, history: [Order { id: 42 }] };
+}
+
+func release() {
+    input field: string;
+    output selected from makeEnvelope().history[field];
+    publish makeEnvelope().history[field] as published;
+    artifact packaged from makeEnvelope().history[field];
+}

@@ -1,0 +1,5 @@
+export func shared() -> int {
+    return 2;
+}
+
+export * from "./reexportAllCollisionOrigin";

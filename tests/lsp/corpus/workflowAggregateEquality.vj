@@ -1,0 +1,16 @@
+func makeFirst() -> object {
+    return {value: 41, tags: [true, null]};
+}
+
+func makeSecond() -> object {
+    return {tags: [true, null], value: 41};
+}
+
+func makeDifferent() -> object {
+    return {value: 42, tags: [true, null]};
+}
+
+func release() {
+    output equal from makeFirst() == makeSecond();
+    output different from makeFirst() != makeDifferent();
+}

@@ -1,0 +1,31 @@
+/// F-P3-04: Promise.allSettled — collects fulfill and reject rows.
+
+import promise from "std.promise";
+import eventLoop from "std.eventLoop";
+import array from "std.array";
+
+func main() -> int {
+    let empty = promise.allSettled([]);
+    assert(promise.state(empty) == "fulfilled", "allSettled([]) must fulfill");
+    assert(array.len(promise.result(empty) as [any]) == 0, "allSettled([]) -> []");
+
+    let mixed = promise.allSettled([
+        promise.resolve(4),
+        promise.reject(8),
+    ]);
+    eventLoop.drainOnce();
+    assert(promise.state(mixed) == "fulfilled", "allSettled never rejects for member reject");
+    let rows = promise.result(mixed) as [any];
+    assert(array.len(rows) == 2, "allSettled length");
+
+    let row0 = array.getAt(rows, 0) as promise.PromiseSettledResult;
+    assert(row0.status == "fulfilled", "row0 fulfilled");
+    assert(row0.value == 4, "row0 value");
+
+    let row1 = array.getAt(rows, 1) as promise.PromiseSettledResult;
+    assert(row1.status == "rejected", "row1 rejected");
+    assert(row1.reason == 8, "row1 reason");
+
+    println("PROMISE_ALL_SETTLED_OK");
+    return 0;
+}

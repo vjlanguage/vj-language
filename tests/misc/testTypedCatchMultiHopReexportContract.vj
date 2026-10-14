@@ -1,0 +1,35 @@
+import { BoxAlias, buildNestedBox } from "./genericAliasSecondReexportModule"
+
+import forwarded from "./genericAliasSecondReexportModule"
+
+func matchNamedMultiHop() -> int {
+    try {
+        throw buildNestedBox(15);
+    }
+    catch(caught: BoxAlias<BoxAlias<int>>) {
+        return caught.value.value == 15 ? 1 : 0;
+    }
+    catch(fallback) {
+        return 0;
+    }
+}
+
+func matchNamespaceMultiHop() -> int {
+    try {
+        throw forwarded.buildNestedBox(16);
+    }
+    catch(caught: forwarded.BoxAlias<forwarded.BoxAlias<int>>) {
+        return caught.value.value == 16 ? 1 : 0;
+    }
+    catch(fallback) {
+        return 0;
+    }
+}
+
+func main() -> int {
+    assert(matchNamedMultiHop() == 1,
+           "named multi-hop re-export preserves the typed catch value")
+    assert(matchNamespaceMultiHop() == 1,
+           "namespace multi-hop re-export preserves the typed catch value")
+    return 0;
+}

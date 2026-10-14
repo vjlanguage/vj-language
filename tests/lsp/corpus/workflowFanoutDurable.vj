@@ -1,0 +1,7 @@
+activity process(value: any) effect external;
+
+func release() {
+    foreach item in records:
+        wait for "approval";
+        process(item);
+}

@@ -1,0 +1,19 @@
+import json from "std.json"
+
+import helper from "./crossModuleJsonCycleHelper.vj"
+
+func main() -> int {
+    let objectCycle: any = helper.makeObjectCycle();
+    assert(json.stringifyValue(objectCycle) == "{\"self\":{}}",
+           "imported object self-attachment stays a bounded snapshot")
+    let arrayCycle: any = helper.makeArrayCycle();
+    assert(json.stringifyValue(arrayCycle) == "",
+           "imported array cycles are rejected by JSON conversion")
+    let objectHandle: any = helper.makeObjectHandleCycleCandidate();
+    assert(json.stringifyValue(objectHandle) == "{\"self\":{}}",
+           "JSON object handle self-attachment stays a bounded snapshot")
+    let arrayHandle: any = helper.makeArrayHandleCycleCandidate();
+    assert(json.stringifyValue(arrayHandle) == "[[]]",
+           "JSON array handle self-attachment stays a bounded snapshot")
+    return 0;
+}

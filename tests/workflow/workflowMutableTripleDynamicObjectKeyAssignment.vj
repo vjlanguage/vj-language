@@ -1,0 +1,12 @@
+func makeObject() -> object {
+    return {a: {b: {c: {count: 10}}}};
+}
+
+func release() {
+    input first: string;
+    input second: string;
+    input third: string;
+    let mut values = makeObject();
+    values[first][second][third].count = 7;
+    output result from values;
+}

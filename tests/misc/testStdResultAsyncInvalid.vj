@@ -1,0 +1,12 @@
+/// Negative P3-01 async fixture: an async Result constructor still obeys the
+/// canonical success payload type before its Promise is exposed.
+
+import { Result } from "std.result"
+
+async func invalidAsyncResult() -> Result<int, string> {
+    return Result::Ok("not-an-int")
+}
+
+func main() -> int {
+    return 0
+}

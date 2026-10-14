@@ -1,0 +1,37 @@
+func addOne(value: int) -> int {
+    return value + 1;
+}
+
+func guardedAdd(value: int) -> int {
+    mut result = -1000;
+    try {
+        result = addOne(value);
+    } catch (error) {
+        result = -2000;
+    }
+    return result;
+}
+
+func guardedDynamic(value: int, callback: func(int) -> int) -> int {
+    mut result = -1000;
+    try {
+        result = callback(value);
+    } catch (error) {
+        result = -2000;
+    }
+    return result;
+}
+
+func main() -> int {
+    mut total = 0;
+    mut index = 0;
+    while index < 200 {
+        total = total + guardedAdd(index);
+        total = total + guardedDynamic(index, addOne);
+        index = index + 1;
+    }
+    assert(total == 40200, "baseline dynamic call inside try must execute once");
+    return 0;
+}
+
+main();

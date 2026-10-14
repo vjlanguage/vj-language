@@ -1,0 +1,8 @@
+activity consumeNull(value: null) effect local {
+    println("workflow-null-input");
+}
+
+func release() {
+    input value: null;
+    consumeNull(value);
+}

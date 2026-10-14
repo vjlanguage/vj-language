@@ -1,0 +1,54 @@
+import json from "std.json";
+import array from "std.array";
+
+func main() {
+    let rows = json.parseObjectArray("[{\"id\":\"1\",\"title\":\"A\"},{\"id\":\"2\",\"title\":\"B\"}]");
+    if array.len(rows) != 2 {
+        print("FAIL parseObjectArray len");
+        return;
+    }
+    if json.objectGetString(array.getAt(rows, 0), "id") != "1" {
+        print("FAIL first id");
+        return;
+    }
+    if json.objectGetString(array.getAt(rows, 1), "title") != "B" {
+        print("FAIL second title");
+        return;
+    }
+
+    let empty = json.parseObjectArray("null");
+    if array.len(empty) != 0 {
+        print("FAIL empty on null");
+        return;
+    }
+
+    let projected = json.asObjectArray(json.parseArray("[{\"k\":1}]"));
+    if array.len(projected) != 1 {
+        print("FAIL asObjectArray len");
+        return;
+    }
+
+    let bag = json.parseObject("{\"children\":[{\"kind\":\"text\",\"value\":\"x\"}]}");
+    let children = json.objectGetObjectArray(bag, "children");
+    if array.len(children) != 1 {
+        print("FAIL objectGetObjectArray len");
+        return;
+    }
+    if json.objectGetString(array.getAt(children, 0), "kind") != "text" {
+        print("FAIL objectGetObjectArray kind");
+        return;
+    }
+    let viaRead = json.readObjectObjectArray(bag, "children");
+    if array.len(viaRead) != 1 {
+        print("FAIL readObjectObjectArray len");
+        return;
+    }
+    if array.len(json.objectGetObjectArray(bag, "missing")) != 0 {
+        print("FAIL objectGetObjectArray missing");
+        return;
+    }
+
+    print("PASS jsonAsObjectArrayContract");
+}
+
+main();

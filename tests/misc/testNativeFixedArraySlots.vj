@@ -1,0 +1,12 @@
+func selectValue(index: int) -> int {
+    return [20, 22][index]
+}
+
+func dynamicFallback(index: int) -> int {
+    let values = [20, 22]
+    return values[index]
+}
+
+func main() {
+    println(selectValue(1))
+}

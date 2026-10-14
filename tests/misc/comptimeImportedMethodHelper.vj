@@ -1,0 +1,9 @@
+export struct ImportedCounter {
+    value: int,
+    func read(self: ImportedCounter, increment: int = 1) -> int {
+        return self.value + increment;
+    }
+    func pack<T: Comparable = int>(self: ImportedCounter, value: T = 2) -> any {
+        return {base: self.value, value: value, values: [value]};
+    }
+}

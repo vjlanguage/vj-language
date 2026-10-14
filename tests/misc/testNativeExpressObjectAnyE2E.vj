@@ -1,0 +1,56 @@
+/// VLDD-004 product-gate E2E: Express-class query/multipart dynamic bags on
+/// the native executable path (beyond the minimal object/`any` smoke).
+import json from "std/json";
+import {
+    createRequest,
+    getMultipartField,
+    getMultipartFieldAt,
+    getMultipartFieldCount,
+    getQuery,
+    getQueryValue
+} from "vj-express/request";
+
+func main() -> int {
+    let repeatedQuery = createRequest(json.parseObject(
+        "{\"method\":\"GET\",\"uri\":\"/x?tag=a&tag=b\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}"
+    ));
+    assert(getQuery(repeatedQuery, "tag") == "b", "repeated query keeps last text via JSON array");
+    assert(json.nodeType(getQueryValue(repeatedQuery, "tag")) == "array", "repeated query value is array-shaped");
+    assert(json.arrayLength(getQueryValue(repeatedQuery, "tag")) == 2, "repeated query array length");
+
+    let multipartBody =
+        "--BOUNDARY42\r\n" +
+        "Content-Disposition: form-data; name=\"alt_text\"\r\n\r\n" +
+        "Homepage hero art\r\n" +
+        "--BOUNDARY42\r\n" +
+        "Content-Disposition: form-data; name=\"category_ids\"\r\n\r\n" +
+        "12\r\n" +
+        "--BOUNDARY42\r\n" +
+        "Content-Disposition: form-data; name=\"category_ids\"\r\n\r\n" +
+        "34\r\n" +
+        "--BOUNDARY42--\r\n";
+    let multipartHeaders = json.object();
+    let _ = json.objectSet(multipartHeaders, "content-type", "multipart/form-data; boundary=BOUNDARY42");
+    let multipartEvent = json.object();
+    let _ = json.objectSet(multipartEvent, "method", "POST");
+    let _ = json.objectSet(multipartEvent, "uri", "/admin/media");
+    let _ = json.objectSet(multipartEvent, "body", multipartBody);
+    let _ = json.objectSet(multipartEvent, "headers", multipartHeaders);
+    let _ = json.objectSet(multipartEvent, "conn_id", 44);
+    let _ = json.objectSet(multipartEvent, "server_id", 1);
+    let multipartReq = createRequest(multipartEvent);
+    assert(getMultipartField(multipartReq, "alt_text") == "Homepage hero art", "multipart field");
+    assert(getMultipartFieldCount(multipartReq, "category_ids") == 2, "multipart repeated fields");
+    assert(getMultipartFieldAt(multipartReq, "category_ids", 0) == "12", "multipart index 0");
+    assert(getMultipartFieldAt(multipartReq, "category_ids", 1) == "34", "multipart index 1");
+
+    mut bag: object = { n: 1 };
+    bag.n = 2;
+    let narrowed: int = bag.n as int;
+    assert(narrowed == 2, "native object field as int");
+
+    print("ok");
+    return 0;
+}
+
+main()

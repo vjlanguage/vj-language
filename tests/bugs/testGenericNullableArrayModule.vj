@@ -1,0 +1,12 @@
+import { ArrayBox, buildArrayBox, readArrayBox } from "./genericNullableArrayModuleHelper"
+
+func main() -> int {
+    let box: ArrayBox<int> = buildArrayBox()
+    assert(readArrayBox(box, 0) == 7,
+        "cross-module generic nullable array preserves a present indexed value")
+    assert(readArrayBox(box, 1) == 0,
+        "cross-module generic nullable array narrows a null indexed value")
+    assert(box.values[2] != null && box.values[2] == 9,
+        "cross-module generic nullable array preserves a local present value")
+    return 0
+}

@@ -1,0 +1,38 @@
+func addWithDefault(leftValue: int, rightValue: int = 5) -> int {
+    return leftValue + rightValue
+}
+
+func recursiveSum(limitValue: int) -> int {
+    if limitValue <= 0 {
+        return 0
+    }
+    return limitValue + recursiveSum(limitValue - 1)
+}
+
+func identity<T>(value: T) -> T {
+    return value
+}
+
+func applyPair<T>(callback: func(left: T, right: T) -> T, leftValue: T,
+                  rightValue: T) -> T {
+    return callback(leftValue, rightValue)
+}
+
+func makeAdder(offsetValue: int) -> func(int) -> int {
+    return (value: int) => value + offsetValue
+}
+
+func main() -> int {
+    let add = makeAdder(10)
+    let combined = applyPair<int>(
+        (leftValue: int, rightValue: int) => identity<int>(leftValue + rightValue),
+        20,
+        22
+    )
+    assert(add(5) == 15, "function declaration returns a closure with captured state")
+    assert(addWithDefault(7) == 12, "function declaration applies a default parameter")
+    assert(addWithDefault(7, 3) == 10, "function declaration accepts an explicit parameter")
+    assert(recursiveSum(5) == 15, "recursive function declaration computes the expected result")
+    assert(combined == 42, "generic callback and identity declarations compose correctly")
+    return 0
+}

@@ -1,0 +1,5 @@
+/// Test pub keyword
+
+pub func main() {
+    println("Hello");
+}

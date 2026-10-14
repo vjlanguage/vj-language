@@ -1,0 +1,5 @@
+export func valid() -> int { return 1; }
+func invalid() {
+    let values: [int] = [];
+    values.append(1);
+}

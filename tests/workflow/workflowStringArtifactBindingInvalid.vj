@@ -1,0 +1,4 @@
+func release() {
+    input message: string;
+    artifact packaged from ({value: message}).missing;
+}

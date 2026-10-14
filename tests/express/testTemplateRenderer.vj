@@ -1,0 +1,229 @@
+/// Regression: VEJS rendering should support escaped/raw output, simple
+/// expressions, conditionals, and loops over array data.
+
+import json from "std/json";
+import string from "std/string";
+import fs from "std/fs";
+import array from "std/array";
+import template from "vj-express/template";
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    let mut message = string.concat(label, " expected=");
+    message = string.concat(message, expected);
+    message = string.concat(message, " actual=");
+    message = string.concat(message, actual);
+    assert(actual == expected, message);
+}
+
+func renderData() -> object {
+    let data = json.object();
+    let _ = json.objectSet(data, "title", "<Admin>");
+    let _ = json.objectSet(data, "bodyHtml", "<strong>Ready</strong>");
+    let _ = json.objectSet(data, "isAdmin", true);
+    let _ = json.objectSet(data, "isArchived", false);
+    let _ = json.objectSet(data, "status", "draft");
+    let first = json.object();
+    let _ = json.objectSet(first, "title", "Alpha");
+    let second = json.object();
+    let _ = json.objectSet(second, "title", "Beta");
+    let posts = array.push(array.push([], first), second);
+    let _ = json.objectSet(data, "posts", posts);
+    let emptyPosts = [];
+    let _ = json.objectSet(data, "emptyPosts", emptyPosts);
+    return data;
+}
+
+func testTemplateConfig() -> template.TemplateConfig {
+    let _ = fs.mkdir("tests/tmp");
+    let _ = fs.mkdir("tests/tmp/vejs");
+    let _ = fs.mkdir("tests/tmp/vejs/admin");
+    let _ = fs.mkdir("tests/tmp/vejs/layouts");
+    let _ = fs.mkdir("tests/tmp/vejs/partials");
+
+    let mut config = template.templateDefault();
+    config.templatesDir = "tests/tmp/vejs";
+    config.extension = ".vejs";
+    return config;
+}
+
+func cachedTemplateConfig() -> template.TemplateConfig {
+    let mut config = testTemplateConfig();
+    config.cacheEnabled = true;
+    return config;
+}
+
+func testExpressionEvaluatorSupportsEqualityAndNegation() -> void {
+    let data = renderData();
+    expectTrue("boolean field resolves truthy", template.templateEvaluateExpression(data, "isAdmin") as bool);
+    expectTrue("negation resolves correctly", template.templateEvaluateExpression(data, "!isArchived") as bool);
+    expectTrue("string equality resolves correctly", template.templateEvaluateExpression(data, "status == \"draft\"") as bool);
+    expectTrue("string inequality resolves correctly", template.templateEvaluateExpression(data, "status != \"published\"") as bool);
+}
+
+func testRendererSupportsEscapedAndRawOutput() -> void {
+    let data = renderData();
+    let rendered = template.templateRenderVejsString("<h1><%= title %></h1><div><%- bodyHtml %></div>", data);
+    expectEqual(
+        "escaped/raw renderer keeps HTML safety boundary",
+        rendered,
+        "<h1>&lt;Admin&gt;</h1><div><strong>Ready</strong></div>"
+    );
+}
+
+func testRendererSupportsIfBlocks() -> void {
+    let data = renderData();
+    let rendered = template.templateRenderVejsString("<% if isAdmin %>Admin<% end %><% if isArchived %>Archived<% end %><% if status == \"draft\" %>Draft<% end %>", data);
+    expectEqual("if renderer includes only truthy branches", rendered, "AdminDraft");
+}
+
+func testRendererSupportsForBlocks() -> void {
+    let data = renderData();
+    let rendered = template.templateRenderVejsString("<ul><% for post in posts %><li><%= post.title %></li><% end %></ul>", data);
+    expectEqual("for renderer loops over rows", rendered, "<ul><li>Alpha</li><li>Beta</li></ul>");
+}
+
+func testRendererTreatsEmptyLoopsAsEmptyOutput() -> void {
+    let data = renderData();
+    let rendered = template.templateRenderVejsString("<% for post in emptyPosts %><li><%= post.title %></li><% end %>", data);
+    expectEqual("empty loop emits nothing", rendered, "");
+}
+
+func testRendererSupportsQuoteEscapingAndNullLikeValues() -> void {
+    let data = renderData();
+    let _ = json.objectSet(data, "quoted", "\"double\" and 'single'");
+    let _ = json.objectSet(data, "missingValue", null);
+
+    let rendered = template.templateRenderVejsString("<p title='<%= quoted %>'><%= missingValue %></p>", data);
+    expectEqual(
+        "escaped output protects quotes and null-like values stringify empty-safe",
+        rendered,
+        "<p title='&quot;double&quot; and &#39;single&#39;'></p>"
+    );
+}
+
+func testRendererSupportsFileIncludesRelativeToCurrentTemplate() -> void {
+    let config = testTemplateConfig();
+    let _ = fs.write("tests/tmp/vejs/admin/list.vejs", "<section><% include \"../partials/postCard\" %></section>");
+    let _ = fs.write("tests/tmp/vejs/partials/postCard.vejs", "<article><%= title %></article>");
+
+    let result = template.templateRenderFileResult(config, "admin/list", renderData());
+    expectTrue("file include render succeeds", result.ok);
+    expectEqual("file include render resolves relative partial", result.body, "<section><article>&lt;Admin&gt;</article></section>");
+}
+
+func testRendererSupportsLayoutBodyInsertionViaVejs() -> void {
+    let config = testTemplateConfig();
+    let _ = fs.write("tests/tmp/vejs/layouts/adminShell.vejs", "<body><%- body %></body>");
+    let _ = fs.write("tests/tmp/vejs/admin/dashboard.vejs", "<h1><%= title %></h1>");
+
+    let result = template.templateRenderWithLayoutFileResult(config, "layouts/adminShell", "admin/dashboard", renderData());
+    expectTrue("layout render succeeds", result.ok);
+    expectEqual("layout uses VEJS body injection", result.body, "<body><h1>&lt;Admin&gt;</h1></body>");
+}
+
+func testRendererReturnsStructuredParseErrorsForFiles() -> void {
+    let config = testTemplateConfig();
+    let _ = fs.write("tests/tmp/vejs/admin/broken.vejs", "<% if isAdmin %>broken");
+
+    let result = template.templateRenderFileResult(config, "admin/broken", renderData());
+    expectTrue("broken template render fails", !result.ok);
+    expectEqual("broken template render uses parse error code", result.errorCode, "TEMPLATE_PARSE_ERROR");
+    expectTrue("broken template error includes path", result.errorMessage != "");
+}
+
+func testRendererReturnsStructuredIncludeErrorsForFiles() -> void {
+    let config = testTemplateConfig();
+    let _ = fs.write("tests/tmp/vejs/admin/missingInclude.vejs", "<section><% include \"../partials/doesNotExist\" %></section>");
+
+    let result = template.templateRenderFileResult(config, "admin/missingInclude", renderData());
+    expectTrue("missing include render fails", !result.ok);
+    expectEqual("missing include render uses include error code", result.errorCode, "INCLUDE_NOT_FOUND");
+    expectEqual("missing include reports the missing partial path", result.resolvedPath, "tests/tmp/vejs/partials/doesNotExist.vejs");
+    expectTrue("missing include error reports missing partial path", string.indexOf(result.errorMessage, "doesNotExist.vejs") >= 0);
+}
+
+func testFileRenderCacheWritesCacheFilesAndInvalidatesOnSourceChange() -> void {
+    let _ = template.templateRuntimeCacheClear();
+    let config = cachedTemplateConfig();
+    let path = "tests/tmp/vejs/admin/cached.vejs";
+    let _ = fs.write(path, "<h1>First</h1>");
+
+    let first = template.templateRenderFileResult(config, "admin/cached", renderData());
+    expectTrue("cached first render succeeds", first.ok);
+    expectEqual("cached first render reads first version", first.body, "<h1>First</h1>");
+    let cacheRoot = fs.absPath(".vj-template-cache");
+    expectTrue("cached render creates runtime cache directory", fs.exists(cacheRoot));
+    expectTrue("cached render writes at least one cache file", len(fs.listDir(cacheRoot)) > 0);
+
+    let _ = fs.write(path, "<h1>Second</h1>");
+    let second = template.templateRenderFileResult(config, "admin/cached", renderData());
+    expectTrue("cached second render succeeds", second.ok);
+    expectEqual("cached second render invalidates on source change", second.body, "<h1>Second</h1>");
+
+    let _ = template.templateRuntimeCacheClear();
+    expectEqual("runtime cache clear removes all cache files", string.str(len(fs.listDir(cacheRoot))), "0");
+}
+
+func testFileRenderCacheBypassesCacheWhenDisabled() -> void {
+    let _ = template.templateRuntimeCacheClear();
+    let config = testTemplateConfig();
+    let path = "tests/tmp/vejs/admin/uncached.vejs";
+    let _ = fs.write(path, "<h1>Alpha</h1>");
+
+    let first = template.templateRenderFileResult(config, "admin/uncached", renderData());
+    expectTrue("uncached first render succeeds", first.ok);
+    expectEqual("uncached first render reads first version", first.body, "<h1>Alpha</h1>");
+
+    let _ = fs.write(path, "<h1>Beta</h1>");
+    let second = template.templateRenderFileResult(config, "admin/uncached", renderData());
+    expectTrue("uncached second render succeeds", second.ok);
+    expectEqual("uncached second render rereads disk version", second.body, "<h1>Beta</h1>");
+}
+
+func testFileRenderCacheKeyIncludesIncludeRoots() -> void {
+    let _ = template.templateRuntimeCacheClear();
+    let mut configA = cachedTemplateConfig();
+    let mut configB = cachedTemplateConfig();
+    let _ = fs.mkdir("tests/tmp/vejs/rootA");
+    let _ = fs.mkdir("tests/tmp/vejs/rootA/shared");
+    let _ = fs.mkdir("tests/tmp/vejs/rootB");
+    let _ = fs.mkdir("tests/tmp/vejs/rootB/shared");
+    let _ = fs.write("tests/tmp/vejs/admin/includeRootDemo.vejs", "<% include \"shared/card\" %>");
+    let _ = fs.write("tests/tmp/vejs/rootA/shared/card.vejs", "<div>RootA</div>");
+    let _ = fs.write("tests/tmp/vejs/rootB/shared/card.vejs", "<div>RootB</div>");
+    mut includeRootsA: [string] = [];
+    includeRootsA = array.push(includeRootsA, "tests/tmp/vejs/rootA");
+    mut includeRootsB: [string] = [];
+    includeRootsB = array.push(includeRootsB, "tests/tmp/vejs/rootB");
+    configA.includeRoots = includeRootsA;
+    configB.includeRoots = includeRootsB;
+
+    let first = template.templateRenderFileResult(configA, "admin/includeRootDemo", renderData());
+    expectTrue("include root A render succeeds", first.ok);
+    expectEqual("include root A resolves correct partial", first.body, "<div>RootA</div>");
+
+    let second = template.templateRenderFileResult(configB, "admin/includeRootDemo", renderData());
+    expectTrue("include root B render succeeds", second.ok);
+    expectEqual("include root B keeps config-specific cache key", second.body, "<div>RootB</div>");
+}
+
+func main() -> int {
+    testExpressionEvaluatorSupportsEqualityAndNegation();
+    testRendererSupportsEscapedAndRawOutput();
+    testRendererSupportsIfBlocks();
+    testRendererSupportsForBlocks();
+    testRendererTreatsEmptyLoopsAsEmptyOutput();
+    testRendererSupportsQuoteEscapingAndNullLikeValues();
+    testRendererSupportsFileIncludesRelativeToCurrentTemplate();
+    testRendererSupportsLayoutBodyInsertionViaVejs();
+    testRendererReturnsStructuredParseErrorsForFiles();
+    testRendererReturnsStructuredIncludeErrorsForFiles();
+    testFileRenderCacheWritesCacheFilesAndInvalidatesOnSourceChange();
+    testFileRenderCacheBypassesCacheWhenDisabled();
+    testFileRenderCacheKeyIncludesIncludeRoots();
+    return 0;
+}

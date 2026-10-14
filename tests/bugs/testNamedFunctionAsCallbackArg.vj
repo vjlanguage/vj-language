@@ -1,0 +1,18 @@
+/// Regression: named function values remain callable when passed as callback
+/// arguments.
+
+mut calls = 0;
+
+func nextFn() -> void {
+    calls = calls + 1;
+}
+
+func invoke(next: func() -> void) -> void {
+    next();
+}
+
+func main() -> int {
+    invoke(nextFn);
+    assert(calls == 1, "named function stays callable as a callback argument");
+    return 0;
+}

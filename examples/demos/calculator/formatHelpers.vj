@@ -1,0 +1,44 @@
+// formatHelpers.vj — Formatting and display utilities
+// This file provides helper functions for printing results.
+
+/// Print a horizontal separator line
+export func printSeparator() {
+    println("====================================");
+}
+
+/// Print a section header
+export func printHeader(title: string) {
+    printSeparator();
+    println(title);
+    printSeparator();
+}
+
+/// Print an arithmetic result given label and value
+export func printResult(label: string, result: int) {
+    println(label);
+    println(result);
+}
+
+/// Print a float result given label and value
+export func printFloatResult(label: string, result: float) {
+    println(label);
+    println(result);
+}
+
+/// Print a key-value line
+export func printKv(key: string, value: int) {
+    println(key);
+    println(value);
+}
+
+/// Print a key-value line with a string value
+export func printKvStr(key: string, value: string) {
+    println(key);
+    println(value);
+}
+
+/// Print a key-value line with a float value
+export func printKvFloat(key: string, value: float) {
+    println(key);
+    println(value);
+}

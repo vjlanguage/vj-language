@@ -1,0 +1,53 @@
+import io from "std.io"
+enum Choice { First, Second }
+struct Holder { values: [int] }
+mut shared: [int] = [8]
+func consume(value: int?) -> int { return value ?? -1 }
+func main() -> int {
+    mut local: [int] = [1]
+    let original = local
+    let assigned: [int] = (local = (([])))
+    if local.length != 0 || assigned.length != 0 || original.length != 1 { io.print("FAIL_LOCAL"); return 1; }
+    shared = []
+    if shared.length != 0 { io.print("FAIL_GLOBAL"); return 2; }
+    mut holder = Holder { values: [2] }
+    holder.values = []
+    if holder.values.length != 0 { io.print("FAIL_FIELD"); return 3; }
+    mut nested: [[int]] = [[1], [2]]
+    nested[0] = []
+    if nested[0].length != 0 || nested[1][0] != 2 { io.print("FAIL_INDEX"); return 4; }
+    nested = [[], [3]]
+    if nested[0].length != 0 || nested[1][0] != 3 { io.print("FAIL_NESTED"); return 5; }
+    mut optional: int? = null
+    let integer: int = (optional = ((9)))
+    if integer != 9 || consume(optional) != 9 { io.print("FAIL_OPTIONAL"); return 7; }
+    mut callback: func(int) -> int = (value: int) => value
+    callback = ((value) => value + 1)
+    if callback(4) != 5 { io.print("FAIL_LAMBDA"); return 8; }
+    let source: int? = 11
+    optional = ((source ?? 2))
+    if consume(optional) != 11 { io.print("FAIL_COALESCE_PRESENT"); return 9; }
+    let missing: int? = null
+    let fallback: int = (optional = ((missing ?? 13)))
+    if fallback != 13 || consume(optional) != 13 { io.print("FAIL_COALESCE_ABSENT"); return 10; }
+    let choice = Choice::First
+    let matchInput: int = (optional = ((match choice { Choice::First => 17, Choice::Second => 19 })))
+    if matchInput != 17 || consume(optional) != 17 { io.print("FAIL_MATCH_STORAGE"); return 11; }
+    let matched: int? = match choice { Choice::First => 23, Choice::Second => 29 }
+    if consume(matched) != 23 { io.print("FAIL_MATCH_DECLARATION"); return 12; }
+    nested = match choice { Choice::First => [[], [31]], Choice::Second => [[37], []] }
+    if nested[0].length != 0 || nested[1][0] != 31 { io.print("FAIL_MATCH_ARRAY"); return 13; }
+    let second = Choice::Second
+    optional = match second { Choice::First => 37, Choice::Second => 41 }
+    if consume(optional) != 41 { io.print("FAIL_MATCH_SECOND"); return 14; }
+    let wider: int? = match choice { Choice::First => 43, Choice::Second => missing }
+    let widerAbsent: int? = match second { Choice::First => 43, Choice::Second => missing }
+    if consume(wider) != 43 || consume(widerAbsent) != -1 { io.print("FAIL_MATCH_JOIN"); return 15; }
+    let narrowed: int? = 47
+    if narrowed != null {
+        let read: int? = match second { Choice::First => 53, Choice::Second => narrowed }
+        if consume(read) != 47 { io.print("FAIL_MATCH_NARROWED"); return 16; }
+    }
+    io.print("CONTEXTUAL_ASSIGNMENT_PASS")
+    return 0
+}

@@ -1,0 +1,30 @@
+/// Regression test for std/re script-level wrappers.
+/// Covers compile/test/free and guards against dropped return values.
+
+import re from "std/re";
+
+func main() -> int {
+    let compiled = re.compile("[0-9]+", 0);
+    assert(compiled > 0, "re.compile should return a valid handle");
+    // A dropped wrapper return would not survive this end-to-end use.
+    assert(re.test(compiled, "abc123def"), "re.test should match compiled regex");
+    assert(!re.test(compiled, "abcdef"), "re.test should reject non-matching input");
+    assert(re.free(compiled), "re.free should succeed for a live handle");
+
+    let created = re.create("hello");
+    assert(created > 0, "re.create should return a valid handle");
+    assert(re.test(created, "hello world"), "re.create handle should work with re.test");
+    assert(re.free(created), "re.free should release create() handle");
+
+    let insensitive = re.compile("hello", 1);
+    assert(re.test(insensitive, "HELLO"), "compile flags should be forwarded");
+    assert(re.free(insensitive), "re.free should release flagged handle");
+
+    mut i = 0;
+    while i < 32 {
+        assert(re.isMatch("[A-Z]+", "abcXYZdef"), "re.isMatch should work through std/re");
+        i = i + 1;
+    }
+
+    return 0;
+}

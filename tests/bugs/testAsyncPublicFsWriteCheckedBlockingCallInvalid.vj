@@ -1,0 +1,9 @@
+import std.fs as fs
+
+async func invalidPublicBlockingCall() -> bool {
+    return fs.writeChecked("/tmp/vj-async-write-checked-effect-invalid", "x")
+}
+
+func main() -> int {
+    return 0
+}

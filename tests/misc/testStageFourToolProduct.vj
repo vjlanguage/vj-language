@@ -1,0 +1,157 @@
+/// VJLANG-LT-034: durable Stage Four compiler/automation tool product fixture.
+/// Scans a temp work tree, emits typed diagnostics, admits parallel tasks,
+/// cancels unused work, logs progress, and returns a stable exit code.
+import array from "std.array"
+import fs from "std.fs"
+import path from "std.path"
+import string from "std.string"
+import task from "std.task"
+import {
+    scanOne,
+    formatToolExit,
+    toolDiagCode
+} from "./stageFourToolScan"
+
+let EXIT_OK = 0
+let EXIT_SCAN_FAIL = 1
+
+struct ToolDiag {
+    code: string
+    path: string
+    message: string
+}
+
+struct ToolLog {
+    level: string
+    message: string
+}
+
+struct ToolProgress {
+    completed: int
+    failed: int
+    cancelled: int
+}
+
+func makeDiag(code: string, filePath: string, message: string) -> ToolDiag {
+    return ToolDiag { code: code, path: filePath, message: message }
+}
+
+func scanAlpha() -> string {
+    return scanOne(gAlpha)
+}
+
+func scanBeta() -> string {
+    return scanOne(gBeta)
+}
+
+func scanMissing() -> string {
+    return scanOne(gMissing)
+}
+
+func scanLarge() -> string {
+    return scanOne(gLarge)
+}
+
+func scanUnused() -> string {
+    return scanOne(gAlpha)
+}
+
+func cleanupTemp(root: string) {
+    let names = fs.listDir(root)
+    for index in 0..len(names) {
+        let entry = path.join(root, names[index])
+        if fs.isDir(entry) {
+            cleanupTemp(entry)
+        } else {
+            assert(fs.deleteChecked(entry), "temp file removed")
+        }
+    }
+    assert(fs.deleteChecked(root), "temp dir removed")
+}
+
+mut gAlpha = ""
+mut gBeta = ""
+mut gMissing = ""
+mut gLarge = ""
+
+func main() -> int {
+    let work = fs.tempDir("vj-stage4-tool-")
+    assert(work != "", "temp dir created")
+    gAlpha = path.join(work, "alpha.vj")
+    gBeta = path.join(work, "beta.vj")
+    gMissing = path.join(work, "missing.vj")
+    gLarge = path.join(work, "large.vj")
+
+    assert(fs.writeChecked(gAlpha, "func a() -> int { return 1 }\n"), "alpha written")
+    assert(fs.writeChecked(gBeta, "func b() -> int { return 2 }\n"), "beta written")
+
+    // 034.4: large-input scan unit (~64KiB) must succeed without abort.
+    mut largeBody = "func large() -> int {\n"
+    mut pad = 0
+    while pad < 2048 {
+        largeBody = largeBody + "    // pad-" + string.str(pad) + "\n"
+        pad = pad + 1
+    }
+    largeBody = largeBody + "    return 0\n}\n"
+    assert(fs.writeChecked(gLarge, largeBody), "large input written")
+    assert(fs.fileSize(gLarge) > 10000, "large input exceeds 10KiB")
+
+    mut logs: [ToolLog] = []
+    mut diags: [ToolDiag] = []
+    mut progress = ToolProgress { completed: 0, failed: 0, cancelled: 0 }
+
+    logs = array.push(logs, ToolLog { level: "info", message: "scan.start work=" + work })
+
+    let first: any = task.spawn(scanAlpha)
+    let second: any = task.spawn(scanBeta)
+    let large: any = task.spawn(scanLarge)
+    let bad: any = task.spawn(scanMissing)
+    let unused: any = task.spawn(scanUnused)
+
+    assert(task.cancel(unused), "034.3 unused scan cancels before wait")
+    assert(task.isCancelled(unused), "034.3 cancelled scan observable")
+    progress.cancelled = progress.cancelled + 1
+    logs = array.push(logs, ToolLog { level: "info", message: "scan.cancelled" })
+
+    assert(task.waitFor(first, 200), "034.2 alpha scan succeeds")
+    progress.completed = progress.completed + 1
+    assert(task.waitFor(second, 200), "034.2 beta scan succeeds")
+    progress.completed = progress.completed + 1
+    assert(task.waitFor(large, 500), "034.4 large-input scan succeeds")
+    progress.completed = progress.completed + 1
+
+    try {
+        let ignored: any = task.waitFor(bad, 200)
+        assert(false, "034.4 missing scan must fail")
+    } catch (error) {
+        let errMsg = error as string
+        diags = array.push(diags, makeDiag(toolDiagCode(), gMissing, errMsg))
+        progress.failed = progress.failed + 1
+        logs = array.push(logs, ToolLog { level: "error", message: errMsg })
+    }
+
+    assert(progress.completed == 3, "034.3 progress.completed=3")
+    assert(progress.failed == 1, "034.3 progress.failed=1")
+    assert(progress.cancelled == 1, "034.3 progress.cancelled=1")
+    assert(array.len(diags) == 1, "034.2 diagnostics=1")
+    assert(diags[0].code == toolDiagCode(), "034.2 diagnostic code")
+    assert(array.len(logs) >= 3, "034.3 logs present")
+    assert(toolDiagCode() == "TOOL-IO-001", "036.2 module export toolDiagCode")
+    assert(formatToolExit(progress.failed) == EXIT_SCAN_FAIL, "036.2 module export formatToolExit")
+
+    assert(task.close(first), "034.3 close first")
+    assert(task.close(second), "034.3 close second")
+    assert(task.close(large), "034.3 close large")
+    assert(task.close(bad), "034.3 close bad")
+    assert(task.close(unused), "034.3 close unused")
+
+    cleanupTemp(work)
+
+    let exitCode = formatToolExit(progress.failed)
+    assert(exitCode == 1, "034.3 exit=1 on scan failure")
+    assert(EXIT_OK == 0, "034.3 success exit reserved")
+    println("STAGE4_TOOL completed=3 failed=1 cancelled=1 diags=1 exit=1")
+    return 0
+}
+
+main()

@@ -1,0 +1,39 @@
+// This file is part of CAF, the C++ Actor Framework. See the file LICENSE in
+// the main distribution directory for license terms and copyright or visit
+// https://github.com/actor-framework/actor-framework/blob/main/LICENSE.
+
+#pragma once
+
+#include "caf/detail/parser/ascii_to_int.hpp"
+
+#include <concepts>
+#include <limits>
+#include <type_traits>
+
+namespace caf::detail::parser {
+
+// Sum up integers when parsing positive integers.
+// @returns `false` on an overflow, otherwise `true`.
+// @pre `isdigit(c) || (Base == 16 && isxdigit(c))`
+// @warning can leave `x` in an intermediate state when retuning `false`
+template <int Base, std::integral T>
+bool add_ascii(T& x, char c) {
+  if (x > (std::numeric_limits<T>::max() / Base))
+    return false;
+  x *= static_cast<T>(Base);
+  ascii_to_int<Base, T> f;
+  auto y = f(c);
+  if (x > (std::numeric_limits<T>::max() - y))
+    return false;
+  x += static_cast<T>(y);
+  return true;
+}
+
+template <int Base, std::floating_point T>
+bool add_ascii(T& x, char c) {
+  ascii_to_int<Base, T> f;
+  x = (x * Base) + f(c);
+  return true;
+}
+
+} // namespace caf::detail::parser

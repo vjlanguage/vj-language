@@ -1,0 +1,9 @@
+import string from "std.string";
+
+export func escapeHtml(value: string) -> string {
+    let escapedAmp = string.replace(value, "&", "&amp;");
+    let escapedLt = string.replace(escapedAmp, "<", "&lt;");
+    let escapedGt = string.replace(escapedLt, ">", "&gt;");
+    let escapedQuote = string.replace(escapedGt, "\"", "&quot;");
+    return string.replace(escapedQuote, "'", "&#39;");
+}

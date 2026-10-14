@@ -1,0 +1,71 @@
+/// LT-018.5: server / game / compiler-tool workloads using TryGet/GetOr/Len.
+
+import collections from "std/collections";
+import json from "std/json";
+
+func serverWorkload() -> bool {
+    let requestCounts = collections.typedMapNew();
+    collections.typedMapSet(requestCounts, "health", 2);
+    collections.typedMapSet(requestCounts, "orders", 3);
+    let curHealth = collections.typedMapGetOr(requestCounts, "health", 0) as int;
+    let nextHealth = curHealth + 1;
+    collections.typedMapSet(requestCounts, "health", nextHealth);
+    let unknown = collections.typedMapGetOr(requestCounts, "metrics", 0);
+    let [foundOrders, orders] = collections.typedMapTryGet(requestCounts, "orders");
+    let passed = collections.typedMapLen(requestCounts) == 2 &&
+                 collections.typedMapGet(requestCounts, "health") == 3 &&
+                 foundOrders == true && orders == 3 &&
+                 unknown == 0 &&
+                 json.stringifyValue(collections.typedMapEntries(requestCounts)) ==
+                     "[[\"health\",3],[\"orders\",3]]";
+    collections.typedMapFree(requestCounts);
+    return passed;
+}
+
+func gameUpdateWorkload() -> bool {
+    let inventory = collections.typedSetNew();
+    collections.typedSetAdd(inventory, "sword");
+    collections.typedSetAdd(inventory, "potion");
+    collections.typedSetAdd(inventory, "potion");
+    let state = collections.typedMapNew();
+    collections.typedMapSet(state, "x", 12);
+    collections.typedMapSet(state, "hp", null);
+    let [hpFound, hp] = collections.typedMapTryGet(state, "hp");
+    let dx = collections.typedMapGetOr(state, "dx", 1);
+    let passed = collections.typedSetLen(inventory) == 2 &&
+                 collections.typedSetHas(inventory, "sword") &&
+                 hpFound == true && hp == null &&
+                 dx == 1 &&
+                 collections.typedMapGet(state, "x") == 12;
+    collections.typedSetFree(inventory);
+    collections.typedMapFree(state);
+    return passed;
+}
+
+func compilerToolWorkload() -> bool {
+    let symbols = collections.typedMapNew();
+    collections.typedMapSet(symbols, "main", "function");
+    collections.typedMapSet(symbols, "counter", "variable");
+    let kind = collections.typedMapGetOr(symbols, "main", "unknown");
+    let [foundMissing, _] = collections.typedMapTryGet(symbols, "missing");
+    let mut names = 0;
+    for entry in collections.typedMapEntries(symbols) {
+        let pair = entry as [any];
+        if (pair[0] == "main" || pair[0] == "counter") {
+            names = names + 1;
+        }
+    }
+    let passed = kind == "function" &&
+                 foundMissing == false &&
+                 names == 2 &&
+                 collections.typedMapLen(symbols) == 2;
+    collections.typedMapFree(symbols);
+    return passed;
+}
+
+func main() -> int {
+    assert(serverWorkload(), "server aggregation workload failed");
+    assert(gameUpdateWorkload(), "game update workload failed");
+    assert(compilerToolWorkload(), "compiler tool workload failed");
+    return 0;
+}

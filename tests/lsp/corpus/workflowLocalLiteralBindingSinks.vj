@@ -1,0 +1,8 @@
+func release() {
+    let objectValue = {value: 7, label: "ready"};
+    output localObject from objectValue;
+    let arrayValue = [7, 8];
+    publish arrayValue as localArray;
+    let tupleValue = (true, "ready");
+    artifact localTuple from tupleValue;
+}

@@ -1,0 +1,6 @@
+activity consume(value: any) effect external;
+
+func release() {
+    input payload: any;
+    consume() with payload;
+}

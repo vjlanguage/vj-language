@@ -1,0 +1,6 @@
+# Stage 11 temporary exemptions registry
+# surface|kind|match|owner|reason|exit_criteria
+deferred-fixtures|bucket|historical-repros|stage11-tests|Historical repro files exist to pin old failures and must not define normal VJ naming style.|Remove each path from the deferred manifest only after its owning repro has been renamed or explicitly retired.
+deferred-fixtures|bucket|stress-fixtures|stage11-tests|Stress-oriented fixtures exist to pressure runtime and framework behavior rather than teach the maintained VJ surface.|Remove each path from the deferred manifest only after the stress lane is renamed or intentionally retired.
+deferred-fixtures|bucket|synthetic-large-files|stage11-tests|Synthetic oversized fixtures exist for parser and runtime volume coverage and must not act like canonical style examples.|Remove each path from the deferred manifest only after the synthetic fixture lane is renamed or intentionally retired.
+deferred-fixtures|bucket|scratch-temp|stage11-tests|Scratch probes remain visible debt only so they cannot silently masquerade as canonical tests or examples.|Remove each path from the deferred manifest only after the scratch file is deleted or renamed into compliant form.

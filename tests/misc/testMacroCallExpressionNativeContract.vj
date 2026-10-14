@@ -1,0 +1,22 @@
+macro doubleValue(value) { value + value }
+
+macro packageValues(leftValue, rightValue) {
+    ({
+        total: @doubleValue(leftValue) + rightValue,
+        values: [leftValue, rightValue],
+        frozen: comptime (rightValue + 1),
+    })
+}
+
+func main() -> int {
+    let precedenceValue = @doubleValue(1 + 2)
+    let packageValue = @packageValues(3, 4)
+
+    assert(precedenceValue == 6, "macro call preserves argument precedence")
+    assert(packageValue.total == 10, "nested macro call expands inside an aggregate")
+    assert(packageValue.values[0] == 3 && packageValue.values[1] == 4,
+        "macro call preserves aggregate argument order")
+    assert(packageValue.frozen == 5,
+        "macro call output composes with comptime expression materialization")
+    return 0
+}

@@ -1,0 +1,9 @@
+import { createRouter } from "vj-express/routerCore";
+
+func main() -> void {
+    let r = createRouter();
+    assert(r != null, "createRouter returns a router");
+    print("ok");
+}
+
+main();

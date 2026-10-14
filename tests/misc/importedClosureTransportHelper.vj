@@ -1,0 +1,17 @@
+export func makeImportedCounter(seed: int) -> func(int) -> int {
+    let mut total = seed
+    return (value: int) => {
+        total = total + value
+        return total
+    }
+}
+
+export func makeImportedNestedCounter(seed: int) -> func(int) -> func(int) -> int {
+    return (step: int) => {
+        let mut total = seed + step
+        return (value: int) => {
+            total = total + value
+            return total
+        }
+    }
+}

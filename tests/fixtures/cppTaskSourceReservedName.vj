@@ -1,0 +1,2 @@
+struct Task { value: int }
+func main() -> int { return 0; }

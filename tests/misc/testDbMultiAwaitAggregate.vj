@@ -1,0 +1,55 @@
+/// Regression for two database awaits in one native stackless aggregate body.
+
+import db from "std.db"
+import task from "std.task"
+
+struct Probe {
+    first: int,
+    second: int,
+    label: string,
+}
+
+async func probe(url: string) -> Probe {
+    let firstTask = db.queryUrlAsync(url, "SELECT 11")
+    let firstValue = await firstTask
+    let firstResult = firstValue as int
+    mut first = 0
+    if firstResult >= 0 && db.next(firstResult) {
+        first = db.getInt(firstResult, 0)
+    }
+    if firstResult >= 0 { db.resultFree(firstResult) }
+    task.close(firstTask)
+
+    let secondTask = db.queryUrlAsync(url, "SELECT 22")
+    let secondValue = await secondTask
+    let secondResult = secondValue as int
+    mut second = 0
+    if secondResult >= 0 && db.next(secondResult) {
+        second = db.getInt(secondResult, 0)
+    }
+    if secondResult >= 0 { db.resultFree(secondResult) }
+    task.close(secondTask)
+
+    return Probe { first: first, second: second, label: "multi-await" }
+}
+
+async func main() -> int {
+    let url = "sqlite:/tmp/vj_multi_await_aggregate.sqlite"
+    let connection = db.connect(url)
+    assert(connection >= 0, "multi-await database connection failed")
+    assert(db.exec(connection, "CREATE TABLE IF NOT EXISTS probe (value INTEGER)") >= 0,
+        "multi-await table creation failed")
+    assert(db.exec(connection, "DELETE FROM probe") >= 0, "multi-await cleanup failed")
+    assert(db.exec(connection, "INSERT INTO probe (value) VALUES (1)") >= 0,
+        "multi-await seed failed")
+    db.close(connection)
+
+    let result = probe(url)
+    let value = await result
+    let observed = value as Probe
+    assert(observed.first == 11, "first database await value was lost")
+    assert(observed.second == 22, "second database await value was lost")
+    assert(observed.label == "multi-await", "aggregate tail field was lost")
+    println("DB_MULTI_AWAIT_AGGREGATE_OK")
+    return 0
+}

@@ -1,0 +1,25 @@
+import json from "std.json"
+
+import helper from "./crossModuleNestedDynamicMutationHelper.vj"
+
+func main() -> int {
+    let mut state: any = helper.makeNestedState();
+    assert(helper.mutateNestedState(state, 7, "updated") == 7,
+           "imported nested mutator returns the updated source value")
+    assert(state[0][0].count == 7,
+           "cross-module nested mutation writes through the scalar field")
+    assert(state[0][0].label == "updated",
+           "cross-module nested mutation writes through the string field")
+    let mut cloned: any = json.clone(state);
+    assert(helper.mutateNestedState(cloned, 9, "clone") == 9,
+           "imported nested mutator updates the cloned value")
+    assert(state[0][0].count == 7,
+           "clone mutation does not alter the source scalar field")
+    assert(state[0][0].label == "updated",
+           "clone mutation does not alter the source string field")
+    assert(cloned[0][0].count == 9,
+           "clone mutation preserves the cloned scalar field")
+    assert(cloned[0][0].label == "clone",
+           "clone mutation preserves the cloned string field")
+    return 0;
+}

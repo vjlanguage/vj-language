@@ -1,0 +1,17 @@
+/// Regression: complex imports keep router creation and radix tree operations working.
+
+import json from "std/json";
+import { createRouter } from "stdlib/express/router";
+import { radixTreeNew, radixInsert } from "stdlib/express/radixRouter";
+
+func main() -> int {
+    let router = createRouter();
+    assert(router.routeCount == 0, "router starts with no routes");
+
+    mut tree = radixTreeNew();
+    assert(json.objectGetInt(tree, "route_count") == 0, "radix tree starts empty");
+
+    tree = radixInsert(tree, "GET", "/test", "handler");
+    assert(json.objectGetInt(tree, "route_count") == 1, "radix insert increments route_count");
+    return 0;
+}

@@ -1,0 +1,7 @@
+func makeArray(value: int) -> [int] {
+    return [value, 42, 43];
+}
+
+func release() {
+    artifact packaged from makeArray("wrong");
+}

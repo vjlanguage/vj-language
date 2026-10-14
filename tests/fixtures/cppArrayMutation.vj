@@ -1,0 +1,22 @@
+struct Item {
+    value: int;
+}
+struct Container {
+    values: [int];
+}
+func alter(values: [int]) -> [int] {
+    mut local = values;
+    local[0] = 9;
+    return local;
+}
+func main() -> int {
+    let original = [1, 2];
+    let copied = alter(original);
+    mut nested = [[3, 4]];
+    nested[0][1] = 8;
+    mut items = [Item { value: 5 }];
+    items[0].value = 7;
+    mut container = Container { values: [4, 6] };
+    container.values[0] = 5;
+    return original[0] + copied[0] * 10 + nested[0][1] * 100 + items[0].value * 1000 + container.values[0] * 10000;
+}

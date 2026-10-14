@@ -1,0 +1,38 @@
+import gc from "std.gc"
+import string from "std.string"
+
+func main() -> int {
+    let report = gc.exportReport()
+    assert(string.len(report) > 2, "exportReport non-empty")
+    assert(string.contains(report, "\"schema\":\"vj.gc.diagnostic.v1\""), "schema v1")
+    assert(string.contains(report, "\"heapBytes\":"), "heapBytes key")
+    assert(string.contains(report, "\"peakHeapBytes\":"), "peakHeapBytes key")
+    assert(string.contains(report, "\"liveObjects\":"), "liveObjects key")
+    assert(string.contains(report, "\"totalAllocatedBytes\":"), "totalAllocatedBytes key")
+    assert(string.contains(report, "\"totalFreedBytes\":"), "totalFreedBytes key")
+    assert(string.contains(report, "\"objectsAllocated\":"), "objectsAllocated key")
+    assert(string.contains(report, "\"objectsFreed\":"), "objectsFreed key")
+    assert(string.contains(report, "\"gcCycles\":"), "gcCycles key")
+    assert(string.contains(report, "\"totalGcTimeUs\":"), "totalGcTimeUs key")
+    assert(string.contains(report, "\"lastGcTimeUs\":"), "lastGcTimeUs key")
+    assert(string.contains(report, "\"incrementalSteps\":"), "incrementalSteps key")
+    assert(string.contains(report, "\"incrementalCycles\":"), "incrementalCycles key")
+    assert(string.contains(report, "\"totalIncrementalTimeUs\":"), "totalIncrementalTimeUs key")
+    assert(string.contains(report, "\"isCollecting\":"), "isCollecting key")
+    assert(string.contains(report, "\"allocationRateBytesPerSec\":"), "allocationRate key")
+    assert(string.contains(report, "\"rootCount\":"), "rootCount key")
+    assert(string.contains(report, "\"rootStackCount\":"), "rootStackCount key")
+    assert(string.contains(report, "\"rootGlobalCount\":"), "rootGlobalCount key")
+    assert(string.contains(report, "\"rootTempCount\":"), "rootTempCount key")
+    assert(string.contains(report, "\"rootReturnedCount\":"), "rootReturnedCount key")
+    assert(string.contains(report, "\"finalizersInvoked\":"), "finalizersInvoked key")
+    assert(string.startsWith(report, "{"), "starts with object")
+    assert(string.endsWith(report, "}"), "ends with object")
+
+    println("GC_EXPORT_LEN=" + str(string.len(report)))
+    println("GC_EXPORT_SCHEMA=vj.gc.diagnostic.v1")
+    println("GC_EXPORT_OK")
+    return 0
+}
+
+main()

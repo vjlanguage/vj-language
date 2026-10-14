@@ -1,0 +1,44 @@
+import json from "std/json";
+import { App, createApp } from "vj-express/app";
+import { getRoute, headRoute, postRoute } from "vj-express/appRoutes";
+import { run } from "vj-express/appServer";
+import { Request, getHeader } from "vj-express/request";
+import { Response, sendJson, setHeader } from "vj-express/response";
+
+func docsGet(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let payload = json.object();
+    let _ = json.objectSet(payload, "docs", true);
+    let response = setHeader(res, "X-Transport-Test", "docs-get");
+    sendJson(response, payload);
+}
+
+func docsHead(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let payload = json.object();
+    let _ = json.objectSet(payload, "docs", true);
+    let response = setHeader(res, "X-Transport-Test", "docs-head");
+    sendJson(response, payload);
+}
+
+func docsPost(req: Request, res: Response) -> void {
+    let payload = json.object();
+    let _ = json.objectSet(payload, "contentType", getHeader(req, "content-type"));
+    let _ = json.objectSet(payload, "body", req.body);
+    let _ = json.objectSet(payload, "marker", "direct");
+    sendJson(res, payload);
+}
+
+func buildApp() -> App {
+    let app = createApp();
+    let app2 = getRoute(app, "/docs", docsGet);
+    let app3 = headRoute(app2, "/docs", docsHead);
+    return postRoute(app3, "/docs", docsPost);
+}
+
+func main() -> void {
+    let app = buildApp();
+    let _ = run(app, 39221);
+}
+
+main();

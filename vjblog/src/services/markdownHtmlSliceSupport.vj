@@ -1,0 +1,147 @@
+import string from "std.string";
+import json from "std.json";
+import { MarkdownRenderResult } from "vjblog/src/services/markdownTemplateSupport";
+import markdownTemplateSupport from "vjblog/src/services/markdownTemplateSupport";
+import markdownTagScanner from "vjblog/src/services/markdownTagScanner";
+import { JsonValue } from "std.jsonValue";
+
+export func sliceFound(slice: JsonValue) -> bool {
+    return json.objectGetBool(slice, "found");
+}
+
+export func sliceStart(slice: JsonValue) -> int {
+    return json.objectGetInteger(slice, "start");
+}
+
+export func sliceEnd(slice: JsonValue) -> int {
+    return json.objectGetInteger(slice, "end");
+}
+
+export func sliceCloseEnd(slice: JsonValue) -> int {
+    return json.objectGetInteger(slice, "closeEnd");
+}
+
+export func sliceOpeningTag(slice: JsonValue) -> string {
+    return json.objectGetString(slice, "openingTag");
+}
+
+export func sliceInnerHtml(slice: JsonValue) -> string {
+    return json.objectGetString(slice, "innerHtml");
+}
+
+export func sliceFullHtml(slice: JsonValue) -> string {
+    return json.objectGetString(slice, "fullHtml");
+}
+
+export func appendRemainder(out: string, html: string, start: int) -> string {
+    return string.concat(out, string.substring(html, start, string.len(html)));
+}
+
+export func appendPrefixBeforeSlice(out: string, html: string, cursor: int, slice: JsonValue) -> string {
+    return string.concat(out, string.substring(html, cursor, sliceStart(slice)));
+}
+
+export func appendFullSlice(out: string, slice: JsonValue) -> string {
+    return string.concat(out, sliceFullHtml(slice));
+}
+
+export func appendOpeningTag(out: string, slice: JsonValue) -> string {
+    return string.concat(out, sliceOpeningTag(slice));
+}
+
+export func appendRenderedOrFullSlice(out: string, rebuilt: string, slice: JsonValue) -> string {
+    if string.len(rebuilt) > 0 {
+        return string.concat(out, rebuilt);
+    }
+    return appendFullSlice(out, slice);
+}
+
+export func appendTemplateResultOrFullSlice(out: string, result: MarkdownRenderResult, slice: JsonValue) -> string {
+    return markdownTemplateSupport.appendTemplateResultOrFallback(out, result, sliceFullHtml(slice));
+}
+
+export func appendRenderedOrOpeningTag(out: string, rebuilt: string, slice: JsonValue) -> string {
+    if string.len(rebuilt) > 0 {
+        return string.concat(out, rebuilt);
+    }
+    return appendOpeningTag(out, slice);
+}
+
+export func appendTemplateResultOrOpeningTag(out: string, result: MarkdownRenderResult, slice: JsonValue) -> string {
+    return markdownTemplateSupport.appendTemplateResultOrFallback(out, result, sliceOpeningTag(slice));
+}
+
+func replaceStandaloneTagHtml(html: string, tagName: string, replacementHtml: string) -> string {
+    if string.len(replacementHtml) == 0 {
+        return html;
+    }
+    mut out = "";
+    mut i = 0;
+    while i < string.len(html) {
+        let start = markdownTagScanner.findOpeningTagStart(html, i, tagName);
+        if start < 0 {
+            out = string.concat(out, string.substring(html, i, string.len(html)));
+            break;
+        }
+        out = string.concat(out, string.substring(html, i, start));
+        let tagEnd = markdownTagScanner.findSubstringFrom(html, ">", start);
+        if tagEnd < 0 {
+            out = string.concat(out, string.substring(html, start, string.len(html)));
+            break;
+        }
+        out = string.concat(out, replacementHtml);
+        i = tagEnd + 1;
+    }
+    return out;
+}
+
+export func replaceStandaloneTagWithTemplateResult(html: string, tagName: string, replacementResult: MarkdownRenderResult) -> string {
+    if !markdownTemplateSupport.hasResultBody(replacementResult) {
+        return html;
+    }
+    return replaceStandaloneTagHtml(html, tagName, markdownTemplateSupport.resultBody(replacementResult));
+}
+
+export func advancePastSlice(slice: JsonValue) -> int {
+    return sliceCloseEnd(slice) + 1;
+}
+
+export func advancePastOpeningTag(slice: JsonValue) -> int {
+    return sliceEnd(slice) + 1;
+}
+
+export func sliceSpansWholeHtml(slice: JsonValue, html: string) -> bool {
+    return sliceStart(slice) == 0 && advancePastSlice(slice) == string.len(html);
+}
+
+export func rewriteWrappedTagSlices(html: string, tagName: string, rewrite: func(JsonValue) -> MarkdownRenderResult) -> string {
+    mut out = "";
+    mut cursor = 0;
+    while cursor < string.len(html) {
+        let slice = markdownTagScanner.nextWrappedTagSlice(html, cursor, tagName);
+        if !sliceFound(slice) {
+            out = appendRemainder(out, html, cursor);
+            break;
+        }
+        out = appendPrefixBeforeSlice(out, html, cursor, slice);
+        out = appendTemplateResultOrFullSlice(out, rewrite(slice), slice);
+        cursor = advancePastSlice(slice);
+    }
+    return out;
+}
+
+export func rewriteOpeningTagSlices(html: string, tagName: string, rewrite: func(JsonValue) -> MarkdownRenderResult) -> string {
+    mut out = "";
+    mut cursor = 0;
+    while cursor < string.len(html) {
+        let slice = markdownTagScanner.nextOpeningTagSlice(html, cursor, tagName);
+        if !sliceFound(slice) {
+            out = appendRemainder(out, html, cursor);
+            break;
+        }
+        out = appendPrefixBeforeSlice(out, html, cursor, slice);
+        out = appendTemplateResultOrOpeningTag(out, rewrite(slice), slice);
+        cursor = advancePastOpeningTag(slice);
+    }
+    return out;
+}

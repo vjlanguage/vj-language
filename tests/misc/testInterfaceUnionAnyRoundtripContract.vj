@@ -1,0 +1,31 @@
+interface Counter {
+    func value() -> int;
+}
+
+struct CounterBox {
+    value: int
+}
+
+impl Counter for CounterBox {
+    func value(self: CounterBox) -> int {
+        return self.value;
+    }
+}
+
+type CounterOrInt = Counter | int;
+
+func main() -> int {
+    let counter: Counter = CounterBox { value: 42 };
+    let unionValue: CounterOrInt = counter;
+    let dynamic: any = unionValue;
+    let recovered: CounterOrInt = dynamic as CounterOrInt;
+
+    let matched = match recovered {
+        Counter(value) => value.value(),
+        int(number) => number,
+        _ => 0,
+    };
+    assert(matched == 42,
+           "interface union value survives any round-trip and variant matching")
+    return 0;
+}

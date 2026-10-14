@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 
+  vjlanguage cppcheck suppressions
+  See: https://cppcheck.sourceforge.io/manual.html#xml-suppressions
+-->
+<suppressions>
+  <!-- System headers we don't control -->
+  <suppress>
+    <id>missingIncludeSystem</id>
+  </suppress>
+  
+  <!-- Unused functions may be part of public API -->
+  <suppress>
+    <id>unusedFunction</id>
+    <fileName>**/include/**</fileName>
+  </suppress>
+  
+  <!-- Test files have intentional edge cases -->
+  <suppress>
+    <id>variableScope</id>
+    <fileName>**/tests/**</fileName>
+  </suppress>
+  
+  <!-- Allow C-style casts in C code -->
+  <suppress>
+    <id>cstyleCast</id>
+  </suppress>
+</suppressions>

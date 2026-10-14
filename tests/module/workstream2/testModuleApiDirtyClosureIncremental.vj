@@ -1,0 +1,8 @@
+import { apiDirtyValue } from "./apiDirtyEntry";
+import { stableBranchValue } from "./apiStableEntry";
+
+func main() -> int {
+    let value = apiDirtyValue() + stableBranchValue();
+    assert(value == 57, "api dirty closure rebuild keeps unrelated branch cached");
+    return 0;
+}

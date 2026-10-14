@@ -1,0 +1,81 @@
+import { ImportedInnerBox, ImportedOuterBox, raiseImportedNested } from "./typedCatchNestedAppliedHelper"
+
+struct Box<T> {
+    value: T,
+}
+
+func matchLocalNested() -> int {
+    let inner = Box { value: 7 };
+    let outer = Box { value: inner };
+    try {
+        throw outer;
+    }
+    catch(caught: Box<Box<int>>) {
+        return caught.value.value == 7 ? 1 : 0;
+    }
+    catch(fallback) {
+        return 0;
+    }
+}
+
+func matchLocalNestedNullable() -> int {
+    let inner = Box { value: 8 };
+    let outer = Box { value: inner };
+    try {
+        throw outer;
+    }
+    catch(caught: Box<Box<int>?>) {
+        return caught.value.value == 8 ? 1 : 0;
+    }
+    catch(fallback) {
+        return 0;
+    }
+}
+
+func matchImportedNested() -> int {
+    try {
+        raiseImportedNested();
+    }
+    catch(caught: ImportedOuterBox<ImportedInnerBox<int>>) {
+        return caught.value.value == 11 ? 1 : 0;
+    }
+    catch(fallback) {
+        return 0;
+    }
+}
+
+func matchImportedNestedUnion() -> int {
+    try {
+        raiseImportedNested();
+    }
+    catch(caught: ImportedOuterBox<ImportedInnerBox<int> | string>) {
+        return 1;
+    }
+    catch(fallback) {
+        return 0;
+    }
+}
+
+func matchNestedAny() -> int {
+    let inner = Box { value: 12 };
+    let outer = Box { value: inner };
+    let dynamic: any = outer;
+    try {
+        throw dynamic;
+    }
+    catch(caught: Box<Box<int>>) {
+        return caught.value.value == 12 ? 1 : 0;
+    }
+    catch(fallback) {
+        return 0;
+    }
+}
+
+func main() -> int {
+    assert(matchLocalNested() == 1, "local nested applied catch should match");
+    assert(matchLocalNestedNullable() == 1, "local nullable nested catch should match");
+    assert(matchImportedNested() == 1, "imported nested applied catch should match");
+    assert(matchImportedNestedUnion() == 1, "imported nested union catch should match");
+    assert(matchNestedAny() == 1, "dynamic nested applied catch should match");
+    return 0;
+}

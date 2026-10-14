@@ -1,0 +1,12 @@
+activity mapInt(value: any) -> int effect external;
+
+activity mergeFloat(left: float, right: float) -> float effect local {
+    return left;
+}
+
+func release() {
+    map item in records as values:
+        mapInt(item);
+    reduce values with mergeFloat as total
+    ;
+}

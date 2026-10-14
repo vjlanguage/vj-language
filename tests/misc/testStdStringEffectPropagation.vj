@@ -1,0 +1,11 @@
+import string from "std.string";
+import { concat as concatStrings, normalizeNfc as normalizeText } from "std.string";
+
+func main() -> int {
+    assert(string.concat("a", "b") == "ab", "namespace string wrapper works");
+    assert(concatStrings("a", "b") == "ab", "named string wrapper works");
+    assert(normalizeText("Cafe") == "Cafe", "pure string normalization wrapper works");
+    return 0;
+}
+
+main();

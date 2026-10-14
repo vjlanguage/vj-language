@@ -1,0 +1,9 @@
+import { ImportedCounter } from "./comptimeImportedMethodHelper"
+
+func main() -> int {
+    let implicit = comptime (ImportedCounter { value: 7 }).read();
+    let explicit = comptime (ImportedCounter { value: 7 }).read(5);
+    assert(implicit == 8, "imported comptime method applies its default argument")
+    assert(explicit == 12, "imported comptime method accepts an explicit argument")
+    return 0;
+}

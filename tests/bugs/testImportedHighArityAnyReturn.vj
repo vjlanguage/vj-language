@@ -1,0 +1,68 @@
+import json from "std/json";
+import publicThemes from "vjblog/src/domain/publicThemes";
+import pageSurfaceSupport from "vjblog/src/public/pageSurfaceSupport";
+import renderPageViews from "vjblog/src/public/viewModels/renderPage";
+import pageViews from "vjblog/src/public/viewModels/pages";
+import { buildHighArityPageModel } from "./importedHighArityAnyReturnHelper";
+
+func main() -> int {
+    let model = buildHighArityPageModel(
+        "VJ Blog",
+        "Categories",
+        "Managed About",
+        "Managed about excerpt",
+        "<h1 id=\"managed-about\">Managed About</h1><p>This about page is owned by the CMS.</p>",
+        "/media/uploads/about-cover.png",
+        "About hero image",
+        "/media/uploads/about-cover.png",
+        "About VJ Blog",
+        "Managed about SEO"
+    );
+    assert(json.readObjectText(model, "headTitle") == "About VJ Blog", "high-arity any return keeps headTitle");
+    assert(json.readObjectText(model, "heroTitle") == "Managed About", "high-arity any return keeps heroTitle");
+    assert(json.readObjectText(model, "contentTemplateName") == "public/page/detail", "high-arity any return keeps content template name");
+    let detailModel = json.objectGetObject(model, "contentTemplateModel");
+    assert(json.readObjectText(detailModel, "bodyHtml") == "<h1 id=\"managed-about\">Managed About</h1><p>This about page is owned by the CMS.</p>", "high-arity any return keeps nested detail model");
+
+    let pageModel = pageViews.buildPublishedContentPageViewModel(
+        "VJ Blog",
+        "Categories",
+        "Managed About",
+        "Managed about excerpt",
+        "<h1 id=\"managed-about\">Managed About</h1><p>This about page is owned by the CMS.</p>",
+        "/media/uploads/about-cover.png",
+        "About hero image",
+        "/media/uploads/about-cover.png",
+        "About VJ Blog",
+        "Managed about SEO"
+    );
+    assert(json.readObjectText(pageModel, "headTitle") == "About VJ Blog", "published content page model keeps headTitle");
+    assert(json.readObjectText(pageModel, "heroTitle") == "Managed About", "published content page model keeps heroTitle");
+    assert(json.readObjectText(pageModel, "contentTemplateName") == "public/page/detail", "published content page model keeps content template name");
+    let liveDetailModel = json.objectGetObject(pageModel, "contentTemplateModel");
+    assert(json.readObjectText(liveDetailModel, "bodyHtml") == "<h1 id=\"managed-about\">Managed About</h1><p>This about page is owned by the CMS.</p>", "published content page model keeps nested detail model");
+
+    let settings = "{\"site_title\":\"VJ Blog\",\"site_tagline\":\"A real blog and CMS built on the VJ Language.\",\"site_description\":\"Managed about SEO\",\"site_footer_text\":\"Built with the VJ Language for a real publishing workflow.\",\"site_about_url\":\"\",\"site_github_url\":\"\",\"site_x_url\":\"\",\"site_logo_storage_path\":\"\",\"site_favicon_storage_path\":\"\",\"theme_primary\":\"#8b2e1e\",\"theme_surface\":\"#fffaf2\",\"theme_accent\":\"#eadfc3\",\"theme_text\":\"#1f1a17\"}";
+    let shellModel = pageSurfaceSupport.buildPageShellViewModel(
+        "VJ Blog",
+        "Built with the VJ Language for a real publishing workflow.",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+    );
+    let renderRequest = renderPageViews.buildRenderSurfaceRequest(
+        publicThemes.themeOptionsFromSettings(settings),
+        shellModel,
+        pageModel,
+        json.object(),
+        ""
+    );
+    assert(json.readObjectText(renderRequest, "contentType") == "text/html; charset=utf-8", "render request keeps html content type");
+    assert(json.readObjectText(renderRequest, "contentTemplateName") == "public/page/detail", "render request keeps content template name");
+    let resolvedPageModel = json.objectGetObject(renderRequest, "resolvedPageModel");
+    assert(json.readObjectText(resolvedPageModel, "headTitle") == "About VJ Blog", "render request keeps resolved headTitle");
+    return 0;
+}

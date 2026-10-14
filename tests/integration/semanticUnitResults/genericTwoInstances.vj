@@ -1,0 +1,8 @@
+import io from "std.io"
+import strings from "std.string"
+func identity<T>(value: T) -> T { return value }
+func main() -> int {
+    io.print("GENERIC_INT_" + strings.fromInt(identity(41)))
+    io.print("GENERIC_STRING_" + identity("ok"))
+    return 0
+}

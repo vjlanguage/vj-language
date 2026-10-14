@@ -1,0 +1,9 @@
+activity consume(value: int) effect local {
+}
+
+func release() {
+    if true {
+        input orderId: int;
+    }
+    consume(orderId);
+}

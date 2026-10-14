@@ -1,0 +1,15 @@
+import { dependencyValue } from "./startupLazyDependency";
+
+mut preparedValue = 40;
+
+func __vj_prepare() {
+    preparedValue = 41;
+}
+
+func main() {
+    println("source-main");
+}
+
+func __vj_deserialize_main() {
+    println(preparedValue + dependencyValue());
+}

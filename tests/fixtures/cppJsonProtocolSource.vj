@@ -1,0 +1,3 @@
+import { parse, stringify, isValid, parseValue, stringifyValue } from "std.json"
+import { JsonValue, JsonField } from "std.jsonValue"
+func main() -> int { let value = JsonValue::Integer(42); match value { JsonValue::Integer(number) => { return number; } _ => { return 0; } } return 1; }

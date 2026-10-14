@@ -1,0 +1,28 @@
+/// Arrays with later consumers must retain their ownership across response commit.
+import dispatch from "std/dispatch";
+import net from "std/net";
+import array from "std/array";
+import { createResponse, sendJson } from "vj-express/response";
+
+func main() -> int {
+    let _ = net.responseReset(84, 1);
+    let _ = net.responseReset(84, 2);
+    let _ = net.responseReset(84, 3);
+    assert(dispatch.requestScopeBegin(), "request scope begins");
+    let items: [int] = [];
+    let first = createResponse(84, 1);
+    assert(sendJson(first, { items: items }), "first response commits");
+    let nested = createResponse(84, 3);
+    assert(sendJson(nested, { meta: { items: items } }), "nested response commits");
+    let updated = array.push(items, 42);
+    assert(updated[0] == 42, "post-send consumer retains the array");
+    let second = createResponse(84, 2);
+    assert(sendJson(second, { items: updated }), "second response commits");
+    assert(net.responseBody(84, 1) == "{\"items\":[]}", "first response is immutable");
+    assert(net.responseBody(84, 2) == "{\"items\":[42]}", "second response sees the mutation");
+    assert(net.responseBody(84, 3) == "{\"meta\":{\"items\":[]}}", "nested response is immutable");
+    assert(dispatch.requestScopeEnd(), "request scope ends");
+    return 0;
+}
+
+main();

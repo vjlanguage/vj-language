@@ -1,0 +1,32 @@
+type Scalar = int | string;
+
+struct Box<T> {
+    value: T,
+}
+
+struct Pair<A, B> {
+    left: A,
+    right: B,
+}
+
+func readScalar(box: Box<Scalar>) -> Scalar {
+    return box.value;
+}
+
+func readNullable(box: Box<Scalar?>) -> Scalar? {
+    return box.value;
+}
+
+func main() -> int {
+    let nested: Pair<Box<Scalar>, Box<Scalar?>> = Pair { left: Box { value: "nested" }, right: Box { value: null } };
+    let array: [Box<Scalar>] = [Box { value: 7 }, Box { value: "array" }];
+    let object: any = {nestedValue: readScalar(nested.left), firstValue: array[0].value};
+    let recovered: Scalar = readScalar(nested.left);
+    let missing: Scalar? = readNullable(nested.right);
+    assert(recovered == "nested", "nested generic struct field preserves union value");
+    assert(array[0].value == 7 && array[1].value == "array", "generic struct literals preserve array element substitution");
+    assert(object.nestedValue == "nested", "generic struct field survives object embedding");
+    assert(object.firstValue == 7, "generic array field survives object embedding");
+    assert(missing == null, "nested nullable generic field preserves null");
+    return 0;
+}

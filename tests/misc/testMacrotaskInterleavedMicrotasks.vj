@@ -1,0 +1,23 @@
+/// F-Q3-03: Microtasks scheduled from timer T1 run before timer T2.
+
+import eventLoop from "std.eventLoop";
+import promise from "std.promise";
+
+func main() -> int {
+    println("SYNC");
+    eventLoop.setTimeout(() => {
+        println("T1");
+        promise.then(promise.resolve(1), (value: any) => {
+            let _ = value;
+            println("M1");
+            return null;
+        }, null);
+    }, 0);
+    eventLoop.setTimeout(() => {
+        println("T2");
+    }, 0);
+
+    eventLoop.drainUntilIdle();
+    println("MACROTASK_INTERLEAVED_OK");
+    return 0;
+}

@@ -1,0 +1,5 @@
+// Simple test without interface or generics to verify basic compilation works
+func main() {
+    println("Testing basic compilation");
+    println("If you see this, compilation works!");
+}

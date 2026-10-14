@@ -1,0 +1,18 @@
+/// Negative P3-01 serialization fixture: unsupported callable payloads fail
+/// closed instead of being emitted as misleading JSON.
+
+import { Option } from "std.result"
+import json from "std.json"
+
+func unsupportedHandler() -> int {
+    return 0
+}
+
+func makeUnsupportedValue() -> Option<any> {
+    return Option::Some(unsupportedHandler)
+}
+
+func main() -> int {
+    let value = makeUnsupportedValue()
+    return json.stringifyValue(value) == "" ? 0 : 1
+}

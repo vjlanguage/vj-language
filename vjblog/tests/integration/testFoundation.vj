@@ -1,0 +1,121 @@
+import db from "std.db";
+import fs from "std.fs";
+import string from "std.string";
+import { BlogConfig, configEnsureDirs } from "vjblog/config/app";
+import { shouldListenForMode } from "vjblog/config/app";
+import schema from "vjblog/src/db/schema";
+
+func assertTrue(condition: bool, message: string) -> void {
+    if condition {
+        print(string.concat("[PASS] ", message));
+    } else {
+        print(string.concat("[FAIL] ", message));
+    }
+}
+
+func sqliteFilePath(config: BlogConfig) -> string {
+    return string.concat(config.dataDir, "/vjblog.db");
+}
+
+func countQuery(dbUrl: string, sql: string) -> int {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return 0;
+    }
+
+    let rows = db.query(conn, sql);
+    if rows == -1 {
+        db.close(conn);
+        return 0;
+    }
+
+    mut count = 0;
+    if db.next(rows) {
+        count = db.getInt(rows, 0);
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return count;
+}
+
+func postExists(dbUrl: string, slug: string) -> bool {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+
+    let rows = db.queryParams(conn, "SELECT COUNT(*) FROM posts WHERE slug = ?", [slug]);
+    if rows == -1 {
+        db.close(conn);
+        return false;
+    }
+
+    mut exists = false;
+    if db.next(rows) {
+        exists = db.getInt(rows, 0) > 0;
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return exists;
+}
+
+func postRelationExists(dbUrl: string, tableName: string, joinColumn: string, slug: string) -> bool {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+
+    mut sql = "SELECT COUNT(*) FROM ";
+    sql = string.concat(sql, tableName);
+    sql = string.concat(sql, " relation JOIN posts post ON post.id = relation.postId WHERE relation.");
+    sql = string.concat(sql, joinColumn);
+    sql = string.concat(sql, " IS NOT NULL AND post.slug = ?");
+
+    let rows = db.queryParams(conn, sql, [slug]);
+    if rows == -1 {
+        db.close(conn);
+        return false;
+    }
+
+    mut exists = false;
+    if db.next(rows) {
+        exists = db.getInt(rows, 0) > 0;
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return exists;
+}
+
+func testSchemaAndSeed(config: BlogConfig) -> void {
+    print("\n=== Test: schema bootstrap and seed ===");
+    assertTrue(configEnsureDirs(config), "config bootstrap prepares directories for schema bootstrap");
+    assertTrue(schema.schemaBootstrap(config.dbUrl), "schema bootstrap succeeds");
+    assertTrue(schema.schemaCanConnect(config.dbUrl), "schema can reconnect after bootstrap");
+    assertTrue(fs.exists(sqliteFilePath(config)), "schema bootstrap creates the SQLite database file");
+    assertTrue(countQuery(config.dbUrl, "SELECT COUNT(*) FROM users WHERE username = 'admin' AND role = 'admin'") == 1, "seeded admin user exists");
+    assertTrue(countQuery(config.dbUrl, "SELECT COUNT(*) FROM users WHERE username = 'admin' AND is_active = 1") == 1, "seeded admin user starts active");
+    assertTrue(countQuery(config.dbUrl, "SELECT COUNT(*) FROM categories WHERE slug = 'general'") == 1, "seeded general category exists");
+    assertTrue(countQuery(config.dbUrl, "SELECT COUNT(*) FROM tags WHERE slug = 'foundation'") == 1, "seeded foundation tag exists");
+    assertTrue(countQuery(config.dbUrl, "SELECT COUNT(*) FROM posts") >= 2, "seeded posts exist");
+    assertTrue(countQuery(config.dbUrl, "SELECT COUNT(*) FROM posts WHERE status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)") >= 1, "at least one post is publicly visible");
+    assertTrue(postExists(config.dbUrl, "hello-vjblog"), "seeded hello-vjblog post is queryable");
+    assertTrue(countQuery(config.dbUrl, "SELECT COUNT(*) FROM posts WHERE slug = 'hello-vjblog' AND author_id IS NOT NULL") == 1, "seeded hello-vjblog post is linked to the admin author");
+    assertTrue(postRelationExists(config.dbUrl, "post_categories", "categoryId", "hello-vjblog"), "seeded hello-vjblog post is linked to the default category");
+    assertTrue(postRelationExists(config.dbUrl, "post_tags", "tagId", "hello-vjblog"), "seeded hello-vjblog post is linked to the default tag");
+}
+
+func testListenPolicy() -> void {
+    print("\n=== Test: listen policy ===");
+
+    assertTrue(shouldListenForMode("development", "") == true, "development listens by default");
+    assertTrue(shouldListenForMode("test", "") == false, "test mode does not listen");
+    assertTrue(shouldListenForMode("development", "1") == false, "VJBLOG_NO_LISTEN=1 disables listen");
+}
+
+export func runWithApplication(_app: any, config: BlogConfig) -> void {
+    testSchemaAndSeed(config);
+    testListenPolicy();
+}

@@ -1,0 +1,34 @@
+import json from "std.json";
+
+struct Summary {
+    id: int,
+    title: string,
+}
+
+func main() -> int {
+    let items: [Summary] = [
+        Summary { id: 1, title: "Alpha" },
+        Summary { id: 2, title: "Beta" },
+    ];
+    let payload = {
+        post: {
+            id: 7,
+            title: "Nested",
+            items: items,
+        },
+        page: 1,
+    };
+    let encoded = json.stringifyValue(payload);
+    assert(encoded == "{\"post\":{\"id\":7,\"title\":\"Nested\",\"items\":[{\"id\":1,\"title\":\"Alpha\"},{\"id\":2,\"title\":\"Beta\"}]},\"page\":1}",
+           "nested JSON object defers aggregate fields without changing wire bytes");
+
+    let decoded = json.parseValue(encoded);
+    let post = json.objectGetObject(decoded, "post");
+    assert(json.objectGetInt(post, "id") == 7,
+           "nested deferred aggregate payload keeps nested scalar fields readable");
+    assert(json.arrayLength(json.objectGetArray(post, "items")) == 2,
+           "nested deferred aggregate payload keeps nested arrays readable");
+    return 0;
+}
+
+main();

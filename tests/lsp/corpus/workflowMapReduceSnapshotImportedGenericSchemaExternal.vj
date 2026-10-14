@@ -1,0 +1,18 @@
+import { ImportedEnvelope as Envelope } from "./importedGenericSchema"
+
+struct Order {
+    id: int,
+}
+
+activity mapValue(value: any) -> Envelope<Order> effect external;
+
+activity reduceValue(left: Envelope<Order>, right: Envelope<Order>) -> Envelope<Order> effect local {
+    return left;
+}
+
+func release() {
+    map item in records as values:
+        mapValue(item);
+    reduce values with reduceValue as total
+    wait for "approval";
+}

@@ -1,0 +1,23 @@
+enum Signal {
+    Text(string),
+    Count(int),
+}
+
+func score(signal: Signal) -> int {
+    return match signal {
+        Signal::Text(text) => match text {
+            "ok" => 2,
+            _ => 0,
+        },
+        Signal::Count(value) => value + 1,
+        _ => 0,
+    };
+}
+
+func main() -> int {
+    assert(score(Signal::Text("ok")) == 2,
+           "enum text payload binding preserves string type");
+    assert(score(Signal::Count(8)) == 9,
+           "enum numeric payload binding preserves int type");
+    return 0;
+}

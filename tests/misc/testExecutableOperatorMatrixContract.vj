@@ -1,0 +1,68 @@
+struct Box {
+    value: int
+}
+
+enum OperatorState {
+    Ready,
+    Waiting
+}
+
+func main() -> int {
+    let arithmetic = 1 + 2 * 3 - 8 / 4 + 10 % 4
+    assert(arithmetic == 7, "arithmetic precedence produces the expected value")
+
+    assert(2 ** 3 ** 2 == 512, "exponentiation precedence produces the expected value")
+    assert(1 < 2 && 2 <= 2 && 3 > 2 && 3 >= 3, "relational operators produce the expected comparisons")
+    assert(1 == 1 && 2 != 3, "equality operators produce the expected comparisons")
+
+    let bits = (((~1 & 15) | 1) ^ 3) << 1 >> 2
+    assert(bits == 6, "bitwise operators produce the expected value")
+
+    let shortAnd = false && (1 / 0 > 0)
+    let shortOr = true || (1 / 0 > 0)
+    assert(!shortAnd && shortOr, "logical operators short-circuit evaluation")
+
+    let selected = arithmetic == 7 ? 40 + 2 : 0
+    assert(selected == 42, "conditional expressions select the true branch")
+
+    let mut value = 10
+    value = 11
+    value += 4
+    value -= 3
+    value *= 2
+    value /= 4
+    value %= 4
+    assert(value == 2, "compound assignments update scalar values")
+
+    let prefix = ++value
+    let postfix = value++
+    let predec = --value
+    let postdec = value--
+    assert(prefix == 3 && postfix == 3 && predec == 3 && postdec == 3 && value == 2,
+           "prefix and postfix increment and decrement preserve their value contracts")
+
+    let mut values = [20]
+    values[0] += 4
+    values[0] -= 2
+    values[0] *= 2
+    values[0] /= 4
+    values[0] %= 5
+    assert(values[0] == 1, "compound assignments update array elements")
+
+    let mut box = Box { value: 20 }
+    box.value += 4
+    box.value -= 2
+    box.value *= 2
+    box.value /= 4
+    box.value %= 5
+    assert(box.value == 1, "compound assignments update struct fields")
+
+    assert("VJ" + "Lang" == "VJLang", "string concatenation produces the expected value")
+    let scoped = OperatorState::Waiting
+    let scopedValue = match scoped {
+        OperatorState::Ready => 0,
+        OperatorState::Waiting => 42
+    }
+    assert(scopedValue == 42, "qualified enum matching selects the expected variant")
+    return 0
+}

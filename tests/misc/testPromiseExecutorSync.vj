@@ -1,0 +1,17 @@
+/// F-P1-02: executor runs synchronously before create returns.
+
+import promise from "std.promise";
+
+func main() -> int {
+    println("BEFORE");
+    let p = promise.create((resolve: any, reject: any) => {
+        println("EXEC");
+        resolve(1);
+        let _j = reject;
+    });
+    println("AFTER");
+    assert(promise.state(p) == "fulfilled", "executor resolve must settle before return");
+    assert((promise.result(p) as int) == 1, "sync fulfill value");
+    println("PROMISE_EXECUTOR_SYNC_OK");
+    return 0;
+}

@@ -1,0 +1,5 @@
+activity consume(value: bool) effect external;
+
+func release() {
+    consume() with (3 > 2);
+}

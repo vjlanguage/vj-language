@@ -1,0 +1,11 @@
+import io from "std.io"
+import db from "std.db"
+
+async func main() -> int {
+    let database = await db.open("sqlite::memory:")
+    let rows = await db.query(database, "SELECT 1 WHERE sqlite_version() = '3.53.4' AND sqlite_source_id() = '2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc'", [])
+    await db.close(database)
+    if rows.length != 1 { return -1 }
+    io.print("SQLITE_DEPENDENCY_IDENTITY_PASS")
+    return 0
+}

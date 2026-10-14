@@ -1,0 +1,2 @@
+export type JV = bool | int | float | string | object | [any];
+export type JVN = JV?;

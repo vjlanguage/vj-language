@@ -1,0 +1,9 @@
+import io from "std.io"
+mod hidden {
+    func secret() -> int { return 42 }
+}
+func main() -> int {
+    let value = hidden::secret()
+    io.print("UNEXPECTED_EFFECT")
+    return value
+}

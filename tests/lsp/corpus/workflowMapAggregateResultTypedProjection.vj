@@ -1,0 +1,48 @@
+struct Payload {
+    value: int,
+}
+
+struct Order {
+    id: int,
+}
+
+struct Envelope<T> {
+    value: T,
+    history: [T],
+}
+
+struct Tree<T> {
+    value: T,
+    children: [Tree<T>],
+}
+
+activity mapObject(value: any) -> object effect external;
+
+activity mapPayload(value: any) -> Payload effect external;
+
+activity mapEnvelope(value: any) -> Envelope<Order> effect external;
+
+activity mapTree(value: any) -> Tree<int> effect external;
+
+func release() {
+    map item in records as objectValues:
+        mapObject(item);
+    output objectValue from objectValues[0].value;
+    publish objectValues[0].value as publishedObjectValue;
+    artifact packagedObjectValue from objectValues[0].value;
+    map item in records as payloadValues:
+        mapPayload(item);
+    output payloadValue from payloadValues[0].value;
+    publish payloadValues[0].value as publishedPayloadValue;
+    artifact packagedPayloadValue from payloadValues[0].value;
+    map item in records as envelopeValues:
+        mapEnvelope(item);
+    output envelopeValue from envelopeValues[0].value.id;
+    publish envelopeValues[0].value.id as publishedEnvelopeValue;
+    artifact packagedEnvelopeValue from envelopeValues[0].value.id;
+    map item in records as treeValues:
+        mapTree(item);
+    output treeValue from treeValues[0].value;
+    publish treeValues[0].value as publishedTreeValue;
+    artifact packagedTreeValue from treeValues[0].value;
+}

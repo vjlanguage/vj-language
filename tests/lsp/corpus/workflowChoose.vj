@@ -1,0 +1,19 @@
+func isApproved() -> bool {
+    return true;
+}
+
+activity accepted() effect local {
+    println("accepted");
+}
+
+activity fallback() effect local {
+    println("fallback");
+}
+
+func release() {
+    choose:
+        when isApproved():
+            accepted;
+        else:
+            fallback;
+}

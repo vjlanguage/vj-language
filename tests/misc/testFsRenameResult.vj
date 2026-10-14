@@ -1,0 +1,49 @@
+import fs from "std.fs"
+import { Result } from "std.result"
+import json from "std.json"
+
+func assertRenameError(error: any) -> int {
+    assert(json.objectGetString(error, "domain") == "fs", "Result error domain must be stable")
+    assert(json.objectGetString(error, "operation") == "rename", "Result error operation must be stable")
+    assert(json.objectGetString(error, "code") == "notFound", "missing source must produce notFound Err")
+    return 1
+}
+
+func main() -> int {
+    let source = fs.tempFileChecked("vj-rename-source-", ".tmp")
+    let target = fs.tempFileChecked("vj-rename-target-", ".tmp")
+    assert(fs.writeChecked(source, "rename payload"), "source file should be written")
+    let success: Result<bool, object> = fs.renameResult(source, target)
+    match success {
+        Result::Ok(renamed) => {
+            assert(renamed, "rename Result::Ok must carry true")
+        },
+        Result::Err(error) => {
+            assert(false, "existing source and target must not produce Result::Err")
+        },
+        _ => {
+            assert(false, "rename must produce a Result variant")
+        }
+    }
+    assert(!fs.isFile(source), "renamed source path must no longer be a file")
+    assert(fs.readChecked(target) == "rename payload", "renamed target must contain source bytes")
+    assert(fs.deleteChecked(target), "renamed target should be deleted")
+
+    let failure: Result<bool, object> = fs.renameResult("/vj/path/that/does/not/exist", target)
+    mut failureObserved = false
+    match failure {
+        Result::Ok(renamed) => {
+            assert(false, "missing source must not produce Result::Ok")
+        },
+        Result::Err(error) => {
+            assert(assertRenameError(error as any) == 1, "rename Err payload must be inspected")
+            failureObserved = true
+        },
+        _ => {
+            assert(false, "rename must produce a Result variant")
+        }
+    }
+    assert(failureObserved, "missing source must produce Result::Err")
+    print("FS_RENAME_RESULT_OK")
+    return 0
+}

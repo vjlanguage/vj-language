@@ -1,0 +1,248 @@
+#!/bin/sh
+set -e
+
+# Convenience wrapper for easily setting options that the project's CMake
+# scripts will recognize.
+
+CommandDirname=$(dirname $0)
+SourceDir=$(cd $CommandDirname && pwd)
+
+usage="\
+Usage:
+
+  $0 [--<variable>=<value>...]
+
+General CMake options:
+
+  --cmake=PATH              set a custom path to the CMake binary
+  --build-dir=PATH          set build directory [build]
+  --build-type=STRING       set build type of single-configuration generators
+  --generator=STRING        set CMake generator (see cmake --help)
+  --cxx-flags=STRING        set CMAKE_CXX_FLAGS when running CMake
+  --prefix=PATH             set installation directory
+  --debug-postfix=STRING    set CMAKE_DEBUG_POSTFIX
+
+Locating packages in non-standard locations:
+
+  --openssl-root-dir=PATH   set root directory of an OpenSSL installation
+
+Debugging options:
+
+  --enable-trace-logging    build with trace logging enabled
+  --sanitizers=STRING       build with this list of sanitizers enabled
+
+Convenience options:
+
+  --dev-mode                shortcut for passing:
+                              --build-type=Debug
+                              --disable-shared-libs
+                              --enable-robot-tests
+                              --enable-runtime-checks
+                              --enable-trace-logging
+                              --sanitizers=address,undefined
+  --coverage                shortcut for passing:
+                              --build-type=Debug
+                              --disable-shared-libs
+                              --enable-examples
+                              --enable-robot-tests
+                              --enable-runtime-checks
+                              --cxx-flags='--coverage'
+
+Flags (use --enable-<name> to activate and --disable-<name> to deactivate):
+
+  cpack                     build with CPack package description [OFF]
+  curl-examples             build examples with libcurl [OFF]
+  examples                  build small programs showcasing CAF features [ON]
+  export-compile-commands   write JSON compile commands database [ON]
+  io-module                 build networking I/O module [ON]
+  openssl-module            build OpenSSL module [ON]
+  prefer-pthread-flag       prefer -pthread flag if available  [ON]
+  protobuf-examples         build examples with Google Protobuf [OFF]
+  qt6-examples              build examples with the Qt6 framework [OFF]
+  robot-tests               add the Robot tests to CTest [OFF]
+  rtti                      build CAF with RTTI support [ON]
+  runtime-checks            build CAF with extra runtime assertions [OFF]
+  shared-libs               build shared library targets [ON]
+  testing                   build unit test suites [ON]
+  with-exceptions           build CAF with support for exceptions [ON]
+
+Influential Environment Variables (only on first invocation):
+
+  CXX                       C++ compiler command
+  CXXFLAGS                  Additional C++ compiler flags
+  LDFLAGS                   Additional linker flags
+  CAF_BUILD_DIR             Overrides the default build directory [build]
+"
+
+# Appends a CMake cache entry definition to the CMakeCacheEntries variable.
+#   $1: variable name
+#   $2: CMake type
+#   $3: value
+append_cache_entry() {
+  case "$3" in
+    *\ * )
+      # string contains whitespace
+      CMakeCacheEntries="$CMakeCacheEntries -D \"$1:$2=$3\""
+      ;;
+    *)
+      # string contains no whitespace
+      CMakeCacheEntries="$CMakeCacheEntries -D $1:$2=$3"
+      ;;
+  esac
+}
+
+# Appends a BOOL cache entry to the CMakeCacheEntries variable.
+#   $1: flag name
+#   $2: value (ON or OFF)
+set_build_flag() {
+  FlagName=''
+  case "$1" in
+    cpack)                   FlagName='CAF_ENABLE_CPACK' ;;
+    curl-examples)           FlagName='CAF_ENABLE_CURL_EXAMPLES' ;;
+    examples)                FlagName='CAF_ENABLE_EXAMPLES' ;;
+    exceptions)              FlagName='CAF_ENABLE_EXCEPTIONS' ;;
+    export-compile-commands) FlagName='CMAKE_EXPORT_COMPILE_COMMANDS' ;;
+    io-module)               FlagName='CAF_ENABLE_IO_MODULE' ;;
+    net-module)              FlagName='CAF_ENABLE_NET_MODULE' ;;
+    openssl-module)          FlagName='CAF_ENABLE_OPENSSL_MODULE' ;;
+    prefer-pthread-flag)     FlagName='THREADS_PREFER_PTHREAD_FLAG' ;;
+    protobuf-examples)       FlagName='CAF_ENABLE_PROTOBUF_EXAMPLES' ;;
+    qt6-examples)            FlagName='CAF_ENABLE_QT6_EXAMPLES' ;;
+    robot-tests)             FlagName='CAF_ENABLE_ROBOT_TESTS' ;;
+    rtti)                    FlagName='CAF_ENABLE_RTTI' ;;
+    runtime-checks)          FlagName='CAF_ENABLE_RUNTIME_CHECKS' ;;
+    shared-libs)             FlagName='BUILD_SHARED_LIBS' ;;
+    testing)                 FlagName='CAF_ENABLE_TESTING' ;;
+    *)
+      echo "Invalid flag '$1'.  Try $0 --help to see available options."
+      exit 1
+      ;;
+  esac
+  append_cache_entry $FlagName BOOL $2
+}
+
+# Set defaults.
+if [ -n "$CAF_BUILD_DIR" ]; then
+  CMakeBuildDir="$CAF_BUILD_DIR"
+else
+  CMakeBuildDir="$SourceDir/build"
+fi
+CMakeCacheEntries=""
+
+# Parse user input.
+while [ $# -ne 0 ]; do
+  # Fetch the option argument.
+  case "$1" in
+    --*=*) optarg=$(echo "$1" | sed 's/[-_a-zA-Z0-9]*=//') ;;
+    --enable-*) optarg=$(echo "$1" | sed 's/--enable-//') ;;
+    --disable-*) optarg=$(echo "$1" | sed 's/--disable-//') ;;
+    *) ;;
+  esac
+  # Consume current input.
+  case "$1" in
+    --help|-h)
+      echo "${usage}" 1>&2
+      exit 1
+      ;;
+    --cmake=*)
+      CMakeCommand="$optarg"
+      ;;
+    --build-dir=*)
+      CMakeBuildDir="$optarg"
+      ;;
+    --generator=*)
+      CMakeGenerator="$optarg"
+      ;;
+    --build-type=*)
+      append_cache_entry CMAKE_BUILD_TYPE STRING "$optarg"
+      ;;
+    --cxx-flags=*)
+      append_cache_entry CMAKE_CXX_FLAGS STRING "$optarg"
+      ;;
+    --prefix=*)
+      append_cache_entry CMAKE_INSTALL_PREFIX PATH "$optarg"
+      ;;
+    --enable-trace-logging)
+      append_cache_entry CAF_ENABLE_TRACE_LOGGING BOOL ON
+      ;;
+    --sanitizers=*)
+      append_cache_entry CAF_SANITIZERS STRING "$optarg"
+      ;;
+    --dev-mode)
+      append_cache_entry CAF_ENABLE_TRACE_LOGGING BOOL ON
+      append_cache_entry CAF_SANITIZERS STRING 'address,undefined'
+      append_cache_entry CMAKE_BUILD_TYPE STRING Debug
+      set_build_flag robot-tests ON
+      set_build_flag runtime-checks ON
+      set_build_flag shared-libs OFF
+      ;;
+    --coverage)
+      append_cache_entry CMAKE_BUILD_TYPE STRING Debug
+      append_cache_entry CMAKE_CXX_FLAGS STRING --coverage
+      set_build_flag examples ON
+      set_build_flag robot-tests ON
+      set_build_flag runtime-checks ON
+      set_build_flag shared-libs OFF
+      ;;
+   --enable-*)
+      set_build_flag $optarg ON
+      ;;
+    --disable-*)
+      set_build_flag $optarg OFF
+      ;;
+    --openssl-root-dir=*)
+      append_cache_entry OPENSSL_ROOT_DIR PATH "$optarg"
+      ;;
+    --debug-postfix=*)
+      append_cache_entry CMAKE_DEBUG_POSTFIX STRING "$optarg"
+      ;;
+    *)
+      echo "Invalid option '$1'. Try $0 --help to see available options."
+      exit 1
+      ;;
+  esac
+  # Get next input.
+  shift
+done
+
+# Check for `cmake` command.
+if [ -z "$CMakeCommand" ]; then
+  # Prefer cmake3 over "regular" cmake (cmake == cmake2 on RHEL).
+  if command -v cmake3 >/dev/null 2>&1 ; then
+    CMakeCommand="cmake3"
+  elif command -v cmake >/dev/null 2>&1 ; then
+    CMakeCommand="cmake"
+  else
+    echo "This package requires CMake, please install it first."
+    echo "Then you may use this script to configure the CMake build."
+    echo "Note: pass --cmake=PATH to use cmake in non-standard locations."
+    exit 1
+  fi
+fi
+
+# Make sure the build directory is an absolute path.
+case "$CMakeBuildDir" in
+  /*)
+    CMakeAbsoluteBuildDir="$CMakeBuildDir"
+    ;;
+  *)
+    CMakeAbsoluteBuildDir="$SourceDir/$CMakeBuildDir"
+    ;;
+esac
+
+# If a build directory exists, delete any existing cache to have a clean build.
+if [ -d "$CMakeAbsoluteBuildDir" ]; then
+  if [ -f "$CMakeAbsoluteBuildDir/CMakeCache.txt" ]; then
+    rm -f "$CMakeAbsoluteBuildDir/CMakeCache.txt"
+  fi
+else
+  mkdir -p "$CMakeAbsoluteBuildDir"
+fi
+
+# Run CMake.
+cd "$CMakeAbsoluteBuildDir"
+if [ -n "$CMakeGenerator" ]; then
+  "$CMakeCommand" -G "$CMakeGenerator" $CMakeCacheEntries "$SourceDir"
+else
+  "$CMakeCommand" $CMakeCacheEntries "$SourceDir"
+fi

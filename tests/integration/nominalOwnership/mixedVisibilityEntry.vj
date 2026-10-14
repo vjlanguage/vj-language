@@ -1,0 +1,19 @@
+import io from "std.io"
+mod publicFirst {
+    pub func choose(value: int) -> int { return value + 1 }
+    func choose(value: bool) -> int { return 9 }
+    pub func inside() -> int { return choose(true) }
+}
+mod privateFirst {
+    func choose(value: bool) -> int { return 8 }
+    pub func choose(value: int) -> int { return value + 2 }
+    pub func inside() -> int { return choose(true) }
+}
+func main() -> int {
+    if publicFirst::choose(4) != 5 { return -1 }
+    if privateFirst::choose(4) != 6 { return -1 }
+    if publicFirst::inside() != 9 { return -1 }
+    if privateFirst::inside() != 8 { return -1 }
+    io.print("MIXED_VISIBILITY_PASS")
+    return 0
+}

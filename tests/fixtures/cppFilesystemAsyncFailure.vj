@@ -1,0 +1,8 @@
+import fs from "std.fs"
+import { writeStdout } from "intrinsic.io"
+async func main() -> int {
+    let created = await fs.createDirectoryAsync("/definitelyMissingVjDirectory/child")
+    writeStdout("UNEXPECTED_SIDE_EFFECT")
+    if created { return 1 }
+    return 42
+}

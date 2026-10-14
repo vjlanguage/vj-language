@@ -1,0 +1,5 @@
+import io from "std.io"
+func invalid(value: [int]) -> int {
+    return match value { [item, item] => 1, _ => 0, }
+}
+func main() -> int { io.print("UNEXPECTED_EFFECT"); return 0 }

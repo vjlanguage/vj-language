@@ -1,0 +1,13 @@
+struct Box {
+    value: int
+}
+
+func main() -> int {
+    let mut values = [10]
+    values[0] %= 4
+    let mut box = Box { value: 10 }
+    box.value %= 4
+    assert(values[0] == 2, "array modulo assignment must use the current element")
+    assert(box.value == 2, "member modulo assignment must use the current field")
+    return 0
+}

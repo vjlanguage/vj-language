@@ -1,0 +1,10 @@
+/// Fixture: re-export the imported struct type through a local alias,
+/// mirroring `express/router` -> `express/routerCore`.
+
+import { RouterPayload as _RouterPayload, createPayload as _createPayload } from "./reexported_func_array_struct_core";
+
+export type RouterPayload = _RouterPayload;
+
+export func createPayload() -> RouterPayload {
+    return _createPayload();
+}

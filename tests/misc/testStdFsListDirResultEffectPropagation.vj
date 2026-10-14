@@ -1,0 +1,28 @@
+/// P3-04 public std.fs.listDirResult effect propagation: Result-wrapped listing is blocking.
+
+import std.fs as fs
+import { Result } from "std.result"
+
+func main() -> int {
+    let path = fs.tempDirChecked("vj-std-fs-list-dir-result-effect-")
+    let firstPath = path + "/first.txt"
+    let secondPath = path + "/second.txt"
+    assert(fs.writeChecked(firstPath, "first"), "the first Result entry must be created")
+    assert(fs.writeChecked(secondPath, "second"), "the second Result entry must be created")
+
+    let result: Result<[string], object> = fs.listDirResult(path)
+    let entryCount = match result {
+        Result::Ok(entries) => len(entries),
+        Result::Err(error) => {
+            assert(false, "the temporary directory must produce Result::Ok")
+            0
+        },
+        _ => 0
+    }
+    assert(entryCount == 2, "listDirResult must observe both real directory entries")
+
+    assert(fs.deleteChecked(firstPath), "the first directory entry must be removed")
+    assert(fs.deleteChecked(secondPath), "the second directory entry must be removed")
+    assert(fs.deleteChecked(path), "the temporary directory must be removed")
+    return 0
+}

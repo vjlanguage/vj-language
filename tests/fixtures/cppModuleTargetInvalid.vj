@@ -1,0 +1,2 @@
+import strings from "std.string"
+func main() -> int { return strings.len(42); }

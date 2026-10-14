@@ -1,0 +1,41 @@
+/// P3-01 filesystem resource boundary: isOpenResult preserves open state.
+import fs from "std.fs"
+import { Result } from "std.result"
+
+func assertOpen(result: Result<bool, object>, expected: bool, message: string) {
+    match result {
+        Result::Ok(value) => { assert(value == expected, message) },
+        Result::Err(error) => { assert(false, message) },
+        _ => { assert(false, message) }
+    }
+}
+
+func main() -> int {
+    let filePath = fs.tempFileChecked("vj-is-open-result-file-", ".tmp")
+    let fileOpened: Result<any, object> = fs.openResult(filePath, "w+")
+    match fileOpened {
+        Result::Ok(handle) => {
+            assertOpen(fs.isOpenResult(handle), true, "open file must report Ok(true)")
+            assert(fs.close(handle), "file handle must close")
+            assertOpen(fs.isOpenResult(handle), false, "closed file must report Ok(false)")
+        },
+        Result::Err(error) => { assert(false, "temporary file must open") },
+        _ => { assert(false, "openResult must produce a Result variant") }
+    }
+    assert(fs.deleteChecked(filePath), "temporary file cleanup must succeed")
+
+    let dirPath = fs.tempDirChecked("vj-is-open-result-dir-")
+    let dirOpened: Result<any, object> = fs.openDirResult(dirPath)
+    match dirOpened {
+        Result::Ok(handle) => {
+            assertOpen(fs.isOpenResult(handle), true, "open directory must report Ok(true)")
+            assert(fs.close(handle), "directory handle must close")
+            assertOpen(fs.isOpenResult(handle), false, "closed directory must report Ok(false)")
+        },
+        Result::Err(error) => { assert(false, "temporary directory must open") },
+        _ => { assert(false, "openDirResult must produce a Result variant") }
+    }
+    assert(fs.deleteChecked(dirPath), "temporary directory cleanup must succeed")
+    print("FS_IS_OPEN_RESULT_OK")
+    return 0
+}

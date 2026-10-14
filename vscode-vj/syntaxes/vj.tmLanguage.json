@@ -1,0 +1,374 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "VJ",
+  "scopeName": "source.vj",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#preprocessor" },
+    { "include": "#imports" },
+    { "include": "#strings" },
+    { "include": "#numbers" },
+    { "include": "#keywords" },
+    { "include": "#types" },
+    { "include": "#functions" },
+    { "include": "#variables" },
+    { "include": "#operators" }
+  ],
+  "repository": {
+    "imports": {
+      "patterns": [
+        {
+          "comment": "Selective import from std module: import std.math.{ sqrt, pow }",
+          "name": "meta.import.selective.std.vj",
+          "begin": "\\b(import)\\s+(std)\\s*\\.\\s*(io|math|string|array|fs|time|json|net|collections)\\s*\\.\\s*\\{",
+          "beginCaptures": {
+            "1": { "name": "keyword.control.import.vj" },
+            "2": { "name": "entity.name.namespace.vj" },
+            "3": { "name": "entity.name.module.vj" }
+          },
+          "end": "\\}",
+          "patterns": [
+            { "include": "#comments" },
+            {
+              "match": "\\b(as)\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\b",
+              "captures": {
+                "1": { "name": "keyword.control.import.vj" },
+                "2": { "name": "variable.other.alias.vj" }
+              }
+            },
+            {
+              "match": "[a-zA-Z_][a-zA-Z0-9_]*",
+              "name": "entity.name.function.imported.vj"
+            }
+          ]
+        },
+        {
+          "comment": "Selective import with braces: import { foo, bar } from 'module'",
+          "name": "meta.import.selective.vj",
+          "begin": "\\b(import)\\s*\\{",
+          "beginCaptures": {
+            "1": { "name": "keyword.control.import.vj" }
+          },
+          "end": "\\}",
+          "patterns": [
+            { "include": "#comments" },
+            {
+              "match": "\\b(from)\\b",
+              "name": "keyword.control.import.vj"
+            },
+            {
+              "match": "\\b(as)\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\b",
+              "captures": {
+                "1": { "name": "keyword.control.import.vj" },
+                "2": { "name": "variable.other.alias.vj" }
+              }
+            },
+            { "include": "#strings" },
+            {
+              "match": "[a-zA-Z_][a-zA-Z0-9_]*",
+              "name": "entity.name.function.imported.vj"
+            }
+          ]
+        },
+        {
+          "comment": "Import statement with module path: import std.math",
+          "name": "meta.import.vj",
+          "match": "\\b(import)\\s+(std)\\s*\\.\\s*(math|string|array|fs|time|json|jsonValue|net|collections|promise|task|path|object|env|eventLoop|bytes|http|crypto|re|log|process|args|db|dispatch|host|gc|mailbox|markdown|socket|ws)\\b",
+          "captures": {
+            "1": { "name": "keyword.control.import.vj" },
+            "2": { "name": "entity.name.namespace.vj" },
+            "3": { "name": "entity.name.module.vj" }
+          }
+        }
+      ]
+    },
+    "preprocessor": {
+      "patterns": [
+        {
+          "comment": "Preprocessor directives",
+          "name": "meta.preprocessor.vj",
+          "begin": "^\\s*(#)\\s*(define|undef|if|ifdef|ifndef|elif|else|endif|include|pragma|error|warning)\\b",
+          "beginCaptures": {
+            "1": { "name": "punctuation.definition.directive.vj" },
+            "2": { "name": "keyword.control.directive.vj" }
+          },
+          "end": "(?<!\\\\)(?=\\n)|$",
+          "patterns": [
+            {
+              "comment": "Line continuation",
+              "match": "\\\\\\n"
+            },
+            {
+              "comment": "Function-like macro with parameters",
+              "name": "meta.preprocessor.macro.vj",
+              "begin": "\\G\\s*([a-zA-Z_][a-zA-Z0-9_]*)\\s*(\\()",
+              "beginCaptures": {
+                "1": { "name": "entity.name.function.preprocessor.vj" },
+                "2": { "name": "punctuation.definition.parameters.begin.vj" }
+              },
+              "end": "(\\))",
+              "endCaptures": {
+                "1": { "name": "punctuation.definition.parameters.end.vj" }
+              },
+              "patterns": [
+                {
+                  "match": "[a-zA-Z_][a-zA-Z0-9_]*",
+                  "name": "variable.parameter.preprocessor.vj"
+                }
+              ]
+            },
+            {
+              "comment": "Object-like macro",
+              "match": "\\G\\s*([a-zA-Z_][a-zA-Z0-9_]*)",
+              "captures": {
+                "1": { "name": "entity.name.constant.preprocessor.vj" }
+              }
+            },
+            {
+              "comment": "defined operator",
+              "match": "\\bdefined\\b",
+              "name": "keyword.control.vj"
+            },
+            { "include": "#strings" },
+            { "include": "#numbers" },
+            { "include": "#comments" }
+          ]
+        }
+      ]
+    },
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.vj",
+          "begin": "(//)",
+          "end": "(?=$)",
+          "beginCaptures": {
+            "1": { "name": "punctuation.definition.comment.vj" }
+          }
+        },
+        {
+          "name": "comment.block.vj",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.vj",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.vj",
+              "match": "\\\\(n|r|t|\\\\|'|\"|0|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|u\\{[0-9a-fA-F]+\\})"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.vj",
+          "begin": "'",
+          "end": "'",
+          "patterns": [
+            {
+              "name": "constant.character.escape.vj",
+              "match": "\\\\(n|r|t|\\\\|'|\"|0|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|u\\{[0-9a-fA-F]+\\})"
+            }
+          ]
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.hex.vj",
+          "match": "\\b0[xX][0-9a-fA-F_]+\\b"
+        },
+        {
+          "name": "constant.numeric.binary.vj",
+          "match": "\\b0[bB][01_]+\\b"
+        },
+        {
+          "name": "constant.numeric.octal.vj",
+          "match": "\\b0[oO][0-7_]+\\b"
+        },
+        {
+          "name": "constant.numeric.float.vj",
+          "match": "\\b[0-9][0-9_]*\\.[0-9][0-9_]*([eE][+-]?[0-9_]+)?\\b"
+        },
+        {
+          "name": "constant.numeric.integer.vj",
+          "match": "\\b[0-9][0-9_]*\\b"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "comment": "Control flow keywords from grammar.md section 1.4",
+          "name": "keyword.control.vj",
+          "match": "\\b(if|else|elif|while|for|in|break|continue|return|try|catch|finally|throw|match|defer|async|await)\\b"
+        },
+        {
+          "comment": "Declaration keywords from grammar.md section 1.4",
+          "name": "keyword.declaration.vj",
+          "match": "\\b(async|func|fn|struct|enum|impl|interface|type|let|const|mut|import|export|from|as|mod|pub)\\b"
+        },
+        {
+          "comment": "Contextual workflow declarations and data-flow clauses",
+          "name": "keyword.workflow.vj",
+          "match": "\\bactivity(?=\\s+[A-Za-z_][A-Za-z0-9_.]*\\s*\\()\\b|\\binput(?=\\s+[A-Za-z_][A-Za-z0-9_]*\\s*:)\\b|\\b(output|artifact)(?=\\s+[A-Za-z_][A-Za-z0-9_]*\\s+from\\b)\\b|\\bpublish(?=\\s+[^\\n;]+\\s+as\\s+[A-Za-z_][A-Za-z0-9_]*)\\b|(?<=\\))(?=\\s+)\\bwith\\b"
+        },
+        {
+          "comment": "Special keywords from grammar.md section 1.4",
+          "name": "keyword.other.vj",
+          "match": "\\b(operator|comptime|macro|get|set|static|readonly)\\b"
+        },
+        {
+          "comment": "Reserved expression keywords; these are rejected as operators",
+          "name": "invalid.deprecated.keyword.vj",
+          "match": "\\b(use|typeof|instanceof|new|delete)\\b"
+        },
+        {
+          "comment": "Boolean literals from grammar.md section 1.5",
+          "name": "constant.language.boolean.vj",
+          "match": "\\b(true|false)\\b"
+        },
+        {
+          "comment": "Null literals from grammar.md section 1.5",
+          "name": "constant.language.null.vj",
+          "match": "\\b(null|undefined)\\b"
+        },
+        {
+          "comment": "Object keywords from grammar.md section 1.4",
+          "name": "variable.language.this.vj",
+          "match": "\\b(this|super)\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "comment": "Builtin / product types (grammar.md + GRAMMAR-044 object / unknown projection)",
+          "name": "storage.type.primitive.vj",
+          "match": "\\b(int|float|string|bool|void|any|object|unknown)\\b"
+        },
+        {
+          "comment": "Type names (PascalCase), including JsonValue and user types",
+          "name": "entity.name.type.vj",
+          "match": "\\b[A-Z][a-zA-Z0-9_]*\\b"
+        }
+      ]
+    },
+    "functions": {
+      "patterns": [
+        {
+          "comment": "Function definition with func or fn keyword",
+          "name": "meta.function.vj",
+          "begin": "\\b(func|fn)\\s+([a-zA-Z_][a-zA-Z0-9_]*)(?:\\s*<[^>]+>)?\\s*\\(",
+          "beginCaptures": {
+            "1": { "name": "keyword.declaration.function.vj" },
+            "2": { "name": "entity.name.function.vj" }
+          },
+          "end": "\\)",
+          "patterns": [
+            { "include": "#types" },
+            { "include": "#variables" }
+          ]
+        },
+        {
+          "comment": "Impl block methods",
+          "name": "meta.impl.vj",
+          "begin": "\\b(impl)\\s+(?:<[^>]+>\\s+)?([A-Z][a-zA-Z0-9_]*)(?:\\s+for\\s+[A-Z][a-zA-Z0-9_]*)?\\s*\\{",
+          "beginCaptures": {
+            "1": { "name": "keyword.declaration.vj" },
+            "2": { "name": "entity.name.type.vj" }
+          },
+          "end": "\\}",
+          "patterns": [
+            { "include": "$self" }
+          ]
+        },
+        {
+          "comment": "Function call",
+          "name": "entity.name.function.vj",
+          "match": "\\b([a-z_][a-zA-Z0-9_]*)\\s*(?=\\()"
+        },
+        {
+          "comment": "Built-in I/O functions",
+          "name": "support.function.builtin.vj",
+          "match": "\\b(print|println|eprint|eprintln|flush|clear|readln|len|assert)\\b"
+        }
+      ]
+    },
+    "variables": {
+      "patterns": [
+        {
+          "comment": "Constant naming convention (ALL_CAPS)",
+          "name": "variable.other.constant.vj",
+          "match": "\\b[A-Z][A-Z0-9_]+\\b"
+        },
+        {
+          "comment": "Variable names",
+          "name": "variable.other.vj",
+          "match": "\\b[a-z_][a-zA-Z0-9_]*\\b"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "comment": "Nullish / optional / elvis operators (grammar precedence table)",
+          "name": "keyword.operator.nullish.vj",
+          "match": "(\\?\\?|\\?\\.|\\?:)"
+        },
+        {
+          "comment": "Nullable type marker and ternary question (single ?)",
+          "name": "keyword.operator.optional.vj",
+          "match": "\\?(?!\\?|\\.|:)"
+        },
+        {
+          "comment": "Assignment operators from grammar.md section 1.6",
+          "name": "keyword.operator.assignment.vj",
+          "match": "(=|\\+=|-=|\\*=|/=|%=)"
+        },
+        {
+          "comment": "Comparison operators from grammar.md section 1.6",
+          "name": "keyword.operator.comparison.vj",
+          "match": "(==|!=|<=|>=|<|>)"
+        },
+        {
+          "comment": "Arithmetic operators from grammar.md section 1.6",
+          "name": "keyword.operator.arithmetic.vj",
+          "match": "(\\*\\*|\\+|-|\\*|/|%)"
+        },
+        {
+          "comment": "Logical operators from grammar.md section 1.6",
+          "name": "keyword.operator.logical.vj",
+          "match": "(&&|\\|\\||!)"
+        },
+        {
+          "comment": "Bitwise operators from grammar.md section 1.6",
+          "name": "keyword.operator.bitwise.vj",
+          "match": "(&|\\||\\^|~|<<|>>)"
+        },
+        {
+          "comment": "Increment/Decrement from grammar.md section 1.6",
+          "name": "keyword.operator.increment.vj",
+          "match": "(\\+\\+|--)"
+        },
+        {
+          "comment": "Member and scope access from the canonical grammar",
+          "name": "keyword.operator.member.vj",
+          "match": "(->|=>|::|\\.)"
+        },
+        {
+          "comment": "Range operators for for-in ranges",
+          "name": "keyword.operator.range.vj",
+          "match": "(\\.\\.\\.|\\.\\.(?:=)?)"
+        }
+      ]
+    }
+  }
+}

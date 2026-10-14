@@ -1,0 +1,39 @@
+{
+  "stage_name": "Stage12.1",
+  "slug": "stage12_1",
+  "completion_signal": "STAGE12_1_COMPLETE",
+  "skill_name": "stage12-1-loop-generated",
+  "skill_description": "Generated loop skill for the Stage12.1 vjblog MVC/MVP plus VEJS convergence queue.",
+  "goal": "Advance the Stage12.1 vjblog MVC/MVP plus VEJS convergence queue one smallest checkbox at a time until first-party page/document rendering is fully aligned to the intended VEJS-backed architecture and protected by anti-regression guardrails.",
+  "docs": [
+    "docs/stages/stage12-1-overview.md",
+    "docs/stages/stage12-1-vjblog-mvc-vejs-convergence.md",
+    "docs/stages/stage12-1-loop-engineering.md",
+    "docs/plan/vjblog-ssr-template-mvc-refactor-plan.md"
+  ],
+  "queue": [
+    "`docs/stages/stage12-1-vjblog-mvc-vejs-convergence.md` - active Stage12.1 queue",
+    "`Phase 0` - freeze the live owner inventory first",
+    "`Phase 1` - narrow remaining public request/execution seams",
+    "`Phase 2` - narrow markdown/system mixed render boundaries",
+    "`Phase 3` - add anti-regression guardrails",
+    "`Phase 4` - final closure audit"
+  ],
+  "execution_policy": [
+    "Work only from the exact smallest unchecked checkbox.",
+    "Do not treat wording-only cleanup as progress unless it closes the current checkbox itself.",
+    "Prefer removing mixed render ownership directly instead of layering wrapper facades on top."
+  ],
+  "rules": [
+    "`current active item` must be the exact text of the smallest unchecked Stage12.1 checkbox.",
+    "Keep the same item active until it is actually complete.",
+    "Check the `VJ Language C++ source-layer root cause` first when the blocker is really in parser behavior, runtime behavior, template engine behavior, formatter/linter behavior, module resolution, or other language/tooling ownership.",
+    "Do not hide render-boundary debt behind wrapper facades, duplicate request builders, or docs-only reframing.",
+    "Queue order is fixed: inventory first, then public request/execution seams, then markdown/system boundaries, then guardrails, then closure audit.",
+    "Run one focused verification step only. Do not widen into unrelated checks."
+  ],
+  "intro": "Continue the Stage12.1 loop.",
+  "active_item": "prove the Stage12.1 queue is complete with one final owner audit showing:\n  - page/document views live in `.vejs`\n  - remaining `.vj` render-related modules are clearly request/execution/transform owners\n  - no first-party page/document handler regressed back to inline HTML assembly",
+  "recent_result": "Stage12.1 Phase 3 guardrail wiring is now integrated into a focused reusable command path: `make stage12_1-html-guardrail`. Next active item is the Phase 4 closure-audit checkbox.",
+  "blockers": "none yet; begin from the current Stage12.1 inventory item"
+}

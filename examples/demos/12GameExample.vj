@@ -1,0 +1,135 @@
+/// @file 12GameExample.vj
+/// @brief Example game using structs
+/// @category Examples
+
+/// Game state structures
+struct Vector2 {
+    x: float,
+    y: float
+}
+
+struct Player {
+    name: string,
+    position: Vector2,
+    health: int,
+    maxHealth: int
+}
+
+struct Enemy {
+    name: string,
+    position: Vector2,
+    damage: int,
+    health: int
+}
+
+struct GameState {
+    player: Player,
+    enemy: Enemy,
+    round: int
+}
+
+func main() {
+    println("╔════════════════════════════════════╗");
+    println("║      Simple Game Simulation        ║");
+    println("╚════════════════════════════════════╝\n");
+    
+    // Create game entities
+    let playerPos = Vector2 { x: 0.0, y: 0.0 };
+    let player = Player {
+        name: "Hero",
+        position: playerPos,
+        health: 100,
+        maxHealth: 100
+    };
+    
+    let enemyPos = Vector2 { x: 5.0, y: 5.0 };
+    let enemy = Enemy {
+        name: "Goblin",
+        position: enemyPos,
+        damage: 10,
+        health: 30
+    };
+    
+    let game = GameState {
+        player: player,
+        enemy: enemy,
+        round: 1
+    };
+    
+    // Display initial state
+    println("Round: 1");
+    println("");
+    print("Player: ");
+    println(game.player.name);
+    print("  Position: (");
+    print(str(game.player.position.x));
+    print(", ");
+    print(str(game.player.position.y));
+    println(")");
+    print("  Health: ");
+    print(str(game.player.health));
+    print("/");
+    println(str(game.player.maxHealth));
+    
+    println("");
+    print("Enemy: ");
+    println(game.enemy.name);
+    print("  Position: (");
+    print(str(game.enemy.position.x));
+    print(", ");
+    print(str(game.enemy.position.y));
+    println(")");
+    print("  Health: ");
+    println(str(game.enemy.health));
+    
+    println("");
+    
+    // Calculate distance
+    let pPos = game.player.position;
+    let ePos = game.enemy.position;
+    let p = Vector2 { x: pPos.x, y: pPos.y };
+    let e = Vector2 { x: ePos.x, y: ePos.y };
+    let dx = p.x - e.x;
+    let dy = p.y - e.y;
+    let dist = dx * dx + dy * dy;
+    
+    print("Distance to enemy (squared): ");
+    println(str(dist));
+    
+    if dist < 100.0 {
+        println("");
+        println("Enemy is in attack range!");
+        println("⚔️ Combat!");
+        println("");
+        println("Player attacks enemy for 15 damage!");
+        
+        let enemyHp = game.enemy.health;
+        let enemyNewHp = enemyHp - 15;
+        
+        print("Enemy health: ");
+        print(str(enemyHp));
+        print(" -> ");
+        println(str(enemyNewHp));
+        
+        if enemyNewHp <= 0 {
+            println("");
+            println("🎉 Victory! Enemy defeated!");
+        } else {
+            println("");
+            println("Enemy counterattacks for 10 damage!");
+            
+            let playerHp = game.player.health;
+            let playerNewHp = playerHp - 10;
+            
+            print("Player health: ");
+            print(str(playerHp));
+            print(" -> ");
+            println(str(playerNewHp));
+        }
+    } else {
+        println("Enemy is too far away.");
+    }
+    
+    println("");
+    println("=== Game Example Complete ===");
+}

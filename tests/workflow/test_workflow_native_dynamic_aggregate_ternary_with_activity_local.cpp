@@ -1,0 +1,74 @@
+#include "vj/workflow_native.hpp"
+
+#include <cassert>
+#include <cstring>
+
+extern "C" const VjWorkflowNativeProgram* vj_workflow_native_generated_program(void);
+
+namespace {
+
+struct Host {
+    size_t input_count = 0;
+};
+
+bool resolve_input(void* raw_context, const char* name, size_t name_length,
+                  const char* type_name, size_t type_name_length,
+                  VjWorkflowArgumentSpec* out_value) {
+    auto* host = static_cast<Host*>(raw_context);
+    if (host == nullptr || name == nullptr || type_name == nullptr || out_value == nullptr) {
+        return false;
+    }
+    *out_value = VjWorkflowArgumentSpec{};
+    if (name_length == 7 && std::memcmp(name, "enabled", 7) == 0 &&
+        type_name_length == 4 && std::memcmp(type_name, "bool", 4) == 0) {
+        out_value->kind = VJ_WORKFLOW_ARGUMENT_BOOLEAN;
+        out_value->boolean_value = true;
+    } else if (name_length == 8 && std::memcmp(name, "position", 8) == 0 &&
+               type_name_length == 3 && std::memcmp(type_name, "int", 3) == 0) {
+        out_value->kind = VJ_WORKFLOW_ARGUMENT_INTEGER;
+        out_value->integer_value = 0;
+    } else if (name_length == 5 && std::memcmp(name, "field", 5) == 0 &&
+               type_name_length == 6 && std::memcmp(type_name, "string", 6) == 0) {
+        out_value->kind = VJ_WORKFLOW_ARGUMENT_STRING;
+        out_value->string_value = "customer";
+        out_value->string_length = 8;
+    } else {
+        return false;
+    }
+    ++host->input_count;
+    return true;
+}
+
+}  // namespace
+
+int main() {
+    const VjWorkflowNativeProgram* program = vj_workflow_native_generated_program();
+    assert(program != nullptr && program->abi_version == VJ_WORKFLOW_NATIVE_ABI_VERSION &&
+           program->operation_count == 4 && program->activity_spec_count == 1 &&
+           !program->activity_specs[0].host_bound);
+    const VjWorkflowNativeOperation& ternary = program->operations[2];
+    assert(ternary.kind == VJ_WORKFLOW_OPERATION_EVALUATE &&
+           ternary.binding_length == std::strlen("__vj.workflow.ternary.any") &&
+           std::memcmp(ternary.binding, "__vj.workflow.ternary.any", ternary.binding_length) == 0 &&
+           ternary.argument_count == 3 &&
+           ternary.arguments[0].kind == VJ_WORKFLOW_ARGUMENT_INPUT &&
+           ternary.arguments[1].kind == VJ_WORKFLOW_ARGUMENT_DYNAMIC_MEMBER_RESULT &&
+           ternary.arguments[2].kind == VJ_WORKFLOW_ARGUMENT_DYNAMIC_MEMBER_RESULT);
+    const VjWorkflowNativeOperation& activity = program->operations[3];
+    assert(activity.kind == VJ_WORKFLOW_OPERATION_TASK && activity.argument_count == 1 &&
+           activity.arguments[0].kind == VJ_WORKFLOW_ARGUMENT_OPERATION_RESULT &&
+           activity.arguments[0].integer_value == static_cast<int64_t>(ternary.id));
+
+    Host host;
+    VjWorkflowHostCallbacks callbacks{};
+    callbacks.context = &host;
+    callbacks.resolve_input = resolve_input;
+    VjWorkflowNativeInstance* instance =
+        vj_workflow_native_instance_create(program, 1, &callbacks);
+    assert(instance != nullptr);
+    const VjWorkflowNativeExecutionResult result = vj_workflow_native_instance_start(instance);
+    assert(result.status == VJ_WORKFLOW_RUNTIME_SUCCEEDED &&
+           result.failed_operation_id == VJ_WORKFLOW_INVALID_ID && host.input_count == 5);
+    vj_workflow_native_instance_destroy(instance);
+    return 0;
+}

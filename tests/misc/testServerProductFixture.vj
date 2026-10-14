@@ -1,0 +1,71 @@
+import db from "std.db"
+import task from "std.task"
+import { TaskState } from "std.task"
+
+func requestHandler(path: string, conn: int) -> int {
+    if path == "/error" {
+        throw "request failed"
+    }
+    if path == "/users" {
+        let rows = db.query(conn, "SELECT COUNT(*) FROM users")
+        assert(rows >= 0, "server fixture query opens")
+        assert(db.next(rows), "server fixture query returns a row")
+        let count = db.getInt(rows, 0)
+        db.resultFree(rows)
+        return 200 + count
+    }
+    return 404
+}
+
+func slowRequest() -> int {
+    return 204
+}
+
+func main() -> int {
+    let conn = db.connect("sqlite::memory:")
+    assert(conn >= 0, "server fixture database opens")
+    assert(db.exec(conn, "CREATE TABLE users (id INTEGER)") >= 0,
+           "server fixture schema is created")
+    assert(db.exec(conn, "INSERT INTO users VALUES (1)") >= 0,
+           "server fixture seed is written")
+
+    // Admit multiple request handlers before waiting, matching a concurrent
+    // server's request admission boundary while keeping the fixture local and
+    // deterministic.
+    let ok: any = task.spawn(() => requestHandler("/users", conn))
+    let missing: any = task.spawn(() => requestHandler("/missing", conn))
+    let failed: any = task.spawn(() => requestHandler("/error", conn))
+    let slow: any = task.spawn(slowRequest)
+
+    assert(task.waitFor(slow, 0) == 0,
+           "server timeout observation must not complete the request")
+    assert(task.state(slow) == TaskState::Pending, "timed-out request remains pending")
+
+    assert(task.waitFor(ok, 100) == 201,
+           "successful request includes database result")
+    assert(task.waitFor(missing, 100) == 404,
+           "missing route produces a not-found response")
+    assert(task.waitFor(slow, 100) == 204,
+           "later wait completes the timed-out request")
+
+    mut errorResponse = 0
+    try {
+        let ignored: any = task.waitFor(failed, 100)
+        assert(false, "failed request must not return a success value")
+    } catch (error) {
+        assert(error == "request failed", "request error crosses task boundary")
+        errorResponse = 500
+    }
+    assert(errorResponse == 500, "failed request becomes an error response")
+
+    // Graceful shutdown closes every admitted request handle before closing
+    // the database resource.
+    assert(task.close(ok), "shutdown closes successful request")
+    assert(task.close(missing), "shutdown closes missing request")
+    assert(task.close(failed), "shutdown closes failed request")
+    assert(task.close(slow), "shutdown closes slow request")
+    assert(db.close(conn), "shutdown closes the database")
+    return 0
+}
+
+main()

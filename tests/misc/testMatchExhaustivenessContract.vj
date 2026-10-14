@@ -1,0 +1,31 @@
+/// TSGO-005: complete match on a finite enum is accepted.
+enum Phase {
+    Start,
+    End,
+}
+
+func currentPhase() -> Phase {
+    return Phase::Start;
+}
+
+func exhaustiveDirect(value: Phase) -> int {
+    return match value {
+        Phase::Start => 1,
+        Phase::End => 2,
+    };
+}
+
+func exhaustiveCall() -> int {
+    return match currentPhase() {
+        Phase::Start => 3,
+        Phase::End => 4,
+    };
+}
+
+func main() -> int {
+    assert(exhaustiveDirect(Phase::End) == 2,
+           "direct enum subject has complete coverage");
+    assert(exhaustiveCall() == 3,
+           "call expression enum subject has complete coverage");
+    return 0;
+}

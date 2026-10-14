@@ -1,0 +1,106 @@
+/// Stage Three server product benchmark (VJLANG-LT-022.2).
+/// Three host-local lanes: connection open/close, database query, request
+/// admission via std.task. Wall-clock timing is external (/usr/bin/time -p);
+/// this program must not claim QPS or hard-real-time bounds.
+
+import db from "std.db"
+import task from "std.task"
+
+const CONNECTION_ITERS = 32
+const DATABASE_ITERS = 64
+const REQUEST_ITERS = 24
+
+func handleUsers(conn: int) -> int {
+    let rows = db.query(conn, "SELECT COUNT(*) FROM users")
+    assert(rows >= 0, "request lane query opens")
+    assert(db.next(rows), "request lane query returns a row")
+    let count = db.getInt(rows, 0)
+    db.resultFree(rows)
+    return 200 + count
+}
+
+func handleMissing() -> int {
+    return 404
+}
+
+func benchConnections() -> int {
+    mut i = 0
+    mut opened = 0
+    while i < CONNECTION_ITERS {
+        let conn = db.connect("sqlite::memory:")
+        assert(conn >= 0, "connection lane opens sqlite memory")
+        assert(db.close(conn), "connection lane closes handle")
+        opened = opened + 1
+        i = i + 1
+    }
+    return opened
+}
+
+func benchDatabase() -> int {
+    let conn = db.connect("sqlite::memory:")
+    assert(conn >= 0, "database lane opens")
+    assert(db.exec(conn, "CREATE TABLE users (id INTEGER)") >= 0,
+           "database lane creates schema")
+    assert(db.exec(conn, "INSERT INTO users VALUES (1)") >= 0,
+           "database lane seeds row")
+
+    mut i = 0
+    mut queries = 0
+    while i < DATABASE_ITERS {
+        assert(db.exec(conn, "INSERT INTO users VALUES (" + str(i + 2) + ")") >= 0,
+               "database lane insert")
+        let rows = db.query(conn, "SELECT COUNT(*) FROM users")
+        assert(rows >= 0, "database lane query")
+        assert(db.next(rows), "database lane next")
+        let count = db.getInt(rows, 0)
+        assert(count == i + 2, "database lane count matches inserts")
+        db.resultFree(rows)
+        queries = queries + 1
+        i = i + 1
+    }
+    assert(db.close(conn), "database lane closes")
+    return queries
+}
+
+func benchRequests() -> int {
+    let conn = db.connect("sqlite::memory:")
+    assert(conn >= 0, "request lane opens database")
+    assert(db.exec(conn, "CREATE TABLE users (id INTEGER)") >= 0,
+           "request lane schema")
+    assert(db.exec(conn, "INSERT INTO users VALUES (1)") >= 0,
+           "request lane seed")
+
+    mut i = 0
+    mut completed = 0
+    while i < REQUEST_ITERS {
+        let ok: any = task.spawn(() => handleUsers(conn))
+        let missing: any = task.spawn(handleMissing)
+        assert(task.waitFor(ok, 100) == 201, "request lane users response")
+        assert(task.waitFor(missing, 100) == 404, "request lane missing response")
+        assert(task.close(ok), "request lane closes ok handle")
+        assert(task.close(missing), "request lane closes missing handle")
+        completed = completed + 1
+        i = i + 1
+    }
+    assert(db.close(conn), "request lane closes database")
+    return completed
+}
+
+func main() -> int {
+    let connections = benchConnections()
+    assert(connections == CONNECTION_ITERS, "connection lane iteration count")
+    println("SERVER_BENCH_CONNECTIONS=" + str(connections))
+
+    let queries = benchDatabase()
+    assert(queries == DATABASE_ITERS, "database lane iteration count")
+    println("SERVER_BENCH_DATABASE=" + str(queries))
+
+    let requests = benchRequests()
+    assert(requests == REQUEST_ITERS, "request lane iteration count")
+    println("SERVER_BENCH_REQUESTS=" + str(requests))
+
+    println("SERVER_BENCH_OK")
+    return 0
+}
+
+main()

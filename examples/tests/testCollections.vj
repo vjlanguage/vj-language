@@ -1,0 +1,213 @@
+import collections from "std.collections";
+
+// Test collections functions directly (native functions are global)
+
+func testHashmap() {
+    println("--- HashMap Tests ---\n");
+    
+    println("Test 1: Create HashMap and set/get");
+    let m = collections.mapNew();
+    if (m >= 0) {
+        println("  PASS: HashMap created");
+    } else {
+        println("  FAIL: HashMap creation");
+    }
+    
+    collections.mapSet(m, "name", "Alice");
+    collections.mapSet(m, "age", "30");
+    collections.mapSet(m, "city", "Paris");
+    
+    let name = collections.mapGet(m, "name");
+    if (name == "Alice") {
+        println("  PASS: map_get");
+    } else {
+        println("  FAIL: map_get");
+    }
+    
+    println("\nTest 2: Has and size");
+    let hasName = collections.mapHas(m, "name");
+    let hasMiss = collections.mapHas(m, "email");
+    let sz = collections.mapSize(m);
+    if (hasName && !hasMiss && sz == 3) {
+        println("  PASS: has/size");
+    } else {
+        println("  FAIL: has/size");
+    }
+    
+    println("\nTest 3: Update existing key");
+    collections.mapSet(m, "age", "31");
+    let newAge = collections.mapGet(m, "age");
+    if (newAge == "31" && collections.mapSize(m) == 3) {
+        println("  PASS: update key");
+    } else {
+        println("  FAIL: update key");
+    }
+    
+    println("\nTest 4: Remove key");
+    let removed = collections.mapRemove(m, "city");
+    if (removed && !collections.mapHas(m, "city") && collections.mapSize(m) == 2) {
+        println("  PASS: remove");
+    } else {
+        println("  FAIL: remove");
+    }
+    
+    println("\nTest 5: Keys and values");
+    let keys = collections.mapKeys(m);
+    let vals = collections.mapValues(m);
+    println("  keys: " + keys);
+    println("  vals: " + vals);
+    println("  PASS: keys/values");
+    
+    println("\nTest 6: Clear");
+    collections.mapClear(m);
+    if (collections.mapSize(m) == 0) {
+        println("  PASS: clear");
+    } else {
+        println("  FAIL: clear");
+    }
+    
+    println("\nTest 7: Free");
+    if (collections.mapFree(m)) {
+        println("  PASS: free");
+    } else {
+        println("  FAIL: free");
+    }
+}
+
+func testHashset() {
+    println("\n--- HashSet Tests ---\n");
+    
+    println("Test 8: Create HashSet and add");
+    let s = collections.setNew();
+    if (s >= 0) {
+        println("  PASS: HashSet created");
+    } else {
+        println("  FAIL: HashSet creation");
+    }
+    
+    let a1 = collections.setAdd(s, "apple");
+    let a2 = collections.setAdd(s, "banana");
+    let a3 = collections.setAdd(s, "cherry");
+    let dup = collections.setAdd(s, "apple");
+    if (a1 && a2 && a3 && !dup) {
+        println("  PASS: add/dedup");
+    } else {
+        println("  FAIL: add/dedup");
+    }
+    
+    println("\nTest 9: Has and size");
+    if (collections.setHas(s, "apple") && !collections.setHas(s, "grape") && collections.setSize(s) == 3) {
+        println("  PASS: has/size");
+    } else {
+        println("  FAIL: has/size");
+    }
+    
+    println("\nTest 10: Remove");
+    let rm = collections.setRemove(s, "banana");
+    if (rm && !collections.setHas(s, "banana") && collections.setSize(s) == 2) {
+        println("  PASS: remove");
+    } else {
+        println("  FAIL: remove");
+    }
+    
+    println("\nTest 11: Values");
+    println("  values: " + collections.setValues(s));
+    println("  PASS: values");
+    
+    println("\nTest 12: Clear and free");
+    collections.setClear(s);
+    if (collections.setSize(s) == 0 && collections.setFree(s)) {
+        println("  PASS: clear/free");
+    } else {
+        println("  FAIL: clear/free");
+    }
+}
+
+func testVector() {
+    println("\n--- Vector Tests ---\n");
+    
+    println("Test 13: Create Vector and push");
+    let v = collections.vecNew();
+    if (v >= 0) {
+        println("  PASS: Vector created");
+    } else {
+        println("  FAIL: Vector creation");
+    }
+    
+    collections.vecPush(v, "first");
+    collections.vecPush(v, "second");
+    collections.vecPush(v, "third");
+    if (collections.vecSize(v) == 3) {
+        println("  PASS: push/size");
+    } else {
+        println("  FAIL: push/size");
+    }
+    
+    println("\nTest 14: Get by index");
+    let v0 = collections.vecGet(v, 0);
+    let v1 = collections.vecGet(v, 1);
+    let v2 = collections.vecGet(v, 2);
+    if (v0 == "first" && v1 == "second" && v2 == "third") {
+        println("  PASS: get");
+    } else {
+        println("  FAIL: get");
+    }
+    
+    println("\nTest 15: Set by index");
+    collections.vecSet(v, 1, "SECOND");
+    if (collections.vecGet(v, 1) == "SECOND") {
+        println("  PASS: set");
+    } else {
+        println("  FAIL: set");
+    }
+    
+    println("\nTest 16: Pop");
+    let popped = collections.vecPop(v);
+    if (popped == "third" && collections.vecSize(v) == 2) {
+        println("  PASS: pop");
+    } else {
+        println("  FAIL: pop");
+    }
+    
+    println("\nTest 17: Contains");
+    if (collections.vecContains(v, "first") && !collections.vecContains(v, "third")) {
+        println("  PASS: contains");
+    } else {
+        println("  FAIL: contains");
+    }
+    
+    println("\nTest 18: Remove by index");
+    collections.vecPush(v, "A");
+    collections.vecPush(v, "B");
+    collections.vecRemove(v, 1);
+    if (collections.vecGet(v, 1) == "A" && collections.vecSize(v) == 3) {
+        println("  PASS: remove");
+    } else {
+        println("  FAIL: remove");
+    }
+    
+    println("\nTest 19: Capacity");
+    let cap = collections.vecCapacity(v);
+    let cur = collections.vecSize(v);
+    if (cap > 0) {
+        println("  PASS: capacity");
+    } else {
+        println("  FAIL: capacity");
+    }
+    
+    println("\nTest 20: Clear and free");
+    collections.vecClear(v);
+    if (collections.vecSize(v) == 0 && collections.vecFree(v)) {
+        println("  PASS: clear/free");
+    } else {
+        println("  FAIL: clear/free");
+    }
+}
+
+func main() {
+    println("=== Testing Collections ===\n");
+    testHashmap();
+    testHashset();
+    testVector();
+    println("\n=== All Collections Tests Complete ===");
+}

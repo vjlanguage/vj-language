@@ -1,0 +1,74 @@
+func makeLifoReader() -> func() -> int {
+    let mut observedValue = 0
+    defer observedValue = observedValue * 10 + 1
+    defer observedValue = observedValue * 10 + 2
+    return () => observedValue
+}
+
+func nestedScopeCleanup() -> int {
+    let mut observedValue = 0
+    {
+        defer observedValue = observedValue * 10 + 1
+        {
+            defer observedValue = observedValue * 10 + 2
+        }
+    }
+    return observedValue
+}
+
+func throwCleanup() -> int {
+    let mut observedValue = 0
+    try {
+        defer observedValue = observedValue * 10 + 1
+        defer observedValue = observedValue * 10 + 2
+        throw "defer"
+    }
+    catch (errorValue: string) {
+        if errorValue == "defer" {
+            observedValue = observedValue * 10 + 3
+        }
+    }
+    return observedValue
+}
+
+func finallyCleanup() -> int {
+    let mut observedValue = 0
+    try {
+        defer observedValue = observedValue + 1
+        observedValue = observedValue + 2
+    }
+    finally {
+        observedValue = observedValue * 10 + 3
+    }
+    return observedValue
+}
+
+func loopTransferCleanup() -> int {
+    let mut observedValue = 0
+    let mut stepValue = 0
+    while stepValue < 2 {
+        stepValue = stepValue + 1
+        {
+            defer observedValue = observedValue + 1
+            if stepValue == 1 {
+                continue
+            }
+            break
+        }
+    }
+    return observedValue
+}
+
+func main() -> int {
+    let reader = makeLifoReader()
+    assert(reader() == 21, "defer statements execute in LIFO order")
+    assert(nestedScopeCleanup() == 21,
+           "nested scope defer statements execute during scope cleanup")
+    assert(throwCleanup() == 213,
+           "defer statements execute before typed catch handling")
+    assert(finallyCleanup() == 33,
+           "defer and finally statements compose in the declared order")
+    assert(loopTransferCleanup() == 2,
+           "defer statements execute on loop continue and break transfers")
+    return 0
+}

@@ -1,0 +1,21 @@
+/// Regression: std.dispatch.tryCall0 must invoke function values loaded from arrays in native LLVM builds.
+/// Native codegen stores bare function pointers (ptr-to-int), not NaN-boxed tags.
+
+import arrays from "std.array";
+import dispatch from "std.dispatch";
+
+mut calls = 0;
+
+func targetFn() -> void {
+    calls = calls + 1;
+}
+
+func main() -> int {
+    mut handlers: [func() -> void] = [];
+    handlers = arrays.push(handlers, targetFn);
+    let handler = handlers[0];
+    let ok = dispatch.tryCall0(handler);
+    assert(ok, "std.dispatch.tryCall0 invokes array-stored native function");
+    assert(calls == 1, "std.dispatch.tryCall0 runs the stored handler");
+    return 0;
+}

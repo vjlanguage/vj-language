@@ -1,0 +1,12 @@
+struct Box {
+    value: int;
+}
+
+func main() -> int {
+    let box = Box { value: 42 };
+
+    assert(box.value == 42, "struct field should preserve the integer value");
+    assert(str(box.value) == "42", "struct field should stringify cleanly");
+
+    return 0;
+}

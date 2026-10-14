@@ -1,0 +1,23 @@
+func main() -> int {
+    let v0 = "zero";
+    let v1 = "one";
+    let v2 = "two";
+    let v3 = "three";
+    let v4 = "four";
+    let v5 = "five";
+    let v6 = "six";
+    let v7 = "seven";
+    let v8 = "eight";
+    let v9 = "nine";
+    let v10 = "ten";
+    let result = v9 + " " + v10;
+
+    assert(v0 == "zero", "first indexed binding preserves zero");
+    assert(v5 == "five", "middle indexed binding preserves five");
+    assert(v8 == "eight", "ninth indexed binding preserves eight");
+    assert(v9 == "nine", "tenth indexed binding preserves nine");
+    assert(v10 == "ten", "eleventh indexed binding preserves ten");
+    assert(result == "nine ten", "concatenation from high-index locals preserves order");
+
+    return 0;
+}

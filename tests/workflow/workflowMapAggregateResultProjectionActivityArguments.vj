@@ -1,0 +1,51 @@
+struct Order {
+    id: int,
+}
+
+struct Envelope<T> {
+    value: T,
+    history: [T],
+}
+
+struct Tree<T> {
+    value: T,
+    children: [Tree<T>],
+}
+
+activity mapEnvelopeProjectionActivity(value: any) -> Envelope<Order> effect external;
+
+activity mapTreeProjectionActivity(value: any) -> Tree<int> effect external;
+
+activity consumeEnvelopeValueId(value: int) effect external;
+
+activity consumeEnvelopeValueIdWith(value: int) effect external;
+
+activity consumeEnvelopeHistoryId(value: int) effect external;
+
+activity consumeEnvelopeHistoryIdWith(value: int) effect external;
+
+activity consumeTreeValue(value: int) effect external;
+
+activity consumeTreeValueWith(value: int) effect external;
+
+activity consumeTreeChild(value: Tree<int>) effect external;
+
+activity consumeTreeChildWith(value: Tree<int>) effect external;
+
+func release() {
+    input position: int;
+    input historyPosition: int;
+    input childPosition: int;
+    map item in records as envelopeValues:
+        mapEnvelopeProjectionActivity(item);
+    consumeEnvelopeValueId(envelopeValues[position].value.id);
+    consumeEnvelopeValueIdWith() with (envelopeValues[position].value.id);
+    consumeEnvelopeHistoryId(envelopeValues[position].history[historyPosition].id);
+    consumeEnvelopeHistoryIdWith() with (envelopeValues[position].history[historyPosition].id);
+    map item in records as treeValues:
+        mapTreeProjectionActivity(item);
+    consumeTreeValue(treeValues[position].value);
+    consumeTreeValueWith() with (treeValues[position].value);
+    consumeTreeChild(treeValues[position].children[childPosition]);
+    consumeTreeChildWith() with (treeValues[position].children[childPosition]);
+}

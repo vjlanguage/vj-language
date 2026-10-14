@@ -1,0 +1,37 @@
+enum GenericLeaf<T> {
+    Empty,
+    Value(T)
+}
+
+enum GenericEnvelope<T> {
+    Leaf(GenericLeaf<T>),
+    Pair(T, T)
+}
+
+func score(leaf: GenericLeaf<int>) -> int {
+    return match leaf {
+        GenericLeaf::Value(1) | GenericLeaf::Value(2) => 20,
+        GenericLeaf::Value(value) if value >= 3 && value <= 5 => 30,
+        GenericLeaf::Value(value) => value,
+        GenericLeaf::Empty => 0,
+        _ => 0
+    };
+}
+
+func nestedScore(envelope: GenericEnvelope<int>) -> int {
+    return match envelope {
+        GenericEnvelope::Leaf(GenericLeaf::Value(value)) if value >= 3 && value <= 5 => value,
+        GenericEnvelope::Pair(left, right) => left + right,
+        _ => 0
+    };
+}
+
+func main() -> int {
+    assert(score(GenericLeaf::Value(1)) == 20, "generic enum literal OR mismatch");
+    assert(score(GenericLeaf::Value(4)) == 30, "generic enum guard range mismatch");
+    assert(nestedScore(GenericEnvelope::Leaf(GenericLeaf::Value(5))) == 5,
+           "nested generic enum guard mismatch");
+    assert(nestedScore(GenericEnvelope::Pair(2, 3)) == 5,
+           "nested generic enum tuple mismatch");
+    return 0;
+}

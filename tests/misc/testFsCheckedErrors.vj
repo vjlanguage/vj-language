@@ -1,0 +1,34 @@
+import fs from "std.fs"
+
+func main() -> int {
+    mut readCode = ""
+    mut readOperation = ""
+    mut readDomain = ""
+    try {
+        fs.readChecked("/vj/path/that/does/not/exist")
+        assert(false, "readChecked should throw for a missing file")
+    } catch (error) {
+        let payload = error as object
+        readCode = payload.code as string
+        readOperation = payload.operation as string
+        readDomain = payload.domain as string
+    }
+    assert(readDomain == "fs", "filesystem error domain should be stable")
+    assert(readCode == "notFound", "missing read should map to notFound")
+    assert(readOperation == "read", "filesystem error operation should be stable")
+
+    mut listCode = ""
+    try {
+        fs.listDirChecked("/vj/path/that/does/not/exist")
+        assert(false, "listDirChecked should throw for a missing directory")
+    } catch (error) {
+        listCode = ((error as object).code) as string
+    }
+    assert(listCode == "notFound", "missing directory should map to notFound")
+
+    let temp = fs.tempFileChecked("vj-checked-", ".tmp")
+    assert(fs.writeChecked(temp, "checked"), "checked write should return true")
+    assert(fs.readChecked(temp) == "checked", "checked read should return content")
+    assert(fs.deleteChecked(temp), "checked delete should return true")
+    return 0
+}

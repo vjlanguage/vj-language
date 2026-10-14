@@ -1,0 +1,295 @@
+import json from "std/json"
+
+import {
+      AnyClosureBox,
+      CallbackBox,
+      discardAnyClosureArray,
+      consumeNestedAnyClosureArray,
+      discardNestedAnyClosureArray,
+      extractAnyCallback,
+      forward,
+      forwardAnyCallbackArray,
+      forwardAnyClosure,
+    forwardAnyClosureArray,
+    forwardNestedAnyClosureArray,
+    identity,
+    identityAnyClosure,
+    identityAnyClosureArray,
+    identityNestedAnyClosureArray,
+} from "./genericHigherOrderInferenceModuleHelper"
+
+func makeCallback(seed: int) -> func(int) -> int {
+    return (value: int) => value + seed
+}
+
+func makeAnyCallback(value: int?) -> func() -> any {
+    return () => value
+}
+
+func main() -> int {
+    let nullableBox: CallbackBox<int?> = CallbackBox {
+        value: null,
+        callback: makeCallback(7),
+    }
+    let nullableForwarded = forward(identity, nullableBox)
+    let nullableRecovered: CallbackBox<int?> = nullableForwarded
+    assert(nullableRecovered.value == null,
+           "nullable higher-order generic value mismatch")
+    assert(nullableRecovered.callback(5) == 12,
+           "nullable higher-order closure mismatch")
+
+    let unionBox: CallbackBox<int | string> = CallbackBox {
+        value: "union",
+        callback: makeCallback(8),
+    }
+    let unionForwarded = forward(identity, unionBox)
+    let unionRecovered: CallbackBox<int | string> = unionForwarded
+    assert(unionRecovered.value == "union",
+           "union higher-order generic value mismatch")
+    assert(unionRecovered.callback(5) == 13,
+           "union higher-order closure mismatch")
+
+    let nullableClosureBox: AnyClosureBox<int?> = AnyClosureBox {
+        value: null,
+        callback: makeAnyCallback(null),
+    }
+    let nullableClosureForwarded = forwardAnyClosure(identityAnyClosure, nullableClosureBox)
+    let nullableClosureRecovered: AnyClosureBox<int?> = nullableClosureForwarded
+    assert(nullableClosureRecovered.value == null,
+           "cross-module nullable closure aggregate value mismatch")
+    assert(nullableClosureRecovered.callback() == null,
+           "cross-module nullable closure capture mismatch")
+
+    let directAnyCallback: func() -> any = () => "direct"
+    assert(directAnyCallback() == "direct",
+           "direct string closure return through any mismatch")
+
+    let unionClosureBox: AnyClosureBox<int | string> = AnyClosureBox {
+        value: "union",
+        callback: () => "union",
+    }
+    let unionClosureForwarded = forwardAnyClosure(identityAnyClosure, unionClosureBox)
+    let unionClosureRecovered: AnyClosureBox<int | string> = unionClosureForwarded
+    assert(unionClosureRecovered.value == "union",
+           "cross-module union closure aggregate value mismatch")
+    assert(unionClosureRecovered.callback() == "union",
+           "cross-module union closure capture mismatch")
+
+    let closureArray: [AnyClosureBox<int?>] = [
+        AnyClosureBox {
+            value: 11,
+            callback: () => 11,
+        },
+        AnyClosureBox {
+            value: null,
+            callback: () => null,
+        },
+    ]
+    let forwardedClosureArray = forwardAnyClosureArray(identityAnyClosureArray, closureArray)
+    let mut recoveredClosureArray: [AnyClosureBox<int?>] = forwardedClosureArray
+    assert(recoveredClosureArray[0].value == 11,
+           "cross-module closure array value mismatch")
+    assert(recoveredClosureArray[0].callback() == 11,
+           "cross-module closure array non-null callback mismatch")
+    assert(recoveredClosureArray[1].value == null,
+           "cross-module closure array nullable value mismatch")
+    assert(recoveredClosureArray[1].callback() == null,
+           "cross-module closure array null callback mismatch")
+    recoveredClosureArray[0].value = 17
+    assert(recoveredClosureArray[0].value == 17,
+           "cross-module closure array recovered field mutation mismatch")
+
+    let unionNullableClosureArray: [AnyClosureBox<(int | string)?>] = [
+        AnyClosureBox {
+            value: "union-array",
+            callback: () => "union-array",
+        },
+        AnyClosureBox {
+            value: null,
+            callback: () => null,
+        },
+    ]
+    let forwardedUnionNullableClosureArray = forwardAnyClosureArray(identityAnyClosureArray, unionNullableClosureArray)
+    let mut recoveredUnionNullableClosureArray: [AnyClosureBox<(int | string)?>] = forwardedUnionNullableClosureArray
+    assert(recoveredUnionNullableClosureArray[0].value == "union-array",
+           "cross-module union nullable closure array value mismatch")
+    assert(recoveredUnionNullableClosureArray[0].callback() == "union-array",
+           "cross-module union nullable closure array callback mismatch")
+    assert(recoveredUnionNullableClosureArray[1].value == null,
+           "cross-module union nullable closure array null value mismatch")
+    assert(recoveredUnionNullableClosureArray[1].callback() == null,
+           "cross-module union nullable closure array null callback mismatch")
+    recoveredUnionNullableClosureArray[0].value = 19
+    assert(recoveredUnionNullableClosureArray[0].value == 19,
+           "cross-module union nullable closure array field mutation mismatch")
+
+    let nestedClosureArray: [[AnyClosureBox<int?>]] = [[
+        AnyClosureBox {
+            value: 23,
+            callback: () => 23,
+        },
+        AnyClosureBox {
+            value: null,
+            callback: () => null,
+        },
+    ]]
+    let forwardedNestedClosureArray = forwardNestedAnyClosureArray(
+        identityNestedAnyClosureArray,
+        nestedClosureArray,
+    )
+    let mut recoveredNestedClosureArray: [[AnyClosureBox<int?>]] = forwardedNestedClosureArray
+    assert(recoveredNestedClosureArray[0][0].value == 23,
+           "cross-module nested closure array value mismatch")
+    assert(recoveredNestedClosureArray[0][0].callback() == 23,
+           "cross-module nested closure array callback mismatch")
+    assert(recoveredNestedClosureArray[0][1].value == null,
+           "cross-module nested closure array null value mismatch")
+    assert(recoveredNestedClosureArray[0][1].callback() == null,
+           "cross-module nested closure array null callback mismatch")
+    recoveredNestedClosureArray[0][0].value = 29
+    assert(recoveredNestedClosureArray[0][0].value == 29,
+           "cross-module nested closure array field mutation mismatch")
+    let nestedClosureArrayClone: any = json.clone(recoveredNestedClosureArray)
+    assert(nestedClosureArrayClone == null,
+           "nested closure aggregate clone must be rejected")
+    assert(json.stringifyValue(recoveredNestedClosureArray) == "",
+           "nested closure aggregate serialization must be rejected")
+    assert(recoveredNestedClosureArray[0][0].callback() == 23,
+           "nested closure aggregate must survive clone rejection")
+    let consumedNestedClosureValue: any = consumeNestedAnyClosureArray(recoveredNestedClosureArray)
+    assert(consumedNestedClosureValue == 23,
+           "nested closure aggregate consumer result mismatch")
+    assert(recoveredNestedClosureArray[0][0].callback() == 23,
+           "nested closure aggregate consumer release lost callable")
+
+    let nestedUnionClosureArray: [[AnyClosureBox<(int | string)?>]] = [[
+        AnyClosureBox {
+            value: "nested-union",
+            callback: () => "nested-union",
+        },
+        AnyClosureBox {
+            value: null,
+            callback: () => null,
+        },
+    ]]
+    let recoveredNestedUnionClosureArray: [[AnyClosureBox<(int | string)?>]] = nestedUnionClosureArray
+    let consumedNestedUnionValue: any = consumeNestedAnyClosureArray(recoveredNestedUnionClosureArray)
+    assert(consumedNestedUnionValue == "nested-union",
+           "nested union closure aggregate consumer result mismatch")
+    assert(recoveredNestedUnionClosureArray[0][0].callback() == "nested-union",
+           "nested union closure aggregate consumer release lost callable")
+    assert(recoveredNestedUnionClosureArray[0][1].callback() == null,
+           "nested union closure aggregate null callable mismatch")
+
+    let nestedNullFirstClosureArray: [[AnyClosureBox<(int | string)?>]] = [[
+        AnyClosureBox {
+            value: null,
+            callback: () => null,
+        },
+        AnyClosureBox {
+            value: 41,
+            callback: () => 41,
+        },
+    ]]
+    let recoveredNestedNullFirstClosureArray: [[AnyClosureBox<(int | string)?>]] = nestedNullFirstClosureArray
+    let consumedNestedNullValue: any = consumeNestedAnyClosureArray(recoveredNestedNullFirstClosureArray)
+    assert(consumedNestedNullValue == null,
+           "nested nullable closure aggregate null consumer result mismatch")
+    assert(recoveredNestedNullFirstClosureArray[0][0].callback() == null,
+           "nested nullable closure aggregate null callable mismatch")
+    assert(recoveredNestedNullFirstClosureArray[0][1].callback() == 41,
+           "nested nullable closure aggregate sibling callable mismatch")
+    for iteration in 0..3 {
+        assert(discardNestedAnyClosureArray(recoveredNestedNullFirstClosureArray) == 1,
+               "nested nullable closure aggregate repeated discard mismatch")
+    }
+    assert(recoveredNestedNullFirstClosureArray[0][0].callback() == null,
+           "nested nullable closure aggregate lost null callable after discard")
+    assert(recoveredNestedNullFirstClosureArray[0][1].callback() == 41,
+           "nested nullable closure aggregate lost sibling callable after discard")
+
+    let capturedNestedOffset = 53
+    let capturedNestedClosureArray: [[AnyClosureBox<int?>]] = [[
+        AnyClosureBox {
+            value: null,
+            callback: () => capturedNestedOffset,
+        },
+    ]]
+    let recoveredCapturedNestedClosureArray: [[AnyClosureBox<int?>]] = capturedNestedClosureArray
+    let capturedClosureAlias: func() -> any = recoveredCapturedNestedClosureArray[0][0].callback
+    let capturedClosureAlias2: func() -> any = recoveredCapturedNestedClosureArray[0][0].callback
+    assert(discardNestedAnyClosureArray(recoveredCapturedNestedClosureArray) == 1,
+           "captured nested closure aggregate discard mismatch")
+    assert(capturedClosureAlias() == 53,
+           "captured nested closure alias lost after aggregate discard")
+    assert(capturedClosureAlias2() == 53,
+           "second captured nested closure alias lost after aggregate discard")
+    assert(recoveredCapturedNestedClosureArray[0][0].callback() == 53,
+           "captured nested closure environment lost after discard")
+    let capturedClosureAliases: [func() -> any] = [capturedClosureAlias, capturedClosureAlias2]
+    let recoveredCapturedClosureAliases: [func() -> any] = capturedClosureAliases
+    assert(recoveredCapturedClosureAliases[0]() == 53,
+           "first captured closure alias lost through array any recovery")
+    assert(recoveredCapturedClosureAliases[1]() == 53,
+           "second captured closure alias lost through array any recovery")
+    let forwardedCapturedClosureAliases: [func() -> any] =
+        forwardAnyCallbackArray(recoveredCapturedClosureAliases)
+    let forwardedClosureAlias0: func() -> any = forwardedCapturedClosureAliases[0]
+    let forwardedClosureAlias1: func() -> any = forwardedCapturedClosureAliases[1]
+    let recoveredForwardedCapturedClosureAliases: [func() -> any] = forwardedCapturedClosureAliases
+    let recoveredForwardedClosureAlias0: func() -> any =
+        recoveredForwardedCapturedClosureAliases[0]
+    let recoveredForwardedClosureAlias1: func() -> any =
+        recoveredForwardedCapturedClosureAliases[1]
+    let escapedCapturedClosureAlias0: func() -> any =
+        extractAnyCallback(recoveredForwardedCapturedClosureAliases, 0)
+    let escapedCapturedClosureAlias1: func() -> any =
+        extractAnyCallback(recoveredForwardedCapturedClosureAliases, 1)
+    assert(escapedCapturedClosureAlias0() == 53,
+           "escaped first captured closure alias failed before aggregate release")
+    assert(escapedCapturedClosureAlias1() == 53,
+           "escaped second captured closure alias failed before aggregate release")
+    let copiedForwardedCapturedClosureAliases: [func() -> any] =
+        forwardedCapturedClosureAliases
+    let copiedForwardedClosureAlias0: func() -> any =
+        copiedForwardedCapturedClosureAliases[0]
+    let copiedForwardedClosureAlias1: func() -> any =
+        copiedForwardedCapturedClosureAliases[1]
+    let recoveredClosureAlias0: func() -> any = recoveredCapturedClosureAliases[0]
+    let recoveredClosureAlias1: func() -> any = recoveredCapturedClosureAliases[1]
+    assert(discardAnyClosureArray(recoveredCapturedClosureAliases) == 1,
+           "captured closure alias array discard mismatch")
+    assert(discardAnyClosureArray(recoveredCapturedClosureAliases) == 1,
+           "repeated captured closure alias array discard mismatch")
+    assert(discardAnyClosureArray(recoveredCapturedClosureAliases) == 1,
+           "third captured closure alias array discard mismatch")
+    assert(discardAnyClosureArray(forwardedCapturedClosureAliases) == 1,
+           "forwarded captured closure alias array discard mismatch")
+    assert(discardAnyClosureArray(recoveredForwardedCapturedClosureAliases) == 1,
+           "any-recovered forwarded captured closure alias array discard mismatch")
+    assert(discardAnyClosureArray(copiedForwardedCapturedClosureAliases) == 1,
+           "copied forwarded captured closure alias array discard mismatch")
+    assert(recoveredClosureAlias0() == 53,
+           "first captured closure alias lost after callable array discard")
+    assert(recoveredClosureAlias1() == 53,
+           "second captured closure alias lost after callable array discard")
+    assert(forwardedClosureAlias0() == 53,
+           "forwarded first captured closure alias lost after callable array discard")
+    assert(forwardedClosureAlias1() == 53,
+           "forwarded second captured closure alias lost after callable array discard")
+    assert(recoveredForwardedClosureAlias0() == 53,
+           "any-recovered forwarded first captured closure alias lost after discard")
+    assert(recoveredForwardedClosureAlias1() == 53,
+           "any-recovered forwarded second captured closure alias lost after discard")
+    assert(copiedForwardedClosureAlias0() == 53,
+           "copied forwarded first captured closure alias lost after discard")
+    assert(copiedForwardedClosureAlias1() == 53,
+           "copied forwarded second captured closure alias lost after discard")
+    assert(escapedCapturedClosureAlias0() == 53,
+           "escaped first captured closure alias lost after parameter scope exit")
+    assert(escapedCapturedClosureAlias1() == 53,
+           "escaped second captured closure alias lost after parameter scope exit")
+    return 0
+}
+
+main()

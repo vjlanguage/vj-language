@@ -1,0 +1,19 @@
+/// Regression: json.objectSet must NaN-box integer values in native LLVM builds.
+/// Without boxing, small ints are mis-serialized as denormal floats (e.g. 5e-324).
+
+import json from "std.json";
+import string from "std.string";
+
+func main() -> int {
+    let payload = json.object();
+    let _ = json.objectSet(payload, "admin_user_count", 1);
+    let _ = json.objectSet(payload, "published_post_count", 3);
+    let text = json.stringifyValue(payload);
+
+    assert(string.indexOf(text, "5e-") < 0, "integers must not serialize as denormal floats");
+    assert(json.objectGetInt(payload, "admin_user_count") == 1, "admin_user_count round-trips as int");
+    assert(json.objectGetInt(payload, "published_post_count") == 3, "published_post_count round-trips as int");
+    assert(string.indexOf(text, "\"admin_user_count\":1") >= 0, "JSON text contains admin_user_count:1");
+    assert(string.indexOf(text, "\"published_post_count\":3") >= 0, "JSON text contains published_post_count:3");
+    return 0;
+}

@@ -1,0 +1,31 @@
+func echoInteger(value: int) -> int {
+    return value;
+}
+
+func echoAny(value: any) -> any { return value; }
+
+func checkInteger(value: int) -> bool {
+    let invoke: any = echoInteger;
+    let boxed: any = value;
+    assert(invoke(value) == value, "typed integer packs exactly at dynamic call");
+    assert(invoke(boxed) == value, "already-boxed integer is not repacked");
+    assert(echoAny(boxed) == value, "dynamic return preserves integer value");
+    return true;
+}
+
+func main() -> int {
+    let invoke: any = echoInteger;
+    assert(invoke(1) == 1, "positive integer dynamic entry");
+    assert(echoInteger(-1) == -1, "negative integer direct entry");
+    assert(invoke(-1) == -1, "negative integer dynamic entry");
+    assert(checkInteger(-140737488355328), "inline minimum");
+    assert(checkInteger(140737488355327), "inline maximum");
+    assert(checkInteger(-140737488355329), "below inline range");
+    assert(checkInteger(140737488355328), "above inline range");
+    assert(checkInteger(9223372036854775807), "signed maximum");
+    assert(checkInteger(-9223372036854775807 - 1), "signed minimum");
+    assert(checkInteger(9221683186994511873), "raw integer with a tag-like bit pattern");
+    return 0;
+}
+
+main();

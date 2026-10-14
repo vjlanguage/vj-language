@@ -1,0 +1,48 @@
+// Simplified web server test
+// (Actual HTTP server requires std.http module support)
+
+// Request struct
+struct Request {
+    method: string,
+    path: string
+}
+
+// Response struct
+struct Response {
+    status: int,
+    body: string
+}
+
+// Handle GET request
+func handleGet(path: string) -> Response {
+    return Response { status: 200, body: "GET " + path }
+}
+
+// Handle POST request
+func handlePost(path: string) -> Response {
+    return Response { status: 201, body: "Created at " + path }
+}
+
+// Route request
+func routeRequest(req: Request) -> Response {
+    if req.method == "GET" {
+        return handleGet(req.path)
+    } else if req.method == "POST" {
+        return handlePost(req.path)
+    } else {
+        return Response { status: 404, body: "Not Found" }
+    }
+}
+
+// Main demo
+func main() {
+    let req1 = Request { method: "GET", path: "/api/users" }
+    let res1 = routeRequest(req1)
+    println(res1.body)
+    
+    let req2 = Request { method: "POST", path: "/api/users" }
+    let res2 = routeRequest(req2)
+    println(res2.body)
+    
+    println("Completed successfully")
+}

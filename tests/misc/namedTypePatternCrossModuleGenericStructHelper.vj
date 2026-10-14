@@ -1,0 +1,7 @@
+export struct ImportedBox<T> {
+    value: T,
+}
+
+export func makeImportedBox() -> ImportedBox<int> {
+    return ImportedBox { value: 41 };
+}

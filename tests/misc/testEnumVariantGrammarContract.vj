@@ -1,0 +1,31 @@
+enum VariantContract {
+    Unit,
+    Tuple(int, string),
+    Record { code: int, label: string }
+}
+
+func main() -> int {
+    let unit = VariantContract::Unit
+    let tuple = VariantContract::Tuple(7, "ok")
+    let record = VariantContract::Record(9, "record")
+
+    let unitScore = match unit {
+        VariantContract::Unit => 1,
+        _ => 0
+    }
+    let tupleScore = match tuple {
+        VariantContract::Tuple(code, label) => code + len(label),
+        _ => 0
+    }
+    let recordScore = match record {
+        VariantContract::Record { code, label } => code,
+        _ => 0
+    }
+
+    assert(unitScore == 1, "unit enum variant contract")
+    assert(tupleScore == 9, "tuple enum variant contract")
+    assert(recordScore == 9, "struct enum variant contract")
+    return 0
+}
+
+main()

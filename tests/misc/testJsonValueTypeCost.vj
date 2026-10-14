@@ -1,0 +1,16 @@
+import json from "std.json";
+
+func main() -> int {
+    let objectValue = json.object();
+    for i in 0..2000 {
+        assert(json.valueType(null) == "null", "null type");
+        assert(json.valueType(true) == "bool", "bool type");
+        assert(json.valueType(42) == "int", "int type");
+        assert(json.valueType(1.25) == "float", "float type");
+        assert(json.valueType("text") == "string", "string type");
+        assert(json.valueType(objectValue) == "json", "json type");
+    }
+    return 0;
+}
+
+main();

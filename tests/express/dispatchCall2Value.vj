@@ -1,0 +1,10 @@
+import dispatch from "std.dispatch";
+
+func makeValue(_left: any, _right: any) -> int {
+    return 42;
+}
+
+func main() -> void {
+    let value = dispatch.call2Value(makeValue, 1, 2);
+    assert((value as int) == 42, "call2Value must preserve callable result");
+}

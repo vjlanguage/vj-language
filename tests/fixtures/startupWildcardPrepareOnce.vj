@@ -1,0 +1,13 @@
+mut prepareCount: int = 0;
+
+func __vj_prepare() {
+    prepareCount = prepareCount + 1;
+}
+
+func main() {
+    println("source-main");
+}
+
+func __vj_deserialize_main() {
+    println(prepareCount);
+}

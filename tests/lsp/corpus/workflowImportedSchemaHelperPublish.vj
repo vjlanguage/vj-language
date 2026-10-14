@@ -1,0 +1,11 @@
+import { ImportedCustomer as Customer } from "./importedCustomerSchema"
+
+import { ImportedAddress as Address } from "./importedAddressSchema"
+
+func makeCustomer(value: int) -> Customer {
+    return Customer { id: value, active: true, address: Address { city: "Singapore" }, tags: ["ready"] };
+}
+
+func release() {
+    publish makeCustomer(41) as published;
+}

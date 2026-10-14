@@ -1,0 +1,9 @@
+import json from "std.json"
+
+export func makeNumericState() -> any {
+    return {tiny: 1.5e-7, huge: 6.022e23, negativeZero: -0.0, negative: -42.75};
+}
+
+export func stringifyNumericState(state: any) -> string {
+    return json.stringifyValue(state);
+}

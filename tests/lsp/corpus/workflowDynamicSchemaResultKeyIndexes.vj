@@ -1,0 +1,16 @@
+struct Envelope {
+    payload: object,
+}
+
+func makeEnvelope() -> Envelope {
+    return Envelope { payload: {items: [[{value: 42, label: "ready"}]]} };
+}
+
+func release() {
+    input field: string;
+    input position: int;
+    input other: int;
+    output selected from makeEnvelope().payload[field][position][other];
+    publish makeEnvelope().payload[field][position][other] as published;
+    artifact packaged from makeEnvelope().payload[field][position][other];
+}

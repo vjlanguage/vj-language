@@ -1,0 +1,77 @@
+// @file 10Modules.vj
+// @brief Modules and imports (comprehensive working version)
+// @category Basic Examples
+//
+// This example demonstrates the module system with various import patterns.
+// === Importing from Standard Library ===
+import std.io;
+import std.math;
+import std.string;
+// === Selective Imports ===
+import std.math.{ PI, E, sqrt };
+
+func main() {
+    println("╔════════════════════════════════════════╗");
+    println("║       VJ Module System Demo            ║");
+    println("╚════════════════════════════════════════╝");
+    println("");
+    // === Basic Module Usage ===
+    println("=== Test 1: Basic I/O Module ===");
+    println("Successfully using std.io functions");
+    println("");
+    // === Math Module - Constants ===
+    println("=== Test 2: Math Constants ===");
+    println("PI = " + str(PI));
+    println("E = " + str(E));
+    println("PI + E = " + str(PI + E));
+    println("PI * E = " + str(PI * E));
+    println("");
+    // === Math Module - Functions ===
+    println("=== Test 3: Math Functions ===");
+    let sinPi2 = sin(PI / 2);
+    let cosPi = cos(PI);
+    println("sin(PI/2) = " + str(sinPi2));
+    println("cos(PI) = " + str(cosPi));
+    println("");
+    // === Advanced Math Operations ===
+    println("=== Test 4: Advanced Math ===");
+    let sqrtE = sqrt(E);
+    let absNeg = abs(-5);
+    let floorVal = floor(3.7);
+    let ceilVal = ceil(3.2);
+    println("sqrt(E) = " + str(sqrtE));
+    println("abs(-5) = " + str(absNeg));
+    println("floor(3.7) = " + str(floorVal));
+    println("ceil(3.2) = " + str(ceilVal));
+    println("");
+    // === String Module ===
+    println("=== Test 5: String Operations ===");
+    let str1 = "Hello";
+    let str2 = "Modules";
+    let combined = str1 + ", " + str2 + "!";
+    println("String: " + combined);
+    println("Length of 'Hello' = " + str(len(str1)));
+    println("Length of combined = " + str(len(combined)));
+    println("");
+    // === Complex Calculations ===
+    println("=== Test 6: Complex Calculations ===");
+    let calc1 = PI * sqrt(E);
+    let calc2 = sin(PI / 4) + cos(PI / 4);
+    let calc3 = abs(E - PI);
+    println("PI * sqrt(E) = " + str(calc1));
+    println("sin(PI/4) + cos(PI/4) = " + str(calc2));
+    println("abs(E - PI) = " + str(calc3));
+    println("");
+    // === Multiple Imports Usage ===
+    println("=== Test 7: Multi-Module Integration ===");
+    let message = "VJ Module System";
+    let msgLen = len(message);
+    let area = PI * 2;
+    println("Message: " + message);
+    println("Length: " + str(msgLen));
+    println("Calculated area: " + str(area));
+    println("");
+    println("╔════════════════════════════════════════╗");
+    println("║     All Module Tests Passed! ✓        ║");
+    println("╚════════════════════════════════════════╝");
+}

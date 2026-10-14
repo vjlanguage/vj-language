@@ -1,0 +1,39 @@
+/// VJLANG-PROP-2026-07-31-async-await — library-pressure product fixture.
+/// Shows the sequential server-style pipeline expressible with std.task today.
+/// The proposal argues this shape does not scale to cancel-scoped loops /
+/// try-flow composition without language suspension (see proposal §2).
+
+import task from "std/task";
+
+func fetchHealth() -> int {
+    return 200;
+}
+
+func fetchOrders(status: int) -> int {
+    if (status != 200) {
+        return -1;
+    }
+    return 3;
+}
+
+func fetchMetrics(orders: int) -> int {
+    return orders + 5;
+}
+
+func main() -> int {
+    let healthTask = task.spawn(fetchHealth);
+    let health = task.waitFor(healthTask, 1000) as int;
+    task.close(healthTask);
+
+    let ordersTask = task.spawn(() => fetchOrders(health));
+    let orders = task.waitFor(ordersTask, 1000) as int;
+    task.close(ordersTask);
+
+    let metricsTask = task.spawn(() => fetchMetrics(orders));
+    let metrics = task.waitFor(metricsTask, 1000) as int;
+    task.close(metricsTask);
+
+    assert(metrics == 8, "library pipeline sum");
+    println("ASYNC_AWAIT_LIBRARY_PRESSURE_OK");
+    return 0;
+}

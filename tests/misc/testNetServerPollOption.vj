@@ -1,0 +1,47 @@
+/// VM/native parity fixture for the optional network event boundary.
+import net from "std.net"
+import process from "std.process"
+import json from "std.json"
+import { Option } from "std.result"
+
+func main() -> int {
+    let server = net.listen("http://127.0.0.1:39281")
+    assert(server >= 0, "server should listen")
+
+    let client: any = process.spawn("/usr/bin/curl", ["-s", "--max-time", "2", "http://127.0.0.1:39281/health"])
+    assert(process.isProcess(client), "curl client should spawn")
+
+    mut seen = false
+    mut attempts = 0
+    while !seen && attempts < 20 {
+        let eventResult = net.serverPoll(server, 100)
+        if match eventResult {
+            Option::Some(_) => true,
+            _ => false,
+        } {
+            let event = match eventResult {
+                Option::Some(value) => value,
+                _ => "",
+            }
+            assert(event != "", "Some event must contain transport data")
+            let connId = json.getInt(event, "conn")
+            assert(net.serverReply(server, connId, 200,
+                                   "Content-Type: text/plain\r\n", "ok"),
+                   "event connection should accept a response")
+            seen = true
+        }
+        attempts = attempts + 1
+    }
+    assert(seen, "serverPoll should return Option::Some for a real request")
+    let clientStatus: any = process.waitFor(client, 2000)
+    assert((clientStatus as object).kind == "exited",
+           "curl should receive the response and exit")
+    assert(net.serverStop(server), "server should stop")
+
+    let absent = net.serverPoll(-1, 0)
+    assert(match absent {
+        Option::None => true,
+        _ => false,
+    }, "invalid server polling returns Option::None")
+    return 0
+}

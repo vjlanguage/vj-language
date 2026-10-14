@@ -1,0 +1,10 @@
+activity unstable() effect external;
+
+func canRetry() -> bool {
+    return true;
+}
+
+func release() {
+    retry max 3 backoff exponential jitter 10ms when canRetry():
+        unstable();
+}

@@ -1,0 +1,18 @@
+struct Order {
+    id: int,
+}
+
+struct Envelope<T> {
+    value: T,
+    history: [T],
+}
+
+type EnvelopeAlias<T> = Envelope<T>;
+
+activity normalizeEnvelope(value: EnvelopeAlias<Order>) -> EnvelopeAlias<Order> effect external;
+
+func release() {
+    input payload: EnvelopeAlias<Order>;
+    map item in records as normalized:
+        normalizeEnvelope(payload);
+}

@@ -1,0 +1,7 @@
+import { leafOrderValue } from "./globalInitOrderLeaf";
+
+let supportOrderBase = leafOrderValue() + 1;
+
+export func supportOrderValue() -> int {
+    return supportOrderBase;
+}

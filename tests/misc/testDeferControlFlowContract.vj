@@ -1,0 +1,37 @@
+func returnSnapshot() -> int {
+    let mut value = 1;
+    defer value = 2;
+    return value == 1 ? 0 : 1;
+}
+
+func loopCleanup() -> int {
+    let mut observed = 0;
+    let mut step = 0;
+    while step < 2 {
+        step = step + 1;
+        defer observed = observed + 1;
+        if step == 1 {
+            continue;
+        }
+        break;
+    }
+    return observed == 2 ? 0 : 1;
+}
+
+func returnThroughFinally() -> int {
+    let mut value = 0;
+    try {
+        defer value = value + 1;
+        return value;
+    }
+    finally {
+        value = value + 10;
+    }
+}
+
+func main() -> int {
+    assert(returnSnapshot() == 0, "defer should preserve the return snapshot");
+    assert(loopCleanup() == 0, "defer should run on loop control-flow exits");
+    assert(returnThroughFinally() == 0, "defer and finally should preserve return flow");
+    return 0;
+}

@@ -1,0 +1,6 @@
+/// Standard library markdown module — CommonMark/GFM rendering via cmark-gfm.
+
+/// Render markdown source to HTML using cmark-gfm with core GFM extensions enabled.
+export func renderHtml(source: string) -> string {
+    return _markdown_render_html(source);
+}

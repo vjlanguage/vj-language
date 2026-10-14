@@ -1,0 +1,53 @@
+/// @file 08EnumsMatchFinal.vj
+/// @brief Complete enum pattern matching test
+/// @category Basic Examples
+enum Color {
+    Red,
+    Green,
+    Blue,
+    Yellow
+}
+
+enum Status {
+    Success,
+    Failed,
+    Pending
+}
+
+func main() {
+    println("=== Enum Pattern Matching ===\n");
+    // Test 1: Match on enum values
+    let color = Color::Blue;
+    let colorName = match color {
+        Color::Red => "red",
+        Color::Green => "green",
+        Color::Blue => "blue",
+        Color::Yellow => "yellow",
+        _ => "unknown"
+    };
+    println("Color: " + colorName);
+    // Test 2: Match on different enum
+    let status = Status::Success;
+    let statusMsg = match status {
+        Status::Success => "Operation succeeded!",
+        Status::Failed => "Operation failed!",
+        Status::Pending => "Operation pending...",
+        _ => "Unknown status"
+    };
+    println("Status: " + statusMsg);
+    // Test 3: Match on integers
+    let num = 42;
+    let numCategory = match num {
+        0 => "zero",
+        1 => "one",
+        42 => "the answer",
+        100 => "century",
+        _ => "some number"
+    };
+    println("Number: " + numCategory);
+    println("\n=== All Tests Passed! ===");
+    println("✓ Enum pattern matching works");
+    println("✓ Integer pattern matching works");
+    println("✓ Wildcard patterns work");
+    println("✓ Match expressions execute correctly!");
+}

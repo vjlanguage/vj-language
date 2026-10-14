@@ -1,0 +1,11 @@
+import io from "std.io"
+import strings from "std.string"
+func main() -> int {
+    io.print("FORWARD_NAMESPACE_" + strings.fromInt(numbers::value()))
+    return 0
+}
+mod numbers {
+    pub func value() {
+        return 41
+    }
+}

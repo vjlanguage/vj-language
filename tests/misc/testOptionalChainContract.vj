@@ -1,0 +1,15 @@
+func main() -> int {
+    let row = { field: 17, nested: { name: "vj" } }
+    assert(row?.field == 17, "optional chain on a present object reads the field")
+
+    let missing: any = null
+    assert(missing?.field == null, "optional chain on null yields null")
+
+    let nested = row?.nested?.name
+    assert(nested == "vj", "chained optional member access should preserve nested values")
+
+    let absentNested = { nested: null }
+    assert(absentNested?.nested?.name == null, "optional chain should short-circuit on null mid-chain")
+
+    return 0
+}

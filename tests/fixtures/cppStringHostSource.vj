@@ -1,0 +1,18 @@
+import strings from "std.string";
+
+func main() -> int {
+    if strings.len("Aé😀") != 3 { return 1; }
+    if strings.byteLen("Aé😀") != 7 { return 2; }
+    if strings.substring("Aé😀", 1, 2) != "é" { return 3; }
+    if strings.indexOf("Aé😀", "😀") != 2 { return 4; }
+    if strings.toLower("ÉΣ") != "éσ" { return 5; }
+    if strings.toUpper("éσ") != "ÉΣ" { return 6; }
+    if strings.trim("　hello　") != "hello" { return 7; }
+    let parts = strings.split("Aé😀", "");
+    if parts.length != 3 || parts[1] != "é" { return 8; }
+    if strings.replace("aaa", "a", "z") != "zzz" { return 9; }
+    if strings.fromInt(-42) != "-42" { return 10; }
+    if !strings.startsWith("hello", "he") || !strings.endsWith("hello", "lo") { return 11; }
+    if !strings.contains("hello", "ell") { return 12; }
+    return 42;
+}

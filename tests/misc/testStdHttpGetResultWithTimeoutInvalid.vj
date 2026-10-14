@@ -1,0 +1,12 @@
+import { Result } from "std.result"
+import std.http as http
+
+func main() -> int {
+    let result = http.getResultWithTimeout("http://127.0.0.1:18125/body", -1)
+    return match result {
+        Result::Ok(_) => 1,
+        Result::Err(error) => error.domain == "net" && error.code == "invalidArgument" &&
+            error.operation == "httpGet" ? 0 : 2,
+        _ => 3,
+    }
+}

@@ -1,0 +1,11 @@
+/// P3-04 public std.fs.delete effect propagation: legacy removal is mutating and blocking.
+
+import std.fs as fs
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-std-fs-delete-effect-", ".tmp")
+    assert(fs.writeChecked(path, "delete"), "delete fixture file must be created")
+    assert(fs.delete(path), "delete must remove the fixture file")
+    assert(!fs.exists(path), "delete must remove the fixture path")
+    return 0
+}

@@ -1,0 +1,79 @@
+/// Express-shaped middleware benchmark on the maintained std.http boundary.
+///
+/// The benchmark keeps the middleware layer semantically identical to the
+/// Node control while using the current typed router and HTTP service.
+import env from "std.env";
+import json from "std.json";
+import { JsonField, JsonValue } from "std.jsonValue";
+import httpRouter from "std.httpRouter";
+import { Middleware, PathParameter, Route } from "std.httpRouter";
+import { Handler } from "std.http";
+import { Header, Request, Response, ServerConfig } from "std.httpTypes";
+import string from "std.string";
+
+func passthrough(next: Handler) -> Handler {
+    return (request: Request) => next(request);
+}
+
+async func health(_request: Request, _parameters: [PathParameter]) -> Response {
+    return Response { status: 200, headers: [], body: "{\"status\":\"ok\"}" };
+}
+
+async func item(_request: Request, parameters: [PathParameter]) -> Response {
+    let id = httpRouter.parameter(parameters, "id");
+    let payload = JsonValue::Object([
+        JsonField { key: "id", value: JsonValue::String(id) },
+        JsonField { key: "status", value: JsonValue::String("ok") },
+    ]);
+    return Response { status: 200, headers: [], body: json.stringifyValue(payload) };
+}
+
+async func echo(request: Request, _parameters: [PathParameter]) -> Response {
+    if !json.isValid(request.body) {
+        return Response {
+            status: 400,
+            headers: [Header { name: "content-type", value: "application/json" }],
+            body: "{\"error\":\"invalid_request\"}",
+        };
+    }
+    let value = json.parseValue(request.body);
+    let name = match json.objectGet(value, "name") {
+        JsonValue::String(text) => text,
+        _ => "",
+    };
+    let payload = JsonValue::Object([
+        JsonField { key: "echo", value: JsonValue::String(name) },
+        JsonField { key: "status", value: JsonValue::String("ok") },
+    ]);
+    return Response { status: 200, headers: [], body: json.stringifyValue(payload) };
+}
+
+func benchmarkPort() -> int {
+    let raw = string.trim(env.get("BENCHMARK_PORT"));
+    if string.len(raw) == 0 { return 39222; }
+    mut value = 0;
+    let digits = "0123456789";
+    mut index = 0;
+    while index < string.len(raw) {
+        let ch = string.substring(raw, index, index + 1);
+        let digit = string.indexOf(digits, ch);
+        if digit < 0 { return 39222; }
+        value = value * 10 + digit;
+        index = index + 1;
+    }
+    return value > 0 ? value : 39222;
+}
+
+async func main() -> void {
+    let routes = [
+        Route { method: "GET", pattern: "/health", handler: health },
+        Route { method: "GET", pattern: "/api/items/:id", handler: item },
+        Route { method: "POST", pattern: "/api/echo", handler: echo },
+    ];
+    let middleware: [Middleware] = [passthrough];
+    await httpRouter.serveWithMiddleware(
+        ServerConfig { host: "127.0.0.1", port: benchmarkPort(), maxRequestBodyBytes: 1048576 },
+        routes,
+        middleware,
+    );
+}

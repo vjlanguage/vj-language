@@ -1,0 +1,4 @@
+func release() {
+    input enabled: bool;
+    output result from enabled;
+}

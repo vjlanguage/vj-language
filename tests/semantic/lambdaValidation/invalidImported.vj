@@ -1,0 +1,6 @@
+import { createDirectory } from "std.fs";
+import { unused } from "./invalidDependency";
+func main() -> int {
+    createDirectory("zig-out/performance/cpp-startup-validation-2026-10-02/lambdaValidationEntryReached");
+    return 42;
+}

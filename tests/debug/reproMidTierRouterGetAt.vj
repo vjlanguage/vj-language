@@ -1,0 +1,78 @@
+import string from "std.string";
+import array from "std.array";
+import { Router, createRouter } from "vj-express/routerCore";
+import { addRouteFn, matchRouteInfo } from "vj-express/router";
+import { Request } from "vj-express/request";
+import { Response } from "vj-express/response";
+
+func noopHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func buildRouter(routeCount: int) -> Router {
+    let mut router = createRouter();
+    let mut i = 0;
+    while i < routeCount {
+        let mut path = string.concat("/route", string.str(i));
+        router = addRouteFn(router, "GET", path, noopHandler);
+        i = i + 1;
+    }
+    return router;
+}
+
+func buildParamRouter(routeCount: int) -> Router {
+    let mut router = createRouter();
+    let mut i = 0;
+    while i < routeCount {
+        let path = string.concat("/users/", string.str(i));
+        path = string.concat(path, "/:id");
+        router = addRouteFn(router, "GET", path, noopHandler);
+        i = i + 1;
+    }
+    return router;
+}
+
+func profileRouteCount(routeCount: int) -> void {
+    let mut router = buildRouter(routeCount);
+    let mut target = string.concat("/route", string.str(routeCount - 1));
+    let mut initial = matchRouteInfo(router, "GET", target);
+    assert(initial.matched, "route count profile keeps match");
+    let mut i = 0;
+    while i < 250 {
+        let _ = matchRouteInfo(router, "GET", target);
+        i = i + 1;
+    }
+}
+
+func profileParamRoutes(routeCount: int) -> void {
+    let mut router = buildParamRouter(routeCount);
+    let mut target = string.concat("/users/", string.str(routeCount - 1));
+    target = string.concat(target, "/123");
+    let mut initial = matchRouteInfo(router, "GET", target);
+    assert(initial.matched, "param route profile keeps match");
+    let mut i = 0;
+    while i < 250 {
+        let _ = matchRouteInfo(router, "GET", target);
+        i = i + 1;
+    }
+}
+
+let mut routeCountInputs = [1, 10, 50, 100];
+let mut paramRouteInputs = [1, 5, 20];
+
+func main() -> int {
+    let mut i = 0;
+    while i < array.len(routeCountInputs) {
+        profileRouteCount(routeCountInputs[i]);
+        i = i + 1;
+    }
+    i = 0;
+    while i < array.len(paramRouteInputs) {
+        profileParamRoutes(paramRouteInputs[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+main();

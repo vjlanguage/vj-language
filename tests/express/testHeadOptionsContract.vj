@@ -1,0 +1,205 @@
+/// Regression: canonical Express method surface includes explicit HEAD/OPTIONS
+/// registration plus automatic OPTIONS negotiation for routable paths.
+
+import string from "std/string";
+import json from "std/json";
+import net from "std/net";
+import { App, createApp } from "vj-express/app";
+import {
+    getRoute, headRoute, optionsRoute, useErrorMiddleware
+} from "vj-express/appRoutes";
+import { dispatchRequest } from "vj-express/appServer";
+import { allowedMethodsList } from "vj-express/router";
+import { HttpError } from "vj-express/errorCore";
+import { Request } from "vj-express/request";
+import { Response } from "vj-express/response";
+import { sendText } from "vj-express/responseCore";
+
+let mut getCalls = 0;
+let mut headCalls = 0;
+let mut optionsCalls = 0;
+let mut errorCalls = 0;
+let mut lastErrorCode = "";
+let mut lastErrorDetails = null;
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected, label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func resetState() -> void {
+    getCalls = 0;
+    headCalls = 0;
+    optionsCalls = 0;
+    errorCalls = 0;
+    lastErrorCode = "";
+    lastErrorDetails = null;
+}
+
+func arrayContains(values: [string], expected: string) -> bool {
+    let mut i = 0;
+    while i < len(values) {
+        if values[i] == expected {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+func getHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = sendText(res, "get docs body");
+    getCalls = getCalls + 1;
+}
+
+func headHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = sendText(res, "head docs body");
+    headCalls = headCalls + 1;
+}
+
+func optionsHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    optionsCalls = optionsCalls + 1;
+}
+
+func errorHandler(err: HttpError, req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    errorCalls = errorCalls + 1;
+    lastErrorCode = err.code;
+    lastErrorDetails = err.details;
+}
+
+func makeHttpEvent(method: string, path: string) -> string {
+    return "{\"type\":\"http\",\"method\":\"" + method + "\",\"uri\":\"" + path + "\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}";
+}
+
+func buildGetOnlyApp() -> App {
+    let app = createApp();
+    let app2 = useErrorMiddleware(app, errorHandler);
+    return getRoute(app2, "/docs", getHandler);
+}
+
+func buildHeadBeforeGetApp() -> App {
+    let app = createApp();
+    let app2 = useErrorMiddleware(app, errorHandler);
+    let app3 = headRoute(app2, "/docs", headHandler);
+    let app4 = getRoute(app3, "/docs", getHandler);
+    return optionsRoute(app4, "/docs", optionsHandler);
+}
+
+func buildHeadAfterGetApp() -> App {
+    let app = createApp();
+    let app2 = useErrorMiddleware(app, errorHandler);
+    let app3 = getRoute(app2, "/docs", getHandler);
+    let app4 = headRoute(app3, "/docs", headHandler);
+    return optionsRoute(app4, "/docs", optionsHandler);
+}
+
+func testAllowedMethodsIncludeSyntheticHeadAndOptions() -> void {
+    resetState();
+    let app = buildGetOnlyApp();
+    let methods = allowedMethodsList(app.router, "/docs");
+    expectEqualInt("GET-only route exposes synthetic method set size", len(methods), 3);
+    expectTrue("GET-only route exposes GET", arrayContains(methods, "GET"));
+    expectTrue("GET-only route exposes synthetic HEAD", arrayContains(methods, "HEAD"));
+    expectTrue("GET-only route exposes synthetic OPTIONS", arrayContains(methods, "OPTIONS"));
+}
+
+func testOptionsUsesAutomaticNegotiationWhenNoExplicitRouteExists() -> void {
+    resetState();
+    let app = buildGetOnlyApp();
+    let handled = dispatchRequest(app, makeHttpEvent("OPTIONS", "/docs"));
+    expectTrue("automatic OPTIONS dispatch returns", handled);
+    expectEqualInt("automatic OPTIONS does not execute GET handler", getCalls, 0);
+    expectEqualInt("automatic OPTIONS does not execute error handler", errorCalls, 0);
+}
+
+func testHeadFallsBackToGetWhenNoExplicitHeadExists() -> void {
+    resetState();
+    let app = buildGetOnlyApp();
+    let handled = dispatchRequest(app, makeHttpEvent("HEAD", "/docs"));
+    expectTrue("implicit HEAD dispatch returns", handled);
+    expectEqualInt("implicit HEAD reuses GET handler once", getCalls, 1);
+    expectEqualInt("implicit HEAD does not execute explicit HEAD handler", headCalls, 0);
+    expectEqualInt("implicit HEAD does not enter error handler", errorCalls, 0);
+    expectEqual("implicit HEAD sends empty body", net.responseBody(1, 1), "");
+    expectEqualInt("implicit HEAD keeps success status", net.responseStatus(1, 1), 200);
+}
+
+func testExplicitHeadRegisteredBeforeGetWins() -> void {
+    resetState();
+    let app = buildHeadBeforeGetApp();
+    let methods = allowedMethodsList(app.router, "/docs");
+    expectEqualInt("explicit method app keeps deduped method set size", len(methods), 3);
+    expectTrue("explicit method app exposes GET", arrayContains(methods, "GET"));
+    expectTrue("explicit method app exposes HEAD", arrayContains(methods, "HEAD"));
+    expectTrue("explicit method app exposes OPTIONS", arrayContains(methods, "OPTIONS"));
+
+    let headHandled = dispatchRequest(app, makeHttpEvent("HEAD", "/docs"));
+    expectTrue("explicit HEAD dispatch returns", headHandled);
+    expectEqualInt("explicit HEAD handler runs once", headCalls, 1);
+    expectEqualInt("GET handler not reused when explicit HEAD exists", getCalls, 0);
+    expectEqual("explicit HEAD sends empty body", net.responseBody(1, 1), "");
+    expectEqualInt("explicit HEAD keeps success status", net.responseStatus(1, 1), 200);
+
+    let optionsHandled = dispatchRequest(app, makeHttpEvent("OPTIONS", "/docs"));
+    expectTrue("explicit OPTIONS dispatch returns", optionsHandled);
+    expectEqualInt("explicit OPTIONS handler runs once", optionsCalls, 1);
+}
+
+func testHeadRegisteredAfterGetPrefersExplicitHead() -> void {
+    resetState();
+    let app = buildHeadAfterGetApp();
+    let handled = dispatchRequest(app, makeHttpEvent("HEAD", "/docs"));
+    expectTrue("late HEAD dispatch still returns", handled);
+    expectEqualInt("late HEAD prefers explicit HEAD handler", headCalls, 1);
+    expectEqualInt("late HEAD does not reuse earlier GET handler", getCalls, 0);
+    expectEqualInt("late HEAD does not enter error handler", errorCalls, 0);
+}
+
+func testMethodNotAllowedDetailsFollowPublicMethodSurface() -> void {
+    resetState();
+    let app = buildGetOnlyApp();
+    let handled = dispatchRequest(app, makeHttpEvent("POST", "/docs"));
+    expectTrue("POST against GET-only route dispatch returns", handled);
+    expectEqualInt("method-not-allowed enters error handler once", errorCalls, 1);
+    expectEqual("method-not-allowed code propagated", lastErrorCode, "METHOD_NOT_ALLOWED");
+    let allowed = json.objectGet(lastErrorDetails, "allowed_methods");
+    expectTrue("allowed_methods stays a native array", json.nodeType(allowed) == "array");
+    expectEqualInt("allowed_methods includes GET/HEAD/OPTIONS", json.arrayLength(allowed), 3);
+    expectEqual("allowed_methods[0] keeps GET first", json.arrayGetString(allowed, 0), "GET");
+    expectTrue("allowed_methods includes HEAD", json.arrayGetString(allowed, 1) == "HEAD" || json.arrayGetString(allowed, 2) == "HEAD");
+    expectTrue("allowed_methods includes OPTIONS", json.arrayGetString(allowed, 1) == "OPTIONS" || json.arrayGetString(allowed, 2) == "OPTIONS");
+}
+
+func testHeadNotFoundKeepsEmptyErrorBody() -> void {
+    resetState();
+    let app = buildGetOnlyApp();
+    let handled = dispatchRequest(app, makeHttpEvent("HEAD", "/missing"));
+    expectTrue("HEAD missing route dispatch returns", handled);
+    expectEqualInt("HEAD missing route enters error handler once", errorCalls, 1);
+    expectEqual("HEAD missing route keeps empty body", net.responseBody(1, 1), "");
+    expectEqualInt("HEAD missing route keeps 404 status", net.responseStatus(1, 1), 404);
+}
+
+func main() -> int {
+    testAllowedMethodsIncludeSyntheticHeadAndOptions();
+    testOptionsUsesAutomaticNegotiationWhenNoExplicitRouteExists();
+    testHeadFallsBackToGetWhenNoExplicitHeadExists();
+    testExplicitHeadRegisteredBeforeGetWins();
+    testHeadRegisteredAfterGetPrefersExplicitHead();
+    testMethodNotAllowedDetailsFollowPublicMethodSurface();
+    testHeadNotFoundKeepsEmptyErrorBody();
+    return 0;
+}

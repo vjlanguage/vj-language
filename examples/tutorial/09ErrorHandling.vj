@@ -1,0 +1,169 @@
+/// @file 09ErrorHandling.vj
+/// @brief Error handling patterns in VJ (simplified version)
+/// @category Basic Examples
+///
+/// This example demonstrates error handling using enums and pattern matching.
+/// Note: Using simple enums without data until variant data IR is implemented.
+/// Simple error code enum
+enum ErrorCode {
+    Success,
+    NotFound,
+    PermissionDenied,
+    InvalidInput,
+    IoError
+}
+
+/// Simple result enum (without generic data)
+enum SimpleResult {
+    Ok,
+    Err
+}
+
+/// HTTP status codes
+enum HttpStatus {
+    Success, // 200
+    NotFound, // 404
+    Unauthorized, // 401
+    ServerError // 500
+}
+
+func errorToString(code: ErrorCode) -> string {
+    return match code {
+        ErrorCode::Success => "Success",
+        ErrorCode::NotFound => "File not found",
+        ErrorCode::PermissionDenied => "Permission denied",
+        ErrorCode::InvalidInput => "Invalid input",
+        ErrorCode::IoError => "IO error"
+    };
+}
+
+func httpStatusCode(status: HttpStatus) -> int {
+    return match status {
+        HttpStatus::Success => 200,
+        HttpStatus::NotFound => 404,
+        HttpStatus::Unauthorized => 401,
+        HttpStatus::ServerError => 500
+    };
+}
+
+func simulateFileRead(pathId: int) -> ErrorCode {
+    // Simulate different outcomes based on pathId
+    return match pathId {
+        0 => ErrorCode::InvalidInput,
+        1 => ErrorCode::Success,
+        2 => ErrorCode::NotFound,
+        3 => ErrorCode::PermissionDenied,
+        _ => ErrorCode::IoError
+    };
+}
+
+// Empty path
+// Valid file
+// File doesn't exist
+// Access denied
+// Other errors
+func handleError(err: ErrorCode) -> string {
+    return match err {
+        ErrorCode::Success => "[OK] Operation succeeded",
+        ErrorCode::NotFound => "[ERROR] Resource not found",
+        ErrorCode::PermissionDenied => "[DENIED] Access denied",
+        ErrorCode::InvalidInput => "[WARN] Invalid input provided",
+        ErrorCode::IoError => "[FAIL] IO operation failed"
+    };
+}
+
+func main() {
+    println("╔═══════════════════════════════════════════╗");
+    println("║     Error Handling with Enums             ║");
+    println("╚═══════════════════════════════════════════╝\n");
+    // === Pattern 1: Error Code Matching ===
+    println("📋 Pattern 1: Error Code Handling");
+    println("───────────────────────────────────────────");
+    let result1 = simulateFileRead(1);
+    println("Path 1: " + errorToString(result1));
+    println("       " + handleError(result1));
+    let result2 = simulateFileRead(2);
+    println("Path 2: " + errorToString(result2));
+    println("       " + handleError(result2));
+    let result3 = simulateFileRead(3);
+    println("Path 3: " + errorToString(result3));
+    println("       " + handleError(result3));
+    let result0 = simulateFileRead(0);
+    println("Path 0: " + errorToString(result0));
+    println("       " + handleError(result0));
+    println("");
+    // === Pattern 2: HTTP Status Handling ===
+    println("🌐 Pattern 2: HTTP Status Codes");
+    println("───────────────────────────────────────────");
+    let status1 = HttpStatus::Success;
+    let code1 = httpStatusCode(status1);
+    print("Success: ");
+    println(str(code1));
+    let status2 = HttpStatus::NotFound;
+    let code2 = httpStatusCode(status2);
+    print("Not Found: ");
+    println(str(code2));
+    let status3 = HttpStatus::Unauthorized;
+    let code3 = httpStatusCode(status3);
+    print("Unauthorized: ");
+    println(str(code3));
+    let status4 = HttpStatus::ServerError;
+    let code4 = httpStatusCode(status4);
+    print("Server Error: ");
+    println(str(code4));
+    println("");
+    // === Pattern 3: Chained Error Checks ===
+    println("🔗 Pattern 3: Chained Error Handling");
+    println("───────────────────────────────────────────");
+    let primaryResult = simulateFileRead(2);
+    let fallbackResult = simulateFileRead(1);
+    let message = match primaryResult {
+        ErrorCode::Success => "Primary source loaded",
+        ErrorCode::NotFound => match fallbackResult {
+            ErrorCode::Success => "Loaded from fallback",
+            _ => "All sources failed"
+        },
+        _ => "Error: " + errorToString(primaryResult)
+    };
+    println("Result: " + message);
+    println("");
+    // === Pattern 4: Error Recovery ===
+    println("🔄 Pattern 4: Error Recovery");
+    println("───────────────────────────────────────────");
+    let riskyOp = simulateFileRead(4);
+    let recovered = match riskyOp {
+        ErrorCode::Success => SimpleResult::Ok,
+        ErrorCode::NotFound => SimpleResult::Ok,
+        ErrorCode::PermissionDenied => SimpleResult::Err,
+        ErrorCode::InvalidInput => SimpleResult::Ok,
+        ErrorCode::IoError => SimpleResult::Err
+    };
+    // Can recover from NotFound
+    // Can't recover
+    // Can retry with valid input
+    // Can't recover
+    let recoveryMsg = match recovered {
+        SimpleResult::Ok => "[OK] Recovered from error",
+        SimpleResult::Err => "[ERROR] Unrecoverable error"
+    };
+    println("Recovery: " + recoveryMsg);
+    println("");
+    // === Summary ===
+    println("╔═══════════════════════════════════════════╗");
+    println("║  ✨ Error Handling Features ✨            ║");
+    println("╠═══════════════════════════════════════════╣");
+    println("║  ✅ Enum-based error codes                ║");
+    println("║  ✅ Pattern matching on errors            ║");
+    println("║  ✅ Error message generation              ║");
+    println("║  ✅ Nested match for fallback logic       ║");
+    println("║  ✅ Error recovery patterns               ║");
+    println("║  ✅ HTTP status code mapping              ║");
+    println("╠═══════════════════════════════════════════╣");
+    println("║  ⏳ TODO: Enum variants with data         ║");
+    println("║  ⏳ TODO: Generic Result<T,E> type        ║");
+    println("║  ⏳ TODO: ? operator for propagation      ║");
+    println("║  ⏳ TODO: .unwrap() and .map() methods    ║");
+    println("╚═══════════════════════════════════════════╝");
+    println("");
+    println("🎉 Error handling patterns working!");
+}

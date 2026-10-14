@@ -1,0 +1,9 @@
+import io from "std.io"
+func invalid(flag: bool) {
+    if flag { return; }
+    return 7
+}
+func main() -> int {
+    io.print("FORBIDDEN_UNIT_EFFECT")
+    return 0
+}

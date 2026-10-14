@@ -1,0 +1,11 @@
+struct Point {
+    x: int
+    y: int
+}
+
+func main() -> int {
+    mut p = Point { x: 1, y: 2 };
+    // Break here; DAP expands `p` and edits field `x`.
+    let probe = p.x;
+    return p.x + p.y;
+}

@@ -1,0 +1,15 @@
+import string from "std.string";
+import { BlogConfig } from "vjblog/config/app";
+import security from "vjblog/src/api/security";
+
+export func runWithApplication(_app: any, config: BlogConfig) -> void {
+    let headers = security.securityHeadersForEnvironment("production");
+    assert(string.indexOf(headers, "Content-Security-Policy") < 0, "security contract does not emit Content-Security-Policy");
+    assert(string.indexOf(headers, "X-Content-Type-Options: nosniff") >= 0, "security contract includes nosniff");
+    assert(string.indexOf(headers, "X-Frame-Options: SAMEORIGIN") >= 0, "security contract includes frame protection");
+    assert(string.indexOf(headers, "Referrer-Policy: strict-origin-when-cross-origin") >= 0, "security contract includes referrer policy");
+    assert(string.indexOf(headers, "Permissions-Policy: camera=(), microphone=(), geolocation=()") >= 0, "security contract disables unused browser capabilities");
+    assert(string.indexOf(headers, "Strict-Transport-Security: max-age=31536000; includeSubDomains") >= 0, "production security contract enables HSTS");
+    assert(string.indexOf(security.securityHeadersForEnvironment("development"), "Strict-Transport-Security") < 0, "development does not send HTTPS-only HSTS");
+    let _ = config;
+}

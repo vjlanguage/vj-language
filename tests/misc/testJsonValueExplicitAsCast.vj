@@ -1,0 +1,28 @@
+/// LT-015.2: JsonValue narrows to static types only via explicit `as T`.
+import jsonValue from "std/jsonValue"
+
+func main() -> int {
+    let i: jsonValue.JsonValue = 42;
+    let n: int = i as int;
+    assert(n == 42, "JsonValue as int");
+    let s: jsonValue.JsonValue = "vj";
+    let text: string = s as string;
+    assert(text == "vj", "JsonValue as string");
+    let b: jsonValue.JsonValue = true;
+    let flag: bool = b as bool;
+    assert(flag, "JsonValue as bool");
+    let f: jsonValue.JsonValue = 1.5;
+    let x: float = f as float;
+    assert(x == 1.5, "JsonValue as float");
+    let o: jsonValue.JsonValue = {a: 7};
+    let bag: object = o as object;
+    assert(bag.a == 7, "JsonValue as object");
+    let wire: any = 99;
+    let jv = jsonValue.fromAny(wire);
+    assert(jv != null, "fromAny admits JSON number");
+    let narrowed: int = jv as int;
+    assert(narrowed == 99, "fromAny result as int");
+    return 0;
+}
+
+main();

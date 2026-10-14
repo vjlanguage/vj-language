@@ -1,0 +1,6 @@
+func main() -> int {
+    mut values: [int] = [];
+    values.append(7);
+    values.append(11);
+    return values[0] + values[1];
+}

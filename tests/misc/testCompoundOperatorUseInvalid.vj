@@ -1,0 +1,13 @@
+struct CompoundUseValue {
+    value: int,
+
+    func operator+(self: CompoundUseValue, other: CompoundUseValue) -> CompoundUseValue {
+        return other
+    }
+}
+
+func main() -> int {
+    let mut value = CompoundUseValue { value: 1 }
+    value += CompoundUseValue { value: 2 }
+    return value.value
+}

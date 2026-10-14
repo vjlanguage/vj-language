@@ -1,0 +1,13 @@
+type Counter = func() -> int
+
+func makeCounter(start: int) -> Counter {
+    mut value = start
+    return () => { value += 1; return value }
+}
+
+func main() -> int {
+    let counter = makeCounter(40)
+    let first = counter()
+    if first != 41 { return 0 }
+    return counter()
+}

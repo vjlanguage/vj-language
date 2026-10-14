@@ -1,0 +1,17 @@
+struct Tree<T> {
+    value: T,
+    children: [Tree<T>],
+}
+
+activity mapValue(value: any) -> Tree<int> effect external;
+
+activity reduceValue(left: Tree<int>, right: Tree<int>) -> Tree<int> effect local {
+    return left;
+}
+
+func release() {
+    map item in records as values:
+        mapValue(item);
+    reduce values with reduceValue as total
+    wait for "approval";
+}

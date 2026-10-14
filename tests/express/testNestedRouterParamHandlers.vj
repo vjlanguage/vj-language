@@ -1,0 +1,70 @@
+/// Regression: mounted router param handlers execute before named route dispatch.
+
+import string from "std/string";
+import { createApp } from "vj-express/app";
+import { appUseRouter } from "vj-express/appRoutes";
+import { dispatchRequest } from "vj-express/appServer";
+import { createRouter, Router } from "vj-express/routerCore";
+import { addRouteFn, setParamHandlerFn } from "vj-express/router";
+import { Request, getParam } from "vj-express/request";
+import { Response } from "vj-express/response";
+
+mut routeCalls = 0;
+mut nestedParamCalls = 0;
+mut lastParamValue = "";
+mut lastParamName = "";
+mut nestedRouteSeenSlug = "";
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected,
+        label + " expected=" + expected + " actual=" + actual);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected,
+        label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func trackSlugParam(req: Request, res: Response, value: string, name: string) -> void {
+    let _ = req.originalUrl;
+    let _ = res.serverId;
+    nestedParamCalls = nestedParamCalls + 1;
+    lastParamValue = value;
+    lastParamName = name;
+}
+
+func handlePost(req: Request, res: Response) -> void {
+    let _ = res.connId;
+    routeCalls = routeCalls + 1;
+    nestedRouteSeenSlug = getParam(req, "slug");
+}
+
+func makeHttpEvent(path: string) -> string {
+    return "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"" + path + "\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}";
+}
+
+func createBlogRouter() -> Router {
+    mut router = createRouter();
+    router = setParamHandlerFn(router, "slug", trackSlugParam);
+    router = addRouteFn(router, "GET", "/posts/:slug", handlePost);
+    return router;
+}
+
+func main() -> int {
+    mut router = createBlogRouter();
+    mut app = createApp();
+    app = appUseRouter(app, "/api", router);
+
+    let handled = dispatchRequest(app, makeHttpEvent("/api/posts/hello-world"));
+    expectTrue("nested router param handler dispatch returns", handled);
+    expectEqualInt("nested router param handler invoked once", nestedParamCalls, 1);
+    expectEqual("nested router param handler received value", lastParamValue, "hello-world");
+    expectEqual("nested router param handler received name", lastParamName, "slug");
+    expectEqualInt("nested route executed after param handler", routeCalls, 1);
+    expectEqual("nested route sees extracted slug", nestedRouteSeenSlug, "hello-world");
+    return 0;
+}

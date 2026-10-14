@@ -1,0 +1,42 @@
+import {
+    fromString as runtimeFromString,
+    length as runtimeLength,
+    byteAt as runtimeByteAt,
+    slice as runtimeSlice,
+    startsWith as runtimeStartsWith,
+    contains as runtimeContains,
+    containsAsciiIgnoreCase as runtimeContainsAsciiIgnoreCase,
+} from "intrinsic.bytes"
+
+/// Encode a string as its UTF-8 byte sequence.
+export func fromString(value: string) -> Bytes {
+    return runtimeFromString(value)
+}
+
+/// Return the number of bytes in the sequence.
+export func len(value: Bytes) -> int {
+    return runtimeLength(value)
+}
+
+/// Read one byte as an integer in 0..255, or null when the index is outside the sequence.
+export func at(value: Bytes, index: int) -> int? {
+    return runtimeByteAt(value, index)
+}
+
+/// Copy a half-open byte range. Invalid ranges fail at the host boundary.
+export func slice(value: Bytes, start: int, end: int) -> Bytes {
+    return runtimeSlice(value, start, end)
+}
+
+export func startsWith(value: Bytes, prefix: Bytes) -> bool {
+    return runtimeStartsWith(value, prefix)
+}
+
+export func contains(value: Bytes, needle: Bytes) -> bool {
+    return runtimeContains(value, needle)
+}
+
+/// Search bytes for an ASCII text needle without requiring the payload to be UTF-8.
+export func containsAsciiIgnoreCase(value: Bytes, needle: string) -> bool {
+    return runtimeContainsAsciiIgnoreCase(value, needle)
+}

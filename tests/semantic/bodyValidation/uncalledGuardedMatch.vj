@@ -1,0 +1,6 @@
+import io from "std.io"
+enum Phase { Start, End }
+func invalid(value: Phase) -> int {
+    return match value { Phase::Start if true => 1, Phase::End => 2, }
+}
+func main() -> int { io.print("UNEXPECTED_EFFECT"); return 0 }

@@ -1,0 +1,57 @@
+import fs from "std.fs"
+import { Result } from "std.result"
+import json from "std.json"
+
+func assertMkdirError(error: any) -> int {
+    assert(json.objectGetString(error, "domain") == "fs", "Result error domain must be stable")
+    assert(json.objectGetString(error, "operation") == "mkdirAll", "Result error operation must be stable")
+    assert(json.objectGetString(error, "code") == "notDirectory", "file parent must produce notDirectory Err")
+    return 1
+}
+
+func main() -> int {
+    let root = fs.tempDirChecked("vj-mkdir-result-")
+    let nested = root + "/one/two"
+    let success: Result<bool, object> = fs.mkdirAllResult(nested)
+    mut successObserved = false
+    match success {
+        Result::Ok(created) => {
+            assert(created, "valid directory tree must produce Result::Ok(true)")
+            assert(fs.isDir(nested), "Result::Ok directory tree must exist")
+            successObserved = true
+        },
+        Result::Err(error) => {
+            assert(false, "valid directory tree must not produce Result::Err")
+        },
+        _ => {
+            assert(false, "directory creation must produce a Result variant")
+        }
+    }
+    assert(successObserved, "valid directory tree must produce Result::Ok")
+    assert(fs.deleteChecked(nested), "nested directory should be deleted")
+    assert(fs.deleteChecked(root + "/one"), "parent directory should be deleted")
+    assert(fs.deleteChecked(root), "temporary directory should be deleted")
+
+    let failureRoot = fs.tempDirChecked("vj-mkdir-failure-")
+    let blockingFile = failureRoot + "/block"
+    assert(fs.writeChecked(blockingFile, "file"), "blocking file should be created")
+    let failure: Result<bool, object> = fs.mkdirAllResult(blockingFile + "/nested")
+    mut failureObserved = false
+    match failure {
+        Result::Ok(created) => {
+            assert(false, "invalid path must not produce Result::Ok")
+        },
+        Result::Err(error) => {
+            assert(assertMkdirError(error as any) == 1, "mkdirAll Err payload must be inspected")
+            failureObserved = true
+        },
+        _ => {
+            assert(false, "directory creation must produce a Result variant")
+        }
+    }
+    assert(failureObserved, "invalid path must produce Result::Err")
+    assert(fs.deleteChecked(blockingFile), "blocking file should be deleted")
+    assert(fs.deleteChecked(failureRoot), "failure temporary directory should be deleted")
+    print("FS_MKDIR_RESULT_OK")
+    return 0
+}

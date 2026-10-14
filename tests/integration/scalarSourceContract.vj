@@ -1,0 +1,20 @@
+import io from "std.io"
+func entry() -> int { return 42 }
+func recover(value: int) -> int {
+    let wrapped: int? = value
+    if wrapped != null { return wrapped }
+    return 0
+}
+func main() -> int {
+    if !false != true { io.print("FAIL_FALSE"); return -1 }
+    if !true != false { io.print("FAIL_TRUE"); return -2 }
+    if recover(0) != 0 { io.print("FAIL_ZERO"); return -3 }
+    if recover(42) != 42 { io.print("FAIL_PRESENT"); return -4 }
+    if recover(-9223372036854775808) != -9223372036854775808 { io.print("FAIL_MIN"); return -5 }
+    if recover(9223372036854775807) != 9223372036854775807 { io.print("FAIL_MAX"); return -6 }
+    let absent: int? = null
+    if absent != null { io.print("FAIL_NONE"); return -7 }
+    if entry() != 42 { io.print("FAIL_ENTRY"); return -8 }
+    io.print("SCALAR_SOURCE_PASS")
+    return 0
+}

@@ -1,0 +1,9 @@
+func makeEnvelope() -> object {
+    return {payload: {value: 10}, label: "ready"};
+}
+
+func release() {
+    let mut envelope = makeEnvelope();
+    envelope.payload.value = {value: 7};
+    output result from envelope;
+}

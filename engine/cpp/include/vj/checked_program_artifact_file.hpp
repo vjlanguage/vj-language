@@ -1,0 +1,333 @@
+#ifndef VJ_CPP_CHECKED_PROGRAM_ARTIFACT_FILE_HPP
+#define VJ_CPP_CHECKED_PROGRAM_ARTIFACT_FILE_HPP
+
+#include "vj/checked_program_artifact.hpp"
+#include "vj/startup_trace_event.h"
+#include <cstdio>
+#include <cerrno>
+#include <chrono>
+#include <cstddef>
+#include <filesystem>
+#include <limits>
+#include <memory>
+#include <span>
+#include <string_view>
+#include <vector>
+#if defined(__APPLE__)
+#include <mach-o/loader.h>
+#endif
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
+namespace vj::engine::cpp {
+
+[[nodiscard]] inline bool hash_checked_artifact_producer_file(
+    const char* executable, CheckedProgramArtifact::Digest& digest, std::string& error) {
+    auto* input = std::fopen(executable, "rb");
+    if (!input) { error = "cannot read checked artifact producer executable"; return false; }
+    crypto_hash_sha256_state context{};
+    crypto_hash_sha256_init(&context);
+    std::array<std::uint8_t, 65536> buffer{};
+    while (const auto count = std::fread(buffer.data(), 1, buffer.size(), input))
+        crypto_hash_sha256_update(&context, buffer.data(), count);
+    const bool failed = std::ferror(input) != 0;
+    const int closed = std::fclose(input);
+    if (failed || closed) { error = "cannot hash checked artifact producer executable"; return false; }
+    crypto_hash_sha256_final(&context, digest.data());
+    return true;
+}
+
+[[nodiscard]] inline bool checked_artifact_producer_identity(
+    const char* executable, CheckedProgramArtifact::Digest& digest, std::string& error) {
+    error.clear();
+    if (!executable || !*executable) { error = "invalid checked artifact producer path"; return false; }
+#if defined(__APPLE__)
+    // Mach-O's LC_UUID is the link-image build ID. The release package treats
+    // the linked executable as immutable; reading its load-command region
+    // avoids scanning the executable body during every startup.
+    auto* input = std::fopen(executable, "rb");
+    if (!input) { error = "cannot read checked artifact producer executable"; return false; }
+    mach_header_64 header{};
+    const bool header_read = std::fread(&header, 1, sizeof(header), input) == sizeof(header);
+    constexpr std::uint32_t max_load_commands = 4U * 1024U * 1024U;
+    if (header_read && header.magic == MH_MAGIC_64 && header.sizeofcmds <= max_load_commands) {
+        std::vector<std::uint8_t> commands(header.sizeofcmds);
+        const bool commands_read = std::fread(commands.data(), 1, commands.size(), input) == commands.size();
+        std::fclose(input);
+        if (commands_read) {
+            std::size_t offset = 0;
+            for (std::uint32_t command_index = 0; command_index < header.ncmds; ++command_index) {
+                if (offset > commands.size() || commands.size() - offset < sizeof(load_command))
+                    break;
+                std::uint32_t command = 0;
+                std::uint32_t command_size = 0;
+                std::memcpy(&command, commands.data() + offset, sizeof(command));
+                std::memcpy(&command_size, commands.data() + offset + sizeof(command), sizeof(command_size));
+                if (command_size < sizeof(load_command) || (command_size & 3U) != 0 ||
+                    command_size > commands.size() - offset) {
+                    break;
+                }
+                if (command == LC_UUID && command_size >= sizeof(uuid_command)) {
+                    std::array<unsigned char, 16> uuid{};
+                    std::memcpy(uuid.data(), commands.data() + offset + offsetof(uuid_command, uuid), uuid.size());
+                    crypto_hash_sha256_state context{};
+                    crypto_hash_sha256_init(&context);
+                    static constexpr char prefix[] = "vj-macho-uuid/v1";
+                    crypto_hash_sha256_update(&context,
+                        reinterpret_cast<const unsigned char*>(prefix), sizeof(prefix) - 1);
+                    crypto_hash_sha256_update(&context, uuid.data(), uuid.size());
+                    crypto_hash_sha256_final(&context, digest.data());
+                    return true;
+                }
+                offset += command_size;
+            }
+        }
+    } else {
+        std::fclose(input);
+    }
+#endif
+    return hash_checked_artifact_producer_file(executable, digest, error);
+}
+
+[[nodiscard]] inline bool write_checked_artifact_file(
+    const char* filename, std::span<const std::uint8_t> bytes, std::string& error) {
+    error.clear();
+    if (!filename || !*filename) { error = "invalid checked artifact output path"; return false; }
+#ifdef _WIN32
+    (void)filename; (void)bytes;
+    error = "atomic checked artifact publication is not implemented on Windows";
+    return false;
+#else
+    std::string temporary = std::string(filename) + ".tmp.XXXXXX";
+    const int fd = ::mkstemp(temporary.data());
+    if (fd < 0) { error = "cannot stage checked artifact"; return false; }
+    struct StagedFile {
+        int fd;
+        const std::string& path;
+        ~StagedFile() { if (fd >= 0) ::close(fd); ::unlink(path.c_str()); }
+    } staged{fd, temporary};
+    std::size_t offset = 0;
+    while (offset < bytes.size()) {
+        const auto count = ::write(fd, bytes.data() + offset, bytes.size() - offset);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) { error = "cannot write checked artifact"; return false; }
+        offset += static_cast<std::size_t>(count);
+    }
+    if (::fsync(fd) != 0) { error = "cannot synchronize staged checked artifact"; return false; }
+    const int closed = ::close(fd); staged.fd = -1;
+    if (closed != 0) { error = "cannot close staged checked artifact"; return false; }
+    if (::rename(temporary.c_str(), filename) != 0) { error = "cannot publish checked artifact"; return false; }
+    return true;
+#endif
+}
+
+[[nodiscard]] inline std::optional<CheckedProgramArtifact::Loaded> read_checked_artifact_file(
+    const char* filename, const CheckedProgramArtifact::Digest& producer,
+    const CheckedProgramArtifact::Limits& limits, std::string& error,
+    VjCppStartupTraceEventFn trace = nullptr, void* trace_context = nullptr,
+    const CheckedProgramArtifact::Digest* trusted_content_digest = nullptr,
+    bool restore_package_owners = false) {
+    error.clear();
+    if (!filename || !*filename) { error = "invalid checked artifact input path"; return std::nullopt; }
+    // Enforce the combined bound before growing the input owner. Decode checks
+    // each section separately and never interprets a trailing byte as source.
+    const std::size_t path_bytes = limits.source_path_bytes;
+    if (path_bytes > SIZE_MAX - 88 ||
+        limits.tables.bytes > SIZE_MAX - 88 - path_bytes) {
+        error = "invalid checked artifact file limits"; return std::nullopt;
+    }
+    const auto maximum = limits.tables.bytes + 88 + limits.source_path_bytes;
+    const auto read_started = std::chrono::steady_clock::now();
+#ifndef _WIN32
+    // Published artifacts are immutable until the atomic rename completes.
+    // Map that immutable input directly, as mature runtimes do for package
+    // images, instead of allocating a second buffer and copying the file
+    // through stdio before decoding it.  The mapping remains alive through
+    // decode; decoded tables own their data after this function returns.
+    struct MappedInput final {
+        int fd = -1;
+        const std::uint8_t* data = nullptr;
+        std::size_t size = 0;
+        ~MappedInput() {
+            if (data) ::munmap(const_cast<std::uint8_t*>(data), size);
+            if (fd >= 0) ::close(fd);
+        }
+    } mapped;
+    std::unique_ptr<std::uint8_t[]> storage;
+    std::span<const std::uint8_t> bytes;
+    if (trusted_content_digest) {
+        // This branch is reserved for the package-owned adjacent artifact:
+        // publication writes a complete temporary inode and atomically renames
+        // it, and no VJ writer mutates that inode in place afterward. A caller
+        // that cannot uphold that immutability contract takes the copy path
+        // below, which remains safe under truncation.
+        const int mapped_fd = ::open(filename, O_RDONLY | O_CLOEXEC);
+        if (mapped_fd < 0) { error = "cannot open checked artifact"; return std::nullopt; }
+        mapped.fd = mapped_fd;
+        struct stat file_status{};
+        if (::fstat(mapped.fd, &file_status) != 0) {
+            error = "cannot stat checked artifact"; return std::nullopt;
+        }
+        if (file_status.st_size < 0 || static_cast<std::uintmax_t>(file_status.st_size) > maximum ||
+            static_cast<std::uintmax_t>(file_status.st_size) > std::numeric_limits<std::size_t>::max()) {
+            error = "checked artifact file exceeds size limit"; return std::nullopt;
+        }
+        mapped.size = static_cast<std::size_t>(file_status.st_size);
+        if (mapped.size == 0) { error = "checked artifact file is empty"; return std::nullopt; }
+        void* mapped_data = ::mmap(nullptr, mapped.size, PROT_READ, MAP_PRIVATE, mapped.fd, 0);
+        if (mapped_data == MAP_FAILED) { error = "cannot map checked artifact"; return std::nullopt; }
+        mapped.data = static_cast<const std::uint8_t*>(mapped_data);
+        bytes = std::span<const std::uint8_t>(mapped.data, mapped.size);
+    } else {
+        // An untrusted caller may still mutate the file after open. Keep the
+        // copy-based path for that case so truncation is reported as an error
+        // instead of becoming a SIGBUS from a stale mapping.
+        std::unique_ptr<FILE, decltype(&std::fclose)> owner(std::fopen(filename, "rb"), &std::fclose);
+        auto* input = owner.get();
+        if (!input) { error = "cannot open checked artifact"; return std::nullopt; }
+        if (std::fseek(input, 0, SEEK_END) != 0) {
+            error = "cannot seek checked artifact"; return std::nullopt;
+        }
+        const auto end = std::ftell(input);
+        if (end < 0 || static_cast<std::uintmax_t>(end) > maximum) {
+            error = "checked artifact file exceeds size limit"; return std::nullopt;
+        }
+        if (std::fseek(input, 0, SEEK_SET) != 0) {
+            error = "cannot seek checked artifact"; return std::nullopt;
+        }
+        const auto byte_count = static_cast<std::size_t>(end);
+        storage = std::make_unique<std::uint8_t[]>(byte_count);
+        bytes = std::span<const std::uint8_t>(storage.get(), byte_count);
+        // The fallback read is completed below through a separate mutable
+        // view while `owner` remains alive through decode.
+        std::size_t offset = 0;
+        while (offset < bytes.size()) {
+            const auto count = std::fread(storage.get() + offset, 1, bytes.size() - offset, input);
+            if (!count) {
+                error = std::ferror(input) ? "cannot read checked artifact" : "checked artifact file is truncated";
+                return std::nullopt;
+            }
+            offset += count;
+        }
+        if (std::ferror(input)) { error = "cannot read checked artifact"; return std::nullopt; }
+    }
+#else
+    auto* input = std::fopen(filename, "rb");
+    if (!input) { error = "cannot open checked artifact"; return std::nullopt; }
+    struct Input { FILE* file; ~Input() { std::fclose(file); } } owner{input};
+    if (std::fseek(input, 0, SEEK_END) != 0) {
+        error = "cannot seek checked artifact"; return std::nullopt;
+    }
+    const auto end = std::ftell(input);
+    if (end < 0 || static_cast<std::uintmax_t>(end) > maximum) {
+        error = "checked artifact file exceeds size limit"; return std::nullopt;
+    }
+    if (std::fseek(input, 0, SEEK_SET) != 0) {
+        error = "cannot seek checked artifact"; return std::nullopt;
+    }
+    const auto byte_count = static_cast<std::size_t>(end);
+    // Artifact bytes are immediately overwritten by fread and are not
+    // retained after decode. Avoid value-initializing a multi-megabyte vector
+    // before the read; mature loaders map or allocate this immutable input
+    // without a redundant zero-fill pass.
+    auto storage = std::unique_ptr<std::uint8_t[]>(new std::uint8_t[byte_count]);
+    std::span<std::uint8_t> bytes(storage.get(), byte_count);
+#endif
+    constexpr std::size_t artifact_header_bytes = 88;
+#if defined(__APPLE__)
+    CC_SHA256_CTX digest_context;
+    CC_SHA256_Init(&digest_context);
+#else
+    crypto_hash_sha256_state digest_context{};
+    crypto_hash_sha256_init(&digest_context);
+#endif
+#ifdef _WIN32
+    const auto update_digest = [&](std::size_t begin, std::size_t length) {
+        if (!length) return;
+#if defined(__APPLE__)
+        CC_SHA256_Update(&digest_context, bytes.data() + begin, static_cast<CC_LONG>(length));
+#else
+        crypto_hash_sha256_update(&digest_context, bytes.data() + begin, length);
+#endif
+    };
+#endif
+    double io_millis = 0.0;
+    double digest_millis = 0.0;
+#ifdef _WIN32
+    std::size_t offset = 0;
+    while (offset < bytes.size()) {
+        const auto io_started = trace ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+        const auto count = std::fread(bytes.data() + offset, 1, bytes.size() - offset, input);
+        if (trace) io_millis += std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - io_started).count();
+        if (!count) {
+            if (std::ferror(input)) error = "cannot read checked artifact";
+            else error = "checked artifact file is truncated";
+            return std::nullopt;
+        }
+        const auto chunk_end = offset + count;
+        const auto digest_started = trace
+            ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+        if (offset < 56) {
+            const auto end = std::min<std::size_t>(chunk_end, 56);
+            update_digest(offset, end - offset);
+        }
+        if (chunk_end > artifact_header_bytes) {
+            const auto begin = std::max<std::size_t>(offset, artifact_header_bytes);
+            update_digest(begin, chunk_end - begin);
+        }
+        if (trace) digest_millis += std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - digest_started).count();
+        offset += count;
+    }
+#else
+    // mmap has no copy loop; retain a separately traced I/O phase so the
+    // startup trace remains comparable with the fallback implementation.
+    if (trace) io_millis = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - read_started).count();
+    const auto digest_started = trace
+        ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    if (bytes.size() >= 56) {
+#if defined(__APPLE__)
+        CC_SHA256_Update(&digest_context, bytes.data(), 56);
+#else
+        crypto_hash_sha256_update(&digest_context, bytes.data(), 56);
+#endif
+    }
+    if (bytes.size() > artifact_header_bytes) {
+#if defined(__APPLE__)
+        CC_SHA256_Update(&digest_context, bytes.data() + artifact_header_bytes,
+            static_cast<CC_LONG>(bytes.size() - artifact_header_bytes));
+#else
+        crypto_hash_sha256_update(&digest_context, bytes.data() + artifact_header_bytes,
+            bytes.size() - artifact_header_bytes);
+#endif
+    }
+    if (trace) digest_millis = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - digest_started).count();
+#endif
+    CheckedProgramArtifact::Digest precomputed_digest{};
+#if defined(__APPLE__)
+    CC_SHA256_Final(precomputed_digest.data(), &digest_context);
+#else
+    crypto_hash_sha256_final(&digest_context, precomputed_digest.data());
+#endif
+    if (trusted_content_digest && precomputed_digest != *trusted_content_digest) {
+        error = "checked artifact content digest differs from its trusted manifest";
+        return std::nullopt;
+    }
+    if (trace) trace(trace_context, "artifact.file-read", std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - read_started).count());
+    if (trace) {
+        trace(trace_context, "artifact.file-read.io", io_millis);
+        trace(trace_context, "artifact.file-read.digest", digest_millis);
+    }
+    return CheckedProgramArtifact::decode(bytes, producer, limits, error, trace, trace_context,
+        &precomputed_digest, restore_package_owners);
+}
+} // namespace vj::engine::cpp
+#endif

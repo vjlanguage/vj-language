@@ -1,0 +1,25 @@
+import task from "std.task"
+import { TaskState } from "std.task"
+
+func work() -> int {
+    return 9
+}
+
+func main() -> int {
+    let abandoned: any = task.spawn(work)
+    assert(task.isTask(abandoned), "new task handle is live")
+    assert(task.close(abandoned), "close releases an abandoned handle")
+    assert(!task.isTask(abandoned), "closed handle is no longer live")
+    assert(task.state(abandoned) == TaskState::Invalid, "closed handle reports invalid state")
+    assert(!task.close(abandoned), "close is idempotent at the boundary")
+    task.pump(1)
+
+    let completed: any = task.spawn(work)
+    assert(task.waitFor(completed, 100) == 9, "completed task still returns its result")
+    assert(task.close(completed), "close releases a completed handle")
+    assert(!task.isTask(completed), "completed handle is closed")
+    assert(task.state(completed) == TaskState::Invalid, "completed closed handle reports invalid state")
+    return 0
+}
+
+main()

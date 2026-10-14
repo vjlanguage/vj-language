@@ -1,0 +1,14 @@
+import markdown from "std.markdown";
+import { renderHtml as renderMarkdown } from "std.markdown";
+
+func main() -> int {
+    let source = "# VJ\n\n**runtime**";
+    let html = markdown.renderHtml(source);
+    assert(html == "<h1>VJ</h1>\n<p><strong>runtime</strong></p>\n",
+           "namespace markdown rendering works");
+    assert(renderMarkdown("- item") == "<ul>\n<li>item</li>\n</ul>\n",
+           "named markdown rendering works");
+    return 0;
+}
+
+main();

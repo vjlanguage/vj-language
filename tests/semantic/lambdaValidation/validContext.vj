@@ -1,0 +1,5 @@
+func apply(callback: func(int) -> int) -> int { return callback(41); }
+func main() -> int {
+    let increment = 1;
+    return apply((value) => value + increment);
+}

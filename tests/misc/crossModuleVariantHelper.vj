@@ -1,0 +1,13 @@
+export enum ImportedSignal {
+    Ready,
+    Text(string),
+    Count(int)
+}
+
+export func makeText() -> ImportedSignal {
+    return ImportedSignal::Text("ok");
+}
+
+export func makeCount() -> ImportedSignal {
+    return ImportedSignal::Count(8);
+}

@@ -1,0 +1,12 @@
+func main() -> int {
+    let mut caught = false
+    try {
+        throw "boom";
+    }
+    catch (err: string) {
+        assert(err == "boom", "native typed string catch preserves its payload")
+        caught = true
+    }
+    assert(caught, "native typed string catch selects the matching clause")
+    return 0;
+}

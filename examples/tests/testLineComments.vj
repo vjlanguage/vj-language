@@ -1,0 +1,7 @@
+func test() {
+    // Test single-line comments
+    // Comment 1
+    let x = 10;
+    // Comment 2
+    let y = 20;
+}

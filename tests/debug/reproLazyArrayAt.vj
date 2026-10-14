@@ -1,0 +1,12 @@
+import array from "std/array";
+import string from "std/string";
+
+func main() -> int {
+    mut values: [string] = ["seed"];
+    print(string.str(len(values)));
+    values = array.push(values, "alpha");
+    values = array.push(values, "beta");
+    print(string.str(len(values)));
+    assert(array.at(values, 1) == "alpha", "generic array push and at");
+    return 0;
+}

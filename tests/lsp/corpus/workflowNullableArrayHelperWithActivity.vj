@@ -1,0 +1,9 @@
+func makeNullableArray(value: int) -> [int?] {
+    return [value, null, 42];
+}
+
+activity consume(value: [int?]) effect external;
+
+func release() {
+    consume() with makeNullableArray(41);
+}

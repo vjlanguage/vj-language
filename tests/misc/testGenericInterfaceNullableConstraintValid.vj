@@ -1,0 +1,18 @@
+interface NullableContract<T: int? = int> {
+    func accept(value: T) -> int;
+}
+
+struct NullableConsumer {}
+
+impl NullableContract<int?> for NullableConsumer {
+    func accept(value: int?) -> int {
+        return value == null ? 0 : 1;
+    }
+}
+
+func main() -> int {
+    let consumer: NullableContract<int?> = NullableConsumer {}
+    assert(consumer.accept(null) == 0,
+           "nullable generic interface should accept its nullable type argument");
+    return 0;
+}

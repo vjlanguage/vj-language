@@ -1,0 +1,225 @@
+// This file is part of CAF, the C++ Actor Framework. See the file LICENSE in
+// the main distribution directory for license terms and copyright or visit
+// https://github.com/actor-framework/actor-framework/blob/main/LICENSE.
+
+#pragma once
+
+#include "caf/abstract_blocking_actor.hpp"
+#include "caf/actor_traits.hpp"
+#include "caf/detail/metaprogramming.hpp"
+#include "caf/detail/response_type_check.hpp"
+#include "caf/detail/type_list.hpp"
+#include "caf/detail/typed_actor_util.hpp"
+#include "caf/flow/fwd.hpp"
+#include "caf/message_id.hpp"
+#include "caf/none.hpp"
+#include "caf/policy/blocking_requester.hpp"
+#include "caf/sec.hpp"
+#include "caf/system_messages.hpp"
+#include "caf/typed_behavior.hpp"
+
+#include <type_traits>
+
+namespace caf {
+
+/// Holds state for a blocking response handles.
+struct blocking_response_handle_state {
+  /// Points to the parent actor.
+  abstract_blocking_actor* self;
+
+  /// Stores the ID of the message we are waiting for.
+  message_id mid;
+
+  /// Stores the timeout for the response.
+  timespan timeout;
+};
+
+/// This helper class identifies an expected response message and enables
+/// `request(...).then(...)`.
+template <class... Results>
+class blocking_response_handle {
+public:
+  // -- constants --------------------------------------------------------------
+
+  static constexpr bool is_dynamically_typed
+    = std::is_same_v<type_list<Results...>, type_list<message>>;
+
+  static constexpr bool is_statically_typed = !is_dynamically_typed;
+
+  static constexpr bool is_blocking = true;
+
+  // -- constructors, destructors, and assignment operators --------------------
+
+  blocking_response_handle(abstract_blocking_actor* self, message_id mid,
+                           timespan timeout)
+    : state_{self, mid, timeout} {
+    // nop
+  }
+
+  template <class OnValue, class OnError>
+  void receive(OnValue on_value, OnError on_error) && {
+    detail::response_type_check<OnValue, OnError, Results...>();
+    auto bhvr = behavior{std::move(on_value), std::move(on_error)};
+    state_.self->receive_impl(state_.mid, bhvr, state_.timeout);
+  }
+
+  auto receive() &&
+    requires is_statically_typed
+  {
+    return std::move(*this).template do_receive<Results...>();
+  }
+
+  template <class... Ts>
+  auto receive() &&
+    requires is_dynamically_typed
+  {
+    return std::move(*this).template do_receive<Ts...>();
+  }
+
+private:
+  template <class... Ts>
+  auto do_receive() && {
+    using expected_type = detail::to_expected<Ts...>;
+    expected_type result{unexpect, caf::error{}};
+    std::move(*this).receive(
+      [&result](Ts&... ts) { result.emplace(std::move(ts)...); },
+      [&result](error& err) { result = unexpected{std::move(err)}; });
+    return result;
+  }
+
+  /// Holds the state for the handle.
+  blocking_response_handle_state state_;
+};
+
+/// Similar to `blocking_response_handle`, but also holds the `disposable`
+/// for the delayed request message.
+template <class... Results>
+class blocking_delayed_response_handle {
+public:
+  using decorated_type = blocking_response_handle<Results...>;
+
+  // -- constants --------------------------------------------------------------
+
+  static constexpr bool is_dynamically_typed
+    = std::is_same_v<type_list<Results...>, type_list<message>>;
+
+  static constexpr bool is_statically_typed = !is_dynamically_typed;
+
+  static constexpr bool is_blocking = true;
+
+  // -- constructors, destructors, and assignment operators --------------------
+
+  blocking_delayed_response_handle(abstract_blocking_actor* self,
+                                   message_id mid, timespan timeout,
+                                   disposable pending_request)
+    : decorated_(self, mid, timeout),
+      pending_request_(std::move(pending_request)) {
+    // nop
+  }
+
+  // -- receive ----------------------------------------------------------------
+
+  template <class OnValue, class OnError>
+  void receive(OnValue on_value, OnError on_error) && {
+    std::move(decorated_).receive(std::move(on_value), std::move(on_error));
+  }
+
+  auto receive() &&
+    requires is_statically_typed
+  {
+    return std::move(decorated_).receive();
+  }
+
+  template <class... Ts>
+  auto receive() &&
+    requires is_dynamically_typed
+  {
+    return std::move(decorated_).template receive<Ts...>();
+  }
+
+  // -- properties -------------------------------------------------------------
+
+  /// Returns the decorated handle.
+  decorated_type& decorated() {
+    return decorated_;
+  }
+
+  /// @copydoc decorated
+  const decorated_type& decorated() const {
+    return decorated_;
+  }
+
+  /// Returns the handle to the in-flight request message if the request was
+  /// delayed/scheduled. Otherwise, returns an empty handle.
+  disposable& pending_request() {
+    return pending_request_;
+  }
+
+  /// @copydoc pending_request
+  const disposable& pending_request() const {
+    return pending_request_;
+  }
+
+private:
+  /// The wrapped handle type.
+  decorated_type decorated_;
+
+  /// Stores a handle to the in-flight request if the request messages was
+  /// delayed/scheduled.
+  disposable pending_request_;
+};
+
+// tuple-like access for blocking_delayed_response_handle
+
+template <size_t I, class Result>
+decltype(auto) get(caf::blocking_delayed_response_handle<Result>& x) {
+  if constexpr (I == 0) {
+    return x.decorated();
+  } else {
+    static_assert(I == 1);
+    return x.pending_request();
+  }
+}
+
+template <size_t I, class Result>
+decltype(auto) get(const caf::blocking_delayed_response_handle<Result>& x) {
+  if constexpr (I == 0) {
+    return x.decorated();
+  } else {
+    static_assert(I == 1);
+    return x.pending_request();
+  }
+}
+
+template <size_t I, class Result>
+decltype(auto) get(caf::blocking_delayed_response_handle<Result>&& x) {
+  if constexpr (I == 0) {
+    return std::move(x.decorated());
+  } else {
+    static_assert(I == 1);
+    return std::move(x.pending_request());
+  }
+}
+
+} // namespace caf
+
+// enable structured bindings for blocking_delayed_response_handle
+
+namespace std {
+
+template <class Result>
+struct tuple_size<caf::blocking_delayed_response_handle<Result>> {
+  static constexpr size_t value = 2;
+};
+
+template <class Result>
+struct tuple_element<0, caf::blocking_delayed_response_handle<Result>> {
+  using type = caf::blocking_response_handle<Result>;
+};
+
+template <class Result>
+struct tuple_element<1, caf::blocking_delayed_response_handle<Result>> {
+  using type = caf::disposable;
+};
+
+} // namespace std

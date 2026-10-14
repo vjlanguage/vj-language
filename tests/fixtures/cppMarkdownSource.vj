@@ -1,0 +1,6 @@
+import { renderHtml } from "std.markdown"
+func main() -> int {
+    if renderHtml("# Title\n\nHello **world**.") != "<h1>Title</h1>\n<p>Hello <strong>world</strong>.</p>\n" { return 1; }
+    if renderHtml("~~gone~~") != "<p><del>gone</del></p>\n" { return 2; }
+    return 42;
+}

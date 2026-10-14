@@ -1,0 +1,27 @@
+// VLDD-009 bounded typed-error matrix (VM + native parity).
+func main() -> int {
+    mut seen = 0
+
+    try { throw "boom" }
+    catch (err: string) {
+        assert(err == "boom", "string")
+        seen = seen + 1
+    }
+
+    try { throw 7 }
+    catch (err: int) {
+        assert(err == 7, "int")
+        seen = seen + 1
+    }
+
+    try { throw false }
+    catch (err: bool) {
+        assert(err == false, "bool")
+        seen = seen + 1
+    }
+
+    assert(seen == 3, "bounded matrix")
+    return 0
+}
+
+main()

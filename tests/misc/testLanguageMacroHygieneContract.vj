@@ -1,0 +1,20 @@
+macro keepLocal(value) { (value: int) => value }
+macro apply(callback, value) { callback(value) }
+macro matchNext(value) {
+    match value {
+        matched => matched + 1
+    }
+}
+
+func main() -> int {
+    let identity = @keepLocal(99)
+    let increment = (input: int) => input + 1
+
+    assert(identity(7) == 7,
+           "lambda-local bindings must shadow same-named macro parameters")
+    assert(@apply(increment, 4) == 5,
+           "macros call external behavior only through explicit parameters")
+    assert(@matchNext(8) == 9,
+           "match pattern bindings must shadow macro parameters during substitution")
+    return 0
+}

@@ -1,0 +1,8 @@
+/// Historical bug class: transitive-import / module-order once let parent entry compilation outrun three-hop imported support.
+import { supportValue } from "./threeHopSupport";
+
+func main() -> int {
+    let value = supportValue() + 2;
+    assert(value == 42, "three-hop import should resolve the full support chain");
+    return 0;
+}

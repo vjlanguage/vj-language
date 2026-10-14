@@ -1,0 +1,9 @@
+func makeObject() -> object {
+    return {count: 7, label: "ready"};
+}
+
+func release() {
+    let {count, label} = makeObject();
+    output countResult from count;
+    output labelResult from label;
+}

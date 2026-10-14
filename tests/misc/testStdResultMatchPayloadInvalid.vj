@@ -1,0 +1,16 @@
+/// Negative P3-01 construction/matching fixture: match payload literals must
+/// agree with the applied enum payload type.
+
+import { Option } from "std.result"
+
+func invalidMatch(value: Option<int>) -> int {
+    return match value {
+        Option::Some("not-an-int") => 1,
+        Option::None => 0,
+        _ => -1,
+    }
+}
+
+func main() -> int {
+    return invalidMatch(Option::None)
+}

@@ -1,0 +1,23 @@
+import { CallbackBox, identity, forward } from "./genericHigherOrderInferenceModuleHelper"
+
+func makeBox(seed: int) -> CallbackBox<int> {
+    let callback = (value: int) => value + seed
+    return CallbackBox {
+        value: seed,
+        callback: callback,
+    }
+}
+
+func main() -> int {
+    let box = makeBox(7)
+    let forwarded = forward(identity, box)
+    let dynamic: any = forwarded
+    let recovered: CallbackBox<int> = dynamic as CallbackBox<int>
+    assert(recovered.value == 7,
+           "cross-module higher-order generic inference lost aggregate value")
+    assert(recovered.callback(5) == 12,
+           "cross-module higher-order generic inference lost closure field")
+    return 0
+}
+
+main()

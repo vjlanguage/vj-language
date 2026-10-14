@@ -1,0 +1,9 @@
+activity mapValue(value: any) -> int effect external;
+
+activity consume(values: string) effect external;
+
+func release() {
+    map item in records as values:
+        mapValue(item);
+    consume(values);
+}

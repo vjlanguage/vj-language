@@ -1,0 +1,8 @@
+import { JsonValue, JsonField as OriginalJsonField } from "std.jsonValue"
+struct JsonField { wrong: int }
+func main() -> int {
+    let nested = JsonValue::Array([JsonValue::Integer(42)])
+    let field = OriginalJsonField { key: "answer", value: nested }
+    let object = JsonValue::Object([field])
+    return 42
+}

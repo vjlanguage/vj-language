@@ -1,0 +1,8 @@
+import db from "std.db"
+async func main() -> int {
+    let database = await db.open("sqlite::memory:")
+    if await db.execute(database, "CREATE TABLE entries(n INTEGER)", []) != 0 { return -1 }
+    if await db.execute(database, "INSERT INTO entries VALUES(1)", []) != 1 { return -2 }
+    await db.close(database)
+    return 0
+}

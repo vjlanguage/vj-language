@@ -1,0 +1,21 @@
+/// Exercises inline receiver injection and binary operator dispatch.
+struct Box {
+    readonly id: int = 7,
+    value: int = 1,
+    func add(self: Box, delta: int) -> int {
+        return self.value + delta;
+    }
+    func operator+(self: Box, other: Box) -> Box {
+        return Box { id: self.id, value: self.value + other.value };
+    }
+}
+
+func main() -> int {
+    let mut box = Box { id: 7, value: 1 };
+    box.value = box.value + 1;
+    let added = box.add(3);
+    let combined = box + Box { id: 8, value: 5 };
+    assert(box.id == 7 && box.value == 2 && added == 5 && combined.value == 7,
+           "struct member receiver and operator dispatch preserve fields")
+    return 0;
+}

@@ -1,0 +1,20 @@
+/// F-Q3-01: Promise.then runs before setTimeout(0) (Node timers after microtasks).
+
+import eventLoop from "std.eventLoop";
+import promise from "std.promise";
+
+func main() -> int {
+    println("SYNC");
+    promise.then(promise.resolve(1), (value: any) => {
+        let _ = value;
+        println("THEN");
+        return null;
+    }, null);
+    eventLoop.setTimeout(() => {
+        println("TIMER");
+    }, 0);
+
+    eventLoop.drainUntilIdle();
+    println("TIMER_AFTER_MICROTASK_OK");
+    return 0;
+}

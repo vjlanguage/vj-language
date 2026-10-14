@@ -1,0 +1,151 @@
+/// VJ Express - Negative Path HTTP Example
+///
+/// Demonstrates the supported failure surfaces on the GA Express API:
+///   - 404 for missing resources
+///   - 405 for method mismatch on a known path
+///   - 400 for validation failure
+///   - 500 for an unexpected server error
+///
+/// Usage:
+///   vj run examples/express/negativePathExample.vj
+///
+/// Try:
+///   curl -i http://localhost:3004/api/users/99
+///   curl -i -X POST http://localhost:3004/docs
+///   curl -i -X POST -H "Content-Type: application/json" -d '{}' http://localhost:3004/api/users
+///   curl -i http://localhost:3004/boom
+
+import json from "std/json";
+import string from "std/string";
+import {
+    App,
+    createApp,
+    getRoute,
+    postRoute,
+    useMiddleware,
+} from "vj-express/mod";
+import { jsonBodyParser } from "vj-express/middleware";
+import { Request, getBodyValue, getParam } from "vj-express/request";
+import { Response, sendJson, setStatus } from "vj-express/response";
+import { run } from "vj-express/appServer";
+
+mut users: any = json.array();
+mut nextId = 1;
+
+func buildUser(id: int, name: string) -> any {
+    let user = json.object();
+    let _ = json.objectSet(user, "id", id);
+    let _ = json.objectSet(user, "name", name);
+    return user;
+}
+
+func seedUsers() -> void {
+    users = json.array();
+    let _ = json.arrayPushValue(users, buildUser(1, "Ada"));
+    let _ = json.arrayPushValue(users, buildUser(2, "Grace"));
+    nextId = 3;
+}
+
+func userCount() -> int {
+    return json.arrayLength(users);
+}
+
+func userAt(index: int) -> any {
+    return json.arrayGetValue(users, index);
+}
+
+func findUserIndex(idText: string) -> int {
+    mut i = 0;
+    while i < userCount() {
+        let user = userAt(i);
+        if string.str(json.objectGetInt(user, "id")) == idText {
+            return i;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+func errorBody(message: string, code: string) -> any {
+    let body = json.object();
+    let _ = json.objectSet(body, "error", message);
+    let _ = json.objectSet(body, "code", code);
+    let _ = json.objectSet(body, "message", message);
+    return body;
+}
+
+func docsHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let body = json.object();
+    let _ = json.objectSet(body, "name", "VJ Express Negative Path Example");
+    let _ = json.objectSet(body, "status", "ready");
+    let _ = json.objectSet(body, "note", "POST /docs is intentionally not registered and returns 405");
+    sendJson(res, body);
+}
+
+func getUserHandler(req: Request, res: Response) -> void {
+    let idText = getParam(req, "id");
+    let index = findUserIndex(idText);
+    if index < 0 {
+        let missing = setStatus(res, 404);
+        sendJson(missing, errorBody("User not found", "NOT_FOUND"));
+        return;
+    }
+
+    sendJson(res, userAt(index));
+}
+
+func createUserHandler(req: Request, res: Response) -> void {
+    let bodyValue = getBodyValue(req);
+    let name = json.objectGetString(bodyValue, "name");
+    if string.len(name) == 0 {
+        let invalid = setStatus(res, 400);
+        sendJson(invalid, errorBody("Name is required", "VALIDATION_ERROR"));
+        return;
+    }
+
+    let user = buildUser(nextId, name);
+    let _ = json.arrayPushValue(users, user);
+    nextId = nextId + 1;
+
+    let created = setStatus(res, 201);
+    sendJson(created, user);
+}
+
+func boomHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    throw "server boom";
+}
+
+func buildApp() -> App {
+    let app = createApp();
+    let app2 = useMiddleware(app, "", jsonBodyParser);
+    let app3 = getRoute(app2, "/docs", docsHandler);
+    let app4 = getRoute(app3, "/api/users/:id", getUserHandler);
+    let app5 = postRoute(app4, "/api/users", createUserHandler);
+    return getRoute(app5, "/boom", boomHandler);
+}
+
+func main() -> void {
+    seedUsers();
+
+    print("=== VJ Express - Negative Path Example ===");
+    print("");
+    print("Routes:");
+    print("  GET  /docs              -> sample 200 response");
+    print("  POST /docs              -> 405 Method Not Allowed");
+    print("  GET  /api/users/:id     -> 404 when the user does not exist");
+    print("  POST /api/users         -> 400 when name is missing");
+    print("  GET  /boom              -> 500 server error");
+    print("");
+    print("Try:");
+    print("  curl -i http://localhost:3004/api/users/99");
+    print("  curl -i -X POST http://localhost:3004/docs");
+    print("  curl -i -X POST -H \"Content-Type: application/json\" -d '{}' http://localhost:3004/api/users");
+    print("  curl -i http://localhost:3004/boom");
+    print("");
+    run(buildApp(), 3004);
+}
+
+main();

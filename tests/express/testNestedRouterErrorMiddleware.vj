@@ -1,0 +1,101 @@
+/// Regression: mounted router error middleware is prefix-scoped and can handle router failures.
+
+import string from "std/string";
+import json from "std/json";
+import { App, createApp } from "vj-express/app";
+import { appUseRouter, getRoute, useErrorMiddleware } from "vj-express/appRoutes";
+import { dispatchRequest } from "vj-express/appServer";
+import { HttpError } from "vj-express/middlewareCore";
+import { createRouter } from "vj-express/routerCore";
+import { addRouteFn, routerUseErrorMiddleware } from "vj-express/router";
+import { Request } from "vj-express/request";
+import { Response, sendJson } from "vj-express/response";
+
+mut routerErrorCalls = 0;
+mut appErrorCalls = 0;
+mut routerLastCode = "";
+mut appLastCode = "";
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected, label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func routerErrorHandler(err: HttpError, req: Request, res: Response) -> void {
+    routerErrorCalls = routerErrorCalls + 1;
+    routerLastCode = err.code;
+    let body = json.object();
+    let _ = json.objectSet(body, "router_error", true);
+    sendJson(res, body);
+}
+
+func appErrorHandler(err: HttpError, req: Request, res: Response) -> void {
+    appErrorCalls = appErrorCalls + 1;
+    appLastCode = err.code;
+}
+
+func makeHttpEvent(method: string, path: string) -> string {
+    return "{\"type\":\"http\",\"method\":\"" + method + "\",\"uri\":\"" + path + "\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}";
+}
+
+func resetState() -> void {
+    routerErrorCalls = 0;
+    appErrorCalls = 0;
+    routerLastCode = "";
+    appLastCode = "";
+}
+
+func healthHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func failingPost(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    throw "router boom";
+}
+
+func buildApp() -> App {
+    let router = createRouter();
+    let router2 = routerUseErrorMiddleware(router, "/posts", routerErrorHandler);
+    let router3 = addRouteFn(router2, "GET", "/posts/:slug", failingPost);
+
+    let app = createApp();
+    let app2 = useErrorMiddleware(app, appErrorHandler);
+    let app3 = getRoute(app2, "/health", healthHandler);
+    return appUseRouter(app3, "/api", router3);
+}
+
+func testRouterErrorMiddlewareHandlesMountedFailure() -> void {
+    resetState();
+    let app = buildApp();
+    let handled = dispatchRequest(app, makeHttpEvent("GET", "/api/posts/hello"));
+    expectTrue("mounted router error dispatch returns", handled);
+    expectEqualInt("router error middleware invoked once", routerErrorCalls, 1);
+    expectEqual("router error middleware receives route failure code", routerLastCode, "ROUTE_HANDLER_RUNTIME_ERROR");
+    expectEqualInt("app error middleware skipped after router sends response", appErrorCalls, 0);
+}
+
+func testRouterErrorMiddlewareIsPrefixScoped() -> void {
+    resetState();
+    let app = buildApp();
+    let handled = dispatchRequest(app, makeHttpEvent("POST", "/health"));
+    expectTrue("app method-not-allowed dispatch returns", handled);
+    expectEqualInt("router error middleware not used outside mounted prefix", routerErrorCalls, 0);
+    expectEqualInt("app error middleware handles unrelated error", appErrorCalls, 1);
+    expectEqual("app error middleware receives method-not-allowed code", appLastCode, "METHOD_NOT_ALLOWED");
+}
+
+func main() -> int {
+    testRouterErrorMiddlewareHandlesMountedFailure();
+    testRouterErrorMiddlewareIsPrefixScoped();
+    return 0;
+}

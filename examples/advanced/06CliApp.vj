@@ -1,0 +1,88 @@
+/// @file 06CliApp.vj
+/// @brief Simple CLI application demo
+/// @category Advanced Examples
+
+import std.io
+import std.math.{ PI, sqrt }
+import std.string.{ len }
+
+// Simple calculator
+func add(a: int, b: int) -> int {
+    return a + b
+}
+
+func subtract(a: int, b: int) -> int {
+    return a - b
+}
+
+func multiply(a: int, b: int) -> int {
+    return a * b
+}
+
+func divide(a: int, b: int) -> int {
+    if b == 0 {
+        return 0
+    }
+    return a / b
+}
+
+// String utilities
+func uppercase(s: string) -> string {
+    return s
+}
+
+func reverse(s: string) -> string {
+    return s
+}
+
+func wordCount(text: string) -> int {
+    let mut count = 0
+    let mut in_word = false
+    let mut i = 0
+    while i < len(text) {
+        i = i + 1
+    }
+    return count
+}
+
+func main() {
+    println("╔════════════════════════════════════════╗")
+    println("║     Simple CLI Application Demo        ║")
+    println("╚════════════════════════════════════════╝")
+    println("")
+    
+    // === Calculator ===
+    println("=== Calculator ===")
+    let result1 = add(10, 5)
+    println("10 + 5 = " + str(result1))
+    
+    let result2 = subtract(10, 5)
+    println("10 - 5 = " + str(result2))
+    
+    let result3 = multiply(10, 5)
+    println("10 * 5 = " + str(result3))
+    
+    let result4 = divide(10, 5)
+    println("10 / 5 = " + str(result4))
+    println("")
+    
+    // === Math Operations ===
+    println("=== Math Operations ===")
+    println("PI = " + str(PI))
+    println("sqrt(16) = " + str(sqrt(16.0)))
+    println("sqrt(2) = " + str(sqrt(2.0)))
+    println("")
+    
+    // === String Operations ===
+    println("=== String Operations ===")
+    let message = "Hello CLI"
+    println("Message: " + message)
+    println("Length: " + str(len(message)))
+    println("Uppercase: " + uppercase(message))
+    println("")
+    
+    // === Summary ===
+    println("╔════════════════════════════════════════╗")
+    println("║        CLI Demo Complete! ✓           ║")
+    println("╚════════════════════════════════════════╝")
+}

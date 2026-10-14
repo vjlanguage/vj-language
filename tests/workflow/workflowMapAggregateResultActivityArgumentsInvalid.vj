@@ -1,0 +1,13 @@
+struct Payload {
+    value: int,
+}
+
+activity mapObject(value: any) -> object effect external;
+
+activity consumePayloadValues(values: [Payload]) effect external;
+
+func release() {
+    map item in records as objectValues:
+        mapObject(item);
+    consumePayloadValues(objectValues);
+}

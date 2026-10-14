@@ -1,0 +1,26 @@
+/// P3-01 filesystem resource boundary: writeChunkResult preserves invalid handles.
+import fs from "std.fs"
+import { Result } from "std.result"
+import json from "std.json"
+
+func main() -> int {
+    let result: Result<int, object> = fs.writeChunkResult(42, "payload")
+    match result {
+        Result::Ok(value) => {
+            assert(false, "an integer must not produce Result::Ok")
+        },
+        Result::Err(error) => {
+            assert(json.objectGetString(error as any, "domain") == "fs",
+                   "error domain must be stable")
+            assert(json.objectGetString(error as any, "operation") == "writeChunk",
+                   "error operation must be stable")
+            assert(json.objectGetString(error as any, "code") == "invalidHandle",
+                   "error code must be stable")
+        },
+        _ => {
+            assert(false, "writeChunkResult must produce a Result variant")
+        }
+    }
+    print("FS_WRITE_CHUNK_RESULT_INVALID_OK")
+    return 0
+}

@@ -1,0 +1,12 @@
+import io from "std.io";
+export { Marker as RootMarker } from "./reexportLeaf.vj";
+import { order } from "./orderShared.vj";
+
+func main() -> int {
+    if (order != 3) {
+        io.print("FAIL_REEXPORT_INITIALIZATION");
+        return 1;
+    }
+    io.print("REEXPORT_OWNER_PASS");
+    return 0;
+}

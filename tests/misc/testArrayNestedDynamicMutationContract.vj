@@ -1,0 +1,22 @@
+import json from "std.json"
+
+func main() -> int {
+    let mut values: any = [[{count: 1, label: "before"}]];
+    let detachedOuter: any = json.arrayGetValue(values, 0);
+    let mut detachedObject: any = json.arrayGetValue(detachedOuter, 0);
+    detachedObject.count = 7;
+    detachedObject.label = "after";
+    assert(values[0][0].count == 7,
+           "detached nested object mutation updates the source array")
+    assert(values[0][0].label == "after",
+           "detached nested object field mutation updates the source array")
+    let cloned: any = json.clone(values);
+    let clonedOuter: any = json.arrayGetValue(cloned, 0);
+    let mut clonedObject: any = json.arrayGetValue(clonedOuter, 0);
+    clonedObject.count = 9;
+    assert(values[0][0].count == 7,
+           "json clone mutation does not change the source array")
+    assert(cloned[0][0].count == 9,
+           "json clone preserves independent nested mutation")
+    return 0;
+}

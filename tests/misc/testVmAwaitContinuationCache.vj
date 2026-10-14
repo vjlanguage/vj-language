@@ -1,0 +1,20 @@
+/// F-S1-03: identical async resume points share function-owned optimizing code.
+
+import eventLoop from "std.eventLoop";
+
+async func inner(n: int) -> int {
+    return (n as int) + 1;
+}
+
+async func shared(n: int) -> int {
+    let value = await inner(n);
+    return (value as int) + 1;
+}
+
+func main() -> int {
+    let first = shared(10);
+    let second = shared(20);
+    eventLoop.drainUntilIdle();
+    println("VM_AWAIT_CONTINUATION_CACHE_OK");
+    return 0;
+}

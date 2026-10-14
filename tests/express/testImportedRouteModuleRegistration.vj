@@ -1,0 +1,19 @@
+import { createApp } from "vj-express/app";
+import { dispatchRequest } from "vj-express/appServer";
+import { registerImportedRoute } from "./importedRouteModuleRegistrationHelper";
+
+func makeHttpEvent(method: string, path: string) -> string {
+    mut event = "{\"type\":\"http\",\"method\":\"";
+    event = event + method;
+    event = event + "\",\"uri\":\"";
+    event = event + path;
+    event = event + "\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}";
+    return event;
+}
+
+func main() -> int {
+    let app = registerImportedRoute(createApp());
+    let handled = dispatchRequest(app, makeHttpEvent("GET", "/imported/7"));
+    assert(handled, "imported route-module registration should dispatch");
+    return 0;
+}

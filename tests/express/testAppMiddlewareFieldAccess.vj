@@ -1,0 +1,17 @@
+/// Regression: App.middleware and Router.middleware must survive imported
+/// field access as typed MiddlewareChain values.
+
+import { createApp } from "vj-express/app";
+import { createRouter } from "vj-express/routerCore";
+
+func main() -> int {
+    let app = createApp();
+    let router = createRouter();
+
+    assert(app.middleware.count == 0, "app middleware count stays typed");
+    assert(app.errorMiddleware.count == 0, "app error middleware count stays typed");
+    assert(router.middleware.count == 0, "router middleware count stays typed");
+    assert(router.errorMiddleware.count == 0, "router error middleware count stays typed");
+
+    return 0;
+}

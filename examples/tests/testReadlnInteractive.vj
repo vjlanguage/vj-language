@@ -1,0 +1,11 @@
+// Interactive test for readln()
+func main() {
+    println("What is your name?")
+    let name = readln()
+    println("Hello, " + name + "!")
+    
+    println("\nWhat is your favorite color?")
+    let color = readln()
+    eprintln("Debug: User entered color = " + color)
+    println("Nice! " + color + " is a great color!")
+}

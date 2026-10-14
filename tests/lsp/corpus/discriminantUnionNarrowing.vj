@@ -1,0 +1,14 @@
+struct DisjointLeft<T> { left: T, }
+struct DisjointRight<T> { right: T, }
+
+func readNarrowed(value: DisjointLeft<int> | DisjointRight<string>) -> int {
+    return match value {
+        DisjointLeft(narrowed) => {
+            let completionProbe = narrowed.left;
+            let result = narrowed.left;
+            result
+        },
+        DisjointRight(other) => 0,
+        _ => 0,
+    };
+}

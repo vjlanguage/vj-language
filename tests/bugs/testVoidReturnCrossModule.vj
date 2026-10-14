@@ -1,0 +1,24 @@
+/// Regression: OP_RETURN_VOID must restore module context across imported calls.
+
+import string from "std/string";
+import { createApp, setEnv, getEnv } from "vj-express/app";
+
+func voidHelper() -> void {
+    let x = 42;
+    let _ = x;
+}
+
+func main() -> int {
+    voidHelper();
+
+    let app = createApp();
+    assert(getEnv(app) == "development", "imported value return preserves module context");
+
+    let updated = setEnv(app, "production");
+    assert(getEnv(updated) == "production", "imported module still returns updated env");
+
+    let msg = string.concat("env=", getEnv(updated));
+    assert(string.len(msg) == 14, "local string ops stay valid after imported void return");
+    return 0;
+}
+

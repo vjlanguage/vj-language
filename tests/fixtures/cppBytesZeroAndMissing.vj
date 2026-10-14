@@ -1,0 +1,12 @@
+import * as bytes from "std.bytes"
+
+func main() -> int {
+    let payload = bytes.fromString("\0")
+    if (let zero = bytes.at(payload, 0)) {
+        if (zero != 0) { return -1 }
+        if (let missing = bytes.at(payload, 1)) { return -2 }
+        if (let negative = bytes.at(payload, -1)) { return -3 }
+        return 42
+    }
+    return -4
+}

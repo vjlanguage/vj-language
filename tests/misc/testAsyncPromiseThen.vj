@@ -1,0 +1,19 @@
+/// F-P4-03: async f().then(...) without await on the caller.
+
+import eventLoop from "std.eventLoop";
+import promise from "std.promise";
+
+async func three() -> int {
+    return 3;
+}
+
+func main() -> int {
+    promise.then(three(), (value: any) => {
+        println("THEN");
+        assert((value as int) == 3, "then value");
+        return null;
+    }, null);
+    eventLoop.drainUntilIdle();
+    println("ASYNC_PROMISE_THEN_OK");
+    return 0;
+}

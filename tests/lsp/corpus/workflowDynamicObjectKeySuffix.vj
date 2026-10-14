@@ -1,0 +1,6 @@
+func release() {
+    input payload: object;
+    input field: string;
+    output selected from payload[field].value;
+    output selectedNested from payload.envelope[field].value;
+}

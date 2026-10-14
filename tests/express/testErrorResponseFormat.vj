@@ -1,0 +1,86 @@
+/// Regression: default error sender uses development/production-safe formatting.
+
+import json from "std/json";
+import { createApp, setDevelopment, setProduction } from "vj-express/app";
+import { formatDefaultErrorBody } from "vj-express/appServer";
+import { createHttpError } from "vj-express/middlewareCore";
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func testDevelopmentErrorBodyIncludesDetails() -> void {
+    let app = setDevelopment(createApp());
+    mut err = createHttpError(500, "Cannot execute handler missing_handler");
+    err.code = "ROUTE_HANDLER_ERROR";
+    err.details = "{\"handler\":\"missing_handler\",\"path\":\"/users/1\"}";
+
+    let body = formatDefaultErrorBody(app, err);
+    expectEqual(
+        "development body keeps details",
+        body,
+        "{\"error\":{\"status\":500,\"message\":\"Cannot execute handler missing_handler\",\"code\":\"ROUTE_HANDLER_ERROR\",\"details\":{\"handler\":\"missing_handler\",\"path\":\"/users/1\"}}}"
+    );
+}
+
+func testProductionErrorBodyHidesInternalDetails() -> void {
+    let app = setProduction(createApp());
+    mut err = createHttpError(500, "Cannot execute handler missing_handler");
+    err.code = "ROUTE_HANDLER_ERROR";
+    err.details = "{\"handler\":\"missing_handler\",\"path\":\"/users/1\"}";
+
+    let body = formatDefaultErrorBody(app, err);
+    expectEqual(
+        "production body hides internal details",
+        body,
+        "{\"error\":{\"status\":500,\"message\":\"Internal Server Error\",\"code\":\"ROUTE_HANDLER_ERROR\"}}"
+    );
+    expectEqual(
+        "production body omits details",
+        body,
+        "{\"error\":{\"status\":500,\"message\":\"Internal Server Error\",\"code\":\"ROUTE_HANDLER_ERROR\"}}"
+    );
+    expectEqual(
+        "production body omits raw handler name",
+        body,
+        "{\"error\":{\"status\":500,\"message\":\"Internal Server Error\",\"code\":\"ROUTE_HANDLER_ERROR\"}}"
+    );
+}
+
+func testProductionNotFoundUsesSafeMessage() -> void {
+    let app = setProduction(createApp());
+    mut err = createHttpError(404, "Cannot find /secret-path");
+    err.code = "NOT_FOUND";
+
+    let body = formatDefaultErrorBody(app, err);
+    expectEqual(
+        "production not-found uses status text",
+        body,
+        "{\"error\":{\"status\":404,\"message\":\"Not Found\",\"code\":\"NOT_FOUND\"}}"
+    );
+}
+
+func testNativeDetailsPayloadFormatsWithoutStringBridge() -> void {
+    let app = setDevelopment(createApp());
+    mut err = createHttpError(422, "Validation failed");
+    err.code = "VALIDATION_ERROR";
+    let details = json.object();
+    let _ = json.objectSet(details, "field", "email");
+    let _ = json.objectSet(details, "reason", "required");
+    err.details = details;
+
+    let body = formatDefaultErrorBody(app, err);
+    expectEqual(
+        "native details payload renders directly",
+        body,
+        "{\"error\":{\"status\":422,\"message\":\"Validation failed\",\"code\":\"VALIDATION_ERROR\",\"details\":{\"field\":\"email\",\"reason\":\"required\"}}}"
+    );
+}
+
+func main() -> int {
+    testDevelopmentErrorBodyIncludesDetails();
+    testProductionErrorBodyHidesInternalDetails();
+    testProductionNotFoundUsesSafeMessage();
+    testNativeDetailsPayloadFormatsWithoutStringBridge();
+    return 0;
+}

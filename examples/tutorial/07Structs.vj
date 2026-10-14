@@ -1,0 +1,106 @@
+/// @file 07Structs.vj
+/// @brief Structs basics
+/// @category Basic Examples
+/// 
+/// This example demonstrates struct definitions and usage.
+
+/// A simple Point struct
+struct Point {
+    x: float;
+    y: float;
+}
+
+/// A Rectangle struct
+struct Rectangle {
+    x: float;
+    y: float;
+    width: float;
+    height: float;
+}
+
+/// A Person struct
+struct Person {
+    name: string;
+    age: int;
+    email: string;
+}
+
+func main() {
+    // === Creating Structs ===
+    println("=== Creating Structs ===")
+    
+    // Direct construction
+    let p1 = Point { x: 3.0, y: 4.0 }
+    println("p1.x = " + str(p1.x))
+    println("p1.y = " + str(p1.y))
+    
+    let p2 = Point { x: 1.0, y: 2.0 }
+    println("p2.x = " + str(p2.x))
+    println("p2.y = " + str(p2.y))
+    
+    // === Accessing Fields ===
+    println("")
+    println("=== Field Access ===")
+    let sumX = p1.x + p2.x
+    let sumY = p1.y + p2.y
+    println("sum of x coordinates: " + str(sumX))
+    println("sum of y coordinates: " + str(sumY))
+    
+    // === Rectangle ===
+    println("")
+    println("=== Rectangle ===")
+    let rect = Rectangle {
+        x: 0.0,
+        y: 0.0,
+        width: 10.0,
+        height: 5.0
+    }
+    let area = rect.width * rect.height
+    let perimeter = 2.0 * (rect.width + rect.height)
+    println("area: " + str(area))
+    println("perimeter: " + str(perimeter))
+    
+    // === Person Example ===
+    println("")
+    println("=== Person ===")
+    let alice = Person {
+        name: "Alice",
+        age: 17,
+        email: "alice@example.com"
+    }
+    println("name: " + alice.name)
+    println("age: " + str(alice.age))
+    println("email: " + alice.email)
+    
+    let bob = Person {
+        name: "Bob",
+        age: 25,
+        email: "bob@example.com"
+    }
+    println("name: " + bob.name)
+    println("age: " + str(bob.age))
+    
+    // === Modifying Structs ===
+    println("")
+    println("=== Mutable Structs ===")
+    let mut p3 = Point { x: 1.0, y: 1.0 }
+    println("before: (" + str(p3.x) + ", " + str(p3.y) + ")")
+    p3.x = p3.x + 5.0
+    p3.y = p3.y + 3.0
+    println("after: (" + str(p3.x) + ", " + str(p3.y) + ")")
+    
+    // === Nested struct fields ===
+    println("")
+    println("=== Array of Structs ===")
+    let points = [
+        Point { x: 1.0, y: 2.0 },
+        Point { x: 3.0, y: 4.0 },
+        Point { x: 5.0, y: 6.0 }
+    ]
+    println("Created array with " + str(len(points)) + " points")
+    println("First point: (" + str(points[0].x) + ", " + str(points[0].y) + ")")
+    println("Second point: (" + str(points[1].x) + ", " + str(points[1].y) + ")")
+    
+    println("")
+    println("Structs example complete!")
+}

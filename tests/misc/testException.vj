@@ -1,0 +1,69 @@
+/// VJ exception handling regression
+/// Keeps this quick-gate language path fail-fast instead of print-driven.
+
+func testBasicTryCatch() -> void {
+    mut caught = false;
+    mut reachedAfterThrow = false;
+
+    try {
+        throw "test error";
+        reachedAfterThrow = true;
+    } catch (e) {
+        caught = true;
+    }
+
+    assert(caught, "basic try/catch should enter catch");
+    assert(!reachedAfterThrow, "throw should stop the rest of the try body");
+}
+
+func testThrowString() -> void {
+    mut message = "";
+
+    try {
+        throw "Hello Error!";
+    } catch (e) {
+        message = "caught";
+    }
+
+    assert(message == "caught", "string throw should reach catch body");
+}
+
+func testFinallyBlock() -> void {
+    mut finallyRan = false;
+
+    try {
+    } finally {
+        finallyRan = true;
+    }
+
+    assert(finallyRan, "finally should run on the no-catch path");
+}
+
+func testNestedTry() -> void {
+    mut outerCaught = false;
+    mut innerCaught = false;
+    mut reachedAfterInner = false;
+
+    try {
+        try {
+            throw "inner error";
+        } catch (e) {
+            innerCaught = true;
+        }
+        reachedAfterInner = true;
+    } catch (e) {
+        outerCaught = true;
+    }
+
+    assert(innerCaught, "inner catch should handle the nested throw");
+    assert(!outerCaught, "outer catch should stay idle when inner catch handled the throw");
+    assert(reachedAfterInner, "control should continue after the handled inner throw");
+}
+
+func main() -> int {
+    testBasicTryCatch();
+    testThrowString();
+    testFinallyBlock();
+    testNestedTry();
+    return 0;
+}

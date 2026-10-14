@@ -1,0 +1,47 @@
+/// Regression: opt-in gzip responses are backed by the VM gzip reply builtin
+/// rather than by a header-only framework shim.
+
+import string from "std/string";
+import net from "std/net";
+import {
+    App, Request, Response, createApp, getRoute
+} from "vj-express/mod";
+import { dispatchRequest } from "vj-express/appServer";
+import { clientAcceptsGzip, sendGzipResponse } from "vj-express/response";
+
+mut handlerRan = false;
+mut acceptedGzip = false;
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectContains(label: string, actual: string, needle: string) -> void {
+    expectTrue(label, string.indexOf(actual, needle) >= 0);
+}
+
+func gzipHandler(req: Request, res: Response) -> void {
+    handlerRan = true;
+    acceptedGzip = clientAcceptsGzip(req.headers);
+    let _ = sendGzipResponse(res, "hello gzip response", "text/plain; charset=utf-8", 6);
+}
+
+func buildApp() -> App {
+    let app = createApp();
+    return getRoute(app, "/gzip", gzipHandler);
+}
+
+func main() -> int {
+    let event = "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"/gzip\",\"query\":\"\",\"body\":\"\",\"headers\":{\"accept-encoding\":\"gzip, br\"},\"conn_id\":9,\"server_id\":45}";
+    let dispatched = dispatchRequest(buildApp(), event);
+    expectTrue("gzip route dispatch succeeds", dispatched);
+    expectTrue("gzip route handler runs", handlerRan);
+    expectTrue("handler observes gzip-capable client", acceptedGzip);
+
+    let headers = net.responseHeaders(45, 9);
+    expectContains("gzip response includes content encoding", headers, "Content-Encoding: gzip");
+    expectContains("gzip response varies on accept encoding", headers, "Vary: Accept-Encoding");
+    expectContains("gzip response keeps explicit content type", headers, "Content-Type: text/plain; charset=utf-8");
+
+    return 0;
+}

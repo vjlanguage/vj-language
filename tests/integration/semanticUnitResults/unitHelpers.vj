@@ -1,0 +1,4 @@
+import io from "std.io"
+export async func complete() {
+    io.print("IMPORTED_ASYNC_UNIT_OK")
+}

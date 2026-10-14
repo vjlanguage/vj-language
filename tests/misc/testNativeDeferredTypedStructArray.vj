@@ -1,0 +1,19 @@
+import array from "std.array";
+
+struct Item {
+    value: int,
+    label: string,
+}
+
+func makeItem(value: int, label: string) -> Item {
+    return Item { value: value, label: label };
+}
+
+func main() -> int {
+    mut items: [Item] = [];
+    items = array.push(items, makeItem(41, "answer"));
+    assert(array.len(items) == 1, "typed struct push must append one item");
+    assert(items[0].value == 41 && items[0].label == "answer",
+           "typed struct push must preserve fields");
+    return items[0].value + 1;
+}

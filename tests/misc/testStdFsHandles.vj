@@ -1,0 +1,88 @@
+/// VJLANG-STDLIB-LAYER-002.3: public std.fs file and directory handles.
+import fs from "std/fs"
+import { Option } from "std.result"
+
+func main() -> int {
+    let path = "/tmp/vj-std-fs-handles-test.txt"
+    fs.delete(path)
+
+    let output = fs.open(path, "w")
+    assert(fs.isFileHandle(output), "open returns file handle")
+    assert(!fs.isDirHandle(output), "file is not directory handle")
+    assert(fs.isOpen(output), "new file handle is open")
+    assert(fs.writeChunk(output, "alpha-beta") == 10, "writeChunk count")
+    assert(fs.flush(output), "flush")
+    let outputPosition = fs.tell(output)
+    assert(match outputPosition {
+        Option::Some(position) => position == 10,
+        _ => false,
+    }, "tell after write")
+    assert(fs.close(output), "first file close")
+    assert(fs.close(output), "file close is idempotent")
+    assert(!fs.isOpen(output), "closed file is not open")
+
+    let input = fs.open(path, "r")
+    assert(fs.isFileHandle(input), "read handle type")
+    let firstChunk = fs.readChunk(input, 5)
+    assert(match firstChunk {
+        Option::Some(chunk) => chunk == "alpha",
+        _ => false,
+    }, "first chunk")
+    let inputPosition = fs.tell(input)
+    assert(match inputPosition {
+        Option::Some(position) => position == 5,
+        _ => false,
+    }, "tell after read")
+    assert(fs.seek(input, 6, "set"), "seek set")
+    let secondChunk = fs.readChunk(input, 4)
+    assert(match secondChunk {
+        Option::Some(chunk) => chunk == "beta",
+        _ => false,
+    }, "second chunk")
+    let eofChunk = fs.readChunk(input, 4)
+    assert(match eofChunk {
+        Option::None => true,
+        _ => false,
+    }, "empty chunk at eof returns Option::None")
+    assert(fs.eof(input), "eof after exhausted read")
+    assert(fs.seek(input, 0, "set"), "seek clears eof")
+    assert(!fs.eof(input), "not eof after seek")
+    assert(fs.close(input), "close read handle")
+    let closedChunk = fs.readChunk(input, 1)
+    assert(match closedChunk {
+        Option::None => true,
+        _ => false,
+    }, "closed read returns Option::None")
+    let closedPosition = fs.tell(input)
+    assert(match closedPosition {
+        Option::None => true,
+        _ => false,
+    }, "closed tell returns Option::None")
+
+    let dir = fs.openDir(".")
+    assert(fs.isDirHandle(dir), "openDir returns directory handle")
+    assert(!fs.isFileHandle(dir), "directory is not file handle")
+    assert(fs.isOpen(dir), "new directory handle is open")
+    let entry = fs.readDirNext(dir)
+    assert(match entry {
+        Option::Some(name) => name != "." && name != "..",
+        _ => false,
+    }, "directory has an entry and skips dots")
+    assert(fs.close(dir), "first directory close")
+    assert(fs.close(dir), "directory close is idempotent")
+    assert(!fs.isOpen(dir), "closed directory is not open")
+    let closedEntry = fs.readDirNext(dir)
+    assert(match closedEntry {
+        Option::None => true,
+        _ => false,
+    }, "closed directory returns Option::None")
+
+    assert(!fs.close(42), "non-handle close rejected")
+    assert(!fs.isFileHandle(42), "integer is not file handle")
+    assert(!fs.isDirHandle("dir"), "string is not directory handle")
+    assert(fs.delete(path), "cleanup file")
+    println("FS_HANDLES_OK")
+    return 0
+}
+
+main()

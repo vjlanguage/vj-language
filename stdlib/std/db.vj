@@ -1,0 +1,381 @@
+/// Standard library Database module
+/// In-tree L3 backend: SQLite only. PostgreSQL/MySQL URL prefixes are reserved
+/// for ecosystem Driver SPI packages (L4); they are not language TODOs.
+/// Connection strings:
+///   "sqlite::memory:"        — in-memory database
+///   "sqlite:./myapp.db"      — file database
+///
+/// Example:
+///   import * as db from "std.db"
+///   let conn = db.connect("sqlite::memory:")
+///   db.exec(conn, "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)")
+///   db.execParams(conn, "INSERT INTO t (name) VALUES (?)", ["Alice"])
+///   let rows = db.query(conn, "SELECT id, name FROM t")
+///   while db.next(rows) {
+///       println(db.getStr(rows, 1))
+///   }
+///   db.resultFree(rows)
+///   db.close(conn)
+
+import { Option, Result } from "std.result"
+
+// ============================================================================
+// Connection
+// ============================================================================
+
+/// Open a database connection. Returns a connection handle (>= 0) or -1 on error.
+export func connect(url: string) -> int {
+    return _db_connect(url)
+}
+
+/// Open a database connection as a canonical Result. The Err payload is the stable DB error object.
+export func connectResult(url: string) -> Result<int, object> {
+    try {
+        return Result::Ok(_db_connect_checked(url))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Close a connection.
+export func close(conn: int) -> bool {
+    return _db_close(conn)
+}
+
+/// Get the last error message for a connection.
+export func error(conn: int) -> string {
+    return _db_error(conn)
+}
+
+/// Get the database engine version string.
+export func version(conn: int) -> string {
+    return _db_version(conn)
+}
+
+// ============================================================================
+// Execute (INSERT / UPDATE / DELETE / DDL)
+// ============================================================================
+
+/// Execute a SQL statement with no parameters.
+/// Returns the number of affected rows, or -1 on error.
+export func exec(conn: int, sql: string) -> int {
+    return _db_exec(conn, sql)
+}
+
+/// Execute a SQL statement on the database worker pool and resume on the owner loop.
+export func execAsync(conn: int, sql: string) -> any {
+    return _db_exec_async(conn, sql)
+}
+
+/// Execute a SQL statement against a file-backed URL on the database worker pool.
+export func execUrlAsync(url: string, sql: string) -> any {
+    return _db_exec_url_async(url, sql)
+}
+
+/// Execute a parameterized SQL statement against a file-backed URL on the database worker pool.
+export func execUrlParamsAsync(url: string, sql: string, params: any) -> any {
+    return _db_exec_url_params_async(url, sql, params)
+}
+
+/// Execute a parameterized SQL statement on the database worker pool and
+/// resume on the owner loop. Parameters are snapshotted before submission.
+export func execParamsAsync(conn: int, sql: string, params: any) -> any {
+    return _db_exec_params_async(conn, sql, params)
+}
+
+/// Execute a SQL statement as a canonical Result. The Err payload is the stable DB error object.
+export func execResult(conn: int, sql: string) -> Result<int, object> {
+    try {
+        return Result::Ok(_db_exec_checked(conn, sql))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Execute a SQL statement with positional parameters.
+/// params is a native array of values, e.g. ["Alice", 42].
+/// Returns the number of affected rows, or -1 on error.
+export func execParams(conn: int, sql: string, params: any) -> int {
+    return _db_exec_params(conn, sql, params)
+}
+
+/// Execute a parameterized SQL statement as a canonical Result.
+export func execParamsResult(conn: int, sql: string, params: [any]) -> Result<int, object> {
+    try {
+        return Result::Ok(_db_exec_params_checked(conn, sql, params))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Get the row ID of the last INSERT.
+export func lastInsertId(conn: int) -> int {
+    return _db_last_insert_id(conn)
+}
+
+// ============================================================================
+// Query (SELECT)
+// ============================================================================
+
+/// Run a SELECT query with no parameters.
+/// Returns a result handle (>= 0) or -1 on error.
+/// Remember to call resultFree() when done.
+export func query(conn: int, sql: string) -> int {
+    return _db_query(conn, sql)
+}
+
+/// Run a SELECT query on the database worker pool and resume on the caller's
+/// owner loop. The awaited value is a result handle owned by the caller.
+/// Async queries require a pooled file-backed SQLite connection; private
+/// in-memory connections are intentionally rejected because they cannot cross
+/// the owner boundary safely.
+export func queryAsync(conn: int, sql: string) -> any {
+    return _db_query_async(conn, sql)
+}
+
+/// Run a SELECT directly against a pooled file-backed URL. The complete
+/// result is detached from the worker connection before the task resolves.
+export func queryUrlAsync(url: string, sql: string) -> any {
+    return _db_query_url_async(url, sql)
+}
+
+/// Query a file-backed database URL with snapshotted scalar parameters on the database worker pool.
+export func queryUrlParamsAsync(url: string, sql: string, params: any) -> any {
+    return _db_query_url_params_async(url, sql, params)
+}
+
+/// Run a two-integer parameterized SELECT directly against a pooled URL.
+export func queryUrlParamsI64PairAsync(url: string, sql: string, first: int, second: int) -> any {
+    return _db_query_url_params_i64_pair_async(url, sql, first, second)
+}
+
+/// Run a two-integer parameterized SELECT on the database worker pool and
+/// resume on the caller's owner loop. The parameter values are snapshotted
+/// before the worker is queued, so no VJ heap value crosses the worker edge.
+export func queryParamsI64PairAsync(conn: int, sql: string, first: int, second: int) -> any {
+    return _db_query_params_i64_pair_async(conn, sql, first, second)
+}
+
+/// Run a parameterized SELECT on the database worker pool. The parameter
+/// array is snapshotted before submission and never read by the worker.
+export func queryParamsAsync(conn: int, sql: string, params: any) -> any {
+    return _db_query_params_async(conn, sql, params)
+}
+
+/// Run a SELECT query as a canonical Result. The Ok payload is a caller-owned result handle.
+export func queryResult(conn: int, sql: string) -> Result<int, object> {
+    try {
+        return Result::Ok(_db_query_checked(conn, sql))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Run a SELECT query with positional parameters.
+/// params is a native array, e.g. ["Alice"].
+/// Returns a result handle (>= 0) or -1 on error.
+export func queryParams(conn: int, sql: string, params: any) -> int {
+    return _db_query_params(conn, sql, params)
+}
+
+/// Run a parameterized SELECT query as a canonical Result. The Ok payload is a caller-owned result handle.
+export func queryParamsResult(conn: int, sql: string, params: [any]) -> Result<int, object> {
+    try {
+        return Result::Ok(_db_query_params_checked(conn, sql, params))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+// ============================================================================
+// Result iteration
+// ============================================================================
+
+/// Advance to the next row. Returns true while rows are available.
+export func next(result: int) -> bool {
+    return _db_next(result)
+}
+
+/// Advance to the next row as an Option, distinguishing EOF from an invalid result handle.
+export func nextResult(result: int) -> Option<bool> {
+    let value: any = _db_next_checked(result)
+    if value == null {
+        return Option::None
+    }
+    return Option::Some(value as bool)
+}
+
+/// Free a result set.
+export func resultFree(result: int) -> bool {
+    return _db_result_free(result)
+}
+
+/// Get the number of columns in the result.
+export func colCount(result: int) -> int {
+    return _db_col_count(result)
+}
+
+/// Get the name of a column by 0-based index, or Option::None if unavailable.
+export func colName(result: int, idx: int) -> Option<string> {
+    let name: string = _db_col_name(result, idx)
+    if name == "" {
+        return Option::None
+    }
+    return Option::Some(name)
+}
+
+/// Get the string value of a column (0-based index).
+export func getStr(result: int, col: int) -> string {
+    return _db_get_str(result, col)
+}
+
+/// Get a string column as an Option, preserving SQL NULL and valid empty strings.
+export func getStrResult(result: int, col: int) -> Option<string> {
+    let value: any = _db_get_str_checked(result, col)
+    if value == null {
+        return Option::None
+    }
+    return Option::Some(value as string)
+}
+
+/// Get the integer value of a column (0-based index).
+export func getInt(result: int, col: int) -> int {
+    return _db_get_int(result, col)
+}
+
+/// Get an integer column as an Option, preserving SQL NULL and valid zero values.
+export func getIntResult(result: int, col: int) -> Option<int> {
+    let value: any = _db_get_int_checked(result, col)
+    if value == null {
+        return Option::None
+    }
+    return Option::Some(value as int)
+}
+
+/// Get a floating-point column as an Option, preserving SQL NULL and zero values.
+export func getFloatResult(result: int, col: int) -> Option<float> {
+    let value: any = _db_get_double_checked(result, col)
+    if value == null {
+        return Option::None
+    }
+    return Option::Some(value as float)
+}
+
+/// Get a boolean column as an Option, preserving SQL NULL and false values.
+export func getBoolResult(result: int, col: int) -> Option<bool> {
+    let value: any = _db_get_bool_checked(result, col)
+    if value == null {
+        return Option::None
+    }
+    return Option::Some(value as bool)
+}
+
+/// Get a blob column as first-class bytes, preserving SQL NULL and empty blobs.
+export func getBlobResult(result: int, col: int) -> Option<any> {
+    let value: any = _db_get_blob_checked(result, col)
+    if value == null {
+        return Option::None
+    }
+    return Option::Some(value)
+}
+
+// ============================================================================
+// Transactions
+// ============================================================================
+
+/// Begin a transaction.
+export func begin(conn: int) -> bool {
+    return _db_begin(conn)
+}
+
+/// Commit the current transaction.
+export func commit(conn: int) -> bool {
+    return _db_commit(conn)
+}
+
+/// Roll back the current transaction.
+export func rollback(conn: int) -> bool {
+    return _db_rollback(conn)
+}
+
+// ============================================================================
+// Public Connection Pool
+//
+// Explicit DbPool lifecycle: caller owns create/destroy.
+// poolAcquire returns a caller-owned connection handle; poolRelease returns it.
+// poolDestroy fails closed while connections remain acquired (returns false).
+// Public pools are separate from the internal URL-keyed pools behind connect().
+// ============================================================================
+
+/// Create an explicit connection pool. Returns a pool handle (>= 0) or -1 on error.
+export func poolCreate(url: string, minConnections: int, maxConnections: int) -> int {
+    return _db_pool_create(url, minConnections, maxConnections)
+}
+
+/// Acquire a connection from the pool. Returns a connection handle or -1.
+export func poolAcquire(pool: int) -> int {
+    return _db_pool_acquire(pool)
+}
+
+/// Release a connection back to the pool.
+export func poolRelease(pool: int, conn: int) -> bool {
+    return _db_pool_release(pool, conn)
+}
+
+/// Destroy a pool. Returns false if connections are still acquired (fails closed).
+export func poolDestroy(pool: int) -> bool {
+    return _db_pool_destroy(pool)
+}
+
+/// Check whether a handle is a valid public pool.
+export func isPool(handle: int) -> bool {
+    return _db_is_pool(handle)
+}
+
+// ============================================================================
+// Prepared Statements
+//
+// Explicit DbStatement lifecycle: prepare creates a caller-owned statement.
+// stmtExec/stmtExecParams execute and return affected rows.
+// stmtQuery/stmtQueryParams transfer ownership to the result: after success
+// the caller must resultFree the result. stmtFree on a transferred statement
+// returns false (idempotent, fails closed). resultFree also frees the
+// transferred statement.
+// Statement handles occupy a separate handle space from connections/results/pools.
+// ============================================================================
+
+/// Prepare a SQL statement. Returns a statement handle (>= 0) or -1 on error.
+export func prepare(conn: int, sql: string) -> int {
+    return _db_prepare(conn, sql)
+}
+
+/// Execute a prepared statement. Returns affected rows or -1 on error.
+export func stmtExec(stmt: int) -> int {
+    return _db_stmt_exec(stmt)
+}
+
+/// Execute a prepared statement with parameters. Returns affected rows or -1.
+export func stmtExecParams(stmt: int, params: any) -> int {
+    return _db_stmt_exec_params(stmt, params)
+}
+
+/// Execute a prepared query. Returns a result handle; transfers statement ownership.
+/// After success, call resultFree on the result (not stmtFree on the statement).
+export func stmtQuery(stmt: int) -> int {
+    return _db_stmt_query(stmt)
+}
+
+/// Execute a prepared query with parameters. Returns a result handle; transfers ownership.
+export func stmtQueryParams(stmt: int, params: any) -> int {
+    return _db_stmt_query_params(stmt, params)
+}
+
+/// Free a prepared statement. Idempotent; returns false if already transferred to a live result.
+export func stmtFree(stmt: int) -> bool {
+    return _db_stmt_free(stmt)
+}
+
+/// Check whether a handle is a valid statement.
+export func isStatement(handle: int) -> bool {
+    return _db_is_statement(handle)
+}

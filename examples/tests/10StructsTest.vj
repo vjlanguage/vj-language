@@ -1,0 +1,36 @@
+/// @file 10StructsTest.vj
+/// @brief Test struct definitions and usage
+/// @category Basic Examples
+
+struct Point {
+    x: float,
+    y: float
+}
+
+struct Person {
+    name: string,
+    age: int
+}
+
+struct Config {
+    debug: bool,
+    maxRetries: int
+}
+
+func main() {
+    println("╔════════════════════════════════════╗");
+    println("║     Struct Test                    ║");
+    println("╚════════════════════════════════════╝\n");
+    
+    // Test struct creation with field syntax
+    let p = Point { x: 3.5, y: 2.1 };
+    println("Point created");
+    
+    let person = Person { name: "Alice", age: 30 };
+    println("Person created");
+    
+    let config = Config { debug: true, maxRetries: 5 };
+    println("Config created");
+    
+    println("\n✅ Struct instantiation working!");
+}

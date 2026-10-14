@@ -1,0 +1,41 @@
+struct Order {
+    id: int,
+}
+
+struct Envelope<T> {
+    value: T,
+    history: [T],
+}
+
+struct Tree<T> {
+    value: T,
+    children: [Tree<T>],
+}
+
+activity mapEnvelopeProjection(value: any) -> Envelope<Order> effect external;
+
+activity reduceEnvelopeProjection(left: Envelope<Order>, right: Envelope<Order>) -> Envelope<Order> effect local {
+    return left;
+}
+
+activity mapTreeProjection(value: any) -> Tree<int> effect external;
+
+activity reduceTreeProjection(left: Tree<int>, right: Tree<int>) -> Tree<int> effect local {
+    return left;
+}
+
+func release() {
+    input position: int;
+    map item in records as envelopeValues:
+        mapEnvelopeProjection(item);
+    reduce envelopeValues with reduceEnvelopeProjection as totalEnvelope
+    output reducedEnvelopeDynamicId from totalEnvelope.history[position].id;
+    publish totalEnvelope.history[position].id as publishedReducedEnvelopeDynamicId;
+    artifact packagedReducedEnvelopeDynamicId from totalEnvelope.history[position].id;
+    map item in records as treeValues:
+        mapTreeProjection(item);
+    reduce treeValues with reduceTreeProjection as totalTree
+    output reducedTreeDynamicValue from totalTree.children[position];
+    publish totalTree.children[position] as publishedReducedTreeDynamicValue;
+    artifact packagedReducedTreeDynamicValue from totalTree.children[position];
+}

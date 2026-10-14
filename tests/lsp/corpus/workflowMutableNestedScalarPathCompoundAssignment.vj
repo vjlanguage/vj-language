@@ -1,0 +1,13 @@
+func makeEnvelope() -> object {
+    return {payload: [{count: 10}]};
+}
+
+func release() {
+    let mut envelope = makeEnvelope();
+    envelope.payload[0].count += 2;
+    envelope.payload[0].count -= 1;
+    envelope.payload[0].count *= 3;
+    envelope.payload[0].count /= 3;
+    envelope.payload[0].count %= 4;
+    output result from envelope;
+}

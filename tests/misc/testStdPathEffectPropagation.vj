@@ -1,0 +1,11 @@
+import path from "std.path";
+import { normalize as normalizePath, resolveSymlinks as resolvePath } from "std.path";
+
+func main() -> int {
+    assert(path.normalize("a/./b") == "a/b", "namespace lexical path wrapper works");
+    assert(normalizePath("a/./b") == "a/b", "named lexical path wrapper works");
+    assert(resolvePath("missing/path") == "", "filesystem-aware path wrapper keeps its result");
+    return 0;
+}
+
+main();

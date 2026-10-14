@@ -1,0 +1,36 @@
+import string from "std.string";
+import time from "std.time";
+
+func measureLower(input: string, expected: string) -> float {
+    let begin = time.nowMs();
+    for i in 0..2000 {
+        let result = string.toLower(input);
+        assert(result == expected, "complete lowercase result");
+    }
+    return time.nowMs() - begin;
+}
+
+func main() -> int {
+    mut ascii = "ABCD";
+    mut asciiExpected = "abcd";
+    mut unicode = "ÄΣ";
+    mut unicodeExpected = "äσ";
+    for i in 0..11 {
+        ascii = ascii + ascii;
+        asciiExpected = asciiExpected + asciiExpected;
+        unicode = unicode + unicode;
+        unicodeExpected = unicodeExpected + unicodeExpected;
+    }
+    assert(string.len(ascii) == string.len(unicode), "equal byte lengths");
+    let asciiMs = measureLower(ascii, asciiExpected);
+    let unicodeMs = measureLower(unicode, unicodeExpected);
+    println("ASCII_LOWER_MS");
+    println(asciiMs);
+    println("UNICODE_LOWER_MS");
+    println(unicodeMs);
+    assert(asciiMs > 0 && unicodeMs > 0, "measurable intervals required");
+    assert(asciiMs < unicodeMs * 0.5, "ASCII conversion must avoid full Unicode mapping cost");
+    return 0;
+}
+
+main();

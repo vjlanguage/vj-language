@@ -1,0 +1,21 @@
+type Scalar = int | string;
+type MaybeScalar = (int | string)?;
+type ScalarArray = [Scalar];
+type ScalarCallback = fn(Scalar) -> MaybeScalar;
+
+func echo(value: Scalar) -> MaybeScalar {
+    return value;
+}
+
+func main() -> int {
+    let number: Scalar = 42;
+    let text: Scalar = "vj";
+    let values: ScalarArray = [number, text];
+    let callback: ScalarCallback = echo;
+    let result = callback(text);
+
+    assert(values[0] == number, "union array value mismatch")
+    assert(result != null, "nullable union callback returned null")
+    assert(result == text, "nullable union callback value mismatch")
+    return 0
+}

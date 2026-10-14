@@ -1,0 +1,7 @@
+import io from "std.io";
+import { InvalidMarker } from "./reexportInvalidBridge.vj";
+
+func main() -> int {
+    io.print("UNEXPECTED_USER_EFFECT");
+    return 0;
+}

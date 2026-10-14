@@ -1,0 +1,17 @@
+import io from "std.io"
+mod values {
+    pub struct Item { value: int }
+    pub enum Choice { Unit, Pair(int, int) }
+    pub func readItem(item: Item) -> int { return item.value }
+    pub func score() -> int {
+        let item = Item { value: 42 }
+        let pair = Choice::Pair(7, 8)
+        let pairScore = match pair { Choice::Pair(left, right) => left + right, _ => 0 }
+        return readItem(item) + pairScore
+    }
+}
+func main() -> int {
+    if values::score() != 57 { io.print("NOMINAL_INLINE_FAIL"); return -1 }
+    io.print("NOMINAL_INLINE_PASS")
+    return 0
+}

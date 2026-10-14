@@ -1,0 +1,12 @@
+import string from "std/string";
+import { createDetailedHttpError } from "vj-express/middlewareCore";
+
+func main() -> int {
+    let err = createDetailedHttpError(418, "boom", "TEAPOT", null);
+    assert(err.code == "TEAPOT", "direct struct string field expected=TEAPOT actual=" + err.code);
+    let arr = [err];
+    let first = arr[0];
+    assert(first.status == 418, "any-carried struct keeps int field expected=418 actual=" + string.str(first.status));
+    assert(first.code == "TEAPOT", "any-carried struct keeps string field expected=TEAPOT actual=" + first.code);
+    return 0;
+}

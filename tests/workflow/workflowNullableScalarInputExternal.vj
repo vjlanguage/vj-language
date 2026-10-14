@@ -1,0 +1,6 @@
+activity consumeNullable(value: int?) effect external;
+
+func release() {
+    input value: int?;
+    consumeNullable(value);
+}

@@ -1,0 +1,32 @@
+/// Native code-generation fixture for the verified ordinary Request/Response
+/// frame bridge. The body is dynamic enough to avoid a static response
+/// sidecar, but it remains synchronous, capture-free, and terminal.
+
+import { App, Request, Response, createApp, getRoute } from "vj-express/mod";
+import { run } from "vj-express/appServer";
+import { sendText } from "vj-express/response";
+
+func dynamicFrameHandler(req: Request, res: Response) -> void {
+    let prefix = "path=";
+    let body = prefix + req.path;
+    sendText(res, body);
+}
+
+/// This handler reads a public aggregate field that cannot be represented by
+/// the borrowed frame ABI. It must remain on the managed aggregate path.
+func aggregateOnlyHandler(req: Request, res: Response) -> void {
+    let headersValue = res.headers;
+    sendText(res, req.path);
+}
+
+func buildApp() -> App {
+    let app = createApp();
+    let withFrame = getRoute(app, "/frame", dynamicFrameHandler);
+    return getRoute(withFrame, "/aggregate", aggregateOnlyHandler);
+}
+
+func main() -> void {
+    run(buildApp(), 39201);
+}
+
+main();

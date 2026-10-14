@@ -1,0 +1,23 @@
+import arrays from "std.array";
+
+mut calls = 0;
+
+func nextFn() -> void {
+    calls = calls + 1;
+}
+
+func invoke(next: func() -> void) -> void {
+    next();
+}
+
+func main() -> int {
+    let arr = [];
+    let arr2 = arrays.push(arr, invoke);
+    assert(len(arr2) == 1, "fresh empty array stores pushed callable");
+
+    let f = arr2[0];
+    f(nextFn);
+    assert(calls == 1, "callable from fresh empty array stays invokable");
+
+    return 0;
+}

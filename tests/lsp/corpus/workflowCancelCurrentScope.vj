@@ -1,0 +1,7 @@
+activity prepare() effect external;
+
+func release() {
+    prepare();
+    cancel currentScope;
+    prepare();
+}

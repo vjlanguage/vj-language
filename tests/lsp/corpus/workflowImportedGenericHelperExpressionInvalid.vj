@@ -1,0 +1,7 @@
+import { identity } from "./importedGenericWorkflowHelper"
+
+activity consumeObject(value: object) effect external;
+
+func release() {
+    consumeObject(identity<object>("wrong"));
+}

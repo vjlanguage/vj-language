@@ -1,0 +1,58 @@
+import { ImportedRow, buildAggregate } from "./crossModuleHeterogeneousAggregateHelper"
+
+import json from "std.json"
+
+func main() -> int {
+    let mut aggregate: [any] = buildAggregate()
+    let mut row: ImportedRow = aggregate[0] as ImportedRow
+    row.id = 7
+    row.label = "updated"
+    let mut objectValue: object = aggregate[1] as object
+    let mut meta: object = objectValue.meta as object
+    meta.count = 5
+    objectValue.meta = meta
+    let mut nestedArray: [int] = aggregate[2] as [int]
+    nestedArray[1] = 9
+    aggregate[0] = row
+    aggregate[1] = objectValue
+    aggregate[2] = nestedArray
+
+    assert((row.id as int) == 7,
+           "heterogeneous aggregate preserves imported struct integer mutation")
+    assert(row.label == "updated",
+           "heterogeneous aggregate preserves imported struct string mutation")
+    assert((meta.count as int) == 5,
+           "heterogeneous aggregate preserves nested object mutation")
+    assert(nestedArray[1] == 9,
+           "heterogeneous aggregate preserves nested array mutation")
+
+    let mut cloned: [any] = json.clone(aggregate) as [any]
+    let mut clonedRow: object = cloned[0] as object
+    let mut clonedObject: object = cloned[1] as object
+    let mut clonedMeta: object = clonedObject.meta as object
+    let mut clonedArray: [int] = cloned[2] as [int]
+    clonedRow.id = 11
+    clonedMeta.count = 12
+    clonedObject.meta = clonedMeta
+    clonedArray[0] = 13
+    cloned[0] = clonedRow
+    cloned[1] = clonedObject
+    cloned[2] = clonedArray
+    assert((row.id as int) == 7,
+           "json clone keeps the source struct element isolated")
+    assert((meta.count as int) == 5,
+           "json clone keeps the source object element isolated")
+    assert(nestedArray[0] == 3,
+           "json clone keeps the source array element isolated")
+
+    let roundTrip: [any] = json.parseValue(json.stringifyValue(aggregate)) as [any]
+    assert(((roundTrip[0] as object).id as int) == 7,
+           "json round-trip preserves the imported struct integer field")
+    assert((roundTrip[0] as object).label == "updated",
+           "json round-trip preserves the imported struct string field")
+    assert((((roundTrip[1] as object).meta as object).count as int) == 5,
+           "json round-trip preserves the nested object field")
+    assert((roundTrip[2] as [int])[1] == 9,
+           "json round-trip preserves the nested array field")
+    return 0
+}

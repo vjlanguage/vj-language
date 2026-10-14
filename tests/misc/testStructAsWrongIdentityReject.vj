@@ -1,0 +1,18 @@
+/// VLDD-011: wrong user-struct identity must fail at the `as` site.
+struct Point {
+    x: int
+}
+
+struct Other {
+    y: int
+}
+
+func main() -> int {
+    let boxed: any = Other { y: 1 }
+    let bad: Point = boxed as Point
+    print("should not reach")
+    print(bad.x)
+    return 0
+}
+
+main()

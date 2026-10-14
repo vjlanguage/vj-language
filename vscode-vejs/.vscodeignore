@@ -1,0 +1,12 @@
+.gitignore
+.vscode/**
+src/**
+syntaxes/**/*.ts
+snippets/**/*.ts
+docs/**
+scripts/**
+test/**
+node_modules/**
+package-lock.json
+tsconfig.json
+esbuild.js

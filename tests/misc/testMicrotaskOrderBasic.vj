@@ -1,0 +1,18 @@
+/// F-Q1-01: sync work runs before microtasks; microtasks are FIFO.
+
+import eventLoop from "std.eventLoop";
+
+func main() -> int {
+    println("SYNC_A");
+    let ok1 = eventLoop.queueMicrotask(() => {
+        println("MICRO_1");
+    });
+    let ok2 = eventLoop.queueMicrotask(() => {
+        println("MICRO_2");
+        println("MICROTASK_ORDER_BASIC_OK");
+    });
+    assert(ok1, "first queueMicrotask must succeed");
+    assert(ok2, "second queueMicrotask must succeed");
+    println("SYNC_B");
+    return 0;
+}

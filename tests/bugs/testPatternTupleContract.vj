@@ -1,0 +1,13 @@
+// Regression: tuple patterns must remain distinct from array patterns while
+// still matching the shared runtime sequence representation.
+func main() -> int {
+    let values = [7, 11];
+    let sum = match values {
+        (left, right) => left + right,
+        (single,) => single,
+        _ => 0
+    };
+
+    assert(sum == 18, "tuple patterns remain distinct from arrays while matching sequences");
+    return 0;
+}

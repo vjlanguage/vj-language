@@ -1,0 +1,6 @@
+macro first(value) { @second(value) }
+macro second(value) { @first(value) }
+
+func main() -> int {
+    return @first(1)
+}

@@ -1,0 +1,25 @@
+/// LIBUV-002: std.task.poolResult via libuv threadpool (resolve / cancel / close).
+/// Worker threads never execute VJ callables.
+
+import task from "std.task"
+import { TaskState } from "std.task"
+
+func main() {
+    let job: any = task.poolResult(42)
+    assert(task.isTask(job), "poolResult must be a task handle")
+    assert(task.state(job) == TaskState::Pending || task.isReady(job), "pool job starts live")
+    let result: any = task.waitFor(job, 2000)
+    assert(result == 42, "poolResult must resolve to the queued integer")
+    assert(task.isReady(job), "pool job ready after wait")
+    assert(task.close(job), "first close must succeed")
+    assert(!task.close(job), "double-close must fail closed")
+
+    let cancelled: any = task.poolResult(7)
+    assert(task.isTask(cancelled), "cancel fixture is a task")
+    assert(task.cancel(cancelled), "cancel must succeed before settle")
+    assert(task.isCancelled(cancelled), "cancelled pool job reports cancelled")
+    assert(task.close(cancelled), "close cancelled pool job once")
+    assert(!task.close(cancelled), "double-close cancelled pool job fails closed")
+
+    print("LIBUV-002 task poolResult bridge ok")
+}

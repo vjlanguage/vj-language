@@ -1,0 +1,78 @@
+/// Regression: re-exported public struct aliases keep identity and struct shape
+/// for downstream modules that also import the original type directly.
+
+import { Request, RequestRoute } from "vj-express/request";
+import { PublicRequest, identity, readPath } from "./modReexportIdentityFixture";
+import json from "std/json";
+
+func makeRequest() -> Request {
+    return Request {
+        method: "GET",
+        path: "/reexport",
+        query: "",
+        queryParams: json.object(),
+        body: "",
+        bodyValue: null,
+        headers: json.object(),
+        connId: 1,
+        serverId: 2,
+        params: [],
+        cookies: json.object(),
+        ip: "127.0.0.1",
+        hostname: "localhost",
+        protocol: "http",
+        secure: false,
+        baseUrl: "",
+        routePath: "",
+        route: RequestRoute {
+            method: "",
+            path: "",
+            direct: false
+        },
+        originalUrl: "/reexport"
+    };
+}
+
+func main() -> int {
+    let directReq = makeRequest();
+    let publicReq = identity(directReq);
+    assert(
+        publicReq.path == "/reexport",
+        "reexport identity keeps direct request compatible"
+    );
+    assert(
+        readPath(directReq) == "/reexport",
+        "reexport helper accepts direct request"
+    );
+
+    let publicLiteral = PublicRequest {
+        method: "GET",
+        path: "/public",
+        query: "",
+        queryParams: json.object(),
+        body: "",
+        bodyValue: null,
+        headers: json.object(),
+        connId: 1,
+        serverId: 2,
+        params: [],
+        cookies: json.object(),
+        ip: "127.0.0.1",
+        hostname: "localhost",
+        protocol: "http",
+        secure: false,
+        baseUrl: "",
+        routePath: "",
+        route: RequestRoute {
+            method: "",
+            path: "",
+            direct: false
+        },
+        originalUrl: "/public"
+    };
+    assert(
+        publicLiteral.path == "/public",
+        "reexport alias literal keeps struct shape"
+    );
+    return 0;
+}

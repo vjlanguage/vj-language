@@ -1,0 +1,15 @@
+import * as env from "std.env"
+
+struct OptionalText {
+    present: bool;
+    label: string;
+    value: string?;
+}
+
+func main() -> string? {
+    env.remove("VJ_CPP_RECORD_OPTIONAL");
+    mut record = OptionalText { present: true, label: "record", value: env.lookup("VJ_CPP_RECORD_OPTIONAL") };
+    record.present = false;
+    record.label = "updated";
+    return record.value;
+}

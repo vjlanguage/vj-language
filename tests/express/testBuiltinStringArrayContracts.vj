@@ -1,0 +1,36 @@
+/// Regression: builtin string-array producers preserve typed array access.
+
+import string from "std/string";
+import array from "std/array";
+import re from "std/re";
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected,
+        label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func main() -> int {
+    let parts = string.split("api/users/42", "/");
+    expectEqualInt("string split count", len(parts), 3);
+    expectEqual("string split indexed access keeps second segment", parts[1], "users");
+
+    let regex = re.compile(",\\s*", 0);
+    let splitParts = re.split(regex, "one, two,three");
+    expectEqualInt("regex split count", len(splitParts), 3);
+    expectEqual("regex split indexed access keeps last segment", splitParts[2], "three");
+    let _ = re.free(regex);
+
+    let findRegex = re.compile("[0-9]+", 0);
+    let matches = re.findAll(findRegex, "a1 b22 c333");
+    expectEqualInt("regex find_all count", len(matches), 3);
+    expectEqual("regex find_all indexed access keeps middle match", matches[1], "22");
+    let _ = re.free(findRegex);
+
+    let pushed = array.push(parts, "done");
+    expectEqual("string array push keeps new tail", pushed[3], "done");
+    return 0;
+}

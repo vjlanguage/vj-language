@@ -1,0 +1,45 @@
+import fs from "std.fs"
+import { Result } from "std.result"
+import json from "std.json"
+
+func assertReadError(error: any) -> int {
+    assert(json.objectGetString(error, "domain") == "fs", "Result error domain must be stable")
+    assert(json.objectGetString(error, "operation") == "read", "Result error operation must be stable")
+    assert(json.objectGetString(error, "code") == "notFound", "missing file must produce stable notFound Err")
+    return 1
+}
+
+func main() -> int {
+    let temp = fs.tempFileChecked("vj-read-result-", ".tmp")
+    assert(fs.writeChecked(temp, "read-result"), "checked write should return true")
+
+    let success: Result<string, object> = fs.readResult(temp)
+    let successLength = match success {
+        Result::Ok(content) => len(content),
+        Result::Err(error) => {
+            assert(false, "existing file must produce Result::Ok")
+            0
+        },
+        _ => 0
+    }
+    assert(successLength == 11, "existing file content must cross the Result boundary")
+    assert(fs.deleteChecked(temp), "checked delete should return true")
+
+    let failure: Result<string, object> = fs.readResult("/vj/path/that/does/not/exist")
+    mut failureObserved = false
+    match failure {
+        Result::Ok(content) => {
+            assert(false, "missing file must not produce Result::Ok")
+        },
+        Result::Err(error) => {
+            assert(assertReadError(error as any) == 1, "missing file Err payload must be inspected")
+            failureObserved = true
+        },
+        _ => {
+            assert(false, "filesystem read must produce a Result variant")
+        }
+    }
+    assert(failureObserved, "missing file must produce Result::Err")
+    print("FS_READ_RESULT_OK")
+    return 0
+}

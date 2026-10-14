@@ -1,0 +1,21 @@
+import io from "std.io"
+import strings from "std.string"
+func main() -> int {
+    let result = makeCounter().add(makeArgument())
+    io.print("RECEIVER_ORDER_" + strings.fromInt(result))
+    return 0
+}
+func makeCounter() -> Counter {
+    io.print("RECEIVER_EVALUATED")
+    return Counter { value: 40 }
+}
+func makeArgument() -> int {
+    io.print("ARGUMENT_EVALUATED")
+    return 1
+}
+struct Counter { value: int }
+impl Counter {
+    func add(amount: int) -> int {
+        return self.value + amount
+    }
+}

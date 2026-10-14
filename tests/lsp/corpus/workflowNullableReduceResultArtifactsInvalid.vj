@@ -1,0 +1,12 @@
+activity mapNullableInt(value: any) -> int? effect external;
+
+activity reduceNullableInt(left: int?, right: int?) -> int? effect local {
+    return left;
+}
+
+func release() {
+    map item in records as nullableIntValues:
+        mapNullableInt(item);
+    reduce nullableIntValues with reduceNullableInt as totalNullableInt
+    artifact invalidNullableInt from totalNullableInt.missing;
+}

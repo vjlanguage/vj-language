@@ -1,0 +1,29 @@
+/// LT-017.5: deterministic UTC format/parse and wall-clock platform checks.
+
+import string from "std/string";
+import time from "std/time";
+
+func main() -> int {
+    // Fixed Unix second: 2024-01-01T00:00:00Z
+    let stamp = 1704067200;
+    let utc = time.formatUtc(stamp, "%Y-%m-%d %H:%M:%S");
+    assert(utc == "2024-01-01 00:00:00", "formatUtc golden for fixed epoch");
+
+    let roundTrip = time.parseUtc(utc, "%Y-%m-%d %H:%M:%S");
+    assert(roundTrip == stamp, "parseUtc must round-trip numeric UTC format");
+
+    let bad = time.parseUtc("not-a-date", "%Y-%m-%d");
+    assert(bad == -1, "parseUtc failure sentinel is -1");
+    assert(string.len(time.formatUtc(stamp, "%Y")) == 4, "year width");
+
+    let wall = time.now();
+    let wallMs = time.nowMs();
+    assert(wall > 1704067200, "wall now is after fixed stamp");
+    // Epoch milliseconds for ~2024+ (avoids int/float casts).
+    assert(wallMs > 1704067200000.0, "wall nowMs is after fixed stamp");
+
+    let isoDate = time.formatUtc(stamp, "%F");
+    assert(isoDate == "2024-01-01", "formatUtc %F");
+
+    return 0;
+}

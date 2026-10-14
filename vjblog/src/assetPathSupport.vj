@@ -1,0 +1,27 @@
+import string from "std.string";
+
+export func mediaAssetHref(mediaIdText: string) -> string {
+    let trimmed = string.trim(mediaIdText);
+    if string.len(trimmed) == 0 || trimmed == "0" {
+        return "";
+    }
+    return string.concat("/asset/", trimmed);
+}
+
+export func mediaAssetHrefFromId(mediaId: int) -> string {
+    if mediaId <= 0 {
+        return "";
+    }
+    return mediaAssetHref(string.str(mediaId));
+}
+
+export func mediaSurfacePath(pathOrId: string) -> string {
+    let trimmed = string.trim(pathOrId);
+    if string.len(trimmed) == 0 || trimmed == "0" {
+        return "";
+    }
+    if string.startsWith(trimmed, "/") {
+        return trimmed;
+    }
+    return mediaAssetHref(trimmed);
+}

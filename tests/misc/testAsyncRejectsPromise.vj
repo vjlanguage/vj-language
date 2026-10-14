@@ -1,0 +1,22 @@
+/// F-P4-02: throw in async rejects the returned Promise.
+
+import eventLoop from "std.eventLoop";
+import promise from "std.promise";
+
+async func boom() -> int {
+    throw "BOOM";
+    return 0;
+}
+
+func main() -> int {
+    let p = boom();
+    assert(promise.isPromise(p), "async call must return a Promise");
+    promise.catchError(p, (reason: any) => {
+        println("CATCH");
+        assert((reason as string) == "BOOM", "reject reason");
+        return null;
+    });
+    eventLoop.drainUntilIdle();
+    println("ASYNC_REJECTS_PROMISE_OK");
+    return 0;
+}

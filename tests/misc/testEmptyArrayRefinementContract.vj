@@ -1,0 +1,24 @@
+import array from "std.array"
+
+func takeInts(xs: [int]) -> int {
+    return len(xs)
+}
+
+func main() -> int {
+    // Annotated empty adopts [int]
+    let annotated: [int] = []
+    assert(takeInts(annotated) == 0, "annotated empty array should refine to [int]")
+    // Unannotated empty in call context adopts expected [int]
+    assert(takeInts([]) == 0, "call-context empty array should refine to [int]")
+    // Fresh empty collector refines through push
+    mut xs = []
+    array.push(xs, 1)
+    array.push(xs, 2)
+    assert(len(xs) == 2, "push should refine an empty collector to [int]")
+    let first: int = xs[0] as int
+    assert(first == 1, "push should preserve the first refined element")
+    print("ok")
+    return 0
+}
+
+main()

@@ -1,0 +1,9 @@
+func makeObject() -> object {
+    return {value: 5};
+}
+
+func release() {
+    let objectValue = makeObject();
+    objectValue.value = {value: 7};
+    output invalid from objectValue;
+}

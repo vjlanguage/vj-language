@@ -1,0 +1,20 @@
+activity consumeFloats(values: [float]) effect external;
+
+activity consumeBools(values: [bool]) effect external;
+
+activity consumeStrings(values: [string]) effect external;
+
+activity consumeObjects(values: [object]) effect external;
+
+activity consumeIntMatrix(values: [[int]]) effect external;
+
+activity consumeFloatMatrix(values: [[float]]) effect external;
+
+func release() {
+    consumeFloats() with ([1.5, 2.25]);
+    consumeBools() with ([true, false]);
+    consumeStrings() with (["ready", "done"]);
+    consumeObjects() with ([{value: 41}, {value: 42}]);
+    consumeIntMatrix() with ([[1, 2], [3, 4]]);
+    consumeFloatMatrix() with ([[1.5, 2.25], [3.5, 4.75]]);
+}

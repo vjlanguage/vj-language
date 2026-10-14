@@ -1,0 +1,113 @@
+import json from "std/json";
+import string from "std/string";
+import { App, createApp } from "vj-express/app";
+import { getRoute, getRouteWithErrorNextMiddleware, getRouteWithNextMiddleware,
+         postRouteWithNextMiddleware, useGlobalMiddleware } from "vj-express/appRoutes";
+import { run } from "vj-express/appServer";
+import { HttpError, createHttpError } from "vj-express/middlewareCore";
+import { Request, getHeader } from "vj-express/request";
+import { Response, sendJson, sendText } from "vj-express/response";
+
+mut observedCalls = 0;
+
+func passthrough(req: Request, res: Response, next: func() -> void) -> void {
+    next();
+}
+
+func observe(req: Request, res: Response, next: func() -> void) -> void {
+    observedCalls = observedCalls + 1;
+    next();
+}
+
+func stopWithText(req: Request, res: Response, next: func() -> void) -> void {
+    let _ = sendText(res, "stopped");
+}
+
+func headerGate(req: Request, res: Response, next: func() -> void) -> void {
+    if getHeader(req, "X-Block") == "yes" {
+        let _ = sendText(res, "blocked");
+    } else {
+        next();
+    }
+}
+
+func compoundFrameGate(req: Request, res: Response, next: func() -> void) -> void {
+    if getHeader(req, "X-First-Block") == "yes" {
+        let _ = sendText(res, "first blocked");
+        return;
+    }
+    if string.len(req.body) > 4 {
+        let _ = sendText(res, "body blocked");
+        return;
+    }
+    if req.secure == false {
+        let _ = sendText(res, "insecure blocked");
+        return;
+    }
+    if req.hostname == "evil.example" {
+        let _ = sendText(res, "hostname blocked");
+        return;
+    }
+    next();
+}
+
+func aliasedCompoundFrameGate(req: Request, res: Response, next: func() -> void) -> void {
+    let blockHeader = getHeader(req, "X-Alias-Block");
+    let bodyLength = string.len(req.body);
+    if blockHeader == "yes" {
+        let _ = sendText(res, "alias blocked");
+        return;
+    }
+    if bodyLength > 4 {
+        let _ = sendText(res, "alias body blocked");
+        return;
+    }
+    if req.secure == true {
+        let _ = sendText(res, "alias secure blocked");
+        return;
+    }
+    next();
+}
+
+func headerGateTarget(req: Request, res: Response) -> void {
+    let _ = sendText(res, "passed");
+}
+
+func bodyLength(req: Request, res: Response) -> void {
+    let _ = sendText(res, string.str(string.len(req.body)));
+}
+
+func stopWithError(req: Request, res: Response, next: func(HttpError) -> void) -> void {
+    next(createHttpError(418, "middleware rejected request"));
+}
+
+func fast(req: Request, res: Response) -> void {
+    let payload = json.object();
+    let _ = json.objectSet(payload, "status", "ok");
+    let _ = sendJson(res, payload);
+}
+
+func guarded(req: Request, res: Response) -> void {
+    let _ = sendText(res, string.str(observedCalls));
+}
+
+func buildApp() -> App {
+    let app = useGlobalMiddleware(createApp(), passthrough);
+    let app2 = getRoute(app, "/fast", fast);
+    let app3 = getRouteWithNextMiddleware(app2, "/guarded", guarded, observe);
+    let app4 = getRouteWithNextMiddleware(app3, "/mixed", headerGateTarget, observe);
+    let app5 = getRouteWithNextMiddleware(app4, "/stopped", guarded, stopWithText);
+    let app6 = getRouteWithNextMiddleware(app5, "/header-gate", headerGateTarget, headerGate);
+    let app7 = postRouteWithNextMiddleware(app6, "/compound-frame-gate", headerGateTarget,
+                                           compoundFrameGate);
+    let app8 = postRouteWithNextMiddleware(app7, "/compound-alias-gate", headerGateTarget,
+                                           aliasedCompoundFrameGate);
+    let app9 = postRouteWithNextMiddleware(app8, "/body-probe", bodyLength, passthrough);
+    return getRouteWithErrorNextMiddleware(app9, "/failed", guarded, stopWithError);
+}
+
+func main() -> void {
+    let _ = run(buildApp(), 39227);
+}
+
+main();

@@ -1,0 +1,53 @@
+import { ImportedObjectEnvelope as ObjectEnvelope } from "./importedGenericObjectSchema"
+
+import { ImportedEnvelopeAlias as EnvelopeAlias } from "./importedGenericAliasSchema"
+
+struct Order {
+    id: int,
+}
+
+activity mapImportedObjectEnvelope(value: any) -> ObjectEnvelope<Order> effect external;
+
+activity reduceImportedObjectEnvelope(left: ObjectEnvelope<Order>, right: ObjectEnvelope<Order>) -> ObjectEnvelope<Order> effect local {
+    return left;
+}
+
+activity mapImportedAlias(value: any) -> EnvelopeAlias<Order> effect external;
+
+activity reduceImportedAlias(left: EnvelopeAlias<Order>, right: EnvelopeAlias<Order>) -> EnvelopeAlias<Order> effect local {
+    return left;
+}
+
+activity consumeObjectValueId(value: int) effect external;
+
+activity consumeObjectValueIdWith(value: int) effect external;
+
+activity consumeObjectPayload(value: object) effect external;
+
+activity consumeObjectPayloadWith(value: object) effect external;
+
+activity consumeAliasValueId(value: int) effect external;
+
+activity consumeAliasValueIdWith(value: int) effect external;
+
+activity consumeAliasHistoryId(value: int) effect external;
+
+activity consumeAliasHistoryIdWith(value: int) effect external;
+
+func release() {
+    input historyPosition: int;
+    map item in records as objectEnvelopeValues:
+        mapImportedObjectEnvelope(item);
+    reduce objectEnvelopeValues with reduceImportedObjectEnvelope as totalObjectEnvelope
+    consumeObjectValueId(totalObjectEnvelope.value.id);
+    consumeObjectValueIdWith() with (totalObjectEnvelope.value.id);
+    consumeObjectPayload(totalObjectEnvelope.payload);
+    consumeObjectPayloadWith() with (totalObjectEnvelope.payload);
+    map item in records as aliasValues:
+        mapImportedAlias(item);
+    reduce aliasValues with reduceImportedAlias as totalAlias
+    consumeAliasValueId(totalAlias.value.id);
+    consumeAliasValueIdWith() with (totalAlias.value.id);
+    consumeAliasHistoryId(totalAlias.history[historyPosition].id);
+    consumeAliasHistoryIdWith() with (totalAlias.history[historyPosition].id);
+}

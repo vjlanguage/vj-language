@@ -1,0 +1,8 @@
+activity consumeFloats(values: [float]) effect external;
+
+activity consumeIntMatrix(values: [[int]]) effect external;
+
+func release() {
+    consumeFloats() with ([1.5, true]);
+    consumeIntMatrix() with ([[1, 2], [3, "bad"]]);
+}

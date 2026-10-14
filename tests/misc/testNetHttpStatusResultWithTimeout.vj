@@ -1,0 +1,11 @@
+import { Result } from "std.result"
+import std.net as net
+
+func main() -> int {
+    let result = net.httpStatusResultWithTimeout("http://127.0.0.1:18125/status", 0)
+    return match result {
+        Result::Ok(status) => status == 204 ? 0 : 1,
+        Result::Err(_) => 2,
+        _ => 3,
+    }
+}

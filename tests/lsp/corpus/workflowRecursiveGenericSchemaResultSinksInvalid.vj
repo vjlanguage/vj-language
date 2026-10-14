@@ -1,0 +1,12 @@
+struct Tree<T> {
+    value: T,
+    children: [Tree<T>],
+}
+
+func makeTree() -> Tree<int> {
+    return Tree { value: "wrong", children: [] };
+}
+
+func release() {
+    output children from makeTree().children;
+}

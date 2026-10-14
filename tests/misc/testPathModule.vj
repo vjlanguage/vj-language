@@ -1,0 +1,31 @@
+import path from "std.path"
+import string from "std.string"
+
+func main() -> int {
+    assert(path.normalize("a/./b/../c") == "a/c", "normalize should resolve dot segments")
+    assert(path.normalize("../../a") == "../../a", "normalize should preserve leading parent segments")
+    assert(path.normalize("/../../a") == "/a", "normalize should clamp parents at the root")
+    assert(path.join("/tmp", "vj/file.txt") == "/tmp/vj/file.txt", "join should add one separator")
+    assert(path.join("/tmp", "/etc/config") == "/etc/config", "absolute child should replace base")
+    assert(path.dirname("/tmp/vj/file.txt") == "/tmp/vj", "dirname should return the parent")
+    assert(path.basename("/tmp/vj/file.txt") == "file.txt", "basename should return the final component")
+    assert(path.extension("archive.tar.gz") == "gz", "extension should return the final extension")
+    assert(path.extension(".env") == "", "leading dot should not be an extension")
+    assert(path.stem("archive.tar.gz") == "archive.tar", "stem should remove only the final extension")
+    assert(path.withExtension("archive.tar.gz", ".zip") == "archive.tar.zip",
+           "withExtension should accept a leading dot")
+    assert(path.isAbsolute("/tmp/vj"), "absolute paths should be recognized")
+    assert(path.isRelative("tmp/vj"), "relative paths should be recognized")
+    assert(path.hasExtension("archive.tar.gz", "gz"), "hasExtension should compare the final extension")
+    assert(path.equals("a/b", "a/b"), "equals should compare lexical paths")
+    assert(path.startsWith("/tmp/vj/file.txt", "/tmp/vj"), "startsWith should honor component boundaries")
+    assert(!path.startsWith("/tmp/vj2/file.txt", "/tmp/vj"), "startsWith must reject partial components")
+    assert(path.validate("a/b") == "ok", "validate should accept a bounded path")
+    assert(path.validate("") == "ok", "validate should accept an empty lexical path")
+    mut oversized = ""
+    for index in 0..4096 {
+        oversized = string.concat(oversized, "a")
+    }
+    assert(path.validate(oversized) == "tooLarge", "validate should report oversized input")
+    return 0
+}

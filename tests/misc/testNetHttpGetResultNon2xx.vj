@@ -1,0 +1,12 @@
+/// A non-2xx HTTP response is a successful Result carrying its response body.
+import { Result } from "std.result"
+import std.net as net
+
+func main() -> int {
+    let result = net.httpGetResult("http://127.0.0.1:18125/error")
+    return match result {
+        Result::Ok(body) => body == "network-non2xx-body" ? 0 : 1,
+        Result::Err(_) => 2,
+        _ => 3,
+    }
+}

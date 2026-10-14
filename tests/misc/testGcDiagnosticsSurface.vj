@@ -1,0 +1,59 @@
+import gc from "std.gc"
+
+func main() -> int {
+    assert(gc.metric(-1) == -1, "unknown metric is -1")
+    assert(gc.metric(0) == -1, "metric 0 is -1")
+    assert(gc.metric(99) == -1, "out-of-range metric is -1")
+
+    let beforeHeap = gc.heapBytes()
+    let beforeLive = gc.liveObjects()
+    assert(beforeHeap >= 0, "heapBytes non-negative")
+    assert(beforeLive >= 0, "liveObjects non-negative")
+    assert(gc.peakHeapBytes() >= 0, "peakHeapBytes non-negative")
+    assert(gc.totalAllocatedBytes() >= 0, "totalAllocatedBytes non-negative")
+    assert(gc.totalFreedBytes() >= 0, "totalFreedBytes non-negative")
+    assert(gc.objectsAllocated() >= 0, "objectsAllocated non-negative")
+    assert(gc.objectsFreed() >= 0, "objectsFreed non-negative")
+    assert(gc.gcCycles() >= 0, "gcCycles non-negative")
+    assert(gc.totalGcTimeUs() >= 0, "totalGcTimeUs non-negative")
+    assert(gc.lastGcTimeUs() >= 0, "lastGcTimeUs non-negative")
+    assert(gc.incrementalSteps() >= 0, "incrementalSteps non-negative")
+    assert(gc.incrementalCycles() >= 0, "incrementalCycles non-negative")
+    assert(gc.totalIncrementalTimeUs() >= 0, "totalIncrementalTimeUs non-negative")
+    assert(gc.allocationRateBytesPerSec() >= 0, "allocationRate non-negative")
+    assert(gc.rootCount() >= 0, "rootCount non-negative")
+    assert(gc.rootStackCount() >= 0, "rootStackCount non-negative")
+    assert(gc.rootGlobalCount() >= 0, "rootGlobalCount non-negative")
+    assert(gc.rootTempCount() >= 0, "rootTempCount non-negative")
+    assert(gc.rootReturnedCount() >= 0, "rootReturnedCount non-negative")
+    assert(gc.finalizersInvoked() >= 0, "finalizersInvoked non-negative")
+    assert(!gc.isCollecting(), "isCollecting false outside collection")
+
+    mut keep0 = "gc-diagnostic-0"
+    mut keep1 = "gc-diagnostic-1"
+    mut keep2 = "gc-diagnostic-2"
+    mut i = 3
+    while i < 32 {
+        keep0 = keep0 + str(i)
+        keep1 = keep1 + str(i)
+        keep2 = keep2 + str(i)
+        i = i + 1
+    }
+    assert(keep0 != "", "retained payload 0")
+    assert(keep1 != "", "retained payload 1")
+    assert(keep2 != "", "retained payload 2")
+
+    let afterHeap = gc.heapBytes()
+    let afterLive = gc.liveObjects()
+    assert(afterHeap >= beforeHeap, "heapBytes does not shrink after alloc")
+    assert(afterLive >= beforeLive, "liveObjects does not shrink after alloc")
+    assert(gc.totalAllocatedBytes() >= 0, "totalAllocatedBytes readable after alloc")
+
+    println("GC_DIAG_HEAP=" + str(afterHeap))
+    println("GC_DIAG_LIVE=" + str(afterLive))
+    println("GC_DIAG_ROOTS=" + str(gc.rootCount()))
+    println("GC_DIAG_OK")
+    return 0
+}
+
+main()

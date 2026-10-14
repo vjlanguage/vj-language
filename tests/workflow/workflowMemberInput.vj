@@ -1,0 +1,15 @@
+struct Address {
+    city: string,
+}
+
+struct Customer {
+    id: int,
+    address: Address,
+}
+
+activity consume(value: int) effect external;
+
+func release() {
+    input customer: Customer;
+    consume(customer.id);
+}

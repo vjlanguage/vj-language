@@ -1,0 +1,15 @@
+func main() -> int {
+    let o: object = { x: 1, name: "vj" }
+    assert(o.x == 1, "object annotation accepts object literals")
+    assert(o.name == "vj", "object field access works on annotated object")
+
+    let asAny: any = o
+    let narrowed: object = asAny as object
+    assert(narrowed.x == 1, "object is assignable to any and narrows back with as object")
+
+    let inferred = { nested: { ok: true } }
+    let typed: object = inferred
+    assert(typed.nested.ok == true, "inferred object literal remains object-typed")
+
+    return 0
+}

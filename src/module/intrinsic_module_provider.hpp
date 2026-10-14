@@ -1,0 +1,373 @@
+#ifndef VJ_INTRINSIC_MODULE_PROVIDER_HPP
+#define VJ_INTRINSIC_MODULE_PROVIDER_HPP
+
+#include "vj/compiler_host_identity.hpp"
+#include <cstring>
+
+// C++ frontend-owned source modules for compiler-provided facilities. These
+// modules participate in the normal parser, semantic checker, module cache,
+// and IR linker. They are not filesystem aliases and do not bypass checking.
+struct VJIntrinsicModuleSource {
+    const char* import_path;
+    const char* virtual_path;
+    const char* builtin_owner_module;
+    const char* source;
+    size_t source_length;
+    // Compiler-owned exports.  These identities are the authority for the
+    // future body-complete intrinsic package; wrapper source is only a
+    // migration verifier and is never allowed to redefine the ABI.
+    const struct VJIntrinsicFunction* functions = nullptr;
+    size_t function_count = 0;
+};
+
+struct VJIntrinsicFunction {
+    const char* name;
+    VJCompilerHostIdentity identity;
+};
+
+inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count) {
+#ifdef VJ_CPP_PRODUCT_EXECUTION
+    static constexpr char io_source[] =
+        "export func writeStdout(text: string) -> void { _vjWriteStdout(text); }\n";
+#else
+    static constexpr char io_source[] =
+        "export func writeStdout(text: string) -> void { print(text); }\n";
+#endif
+    static constexpr char task_source[] =
+        "export func closeTask(value: any) -> bool { return _task_close(value); }\n";
+#ifdef VJ_CPP_PRODUCT_EXECUTION
+    static constexpr char env_source[] =
+        "export func getEnvironmentVariable(name: string) -> string { return _vjEnvironmentGet(name); }\n"
+        "export func lookupEnvironmentVariable(name: string) -> string? { return _vjEnvironmentLookup(name); }\n"
+        "export func setEnvironmentVariable(name: string, value: string) -> void { _vjEnvironmentSet(name, value); }\n"
+        "export func removeEnvironmentVariable(name: string) -> bool { return _vjEnvironmentRemove(name); }\n"
+        "export func environmentGeneration() -> int { return _vjEnvironmentGeneration(); }\n";
+#endif
+#ifdef VJ_CPP_PRODUCT_EXECUTION
+    static constexpr char url_source[] =
+        "export func parseQueryPairs(query: string) -> [[string]] { return _vjUrlParseQueryPairs(query); }\n"
+        "export func decodePathSegment(segment: string) -> string? { return _vjUrlDecodePathSegment(segment); }\n";
+    static constexpr char http_source[] =
+        "import { RateLimitDecision, ServerConfig, Handler } from \"std.httpTypes\";\n"
+        "export func serveHttp(config: ServerConfig, handler: Handler) -> Task<void> { return _vjHttpServe(config, handler); }\n"
+        "export func rateLimitConsume(scope: string, remoteAddress: string, windowMilliseconds: int, maximum: int) -> RateLimitDecision { return _vjHttpRateLimitConsume(scope, remoteAddress, windowMilliseconds, maximum); }\n";
+    static constexpr char markdown_source[] =
+        "export func renderHtml(source: string) -> string { return _vjMarkdownRenderHtml(source); }\n";
+    static constexpr char http_router_source[] =
+        "import { RouteIndex } from \"std.httpRouterTypes\";\n"
+        "export func compileRoutes(methods: [string], patterns: [string]) -> RouteIndex { return _vjHttpRouteCompile(methods, patterns); }\n"
+        "export func matchRoute(index: RouteIndex, method: string, path: string) -> int { return _vjHttpRouteMatch(index, method, path); }\n";
+    static constexpr char datetime_source[] =
+        "export func formatUtc(unixSeconds: int, format: string) -> string { return _vjDatetimeFormatUtc(unixSeconds, format); }\n"
+        "export func parseUtc(value: string, format: string) -> int? { return _vjDatetimeParseUtc(value, format); }\n";
+    static constexpr char json_source[] =
+        "import { JsonValue } from \"std.jsonValue\";\n"
+        "export func isValidJson(text: string) -> bool { return _vjJsonIsValid(text); }\n"
+        "export func parseJson(text: string) -> any { return _vjJsonParse(text); }\n"
+        "export func stringifyJson(value: any) -> string { return _vjJsonStringify(value); }\n"
+        "export func parseJsonValue(text: string) -> JsonValue { return _vjJsonParseValue(text); }\n"
+        "export func stringifyJsonValue(value: JsonValue) -> string { return _vjJsonStringifyValue(value); }\n";
+    static constexpr char clock_source[] =
+        "export func unixSeconds() -> int { return _vjClockUnixSeconds(); }\n"
+        "export func unixMilliseconds() -> int { return _vjClockUnixMilliseconds(); }\n"
+        "export func monotonicMilliseconds() -> int { return _vjClockMonotonicMilliseconds(); }\n"
+        "export func sleep(milliseconds: int) -> Task<void> { return _vjClockSleep(milliseconds); }\n";
+    static constexpr char gc_source[] =
+        "export func metric(id: int) -> int { return _gc_metric(id); }\n"
+        "export func heapBytes() -> int { return _gc_metric(1); }\n"
+        "export func peakHeapBytes() -> int { return _gc_metric(2); }\n"
+        "export func liveObjects() -> int { return _gc_metric(3); }\n"
+        "export func totalAllocatedBytes() -> int { return _gc_metric(4); }\n"
+        "export func totalFreedBytes() -> int { return _gc_metric(5); }\n"
+        "export func objectsAllocated() -> int { return _gc_metric(6); }\n"
+        "export func objectsFreed() -> int { return _gc_metric(7); }\n"
+        "export func gcCycles() -> int { return _gc_metric(8); }\n"
+        "export func totalGcTimeUs() -> int { return _gc_metric(9); }\n"
+        "export func lastGcTimeUs() -> int { return _gc_metric(10); }\n"
+        "export func incrementalSteps() -> int { return _gc_metric(11); }\n"
+        "export func incrementalCycles() -> int { return _gc_metric(12); }\n"
+        "export func totalIncrementalTimeUs() -> int { return _gc_metric(13); }\n"
+        "export func isCollecting() -> bool { return _gc_metric(14) != 0; }\n"
+        "export func allocationRateBytesPerSec() -> int { return _gc_metric(15); }\n"
+        "export func rootCount() -> int { return _gc_metric(16); }\n"
+        "export func rootStackCount() -> int { return _gc_metric(17); }\n"
+        "export func rootGlobalCount() -> int { return _gc_metric(18); }\n"
+        "export func rootTempCount() -> int { return _gc_metric(19); }\n"
+        "export func rootReturnedCount() -> int { return _gc_metric(20); }\n"
+        "export func finalizersInvoked() -> int { return _gc_metric(21); }\n"
+        "export func exportReport() -> string { return _gc_export_report(); }\n";
+    static constexpr char crypto_source[] =
+        "import { SigningKey, VerificationKey } from \"std.cryptoTypes\";\n"
+        "export func loadSigningKey(seedHex: string, publicKeyHex: string) -> SigningKey { return _vjCryptoLoadSigningKey(seedHex, publicKeyHex); }\n"
+        "export func loadVerificationKey(publicKeyHex: string) -> VerificationKey { return _vjCryptoLoadVerificationKey(publicKeyHex); }\n"
+        "export func signEd25519(key: SigningKey, message: string) -> string { return _vjCryptoSignEd25519(key, message); }\n"
+        "export func verifyEd25519(key: VerificationKey, message: string, signature: string) -> bool { return _vjCryptoVerifyEd25519(key, message, signature); }\n"
+        "export func sha256Hex(message: string) -> string { return _vjCryptoSha256Hex(message); }\n"
+        "export func randomToken(byteCount: int) -> string { return _vjCryptoRandomToken(byteCount); }\n"
+        "export func uuid() -> string { return _vjCryptoUuid(); }\n"
+        "export func base64UrlEncode(value: string) -> string { return _vjCryptoBase64UrlEncode(value); }\n"
+        "export func base64UrlDecode(value: string) -> string? { return _vjCryptoBase64UrlDecode(value); }\n"
+        "export func bcryptVerify(password: string, hash: string) -> Task<bool> { return _vjCryptoBcryptVerify(password, hash); }\n"
+        "export func ed25519KeypairHex() -> string { return _vjCryptoEd25519KeypairHex(); }\n";
+    static constexpr char db_source[] =
+        "import { Database, Transaction, SqlValue } from \"std.dbTypes\";\n"
+        "export func openDatabase(url: string) -> Task<Database> { return _vjDbOpen(url); }\n"
+        "export func queryDatabase(database: Database, sql: string, parameters: [SqlValue]) -> Task<[[SqlValue]]> { return _vjDbQuery(database, sql, parameters); }\n"
+        "export func queryDatabaseSync(database: Database, sql: string, parameters: [SqlValue]) -> [[SqlValue]] { return _vjDbQuerySync(database, sql, parameters); }\n"
+        "export func queryDatabaseOrNull(database: Database, sql: string, parameters: [SqlValue]) -> Task<[[SqlValue]]?> { return _vjDbQueryOrNull(database, sql, parameters); }\n"
+        "export func executeDatabaseOrNull(database: Database, sql: string, parameters: [SqlValue]) -> Task<int?> { return _vjDbExecuteOrNull(database, sql, parameters); }\n"
+        "export func executeDatabaseTransactionOrNull(transaction: Transaction, sql: string, parameters: [SqlValue]) -> Task<int?> { return _vjDbExecuteTransactionOrNull(transaction, sql, parameters); }\n"
+        "export func executeDatabase(database: Database, sql: string, parameters: [SqlValue]) -> Task<int> { return _vjDbExecute(database, sql, parameters); }\n"
+        "export func closeDatabase(database: Database) -> Task<void> { return _vjDbClose(database); }\n"
+        "export func beginDatabaseTransaction(database: Database) -> Task<Transaction> { return _vjDbBegin(database); }\n"
+        "export func queryDatabaseTransactionOrNull(transaction: Transaction, sql: string, parameters: [SqlValue]) -> Task<[[SqlValue]]?> { return _vjDbQueryTransactionOrNull(transaction, sql, parameters); }\n"
+        "export func queryDatabaseTransaction(transaction: Transaction, sql: string, parameters: [SqlValue]) -> Task<[[SqlValue]]> { return _vjDbQueryTransaction(transaction, sql, parameters); }\n"
+        "export func executeDatabaseTransaction(transaction: Transaction, sql: string, parameters: [SqlValue]) -> Task<int> { return _vjDbExecuteTransaction(transaction, sql, parameters); }\n"
+        "export func commitDatabaseTransaction(transaction: Transaction) -> Task<void> { return _vjDbCommit(transaction); }\n"
+        "export func rollbackDatabaseTransaction(transaction: Transaction) -> Task<void> { return _vjDbRollback(transaction); }\n";
+    static constexpr char fs_async_source[] =
+        "export func existsAsync(path: string) -> Task<bool> { return _vjFsExistsAsync(path); }\n"
+        "export func isFileAsync(path: string) -> Task<bool> { return _vjFsIsFileAsync(path); }\n"
+        "export func isDirectoryAsync(path: string) -> Task<bool> { return _vjFsIsDirectoryAsync(path); }\n"
+        "export func createDirectoryAsync(path: string) -> Task<bool> { return _vjFsCreateDirectoryAsync(path); }\n"
+        "export func writeBytesAsync(path: string, contents: Bytes) -> Task<bool> { return _vjFsWriteBytesAsync(path, contents); }\n"
+        "export func writeBytesNewAsync(path: string, contents: Bytes) -> Task<bool> { return _vjFsWriteBytesNewAsync(path, contents); }\n"
+        "export func removeFileAsync(path: string) -> Task<bool> { return _vjFsRemoveFileAsync(path); }\n";
+    static constexpr char fs_source[] =
+        "import { FileMetadata } from \"std.fsTypes\";\n"
+        "export func entryDirectory() -> string { return _vjFsEntryDirectory(); }\n"
+        "export func currentDirectory() -> string { return _vjFsCurrentDirectory(); }\n"
+        "export func absolutePath(path: string) -> string { return _vjFsAbsolutePath(path); }\n"
+        "export func canonicalize(path: string) -> string { return _vjFsCanonicalize(path); }\n"
+        "export func exists(path: string) -> bool { return _vjFsExists(path); }\n"
+        "export func metadata(path: string) -> FileMetadata { return _vjFsMetadata(path); }\n"
+        "export func isFile(path: string) -> bool { return _vjFsIsFile(path); }\n"
+        "export func isDirectory(path: string) -> bool { return _vjFsIsDirectory(path); }\n"
+        "export func createDirectory(path: string) -> bool { return _vjFsCreateDirectory(path); }\n"
+        "export func writeBytes(path: string, contents: Bytes) -> bool { return _vjFsWriteBytes(path, contents); }\n"
+        "export func writeBytesNew(path: string, contents: Bytes) -> bool { return _vjFsWriteBytesNew(path, contents); }\n"
+        "export func removeFile(path: string) -> bool { return _vjFsRemoveFile(path); }\n";
+    static constexpr char bytes_source[] =
+        "export func fromString(value: string) -> Bytes { return _vjBytesFromString(value); }\n"
+        "export func length(value: Bytes) -> int { return _vjBytesLength(value); }\n"
+        "export func byteAt(value: Bytes, index: int) -> int? { return _vjBytesByteAt(value, index); }\n"
+        "export func slice(value: Bytes, start: int, end: int) -> Bytes { return _vjBytesSlice(value, start, end); }\n"
+        "export func startsWith(value: Bytes, prefix: Bytes) -> bool { return _vjBytesStartsWith(value, prefix); }\n"
+        "export func contains(value: Bytes, needle: Bytes) -> bool { return _vjBytesContains(value, needle); }\n"
+        "export func containsAsciiIgnoreCase(value: Bytes, needle: string) -> bool { return _vjBytesContainsAsciiIgnoreCase(value, needle); }\n";
+    static constexpr char string_source[] =
+        "export func byteLength(arg0: string) -> int { return _vjStringByteLength(arg0); }\n"
+        "export func scalarLength(arg0: string) -> int { return _vjStringScalarLength(arg0); }\n"
+        "export func sliceScalars(arg0: string, arg1: int, arg2: int) -> string { return _vjStringSliceScalars(arg0, arg1, arg2); }\n"
+        "export func concat(arg0: string, arg1: string) -> string { return _vjStringConcat(arg0, arg1); }\n"
+        "export func concatParts(arg0: [string]) -> string { return _vjStringConcatParts(arg0); }\n"
+        "export func trim(arg0: string) -> string { return _vjStringTrim(arg0); }\n"
+        "export func toLower(arg0: string) -> string { return _vjStringToLower(arg0); }\n"
+        "export func toUpper(arg0: string) -> string { return _vjStringToUpper(arg0); }\n"
+        "export func contains(arg0: string, arg1: string) -> bool { return _vjStringContains(arg0, arg1); }\n"
+        "export func startsWith(arg0: string, arg1: string) -> bool { return _vjStringStartsWith(arg0, arg1); }\n"
+        "export func endsWith(arg0: string, arg1: string) -> bool { return _vjStringEndsWith(arg0, arg1); }\n"
+        "export func indexOf(arg0: string, arg1: string) -> int { return _vjStringIndexOf(arg0, arg1); }\n"
+        "export func indexOfFrom(arg0: string, arg1: string, arg2: int) -> int { return _vjStringIndexOfFrom(arg0, arg1, arg2); }\n"
+        "export func replace(arg0: string, arg1: string, arg2: string) -> string { return _vjStringReplace(arg0, arg1, arg2); }\n"
+        "export func split(arg0: string, arg1: string) -> [string] { return _vjStringSplit(arg0, arg1); }\n"
+        "export func integerToString(arg0: int) -> string { return _vjStringIntegerToString(arg0); }\n";
+
+    static constexpr VJIntrinsicFunction io_functions[] = {
+        {"writeStdout", VJCompilerHostIdentity::WriteStdout},
+    };
+    static constexpr VJIntrinsicFunction env_functions[] = {
+        {"getEnvironmentVariable", VJCompilerHostIdentity::EnvironmentGet},
+        {"lookupEnvironmentVariable", VJCompilerHostIdentity::EnvironmentLookup},
+        {"setEnvironmentVariable", VJCompilerHostIdentity::EnvironmentSet},
+        {"removeEnvironmentVariable", VJCompilerHostIdentity::EnvironmentRemove},
+        {"environmentGeneration", VJCompilerHostIdentity::EnvironmentGeneration},
+    };
+    static constexpr VJIntrinsicFunction url_functions[] = {
+        {"parseQueryPairs", VJCompilerHostIdentity::UrlParseQueryPairs},
+        {"decodePathSegment", VJCompilerHostIdentity::UrlDecodePathSegment},
+    };
+    static constexpr VJIntrinsicFunction http_functions[] = {
+        {"serveHttp", VJCompilerHostIdentity::HttpServe},
+        {"rateLimitConsume", VJCompilerHostIdentity::HttpRateLimitConsume},
+    };
+    static constexpr VJIntrinsicFunction http_router_functions[] = {
+        {"compileRoutes", VJCompilerHostIdentity::HttpRouteCompile},
+        {"matchRoute", VJCompilerHostIdentity::HttpRouteMatch},
+    };
+    static constexpr VJIntrinsicFunction markdown_functions[] = {
+        {"renderHtml", VJCompilerHostIdentity::MarkdownRenderHtml},
+    };
+    static constexpr VJIntrinsicFunction datetime_functions[] = {
+        {"formatUtc", VJCompilerHostIdentity::DatetimeFormatUtc},
+        {"parseUtc", VJCompilerHostIdentity::DatetimeParseUtc},
+    };
+    static constexpr VJIntrinsicFunction json_functions[] = {
+        {"isValidJson", VJCompilerHostIdentity::JsonIsValid},
+        {"parseJson", VJCompilerHostIdentity::JsonParse},
+        {"stringifyJson", VJCompilerHostIdentity::JsonStringify},
+        {"parseJsonValue", VJCompilerHostIdentity::JsonParseValue},
+        {"stringifyJsonValue", VJCompilerHostIdentity::JsonStringifyValue},
+    };
+    static constexpr VJIntrinsicFunction clock_functions[] = {
+        {"unixSeconds", VJCompilerHostIdentity::ClockUnixSeconds},
+        {"unixMilliseconds", VJCompilerHostIdentity::ClockUnixMilliseconds},
+        {"monotonicMilliseconds", VJCompilerHostIdentity::ClockMonotonicMilliseconds},
+        {"sleep", VJCompilerHostIdentity::ClockSleep},
+    };
+    static constexpr VJIntrinsicFunction crypto_functions[] = {
+        {"loadSigningKey", VJCompilerHostIdentity::CryptoLoadSigningKey},
+        {"loadVerificationKey", VJCompilerHostIdentity::CryptoLoadVerificationKey},
+        {"signEd25519", VJCompilerHostIdentity::CryptoSignEd25519},
+        {"verifyEd25519", VJCompilerHostIdentity::CryptoVerifyEd25519},
+        {"sha256Hex", VJCompilerHostIdentity::CryptoSha256Hex},
+        {"randomToken", VJCompilerHostIdentity::CryptoRandomToken},
+        {"uuid", VJCompilerHostIdentity::CryptoUuid},
+        {"base64UrlEncode", VJCompilerHostIdentity::CryptoBase64UrlEncode},
+        {"base64UrlDecode", VJCompilerHostIdentity::CryptoBase64UrlDecode},
+        {"bcryptVerify", VJCompilerHostIdentity::CryptoBcryptVerify},
+        {"ed25519KeypairHex", VJCompilerHostIdentity::CryptoEd25519KeypairHex},
+    };
+    static constexpr VJIntrinsicFunction db_functions[] = {
+        {"openDatabase", VJCompilerHostIdentity::DbOpen},
+        {"queryDatabase", VJCompilerHostIdentity::DbQuery},
+        {"queryDatabaseSync", VJCompilerHostIdentity::DbQuerySync},
+        {"queryDatabaseOrNull", VJCompilerHostIdentity::DbQueryOrNull},
+        {"executeDatabaseOrNull", VJCompilerHostIdentity::DbExecuteOrNull},
+        {"executeDatabaseTransactionOrNull", VJCompilerHostIdentity::DbExecuteTransactionOrNull},
+        {"executeDatabase", VJCompilerHostIdentity::DbExecute},
+        {"closeDatabase", VJCompilerHostIdentity::DbClose},
+        {"beginDatabaseTransaction", VJCompilerHostIdentity::DbBegin},
+        {"queryDatabaseTransactionOrNull", VJCompilerHostIdentity::DbQueryTransactionOrNull},
+        {"queryDatabaseTransaction", VJCompilerHostIdentity::DbQueryTransaction},
+        {"executeDatabaseTransaction", VJCompilerHostIdentity::DbExecuteTransaction},
+        {"commitDatabaseTransaction", VJCompilerHostIdentity::DbCommit},
+        {"rollbackDatabaseTransaction", VJCompilerHostIdentity::DbRollback},
+    };
+    static constexpr VJIntrinsicFunction fs_async_functions[] = {
+        {"existsAsync", VJCompilerHostIdentity::FsExistsAsync},
+        {"isFileAsync", VJCompilerHostIdentity::FsIsFileAsync},
+        {"isDirectoryAsync", VJCompilerHostIdentity::FsIsDirectoryAsync},
+        {"createDirectoryAsync", VJCompilerHostIdentity::FsCreateDirectoryAsync},
+        {"writeBytesAsync", VJCompilerHostIdentity::FsWriteBytesAsync},
+        {"writeBytesNewAsync", VJCompilerHostIdentity::FsWriteBytesNewAsync},
+        {"removeFileAsync", VJCompilerHostIdentity::FsRemoveFileAsync},
+    };
+    static constexpr VJIntrinsicFunction fs_functions[] = {
+        {"entryDirectory", VJCompilerHostIdentity::FsEntryDirectory},
+        {"currentDirectory", VJCompilerHostIdentity::FsCurrentDirectory},
+        {"absolutePath", VJCompilerHostIdentity::FsAbsolutePath},
+        {"canonicalize", VJCompilerHostIdentity::FsCanonicalize},
+        {"exists", VJCompilerHostIdentity::FsExists},
+        {"metadata", VJCompilerHostIdentity::FsMetadata},
+        {"isFile", VJCompilerHostIdentity::FsIsFile},
+        {"isDirectory", VJCompilerHostIdentity::FsIsDirectory},
+        {"createDirectory", VJCompilerHostIdentity::FsCreateDirectory},
+        {"writeBytes", VJCompilerHostIdentity::FsWriteBytes},
+        {"writeBytesNew", VJCompilerHostIdentity::FsWriteBytesNew},
+        {"removeFile", VJCompilerHostIdentity::FsRemoveFile},
+    };
+    static constexpr VJIntrinsicFunction bytes_functions[] = {
+        {"fromString", VJCompilerHostIdentity::BytesFromString},
+        {"length", VJCompilerHostIdentity::BytesLength},
+        {"byteAt", VJCompilerHostIdentity::BytesByteAt},
+        {"slice", VJCompilerHostIdentity::BytesSlice},
+        {"startsWith", VJCompilerHostIdentity::BytesStartsWith},
+        {"contains", VJCompilerHostIdentity::BytesContains},
+        {"containsAsciiIgnoreCase", VJCompilerHostIdentity::BytesContainsAsciiIgnoreCase},
+    };
+    static constexpr VJIntrinsicFunction string_functions[] = {
+        {"byteLength", VJCompilerHostIdentity::StringHostByteLength},
+        {"scalarLength", VJCompilerHostIdentity::StringHostScalarLength},
+        {"sliceScalars", VJCompilerHostIdentity::StringHostSliceScalars},
+        {"concat", VJCompilerHostIdentity::StringHostConcat},
+        {"concatParts", VJCompilerHostIdentity::StringHostConcatParts},
+        {"trim", VJCompilerHostIdentity::StringHostTrim},
+        {"toLower", VJCompilerHostIdentity::StringHostToLower},
+        {"toUpper", VJCompilerHostIdentity::StringHostToUpper},
+        {"contains", VJCompilerHostIdentity::StringHostContains},
+        {"startsWith", VJCompilerHostIdentity::StringHostStartsWith},
+        {"endsWith", VJCompilerHostIdentity::StringHostEndsWith},
+        {"indexOf", VJCompilerHostIdentity::StringHostIndexOf},
+        {"indexOfFrom", VJCompilerHostIdentity::StringHostIndexOfFrom},
+        {"replace", VJCompilerHostIdentity::StringHostReplace},
+        {"split", VJCompilerHostIdentity::StringHostSplit},
+        {"integerToString", VJCompilerHostIdentity::StringHostIntegerToString},
+    };
+#endif
+    static constexpr VJIntrinsicModuleSource modules[] = {
+        {"intrinsic.io", "/__vj_intrinsic__/io.vj", "std.io", io_source,
+         sizeof(io_source) - 1, io_functions, std::size(io_functions)},
+        {"intrinsic.task", "/__vj_intrinsic__/task.vj", "std.task", task_source,
+         sizeof(task_source) - 1},
+#ifdef VJ_CPP_PRODUCT_EXECUTION
+        {"intrinsic.url", "/__vj_intrinsic__/url.vj", "std.url", url_source, sizeof(url_source) - 1, url_functions, std::size(url_functions)},
+        {"intrinsic.http", "/__vj_intrinsic__/http.vj", "std.http", http_source, sizeof(http_source) - 1, http_functions, std::size(http_functions)},
+        {"intrinsic.httpRouter", "/__vj_intrinsic__/httpRouter.vj", "std.httpRouter", http_router_source, sizeof(http_router_source) - 1, http_router_functions, std::size(http_router_functions)},
+        {"intrinsic.markdown", "/__vj_intrinsic__/markdown.vj", "std.markdown", markdown_source, sizeof(markdown_source) - 1, markdown_functions, std::size(markdown_functions)},
+        {"intrinsic.datetime", "/__vj_intrinsic__/datetime.vj", "std.datetime", datetime_source, sizeof(datetime_source) - 1, datetime_functions, std::size(datetime_functions)},
+        {"intrinsic.json", "/__vj_intrinsic__/json.vj", "std.json", json_source, sizeof(json_source) - 1, json_functions, std::size(json_functions)},
+        {"intrinsic.clock", "/__vj_intrinsic__/clock.vj", "std.clock", clock_source, sizeof(clock_source) - 1, clock_functions, std::size(clock_functions)},
+        {"intrinsic.gc", "/__vj_intrinsic__/gc.vj", "std.gc", gc_source, sizeof(gc_source) - 1},
+        {"intrinsic.crypto", "/__vj_intrinsic__/crypto.vj", "std.crypto", crypto_source, sizeof(crypto_source) - 1, crypto_functions, std::size(crypto_functions)},
+        {"intrinsic.db", "/__vj_intrinsic__/db.vj", "std.db", db_source, sizeof(db_source) - 1, db_functions, std::size(db_functions)},
+        {"intrinsic.fsAsync", "/__vj_intrinsic__/fsAsync.vj", "std.fs", fs_async_source, sizeof(fs_async_source) - 1, fs_async_functions, std::size(fs_async_functions)},
+        {"intrinsic.fs", "/__vj_intrinsic__/fs.vj", "std.fs", fs_source, sizeof(fs_source) - 1, fs_functions, std::size(fs_functions)},
+        {"intrinsic.bytes", "/__vj_intrinsic__/bytes.vj", "std.bytes", bytes_source, sizeof(bytes_source) - 1, bytes_functions, std::size(bytes_functions)},
+        {"intrinsic.string", "/__vj_intrinsic__/string.vj", "std.string", string_source, sizeof(string_source) - 1, string_functions, std::size(string_functions)},
+        {"intrinsic.env", "/__vj_intrinsic__/env.vj", "std.env", env_source,
+         sizeof(env_source) - 1, env_functions, std::size(env_functions)},
+#endif
+    };
+    if (count) *count = sizeof(modules) / sizeof(modules[0]);
+    return modules;
+}
+
+inline const VJIntrinsicModuleSource* vj_intrinsic_module_by_import_path(
+    const char* import_path) {
+    if (!import_path) return nullptr;
+    size_t count = 0;
+    const VJIntrinsicModuleSource* modules = vj_intrinsic_module_sources(&count);
+    for (size_t i = 0; i < count; ++i) {
+        const auto& module = modules[i];
+        if (std::strcmp(import_path, module.import_path) == 0) return &module;
+    }
+    return nullptr;
+}
+
+inline const VJIntrinsicModuleSource* vj_intrinsic_module_by_virtual_path(
+    const char* virtual_path) {
+    if (!virtual_path) return nullptr;
+    // The provider table is deliberately the single identity/source registry.
+    // Additions here automatically share the ordinary module cache lifecycle.
+    size_t count = 0;
+    const VJIntrinsicModuleSource* modules = vj_intrinsic_module_sources(&count);
+    for (size_t i = 0; i < count; ++i) {
+        const auto& module = modules[i];
+        if (std::strcmp(virtual_path, module.virtual_path) == 0) return &module;
+    }
+    return nullptr;
+}
+
+inline bool vj_intrinsic_module_owns_builtin(const char* virtual_path,
+                                             const char* owner_module) {
+    const VJIntrinsicModuleSource* module =
+        vj_intrinsic_module_by_virtual_path(virtual_path);
+    return module && module->builtin_owner_module && owner_module &&
+           std::strcmp(module->builtin_owner_module, owner_module) == 0;
+}
+
+inline const VJIntrinsicFunction* vj_intrinsic_function_by_name(
+    const VJIntrinsicModuleSource* module, const char* name, size_t name_length) {
+    if (!module || !name || !module->functions) return nullptr;
+    for (size_t index = 0; index < module->function_count; ++index) {
+        if (module->functions[index].name &&
+            std::strlen(module->functions[index].name) == name_length &&
+            std::memcmp(module->functions[index].name, name, name_length) == 0) {
+            return &module->functions[index];
+        }
+    }
+    return nullptr;
+}
+
+#endif

@@ -1,0 +1,5 @@
+activity consume(value: object?) effect external;
+
+func release() {
+    consume() with [41];
+}

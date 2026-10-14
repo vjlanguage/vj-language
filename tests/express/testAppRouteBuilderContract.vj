@@ -1,0 +1,372 @@
+/// Regression: appRoute exposes a chainable Express-style route builder.
+
+import string from "std/string";
+import { matchRouteInfo } from "vj-express/router";
+import { routeAll, routeAllWithMiddleware, routeDeleteWithMiddleware, routeGetWithMiddleware, routeGetWithNextMiddlewares, routeHead, routeHeadWithMiddleware, routeOptions, routePatchWithMiddleware, routePostWithMiddleware, routePostWithNextMiddlewares, routePutWithMiddleware } from "vj-express/appRoutes";
+import { dispatchRequest } from "vj-express/appServer";
+import { AppRoute, appRoute, createApp, Request, Response, routeDelete, routeGet, routePost, routePut } from "vj-express/mod";
+
+mut getCalls = 0;
+mut getMiddlewareCalls = 0;
+mut postCalls = 0;
+mut postNextCalls = 0;
+mut putCalls = 0;
+mut putMiddlewareCalls = 0;
+mut arrayMwCalls = 0;
+mut arrayHandlerCalls = 0;
+mut allCalls = 0;
+mut allMiddlewareCalls = 0;
+mut headCalls = 0;
+mut headMiddlewareCalls = 0;
+mut deletePatchMiddlewareCalls = 0;
+mut optionsCalls = 0;
+mut capturedHandlerCalls = 0;
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected,
+        label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func handleList(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func handleCreate(req: Request, res: Response) -> void {
+    let _ = req.method;
+    let _ = res.connId;
+}
+
+func handleUpdate(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.serverId;
+}
+
+func handleDelete(req: Request, res: Response) -> void {
+    let _ = req.method;
+    let _ = res.serverId;
+}
+
+func trackGetMiddleware(req: Request, res: Response, next: func() -> void) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    getMiddlewareCalls = getMiddlewareCalls + 1;
+    next();
+}
+
+func trackPostNext(req: Request, res: Response, next: func() -> void) -> void {
+    let _ = req.method;
+    let _ = res.connId;
+    postNextCalls = postNextCalls + 1;
+    next();
+}
+
+func handleGet(req: Request, res: Response) -> void {
+    let _ = res.serverId;
+    getCalls = getCalls + 1;
+}
+
+func handlePost(req: Request, res: Response) -> void {
+    let _ = req.path;
+    postCalls = postCalls + 1;
+}
+
+func trackPutMiddleware(req: Request, res: Response, next: func() -> void) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    putMiddlewareCalls = putMiddlewareCalls + 1;
+    next();
+}
+
+func handlePut(req: Request, res: Response) -> void {
+    let _ = req.method;
+    putCalls = putCalls + 1;
+}
+
+func trackArrayNextOne(req: Request, res: Response, next: func() -> void) -> void {
+    let _ = req.path;
+    arrayMwCalls = arrayMwCalls + 1;
+    next();
+}
+
+func trackArrayNextTwo(req: Request, res: Response, next: func() -> void) -> void {
+    let _ = res.serverId;
+    arrayMwCalls = arrayMwCalls + 1;
+    next();
+}
+
+func handleArray(req: Request, res: Response) -> void {
+    let _ = req.method;
+    arrayHandlerCalls = arrayHandlerCalls + 1;
+}
+
+func trackAllMiddleware(req: Request, res: Response, next: func() -> void) -> void {
+    let _ = req.path;
+    let _ = res.serverId;
+    allMiddlewareCalls = allMiddlewareCalls + 1;
+    next();
+}
+
+func handleAll(req: Request, res: Response) -> void {
+    let _ = req.method;
+    allCalls = allCalls + 1;
+}
+
+func trackHeadMiddleware(req: Request, res: Response, next: func() -> void) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    headMiddlewareCalls = headMiddlewareCalls + 1;
+    next();
+}
+
+func trackDeletePatchMiddleware(req: Request, res: Response, next: func() -> void) -> void {
+    let _ = req.method;
+    let _ = res.serverId;
+    deletePatchMiddlewareCalls = deletePatchMiddlewareCalls + 1;
+    next();
+}
+
+func handleHead(req: Request, res: Response) -> void {
+    let _ = req.method;
+    let _ = res.serverId;
+    headCalls = headCalls + 1;
+}
+
+func handleOptions(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    optionsCalls = optionsCalls + 1;
+}
+
+func testAppRouteBuilderChainsMethods() -> void {
+    let app0 = createApp();
+    let route: AppRoute = appRoute(app0, "/users");
+    expectEqual("route builder keeps path", route.path, "/users");
+
+    let route1 = routeGet(route, handleList);
+    let route2 = routePost(route1, handleCreate);
+    let route3 = routePut(route2, handleUpdate);
+    let route4 = routeDelete(route3, handleDelete);
+
+    expectEqualInt("route builder accumulates route count", route4.app.router.routeCount, 4);
+
+    let getMatch = matchRouteInfo(route4.app.router, "GET", "/users");
+    let postMatch = matchRouteInfo(route4.app.router, "POST", "/users");
+    let putMatch = matchRouteInfo(route4.app.router, "PUT", "/users");
+    let deleteMatch = matchRouteInfo(route4.app.router, "DELETE", "/users");
+
+    expectTrue("route builder GET match", getMatch.matched);
+    expectTrue("route builder POST match", postMatch.matched);
+    expectTrue("route builder PUT match", putMatch.matched);
+    expectTrue("route builder DELETE match", deleteMatch.matched);
+    expectEqual("route builder GET method", getMatch.routeMethod, "GET");
+    expectEqual("route builder POST method", postMatch.routeMethod, "POST");
+    expectEqual("route builder PUT method", putMatch.routeMethod, "PUT");
+    expectEqual("route builder DELETE method", deleteMatch.routeMethod, "DELETE");
+
+    let route5 = routeAll(route4, handleDelete);
+    let allGetMatch = matchRouteInfo(route5.app.router, "GET", "/users");
+    let allDeleteMatch = matchRouteInfo(route5.app.router, "DELETE", "/users");
+
+    expectTrue("route builder routeAll GET match", allGetMatch.matched);
+    expectTrue("route builder routeAll DELETE match", allDeleteMatch.matched);
+    expectEqual("route builder routeAll GET method", allGetMatch.routeMethod, "GET");
+    expectEqual("route builder routeAll DELETE method", allDeleteMatch.routeMethod, "DELETE");
+}
+
+func testAppRouteBuilderSupportsRouteOptions() -> void {
+    optionsCalls = 0;
+
+    let app0 = createApp();
+    let route: AppRoute = appRoute(app0, "/users");
+    let route1 = routeOptions(route, handleOptions);
+
+    expectEqualInt("route builder keeps route count for OPTIONS", route1.app.router.routeCount, 1);
+
+    let optionsMatch = matchRouteInfo(route1.app.router, "OPTIONS", "/users");
+    expectTrue("route builder OPTIONS match", optionsMatch.matched);
+    expectEqual("route builder OPTIONS method", optionsMatch.routeMethod, "OPTIONS");
+
+    let handledOptions = dispatchRequest(route1.app, "{\"type\":\"http\",\"method\":\"OPTIONS\",\"uri\":\"/users\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}");
+    expectTrue("route builder OPTIONS dispatch returns", handledOptions);
+    expectEqualInt("route builder OPTIONS handler runs", optionsCalls, 1);
+}
+
+func testAppRouteBuilderSupportsRouteMiddleware() -> void {
+    getCalls = 0;
+    getMiddlewareCalls = 0;
+    postCalls = 0;
+    postNextCalls = 0;
+    putCalls = 0;
+    putMiddlewareCalls = 0;
+
+    let app0 = createApp();
+    let route: AppRoute = appRoute(app0, "/users/:id");
+    let route1 = routeGetWithMiddleware(route, handleGet, trackGetMiddleware);
+    let route2 = routePostWithMiddleware(route1, handlePost, trackPostNext);
+    let route3 = routePutWithMiddleware(route2, handlePut, trackPutMiddleware);
+
+    expectEqualInt("route builder keeps route count for middleware methods", route3.app.router.routeCount, 3);
+
+    let handledGet = dispatchRequest(route3.app, "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"/users/7\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}");
+    let handledPost = dispatchRequest(route3.app, "{\"type\":\"http\",\"method\":\"POST\",\"uri\":\"/users/8\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}");
+    let handledPut = dispatchRequest(route3.app, "{\"type\":\"http\",\"method\":\"PUT\",\"uri\":\"/users/9\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}");
+
+    expectTrue("route builder GET middleware dispatch returns", handledGet);
+    expectTrue("route builder POST next middleware dispatch returns", handledPost);
+    expectTrue("route builder PUT middleware dispatch returns", handledPut);
+    expectEqualInt("route builder GET middleware runs", getMiddlewareCalls, 1);
+    expectEqualInt("route builder GET handler runs", getCalls, 1);
+    expectEqualInt("route builder POST next middleware runs", postNextCalls, 1);
+    expectEqualInt("route builder POST handler runs", postCalls, 1);
+    expectEqualInt("route builder PUT middleware runs", putMiddlewareCalls, 1);
+    expectEqualInt("route builder PUT handler runs", putCalls, 1);
+}
+
+func testAppRouteBuilderSupportsRouteMiddlewareArrays() -> void {
+    arrayMwCalls = 0;
+    arrayHandlerCalls = 0;
+
+    let app0 = createApp();
+    let route: AppRoute = appRoute(app0, "/teams/:id");
+    let route1 = routeGetWithNextMiddlewares(route, handleArray, [trackArrayNextOne, trackArrayNextTwo]);
+    let route2 = routePostWithNextMiddlewares(route1, handleArray, [trackArrayNextOne]);
+
+    expectEqualInt("route builder keeps route count for middleware arrays", route2.app.router.routeCount, 2);
+
+    let handledGet = dispatchRequest(route2.app, "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"/teams/9\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}");
+    let handledPost = dispatchRequest(route2.app, "{\"type\":\"http\",\"method\":\"POST\",\"uri\":\"/teams/9\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}");
+
+    expectTrue("route builder GET middleware array dispatch returns", handledGet);
+    expectTrue("route builder POST middleware array dispatch returns", handledPost);
+    expectEqualInt("route builder middleware array callbacks run", arrayMwCalls, 3);
+    expectEqualInt("route builder middleware array handler runs", arrayHandlerCalls, 2);
+}
+
+func testAppRouteBuilderSupportsRouteAllMiddleware() -> void {
+    allCalls = 0;
+    allMiddlewareCalls = 0;
+
+    let app0 = createApp();
+    let route: AppRoute = appRoute(app0, "/items/:id");
+    let route1 = routeAllWithMiddleware(route, handleAll, trackAllMiddleware);
+
+    expectEqualInt("route builder keeps route count for all-method middleware", route1.app.router.routeCount, 1);
+
+    let handledGet = dispatchRequest(route1.app, "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"/items/7\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}");
+    let handledDelete = dispatchRequest(route1.app, "{\"type\":\"http\",\"method\":\"DELETE\",\"uri\":\"/items/7\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}");
+
+    expectTrue("route builder all-method GET middleware dispatch returns", handledGet);
+    expectTrue("route builder all-method DELETE middleware dispatch returns", handledDelete);
+    expectEqualInt("route builder all-method middleware callbacks run", allMiddlewareCalls, 2);
+    expectEqualInt("route builder all-method handler runs", allCalls, 2);
+}
+
+func testAppRouteBuilderSupportsHeadMiddleware() -> void {
+    headCalls = 0;
+    headMiddlewareCalls = 0;
+
+    let app0 = createApp();
+    let route: AppRoute = appRoute(app0, "/docs/:id");
+    let route1 = routeHeadWithMiddleware(route, handleHead, trackHeadMiddleware);
+
+    expectEqualInt("route builder keeps route count for HEAD middleware", route1.app.router.routeCount, 1);
+
+    let handledHead = dispatchRequest(route1.app, "{\"type\":\"http\",\"method\":\"HEAD\",\"uri\":\"/docs/7\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}");
+
+    expectTrue("route builder HEAD middleware dispatch returns", handledHead);
+    expectEqualInt("route builder HEAD middleware runs", headMiddlewareCalls, 1);
+    expectEqualInt("route builder HEAD handler runs", headCalls, 1);
+}
+
+func testAppRouteBuilderSupportsHeadRegistrationFromOwningModule() -> void {
+    headCalls = 0;
+
+    let app0 = createApp();
+    let route: AppRoute = appRoute(app0, "/health");
+    let route1 = routeHead(route, handleHead);
+
+    expectEqualInt("route builder keeps route count for HEAD", route1.app.router.routeCount, 1);
+
+    let matchedHead = dispatchRequest(route1.app, "{\"type\":\"http\",\"method\":\"HEAD\",\"uri\":\"/health\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}");
+
+    expectTrue("route builder HEAD dispatch returns", matchedHead);
+    expectEqualInt("route builder HEAD handler runs from owning module", headCalls, 1);
+}
+
+func testAppRouteBuilderSupportsDeleteAndPatchMiddlewareFromOwningModule() -> void {
+    deletePatchMiddlewareCalls = 0;
+
+    let app0 = createApp();
+    let route: AppRoute = appRoute(app0, "/items/:id");
+    let route1 = routeDeleteWithMiddleware(route, handleDelete, trackDeletePatchMiddleware);
+    let route2 = routePatchWithMiddleware(route1, handleUpdate, trackDeletePatchMiddleware);
+
+    expectEqualInt("route builder keeps route count for DELETE/PATCH middleware", route2.app.router.routeCount, 2);
+
+    let handledDelete = dispatchRequest(route2.app, "{\"type\":\"http\",\"method\":\"DELETE\",\"uri\":\"/items/7\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}");
+    let handledPatch = dispatchRequest(route2.app, "{\"type\":\"http\",\"method\":\"PATCH\",\"uri\":\"/items/7\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}");
+
+    expectTrue("route builder DELETE middleware dispatch returns", handledDelete);
+    expectTrue("route builder PATCH middleware dispatch returns", handledPatch);
+    expectEqualInt("route builder DELETE/PATCH middleware runs", deletePatchMiddlewareCalls, 2);
+}
+
+func testAppRouteBuilderPreservesCapturedExternalHandler() -> void {
+    capturedHandlerCalls = 0;
+    let suffix = "/captured";
+    let handler = (req: Request, res: Response) => {
+        let _ = req.path;
+        let _ = res.connId;
+        let _ = suffix;
+        capturedHandlerCalls = capturedHandlerCalls + 1;
+    };
+
+    let route = routeGet(appRoute(createApp(), suffix), handler);
+    let handled = dispatchRequest(route.app,
+        "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"/captured\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}");
+    expectTrue("captured external handler dispatch returns", handled);
+    expectEqualInt("captured external handler runs", capturedHandlerCalls, 1);
+}
+
+func buildCapturedExternalRoute() -> AppRoute {
+    let suffix = "/returned-captured";
+    let handler = (req: Request, res: Response) => {
+        let _ = req.path;
+        let _ = res.connId;
+        let _ = suffix;
+        capturedHandlerCalls = capturedHandlerCalls + 1;
+    };
+    return routeGet(appRoute(createApp(), suffix), handler);
+}
+
+func testAppRouteBuilderPreservesCapturedHandlerAfterHelperReturn() -> void {
+    capturedHandlerCalls = 0;
+    let route = buildCapturedExternalRoute();
+    let handled = dispatchRequest(route.app,
+        "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"/returned-captured\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}");
+    expectTrue("returned captured external handler dispatch returns", handled);
+    expectEqualInt("returned captured external handler runs", capturedHandlerCalls, 1);
+}
+
+func main() -> int {
+    testAppRouteBuilderChainsMethods();
+    testAppRouteBuilderSupportsRouteOptions();
+    testAppRouteBuilderSupportsRouteMiddleware();
+    testAppRouteBuilderSupportsRouteMiddlewareArrays();
+    testAppRouteBuilderSupportsRouteAllMiddleware();
+    testAppRouteBuilderSupportsHeadMiddleware();
+    testAppRouteBuilderSupportsHeadRegistrationFromOwningModule();
+    testAppRouteBuilderSupportsDeleteAndPatchMiddlewareFromOwningModule();
+    testAppRouteBuilderPreservesCapturedExternalHandler();
+    testAppRouteBuilderPreservesCapturedHandlerAfterHelperReturn();
+    return 0;
+}

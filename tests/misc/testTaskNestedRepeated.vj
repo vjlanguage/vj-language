@@ -1,0 +1,23 @@
+import task from "std.task"
+
+func childWork() -> int {
+    return 3
+}
+
+func parentWork() -> int {
+    let child: any = task.spawn(childWork)
+    let childResult: int = task.waitFor(child, 100) as int
+    return childResult + 1
+}
+
+func main() -> int {
+    let parent: any = task.spawn(parentWork)
+    assert(task.waitFor(parent, 100) == 4,
+           "nested owner task must complete its child")
+    assert(task.waitFor(parent, 0) == 4,
+           "nested task result must be repeatable")
+
+    return 0
+}
+
+main()

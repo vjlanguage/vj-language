@@ -1,0 +1,16 @@
+// Test newline behavior of print functions
+func main() {
+    println("Line 1 with println")
+    println("Line 2 with println")
+    print("Part 1 with print, ")
+    print("Part 2 with print, ")
+    println("Part 3 with println")
+    
+    eprintln("Error Line 1 with eprintln")
+    eprintln("Error Line 2 with eprintln")
+    eprint("Error Part 1 with eprint, ")
+    eprint("Error Part 2 with eprint, ")
+    eprintln("Error Part 3 with eprintln")
+    
+    println("Done!")
+}

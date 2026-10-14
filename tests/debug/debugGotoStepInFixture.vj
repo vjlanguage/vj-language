@@ -1,0 +1,17 @@
+fn alpha() -> int {
+    return 1;
+}
+
+fn beta() -> int {
+    return 2;
+}
+
+fn main() -> int {
+    mut x = 0;
+    // Break here; two CALL sites on the next line for stepInTargets.
+    let ready = x;
+    x = alpha() + beta();
+    // Goto target line.
+    x = x + 10;
+    return x + ready;
+}

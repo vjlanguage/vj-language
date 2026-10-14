@@ -1,0 +1,4 @@
+func release() {
+    input values: [bool];
+    artifact packaged from missing;
+}

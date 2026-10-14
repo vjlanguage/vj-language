@@ -1,0 +1,8 @@
+import routerCore from "vj-express/routerCore";
+
+func main() -> void {
+    let r = routerCore.createRouter();
+    print("ok");
+}
+
+main();

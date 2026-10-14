@@ -1,0 +1,7 @@
+// Test global built-in eprint/eprintln directly
+func main() {
+    println("STDOUT: Before stderr")
+    eprint("STDERR: From global eprint")
+    eprintln(" - and eprintln")
+    println("STDOUT: After stderr")
+}

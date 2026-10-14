@@ -1,0 +1,15 @@
+import * as sourceNamespace from "./importedNamespaceWorkflowHelper"
+
+activity approve() effect local {
+}
+
+activity reject() effect local {
+}
+
+func release() {
+    choose:
+        when sourceNamespace::isApprovedFor(7):
+            approve;
+        else:
+            reject;
+}

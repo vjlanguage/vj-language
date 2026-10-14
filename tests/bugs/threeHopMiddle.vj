@@ -1,0 +1,5 @@
+import { leafValue } from "./three_hop_leaf";
+
+export func middleValue() -> int {
+    return leafValue() + 10;
+}

@@ -1,0 +1,49 @@
+import fs from "std.fs"
+import { Result } from "std.result"
+import json from "std.json"
+
+func assertFileSizeError(error: any) -> int {
+    assert(json.objectGetString(error, "domain") == "fs", "Result error domain must be stable")
+    assert(json.objectGetString(error, "operation") == "fileSize", "Result error operation must be stable")
+    assert(json.objectGetString(error, "code") == "notFound", "missing path must produce notFound Err")
+    return 1
+}
+
+func main() -> int {
+    let temp = fs.tempFileChecked("vj-file-size-result-", ".tmp")
+    assert(fs.writeChecked(temp, "12345"), "temporary file should be written")
+    let success: Result<int, object> = fs.fileSizeResult(temp)
+    mut successObserved = false
+    match success {
+        Result::Ok(size) => {
+            assert(size == 5, "fileSize Result::Ok must carry exact byte size")
+            successObserved = true
+        },
+        Result::Err(error) => {
+            assert(false, "existing file must not produce Result::Err")
+        },
+        _ => {
+            assert(false, "file size must produce a Result variant")
+        }
+    }
+    assert(successObserved, "existing file must produce Result::Ok")
+    assert(fs.deleteChecked(temp), "temporary file should be deleted")
+
+    let failure: Result<int, object> = fs.fileSizeResult("/vj/path/that/does/not/exist")
+    mut failureObserved = false
+    match failure {
+        Result::Ok(size) => {
+            assert(false, "missing path must not produce Result::Ok")
+        },
+        Result::Err(error) => {
+            assert(assertFileSizeError(error as any) == 1, "fileSize Err payload must be inspected")
+            failureObserved = true
+        },
+        _ => {
+            assert(false, "file size must produce a Result variant")
+        }
+    }
+    assert(failureObserved, "missing path must produce Result::Err")
+    print("FS_FILE_SIZE_RESULT_OK")
+    return 0
+}

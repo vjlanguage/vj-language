@@ -1,0 +1,7 @@
+export func valid() -> int { return 7; }
+
+func unused(flag: bool) -> int {
+    mut result: int;
+    if flag { result = 7; }
+    return result;
+}

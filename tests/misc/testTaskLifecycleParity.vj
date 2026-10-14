@@ -1,0 +1,32 @@
+import task from "std.task"
+import { TaskState } from "std.task"
+
+func work() -> int {
+    return 7
+}
+
+func main() -> int {
+    let pending: any = task.spawn(work)
+    assert(task.state(pending) == TaskState::Pending, "parity: pending state")
+    assert(!task.isReady(pending), "parity: pending is not ready")
+    assert(task.waitFor(pending, 0) == 0,
+           "parity: zero-timeout pending observation has no result")
+    assert(task.state(pending) == TaskState::Pending,
+           "parity: zero-timeout observation is non-terminal")
+    assert(task.waitFor(pending, 100) == 7,
+           "parity: owner completion returns the task result")
+    assert(task.state(pending) == TaskState::Ready, "parity: completed state")
+    assert(task.waitFor(pending, 0) == 7,
+           "parity: completed result is repeatable")
+
+    let cancelled: any = task.spawn(work)
+    assert(task.cancel(cancelled), "parity: pending cancellation wins")
+    assert(task.isCancelled(cancelled), "parity: cancellation is observable")
+    assert(task.state(cancelled) == TaskState::Cancelled, "parity: cancelled state")
+    assert(task.pump(1) == 1, "parity: owner drains cancelled work")
+    assert(task.isCancelled(cancelled),
+           "parity: owner pump cannot overwrite cancellation")
+    return 0
+}
+
+main()

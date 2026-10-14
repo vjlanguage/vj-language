@@ -1,0 +1,10 @@
+activity consume(value: any) effect external;
+
+func release() {
+    input payload: object?;
+    input field: string;
+    consume(payload[field]);
+    output selected from payload[field];
+    publish payload[field] as published;
+    artifact packaged from payload[field];
+}

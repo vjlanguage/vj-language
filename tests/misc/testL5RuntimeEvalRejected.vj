@@ -1,0 +1,5 @@
+// The same tenant rule boundary must reject host output effects.
+func evaluateTenantRule(amount: int, limit: int) -> any {
+    return print(amount <= limit)
+}
+

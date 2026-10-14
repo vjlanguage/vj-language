@@ -1,0 +1,10 @@
+// Language contract: `if value.tag == N` narrows a tagged union by variant index.
+struct TaggedLeft { tag: int, left: int, }
+struct TaggedRight { tag: int, right: string, }
+
+func readLeft(value: TaggedLeft | TaggedRight) -> int {
+    if value.tag == 0 {
+        return value.left;
+    }
+    return 0;
+}

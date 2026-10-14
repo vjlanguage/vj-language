@@ -1,0 +1,61 @@
+/// Regression: imported wrappers may directly return Router values produced by
+/// `useRouter(...)` without collapsing the returned struct at runtime.
+
+import string from "std/string";
+import { createApp } from "vj-express/app";
+import { appUseRouter } from "vj-express/appRoutes";
+import { dispatchRequest } from "vj-express/appServer";
+import { Request } from "vj-express/request";
+import { Response } from "vj-express/response";
+import { Router, createRouter, mountedRouterCount, mountedRouterPrefixAt } from "vj-express/routerCore";
+import { addRouteFn } from "vj-express/router";
+import { mergeRouters } from "./routerImportedDirectReturnHelper";
+
+mut handlerCalls = 0;
+mut handlerBaseUrl = "__unset__";
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected, label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func hx(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    handlerCalls = handlerCalls + 1;
+    handlerBaseUrl = req.baseUrl;
+}
+
+func makeChild() -> Router {
+    let router = createRouter();
+    return addRouteFn(router, "GET", "/x", hx);
+}
+
+func makeHttpEvent(method: string, path: string) -> string {
+    return "{\"type\":\"http\",\"method\":\"" + method + "\",\"uri\":\"" + path + "\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}";
+}
+
+func main() -> int {
+    handlerCalls = 0;
+    handlerBaseUrl = "__unset__";
+
+    let parent = createRouter();
+    let child = makeChild();
+    let merged = mergeRouters(parent, "/api", child);
+
+    expectEqualInt("imported direct-return wrapper keeps route count", merged.count, 1);
+    expectEqualInt("imported direct-return wrapper keeps mount count", mountedRouterCount(merged), 1);
+    expectEqual("imported direct-return keeps mount prefix", mountedRouterPrefixAt(merged, 0), "/api");
+
+    let app = createApp();
+    let mounted = appUseRouter(app, "/root", merged);
+    let handled = dispatchRequest(mounted, makeHttpEvent("GET", "/root/api/x"));
+
+    expectEqualInt("imported direct-return wrapper dispatch returns", handled ? 1 : 0, 1);
+    expectEqualInt("imported direct-return handler runs once", handlerCalls, 1);
+    expectEqual("imported direct-return keeps mounted base_url", handlerBaseUrl, "/root/api");
+    return 0;
+}

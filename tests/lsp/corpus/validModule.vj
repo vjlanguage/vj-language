@@ -1,0 +1,7 @@
+// Preserve this leading comment through the native formatter.
+export let answer = 42;
+
+// The function body intentionally keeps an inline trailing comment.
+func add(left: int, right: int) {
+    return left + right; // preserve this comment
+}

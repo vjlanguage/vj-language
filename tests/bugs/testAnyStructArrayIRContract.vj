@@ -1,0 +1,16 @@
+struct Point {
+    x: int,
+    label: string,
+}
+
+func main() -> int {
+    let point = Point { x: 7, label: "boxed" };
+    let inferred = [point];
+    let typed: [Point] = [point];
+    let dynamic: [any] = [point];
+    assert(inferred[0].x == 7, "inferred struct array keeps field owner");
+    assert(typed[0].x == 7, "typed struct array keeps field owner");
+    assert(dynamic[0].x == 7, "dynamic struct array keeps struct field owner");
+    assert(dynamic[0].label == "boxed", "dynamic struct array keeps string field owner");
+    return 0;
+}

@@ -1,0 +1,12 @@
+export func makeAdder(offset: int) -> any {
+    return (value: int) => value + offset
+}
+
+export func makePayload(offset: int) -> object {
+    let callback = (value: int) => value + offset
+    return {
+        callback: callback,
+        callbacks: [callback],
+        nested: { callback: callback },
+    }
+}

@@ -1,0 +1,130 @@
+/// Standard library math module
+/// Provides mathematical functions and constants
+
+/// Mathematical constant PI
+export const PI: float = 3.14159265358979323846
+
+/// Mathematical constant E
+export const E: float = 2.71828182845904523536
+
+/// Mathematical constant LN2 (natural log of 2)
+export const LN2: float = 0.69314718055994530942
+
+/// Mathematical constant LN10 (natural log of 10)
+export const LN10: float = 2.30258509299404568402
+
+/// Mathematical constant LOG2E
+export const LOG2E: float = 1.44269504088896340736
+
+/// Mathematical constant LOG10E
+export const LOG10E: float = 0.43429448190325182765
+
+/// Calculate sine
+export func sin(x: float) -> float {
+    return _math_sin(x);
+}
+
+/// Calculate cosine
+export func cos(x: float) -> float {
+    return _math_cos(x);
+}
+
+/// Calculate tangent
+export func tan(x: float) -> float {
+    return _math_tan(x);
+}
+
+/// Calculate square root
+export func sqrt(x: float) -> float {
+    return _math_sqrt(x);
+}
+
+/// Calculate power
+export func pow(x: float, y: float) -> float {
+    return _math_pow(x, y);
+}
+
+/// Calculate absolute value
+export func abs(x: float) -> float {
+    return _math_abs(x);
+}
+
+/// Calculate absolute value for integers
+export func absInt(x: int) -> int {
+    return _math_abs_int(x);
+}
+
+/// Calculate floor
+export func floor(x: float) -> float {
+    return _math_floor(x);
+}
+
+/// Calculate ceiling
+export func ceil(x: float) -> float {
+    return _math_ceil(x);
+}
+
+/// Calculate rounding
+export func round(x: float) -> float {
+    return _math_round(x);
+}
+
+/// Calculate natural logarithm
+export func ln(x: float) -> float {
+    return _math_ln(x);
+}
+
+/// Calculate base-10 logarithm
+export func log10(x: float) -> float {
+    return _math_log10(x);
+}
+
+/// Calculate base-2 logarithm
+export func log2(x: float) -> float {
+    return _math_log2(x);
+}
+
+/// Calculate exponential (e^x)
+export func exp(x: float) -> float {
+    return _math_exp(x);
+}
+
+/// Calculate minimum of two values
+export func min(a: float, b: float) -> float {
+    return _math_min(a, b);
+}
+
+/// Calculate maximum of two values
+export func max(a: float, b: float) -> float {
+    return _math_max(a, b);
+}
+
+/// Calculate arctangent
+export func atan(x: float) -> float {
+    return _math_atan(x);
+}
+
+/// Calculate arcsine
+export func asin(x: float) -> float {
+    return _math_asin(x);
+}
+
+/// Calculate arccos
+export func acos(x: float) -> float {
+    return _math_acos(x);
+}
+
+/// Seed the process-global PRNG for reproducible sequences. Not for crypto.
+export func seed(value: int) -> bool {
+    return _math_seed(value)
+}
+
+/// Uniform random float in [0, 1). Not for crypto use.
+export func random() -> float {
+    return _math_random()
+}
+
+/// Random integer in [min, max] inclusive; swaps if min > max. Not for crypto.
+export func randomInt(min: int, max: int) -> int {
+    return _math_random_int(min, max)
+}

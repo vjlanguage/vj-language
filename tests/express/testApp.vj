@@ -1,0 +1,22 @@
+/// Historical bug class: app smoke once reproduced the local-debug suppression issue
+/// that dropped active-frame locals during `testApp.vj` runs.
+import { createApp, getEnv, isDevelopment, isProduction, isTest, setEnv } from "vj-express/app";
+
+func main() -> int {
+    let app = createApp();
+    assert(getEnv(app) == "development", "createApp defaults to development");
+    assert(isDevelopment(app), "createApp starts in development mode");
+    assert(!isProduction(app), "createApp is not production by default");
+    assert(!isTest(app), "createApp is not test mode by default");
+
+    let prodApp = setEnv(app, "production");
+    assert(getEnv(prodApp) == "production", "setEnv updates the environment");
+    assert(isProduction(prodApp), "setEnv switches to production mode");
+    assert(isDevelopment(app), "setEnv keeps the original app unchanged");
+
+    let testApp = setEnv(app, "test");
+    assert(getEnv(testApp) == "test", "setEnv can switch to test mode");
+    assert(isTest(testApp), "test mode is reported correctly");
+
+    return 0;
+}

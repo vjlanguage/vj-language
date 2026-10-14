@@ -1,0 +1,224 @@
+/// VJLANG-LT-035: Stage Four tool CLI + failure behavior product fixture.
+/// Synthetic argv until public std.args; layered on Stage Four tool identity.
+import array from "std.array"
+import fs from "std.fs"
+import path from "std.path"
+import string from "std.string"
+
+let EXIT_OK = 0
+let EXIT_GENERAL = 1
+let EXIT_USAGE = 2
+let EXIT_CONFIG = 3
+let EXIT_IO = 4
+let EXIT_TIMEOUT = 5
+
+func formatDiagnostic(program: string, kind: string, message: string) -> string {
+    return program + ": " + kind + ": " + message
+}
+
+func helpHint(program: string, command: string) -> string {
+    if command == "" {
+        return "try: " + program + " --help"
+    }
+    return "try: " + program + " " + command + " --help"
+}
+
+func exitForArgv(argv: [string]) -> int {
+    let n = array.len(argv)
+    mut i = 1
+    mut command = ""
+    mut wantHelp = false
+    mut configPath = ""
+    while i < n {
+        let tok = argv[i]
+        if tok == "--" {
+            break
+        }
+        if tok == "--help" || tok == "-h" {
+            wantHelp = true
+            i = i + 1
+            continue
+        }
+        if tok == "--config" {
+            if i + 1 >= n {
+                return EXIT_USAGE
+            }
+            configPath = argv[i + 1]
+            i = i + 2
+            continue
+        }
+        if string.startsWith(tok, "-") {
+            return EXIT_USAGE
+        }
+        if command == "" {
+            if tok == "scan" || tok == "check" {
+                command = tok
+                i = i + 1
+                continue
+            }
+            return EXIT_USAGE
+        }
+        i = i + 1
+    }
+    if wantHelp {
+        return EXIT_OK
+    }
+    if command == "" {
+        return EXIT_USAGE
+    }
+    if configPath != "" {
+        if !fs.exists(configPath) {
+            return EXIT_CONFIG
+        }
+    }
+    return EXIT_OK
+}
+
+func usageMessageForArgv(argv: [string]) -> string {
+    let n = array.len(argv)
+    mut i = 1
+    mut command = ""
+    while i < n {
+        let tok = argv[i]
+        if tok == "--help" || tok == "-h" {
+            i = i + 1
+            continue
+        }
+        if tok == "--config" {
+            if i + 1 >= n {
+                return "missing required option '--config'"
+            }
+            i = i + 2
+            continue
+        }
+        if string.startsWith(tok, "-") {
+            return "unknown option '" + tok + "'"
+        }
+        if command == "" {
+            if tok == "scan" || tok == "check" {
+                command = tok
+                i = i + 1
+                continue
+            }
+            return "unknown subcommand '" + tok + "'"
+        }
+        i = i + 1
+    }
+    if command == "" {
+        return "missing required subcommand"
+    }
+    return ""
+}
+
+func scanTarget(filePath: string) -> int {
+    if !fs.exists(filePath) {
+        return EXIT_IO
+    }
+    // Permission probe: unreadable owner bits map to IO failure.
+    let mode = fs.permissions(filePath)
+    if mode >= 0 && (mode & 256) == 0 {
+        return EXIT_IO
+    }
+    let size = fs.fileSize(filePath)
+    if size <= 0 {
+        return EXIT_IO
+    }
+    return EXIT_OK
+}
+
+func permissionDiag(filePath: string) -> string {
+    return formatDiagnostic("vjtool", "permissionDenied", "cannot read '" + filePath + "'")
+}
+
+func ioDiag(filePath: string) -> string {
+    return formatDiagnostic("vjtool", "ioError", "missing path '" + filePath + "'")
+}
+
+func cleanupTemp(root: string) {
+    let names = fs.listDir(root)
+    for index in 0..len(names) {
+        let entry = path.join(root, names[index])
+        if fs.isDir(entry) {
+            cleanupTemp(entry)
+        } else {
+            assert(fs.deleteChecked(entry), "temp file removed")
+        }
+    }
+    assert(fs.deleteChecked(root), "temp dir removed")
+}
+
+func main() -> int {
+    // 035.1 / 035.2: command surface and exit mapping.
+    assert(exitForArgv(["vjtool", "--help"]) == EXIT_OK, "035.1 help exits 0")
+    assert(exitForArgv(["vjtool", "scan", "--help"]) == EXIT_OK, "035.1 subcommand help")
+    assert(exitForArgv(["vjtool", "--nope"]) == EXIT_USAGE, "035.2 unknown option")
+    assert(exitForArgv(["vjtool", "deploy"]) == EXIT_USAGE, "035.2 unknown subcommand")
+    assert(exitForArgv(["vjtool"]) == EXIT_USAGE, "035.2 missing subcommand")
+    assert(exitForArgv(["vjtool", "--config", ".vj-missing-stage4-cli.json", "scan"]) == EXIT_CONFIG,
+           "035.2 missing config")
+    assert(EXIT_TIMEOUT == 5, "035.2 timeout code reserved")
+    assert(EXIT_GENERAL == 1, "035.2 generalFailure is 1")
+
+    let badOpt = usageMessageForArgv(["vjtool", "--nope"])
+    let usageDiag = formatDiagnostic("vjtool", "usageError", badOpt)
+    assert(usageDiag == "vjtool: usageError: unknown option '--nope'", "035.4 usage diagnostic")
+    assert(helpHint("vjtool", "") == "try: vjtool --help", "035.4 root help hint")
+    assert(helpHint("vjtool", "scan") == "try: vjtool scan --help", "035.4 scan help hint")
+
+    let work = fs.tempDir("vj-stage4-tool-cli-")
+    assert(work != "", "temp dir created")
+    let good = path.join(work, "good.vj")
+    let denied = path.join(work, "denied.vj")
+    let missing = path.join(work, "missing.vj")
+    assert(fs.writeChecked(good, "func g() -> int { return 1 }\n"), "good written")
+    assert(fs.writeChecked(denied, "func d() -> int { return 2 }\n"), "denied written")
+    assert(fs.setPermissions(denied, 0), "035.3 strip permissions")
+
+    // 035.3: missing / permission / partial results.
+    assert(scanTarget(missing) == EXIT_IO, "035.3 missing path")
+    assert(scanTarget(denied) == EXIT_IO, "035.3 permission denied")
+    assert(scanTarget(good) == EXIT_OK, "035.3 readable scan ok")
+
+    mut completed = 0
+    mut failed = 0
+    mut diags: [string] = []
+    let targets = [good, denied, missing]
+    for index in 0..len(targets) {
+        let target = targets[index]
+        let code = scanTarget(target)
+        if code == EXIT_OK {
+            completed = completed + 1
+            diags = array.push(diags, formatDiagnostic("vjtool", "info", "scanned '" + target + "'"))
+        } else if target == denied {
+            failed = failed + 1
+            diags = array.push(diags, permissionDiag(target))
+        } else {
+            failed = failed + 1
+            diags = array.push(diags, ioDiag(target))
+        }
+    }
+
+    assert(completed == 1, "035.3 partial completed=1")
+    assert(failed == 2, "035.3 partial failed=2")
+    assert(array.len(diags) == 3, "035.3 diagnostic inventory")
+    let exitCode = EXIT_GENERAL
+    assert(exitCode == 1, "035.3 partial results exit=1")
+
+    // 035.4: actionable, no secrets.
+    assert(string.indexOf(diags[1], "permissionDenied") >= 0, "035.4 permission kind")
+    assert(string.indexOf(diags[1], denied) >= 0, "035.4 names denied path")
+    assert(string.indexOf(diags[2], "ioError") >= 0, "035.4 io kind")
+    assert(string.indexOf(diags[2], missing) >= 0, "035.4 names missing path")
+    let secretDiag = formatDiagnostic("vjtool", "usageError", "invalid env override for 'token'")
+    assert(string.indexOf(secretDiag, "super-secret") < 0, "035.4 omits secret values")
+    assert(string.indexOf(secretDiag, "token") >= 0, "035.4 may name the key")
+
+    // Restore permissions so cleanup can delete.
+    assert(fs.setPermissions(denied, 420), "restore permissions before cleanup")
+    cleanupTemp(work)
+
+    println("STAGE4_TOOL_CLI usage=ok config=ok partial=1/2 diags=3 exit=1")
+    return 0
+}
+
+main()

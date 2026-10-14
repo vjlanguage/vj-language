@@ -1,0 +1,22 @@
+// Test import alias syntax
+import std.math as m
+import std.io as out
+import std.string as str
+
+func main() {
+    // Math with alias
+    out.println("--- Import Alias Test ---")
+    let x = m.sqrt(256.0)
+    out.println(x)
+    let y = m.pow(3.0, 4.0)
+    out.println(y)
+    
+    // String with alias
+    let upper = str.toUpper("hello alias")
+    out.println(upper)
+    
+    // Also test that global builtins still work
+    println("Global println still works!")
+    
+    out.println("--- Done ---")
+}

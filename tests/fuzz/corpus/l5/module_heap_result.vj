@@ -1,0 +1,1 @@
+func entry() -> any { return [1, 2, 3] }

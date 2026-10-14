@@ -1,0 +1,11 @@
+type Handler = func(int) -> int
+
+func makeHandlers(offset: int) -> [Handler] {
+    return [(value: int) => value + offset]
+}
+
+func main() -> int {
+    let handlers = makeHandlers(2)
+    let handler = handlers[0]
+    return handler(40)
+}

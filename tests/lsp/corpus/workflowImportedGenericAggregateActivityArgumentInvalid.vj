@@ -1,0 +1,11 @@
+import { identity } from "./workflowImportedGenericRuntimeSinkHelper"
+
+struct Payload {
+    value: int,
+}
+
+activity consume(payload: Payload) effect external;
+
+func release() {
+    consume(identity<Payload>(Payload { value: "wrong" }));
+}

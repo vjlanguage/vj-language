@@ -1,0 +1,3 @@
+# Force GitHub to recognize .vj files as VJ language
+# This can be placed in the root of any repo containing .vj files
+*.vj linguist-language=VJ

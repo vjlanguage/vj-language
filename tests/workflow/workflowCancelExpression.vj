@@ -1,0 +1,9 @@
+activity stopWorker() effect external;
+
+activity after() effect external;
+
+func release() {
+    stopWorker();
+    cancel stopWorker;
+    after();
+}

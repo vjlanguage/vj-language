@@ -1,0 +1,9 @@
+mut dependencyValueState = 7;
+
+export func dependencyValue() -> int {
+    return dependencyValueState + privateDependencyValue() - 7;
+}
+
+func privateDependencyValue() -> int {
+    return 7;
+}

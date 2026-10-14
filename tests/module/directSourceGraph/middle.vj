@@ -1,0 +1,5 @@
+import { add } from "./leaf.vj";
+
+export func apply(value: int) -> int {
+    return add(value);
+}

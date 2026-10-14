@@ -1,0 +1,48 @@
+macro addOne(value) {
+    value + 1
+}
+
+macro twice(value) {
+    value + 2
+}
+
+macro makeArray(value) {
+    [value, @addOne(value)]
+}
+
+struct Counter {
+    value: int,
+    seed: int = @addOne(0),
+}
+
+impl Counter {
+    func adjusted(self: Counter) -> int {
+        return @addOne(this.value);
+    }
+}
+
+func compute(value: int) -> int {
+    let mapped = @twice(value)
+    let values = @makeArray(mapped)
+    return values[0] + values[1]
+}
+
+func main() -> int {
+    let counter = Counter { value: 4 }
+    let callback = (value: int) => @addOne(value)
+    let mut result = 0
+    try {
+        result = callback(counter.adjusted())
+    } finally {
+        result = result + 1
+    }
+    assert(result == 7, "macro declaration expansion across impl/lambda/finally")
+    assert(@twice(3) == 5, "nested language macro expansion")
+    let macroValues = @makeArray(5)
+    assert(macroValues[0] == 5, "language macro array first element")
+    assert(macroValues[1] == 6, "language macro array second element")
+    assert(compute(3) == 11, "macro declaration expansion across nested calls and arrays")
+    return 0
+}
+
+main()

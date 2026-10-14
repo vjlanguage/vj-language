@@ -1,0 +1,7 @@
+import { InvalidImportedContract } from "./genericInterfaceDefaultInvalidModuleHelper"
+
+func main() -> int {
+    return 0;
+}
+
+main();

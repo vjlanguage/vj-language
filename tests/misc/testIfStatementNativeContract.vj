@@ -1,0 +1,53 @@
+func maybeValue(shouldReturn: bool) -> int? {
+    if shouldReturn {
+        return 7
+    }
+    return null
+}
+
+func chooseValue(positive: bool) -> int {
+    if positive {
+        return 11
+    } else {
+        return 12
+    }
+}
+
+func main() -> int {
+    let mut totalValue = 0
+
+    if false {
+        totalValue = 100
+    } elif true {
+        totalValue = 2
+    } else {
+        totalValue = 200
+    }
+
+    if totalValue == 2 {
+        let totalValue = 3
+        assert(totalValue == 3, "then-branch local shadowing is visible in its branch")
+    } else if true {
+        totalValue = 200
+    } else {
+        totalValue = 300
+    }
+    assert(totalValue == 2, "branch-local shadowing does not leak across the merge")
+
+    if (let foundValue = maybeValue(true)) {
+        totalValue = totalValue + foundValue
+    } else {
+        totalValue = totalValue + 100
+    }
+
+    if (let foundValue = maybeValue(false)) {
+        totalValue = totalValue + 100
+    } else {
+        totalValue = totalValue + 4
+    }
+
+    assert(totalValue == 13, "if-let selects the non-null and null branches correctly")
+    assert(chooseValue(true) == 11 && chooseValue(false) == 12,
+        "if branch returns merge correctly from both arms")
+    return 0
+}

@@ -1,0 +1,23 @@
+import {
+    ImportedScalar,
+    makeImportedNumber,
+    makeImportedText,
+} from "./namedTypePatternCrossModuleUnionHelper"
+
+func classify(value: ImportedScalar) -> int {
+    return match value {
+        int(number) => number + 1,
+        string(text) => len(text),
+        _ => 0,
+    }
+}
+
+func main() -> int {
+    assert(classify(makeImportedNumber()) == 42,
+           "cross-module union int named-pattern mismatch")
+    assert(classify(makeImportedText()) == 2,
+           "cross-module union string named-pattern mismatch")
+    return 0
+}
+
+main()

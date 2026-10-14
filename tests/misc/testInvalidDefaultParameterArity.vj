@@ -1,0 +1,7 @@
+func add(base: int, extra: int = 2) -> int {
+    return base + extra;
+}
+
+func main() -> int {
+    return add();
+}

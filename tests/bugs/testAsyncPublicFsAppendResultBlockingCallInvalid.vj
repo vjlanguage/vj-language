@@ -1,0 +1,12 @@
+/// P3-04 public std.fs appendResult must preserve the blocking diagnostic.
+
+import { Result } from "std.result"
+import std.fs as fs
+
+async func invalidPublicBlockingCall() -> Result<bool, object> {
+    return fs.appendResult("/tmp/vj-async-append-result-effect-invalid", "x")
+}
+
+func main() -> int {
+    return 0
+}

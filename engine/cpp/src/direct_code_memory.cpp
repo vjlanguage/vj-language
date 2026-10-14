@@ -1,0 +1,348 @@
+#include <bit>
+#include <atomic>
+#include "vj/jit_code_profile.hpp"
+#include "direct_code_memory.hpp"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <limits>
+#if defined(__APPLE__) || defined(__linux__)
+#include <dlfcn.h>
+#endif
+
+namespace vj::engine::cpp {
+namespace {
+using Bytes = std::vector<std::uint8_t>;
+void u32(Bytes& bytes, std::uint32_t value) {
+    for (unsigned i = 0; i < 4; ++i) bytes.push_back(static_cast<std::uint8_t>(value >> (i * 8)));
+}
+void u64(Bytes& bytes, std::uint64_t value) {
+    for (unsigned i = 0; i < 8; ++i) bytes.push_back(static_cast<std::uint8_t>(value >> (i * 8)));
+}
+void uleb(Bytes& bytes, std::uint64_t value) {
+    do {
+        const auto byte = static_cast<std::uint8_t>(value & 127);
+        value >>= 7;
+        bytes.push_back(byte | (value ? 128 : 0));
+    } while (value);
+}
+void complete_record(Bytes& bytes, std::size_t begin) {
+    while (bytes.size() % 8) bytes.push_back(0); // DW_CFA_nop padding.
+    const auto length = static_cast<std::uint32_t>(bytes.size() - begin - 4);
+    for (unsigned i = 0; i < 4; ++i) bytes[begin + i] = static_cast<std::uint8_t>(length >> (i * 8));
+}
+bool asm_error(asmjit::Error status, const char* phase, std::string& error) {
+    if (status == asmjit::Error::kOk) return false;
+    error = std::string("direct code ") + phase + ": " + asmjit::stringify_error(status);
+    return true;
+}
+[[noreturn]] void release_failure() noexcept {
+    std::fputs("direct code allocation release violated ownership\n", stderr);
+    std::abort();
+}
+
+bool build_unwind(Bytes& bytes, std::vector<std::size_t>& fdes,
+                  std::span<const DirectFunctionRange> functions,
+                  std::uintptr_t base, bool arm, std::string& error) {
+    // CIE v1, zR augmentation, absolute 64-bit FDE addresses, code alignment 1,
+    // data alignment -8. Absolute addresses avoid a +/-2 GiB metadata constraint.
+    u32(bytes, 0); u32(bytes, 0); bytes.push_back(1);
+    bytes.insert(bytes.end(), {'z', 'R', 0}); uleb(bytes, 1);
+    bytes.push_back(0x78); bytes.push_back(arm ? 30 : 16);
+    uleb(bytes, 1); bytes.push_back(0); // DW_EH_PE_absptr.
+    bytes.push_back(0x0c); uleb(bytes, arm ? 31 : 7); uleb(bytes, arm ? 0 : 8);
+    if (arm) { bytes.push_back(0x08); uleb(bytes, 30); } // LR initially unchanged.
+    else { bytes.push_back(0x90); uleb(bytes, 1); } // Return address at CFA - 8.
+    complete_record(bytes, 0);
+    for (const auto& fn : functions) {
+        if (bytes.size() > UINT32_MAX) { error = "direct unwind section exceeds 32-bit records"; return false; }
+        const auto begin = bytes.size();
+        fdes.push_back(begin);
+        u32(bytes, 0); u32(bytes, static_cast<std::uint32_t>(begin + 4));
+        u64(bytes, base + fn.offset); u64(bytes, fn.size); uleb(bytes, 0);
+        std::uint32_t position = 0;
+        for (const auto& step : fn.cfi) {
+            const auto advance = step.code_offset - position;
+            if (advance < 64) {
+                if (advance) bytes.push_back(static_cast<std::uint8_t>(0x40 | advance));
+            } else { bytes.push_back(0x04); u32(bytes, advance); }
+            position = step.code_offset;
+            switch (step.kind) {
+                case DirectCfiKind::DefineCfa:
+                    bytes.push_back(0x0c); uleb(bytes, step.dwarf_register); uleb(bytes, step.offset); break;
+                case DirectCfiKind::RegisterOffset:
+                    bytes.push_back(0x05); uleb(bytes, step.dwarf_register);
+                    uleb(bytes, static_cast<std::uint64_t>(-static_cast<std::int64_t>(step.offset) / 8)); break;
+                case DirectCfiKind::RestoreRegister:
+                    bytes.push_back(0x06); uleb(bytes, step.dwarf_register); break;
+                default: error = "direct unwind step has an unknown operation"; return false;
+            }
+        }
+        if (bytes.size() - begin - 4 > UINT32_MAX) { error = "direct unwind function record overflow"; return false; }
+        complete_record(bytes, begin);
+    }
+    u32(bytes, 0); // libgcc section terminator; not registered as an Apple FDE.
+    return true;
+}
+
+bool validate_ranges(std::span<const DirectFunctionRange> functions, std::size_t text_size,
+                     bool arm, std::string& error) {
+    if (functions.empty()) { error = "direct code catalog is empty"; return false; }
+    std::size_t previous_end = 0;
+    for (const auto& fn : functions) {
+        if (!fn.size || fn.offset < previous_end || fn.offset > text_size ||
+            fn.size > text_size - fn.offset || fn.size > UINT32_MAX ||
+            (arm && (fn.offset % 4 || fn.size % 4))) {
+            error = "direct code function range is overlapping, misaligned or outside text"; return false;
+        }
+        previous_end = fn.offset + fn.size;
+        std::uint32_t previous_pc = 0;
+        for (const auto& step : fn.cfi) {
+            if (step.code_offset < previous_pc || step.code_offset >= fn.size ||
+                (arm && step.code_offset % 4) || step.dwarf_register > (arm ? 31u : 16u)) {
+                error = "direct unwind step has an invalid PC or register"; return false;
+            }
+            previous_pc = step.code_offset;
+            if ((step.kind == DirectCfiKind::DefineCfa && step.offset < 0) ||
+                (step.kind == DirectCfiKind::RegisterOffset && (step.offset >= 0 || step.offset % 8)) ||
+                (step.kind == DirectCfiKind::RestoreRegister && step.offset != 0) ||
+                (step.kind != DirectCfiKind::DefineCfa && step.kind != DirectCfiKind::RegisterOffset &&
+                 step.kind != DirectCfiKind::RestoreRegister)) {
+                error = "direct unwind step has an invalid rule"; return false;
+            }
+        }
+    }
+    return true;
+}
+} // namespace
+
+struct DirectCodeAllocation::Runtime {
+    using Register = void (*)(void*);
+    asmjit::JitAllocator::CreateParams params = parameters();
+    asmjit::JitAllocator allocator;
+    asmjit::Environment environment;
+    Register register_frame = nullptr;
+    Register deregister_frame = nullptr;
+    bool individual_fde = false;
+    std::shared_ptr<JitCodeProfileSink> profile;
+    std::uint64_t profile_epoch = 0;
+    std::uint64_t next_resource = 1;
+    static inline std::atomic<std::uint64_t> next_epoch{1};
+    std::string record(const char* event, std::uint64_t resource) const {
+        return "\"event\":" + JitCodeProfileSink::quote(event) +
+            ",\"owner\":" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) +
+            ",\"ownerEpoch\":" + std::to_string(profile_epoch) +
+            ",\"resource\":" + std::to_string(resource) + ",\"emitter\":\"direct-asmjit\"";
+    }
+    void profile_event(const char* event, std::uint64_t resource) noexcept {
+        if (!profile) return;
+#if defined(__cpp_exceptions)
+        try {
+#endif
+            (void)profile->emit(record(event, resource));
+#if defined(__cpp_exceptions)
+        } catch (...) { jit_code_profile_failure("direct lifecycle recording allocation failed"); }
+#endif
+    }
+    void profile_load(std::uint64_t resource, std::size_t index, std::uintptr_t address, std::size_t size) noexcept {
+#if defined(__cpp_exceptions)
+        try {
+#endif
+            (void)profile->emit(record("load", resource) +
+                ",\"unit\":" + std::to_string(resource) +
+                ",\"address\":" + std::to_string(address) +
+                ",\"size\":" + std::to_string(size) +
+                ",\"symbol\":" + JitCodeProfileSink::quote("vj_direct_catalog_" + std::to_string(resource) + "_" + std::to_string(index)));
+#if defined(__cpp_exceptions)
+        } catch (...) { jit_code_profile_failure("direct code range recording allocation failed"); }
+#endif
+    }
+    void open_profile() {
+        profile = jit_code_profile_sink();
+        if (!profile) return;
+        profile_epoch = next_epoch.fetch_add(1, std::memory_order_relaxed);
+        if (!profile_epoch) jit_code_profile_failure("direct owner epoch overflow");
+        profile_event("owner_open", 0);
+    }
+    ~Runtime() {
+        profile_event("owner_close", 0);
+    }
+    static asmjit::JitAllocator::CreateParams parameters() {
+        asmjit::JitAllocator::CreateParams params{};
+        // Apple Silicon uses MAP_JIT with per-thread write protection. Dual
+        // mapping is unavailable there; x86-64 uses separate RW/RX aliases.
+#if defined(__x86_64__)
+        params.options = asmjit::JitAllocatorOptions::kUseDualMapping;
+#endif
+        return params;
+    }
+    Runtime() : allocator(&params) {
+        environment = asmjit::Environment::host();
+        environment.set_object_format(asmjit::ObjectFormat::kJIT);
+    }
+};
+
+DirectCodeAllocation::DirectCodeAllocation(std::shared_ptr<Runtime> runtime)
+    : runtime_(std::move(runtime)) {}
+DirectCodeAllocation::~DirectCodeAllocation() {
+    if (profile_resource_) runtime_->profile_event("remove", profile_resource_);
+    if (registered_) {
+        if (runtime_->individual_fde) {
+            for (auto it = fdes_.rbegin(); it != fdes_.rend(); ++it)
+                runtime_->deregister_frame(unwind_.data() + *it);
+        } else runtime_->deregister_frame(unwind_.data());
+    }
+    if (base_ && runtime_->allocator.release(base_) != asmjit::Error::kOk) release_failure();
+}
+DirectCodeMemory::DirectCodeMemory(std::shared_ptr<DirectCodeAllocation::Runtime> runtime)
+    : runtime_(std::move(runtime)) {}
+DirectCodeMemory::~DirectCodeMemory() = default;
+const asmjit::Environment& DirectCodeMemory::environment() const noexcept { return runtime_->environment; }
+std::unique_ptr<DirectCodeMemory> DirectCodeMemory::create(std::string& error) {
+    error.clear();
+#if defined(__APPLE__) && defined(__LP64__) && !defined(__arm64e__) && \
+    (defined(__aarch64__) || defined(__arm64__) || defined(__x86_64__))
+    static_assert(sizeof(void*) == 8);
+    static_assert(std::endian::native == std::endian::little);
+#if defined(__aarch64__) || defined(__arm64__)
+    if (!asmjit::VirtMem::hardened_runtime_info().has_flag(asmjit::VirtMem::HardenedRuntimeFlags::kMapJit)) {
+        error = "direct code requires MAP_JIT on Apple Silicon"; return {};
+    }
+#endif
+    auto runtime = std::make_shared<DirectCodeAllocation::Runtime>();
+    runtime->register_frame = reinterpret_cast<DirectCodeAllocation::Runtime::Register>(dlsym(RTLD_DEFAULT, "__register_frame"));
+    runtime->deregister_frame = reinterpret_cast<DirectCodeAllocation::Runtime::Register>(dlsym(RTLD_DEFAULT, "__deregister_frame"));
+    if (!runtime->register_frame || !runtime->deregister_frame) {
+        error = "direct code requires process unwind registration"; return {};
+    }
+    runtime->individual_fde = true;
+    runtime->open_profile();
+    return std::unique_ptr<DirectCodeMemory>(new DirectCodeMemory(std::move(runtime)));
+#else
+    error = "direct code memory requires qualified LP64 ARM64/x86-64 macOS unwind ABI";
+    return {};
+#endif
+}
+
+std::unique_ptr<DirectCodeAllocation> DirectCodeMemory::admit(asmjit::CodeHolder& code,
+    std::span<const DirectFunctionRange> functions, std::string& error) {
+    error.clear();
+    if (code.environment() != environment() || code.base_address() != asmjit::Globals::kNoBaseAddress) {
+        error = "direct code belongs to another target or is already relocated"; return {};
+    }
+    if (asm_error(code.flatten(), "layout", error) ||
+        asm_error(code.resolve_cross_section_fixups(), "fixup", error)) return {};
+    if (code.has_unresolved_fixups()) { error = "direct code contains unresolved labels"; return {}; }
+    if (code.text_section()->offset() != 0) {
+        error = "direct code requires text at allocation offset zero"; return {};
+    }
+    const bool arm = environment().arch() == asmjit::Arch::kAArch64;
+    if (!validate_ranges(functions, code.text_section()->buffer_size(), arm, error)) return {};
+    const auto estimated = code.code_size();
+    if (!estimated) { error = "direct code contains no bytes"; return {}; }
+    // Establish rollback ownership before any executable allocation exists.
+    auto allocation = std::unique_ptr<DirectCodeAllocation>(new DirectCodeAllocation(runtime_));
+    allocation->entries_.reserve(functions.size());
+    asmjit::JitAllocator::Span span;
+    if (asm_error(runtime_->allocator.alloc(asmjit::Out<asmjit::JitAllocator::Span>(span), estimated), "allocation", error)) return {};
+    allocation->base_ = span.rx();
+    if (reinterpret_cast<std::uintptr_t>(span.rx()) > std::numeric_limits<std::uintptr_t>::max() - estimated) {
+        error = "direct executable address range overflows"; return {};
+    }
+    if (asm_error(code.relocate_to_base(reinterpret_cast<std::uintptr_t>(span.rx())), "relocation", error)) return {};
+    const auto actual = code.code_size();
+    if (!actual || actual > estimated) { error = "direct relocation exceeded its allocation"; return {}; }
+    for (const auto& section : code.sections()) {
+        if (section->offset() > actual || section->real_size() > actual - section->offset()) {
+            error = "direct relocated section exceeds its code allocation"; return {};
+        }
+    }
+    if (asm_error(runtime_->allocator.write(span, [&](asmjit::JitAllocator::Span& writable) noexcept {
+            const auto status = code.copy_flattened_data(writable.rw(), actual,
+                asmjit::CopySectionFlags::kPadSectionBuffer);
+            if (status == asmjit::Error::kOk) writable.shrink(actual);
+            return status;
+        }), "protected copy", error)) return {};
+    allocation->size_ = actual;
+    const auto base = reinterpret_cast<std::uintptr_t>(allocation->base_);
+    if (!build_unwind(allocation->unwind_, allocation->fdes_, functions, base, arm, error)) return {};
+    for (const auto& fn : functions) allocation->entries_.push_back(base + fn.offset);
+    // Unwind registration has no fallible return. All allocations/validation finish
+    // before registration, and no published entry can observe partial metadata.
+    if (runtime_->individual_fde) {
+        for (const auto offset : allocation->fdes_)
+            runtime_->register_frame(allocation->unwind_.data() + offset);
+    } else runtime_->register_frame(allocation->unwind_.data());
+    allocation->registered_ = true;
+    if (runtime_->profile) {
+        const auto resource = runtime_->next_resource++;
+        if (!resource) jit_code_profile_failure("direct resource identity overflow");
+        allocation->profile_resource_ = resource;
+        for (std::size_t i = 0; i < functions.size(); ++i) {
+            runtime_->profile_load(resource, i, allocation->entries_[i], functions[i].size);
+        }
+    }
+    return allocation;
+}
+
+std::unique_ptr<DirectCodeAllocation> DirectCodeMemory::admit_serialized(
+    std::span<const std::uint8_t> text,
+    std::span<const DirectFunctionRange> functions,
+    std::span<const DirectPointerPatch> patches,
+    std::string& error) {
+    error.clear();
+    const bool arm = environment().arch() == asmjit::Arch::kAArch64;
+    if (!arm) { error = "serialized direct code has no qualified non-ARM64 loader"; return {}; }
+    if (text.empty() || !validate_ranges(functions, text.size(), arm, error)) return {};
+    for (const auto& patch : patches) {
+        if (patch.offset % 4 || patch.offset > text.size() || 16 > text.size() - patch.offset || patch.reg > 31) {
+            error = "serialized direct code contains an invalid pointer patch";
+            return {};
+        }
+    }
+    auto allocation = std::unique_ptr<DirectCodeAllocation>(new DirectCodeAllocation(runtime_));
+    allocation->entries_.reserve(functions.size());
+    asmjit::JitAllocator::Span span;
+    if (asm_error(runtime_->allocator.alloc(asmjit::Out<asmjit::JitAllocator::Span>(span), text.size()), "serialized allocation", error)) return {};
+    allocation->base_ = span.rx();
+    if (reinterpret_cast<std::uintptr_t>(span.rx()) > std::numeric_limits<std::uintptr_t>::max() - text.size()) {
+        error = "serialized direct executable address range overflows";
+        return {};
+    }
+    const auto actual = text.size();
+    if (asm_error(runtime_->allocator.write(span, [&](asmjit::JitAllocator::Span& writable) noexcept {
+            std::memcpy(writable.rw(), text.data(), text.size());
+            auto* bytes = static_cast<std::uint8_t*>(writable.rw());
+            for (const auto& patch : patches) {
+                const auto value = static_cast<std::uint64_t>(patch.value);
+                for (unsigned half = 0; half != 4; ++half) {
+                    const auto imm16 = static_cast<std::uint32_t>((value >> (half * 16)) & 0xffffU);
+                    const auto opcode = (half == 0 ? 0xD2800000U : 0xF2800000U) |
+                        (half << 21) | (imm16 << 5) | patch.reg;
+                    std::memcpy(bytes + patch.offset + half * 4, &opcode, sizeof(opcode));
+                }
+            }
+            writable.shrink(actual);
+            return asmjit::Error::kOk;
+        }), "serialized protected copy", error)) return {};
+    allocation->size_ = actual;
+    const auto base = reinterpret_cast<std::uintptr_t>(allocation->base_);
+    if (!build_unwind(allocation->unwind_, allocation->fdes_, functions, base, arm, error)) return {};
+    for (const auto& fn : functions) allocation->entries_.push_back(base + fn.offset);
+    if (runtime_->individual_fde) {
+        for (const auto offset : allocation->fdes_)
+            runtime_->register_frame(allocation->unwind_.data() + offset);
+    } else runtime_->register_frame(allocation->unwind_.data());
+    allocation->registered_ = true;
+    if (runtime_->profile) {
+        const auto resource = runtime_->next_resource++;
+        if (!resource) jit_code_profile_failure("direct serialized resource identity overflow");
+        allocation->profile_resource_ = resource;
+        for (std::size_t i = 0; i < functions.size(); ++i)
+            runtime_->profile_load(resource, i, allocation->entries_[i], functions[i].size);
+    }
+    return allocation;
+}
+} // namespace vj::engine::cpp

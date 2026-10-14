@@ -1,0 +1,11 @@
+func hotStep(value: int) -> int {
+    return value + 1;
+}
+
+func main() {
+    let mut value = 0;
+    for i in 0..5000 {
+        value = hotStep(value);
+    }
+    print(value);
+}

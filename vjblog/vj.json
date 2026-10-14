@@ -1,0 +1,33 @@
+{
+  "manifestVersion": 1,
+  "name": "vjblog",
+  "version": "1.0.0",
+  "description": "VJ reference blog application",
+  "entry": "api.vj",
+  "exports": {
+    ".": "api.vj",
+    "./migrate": "migrate.vj",
+    "./worker": "worker.vj",
+    "./src/api/applicationRoutes": "src/api/applicationRoutes.vj",
+    "./src/api/httpPolicies": "src/api/httpPolicies.vj",
+    "./src/api/adminReadRoutes": "src/api/adminReadRoutes.vj",
+    "./src/api/taxonomyMutationRoutes": "src/api/taxonomyMutationRoutes.vj",
+    "./src/api/settingsMutationRoutes": "src/api/settingsMutationRoutes.vj",
+    "./src/api/pageMutationRoutes": "src/api/pageMutationRoutes.vj",
+    "./src/api/postMutationRoutes": "src/api/postMutationRoutes.vj",
+    "./src/api/mediaMutationRoutes": "src/api/mediaMutationRoutes.vj",
+    "./src/api/authLoginRoutes": "src/api/authLoginRoutes.vj",
+    "./src/api/publicTaxonomyRoutes": "src/api/publicTaxonomyRoutes.vj",
+    "./src/api/publicArchiveRoutes": "src/api/publicArchiveRoutes.vj",
+    "./src/api/publicFeedRoutes": "src/api/publicFeedRoutes.vj",
+    "./src/api/publicPostListRoutes": "src/api/publicPostListRoutes.vj",
+    "./src/api/publicDetailRoutes": "src/api/publicDetailRoutes.vj",
+    "./src/api/publicSearchRoutes": "src/api/publicSearchRoutes.vj",
+    "./src/api/publicHealthRoutes": "src/api/publicHealthRoutes.vj",
+    "./src/api/publicApplicationRoutes": "src/api/publicApplicationRoutes.vj",
+    "./src/bootstrap/provisioning": "src/bootstrap/provisioning.vj",
+    "./src/db/schemaTyped": "src/db/schemaTyped.vj",
+    "./src/services/replacementMarkdown": "src/services/replacementMarkdown.vj",
+    "./src/services/publishWorker": "src/services/publishWorker.vj"
+  }
+}

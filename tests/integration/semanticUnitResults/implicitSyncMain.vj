@@ -1,0 +1,4 @@
+import io from "std.io"
+func main() {
+    io.print("IMPLICIT_SYNC_UNIT_OK")
+}

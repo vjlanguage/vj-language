@@ -1,0 +1,16 @@
+struct IndexedEnvelope<T> {
+    history: [T],
+}
+
+func makeIndexedEnvelope() -> IndexedEnvelope<int> {
+    return IndexedEnvelope { history: [41, 42] };
+}
+
+func identity<T>(value: T) -> T {
+    return value;
+}
+
+func release() {
+    input position: int;
+    output result from identity<IndexedEnvelope<int>>(makeIndexedEnvelope()).history[position] + 1;
+}

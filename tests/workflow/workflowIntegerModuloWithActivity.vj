@@ -1,0 +1,8 @@
+activity consume(value: int) effect local {
+    println("workflow-integer-modulo-with=${value}");
+}
+
+func release() {
+    input orderId: int;
+    consume() with (orderId % 5);
+}

@@ -1,0 +1,57 @@
+/// Regression: express/mod keeps app-level error middleware as a working
+/// first-path onboarding entry.
+
+import net from "std/net";
+import string from "std/string";
+import { App, HttpError, Request, Response, createApp, postRoute, useErrorMiddleware } from "vj-express/mod";
+import { dispatchRequest } from "vj-express/appServer";
+import { sendText, setStatus } from "vj-express/response";
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected,
+        label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func throwingRoute(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    throw "boom";
+}
+
+func statusErrorHandler(err: HttpError, req: Request, res: Response) -> void {
+    let _ = err.code;
+    let _ = req.path;
+    let res2 = setStatus(res, 503);
+    let _ = sendText(res2, "error handled");
+}
+
+func makeHttpEvent(path: string) -> string {
+    return "{\"type\":\"http\",\"method\":\"POST\",\"uri\":\"" + path + "\",\"body\":\"\",\"headers\":{},\"conn_id\":17,\"server_id\":13}";
+}
+
+func makeApp() -> App {
+    let app0 = createApp();
+    let app1 = useErrorMiddleware(app0, statusErrorHandler);
+    return postRoute(app1, "/boom", throwingRoute);
+}
+
+func testUseErrorMiddlewareSurface() -> void {
+    let handled = dispatchRequest(makeApp(), makeHttpEvent("/boom"));
+    expectTrue("aggregate error middleware dispatch returns", handled);
+    expectEqualInt("aggregate error middleware writes transport status", net.responseStatus(13, 17), 503);
+    expectEqual("aggregate error middleware writes transport body", net.responseBody(13, 17), "error handled");
+}
+
+func main() -> int {
+    testUseErrorMiddlewareSurface();
+    return 0;
+}
+

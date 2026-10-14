@@ -1,0 +1,13 @@
+import { Response, Header } from "std.httpTypes"
+import { writeStdout } from "intrinsic.io"
+
+struct WrongResponse { status: int, headers: [Header], body: string }
+
+func unused() -> Response {
+    return WrongResponse { status: 200, headers: [], body: "same-looking value" }
+}
+
+func main() -> int {
+    writeStdout("UNEXPECTED_SIDE_EFFECT")
+    return 42
+}

@@ -1,0 +1,9 @@
+// VLDD-003: dependency semantic errors must name the dependency path/line,
+// not the importer's import line.
+import { badNarrow } from "./diagDepTypeMismatch.vj"
+
+func main() -> int {
+    return badNarrow()
+}
+
+main()

@@ -1,0 +1,7 @@
+import { createDirectory } from "std.fs";
+// The exact legacy VM spelling is the subject of this rejection test.
+func unused() -> any { return _promise_new(); }
+func main() -> int {
+    createDirectory("zig-out/performance/cpp-startup-validation-2026-10-02/lambdaValidationEntryReached");
+    return 42;
+}

@@ -1,0 +1,33 @@
+/// NON-GA QUARANTINE: internal fixture module.
+/// Fixture-only exports in this file stay outside public stdlib entrypoints and the Stage 9 GA naming scope.
+/// Bug isolation: struct with function field returned cross-module
+
+func defaultHandler(x: string) -> string {
+    return "default";
+}
+
+export struct FuncStruct {
+    name: string,
+    handler: func(string) -> string,
+    value: int
+}
+
+// Function that creates and returns struct
+export func createStruct() -> FuncStruct {
+    return FuncStruct {
+        name: "test",
+        handler: defaultHandler,
+        value: 42
+    };
+}
+
+// Function that receives struct and accesses field
+export func getValue(s: FuncStruct) -> int {
+    return s.value;
+}
+
+// Function that does both create and access internally
+export func internalTest() -> int {
+    let s = createStruct();
+    return s.value;  // This should work - same module
+}

@@ -1,0 +1,33 @@
+struct Payload<T> {
+    value: T,
+    items: [T],
+}
+
+enum GenericEnvelope<T> {
+    Struct(Payload<T>),
+    Objects([T]),
+}
+
+func structScore(value: GenericEnvelope<int>) -> int {
+    return match value {
+        GenericEnvelope::Struct(payload) => payload.value + payload.items[0],
+        _ => 0
+    };
+}
+
+func objectArrayMatches(value: GenericEnvelope<object>) -> bool {
+    return match value {
+        GenericEnvelope::Objects(objects) => objects[0].count == 2 && objects[1].count == 3,
+        _ => false
+    };
+}
+
+func main() -> int {
+    let structValue = Payload { value: 3, items: [3, 4] };
+    let objectArray = GenericEnvelope::Objects([{ count: 2 }, { count: 3 }] as [object]);
+
+    assert(structScore(GenericEnvelope::Struct(structValue)) == 6,
+           "implicit generic struct literal inference mismatch");
+    assert(objectArrayMatches(objectArray), "generic enum object array inference mismatch");
+    return 0;
+}

@@ -1,0 +1,2 @@
+export type PendingNumber = Task<int>;
+export async func child() -> int { return 41; }

@@ -1,0 +1,3 @@
+import { Database } from "std.dbTypes"
+func unused() -> Task<Database> { return _vjDbOpen(":memory:") }
+func main() -> int { return 0 }

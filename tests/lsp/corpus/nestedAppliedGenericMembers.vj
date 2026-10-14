@@ -1,0 +1,11 @@
+struct Inner<T> {
+    value: T,
+}
+
+struct Outer<T> {
+    inner: T,
+}
+
+func readInner(value: Outer<Inner<int>>) -> int {
+    return value.inner.value;
+}

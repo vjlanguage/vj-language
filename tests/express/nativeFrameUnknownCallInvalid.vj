@@ -1,0 +1,12 @@
+/// Negative contract fixture: an owner-local frame cannot cross an unknown call.
+
+func retainBorrowed(frame: *any) -> void {
+    let _ = frame;
+}
+
+func invalidNative(frame: *any, sink: *any) -> void {
+    retainBorrowed(frame);
+    let _ = sink;
+}
+
+func main() -> void {}

@@ -1,0 +1,9 @@
+func makeObject(value: int) -> object? {
+    return {value: value};
+}
+
+activity consume(value: object?) effect external;
+
+func release() {
+    consume() with makeObject(42);
+}

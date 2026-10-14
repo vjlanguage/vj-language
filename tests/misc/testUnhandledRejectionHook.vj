@@ -1,0 +1,17 @@
+/// F-H2-02: process.onUnhandledRejection sees the reason and suppresses
+/// the default fail-closed exit.
+
+import process from "std.process";
+import promise from "std.promise";
+
+func main() -> int {
+    process.onUnhandledRejection((reason: any) => {
+        assert((reason as string) == "hook-reason", "hook reason");
+        println("HOOK");
+        println("UNHANDLED_REJECTION_HOOK_OK");
+        return null;
+    });
+    let _ = promise.reject("hook-reason");
+    println("SCHEDULED");
+    return 0;
+}

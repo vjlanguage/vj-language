@@ -1,0 +1,53 @@
+/// LT-018.4: typedMap TryGet / GetOr / Len and entries for-in recipe.
+
+import collections from "std/collections";
+
+func main() -> int {
+    let mapId = collections.typedMapNew();
+    assert(collections.typedMapLen(mapId) == 0, "empty len");
+    assert(collections.typedMapLen(mapId) == collections.typedMapSize(mapId),
+           "Len aliases Size");
+
+    assert(collections.typedMapSet(mapId, "alive", null), "store null value");
+    assert(collections.typedMapSet(mapId, "count", 0), "store zero");
+
+    let [missingFound, missingValue] = collections.typedMapTryGet(mapId, "nope");
+    assert(missingFound == false, "miss found=false");
+    assert(missingValue == null, "miss payload null");
+
+    let [nullFound, nullValue] = collections.typedMapTryGet(mapId, "alive");
+    assert(nullFound == true, "present null found=true");
+    assert(nullValue == null, "present null payload");
+
+    let [zeroFound, zeroValue] = collections.typedMapTryGet(mapId, "count");
+    assert(zeroFound == true && zeroValue == 0, "present zero");
+
+    assert(collections.typedMapGetOr(mapId, "nope", 7) == 7, "getOr default");
+    assert(collections.typedMapGetOr(mapId, "count", 7) == 0, "getOr hit");
+    assert(collections.typedMapGetOr(mapId, "alive", 7) == null, "getOr present null");
+
+    let mut seen = 0;
+    let mut sawAlive = false;
+    for entry in collections.typedMapEntries(mapId) {
+        let pair = entry as [any];
+        seen = seen + 1;
+        if (pair[0] == "alive" && pair[1] == null) {
+            sawAlive = true;
+        }
+    }
+    assert(seen == 2 && sawAlive, "entries for-in recipe");
+
+    let setId = collections.typedSetNew();
+    assert(collections.typedSetAdd(setId, "a"), "set add");
+    assert(collections.typedSetLen(setId) == 1, "set Len");
+    let mut setSeen = 0;
+    for value in collections.typedSetValues(setId) {
+        assert(value == "a", "set values for-in");
+        setSeen = setSeen + 1;
+    }
+    assert(setSeen == 1, "set iteration count");
+
+    collections.typedMapFree(mapId);
+    collections.typedSetFree(setId);
+    return 0;
+}

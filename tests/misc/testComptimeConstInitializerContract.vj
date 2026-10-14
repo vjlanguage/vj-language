@@ -1,0 +1,18 @@
+import { makeImportedInt } from "./comptimeImportedHelper"
+
+import { ImportedCounter } from "./comptimeImportedMethodHelper"
+
+const LOCAL_LIMIT: int = comptime (6 * 7);
+
+const IMPORTED_LIMIT: int = comptime makeImportedInt(9);
+
+const METHOD_LIMIT: int = comptime (ImportedCounter { value: 7 }).read(3);
+
+func main() -> int {
+    assert(LOCAL_LIMIT == 42, "local comptime constant initializer is materialized")
+    assert(IMPORTED_LIMIT == 10,
+           "imported comptime constant initializer is materialized")
+    assert(METHOD_LIMIT == 10,
+           "comptime method constant initializer is materialized")
+    return 0;
+}

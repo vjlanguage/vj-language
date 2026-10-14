@@ -1,0 +1,16 @@
+// Test: Add generic function WITHOUT constraint
+interface Comparable {
+    compare: func(other: int) -> int;
+}
+
+struct Box<T: Comparable> {
+    value: T;
+}
+
+func identity<T>(x: T) -> T {
+    return x;
+}
+
+func main() {
+    println("Test 3: generic function without constraint");
+}

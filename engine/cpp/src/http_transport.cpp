@@ -1,0 +1,301 @@
+#include "vj/http_transport.hpp"
+#include "vj/runtime/startup_trace_impl.hpp"
+#include "App.h"
+#include <cctype>
+#include <limits>
+#include <stdexcept>
+#include <thread>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace vj::engine::cpp {
+namespace {
+bool valid_header(const std::pair<std::string, std::string>& header) {
+    if (header.first.empty()) return false;
+    std::string lowered;
+    for (unsigned char c : header.first) {
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || std::string_view("!#$%&'*+-.^_`|~").find(c) != std::string_view::npos))
+            return false;
+        lowered.push_back(static_cast<char>(std::tolower(c)));
+    }
+    if (lowered == "content-length" || lowered == "transfer-encoding") return false;
+    for (unsigned char c : header.second)
+        if (c == 127 || (c < 32 && c != '\t')) return false;
+    return true;
+}
+}
+struct HttpTransport::Impl {
+    struct Connection {
+        std::uint64_t id;
+        uWS::HttpResponse<false>* response;
+        HttpTransportRequest request;
+        std::string output;
+        bool head = false;
+        bool dispatched = false;
+        bool writing = false;
+    };
+    std::thread::id owner = std::this_thread::get_id();
+    std::unique_ptr<uWS::App> app;
+    HostLoop* loop = nullptr;
+    us_listen_socket_t* listener = nullptr;
+    std::function<void()> drain_complete;
+    bool draining = false;
+    bool drain_queued = false;
+    RequestCallback request_callback;
+    AbortCallback abort_callback;
+    std::unordered_map<std::uint64_t, std::shared_ptr<Connection>> connections;
+    std::unordered_set<uWS::HttpResponse<false>*> sockets;
+    std::uint64_t next = 1;
+    std::size_t limit = 0;
+    unsigned bound_port = 0;
+    bool stopping = false;
+    bool listening = false;
+
+    void check_owner() const {
+        if (owner != std::this_thread::get_id()) throw std::logic_error("HTTP transport accessed from another thread");
+    }
+    void notify_abort(std::uint64_t id) noexcept {
+        try { if (abort_callback) abort_callback(id); } catch (...) {}
+    }
+    void finish_drain() noexcept {
+        if (!draining || stopping || drain_queued || !connections.empty()) return;
+        // Persistent loop registration owns callback storage. Socket callbacks
+        // only publish state and wake; no allocation or exception crosses C.
+        drain_queued = true;
+        loop->wake();
+    }
+    void complete_drain() {
+        if (!draining || stopping || !connections.empty()) return;
+        // The loop invokes persistent sources after socket callbacks uncork.
+        // Native open/close filters establish the lifetime of every pointer.
+        for (auto* socket : sockets)
+            if (socket->pendingOutputBytes() != 0) return;
+        stopping = true;
+        app->close();
+        auto completed = std::move(drain_complete);
+        if (completed) completed();
+    }
+    void discard(const std::shared_ptr<Connection>& connection) {
+        connection->response = nullptr;
+        connections.erase(connection->id);
+        finish_drain();
+    }
+    bool write(const std::shared_ptr<Connection>& connection, std::uint64_t offset) {
+        if (!connection->response) return false;
+        if (offset > connection->output.size()) {
+            connection->response->close();
+            return false;
+        }
+        const auto [accepted, complete] = connection->response->tryEnd(
+            std::string_view(connection->output).substr(static_cast<std::size_t>(offset)),
+            connection->output.size());
+        if (complete) discard(connection);
+        return accepted;
+    }
+    void dispatch(const std::shared_ptr<Connection>& connection) {
+        if (!connection->response || stopping || connection->dispatched) return;
+        connection->dispatched = true;
+        try {
+            request_callback(connection->id, std::move(connection->request));
+        } catch (...) {
+            // No exception may unwind through the socket event loop.
+            if (connection->response) connection->response->close();
+        }
+    }
+};
+HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallback aborted) : loop_(loop) {
+    loop_.check_owner();
+    if (!request) throw std::invalid_argument("HTTP transport requires a request callback");
+    auto impl = std::make_shared<Impl>();
+    impl->loop = &loop_;
+    impl->request_callback = std::move(request);
+    impl->abort_callback = std::move(aborted);
+    impl->app = std::make_unique<uWS::App>();
+    impl_ = std::move(impl);
+    auto* owner = impl_.get();
+    owner->app->filter([owner](auto* socket, int change) {
+        if (change < 0) {
+            owner->sockets.erase(socket);
+            owner->finish_drain();
+        } else {
+            try { owner->sockets.insert(socket); }
+            catch (...) { socket->close(); }
+        }
+    });
+    owner->app->any("/*", [owner](auto* response, auto* request) {
+        std::shared_ptr<Impl::Connection> connection;
+        try {
+            if (owner->stopping || owner->draining || owner->next == std::numeric_limits<std::uint64_t>::max()) {
+                response->writeStatus("503 Service Unavailable")->end("", true);
+                return;
+            }
+            connection = std::make_shared<Impl::Connection>();
+            connection->id = owner->next++;
+            connection->response = response;
+            response->onAborted([owner, connection] {
+                const auto id = connection->id;
+                const bool active = connection->response != nullptr;
+                owner->discard(connection);
+                if (active) owner->notify_abort(id);
+            });
+            connection->head = request->getCaseSensitiveMethod() == "HEAD";
+            connection->request.method = request->getCaseSensitiveMethod();
+            connection->request.path = request->getUrl();
+            connection->request.query = request->getQuery();
+            connection->request.remote_address = response->getRemoteAddressAsText();
+            for (const auto& [name, value] : *request)
+                connection->request.headers.emplace_back(name, value);
+            owner->connections.emplace(connection->id, connection);
+            response->onData([owner, connection](std::string_view bytes, bool last) {
+                if (!connection->response || connection->dispatched) return;
+                if (bytes.size() > owner->limit - connection->request.body.size()) {
+                    connection->response->writeStatus("413 Payload Too Large");
+                    if (connection->head) connection->response->endWithoutBody(27, true);
+                    else connection->response->end("request body limit exceeded", true);
+                    owner->discard(connection);
+                    return;
+                }
+                try {
+                    connection->request.body.append(bytes);
+                    if (last) owner->dispatch(connection);
+                } catch (...) {
+                    if (connection->response) connection->response->close();
+                }
+            });
+            // uWS does not reliably emit the terminal onData callback for a
+            // request whose framing declares no body. Dispatch it at the
+            // header boundary; the dispatched guard keeps framed requests
+            // and parser callbacks from submitting the same connection twice.
+            if (request->getHeader("content-length").empty() &&
+                request->getHeader("transfer-encoding").empty()) {
+                owner->dispatch(connection);
+            }
+        } catch (...) {
+            if (connection && connection->response) connection->response->close();
+            else response->writeStatus("500 Internal Server Error")->end();
+        }
+    });
+    loop_.attach_service();
+    try {
+        loop_.watch(impl_.get(), [owner] { owner->complete_drain(); });
+    } catch (...) {
+        loop_.detach_service();
+        throw;
+    }
+}
+HttpTransport::~HttpTransport() {
+    if (!impl_) return;
+    // Owners must be destroyed on the thread that runs their callbacks.
+    if (impl_->owner != std::this_thread::get_id()) std::terminate();
+    loop_.unwatch(impl_.get());
+    impl_->stopping = true;
+    impl_->app->close();
+    impl_->connections.clear();
+    impl_->app.reset();
+    impl_.reset();
+    loop_.detach_service();
+}
+bool HttpTransport::listen(const std::string& host, unsigned port, std::size_t body_limit, std::string& error) {
+    impl_->check_owner();
+    error.clear();
+    if (impl_->listening || impl_->draining || impl_->stopping || port > 65535 || host.find('\0') != std::string::npos) {
+        error = "HTTP listen configuration or lifecycle is invalid";
+        return false;
+    }
+    impl_->limit = body_limit;
+    impl_->app->listen(host, static_cast<int>(port), [this](auto* socket) {
+        if (socket) {
+            impl_->listener = socket;
+            impl_->bound_port = static_cast<unsigned>(us_socket_local_port(0, reinterpret_cast<us_socket_t*>(socket)));
+            impl_->listening = true;
+        }
+    });
+    if (!impl_->listening) error = "HTTP listener bind failed";
+    else vj::runtime::startup_trace_process_event("listener.ready", 0.0);
+    return impl_->listening;
+}
+unsigned HttpTransport::port() const noexcept { return impl_->bound_port; }
+void HttpTransport::run() { impl_->check_owner(); loop_.run(); }
+bool HttpTransport::respond(std::uint64_t id, HttpTransportResponse response, std::string& error) {
+    impl_->check_owner();
+    error.clear();
+    const auto found = impl_->connections.find(id);
+    if (found == impl_->connections.end() || !found->second->dispatched || found->second->writing || impl_->stopping) {
+        error = "HTTP response refers to an absent or completed request";
+        return false;
+    }
+    if (response.status < 200 || response.status > 599) {
+        error = "HTTP final response status is invalid";
+        return false;
+    }
+    for (const auto& header : response.headers) {
+        if (!valid_header(header)) {
+            error = "HTTP response header or framing ownership is invalid (name=" +
+                header.first + ", value-bytes=" + std::to_string(header.second.size()) + ")";
+            return false;
+        }
+    }
+    auto connection = found->second;
+    connection->output = std::move(response.body);
+    connection->writing = true;
+    const bool bodyless = response.status == 204 || response.status == 304 || connection->head;
+    const auto length = response.status == 204 ? std::optional<std::size_t>{}
+        : std::optional<std::size_t>{connection->output.size()};
+    connection->response->cork([&] {
+        connection->response->writeStatus(std::to_string(response.status));
+        for (const auto& [name, value] : response.headers)
+            connection->response->writeHeader(name, value);
+        if (bodyless) {
+            // HEAD reports the representation length; 204 never carries framing.
+            connection->response->endWithoutBody(length);
+            return;
+        }
+        connection->response->onWritable([owner = impl_.get(), connection](std::uint64_t offset) {
+            return owner->write(connection, offset);
+        });
+        impl_->write(connection, 0);
+    });
+    if (bodyless) {
+        impl_->discard(connection);
+        return true;
+    }
+    return true;
+}
+void HttpTransport::drain(std::function<void()> completed) {
+    impl_->check_owner();
+    if (impl_->draining) return;
+    if (impl_->stopping || !impl_->listening || !completed)
+        throw std::logic_error("HTTP drain requires an open listener and completion callback");
+    impl_->drain_complete = std::move(completed);
+    impl_->draining = true;
+    if (impl_->listener) {
+        us_listen_socket_close(0, impl_->listener);
+        impl_->listener = nullptr;
+    }
+    impl_->listening = false;
+    impl_->finish_drain();
+}
+void HttpTransport::close() {
+    impl_->check_owner();
+    if (impl_->stopping) return;
+    // Closing sockets can synchronously invoke abort callbacks and reenter close.
+    impl_->stopping = true;
+    // Defer socket closure until the current callback's corked response has
+    // flushed. The owner drains this callback before destroying the loop.
+    try {
+        loop_.post([weak = std::weak_ptr<Impl>(impl_)] {
+            if (auto owner = weak.lock()) {
+                owner->app->close();
+                owner->connections.clear();
+                owner->listening = false;
+            }
+        });
+    } catch (...) {
+        // Failure shutdown must still release sockets when defer cannot allocate.
+        impl_->app->close();
+        impl_->connections.clear();
+        impl_->listening = false;
+    }
+}
+}

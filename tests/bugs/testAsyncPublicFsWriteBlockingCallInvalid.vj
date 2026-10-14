@@ -1,0 +1,11 @@
+/// P3-04 public std.fs write must preserve the blocking diagnostic.
+
+import std.fs as fs
+
+async func invalidPublicBlockingCall() -> bool {
+    return fs.write("/tmp/vj-async-write-effect-invalid", "x")
+}
+
+func main() -> int {
+    return 0
+}

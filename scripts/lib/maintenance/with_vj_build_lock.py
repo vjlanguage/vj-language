@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+"""Serialize repository builds that share the canonical zig-out directory.
+
+Release checks may run in parallel, but their Zig build steps must not rewrite
+the same installed native archives while another check is linking them.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import json
+import math
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import TypedDict
+
+
+class OwnershipReceipt(TypedDict, total=False):
+    schema: str
+    root: str
+    ownerPid: int
+    parentPid: int
+    command: list[str]
+    status: str
+    childPid: int
+    childPgid: int
+    childExitCode: int | None
+    childReaped: bool
+    processGroupExited: bool
+    failure: str
+
+
+def publish(path: Path | None, receipt: OwnershipReceipt) -> None:
+    if path is None:
+        return
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent,
+                                     prefix=path.name + ".", delete=False) as stream:
+        temporary = Path(stream.name)
+        stream.write(json.dumps(receipt, indent=2) + "\n")
+    temporary.replace(path)
+
+
+def terminate_group(pid: int, signum: signal.Signals) -> None:
+    # Popen(start_new_session=True) establishes this group. Keep its identity
+    # after the leader exits so its remaining children are still owned.
+    try:
+        os.killpg(pid, signum)
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        # A group can become unsignalable during exit. Confirm retirement;
+        # permission failure while members remain is still a real failure.
+        if group_alive(pid, 1):
+            raise
+
+
+def group_alive(pid: int, remaining: float) -> bool:
+    # Most completed groups have already disappeared. Avoid a global process
+    # scan in that case, especially when the machine is under build load.
+    try:
+        os.killpg(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        # Signal permission is not evidence of live members. Inspect the
+        # group below, including the exit race after its leader is reaped.
+        pass
+    try:
+        state = subprocess.run(["/bin/ps", "-axo", "pgid=,stat="], capture_output=True,
+                               text=True, check=True, timeout=max(.001, min(1, remaining)))
+    except subprocess.TimeoutExpired:
+        # Observation failure does not prove retirement. Keep ownership and let
+        # the existing bounded TERM/KILL retirement loop retry the observation.
+        return True
+    return any(parts[0] == str(pid) and not parts[1].startswith("Z")
+               for line in state.stdout.splitlines() if len(parts := line.split()) == 2)
+
+
+def retire(process: subprocess.Popen[bytes]) -> None:
+    terminate_group(process.pid, signal.SIGTERM)
+    deadline = time.monotonic() + 10
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        process.poll()
+        if not group_alive(process.pid, remaining):
+            process.wait(timeout=max(.001, remaining))
+            return
+        time.sleep(min(.05, remaining))
+    terminate_group(process.pid, signal.SIGKILL)
+    process.wait(timeout=5)
+    deadline = time.monotonic() + 5
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError("owned build process-group retirement unconfirmed")
+        if not group_alive(process.pid, remaining):
+            return
+        time.sleep(min(.05, remaining))
+
+
+def free_space(root: str) -> int:
+    output = subprocess.check_output(["df", "-Pk", root], text=True, timeout=5)
+    return int(output.splitlines()[1].split()[3])
+
+
+def main() -> int:
+    try:
+        separator = sys.argv.index("--")
+    except ValueError:
+        print("usage: with_vj_build_lock.py -- command [args...]", file=sys.stderr)
+        return 2
+    command = sys.argv[separator + 1:]
+    if not command:
+        print("with_vj_build_lock.py: missing command", file=sys.stderr)
+        return 2
+    root = str(Path.cwd().resolve())
+    key = hashlib.sha256(root.encode("utf-8")).hexdigest()[:16]
+    lock_root = Path(os.environ.get("VJ_BUILD_LOCK_DIR", tempfile.gettempdir()))
+    lock_path = lock_root / f"vj-build-{key}.lock"
+    try:
+        minimum_free_kb = int(os.environ.get("VJ_BUILD_MIN_FREE_KB", "36700160"))
+        stop_free_kb = int(os.environ.get("VJ_BUILD_STOP_FREE_KB", "20971520"))
+        timeout_seconds = float(os.environ.get("VJ_BUILD_TIMEOUT_SECONDS", "7200"))
+        nice = int(os.environ.get("VJ_BUILD_NICE", "10"))
+        if min(minimum_free_kb, stop_free_kb) < 0 or not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+            raise ValueError("invalid build watermarks or timeout")
+        lock_root.mkdir(parents=True, exist_ok=True)
+    except (ValueError, OSError) as error:
+        print(f"with_vj_build_lock.py: invalid build admission ({error})", file=sys.stderr)
+        return 2
+    parent_pid = os.getppid()
+    def parent_lost() -> bool:
+        # A detached build must not outlive the process that launched its guard.
+        return parent_pid <= 1 or os.getppid() != parent_pid
+
+    interrupted = 0
+    def on_signal(signum: int, frame: object) -> None:
+        nonlocal interrupted
+        interrupted = signum
+    signal.signal(signal.SIGINT, on_signal)
+    signal.signal(signal.SIGTERM, on_signal)
+    receipt_path = Path(os.environ["VJ_BUILD_PROCESS_RECEIPT"]).absolute() if os.environ.get("VJ_BUILD_PROCESS_RECEIPT") else None
+    receipt: OwnershipReceipt = {"schema": "vj-build-process/v1", "root": root,
+        "ownerPid": os.getpid(), "parentPid": parent_pid,
+        "command": command, "status": "waiting-for-lock"}
+    if receipt_path is not None:
+        try:
+            with receipt_path.open("x") as stream:
+                stream.write(json.dumps(receipt, indent=2) + "\n")
+        except OSError as error:
+            print(f"with_vj_build_lock.py: cannot create fresh ownership receipt ({error})", file=sys.stderr)
+            return 2
+    try:
+        with lock_path.open("a+") as lock_file:
+            while not interrupted:
+                if parent_lost():
+                    receipt["status"] = "parent-exited-before-launch"
+                    publish(receipt_path, receipt)
+                    return 143
+                try:
+                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    time.sleep(.1)
+            if interrupted:
+                receipt["status"] = "interrupted-before-launch"
+                publish(receipt_path, receipt)
+                return 128 + interrupted
+            auto_prune(root, prune_zig_cache=True)
+            if interrupted:
+                receipt["status"] = "interrupted-before-launch"
+                publish(receipt_path, receipt)
+                return 128 + interrupted
+            if parent_lost():
+                receipt["status"] = "parent-exited-before-launch"
+                publish(receipt_path, receipt)
+                return 143
+            if free_space(root) < minimum_free_kb:
+                receipt["status"] = "free-space-rejected"
+                publish(receipt_path, receipt)
+                print("with_vj_build_lock.py: insufficient free space; refusing build", file=sys.stderr)
+                return 75
+            process = subprocess.Popen(command, start_new_session=True,
+                                       preexec_fn=lambda: os.nice(nice))
+            result = 75
+            try:
+                receipt.update(childPid=process.pid, childPgid=process.pid, status="running")
+                publish(receipt_path, receipt)
+                deadline = time.monotonic() + timeout_seconds
+                while True:
+                    if parent_lost():
+                        result = 143
+                        receipt["status"] = "parent-exited"
+                        break
+                    if interrupted:
+                        result = 128 + interrupted
+                        receipt["status"] = "interrupted"
+                        break
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        result = 124
+                        receipt["status"] = "timed-out"
+                        break
+                    try:
+                        result = process.wait(timeout=min(1, remaining))
+                        receipt["status"] = "child-completed"
+                        break
+                    except subprocess.TimeoutExpired:
+                        pass
+                    if free_space(root) < stop_free_kb:
+                        result = 75
+                        receipt["status"] = "free-space-aborted"
+                        break
+            finally:
+                try:
+                    retire(process)
+                except BaseException as error:
+                    # Even failed group inspection must submit a final kill.
+                    try:
+                        terminate_group(process.pid, signal.SIGKILL)
+                    finally:
+                        try:
+                            process.wait(timeout=5)
+                        finally:
+                            receipt.update(status="retirement-unverified", failure=repr(error),
+                                           childExitCode=process.returncode, childReaped=process.poll() is not None,
+                                           processGroupExited=False)
+                            publish(receipt_path, receipt)
+                    raise
+                receipt.update(childExitCode=process.returncode, childReaped=process.poll() is not None,
+                               processGroupExited=True)
+                publish(receipt_path, receipt)
+            auto_prune(root, prune_zig_cache=False)
+            return result
+    except (OSError, ValueError, IndexError, RuntimeError, subprocess.SubprocessError) as error:
+        receipt.update(status="failed", failure=repr(error))
+        publish(receipt_path, receipt)
+        print(f"with_vj_build_lock.py: build ownership failed ({error})", file=sys.stderr)
+        return 75
+
+
+def auto_prune(root: str, *, prune_zig_cache: bool) -> None:
+    if os.environ.get("VJ_BUILD_AUTO_PRUNE", "1") == "0":
+        return
+    guard = Path(root) / "scripts/maintenance/vj_dev_resource_guard.sh"
+    if not guard.is_file():
+        return
+    environment = os.environ.copy()
+    environment["VJ_DEV_RESOURCE_QUIET"] = "1"
+    environment["VJ_DEV_TMP_MAX_AGE_DAYS"] = "-1"
+    # Keep the normal incremental-build path intact. Before a build, the guard
+    # may reset an oversized idle cache; after a build, only short-lived temp
+    # roots are pruned so the cache is not thrown away on every invocation.
+    if prune_zig_cache:
+        environment.setdefault("VJ_DEV_PRUNE_ZIG_CACHE", "1")
+    else:
+        environment["VJ_DEV_PRUNE_ZIG_CACHE"] = "0"
+    subprocess.run(["bash", str(guard), "prune"], cwd=root, env=environment, check=False)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

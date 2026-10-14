@@ -1,0 +1,13 @@
+import { ServerConfig, RateLimitDecision, Header, Request, MultipartPart, Response, Handler } from "std.httpTypes"
+export { ServerConfig, RateLimitDecision, Header, Request, MultipartPart, Response, Handler } from "std.httpTypes"
+import { rateLimitConsume as rateLimitConsumeHost, serveHttp } from "intrinsic.http"
+
+/// Bind a TCP address and dispatch each request to the supplied VJ handler.
+export func serve(config: ServerConfig, handler: Handler) -> Task<void> {
+    return serveHttp(config, handler)
+}
+
+/// Atomically consume one request from a process-local fixed window.
+export func rateLimitConsume(scope: string, remoteAddress: string, windowMilliseconds: int, maximum: int) -> RateLimitDecision {
+    return rateLimitConsumeHost(scope, remoteAddress, windowMilliseconds, maximum)
+}

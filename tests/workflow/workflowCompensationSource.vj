@@ -1,0 +1,13 @@
+activity prepare() effect local {
+    println(1);
+}
+
+activity undo() effect local {
+    println(2);
+}
+
+func release() {
+    prepare();
+    compensate:
+        undo();
+}

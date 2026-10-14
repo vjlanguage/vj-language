@@ -1,0 +1,32 @@
+import json from "std.json";
+import string from "std.string";
+import schema from "vjblog/src/db/schemaTyped";
+
+/// API-owned authentication facts shared by the JWT boundary.
+export async func authStorageReady(dbUrl: string) -> bool {
+    let health = await schema.schemaHealthValue(dbUrl);
+    return json.objectGetBool(health, "connected") && json.objectGetBool(health, "schema_ready");
+}
+
+export func isActiveUser(userRecord: object) -> bool {
+    return json.objectGetStringDefault(userRecord, "is_active", "0") != "0";
+}
+
+export func parsePositiveInt(value: string) -> int {
+    let trimmed = string.trim(value);
+    if string.len(trimmed) == 0 {
+        return -1;
+    }
+    let digits = "0123456789";
+    mut parsed = 0;
+    mut i = 0;
+    while i < string.len(trimmed) {
+        let digit = string.indexOf(digits, string.substring(trimmed, i, i + 1));
+        if digit < 0 {
+            return -1;
+        }
+        parsed = parsed * 10 + digit;
+        i = i + 1;
+    }
+    return parsed;
+}

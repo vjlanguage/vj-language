@@ -1,0 +1,72 @@
+// Geometry Calculations
+// Demonstrates mathematical formulas and shape calculations
+
+func squareArea(side: int) -> int {
+    return side * side
+}
+
+func rectangleArea(width: int, height: int) -> int {
+    return width * height
+}
+
+func triangleArea(base: int, height: int) -> int {
+    return (base * height) / 2
+}
+
+func circleAreaApprox(radius: int) -> int {
+    // Using approximation: 314 * r^2 / 100 (for pi ≈ 3.14)
+    return (314 * radius * radius) / 100
+}
+
+func squarePerimeter(side: int) -> int {
+    return 4 * side
+}
+
+func rectanglePerimeter(width: int, height: int) -> int {
+    return 2 * (width + height)
+}
+
+func circleCircumferenceApprox(radius: int) -> int {
+    // Using approximation: 628 * r / 100 (for 2*pi ≈ 6.28)
+    return (628 * radius) / 100
+}
+
+func cubeVolume(side: int) -> int {
+    return side * side * side
+}
+
+func rectangularPrismVolume(width: int, height: int, depth: int) -> int {
+    return width * height * depth
+}
+
+func sphereVolumeApprox(radius: int) -> int {
+    // Using approximation: 4 * 314 * r^3 / (3 * 100)
+    let rCubed = radius * radius * radius
+    return (4 * 314 * rCubed) / 300
+}
+
+func main() {
+    println("Geometry Calculations Demo")
+    println("")
+    
+    // 2D Shapes - Areas
+    println(squareArea(5))
+    println(rectangleArea(4, 6))
+    println(triangleArea(6, 8))
+    println(circleAreaApprox(3))
+    println("")
+    
+    // 2D Shapes - Perimeters
+    println(squarePerimeter(5))
+    println(rectanglePerimeter(4, 6))
+    println(circleCircumferenceApprox(5))
+    println("")
+    
+    // 3D Shapes - Volumes
+    println(cubeVolume(3))
+    println(rectangularPrismVolume(2, 3, 4))
+    println(sphereVolumeApprox(3))
+    
+    println("")
+    println("Completed successfully")
+}

@@ -1,0 +1,1469 @@
+//! Typed control-flow IR for the replacement compiler.
+//!
+//! Lowering consumes resolved typed HIR. It emits explicit basic blocks,
+//! control-flow terminators, typed temporary values, and local/global slots.
+//! No source-name resolution or type inference occurs in this phase.
+
+use crate::module_graph::{HostModule, ModuleId};
+use crate::semantic::{DeclarationId, LocalBindingId, ResolvedValue};
+use crate::syntax::Span;
+use crate::typed_hir::{
+    CaptureMode, ClosureCodeId, TypedBlock, TypedCapture, TypedExpr, TypedExprKind, TypedFunction,
+    TypedHirError, TypedModuleItem, TypedProgram, TypedStmt, TypedStmtKind, TypedTemplatePart,
+};
+use crate::types::{BuiltinType, TypeId, TypeKind, TypeStore};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+pub struct CfgBlockId(pub usize);
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+pub struct CfgValueId(pub usize);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CfgValue {
+    pub id: CfgValueId,
+    pub ty: TypeId,
+}
+
+#[derive(Clone)]
+pub struct TypedCfgProgram<'types> {
+    pub modules: Arc<Vec<TypedCfgModule>>,
+    pub initialization_order: Arc<Vec<ModuleId>>,
+    /// Host ABI declarations required by resolved host calls in this program.
+    pub host_modules: Arc<Vec<HostModule>>,
+    source_buffers: Arc<HashMap<ModuleId, Arc<str>>>,
+    enum_variant_payload_counts: Arc<HashMap<(DeclarationId, usize), usize>>,
+    types: &'types TypeStore,
+}
+
+impl TypedCfgProgram<'_> {
+    /// Type IDs are valid only while their owning compilation session lives.
+    pub fn types(&self) -> &TypeStore {
+        self.types
+    }
+
+    pub fn source_text(&self, module: ModuleId, span: Span) -> Option<&str> {
+        self.source_buffers.get(&module)?.get(span.start..span.end)
+    }
+
+    pub(crate) fn enum_variant_payload_count(
+        &self,
+        declaration: DeclarationId,
+        variant: usize,
+    ) -> Option<usize> {
+        self.enum_variant_payload_counts
+            .get(&(declaration, variant))
+            .copied()
+    }
+
+    pub(crate) fn source_buffers(&self) -> &HashMap<ModuleId, Arc<str>> {
+        &self.source_buffers
+    }
+
+    pub(crate) fn enum_variant_payload_counts(&self) -> &HashMap<(DeclarationId, usize), usize> {
+        &self.enum_variant_payload_counts
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_parts<'types>(
+        types: &'types TypeStore,
+        modules: Vec<TypedCfgModule>,
+        initialization_order: Vec<ModuleId>,
+        host_modules: Vec<HostModule>,
+        source_buffers: HashMap<ModuleId, Arc<str>>,
+        enum_variant_payload_counts: HashMap<(DeclarationId, usize), usize>,
+    ) -> TypedCfgProgram<'types> {
+        TypedCfgProgram {
+            modules: Arc::new(modules),
+            initialization_order: Arc::new(initialization_order),
+            host_modules: Arc::new(host_modules),
+            source_buffers: Arc::new(source_buffers),
+            enum_variant_payload_counts: Arc::new(enum_variant_payload_counts),
+            types,
+        }
+    }
+
+    pub(crate) fn from_shared_parts<'types>(
+        types: &'types TypeStore,
+        modules: Arc<Vec<TypedCfgModule>>,
+        initialization_order: Arc<Vec<ModuleId>>,
+        host_modules: Arc<Vec<HostModule>>,
+        source_buffers: Arc<HashMap<ModuleId, Arc<str>>>,
+        enum_variant_payload_counts: Arc<HashMap<(DeclarationId, usize), usize>>,
+    ) -> TypedCfgProgram<'types> {
+        TypedCfgProgram {
+            modules,
+            initialization_order,
+            host_modules,
+            source_buffers,
+            enum_variant_payload_counts,
+            types,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct TypedCfgModule {
+    pub module: ModuleId,
+    pub constants: Vec<TypedCfgConstant>,
+    pub globals: Vec<TypedCfgGlobal>,
+    pub initializer: Option<TypedCfgFunction>,
+    pub functions: Vec<TypedCfgFunction>,
+    pub closures: Vec<TypedCfgFunction>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct TypedCfgConstant {
+    pub declaration: DeclarationId,
+    pub ty: TypeId,
+    pub value: crate::constant_analysis::ConstantValue,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct TypedCfgGlobal {
+    pub declaration: DeclarationId,
+    pub ty: TypeId,
+    pub mutable: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct TypedCfgFunction {
+    pub module: ModuleId,
+    /// Source functions have a declaration identity; module initializers do not.
+    pub declaration: Option<DeclarationId>,
+    pub closure_code: Option<ClosureCodeId>,
+    pub asynchronous: bool,
+    pub parameters: Vec<crate::typed_hir::TypedParameter>,
+    pub captures: Vec<TypedCapture>,
+    /// `None` is reserved for module-initializer procedures.
+    pub result: Option<TypeId>,
+    pub entry: CfgBlockId,
+    pub locals: Vec<CfgLocal>,
+    /// Number of function-local runtime slots. Slots are dense and private to
+    /// this function; semantic binding identities remain available in `locals`.
+    pub local_count: usize,
+    /// Dense upper bound for the function's SSA temporary identifiers.
+    pub value_count: usize,
+    pub blocks: Vec<CfgBasicBlock>,
+}
+
+impl TypedCfgFunction {
+    pub fn slot_for_binding(&self, binding: LocalBindingId) -> Option<LocalSlotId> {
+        self.locals
+            .binary_search_by_key(&binding, |local| local.binding)
+            .ok()
+            .map(|index| self.locals[index].slot)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CfgLocal {
+    pub binding: LocalBindingId,
+    pub slot: LocalSlotId,
+    pub ty: TypeId,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+pub struct LocalSlotId(pub usize);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CfgCapture {
+    pub slot: LocalSlotId,
+    pub mode: CaptureMode,
+    pub ty: TypeId,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CfgBasicBlock {
+    pub id: CfgBlockId,
+    pub instructions: Vec<CfgInstruction>,
+    pub terminator: CfgTerminator,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CfgInstruction {
+    pub source: Span,
+    pub result: Option<CfgValue>,
+    pub kind: CfgInstructionKind,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum CfgInstructionKind {
+    Literal(CfgLiteral),
+    LoadResolved(ResolvedValue),
+    LoadLocal(LocalSlotId),
+    StoreLocal {
+        slot: LocalSlotId,
+        value: CfgValue,
+    },
+    StoreGlobal {
+        declaration: DeclarationId,
+        value: CfgValue,
+    },
+    ClearArrayIteration(CfgBlockId),
+    Unary {
+        operator: String,
+        operand: CfgValue,
+    },
+    Binary {
+        operator: String,
+        left: CfgValue,
+        right: CfgValue,
+    },
+    Call {
+        callee: CfgValue,
+        arguments: Vec<CfgCallArgument>,
+    },
+    MakeClosure {
+        code: ClosureCodeId,
+        captures: Vec<CfgCapture>,
+    },
+    MakeArray(Vec<CfgValue>),
+    MakeObject(Vec<(String, CfgValue)>),
+    MakeStruct {
+        declaration: DeclarationId,
+        fields: Vec<(String, CfgValue)>,
+    },
+    Template(Vec<CfgTemplatePart>),
+    Index {
+        receiver: CfgValue,
+        index: CfgValue,
+    },
+    StructField {
+        receiver: CfgValue,
+        name: String,
+    },
+    EnumPayload {
+        value: CfgValue,
+        declaration: DeclarationId,
+        variant_index: usize,
+        payload_index: usize,
+    },
+    Phi(Vec<CfgPhiInput>),
+    ResumeValue,
+    ArrayAppend {
+        slot: LocalSlotId,
+        value: CfgValue,
+    },
+    ArraySet {
+        slot: LocalSlotId,
+        index: CfgValue,
+        value: CfgValue,
+    },
+    ArrayLength(CfgValue),
+}
+
+/// A call operand whose ownership may be transferred into the callee frame.
+/// `transfer` is set only when CFG liveness proves this is the operand's final
+/// use and it occurs only once in the call. Otherwise execution borrows by
+/// cloning the runtime value, preserving the caller's SSA slot.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CfgCallArgument {
+    pub value: CfgValue,
+    pub transfer: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum CfgLiteral {
+    Integer(String),
+    Float(String),
+    String(String),
+    Boolean(bool),
+    Null,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum CfgTemplatePart {
+    Text(Span),
+    Value(CfgValue),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CfgPhiInput {
+    pub predecessor: CfgBlockId,
+    pub value: CfgValue,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum CfgTerminator {
+    Jump(CfgBlockId),
+    Branch {
+        condition: CfgValue,
+        if_true: CfgBlockId,
+        if_false: CfgBlockId,
+    },
+    Return(Option<CfgValue>),
+    Suspend {
+        task: CfgValue,
+        task_type: TypeId,
+        result_type: TypeId,
+        resume: CfgBlockId,
+    },
+    ForEachArray {
+        iterable: CfgValue,
+        slot: LocalSlotId,
+        body: CfgBlockId,
+        exit: CfgBlockId,
+    },
+    EnumMatch {
+        value: CfgValue,
+        declaration: DeclarationId,
+        targets: Vec<Option<CfgBlockId>>,
+        wildcard: Option<CfgBlockId>,
+    },
+    Unreachable,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CfgLoweringError {
+    MissingTaskType,
+    InvalidCheckedControlFlow,
+    UnsupportedCheckedForm,
+    ValueIndexExhausted,
+    BlockIndexExhausted,
+    NoOpenBlock,
+    BlockAlreadyTerminated,
+    InvalidLoopControl,
+    UnexpectedNonVoidFallthrough,
+}
+
+impl From<TypedHirError> for CfgLoweringError {
+    fn from(_: TypedHirError) -> Self {
+        Self::InvalidCheckedControlFlow
+    }
+}
+
+/// Lower fully checked HIR to explicit typed control flow.
+pub fn lower_typed_hir<'checked, 'session>(
+    hir: &TypedProgram<'checked, 'session>,
+) -> Result<TypedCfgProgram<'checked>, CfgLoweringError> {
+    let types = hir.types();
+    let mut modules = Vec::with_capacity(hir.modules.len());
+    for module in &hir.modules {
+        let mut constants = Vec::new();
+        let mut globals = Vec::new();
+        let mut initializer = FunctionBuilder::new(
+            FunctionIdentity {
+                module: module.module,
+                declaration: None,
+                closure_code: None,
+                asynchronous: false,
+            },
+            Vec::new(),
+            Vec::new(),
+            None,
+            types,
+        )?;
+        let mut has_initializer = false;
+        for item in &module.initializers {
+            match item {
+                TypedModuleItem::Constant {
+                    declaration,
+                    ty,
+                    value,
+                } => constants.push(TypedCfgConstant {
+                    declaration: *declaration,
+                    ty: *ty,
+                    value: value.clone(),
+                }),
+                TypedModuleItem::Variable {
+                    declaration,
+                    kind,
+                    ty,
+                    initializer: expression,
+                } => {
+                    globals.push(TypedCfgGlobal {
+                        declaration: *declaration,
+                        ty: *ty,
+                        mutable: *kind == crate::syntax::VariableKind::Mutable,
+                    });
+                    let value = initializer.expression(expression)?;
+                    initializer.emit(
+                        expression.span,
+                        None,
+                        CfgInstructionKind::StoreGlobal {
+                            declaration: *declaration,
+                            value,
+                        },
+                    )?;
+                    has_initializer = true;
+                }
+                TypedModuleItem::Statement(statement) => {
+                    initializer.statement(statement)?;
+                    has_initializer = true;
+                }
+            }
+        }
+        let initializer = if has_initializer {
+            Some(initializer.finish_initializer()?)
+        } else {
+            None
+        };
+        let functions = module
+            .functions
+            .iter()
+            .map(|function| lower_function(function, types))
+            .collect::<Result<_, _>>()?;
+        let closures = module
+            .closures
+            .iter()
+            .map(|closure| lower_closure(closure, types))
+            .collect::<Result<_, _>>()?;
+        modules.push(TypedCfgModule {
+            module: module.module,
+            constants,
+            globals,
+            initializer,
+            functions,
+            closures,
+        });
+    }
+    Ok(TypedCfgProgram {
+        modules: Arc::new(modules),
+        initialization_order: Arc::new(hir.initialization_order.clone()),
+        host_modules: Arc::new(hir.host_modules()),
+        source_buffers: Arc::new(hir.source_buffers()),
+        enum_variant_payload_counts: Arc::new(hir.enum_variant_payload_counts()),
+        types,
+    })
+}
+
+fn lower_function(
+    function: &TypedFunction,
+    types: &TypeStore,
+) -> Result<TypedCfgFunction, CfgLoweringError> {
+    let mut builder = FunctionBuilder::new(
+        FunctionIdentity {
+            module: function.declaration.module,
+            declaration: Some(function.declaration),
+            closure_code: None,
+            asynchronous: function.asynchronous,
+        },
+        function.parameters.clone(),
+        Vec::new(),
+        Some(function.result),
+        types,
+    )?;
+    builder.block(&function.body)?;
+    builder.finish_function(function.result)
+}
+
+fn lower_closure(
+    closure: &crate::typed_hir::TypedClosure,
+    types: &TypeStore,
+) -> Result<TypedCfgFunction, CfgLoweringError> {
+    let mut builder = FunctionBuilder::new(
+        FunctionIdentity {
+            module: closure.code.module,
+            declaration: None,
+            closure_code: Some(closure.code),
+            asynchronous: closure.asynchronous,
+        },
+        closure.parameters.clone(),
+        closure.captures.clone(),
+        Some(closure.result),
+        types,
+    )?;
+    match &closure.body {
+        crate::typed_hir::TypedClosureBody::Block(body) => builder.block(body)?,
+        crate::typed_hir::TypedClosureBody::Expression(expression) => {
+            let value = builder.expression(expression)?;
+            builder.terminate(CfgTerminator::Return(Some(value)))?;
+        }
+    }
+    builder.finish_function(closure.result)
+}
+
+#[derive(Clone, Copy)]
+struct LoopTargets {
+    break_target: CfgBlockId,
+    continue_target: CfgBlockId,
+}
+
+#[derive(Default)]
+struct BuildingBlock {
+    instructions: Vec<CfgInstruction>,
+    terminator: Option<CfgTerminator>,
+}
+
+#[derive(Clone, Copy)]
+struct FunctionIdentity {
+    module: ModuleId,
+    declaration: Option<DeclarationId>,
+    closure_code: Option<ClosureCodeId>,
+    asynchronous: bool,
+}
+
+struct FunctionBuilder<'a> {
+    module: ModuleId,
+    declaration: Option<DeclarationId>,
+    closure_code: Option<ClosureCodeId>,
+    asynchronous: bool,
+    parameters: Vec<crate::typed_hir::TypedParameter>,
+    captures: Vec<TypedCapture>,
+    result: Option<TypeId>,
+    types: &'a TypeStore,
+    blocks: Vec<BuildingBlock>,
+    current: Option<CfgBlockId>,
+    next_value: usize,
+    locals: HashMap<LocalBindingId, TypeId>,
+    local_slots: HashMap<LocalBindingId, LocalSlotId>,
+    loops: Vec<LoopTargets>,
+}
+
+impl<'a> FunctionBuilder<'a> {
+    fn new(
+        identity: FunctionIdentity,
+        parameters: Vec<crate::typed_hir::TypedParameter>,
+        captures: Vec<TypedCapture>,
+        result: Option<TypeId>,
+        types: &'a TypeStore,
+    ) -> Result<Self, CfgLoweringError> {
+        let mut builder = Self {
+            module: identity.module,
+            declaration: identity.declaration,
+            closure_code: identity.closure_code,
+            asynchronous: identity.asynchronous,
+            parameters,
+            captures,
+            result,
+            types,
+            blocks: Vec::new(),
+            current: None,
+            next_value: 0,
+            locals: HashMap::new(),
+            local_slots: HashMap::new(),
+            loops: Vec::new(),
+        };
+        let initial_locals = builder
+            .parameters
+            .iter()
+            .map(|parameter| (parameter.binding, parameter.ty))
+            .chain(
+                builder
+                    .captures
+                    .iter()
+                    .map(|capture| (capture.binding, capture.ty)),
+            )
+            .collect::<Vec<_>>();
+        for (binding, ty) in initial_locals {
+            builder.ensure_local(binding, ty);
+        }
+        let entry = builder.new_block()?;
+        builder.current = Some(entry);
+        Ok(builder)
+    }
+
+    fn ensure_local(&mut self, binding: LocalBindingId, ty: TypeId) -> LocalSlotId {
+        self.locals.insert(binding, ty);
+        let next_slot = LocalSlotId(self.local_slots.len());
+        *self.local_slots.entry(binding).or_insert(next_slot)
+    }
+
+    fn local_slot(&self, binding: LocalBindingId) -> Result<LocalSlotId, CfgLoweringError> {
+        self.local_slots
+            .get(&binding)
+            .copied()
+            .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
+    }
+
+    fn new_block(&mut self) -> Result<CfgBlockId, CfgLoweringError> {
+        let id = CfgBlockId(self.blocks.len());
+        self.blocks
+            .len()
+            .checked_add(1)
+            .ok_or(CfgLoweringError::BlockIndexExhausted)?;
+        self.blocks.push(BuildingBlock::default());
+        Ok(id)
+    }
+
+    fn new_value(&mut self, ty: TypeId) -> Result<CfgValue, CfgLoweringError> {
+        let id = CfgValueId(self.next_value);
+        self.next_value = self
+            .next_value
+            .checked_add(1)
+            .ok_or(CfgLoweringError::ValueIndexExhausted)?;
+        Ok(CfgValue { id, ty })
+    }
+
+    fn emit(
+        &mut self,
+        source: Span,
+        result_type: Option<TypeId>,
+        kind: CfgInstructionKind,
+    ) -> Result<Option<CfgValue>, CfgLoweringError> {
+        let block = self.current.ok_or(CfgLoweringError::NoOpenBlock)?;
+        if self.blocks[block.0].terminator.is_some() {
+            return Err(CfgLoweringError::BlockAlreadyTerminated);
+        }
+        let result = result_type.map(|ty| self.new_value(ty)).transpose()?;
+        self.blocks[block.0].instructions.push(CfgInstruction {
+            source,
+            result,
+            kind,
+        });
+        Ok(result)
+    }
+
+    fn terminate(&mut self, terminator: CfgTerminator) -> Result<(), CfgLoweringError> {
+        let block = self.current.ok_or(CfgLoweringError::NoOpenBlock)?;
+        if self.blocks[block.0]
+            .terminator
+            .replace(terminator)
+            .is_some()
+        {
+            return Err(CfgLoweringError::BlockAlreadyTerminated);
+        }
+        self.current = None;
+        Ok(())
+    }
+
+    fn jump_from(&mut self, block: CfgBlockId, target: CfgBlockId) -> Result<(), CfgLoweringError> {
+        self.current = Some(block);
+        self.terminate(CfgTerminator::Jump(target))
+    }
+
+    fn block(&mut self, block: &TypedBlock) -> Result<(), CfgLoweringError> {
+        for statement in &block.statements {
+            if self.current.is_none() {
+                break;
+            }
+            self.statement(statement)?;
+        }
+        Ok(())
+    }
+
+    fn statement(&mut self, statement: &TypedStmt) -> Result<(), CfgLoweringError> {
+        match &statement.kind {
+            TypedStmtKind::Block(block) => self.block(block),
+            TypedStmtKind::Variable {
+                binding,
+                ty,
+                initializer,
+                ..
+            } => {
+                self.ensure_local(*binding, *ty);
+                if let Some(initializer) = initializer {
+                    let value = self.expression(initializer)?;
+                    self.emit(
+                        statement.span,
+                        None,
+                        CfgInstructionKind::StoreLocal {
+                            slot: self.local_slot(*binding)?,
+                            value,
+                        },
+                    )?;
+                }
+                Ok(())
+            }
+            TypedStmtKind::Expression(expression) => {
+                self.expression(expression)?;
+                Ok(())
+            }
+            TypedStmtKind::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => self.if_statement(condition, then_branch, else_branch.as_deref()),
+            TypedStmtKind::While { condition, body } => self.while_statement(condition, body),
+            TypedStmtKind::For {
+                initializer,
+                condition,
+                update,
+                body,
+            } => self.for_statement(
+                initializer.as_deref(),
+                condition.as_ref(),
+                update.as_ref(),
+                body,
+            ),
+            TypedStmtKind::ForEach {
+                binding,
+                iterable,
+                element_type,
+                body,
+            } => self.for_each_array_statement(*binding, iterable, *element_type, body),
+            TypedStmtKind::Match {
+                value,
+                declaration,
+                arms,
+            } => self.match_statement(value, *declaration, arms),
+            TypedStmtKind::Return(value) => {
+                let value = value
+                    .as_ref()
+                    .map(|expression| self.expression(expression))
+                    .transpose()?;
+                self.terminate(CfgTerminator::Return(value))
+            }
+            TypedStmtKind::Break => {
+                let target = self
+                    .loops
+                    .last()
+                    .map(|targets| targets.break_target)
+                    .ok_or(CfgLoweringError::InvalidLoopControl)?;
+                self.terminate(CfgTerminator::Jump(target))
+            }
+            TypedStmtKind::Continue => {
+                let target = self
+                    .loops
+                    .last()
+                    .map(|targets| targets.continue_target)
+                    .ok_or(CfgLoweringError::InvalidLoopControl)?;
+                self.terminate(CfgTerminator::Jump(target))
+            }
+        }
+    }
+
+    fn if_statement(
+        &mut self,
+        condition: &TypedExpr,
+        then_branch: &TypedBlock,
+        else_branch: Option<&TypedStmt>,
+    ) -> Result<(), CfgLoweringError> {
+        let condition = self.expression(condition)?;
+        let then_block = self.new_block()?;
+        let else_block = self.new_block()?;
+        let merge_block = self.new_block()?;
+        self.terminate(CfgTerminator::Branch {
+            condition,
+            if_true: then_block,
+            if_false: else_block,
+        })?;
+
+        self.current = Some(then_block);
+        self.block(then_branch)?;
+        let mut reaches_merge = false;
+        if let Some(from) = self.current {
+            self.jump_from(from, merge_block)?;
+            reaches_merge = true;
+        }
+
+        self.current = Some(else_block);
+        if let Some(else_branch) = else_branch {
+            self.statement(else_branch)?;
+        }
+        if let Some(from) = self.current {
+            self.jump_from(from, merge_block)?;
+            reaches_merge = true;
+        }
+
+        if reaches_merge {
+            self.current = Some(merge_block);
+        } else {
+            self.blocks[merge_block.0].terminator = Some(CfgTerminator::Unreachable);
+            self.current = None;
+        }
+        Ok(())
+    }
+
+    fn while_statement(
+        &mut self,
+        condition: &TypedExpr,
+        body: &TypedBlock,
+    ) -> Result<(), CfgLoweringError> {
+        let header = self.new_block()?;
+        let body_id = self.new_block()?;
+        let exit = self.new_block()?;
+        self.terminate(CfgTerminator::Jump(header))?;
+
+        self.current = Some(header);
+        let condition = self.expression(condition)?;
+        self.terminate(CfgTerminator::Branch {
+            condition,
+            if_true: body_id,
+            if_false: exit,
+        })?;
+
+        self.current = Some(body_id);
+        self.loops.push(LoopTargets {
+            break_target: exit,
+            continue_target: header,
+        });
+        self.block(body)?;
+        self.loops.pop();
+        if let Some(from) = self.current {
+            self.jump_from(from, header)?;
+        }
+        self.current = Some(exit);
+        Ok(())
+    }
+
+    fn for_statement(
+        &mut self,
+        initializer: Option<&TypedStmt>,
+        condition: Option<&TypedExpr>,
+        update: Option<&TypedExpr>,
+        body: &TypedBlock,
+    ) -> Result<(), CfgLoweringError> {
+        if let Some(initializer) = initializer {
+            self.statement(initializer)?;
+        }
+        if self.current.is_none() {
+            return Ok(());
+        }
+
+        let header = self.new_block()?;
+        let body_id = self.new_block()?;
+        let update_id = self.new_block()?;
+        let exit = self.new_block()?;
+        self.terminate(CfgTerminator::Jump(header))?;
+
+        self.current = Some(header);
+        if let Some(condition) = condition {
+            let condition = self.expression(condition)?;
+            self.terminate(CfgTerminator::Branch {
+                condition,
+                if_true: body_id,
+                if_false: exit,
+            })?;
+        } else {
+            self.terminate(CfgTerminator::Jump(body_id))?;
+        }
+
+        self.current = Some(body_id);
+        self.loops.push(LoopTargets {
+            break_target: exit,
+            continue_target: update_id,
+        });
+        self.block(body)?;
+        self.loops.pop();
+        if let Some(from) = self.current {
+            self.jump_from(from, update_id)?;
+        }
+
+        self.current = Some(update_id);
+        if let Some(update) = update {
+            self.expression(update)?;
+        }
+        self.terminate(CfgTerminator::Jump(header))?;
+        self.current = Some(exit);
+        Ok(())
+    }
+
+    fn for_each_array_statement(
+        &mut self,
+        binding: LocalBindingId,
+        iterable: &TypedExpr,
+        element_type: TypeId,
+        body: &TypedBlock,
+    ) -> Result<(), CfgLoweringError> {
+        let iterable_value = self.expression(iterable)?;
+        self.ensure_local(binding, element_type);
+        let header = self.new_block()?;
+        let body_id = self.new_block()?;
+        let exit = self.new_block()?;
+        self.terminate(CfgTerminator::Jump(header))?;
+
+        self.current = Some(header);
+        self.terminate(CfgTerminator::ForEachArray {
+            iterable: iterable_value,
+            slot: self.local_slot(binding)?,
+            body: body_id,
+            exit,
+        })?;
+
+        self.current = Some(body_id);
+        self.loops.push(LoopTargets {
+            break_target: exit,
+            continue_target: header,
+        });
+        self.block(body)?;
+        self.loops.pop();
+        if let Some(from) = self.current {
+            self.jump_from(from, header)?;
+        }
+        self.current = Some(exit);
+        self.emit(
+            body.span,
+            None,
+            CfgInstructionKind::ClearArrayIteration(header),
+        )?;
+        Ok(())
+    }
+
+    fn match_statement(
+        &mut self,
+        value: &TypedExpr,
+        declaration: DeclarationId,
+        arms: &[crate::typed_hir::TypedMatchArm],
+    ) -> Result<(), CfgLoweringError> {
+        let value = self.expression(value)?;
+        let exit = self.new_block()?;
+        let mut variant_targets = Vec::new();
+        let mut wildcard = None;
+        let mut arm_blocks = Vec::with_capacity(arms.len());
+        for arm in arms {
+            let block = self.new_block()?;
+            match &arm.pattern {
+                crate::typed_hir::TypedMatchPattern::Wildcard => wildcard = Some(block),
+                crate::typed_hir::TypedMatchPattern::EnumVariant { variant_index, .. } => {
+                    if variant_targets
+                        .iter()
+                        .any(|(seen, _)| seen == variant_index)
+                    {
+                        return Err(CfgLoweringError::InvalidCheckedControlFlow);
+                    }
+                    variant_targets.push((*variant_index, block));
+                }
+            }
+            arm_blocks.push(block);
+        }
+        let mut targets = variant_targets
+            .iter()
+            .map(|(variant, _)| *variant)
+            .max()
+            .and_then(|last| last.checked_add(1))
+            .map_or_else(Vec::new, |count| vec![None; count]);
+        for (variant, block) in variant_targets {
+            targets[variant] = Some(block);
+        }
+        self.terminate(CfgTerminator::EnumMatch {
+            value,
+            declaration,
+            targets,
+            wildcard,
+        })?;
+        let mut reaches_exit = false;
+        for (arm, block) in arms.iter().zip(arm_blocks) {
+            self.current = Some(block);
+            if let crate::typed_hir::TypedMatchPattern::EnumVariant {
+                variant_index,
+                payload,
+            } = &arm.pattern
+            {
+                for (payload_index, binding) in payload.iter().enumerate() {
+                    let Some(binding) = binding else {
+                        continue;
+                    };
+                    self.ensure_local(binding.binding, binding.ty);
+                    let payload_value = self
+                        .emit(
+                            arm.body.span,
+                            Some(binding.ty),
+                            CfgInstructionKind::EnumPayload {
+                                value,
+                                declaration,
+                                variant_index: *variant_index,
+                                payload_index,
+                            },
+                        )?
+                        .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+                    self.emit(
+                        arm.body.span,
+                        None,
+                        CfgInstructionKind::StoreLocal {
+                            slot: self.local_slot(binding.binding)?,
+                            value: payload_value,
+                        },
+                    )?;
+                }
+            }
+            self.block(&arm.body)?;
+            if let Some(from) = self.current {
+                self.jump_from(from, exit)?;
+                reaches_exit = true;
+            }
+        }
+        if reaches_exit {
+            self.current = Some(exit);
+        } else {
+            self.blocks[exit.0].terminator = Some(CfgTerminator::Unreachable);
+            self.current = None;
+        }
+        Ok(())
+    }
+
+    fn expression(&mut self, expression: &TypedExpr) -> Result<CfgValue, CfgLoweringError> {
+        match &expression.kind {
+            TypedExprKind::ResolvedValue(ResolvedValue::Local(binding)) => {
+                self.ensure_local(*binding, expression.ty);
+                self.emit(
+                    expression.span,
+                    Some(expression.ty),
+                    CfgInstructionKind::LoadLocal(self.local_slot(*binding)?),
+                )?
+                .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
+            }
+            TypedExprKind::ResolvedValue(value) => self
+                .emit(
+                    expression.span,
+                    Some(expression.ty),
+                    CfgInstructionKind::LoadResolved(*value),
+                )?
+                .ok_or(CfgLoweringError::InvalidCheckedControlFlow),
+            TypedExprKind::Group(inner) => self.expression(inner),
+            TypedExprKind::IntegerLiteral(value) => {
+                self.literal(expression, CfgLiteral::Integer(value.clone()))
+            }
+            TypedExprKind::FloatLiteral(value) => {
+                self.literal(expression, CfgLiteral::Float(value.clone()))
+            }
+            TypedExprKind::StringLiteral(value) => {
+                self.literal(expression, CfgLiteral::String(value.clone()))
+            }
+            TypedExprKind::BooleanLiteral(value) => {
+                self.literal(expression, CfgLiteral::Boolean(*value))
+            }
+            TypedExprKind::NullLiteral => self.literal(expression, CfgLiteral::Null),
+            TypedExprKind::Template(parts) => {
+                let mut lowered = Vec::with_capacity(parts.len());
+                for part in parts {
+                    lowered.push(match part {
+                        TypedTemplatePart::Text(span) => CfgTemplatePart::Text(*span),
+                        TypedTemplatePart::Expression(expression) => {
+                            CfgTemplatePart::Value(self.expression(expression)?)
+                        }
+                    });
+                }
+                self.emit(
+                    expression.span,
+                    Some(expression.ty),
+                    CfgInstructionKind::Template(lowered),
+                )?
+                .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
+            }
+            TypedExprKind::Array(elements) => {
+                let values = elements
+                    .iter()
+                    .map(|element| self.expression(element))
+                    .collect::<Result<_, _>>()?;
+                self.emit(
+                    expression.span,
+                    Some(expression.ty),
+                    CfgInstructionKind::MakeArray(values),
+                )?
+                .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
+            }
+            TypedExprKind::Object(properties) => {
+                let values = properties
+                    .iter()
+                    .map(|(name, expression)| Ok((name.clone(), self.expression(expression)?)))
+                    .collect::<Result<_, CfgLoweringError>>()?;
+                self.emit(
+                    expression.span,
+                    Some(expression.ty),
+                    CfgInstructionKind::MakeObject(values),
+                )?
+                .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
+            }
+            TypedExprKind::MakeStruct {
+                declaration,
+                fields,
+            } => {
+                let values = fields
+                    .iter()
+                    .map(|(name, value)| Ok((name.clone(), self.expression(value)?)))
+                    .collect::<Result<_, CfgLoweringError>>()?;
+                self.emit(
+                    expression.span,
+                    Some(expression.ty),
+                    CfgInstructionKind::MakeStruct {
+                        declaration: *declaration,
+                        fields: values,
+                    },
+                )?
+                .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
+            }
+            TypedExprKind::Unary { operator, operand } => {
+                if operator == "-"
+                    && let TypedExprKind::IntegerLiteral(source) = &operand.kind
+                    && crate::constant_analysis::parse_integer_source(source) == Some(1_u64 << 63)
+                {
+                    return self.literal(expression, CfgLiteral::Integer(i64::MIN.to_string()));
+                }
+                let operand = self.expression(operand)?;
+                self.emit(
+                    expression.span,
+                    Some(expression.ty),
+                    CfgInstructionKind::Unary {
+                        operator: operator.clone(),
+                        operand,
+                    },
+                )?
+                .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
+            }
+            TypedExprKind::Binary {
+                operator,
+                left,
+                right,
+            } if operator == "&&" || operator == "||" => {
+                self.short_circuit(expression, operator, left, right)
+            }
+            TypedExprKind::Binary {
+                operator,
+                left,
+                right,
+            } => {
+                let left = self.expression(left)?;
+                let right = self.expression(right)?;
+                self.emit(
+                    expression.span,
+                    Some(expression.ty),
+                    CfgInstructionKind::Binary {
+                        operator: operator.clone(),
+                        left,
+                        right,
+                    },
+                )?
+                .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
+            }
+            TypedExprKind::Assign {
+                operator,
+                binding,
+                value,
+            } => {
+                if operator != "=" {
+                    return Err(CfgLoweringError::UnsupportedCheckedForm);
+                }
+                self.ensure_local(*binding, expression.ty);
+                let value = self.expression(value)?;
+                self.emit(
+                    expression.span,
+                    None,
+                    CfgInstructionKind::StoreLocal {
+                        slot: self.local_slot(*binding)?,
+                        value,
+                    },
+                )?;
+                Ok(value)
+            }
+            TypedExprKind::ArrayAppend { binding, value } => {
+                let value = self.expression(value)?;
+                self.emit(
+                    expression.span,
+                    Some(expression.ty),
+                    CfgInstructionKind::ArrayAppend {
+                        slot: self.local_slot(*binding)?,
+                        value,
+                    },
+                )?
+                .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
+            }
+            TypedExprKind::ArraySet {
+                binding,
+                index,
+                value,
+            } => {
+                let index = self.expression(index)?;
+                let value = self.expression(value)?;
+                self.emit(
+                    expression.span,
+                    Some(expression.ty),
+                    CfgInstructionKind::ArraySet {
+                        slot: self.local_slot(*binding)?,
+                        index,
+                        value,
+                    },
+                )?
+                .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
+            }
+            TypedExprKind::Call { callee, arguments } => {
+                let callee = self.expression(callee)?;
+                let arguments = arguments
+                    .iter()
+                    .map(|argument| {
+                        self.expression(argument).map(|value| CfgCallArgument {
+                            value,
+                            transfer: false,
+                        })
+                    })
+                    .collect::<Result<_, _>>()?;
+                self.emit(
+                    expression.span,
+                    Some(expression.ty),
+                    CfgInstructionKind::Call { callee, arguments },
+                )?
+                .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
+            }
+            TypedExprKind::MakeClosure { code, captures } => self
+                .emit(
+                    expression.span,
+                    Some(expression.ty),
+                    CfgInstructionKind::MakeClosure {
+                        code: *code,
+                        captures: captures
+                            .iter()
+                            .map(|capture| {
+                                Ok(CfgCapture {
+                                    slot: self.local_slot(capture.binding)?,
+                                    mode: capture.mode,
+                                    ty: capture.ty,
+                                })
+                            })
+                            .collect::<Result<Vec<_>, CfgLoweringError>>()?,
+                    },
+                )?
+                .ok_or(CfgLoweringError::InvalidCheckedControlFlow),
+            TypedExprKind::Index { receiver, index } => {
+                let receiver = self.expression(receiver)?;
+                let index = self.expression(index)?;
+                self.emit(
+                    expression.span,
+                    Some(expression.ty),
+                    CfgInstructionKind::Index { receiver, index },
+                )?
+                .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
+            }
+            TypedExprKind::ArrayLength(receiver) => {
+                let receiver = self.expression(receiver)?;
+                self.emit(
+                    expression.span,
+                    Some(expression.ty),
+                    CfgInstructionKind::ArrayLength(receiver),
+                )?
+                .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
+            }
+            TypedExprKind::StructField { receiver, name } => {
+                let receiver = self.expression(receiver)?;
+                self.emit(
+                    expression.span,
+                    Some(expression.ty),
+                    CfgInstructionKind::StructField {
+                        receiver,
+                        name: name.clone(),
+                    },
+                )?
+                .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
+            }
+            TypedExprKind::Await(task) => {
+                if !self.asynchronous {
+                    return Err(CfgLoweringError::InvalidCheckedControlFlow);
+                }
+                let task = self.expression(task)?;
+                let Ok(TypeKind::Task(result_type)) = self.types.get(task.ty) else {
+                    return Err(CfgLoweringError::MissingTaskType);
+                };
+                if *result_type != expression.ty {
+                    return Err(CfgLoweringError::MissingTaskType);
+                }
+                let resume = self.new_block()?;
+                self.terminate(CfgTerminator::Suspend {
+                    task,
+                    task_type: task.ty,
+                    result_type: expression.ty,
+                    resume,
+                })?;
+                self.current = Some(resume);
+                self.emit(
+                    expression.span,
+                    Some(expression.ty),
+                    CfgInstructionKind::ResumeValue,
+                )?
+                .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
+            }
+            TypedExprKind::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => self.conditional(expression, condition, then_value, else_value),
+        }
+    }
+
+    fn literal(
+        &mut self,
+        expression: &TypedExpr,
+        value: CfgLiteral,
+    ) -> Result<CfgValue, CfgLoweringError> {
+        self.emit(
+            expression.span,
+            Some(expression.ty),
+            CfgInstructionKind::Literal(value),
+        )?
+        .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
+    }
+
+    fn short_circuit(
+        &mut self,
+        expression: &TypedExpr,
+        operator: &str,
+        left: &TypedExpr,
+        right: &TypedExpr,
+    ) -> Result<CfgValue, CfgLoweringError> {
+        let left = self.expression(left)?;
+        let right_block = self.new_block()?;
+        let short_block = self.new_block()?;
+        let merge = self.new_block()?;
+        let is_and = operator == "&&";
+        let (if_true, if_false) = if is_and {
+            (right_block, short_block)
+        } else {
+            (short_block, right_block)
+        };
+        self.terminate(CfgTerminator::Branch {
+            condition: left,
+            if_true,
+            if_false,
+        })?;
+
+        self.current = Some(right_block);
+        let right = self.expression(right)?;
+        let right_predecessor = self.current.ok_or(CfgLoweringError::NoOpenBlock)?;
+        self.terminate(CfgTerminator::Jump(merge))?;
+
+        self.current = Some(short_block);
+        let short_value = self.literal(expression, CfgLiteral::Boolean(!is_and))?;
+        let short_predecessor = self.current.ok_or(CfgLoweringError::NoOpenBlock)?;
+        self.terminate(CfgTerminator::Jump(merge))?;
+
+        self.current = Some(merge);
+        self.emit(
+            expression.span,
+            Some(expression.ty),
+            CfgInstructionKind::Phi(vec![
+                CfgPhiInput {
+                    predecessor: right_predecessor,
+                    value: right,
+                },
+                CfgPhiInput {
+                    predecessor: short_predecessor,
+                    value: short_value,
+                },
+            ]),
+        )?
+        .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
+    }
+
+    fn conditional(
+        &mut self,
+        expression: &TypedExpr,
+        condition: &TypedExpr,
+        then_value: &TypedExpr,
+        else_value: &TypedExpr,
+    ) -> Result<CfgValue, CfgLoweringError> {
+        let condition = self.expression(condition)?;
+        let then_block = self.new_block()?;
+        let else_block = self.new_block()?;
+        let merge = self.new_block()?;
+        self.terminate(CfgTerminator::Branch {
+            condition,
+            if_true: then_block,
+            if_false: else_block,
+        })?;
+
+        self.current = Some(then_block);
+        let then_value = self.expression(then_value)?;
+        let then_predecessor = self.current.ok_or(CfgLoweringError::NoOpenBlock)?;
+        self.terminate(CfgTerminator::Jump(merge))?;
+
+        self.current = Some(else_block);
+        let else_value = self.expression(else_value)?;
+        let else_predecessor = self.current.ok_or(CfgLoweringError::NoOpenBlock)?;
+        self.terminate(CfgTerminator::Jump(merge))?;
+
+        self.current = Some(merge);
+        self.emit(
+            expression.span,
+            Some(expression.ty),
+            CfgInstructionKind::Phi(vec![
+                CfgPhiInput {
+                    predecessor: then_predecessor,
+                    value: then_value,
+                },
+                CfgPhiInput {
+                    predecessor: else_predecessor,
+                    value: else_value,
+                },
+            ]),
+        )?
+        .ok_or(CfgLoweringError::InvalidCheckedControlFlow)
+    }
+
+    fn finish_function(mut self, result: TypeId) -> Result<TypedCfgFunction, CfgLoweringError> {
+        if let Some(block) = self.current {
+            if matches!(
+                self.types.get(result),
+                Ok(TypeKind::Builtin(BuiltinType::Void))
+            ) {
+                self.terminate(CfgTerminator::Return(None))?;
+            } else {
+                return Err(CfgLoweringError::UnexpectedNonVoidFallthrough);
+            }
+            let _ = block;
+        }
+        self.finish_inner()
+    }
+
+    fn finish_initializer(mut self) -> Result<TypedCfgFunction, CfgLoweringError> {
+        if self.current.is_some() {
+            self.terminate(CfgTerminator::Return(None))?;
+        }
+        self.finish_inner()
+    }
+
+    fn finish_inner(mut self) -> Result<TypedCfgFunction, CfgLoweringError> {
+        if self.current.is_some() {
+            self.terminate(CfgTerminator::Return(None))?;
+        }
+        let entry = CfgBlockId(0);
+        let blocks = self
+            .blocks
+            .into_iter()
+            .enumerate()
+            .map(|(index, block)| CfgBasicBlock {
+                id: CfgBlockId(index),
+                instructions: block.instructions,
+                terminator: block.terminator.unwrap_or(CfgTerminator::Unreachable),
+            })
+            .collect();
+        let local_count = self.local_slots.len();
+        let slots = self.local_slots;
+        let mut locals = self
+            .locals
+            .into_iter()
+            .map(|(binding, ty)| {
+                let slot = slots
+                    .get(&binding)
+                    .copied()
+                    .ok_or(CfgLoweringError::InvalidCheckedControlFlow)?;
+                Ok(CfgLocal { binding, slot, ty })
+            })
+            .collect::<Result<Vec<_>, CfgLoweringError>>()?;
+        locals.sort_by_key(|local| local.binding);
+        Ok(TypedCfgFunction {
+            module: self.module,
+            declaration: self.declaration,
+            closure_code: self.closure_code,
+            asynchronous: self.asynchronous,
+            parameters: self.parameters,
+            captures: self.captures,
+            result: self.result,
+            entry,
+            locals,
+            local_count,
+            value_count: self.next_value,
+            blocks,
+        })
+    }
+}
+
+impl<'checked, 'session> TypedProgram<'checked, 'session> {
+    pub fn lower_to_cfg(&self) -> Result<TypedCfgProgram<'checked>, CfgLoweringError> {
+        lower_typed_hir(self)
+    }
+}
+
+impl CfgTerminator {
+    pub fn successors(&self) -> impl Iterator<Item = CfgBlockId> + '_ {
+        let successors = match self {
+            Self::Jump(target) => vec![*target],
+            Self::Branch {
+                if_true, if_false, ..
+            } => vec![*if_true, *if_false],
+            Self::ForEachArray { body, exit, .. } => vec![*body, *exit],
+            Self::EnumMatch {
+                targets, wildcard, ..
+            } => targets
+                .iter()
+                .flatten()
+                .copied()
+                .chain(wildcard.iter().copied())
+                .collect(),
+            Self::Suspend { resume, .. } => vec![*resume],
+            Self::Return(_) | Self::Unreachable => Vec::new(),
+        };
+        successors.into_iter()
+    }
+}

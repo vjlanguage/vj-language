@@ -1,0 +1,63 @@
+// Comprehensive range pattern tests
+func testExclusiveRange() {
+    // Test exclusive range (1..10 means 1-9)
+    let result1 = match 5 {
+        1..10 => "in range",
+        _ => "out of range"
+    };
+    print("Exclusive 1..10 with 5: " + result1);
+    // Test boundary - 10 should NOT match 1..10
+    let result2 = match 10 {
+        1..10 => "in range",
+        _ => "out of range"
+    };
+    print("Exclusive 1..10 with 10: " + result2);
+    // Test lower boundary - 1 should match 1..10
+    let result3 = match 1 {
+        1..10 => "in range",
+        _ => "out of range"
+    };
+    print("Exclusive 1..10 with 1: " + result3);
+}
+
+func testInclusiveRange() {
+    // Test inclusive range (1..=10 means 1-10)
+    let result1 = match 10 {
+        1..=10 => "in range",
+        _ => "out of range"
+    };
+    print("Inclusive 1..=10 with 10: " + result1);
+    // Test boundary - 11 should NOT match 1..=10
+    let result2 = match 11 {
+        1..=10 => "in range",
+        _ => "out of range"
+    };
+    print("Inclusive 1..=10 with 11: " + result2);
+    // Test lower boundary
+    let result3 = match 1 {
+        1..=10 => "in range",
+        _ => "out of range"
+    };
+    print("Inclusive 1..=10 with 1: " + result3);
+}
+
+func testMultipleRanges() {
+    let score = 75;
+    let grade = match score {
+        90..=100 => "A",
+        80..=89 => "B",
+        70..=79 => "C",
+        60..=69 => "D",
+        _ => "F"
+    };
+    print("Score " + score + " gets grade: " + grade);
+}
+
+func main() {
+    print("=== Testing Range Patterns ===");
+    testExclusiveRange();
+    print("");
+    testInclusiveRange();
+    print("");
+    testMultipleRanges();
+}

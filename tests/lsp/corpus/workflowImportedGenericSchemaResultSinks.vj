@@ -1,0 +1,11 @@
+import { identity } from "./importedGenericWorkflowHelper"
+
+struct Payload {
+    value: int,
+}
+
+func release() {
+    output selected from identity<Payload>(Payload { value: 41 }).value;
+    publish identity<Payload>(Payload { value: 41 }).value as published;
+    artifact packaged from identity<Payload>(Payload { value: 41 }).value;
+}

@@ -1,0 +1,76 @@
+/// Regression: static files are served through an Express-style middleware factory.
+
+import string from "std/string";
+import {
+    App,
+    Request,
+    Response,
+    createApp,
+    getRoute,
+    useMiddleware
+} from "vj-express/mod";
+import { dispatchRequest } from "vj-express/appServer";
+import { sendText } from "vj-express/response";
+import { defaultStaticConfig, serveStaticFile, staticMiddleware } from "vj-express/middleware";
+
+mut fallbackCalls = 0;
+
+func resetState() -> void {
+    fallbackCalls = 0;
+}
+
+func fallback(req: Request, res: Response) -> void {
+    let _ = req.path;
+    fallbackCalls = fallbackCalls + 1;
+    sendText(res, "fallback");
+}
+
+func makeApp(path: string) -> App {
+    let app0 = createApp();
+    let app1 = useMiddleware(app0, "/assets", staticMiddleware("tests/express/fixtures"));
+    return getRoute(app1, path, fallback);
+}
+
+func makeEvent(path: string, connId: int) -> string {
+    return "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"" + path + "\",\"body\":\"\",\"headers\":{},\"conn_id\":" + string.str(connId) + ",\"server_id\":1}";
+}
+
+func testStaticHitStopsPipeline() -> void {
+    resetState();
+    let handled = dispatchRequest(makeApp("/assets/mod_static_fixture.txt"),
+                                  makeEvent("/assets/mod_static_fixture.txt", 31));
+    assert(handled, "static middleware handles matching file dispatch");
+    assert(fallbackCalls == 0, "static middleware skips fallback route on hit");
+}
+
+func testStaticMissCallsNext() -> void {
+    resetState();
+    let handled = dispatchRequest(makeApp("/assets/missing.txt"),
+                                  makeEvent("/assets/missing.txt", 32));
+    assert(handled, "static middleware miss dispatch reaches fallback");
+    assert(fallbackCalls == 1, "static middleware miss calls next route");
+}
+
+func testStaticTraversalCallsNextWithoutServing() -> void {
+    resetState();
+    let handled = dispatchRequest(makeApp("/assets/../fixtures/mod_static_fixture.txt"),
+                                  makeEvent("/assets/../fixtures/mod_static_fixture.txt", 33));
+    assert(handled, "static middleware traversal dispatch reaches fallback");
+    assert(fallbackCalls == 1, "static middleware traversal calls next route");
+}
+
+func testStaticHelperDeniesTraversal() -> void {
+    let result = serveStaticFile(defaultStaticConfig("tests/express/fixtures"),
+                                 "/../fixtures/mod_static_fixture.txt");
+    assert(!result.found, "static helper denies traversal");
+    assert(result.error == "Access denied", "static helper traversal error");
+}
+
+func main() -> int {
+    testStaticHitStopsPipeline();
+    testStaticMissCallsNext();
+    testStaticTraversalCallsNextWithoutServing();
+    testStaticHelperDeniesTraversal();
+    return 0;
+}
+

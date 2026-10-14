@@ -1,0 +1,5 @@
+func invalid() {
+    mut values: [int] = [];
+    values.append("wrong");
+}
+func main() -> int { return 0; }

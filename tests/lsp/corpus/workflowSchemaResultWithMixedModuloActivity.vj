@@ -1,0 +1,13 @@
+struct Payload {
+    value: int,
+}
+
+func makePayload() -> Payload {
+    return Payload { value: 41 };
+}
+
+activity consume(value: float) effect external;
+
+func release() {
+    consume() with (makePayload().value % 2.0);
+}

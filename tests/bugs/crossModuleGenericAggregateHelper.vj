@@ -1,0 +1,18 @@
+type Scalar = int | string;
+
+export struct GenericEnvelope<T> {
+    value: T?,
+    items: [T],
+    kind: Scalar,
+    payload: any,
+}
+
+export func buildEnvelope() -> GenericEnvelope<Scalar> {
+    let payload = {nested: [[{label: "module"}, 7]]};
+    let items: [Scalar] = ["module", 7];
+    return GenericEnvelope { value: "module", items: items, kind: "module", payload: payload };
+}
+
+export func echoEnvelope(value: GenericEnvelope<Scalar>) -> GenericEnvelope<Scalar> {
+    return value;
+}

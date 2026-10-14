@@ -1,0 +1,49 @@
+import db from "std.db"
+async func main() -> int {
+    let database = await db.open("sqlite::memory:")
+    if await db.execute(database, "CREATE TABLE entries(n INTEGER UNIQUE)", []) != 0 { return -1 }
+    if await db.execute(database, "INSERT INTO entries VALUES(1)", []) != 1 { return -2 }
+    let optional = await db.executeOrNull(database, "INSERT INTO entries VALUES(2)", [])
+    if (optional ?? -1) != 1 { return -3 }
+    let failed = await db.executeOrNull(database, "INSERT INTO entries VALUES(2)", [])
+    if (failed ?? -1) != -1 { return -4 }
+    let transaction = await db.begin(database)
+    if await db.executeTransaction(transaction, "INSERT INTO entries VALUES(3)", []) != 1 { return -5 }
+    let rows = await db.queryTransaction(transaction, "SELECT n FROM entries", [])
+    if rows.length != 3 { return -6 }
+    await db.rollback(transaction)
+    let remaining = await db.query(database, "SELECT n FROM entries", [])
+    if remaining.length != 2 { return -7 }
+    let committed = await db.begin(database)
+    if await db.executeTransaction(committed, "INSERT INTO entries VALUES(4)", []) != 1 { return -8 }
+    await db.commit(committed)
+    let finalRows = await db.queryOrNull(database, "SELECT n FROM entries", [])
+    if (finalRows ?? []).length != 3 { return -9 }
+    let readable = await db.begin(database)
+    let optionalRows = await db.queryTransactionOrNull(readable, "SELECT n FROM entries", [])
+    if (optionalRows ?? []).length != 3 { return -10 }
+    let optionalWrite = await db.executeTransactionOrNull(readable, "INSERT INTO entries VALUES(5)", [])
+    if (optionalWrite ?? -1) != 1 { return -11 }
+    await db.rollback(readable)
+    let failure = await db.queryOrNull(database, "SELECT missing FROM absent", [])
+    if (failure ?? []).length != 0 { return -12 }
+    let recoverable = await db.begin(database)
+    let badRead = await db.queryTransactionOrNull(recoverable, "SELECT missing FROM absent", [])
+    if (badRead ?? []).length != 0 { return -13 }
+    let badWrite = await db.executeTransactionOrNull(recoverable, "INSERT INTO absent VALUES(9)", [])
+    if (badWrite ?? -1) != -1 { return -14 }
+    await db.rollback(recoverable)
+    let automatic = await db.begin(database)
+    let duplicate = await db.executeTransactionOrNull(automatic, "INSERT OR ROLLBACK INTO entries VALUES(1)", [])
+    if (duplicate ?? -1) != -1 { return -15 }
+    let next = await db.begin(database)
+    await db.rollback(next)
+    mut rounds = 0
+    while rounds < 192 {
+        let churn = await db.query(database, "SELECT n, 'text' FROM entries", [])
+        if churn.length != 3 { return -16 }
+        rounds = rounds + 1
+    }
+    await db.close(database)
+    return 0
+}

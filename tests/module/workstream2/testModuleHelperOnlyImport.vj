@@ -1,0 +1,7 @@
+import { helperOnlyResult } from "./helperOnlyEntry";
+
+func main() -> int {
+    let value = helperOnlyResult();
+    assert(value == 42, "helper-only import should resolve local helper support before the imported entry runs");
+    return 0;
+}

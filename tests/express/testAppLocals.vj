@@ -1,0 +1,36 @@
+/// Regression: App.locals should be part of the typed app contract and stay immutable.
+
+import json from "std/json";
+import { App, createApp, setAppLocal, getAppLocal, getAppLocalValue, hasAppLocal, clearAppLocal } from "vj-express/app";
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func readLocals(app: App) -> string {
+    return json.stringifyValue(app.locals);
+}
+
+func main() -> int {
+    let app0 = createApp();
+    expectEqual("fresh app locals starts empty", readLocals(app0), "{}");
+
+    let app1 = setAppLocal(app0, "appName", "vj-express");
+    let app2 = setAppLocal(app1, "theme", "light");
+    let app3 = setAppLocal(app2, "meta", json.parseObject("{\"tier\":\"ga\",\"ready\":true}"));
+    let app4 = clearAppLocal(app3, "appName");
+
+    expectTrue("setAppLocal keeps original immutable", !hasAppLocal(app0, "appName"));
+    expectTrue("setAppLocal adds first key", hasAppLocal(app1, "appName"));
+    expectEqual("getAppLocal reads stored key", getAppLocal(app2, "theme"), "light");
+    expectEqual("getAppLocalValue keeps native JSON object text", json.stringifyValue(getAppLocalValue(app3, "meta")), "{\"tier\":\"ga\",\"ready\":true}");
+    expectTrue("clearAppLocal removes key", !hasAppLocal(app4, "appName"));
+    expectEqual("remaining local survives clear", getAppLocal(app4, "theme"), "light");
+
+    return 0;
+}
+

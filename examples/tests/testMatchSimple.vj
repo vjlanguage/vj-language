@@ -1,0 +1,23 @@
+// Simple pattern matching test
+
+func main() {
+    println("=== Simple Pattern Matching Test ===");
+    
+    // Test 1: Simple literal matching
+    let x = 42;
+    match x {
+        42 => println("Matched 42"),
+        _ => println("No match")
+    }
+    
+    // Test 2: Identifier binding
+    let y = 100;
+    match y {
+        n => {
+            println("Bound to n:");
+            println(n);
+        }
+    }
+    
+    println("=== Test Complete ===");
+}

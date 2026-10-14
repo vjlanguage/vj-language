@@ -1,0 +1,60 @@
+/// Verify that SQLite execution and query both leave the owner loop and
+/// publish their handles only after owner-loop resumption.
+
+import db from "std.db"
+import task from "std.task"
+
+async func main() -> int {
+    let conn: int = db.connect("sqlite:/tmp/vj-db-exec-async-test.sqlite")
+    assert(conn >= 0, "file-backed SQLite connection must open")
+    let createTask: any = db.execAsync(conn, "CREATE TABLE IF NOT EXISTS async_items (value TEXT)")
+    assert(task.isTask(createTask), "db.execAsync must return a task")
+    let created: any = await createTask
+    assert(created as int >= 0, "db.execAsync must resolve affected-row count")
+    let insertTask: any = db.execAsync(conn, "INSERT INTO async_items (value) VALUES ('ASYNC_DB_OK')")
+    let inserted: any = await insertTask
+    assert(inserted as int >= 0, "async insert must complete")
+    let parameterExecTask: any = db.execParamsAsync(
+        conn,
+        "INSERT INTO async_items (value) VALUES (?)",
+        ["ASYNC_DB_PARAMS_OK"])
+    assert(task.isTask(parameterExecTask), "db.execParamsAsync must return a task")
+    let parameterInserted: any = await parameterExecTask
+    assert(parameterInserted as int >= 0, "async parameter insert must complete")
+    let queryTask: any = db.queryAsync(conn, "SELECT value FROM async_items WHERE value = 'ASYNC_DB_OK' ORDER BY rowid DESC LIMIT 1")
+    let result: any = await queryTask
+    assert(result as int >= 0, "async query must resolve a result handle")
+    assert(db.next(result as int), "async query result must contain a row")
+    assert(db.getStr(result as int, 0) == "ASYNC_DB_OK",
+           "async query must observe the async write")
+    assert(db.resultFree(result as int), "async query result must be released")
+    let parameterTask: any = db.queryParamsI64PairAsync(
+        conn,
+        "SELECT value FROM async_items WHERE rowid > ? AND rowid <= ?",
+        0,
+        100)
+    let parameterResult: any = await parameterTask
+    assert(parameterResult as int >= 0, "async parameter query must resolve a result handle")
+    assert(db.next(parameterResult as int), "async parameter query result must contain a row")
+    assert(db.getStr(parameterResult as int, 0) == "ASYNC_DB_OK",
+           "async parameter query must observe the async write")
+    assert(db.resultFree(parameterResult as int), "async parameter query result must be released")
+    let genericTask: any = db.queryParamsAsync(
+        conn,
+        "SELECT value FROM async_items WHERE value = ?",
+        ["ASYNC_DB_OK"])
+    let genericResult: any = await genericTask
+    assert(genericResult as int >= 0, "generic async parameter query must resolve a result handle")
+    assert(db.next(genericResult as int), "generic async parameter query result must contain a row")
+    assert(db.getStr(genericResult as int, 0) == "ASYNC_DB_OK",
+           "generic async parameter query must bind copied string values")
+    assert(db.resultFree(genericResult as int), "generic async parameter query result must be released")
+    assert(task.close(createTask), "create task must close")
+    assert(task.close(insertTask), "insert task must close")
+    assert(task.close(parameterExecTask), "parameter exec task must close")
+    assert(task.close(queryTask), "query task must close")
+    assert(task.close(parameterTask), "parameter query task must close")
+    assert(task.close(genericTask), "generic parameter query task must close")
+    println("DB_EXEC_ASYNC_OK")
+    return 0
+}

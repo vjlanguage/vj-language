@@ -1,0 +1,9 @@
+export type ImportedScalar = int | string;
+
+export func makeImportedNumber() -> ImportedScalar {
+    return 41;
+}
+
+export func makeImportedText() -> ImportedScalar {
+    return "vj";
+}

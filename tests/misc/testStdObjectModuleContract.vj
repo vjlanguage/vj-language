@@ -1,0 +1,21 @@
+import objectUtil from "std.object"
+import json from "std.json"
+
+func main() -> int {
+    mut o: object = objectUtil.create()
+    assert(objectUtil.set(o, "x", 7), "std.object.set writes a field")
+    assert(objectUtil.has(o, "x"), "std.object.has finds the field")
+    assert(objectUtil.get(o, "x") == 7, "std.object.get reads the field")
+    assert(objectUtil.keyCount(o) == 1, "std.object.keyCount tracks keys")
+
+    let keys = objectUtil.keys(o)
+    assert(len(keys) == 1 && keys[0] == "x", "std.object.keys returns insertion order")
+
+    let narrowed = objectUtil.asObject(json.parseValue("{\"y\":2}"))
+    assert(narrowed.y == 2, "std.object.asObject narrows JSON objects")
+    assert(objectUtil.asObject(1).y == null, "std.object.asObject maps non-objects to empty")
+
+    assert(objectUtil.remove(o, "x"), "std.object.remove deletes a key")
+    assert(!objectUtil.has(o, "x"), "removed keys are gone")
+    return 0
+}

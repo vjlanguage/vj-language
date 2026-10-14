@@ -1,0 +1,14 @@
+func same(left: bool, right: bool) -> bool { return left == right }
+func different(left: bool, right: bool) -> bool { return left != right }
+func main() -> int {
+    if !same(false, false) { return -1 }
+    if !same(true, true) { return -2 }
+    if same(false, true) { return -3 }
+    if same(true, false) { return -4 }
+    if different(false, false) { return -5 }
+    if different(true, true) { return -6 }
+    if !different(false, true) { return -7 }
+    if !different(true, false) { return -8 }
+    if (1 == 2) != (2 == 1) { return -9 }
+    return 42
+}

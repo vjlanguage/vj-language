@@ -1,0 +1,48 @@
+func nestedRethrow() -> int {
+    let mut observed = 0;
+    try {
+        try {
+            try {
+                throw "boom";
+            }
+            finally {
+                observed = observed + 1;
+            }
+        }
+        finally {
+            observed = observed + 10;
+        }
+    }
+    catch (err: string) {
+        if err == "boom" {
+            observed = observed + 100;
+        }
+    }
+    return observed;
+}
+
+func finallyOverride() -> int {
+    let mut observed = 0;
+    try {
+        try {
+            throw "inner";
+        }
+        finally {
+            throw "finally";
+        }
+    }
+    catch (err: string) {
+        if err == "finally" {
+            observed = 1;
+        }
+    }
+    return observed;
+}
+
+func main() -> int {
+    assert(nestedRethrow() == 111,
+           "nested finally blocks execute before the caught rethrow")
+    assert(finallyOverride() == 1,
+           "a finally throw replaces the pending nested exception")
+    return 0
+}

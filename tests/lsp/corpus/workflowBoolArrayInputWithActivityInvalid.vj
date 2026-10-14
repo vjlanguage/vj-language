@@ -1,0 +1,6 @@
+activity consume(values: [bool]) effect external;
+
+func release() {
+    input items: [bool];
+    consume() with [true, "bad"];
+}

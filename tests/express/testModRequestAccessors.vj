@@ -1,0 +1,24 @@
+import json from "std/json";
+import { acceptsLanguages, createRequest, getBody, getCookie, getHeader, getQuery, getQueryValue } from "vj-express/request";
+import { clientAcceptsGzip, createResponse, getHeader as responseHeader, setHeader } from "vj-express/response";
+
+func testRequestAccessors() -> void {
+    let req = createRequest(json.parseObject("{\"method\":\"GET\",\"uri\":\"/search?q=hello+world\",\"body\":\"\",\"headers\":{\"content-type\":\"application/json\",\"accept-encoding\":\"gzip, br\",\"accept-language\":\"en-US, zh-CN;q=0.8\",\"cookie\":\"sid=abc123; theme=dark%20mode\",\"host\":\"api.example.com:8080\",\"x-forwarded-proto\":\"https\"},\"conn_id\":7,\"server_id\":3}"));
+    assert(req.path == "/search", "request accessor createRequest path");
+    assert(getBody(req) == "", "request accessor raw body helper stays on request");
+    assert(getQuery(req, "q") == "hello world", "request accessor query helper");
+    assert(getQueryValue(req, "q") == "hello world", "request accessor query value helper");
+    assert(getHeader(req, "Content-Type") == "application/json", "request accessor header helper");
+    assert(getCookie(req, "sid") == "abc123", "request accessor cookie helper");
+    assert(acceptsLanguages(req, "zh-CN,en-US") == "en-US", "request accessor language helper");
+    assert(clientAcceptsGzip(req.headers), "request accessor gzip helper");
+
+    let res = createResponse(3, 7);
+    let res2 = setHeader(res, "Content-Type", "text/plain");
+    assert(responseHeader(res2, "Content-Type") == "text/plain", "response accessor header helper stays on express/response");
+}
+
+func main() -> int {
+    testRequestAccessors();
+    return 0;
+}

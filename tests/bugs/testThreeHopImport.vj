@@ -1,0 +1,6 @@
+import { supportValue } from "./three_hop_support";
+
+func main() -> int {
+    assert(supportValue() + 2 == 42, "three-hop import resolves the full chain");
+    return 0;
+}

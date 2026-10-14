@@ -1,0 +1,26 @@
+/// F-A2-01: await plain values ≡ Promise.resolve; continuation is a microtask
+/// (AFTER after GOT, before TIMER).
+
+import eventLoop from "std.eventLoop";
+
+async func work() -> int {
+    println("IN");
+    eventLoop.setTimeout(() => {
+        println("TIMER");
+    }, 0);
+    let v = await 1;
+    assert((v as int) == 1, "await 1");
+    let s = await "x";
+    assert((s as string) == "x", "await string");
+    println("AFTER");
+    return v as int;
+}
+
+func main() -> int {
+    println("START");
+    let p = work();
+    println("GOT");
+    eventLoop.drainUntilIdle();
+    println("AWAIT_PLAIN_VALUE_OK");
+    return 0;
+}

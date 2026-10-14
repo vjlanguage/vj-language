@@ -1,0 +1,9 @@
+func main() {
+    let values = [1, 2, 3];
+    let count = _array_len(values);
+    if count != 3 {
+        return;
+    }
+}
+
+main();

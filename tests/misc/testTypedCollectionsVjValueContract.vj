@@ -1,0 +1,69 @@
+import collections from "std.collections"
+import json from "std.json"
+
+func main() -> int {
+    let mapHandle = collections.typedMapNew()
+    let retainedPayload = ["survives", 7, true]
+    assert(collections.typedMapSet(mapHandle, "payload", retainedPayload),
+           "typed map aggregate insert should succeed")
+    for (mut i = 0; i < 20000; i++) {
+        let transientPayload = [i, i + 1, i + 2, i + 3, i + 4, i + 5, i + 6, i + 7]
+        assert(transientPayload[0] == i)
+    }
+    let retainedAfterGc = collections.typedMapGet(mapHandle, "payload")
+    assert(retainedAfterGc[0] == "survives" && retainedAfterGc[1] == 7 && retainedAfterGc[2] == true,
+           "typed map must retain aggregate values across VM GC")
+
+    assert(collections.typedMapSet(mapHandle, "answer", 42), "typed map insert should succeed")
+    assert(collections.typedMapSet(mapHandle, "enabled", true), "typed map bool insert should succeed")
+    assert(collections.typedMapGet(mapHandle, "answer") == 42,
+           "typed map must preserve integer values")
+    assert(collections.typedMapGet(mapHandle, "enabled") == true,
+           "typed map must preserve bool values")
+    assert(collections.typedMapSet(mapHandle, "answer", 43),
+           "typed map update should report success")
+    assert(collections.typedMapGet(mapHandle, "answer") == 43,
+           "typed map update should replace the stored value")
+    assert(collections.typedMapGet(mapHandle, "missing") == null,
+           "typed map miss must return null")
+    assert(!collections.typedMapSet(mapHandle, [1, 2], "unsupported-key"),
+           "typed map must reject non-hashable collection keys")
+    assert(collections.typedMapSize(mapHandle) == 3, "typed map size should count entries")
+
+    let keys = collections.typedMapKeys(mapHandle)
+    assert(keys[0] == "payload" && keys[1] == "answer" && keys[2] == "enabled",
+           "typed map keys must preserve insertion order")
+
+    let equalMap = collections.typedMapNew()
+    collections.typedMapSet(equalMap, "enabled", true)
+    collections.typedMapSet(equalMap, "answer", 43)
+    collections.typedMapSet(equalMap, "payload", ["survives", 7, true])
+    assert(collections.typedMapEqual(mapHandle, equalMap),
+           "typed map equality must ignore insertion order")
+    assert(json.stringifyValue(collections.typedMapEntries(mapHandle)) ==
+               "[[\"payload\",[\"survives\",7,true]],[\"answer\",43],[\"enabled\",true]]",
+           "typed map entries must have explicit JSON serialization")
+
+    let setHandle = collections.typedSetNew()
+    assert(collections.typedSetAdd(setHandle, 7), "typed set integer insert should succeed")
+    assert(!collections.typedSetAdd(setHandle, 7), "typed set duplicate should be a no-op")
+    assert(collections.typedSetAdd(setHandle, "seven"), "typed set string insert should succeed")
+    let values = collections.typedSetValues(setHandle)
+    assert(values[0] == 7 && values[1] == "seven",
+           "typed set values must preserve insertion order")
+    assert(!collections.typedSetAdd(setHandle, [3, 4]),
+           "typed set must reject non-hashable collection values")
+    let equalSet = collections.typedSetNew()
+    collections.typedSetAdd(equalSet, "seven")
+    collections.typedSetAdd(equalSet, 7)
+    assert(collections.typedSetEqual(setHandle, equalSet),
+           "typed set equality must ignore insertion order")
+    assert(json.stringifyValue(collections.typedSetValues(setHandle)) == "[7,\"seven\"]",
+           "typed set values must have explicit JSON serialization")
+
+    collections.typedMapFree(mapHandle)
+    collections.typedMapFree(equalMap)
+    collections.typedSetFree(setHandle)
+    collections.typedSetFree(equalSet)
+    return 0
+}

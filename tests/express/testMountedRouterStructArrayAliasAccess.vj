@@ -1,0 +1,28 @@
+/// Regression: array type aliases preserve struct element field access.
+
+import string from "std/string";
+import { appUseRouter, createApp, createRouter } from "vj-express/mod";
+import { MountedRouterInfo } from "vj-express/routerCore";
+import { mountedRouters } from "vj-express/app";
+
+type MountInfos = [MountedRouterInfo];
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected, label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func main() -> int {
+    let app = createApp();
+    let api = createRouter();
+    let mounted = appUseRouter(app, "/api", api);
+
+    let infos: MountInfos = mountedRouters(mounted);
+    expectEqualInt("alias array count", len(infos), 1);
+    expectEqual("alias array indexed prefix", infos[0].prefix, "/api");
+    expectEqualInt("alias array indexed route count", infos[0].routeCount, 0);
+    return 0;
+}

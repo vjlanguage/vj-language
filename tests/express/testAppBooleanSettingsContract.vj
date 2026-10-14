@@ -1,0 +1,31 @@
+/// Regression: app boolean settings should support Node-Express-like
+/// enable/disable/enabled/disabled semantics on top of the typed settings bag.
+
+import { App, createApp, disable, disabled, enable, enabled, getSettingValue } from "vj-express/app";
+import json from "std/json";
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func readFeature(app: App) -> string {
+    return json.stringifyValue(getSettingValue(app, "case sensitive routing"));
+}
+
+func main() -> int {
+    let app0 = createApp();
+    expectTrue("fresh app setting starts disabled", !enabled(app0, "case sensitive routing"));
+    expectTrue("fresh app disabled helper returns true", disabled(app0, "case sensitive routing"));
+
+    let app1 = enable(app0, "case sensitive routing");
+    expectTrue("enable turns setting on", enabled(app1, "case sensitive routing"));
+    expectTrue("enable keeps original app immutable", !enabled(app0, "case sensitive routing"));
+    expectTrue("enable stores native bool true in settings bag", readFeature(app1) == "true");
+
+    let app2 = disable(app1, "case sensitive routing");
+    expectTrue("disable turns setting off", !enabled(app2, "case sensitive routing"));
+    expectTrue("disabled helper returns true after disable", disabled(app2, "case sensitive routing"));
+    expectTrue("disable stores native bool false in settings bag", readFeature(app2) == "false");
+    return 0;
+}
+

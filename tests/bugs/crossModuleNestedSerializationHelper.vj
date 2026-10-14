@@ -1,0 +1,18 @@
+import json from "std.json"
+
+export func makeSerializableState() -> any {
+    return [[{count: 1, label: "module", values: [2, 3]}]];
+}
+
+export func stringifyState(state: any) -> string {
+    return json.stringifyValue(state);
+}
+
+export func parseAndMutateState(encoded: string) -> any {
+    let mut parsed: any = json.parseValue(encoded);
+    let mut outer = json.arrayGetValue(parsed, 0);
+    let mut object = json.arrayGetValue(outer, 0);
+    object.count = 7;
+    object.label = "parsed";
+    return parsed;
+}

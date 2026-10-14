@@ -1,0 +1,35 @@
+/// @file 10ImplTest.vj
+/// @brief Test impl blocks for methods
+/// @category Basic Examples
+
+struct Rectangle {
+    width: float,
+    height: float
+}
+
+func rectangleArea(r: Rectangle) -> float {
+    return r.width * r.height;
+}
+
+func rectanglePerimeter(r: Rectangle) -> float {
+    return 2.0 * (r.width + r.height);
+}
+
+func main() {
+    println("╔════════════════════════════════════╗");
+    println("║     Methods Test                   ║");
+    println("╚════════════════════════════════════╝\n");
+    
+    let rect = Rectangle { width: 5.0, height: 3.0 };
+    println("Rectangle created with width=5, height=3");
+    
+    let a = rectangleArea(rect);
+    print("Area: ");
+    println(str(a));
+    
+    let p = rectanglePerimeter(rect);
+    print("Perimeter: ");
+    println(str(p));
+    
+    println("\n✅ Method calls working!");
+}

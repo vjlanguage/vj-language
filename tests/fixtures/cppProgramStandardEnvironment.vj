@@ -1,0 +1,14 @@
+import env from "std.env"
+
+func main() -> int {
+    env.set("VJ_CPP_STANDARD_ENVIRONMENT_TEST", "first")
+    env.set("VJ_CPP_STANDARD_ENVIRONMENT_TEST", "second")
+    if env.get("VJ_CPP_STANDARD_ENVIRONMENT_TEST") == "second" {
+        if env.remove("VJ_CPP_STANDARD_ENVIRONMENT_TEST") {
+            if env.get("VJ_CPP_STANDARD_ENVIRONMENT_TEST") == "" {
+                return 42
+            }
+        }
+    }
+    return 0
+}

@@ -1,0 +1,64 @@
+// Test standard library modules using alias imports
+import math from "std.math"
+import string from "std.string"
+import time from "std.time"
+import fs from "std.fs"
+
+func main() {
+    println("=== Native Runtime Test ===")
+
+    // --- Math ---
+    println("--- Math ---")
+    let x = math.sqrt(144.0)
+    println(x)
+    let y = math.pow(2.0, 10.0)
+    println(y)
+    let pi = math.acos(-1.0)
+    println(pi)
+    let s = math.sin(1.5707963)
+    println(s)
+    let fl = math.floor(3.7)
+    println(fl)
+    let cl = math.ceil(3.2)
+    println(cl)
+
+    // --- String ---
+    println("--- String ---")
+    let upper = string.toUpper("hello world")
+    println(upper)
+    let lower = string.toLower("HELLO WORLD")
+    println(lower)
+    let trimmed = string.trim("  hello  ")
+    println(trimmed)
+    let cat = string.concat("foo", "bar")
+    println(cat)
+    let sub = string.substring("Hello World", 0, 5)
+    println(sub)
+    let idx = string.indexOf("Hello World", "World")
+    println(idx)
+    let rep = string.replace("foo bar foo", "foo", "baz")
+    println(rep)
+
+    // --- Conversion (global builtins) ---
+    println("--- Conversion ---")
+    let ns = str(42)
+    println(ns)
+    let l = len("hello")
+    println(l)
+
+    // --- Time ---
+    println("--- Time ---")
+    let yr = time.year()
+    println(yr)
+    let now = time.now()
+    println(now)
+
+    // --- FS ---
+    println("--- FS ---")
+    let cwdir = fs.cwd()
+    println(cwdir)
+    let ex = fs.exists("build.zig")
+    println(ex)
+
+    println("=== Done ===")
+}

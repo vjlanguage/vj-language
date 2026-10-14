@@ -1,0 +1,11 @@
+struct Payload {
+    value: float,
+}
+
+func makePayload() -> Payload {
+    return Payload { value: 5.5 };
+}
+
+func release() {
+    output result from makePayload().value % 2.0;
+}

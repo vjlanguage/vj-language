@@ -1,0 +1,68 @@
+/// LT-025.3: retention then explicit release for collections and tasks.
+/// Proves caller-owned roots become unusable after close/*Free (fail-closed).
+
+import collections from "std/collections"
+import task from "std.task"
+import gc from "std.gc"
+
+func taskWork() -> int {
+    return 42
+}
+
+// Use string keys here: native closure `any` parameter marshalling is a known
+// gap recorded for VJLANG-LT-025.5 (string/int params work; `any` does not).
+func mapLookupClosure(mapId: int) -> func(string) -> any {
+    return (key: string) => {
+        return collections.typedMapGet(mapId, key)
+    }
+}
+
+func main() -> int {
+    // --- Typed Map: retain values, then free ---
+    let mapId = collections.typedMapNew()
+    assert(collections.typedMapSet(mapId, "a", [1, 2, 3]), "store array value")
+    assert(collections.typedMapSet(mapId, "b", "held"), "store string value")
+    assert(collections.typedMapLen(mapId) == 2, "map holds two entries")
+
+    let lookup = mapLookupClosure(mapId)
+    assert(lookup("b") == "held", "closure sees retained map entry")
+
+    assert(collections.typedMapFree(mapId), "free releases map slot")
+    assert(!collections.typedMapFree(mapId), "free is idempotent false")
+    assert(!collections.typedMapSet(mapId, "a", 1), "use-after-free set fails")
+    assert(collections.typedMapLen(mapId) == 0, "use-after-free len is 0")
+    assert(lookup("b") == null, "closure after free is fail-closed")
+
+    // --- Typed Set: retain then free ---
+    let setId = collections.typedSetNew()
+    assert(collections.typedSetAdd(setId, "x"), "add set member")
+    assert(collections.typedSetHas(setId, "x"), "member retained")
+    assert(collections.typedSetFree(setId), "free set")
+    assert(!collections.typedSetHas(setId, "x"), "use-after-free has is false")
+
+    // --- Task: wait then close (result root released with handle) ---
+    let done: any = task.spawn(taskWork)
+    assert(task.waitFor(done, 200) == 42, "wait returns result while handle live")
+    assert(task.close(done), "close releases completed task/future")
+    assert(!task.isTask(done), "closed handle is not live")
+    assert(!task.close(done), "close idempotent")
+
+    // --- Task: abandon without wait, still close ---
+    let abandoned: any = task.spawn(taskWork)
+    assert(task.close(abandoned), "close abandoned pending/queued handle")
+    assert(!task.isTask(abandoned), "abandoned handle closed")
+    task.pump(1)
+
+    // Diagnostics remain readable; no hard heap-drop claim (FOUNDATION-012).
+    assert(gc.liveObjects() >= 0, "liveObjects fail-soft after releases")
+    assert(!gc.isCollecting(), "fixture does not leave collecting=true")
+
+    println("RETENTION_MAP_FREED")
+    println("RETENTION_SET_FREED")
+    println("RETENTION_TASK_CLOSED")
+    println("RETENTION_ABANDONED_CLOSED")
+    println("RETENTION_RELEASE_OK")
+    return 0
+}
+
+main()

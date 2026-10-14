@@ -1,0 +1,9 @@
+/// Test: simple struct without function field - cross module boundary
+
+import { createSimple } from "../fixtures/stdlib/simpleStruct";
+
+func main() -> int {
+    let s = createSimple();
+    assert(s.value == 42, "imported simple struct keeps field access across module boundary");
+    return 0;
+}

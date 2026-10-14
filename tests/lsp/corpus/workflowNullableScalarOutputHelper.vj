@@ -1,0 +1,7 @@
+func maybeValue(value: int) -> int? {
+    return null;
+}
+
+func release() {
+    output result from maybeValue(41);
+}

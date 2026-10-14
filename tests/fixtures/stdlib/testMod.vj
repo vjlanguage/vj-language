@@ -1,0 +1,17 @@
+/// NON-GA QUARANTINE: internal fixture module.
+/// Fixture-only exports in this file stay outside public stdlib entrypoints and the Stage 9 GA naming scope.
+/// Minimal cross-module struct-with-function test module (used by tests/misc/testCrossMod.vj)
+
+export struct Handler {
+    callback: func(int) -> int,
+}
+
+export func createHandler(f: func(int) -> int) -> Handler {
+    return Handler {
+        callback: f,
+    };
+}
+
+export func callHandler(h: Handler, x: int) -> int {
+    return h.callback(x);
+}

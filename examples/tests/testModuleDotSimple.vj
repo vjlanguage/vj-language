@@ -1,0 +1,36 @@
+// Simpler test for module dot access without relying on unimplemented stdlib
+import math from "std.math"
+
+func main() {
+    // Use built-in println (not io.println which is a stub)
+    println("=== Testing Module Dot Access ===")
+    
+    // Test 1: Access module constants
+    println("Test 1: Module constants")
+    let pi = math.PI
+    println("math.PI loaded successfully")
+    
+    let e = math.E
+    println("math.E loaded successfully")
+    
+    // Test 2: Access module functions (they return 0.0 but that proves type checking works)
+    println("\nTest 2: Module functions")
+    let result1 = math.sin(3.14)
+    println("math.sin() called successfully")
+    
+    let result2 = math.sqrt(16.0)
+    println("math.sqrt() called successfully")
+    
+    // Test 3: Chained calls
+    println("\nTest 3: Chained calls")
+    let result3 = math.sqrt(math.abs(-25.0))
+    println("Chained math.sqrt(math.abs()) called successfully")
+    
+    // Test 4: Use in expressions
+    println("\nTest 4: Expressions")
+    let area = math.PI * math.pow(5.0, 2.0)
+    println("Complex expression with math.PI and math.pow() works")
+    
+    println("\n✅ All module dot access tests passed!")
+    println("(Note: stdlib functions are stubs, but type checking and compilation work)")
+}

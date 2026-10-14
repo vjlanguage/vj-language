@@ -1,0 +1,13 @@
+/// P3-01 network boundary: a real HTTP POST response is preserved as Result::Ok.
+import { Result } from "std.result"
+import std.net as net
+
+func main() -> int {
+    let result = net.httpPostResult(
+        "http://127.0.0.1:18127/submit", "request-body", "text/plain")
+    return match result {
+        Result::Ok(body) => body == "post-result-body" ? 0 : 1,
+        Result::Err(_) => 2,
+        _ => 3,
+    }
+}

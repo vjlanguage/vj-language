@@ -1,0 +1,27 @@
+interface Animal {
+    func speak() -> string;
+}
+
+struct Dog {
+    name: string
+}
+
+impl Animal for Dog {
+    func speak() -> string {
+        return "woof";
+    }
+}
+
+struct AnimalBox<T: Animal> {
+    item: T
+}
+
+func main() -> int {
+    let dog = Dog { name: "Milo" };
+    let boxed: AnimalBox<Dog>;
+    let _ = boxed;
+
+    assert(dog.name == "Milo", "concrete struct field access stays intact");
+    assert(true, "generic interface-constrained struct instantiation parses");
+    return 0;
+}

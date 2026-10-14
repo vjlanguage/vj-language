@@ -1,0 +1,31 @@
+import string from "std.string";
+import json from "std.json";
+
+func main() -> int {
+    let binary = json.objectGetString(json.parseObject("{\"s\":\"A\\u0000Z\"}"), "s");
+    let prefix = string.concat(binary, "中文");
+    let held = prefix;
+    let firstByte = string.substring("中", 0, 1);
+    let remainingBytes = string.substring("中", 1, 3);
+    for round in 0..1000 {
+        mut current = prefix;
+        for i in 0..16 {
+            let earlier = current;
+            let earlierSize = string.len(earlier);
+            current = string.concat(current, ":");
+            assert(string.len(earlier) == earlierSize, "append does not mutate an earlier alias");
+            assert(string.substring(current, 0, earlierSize) == earlier, "prefix bytes remain unchanged");
+        }
+        assert(string.len(current) == 25, "binary and Unicode byte lengths");
+        assert(string.len(held) == 9, "held prefix survives repeated append allocation");
+        assert(string.substring(held, 0, 3) == binary, "embedded NUL and following bytes survive");
+        assert(string.substring(held, 3, 9) == "中文", "Unicode bytes survive");
+        assert(string.concat(firstByte, remainingBytes) == "中", "partial UTF-8 pieces reconstruct exactly");
+        assert(string.concat("", held) == held, "left empty operand");
+        assert(string.concat(held, "") == held, "right empty operand");
+        assert(string.concat(held, held) == string.concat(prefix, prefix), "self-alias concatenation");
+    }
+    return 0;
+}
+
+main();

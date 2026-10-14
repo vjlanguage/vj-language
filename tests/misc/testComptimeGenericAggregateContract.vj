@@ -1,0 +1,27 @@
+func identity<T>(value: T) -> T {
+    return value;
+}
+
+func makeAggregate<T>(first: T, second: T) -> any {
+    return {first: first, second: second, values: [first, second], nested: {ready: true}};
+}
+
+func makeDefault<T: Comparable = int>(value: T = 7) -> any {
+    return {value: value, values: [value]};
+}
+
+func main() -> int {
+    let inferred = comptime identity(42);
+    let explicit = comptime identity<int>(7);
+    let aggregate = comptime makeAggregate<int>(7, 9);
+    let defaulted = comptime makeDefault();
+    let explicitDefault = comptime makeDefault<string>("generic");
+    assert(inferred == 42 && explicit == 7,
+           "comptime generic scalar calls preserve inferred and explicit values")
+    assert(aggregate.first == 7 && aggregate.second == 9 && aggregate.values[1] == 9 && aggregate.nested.ready,
+           "comptime generic aggregate call preserves nested fields")
+    assert(defaulted.value == 7 && defaulted.values[0] == 7 &&
+           explicitDefault.value == "generic" && explicitDefault.values[0] == "generic",
+           "comptime generic defaults preserve typed aggregate values")
+    return 0;
+}

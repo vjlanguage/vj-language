@@ -1,0 +1,24 @@
+/// Node.js usage parity for async/await + libuv completion.
+/// Shape matches Node: async main, sequential await, await libuv timer.
+
+import task from "std.task";
+
+async func delayedOne() -> int {
+    let timer = task.timer(20);
+    let value = await timer;
+    task.close(timer);
+    return value as int;
+}
+
+async func addOne(n: int) -> int {
+    return n + 1;
+}
+
+async func main() -> int {
+    let first = await delayedOne();
+    let second = await addOne(first as int);
+    assert((first as int) == 1, "libuv timer await must resolve to 1");
+    assert((second as int) == 2, "sequential await must compose");
+    println("ASYNC_AWAIT_NODEJS_SEMANTICS_OK");
+    return 0;
+}

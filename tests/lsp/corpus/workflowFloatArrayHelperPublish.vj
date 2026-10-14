@@ -1,0 +1,7 @@
+func makeArray(value: float) -> [float] {
+    return [value, 2.25, 3.5];
+}
+
+func release() {
+    publish makeArray(1.5) as published;
+}

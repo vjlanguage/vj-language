@@ -1,0 +1,21 @@
+/// Scope resolution and module access
+import std.io
+import std.math.{ PI, E, sin, cos }
+import std.string.{ len }
+
+func main() {
+    println("=== Scope Resolution Demo ===")
+    
+    // Test module imports work correctly
+    let piVal = PI
+    let eVal = E
+    let sinResult = sin(PI / 2.0)
+    let cosResult = cos(PI)
+    let strLen = len("Hello")
+    
+    println("PI = " + str(piVal))
+    println("E = " + str(eVal))
+    println("sin(PI/2) = " + str(sinResult))
+    println("cos(PI) = " + str(cosResult))
+    println("len('Hello') = " + str(strLen))
+}

@@ -1,0 +1,188 @@
+/// Safe dynamic callable dispatch.
+///
+/// Normal typed function values should be invoked directly. These helpers are for framework
+/// boundaries that must convert a non-callable value or runtime callback failure into `false`.
+
+export func tryCall0(callable: any) -> bool {
+    return _call_fn(callable);
+}
+
+export func tryCall1(callable: any, a: any) -> bool {
+    return _call_fn(callable, a);
+}
+
+export func tryCall2(callable: any, a: any, b: any) -> bool {
+    return _call_fn2(callable, a, b);
+}
+
+/// Fast path for a statically registered two-argument handler. Non-function
+/// callables retain the full checked dispatch behavior in the native runtime.
+export func tryCall2Direct(callable: any, a: any, b: any) -> bool {
+    return _call_fn2_direct(callable, a, b);
+}
+
+
+/// Return the value from a statically shaped two-argument call. Framework
+/// boundaries use this for async handlers whose invocation returns a Promise;
+/// void handlers still produce the ordinary null value.
+export func call2Value(callable: any, a: any, b: any) -> any {
+    return _call_fn2_value(callable, a, b);
+}
+
+/// Begin a request-local native aggregate scope.
+export func requestScopeBegin() -> bool {
+    return _request_scope_begin();
+}
+
+/// End a request-local native aggregate scope and reclaim non-escaping values.
+export func requestScopeEnd() -> bool {
+    return _request_scope_end();
+}
+
+/// Begin the selected synchronous route-handler boundary used by request
+/// feedback. Nested direct calls remain inside the same boundary and do not
+/// replace the route handler's identity.
+export func handlerScopeBegin() -> bool {
+    return _request_handler_scope_begin();
+}
+
+/// End the selected synchronous route-handler feedback boundary.
+export func handlerScopeEnd() -> bool {
+    return _request_handler_scope_end();
+}
+
+/// Begin the synchronous middleware continuation boundary. The runtime keeps
+/// the active state in the execution owner so the shared zero-capture
+/// `middlewareNext` function does not allocate a closure per invocation.
+export func beginMiddlewareContinuation() -> bool {
+    return _middleware_continuation_begin();
+}
+
+/// Signal that the active middleware handler requested continuation.
+export func middlewareNext() -> void {
+    let _ = _middleware_next();
+}
+
+/// Check whether the active middleware handler requested continuation.
+export func middlewareContinuationWasCalled() -> bool {
+    return _middleware_continuation_was_called();
+}
+
+/// End the synchronous middleware continuation boundary.
+export func endMiddlewareContinuation() -> bool {
+    return _middleware_continuation_end();
+}
+
+/// Begin the synchronous error-next continuation boundary for a response
+/// owner. The target is stored as scalar transport identity, so the shared
+/// error callback does not capture a Response object.
+export func beginMiddlewareErrorContinuation(serverId: int, connId: int) -> bool {
+    return _middleware_error_continuation_begin(serverId, connId);
+}
+
+/// Return the server identity of the active error-next continuation.
+export func middlewareErrorContinuationServerId() -> int {
+    return _middleware_error_continuation_server_id();
+}
+
+/// Return the connection identity of the active error-next continuation.
+export func middlewareErrorContinuationConnectionId() -> int {
+    return _middleware_error_continuation_conn_id();
+}
+
+/// End the synchronous error-next continuation boundary.
+export func endMiddlewareErrorContinuation() -> bool {
+    return _middleware_error_continuation_end();
+}
+
+export func tryCall3(callable: any, a: any, b: any, c: any) -> bool {
+    return _call_fn3(callable, a, b, c);
+}
+
+/// Fast path for a statically shaped three-argument middleware handler.
+/// Non-function callables and unsupported signatures retain checked dispatch.
+export func tryCall3Direct(callable: any, a: any, b: any, c: any) -> bool {
+    return _call_fn3_direct(callable, a, b, c);
+}
+
+export func tryCall4(callable: any, a: any, b: any, c: any, d: any) -> bool {
+    return _call_fn4(callable, a, b, c, d);
+}
+
+export func tryCall5(callable: any, a: any, b: any, c: any, d: any, e: any) -> bool {
+    return _call_fn(callable, a, b, c, d, e);
+}
+
+export func tryCall6(callable: any, a: any, b: any, c: any, d: any, e: any, f: any) -> bool {
+    return _call_fn(callable, a, b, c, d, e, f);
+}
+
+/// Attempt a seven-argument dynamic dispatch. Backends that only support six
+/// packed arguments reject it with `UNSUPPORTED_DISPATCH_ARITY`.
+export func tryCall7(callable: any, a: any, b: any, c: any, d: any, e: any, f: any, g: any) -> bool {
+    return _call_fn(callable, a, b, c, d, e, f, g);
+}
+
+export func handlerExists(name: string) -> bool {
+    return _handler_exists(name);
+}
+
+export func tryNamedCall0(name: string) -> bool {
+    return _call_handler(name);
+}
+
+export func tryNamedCall1(name: string, a: any) -> bool {
+    return _call_handler(name, a);
+}
+
+export func tryNamedCall2(name: string, a: any, b: any) -> bool {
+    return _call_handler(name, a, b);
+}
+
+export func tryNamedCall3(name: string, a: any, b: any, c: any) -> bool {
+    return _call_handler(name, a, b, c);
+}
+
+export func tryNamedCall4(name: string, a: any, b: any, c: any, d: any) -> bool {
+    return _call_handler(name, a, b, c, d);
+}
+
+export func tryNamedCall5(name: string, a: any, b: any, c: any, d: any, e: any) -> bool {
+    return _call_handler(name, a, b, c, d, e);
+}
+
+export func tryNamedCall6(name: string, a: any, b: any, c: any, d: any, e: any, f: any) -> bool {
+    return _call_handler(name, a, b, c, d, e, f);
+}
+
+export func hasError() -> bool {
+    return _dispatch_error_has();
+}
+
+export func errorKind() -> string {
+    return _dispatch_error_kind();
+}
+
+export func errorCode() -> int {
+    return _dispatch_error_code();
+}
+
+export func errorCodeName() -> string {
+    return _dispatch_error_code_name();
+}
+
+export func errorMessage() -> string {
+    return _dispatch_error_message();
+}
+
+export func errorFile() -> string {
+    return _dispatch_error_file();
+}
+
+export func errorLine() -> int {
+    return _dispatch_error_line();
+}
+
+export func clearError() -> bool {
+    return _dispatch_error_clear();
+}

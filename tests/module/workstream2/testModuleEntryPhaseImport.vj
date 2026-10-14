@@ -1,0 +1,8 @@
+/// Historical bug class: transitive-import / module-order once let imported entry-phase helpers and globals trail their parent entrypoint.
+import { phaseEntryValue } from "./entryPhaseSupport";
+
+func main() -> int {
+    let value = phaseEntryValue();
+    assert(value == 42, "imported entry phase ordering should resolve helper and global support");
+    return 0;
+}

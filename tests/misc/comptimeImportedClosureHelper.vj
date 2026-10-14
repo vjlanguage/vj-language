@@ -1,0 +1,23 @@
+export func makeImportedClosure(offset: int) -> any {
+    return (value: int) => value + offset
+}
+
+export func makeImportedTypedClosure(offset: int) -> func(int) -> int {
+    return (value: int) => value + offset
+}
+
+export func makeImportedBlockClosure(offset: int) -> any {
+    return (value: int) => {
+        let result = value + offset
+        return result
+    }
+}
+
+export func makeImportedClosurePayload(offset: int) -> any {
+    let callback = (value: int) => value + offset
+    return {
+        callback: callback,
+        callbacks: [callback],
+        nested: { callback: callback },
+    }
+}

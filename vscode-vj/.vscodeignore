@@ -1,0 +1,51 @@
+# Development files
+.vscode/**
+.vscode-test/**
+src/**
+**/*.ts
+!dist/**
+
+# Build files
+esbuild.js
+tsconfig.json
+tsconfig.tsbuildinfo
+**/*.tsbuildinfo
+
+# TypeScript server source and package metadata; keep only its bundled runtime
+node_modules/**
+test/**
+server/src/**
+server/node_modules/**
+server/tests/**
+server/tsconfig.json
+server/package-lock.json
+server/package.json
+server/dist/**
+!server/dist/server.js
+!server/dist/parser.js
+
+# Repository metadata and docs not needed by the VSIX
+.git/**
+.gitignore
+.eslintrc*
+.prettierrc*
+*.md
+!README.md
+!CHANGELOG.md
+!docs/**
+
+# Package files
+*.vsix
+package-lock.json
+scripts/**
+vj_packages/**
+
+# Misc
+.DS_Store
+Thumbs.db
+*.log
+*.map
+bin/**
+lib/**
+.vj-run-cache/**
+.codegraph/**

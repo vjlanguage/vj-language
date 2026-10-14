@@ -1,0 +1,15 @@
+func doubleInt(x: int) -> int {
+    return x * 2;
+}
+
+func square(x: int) -> int {
+    return x * x;
+}
+
+func main() {
+    let x = doubleInt(5);
+    println(x);
+    let y = square(4);
+    println(y);
+    println("Completed successfully");
+}

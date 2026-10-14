@@ -1,0 +1,18 @@
+import { len as stringLen } from "std.string"
+import array from "std.array"
+import json from "std.json"
+import std.string as bareString
+import std.string
+
+func main() -> int {
+    let values = [1, 2, 3]
+    assert(stringLen("vj") == 2,
+           "named imports preserve the selected binding")
+    assert(array.len(values) == 3,
+           "default module imports preserve namespace access")
+    assert(bareString.str(42) == "42",
+           "bare module imports preserve the canonical module binding")
+    assert(json.parse("{\"ok\":true}") != "",
+           "side-effect module imports preserve module initialization")
+    return 0
+}

@@ -1,0 +1,124 @@
+import db from "std.db";
+import json from "std.json";
+import string from "std.string";
+import clock from "std.clock";
+import { BlogConfig, publishWorkerIntervalMs } from "vjblog/config/app";
+import posts from "vjblog/src/db/repositories/posts";
+import publishWorker from "vjblog/src/services/publishWorker";
+
+func assertTrue(condition: bool, message: string) -> void {
+    if condition {
+        print(string.concat("[PASS] ", message));
+    } else {
+        print(string.concat("[FAIL] ", message));
+    }
+}
+
+func queryCount(dbUrl: string, sql: string) -> int {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return -1;
+    }
+    let rows = db.query(conn, sql);
+    if rows == -1 {
+        db.close(conn);
+        return -1;
+    }
+    mut count = -1;
+    if db.next(rows) {
+        count = db.getInt(rows, 0);
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return count;
+}
+
+func testPublishWorkerPromotesDueScheduledPosts(config: BlogConfig) -> void {
+    print("\n=== Test: publish worker promotes due scheduled posts ===");
+
+    let unique = string.str(clock.now());
+    let dueId = posts.createPost(
+        config.dbUrl,
+        string.concat("Due Scheduled Post ", unique),
+        string.concat("due-scheduled-post-", unique),
+        "Due excerpt",
+        "# Due",
+        "<p>Due</p>",
+        "scheduled",
+        "",
+        "",
+        "2000-01-01 09:00:00"
+    );
+    let futureId = posts.createPost(
+        config.dbUrl,
+        string.concat("Future Scheduled Post ", unique),
+        string.concat("future-scheduled-post-", unique),
+        "Future excerpt",
+        "# Future",
+        "<p>Future</p>",
+        "scheduled",
+        "",
+        "",
+        "2099-01-01 09:00:00"
+    );
+    let draftId = posts.createPost(
+        config.dbUrl,
+        string.concat("Draft Post ", unique),
+        string.concat("draft-post-", unique),
+        "Draft excerpt",
+        "# Draft",
+        "<p>Draft</p>",
+        "draft",
+        "",
+        "",
+        ""
+    );
+
+    assertTrue(dueId > 0, "due scheduled seed post is persisted");
+    assertTrue(futureId > 0, "future scheduled seed post is persisted");
+    assertTrue(draftId > 0, "draft seed post is persisted");
+
+    let dueBefore = posts.findPostById(config.dbUrl, dueId);
+    assertTrue(dueBefore.status == "scheduled", "due scheduled post starts in scheduled status");
+
+    let firstPayload = publishWorker.runOnce(config.dbUrl);
+    assertTrue(json.objectGetString(firstPayload, "status") == "ok", "first publish worker pass reports ok");
+    assertTrue(json.readObjectInt(firstPayload, "published_count") == 1, "first publish worker pass promotes exactly one due post");
+
+    let dueAfter = posts.findPostById(config.dbUrl, dueId);
+    let futureAfter = posts.findPostById(config.dbUrl, futureId);
+    let draftAfter = posts.findPostById(config.dbUrl, draftId);
+
+    assertTrue(dueAfter.status == "published", "due scheduled post becomes published after worker pass");
+    assertTrue(dueAfter.published_at == "2000-01-01 09:00:00", "due scheduled post keeps its publish timestamp");
+    assertTrue(futureAfter.status == "scheduled", "future scheduled post stays scheduled after worker pass");
+    assertTrue(draftAfter.status == "draft", "draft post stays draft after worker pass");
+
+    let scheduledPending = queryCount(
+        config.dbUrl,
+        "SELECT COUNT(*) FROM posts WHERE status = 'scheduled' AND (published_at IS NULL OR published_at > CURRENT_TIMESTAMP)"
+    );
+    assertTrue(scheduledPending >= 1, "scheduled queue still contains future scheduled posts after worker pass");
+    assertTrue(
+        queryCount(config.dbUrl, "SELECT COUNT(*) FROM posts WHERE id = " + string.str(futureId) + " AND status = 'scheduled'") == 1,
+        "future scheduled seed post remains in the scheduled queue after worker pass"
+    );
+    assertTrue(
+        queryCount(config.dbUrl, "SELECT COUNT(*) FROM posts WHERE id = " + string.str(dueId) + " AND status = 'scheduled'") == 0,
+        "due scheduled seed post leaves the scheduled queue after worker pass"
+    );
+
+    let secondPayload = publishWorker.runOnce(config.dbUrl);
+    assertTrue(json.objectGetString(secondPayload, "status") == "ok", "second publish worker pass reports ok");
+    assertTrue(json.readObjectInt(secondPayload, "published_count") == 0, "second publish worker pass is idempotent");
+}
+
+func testPublishWorkerIntervalConfigDefaultsToOnceMode() -> void {
+    print("\n=== Test: publish worker interval config defaults to once mode ===");
+    assertTrue(publishWorkerIntervalMs() == 0, "publish worker interval defaults to zero for cron-friendly once mode");
+}
+
+export func runWithApplication(_app: any, config: BlogConfig) -> void {
+    testPublishWorkerPromotesDueScheduledPosts(config);
+    testPublishWorkerIntervalConfigDefaultsToOnceMode();
+}

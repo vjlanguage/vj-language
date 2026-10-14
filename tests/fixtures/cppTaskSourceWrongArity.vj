@@ -1,0 +1,2 @@
+func unused(pending: Task<int, string>) -> void { }
+func main() -> int { return 0; }

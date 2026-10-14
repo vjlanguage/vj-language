@@ -1,0 +1,29 @@
+/// VM/native parity fixture for the optional database column-name boundary.
+import db from "std.db"
+import { Option } from "std.result"
+
+func main() -> int {
+    let conn = db.connect("sqlite::memory:")
+    assert(conn >= 0, "database connection should open")
+    assert(db.exec(conn, "CREATE TABLE records (id INTEGER, name TEXT)") >= 0,
+           "database table should be created")
+    let rows = db.query(conn, "SELECT id, name FROM records")
+    assert(rows >= 0, "database query should open")
+
+    let idName = db.colName(rows, 0)
+    assert(match idName {
+        Option::Some(name) => name == "id",
+        _ => false,
+    }, "valid column name should be Option::Some")
+
+    let invalidName = db.colName(rows, 9)
+    assert(match invalidName {
+        Option::None => true,
+        _ => false,
+    }, "invalid column name should be Option::None")
+
+    assert(db.resultFree(rows), "result should be released")
+    assert(db.close(conn), "connection should be closed")
+    println("DB_COLNAME_OK")
+    return 0
+}

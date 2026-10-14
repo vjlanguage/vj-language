@@ -1,0 +1,32 @@
+import net from "std/net";
+import string from "std/string";
+import json from "std/json";
+import { Request, createRequest } from "vj-express/request";
+import { createResponse } from "vj-express/response";
+import { withRequestContext } from "vj-express/responseModelCore";
+import { configFromRoot } from "vjblog/config/app";
+import handlers from "vjblog/src/public/handlers/about";
+
+func requestFor(path: string) -> Request {
+    return createRequest(json.parseObject(
+        "{\"method\":\"GET\",\"uri\":\"" + path + "\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}"
+    ));
+}
+
+func assertContains(body: string, needle: string, label: string) -> void {
+    assert(string.indexOf(body, needle) >= 0, label);
+}
+
+func main() -> int {
+    let config = configFromRoot("/Users/linkworld01/lab/vj/vjblog");
+
+    let aboutReq = requestFor("/about");
+    let aboutRes = withRequestContext(createResponse(911, 911), aboutReq);
+    handlers.handleAbout(aboutReq, aboutRes, "VJ Blog", config.dbUrl);
+    let aboutHeaders = net.responseHeaders(911, 911);
+    let aboutBody = net.responseBody(911, 911);
+    assertContains(aboutHeaders, "text/html; charset=utf-8", "direct handleAbout keeps html content type");
+    assertContains(aboutBody, "About | VJ Blog", "direct handleAbout keeps about title");
+
+    return 0;
+}

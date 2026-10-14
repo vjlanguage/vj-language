@@ -1,0 +1,5 @@
+let leafOrderBase = 41;
+
+export func leafOrderValue() -> int {
+    return leafOrderBase;
+}

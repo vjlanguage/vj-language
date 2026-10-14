@@ -1,0 +1,45 @@
+/// P3-01 filesystem resource boundary: seekResult preserves invalid input.
+import fs from "std.fs"
+import { Result } from "std.result"
+import json from "std.json"
+
+func assertError(result: Result<bool, object>, expectedCode: string) {
+    match result {
+        Result::Ok(value) => {
+            assert(false, "invalid seek input must not produce Result::Ok")
+        },
+        Result::Err(error) => {
+            assert(json.objectGetString(error as any, "domain") == "fs",
+                   "error domain must be stable")
+            assert(json.objectGetString(error as any, "operation") == "seek",
+                   "error operation must be stable")
+            assert(json.objectGetString(error as any, "code") == expectedCode,
+                   "error code must be stable")
+        },
+        _ => {
+            assert(false, "seekResult must produce a Result variant")
+        }
+    }
+}
+
+func main() -> int {
+    assertError(fs.seekResult(42, 0, "set"), "invalidHandle")
+
+    let path = fs.tempFileChecked("vj-seek-invalid-result-", ".tmp")
+    let opened: Result<any, object> = fs.openResult(path, "w+")
+    match opened {
+        Result::Ok(handle) => {
+            assertError(fs.seekResult(handle, 0, "unsupported"), "invalidArgument")
+            assert(fs.close(handle), "test handle must close successfully")
+        },
+        Result::Err(error) => {
+            assert(false, "temporary file must open before invalid seek test")
+        },
+        _ => {
+            assert(false, "openResult must produce a Result variant")
+        }
+    }
+    assert(fs.deleteChecked(path), "temporary file cleanup must succeed")
+    print("FS_SEEK_RESULT_INVALID_OK")
+    return 0
+}

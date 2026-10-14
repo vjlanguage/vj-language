@@ -1,0 +1,11 @@
+/// P3-04 public std.fs.writeChecked effect propagation: checked writes are mutating and blocking.
+
+import fs from "std.fs"
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-std-fs-write-checked-effect-", ".tmp")
+    assert(fs.writeChecked(path, "write checked"), "the temporary file must accept a checked write")
+    assert(fs.read(path) == "write checked", "the checked write must persist through the real filesystem")
+    assert(fs.deleteChecked(path), "the temporary file must be removed")
+    return 0
+}

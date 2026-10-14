@@ -1,0 +1,9 @@
+// Utility functions module
+
+export func myDefault() {
+    println("myDefault() from utils module");
+}
+
+export func helper() {
+    println("helper() from utils");
+}

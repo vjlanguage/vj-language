@@ -1,0 +1,16 @@
+import { ImportedRecord, makeImportedRecord } from "./namedTypePatternCrossModuleStructHelper"
+
+func classify(value: ImportedRecord) -> int {
+    return match value {
+        ImportedRecord(record) => record.value + 1,
+        _ => 0,
+    }
+}
+
+func main() -> int {
+    assert(classify(makeImportedRecord()) == 42,
+           "cross-module struct named type-pattern mismatch")
+    return 0
+}
+
+main()

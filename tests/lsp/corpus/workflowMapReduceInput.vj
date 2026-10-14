@@ -1,0 +1,18 @@
+activity normalize(value: any, extra: bool) -> int effect local {
+    return 1;
+}
+
+activity mergeValues(left: int, right: int) -> int effect local {
+    return left;
+}
+
+activity consume(value: int) effect local {
+}
+
+func release() {
+    input orderId: int;
+    consume(orderId);
+    map item in records as normalized:
+        normalize(item) with true;
+    reduce normalized with mergeValues as merged
+}

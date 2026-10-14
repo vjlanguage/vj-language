@@ -1,0 +1,32 @@
+import db from "std.db"
+
+func main() -> int {
+    let conn: int = db.connect("sqlite::memory:")
+    assert(conn >= 0, "connect should return a live connection")
+    assert(db.exec(conn, "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)") >= 0,
+           "create table should succeed")
+    assert(db.exec(conn, "INSERT INTO items (name) VALUES ('a')") >= 0,
+           "insert should succeed")
+
+    let rows: int = db.query(conn, "SELECT id, name FROM items")
+    assert(rows >= 0, "query should return a live result")
+    assert(db.next(rows), "result should yield one row")
+    assert(db.getInt(rows, 0) == 1, "row id should be readable")
+    assert(db.getStr(rows, 1) == "a", "row name should be readable")
+    assert(db.resultFree(rows), "resultFree should release the result")
+    assert(!db.resultFree(rows), "resultFree is idempotent at the boundary")
+    assert(!db.next(rows), "next must fail closed after resultFree")
+
+    assert(db.begin(conn), "begin should open a transaction")
+    assert(db.exec(conn, "INSERT INTO items (name) VALUES ('b')") >= 0,
+           "transactional insert should succeed")
+    assert(db.close(conn), "close should release the connection")
+    assert(!db.close(conn), "close is idempotent at the boundary")
+    assert(!db.begin(conn), "begin must fail closed after close")
+    assert(db.exec(conn, "SELECT 1") < 0, "exec must fail closed after close")
+
+    let reopen: int = db.connect("sqlite::memory:")
+    assert(reopen >= 0, "a later connect must still work after cleanup")
+    assert(db.close(reopen), "reopened connection close should succeed")
+    return 0
+}

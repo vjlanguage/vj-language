@@ -1,0 +1,14 @@
+/// Regression: renamed create-only aggregate isolates wrapper-name linkage.
+
+import { App, makeApp } from "./minimalRouteCreateOnlyRenamed";
+
+func identityApp(app: App) -> App {
+    return app;
+}
+
+func main() -> int {
+    let app = makeApp();
+    let roundtrip = identityApp(app);
+    assert(roundtrip.enableLogging == false, "renamed aggregate App wrapper keeps field-safe struct shape");
+    return 0;
+}

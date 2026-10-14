@@ -1,0 +1,30 @@
+import std.math
+
+import { sqrt, pow as power } from "std.math"
+
+struct Point {
+    x: int,
+    y: int,
+}
+
+func identity<T>(value: T) -> T {
+    return value;
+}
+
+func main() -> int {
+    let values = [1, 2, 3];
+    let object = {name: "vj", values: values};
+    let jsonValue = {name: "vj", enabled: true};
+    let point = Point { x: 1, y: 2 };
+    let value = identity<int>(point.x);
+    let maybe: int? = null;
+    let narrowed = maybe ?? 0;
+    let elvis = maybe ?: 1;
+    let name = object?.name;
+    let bag: object = object;
+    let casted = values as [int];
+    if (object.name == jsonValue.name && values[0] == value) {
+        return point.y;
+    }
+    return 0;
+}

@@ -1,0 +1,14 @@
+struct Order {
+    id: int,
+    tags: [string],
+}
+
+activity consume(value: Order) effect external;
+
+activity finish() effect external;
+
+func release() {
+    parallel:
+        consume() with (Order { id: 41, tags: ["priority"] });
+        finish;
+}

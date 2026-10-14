@@ -1,0 +1,48 @@
+/// B06-01: each libuv task-timer completion must expose its await continuation
+/// at the owner microtask checkpoint before the next timer completion.
+
+import eventLoop from "std.eventLoop";
+import promise from "std.promise";
+import task from "std.task";
+
+async func firstTimer() -> int {
+    let handle = task.timer(0);
+    let value = await handle;
+    task.close(handle);
+    println("TIMER_A_CONT");
+    return value as int;
+}
+
+async func secondTimer() -> int {
+    let handle = task.timer(0);
+    let value = await handle;
+    task.close(handle);
+    println("TIMER_B_CONT");
+    return value as int;
+}
+
+async func main() -> int {
+    let first = firstTimer();
+    let second = secondTimer();
+    promise.then(first, (value: any) => {
+        assert((value as int) == 1, "first timer result");
+        println("THEN_A");
+        return null;
+    }, null);
+    promise.then(second, (value: any) => {
+        assert((value as int) == 1, "second timer result");
+        println("THEN_B");
+        return null;
+    }, null);
+
+    let cancelled = task.timer(1000);
+    assert(task.cancel(cancelled), "pending timer cancellation must win");
+    assert(task.isCancelled(cancelled), "cancelled timer state is observable");
+    assert(!task.cancel(cancelled), "duplicate timer cancellation must fail");
+    assert(task.close(cancelled), "cancelled timer closes once");
+    println("CANCELLED_TIMER_OK");
+
+    eventLoop.drainUntilIdle();
+    println("TASK_TIMER_MICROTASK_INTERLEAVING_OK");
+    return 0;
+}

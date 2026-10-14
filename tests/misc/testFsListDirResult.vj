@@ -1,0 +1,53 @@
+import fs from "std.fs"
+import { Result } from "std.result"
+import json from "std.json"
+
+func assertListError(error: any) -> int {
+    assert(json.objectGetString(error, "domain") == "fs", "Result error domain must be stable")
+    assert(json.objectGetString(error, "operation") == "listDir", "Result error operation must be stable")
+    assert(json.objectGetString(error, "code") == "notFound", "missing directory must produce notFound Err")
+    return 1
+}
+
+func main() -> int {
+    let root = fs.tempDirChecked("vj-list-result-")
+    assert(fs.writeChecked(root + "/alpha.txt", "a"), "alpha file should be created")
+    assert(fs.writeChecked(root + "/beta.txt", "b"), "beta file should be created")
+
+    let success: Result<[string], object> = fs.listDirResult(root)
+    mut successObserved = false
+    match success {
+        Result::Ok(entries) => {
+            assert(len(entries) == 2, "directory Result::Ok must carry all entries")
+            successObserved = true
+        },
+        Result::Err(error) => {
+            assert(false, "existing directory must not produce Result::Err")
+        },
+        _ => {
+            assert(false, "filesystem listing must produce a Result variant")
+        }
+    }
+    assert(successObserved, "existing directory must produce Result::Ok")
+    assert(fs.deleteChecked(root + "/alpha.txt"), "alpha file should be deleted")
+    assert(fs.deleteChecked(root + "/beta.txt"), "beta file should be deleted")
+    assert(fs.deleteChecked(root), "temporary directory should be deleted")
+
+    let failure: Result<[string], object> = fs.listDirResult("/vj/path/that/does/not/exist")
+    mut failureObserved = false
+    match failure {
+        Result::Ok(entries) => {
+            assert(false, "missing directory must not produce Result::Ok")
+        },
+        Result::Err(error) => {
+            assert(assertListError(error as any) == 1, "listing Err payload must be inspected")
+            failureObserved = true
+        },
+        _ => {
+            assert(false, "filesystem listing must produce a Result variant")
+        }
+    }
+    assert(failureObserved, "missing directory must produce Result::Err")
+    print("FS_LIST_RESULT_OK")
+    return 0
+}

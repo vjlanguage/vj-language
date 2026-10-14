@@ -1,0 +1,52 @@
+/// VJ - Typed aggregate argument escape through an unknown callable parameter
+
+type Callback = func(int) -> int;
+
+struct NestedValues {
+    values: [int],
+}
+
+struct MixedBox {
+    callback: Callback,
+    marker: int,
+    nested: NestedValues,
+}
+
+type Sink = func(MixedBox) -> int;
+
+func storeThroughUnknown(caller: Sink, value: MixedBox) -> int {
+    return caller(value);
+}
+
+func makeSink(holder: any) -> Sink {
+    return (value: MixedBox) => {
+        holder.value = value;
+        return 1;
+    };
+}
+
+func makeBox(offset: int) -> MixedBox {
+    return MixedBox {
+        callback: (value: int) => value + offset,
+        marker: 47,
+        nested: NestedValues { values: [offset, offset + 1] },
+    };
+}
+
+func main() -> int {
+    let holder = { value: null };
+    let sink = makeSink(holder);
+    let box = makeBox(9);
+    assert(storeThroughUnknown(sink, box) == 1,
+           "typed unknown callee should return the sink result");
+
+    let storedDynamic: any = holder.value;
+    let stored: MixedBox = storedDynamic as MixedBox;
+    assert(stored.callback(5) == 14,
+           "typed aggregate argument stored by an unknown callee must retain its callback");
+    assert(stored.marker == 47,
+           "typed aggregate argument escape must preserve scalar payload");
+    assert(stored.nested.values[0] == 9 && stored.nested.values[1] == 10,
+           "typed aggregate argument escape must preserve nested payload");
+    return 0;
+}

@@ -1,0 +1,86 @@
+import db from "std.db"
+
+func main() {
+    // 1. poolCreate memory sqlite, acquire, exec, release, destroy
+    let pool = db.poolCreate("sqlite::memory:", 1, 4)
+    assert(pool >= 0, "poolCreate failed")
+    assert(db.isPool(pool), "isPool should be true")
+
+    let conn = db.poolAcquire(pool)
+    assert(conn >= 0, "poolAcquire failed")
+
+    let r1 = db.exec(conn, "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)")
+    assert(r1 >= 0, "create table failed")
+
+    let ok1 = db.poolRelease(pool, conn)
+    assert(ok1, "poolRelease failed")
+
+    let destroyed1 = db.poolDestroy(pool)
+    assert(destroyed1, "poolDestroy should succeed with no acquired conns")
+    assert(!db.isPool(pool), "isPool should be false after destroy")
+
+    // 2. acquire, then poolDestroy while held → false; then release+destroy → true
+    let pool2 = db.poolCreate("sqlite::memory:", 1, 4)
+    assert(pool2 >= 0, "poolCreate 2 failed")
+    let conn2 = db.poolAcquire(pool2)
+    assert(conn2 >= 0, "poolAcquire 2 failed")
+
+    let destroyWhileHeld = db.poolDestroy(pool2)
+    assert(!destroyWhileHeld, "poolDestroy should fail while conn acquired")
+
+    let rel2 = db.poolRelease(pool2, conn2)
+    assert(rel2, "poolRelease 2 failed")
+    let destroyed2 = db.poolDestroy(pool2)
+    assert(destroyed2, "poolDestroy 2 should succeed after release")
+
+    // 3. prepare + stmtExecParams insert + stmtFree
+    let pool3 = db.poolCreate("sqlite::memory:", 1, 4)
+    let c3 = db.poolAcquire(pool3)
+    db.exec(c3, "CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT)")
+
+    let insertStmt = db.prepare(c3, "INSERT INTO items (label) VALUES (?)")
+    assert(insertStmt >= 0, "prepare insert failed")
+    assert(db.isStatement(insertStmt), "isStatement should be true")
+
+    let rows = db.stmtExecParams(insertStmt, ["hello"])
+    assert(rows >= 0, "stmtExecParams failed")
+
+    let freed = db.stmtFree(insertStmt)
+    assert(freed, "stmtFree failed")
+    assert(!db.isStatement(insertStmt), "isStatement should be false after free")
+
+    // 4. prepare + stmtQueryParams + next + getStr + resultFree (statement transferred)
+    let queryStmt = db.prepare(c3, "SELECT label FROM items WHERE label = ?")
+    assert(queryStmt >= 0, "prepare query failed")
+
+    let result = db.stmtQueryParams(queryStmt, ["hello"])
+    assert(result >= 0, "stmtQueryParams failed")
+    assert(!db.isStatement(queryStmt), "isStatement false after transfer")
+
+    let hasRow = db.next(result)
+    assert(hasRow, "expected a row")
+    let label = db.getStr(result, 0)
+    assert(label == "hello", "expected 'hello' got: " + label)
+    db.resultFree(result)
+
+    // 5. stmtFree after transfer fails closed / idempotent false
+    let freeAfterTransfer = db.stmtFree(queryStmt)
+    assert(!freeAfterTransfer, "stmtFree after transfer should return false")
+
+    // 6. Existing connect path still works
+    let legacy = db.connect("sqlite::memory:")
+    assert(legacy >= 0, "legacy connect failed")
+    db.exec(legacy, "CREATE TABLE x (v INT)")
+    db.execParams(legacy, "INSERT INTO x (v) VALUES (?)", [42])
+    let lr = db.query(legacy, "SELECT v FROM x")
+    assert(db.next(lr), "legacy next failed")
+    assert(db.getInt(lr, 0) == 42, "legacy getInt failed")
+    db.resultFree(lr)
+    db.close(legacy)
+
+    // Cleanup
+    db.poolRelease(pool3, c3)
+    db.poolDestroy(pool3)
+
+    println("DB_POOL_STATEMENT_OK")
+}

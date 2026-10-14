@@ -1,0 +1,18 @@
+struct Inner {
+    count: int,
+    label: string,
+}
+
+struct Outer {
+    value: Inner,
+}
+
+func makeObject() -> Outer {
+    return Outer { value: Inner { count: 7, label: "ready" } };
+}
+
+func release() {
+    let {value: {count, label}} = makeObject();
+    output countResult from count;
+    output labelResult from label;
+}

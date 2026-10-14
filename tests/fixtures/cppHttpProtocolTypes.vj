@@ -1,0 +1,31 @@
+import { Request as CanonicalRequest, Response as CanonicalResponse } from "std.httpTypes"
+import { ServerConfig, Header, Request, MultipartPart, Response, Handler } from "./cppHttpProtocolFacade"
+import * as bytes from "std.bytes"
+
+struct Route { handler: Handler }
+
+async func respond(request: CanonicalRequest, offset: int) -> CanonicalResponse {
+    if request.method != "POST" { return Response { status: -1, headers: [], body: "bad method" } }
+    if bytes.len(request.bodyBytes) != 3 { return Response { status: -2, headers: [], body: "bad bytes" } }
+    if request.headers[0].name != "content-type" { return Response { status: -3, headers: [], body: "bad header" } }
+    return Response { status: offset + 2, headers: request.headers, body: request.body }
+}
+
+func makeRoute(offset: int) -> Route {
+    return Route { handler: (request: Request) => respond(request, offset) }
+}
+
+async func main() -> int {
+    let config = ServerConfig { host: "127.0.0.1", port: 8080, maxRequestBodyBytes: 1024 }
+    let request = Request {
+        method: "POST", path: "/value", query: "a=1",
+        headers: [Header { name: "content-type", value: "text/plain" }],
+        body: "abc", bodyBytes: bytes.fromString("abc"),
+        multipartParts: [], multipartError: null,
+        remoteAddress: config.host, isSecure: false,
+    }
+    let route = makeRoute(40)
+    let response = await route.handler(request)
+    if response.body != "abc" { return -4 }
+    return response.status
+}

@@ -1,0 +1,21 @@
+struct Entry {
+    payload: object,
+}
+
+struct Envelope {
+    history: [Entry],
+}
+
+func makeFirst() -> Envelope {
+    return Envelope { history: [Entry { payload: {customer: {value: 41}} }] };
+}
+
+func makeDifferent() -> Envelope {
+    return Envelope { history: [Entry { payload: {customer: {value: 42}} }] };
+}
+
+func release() {
+    input position: int;
+    input field: string;
+    publish (makeFirst().history[position].payload[field] != makeDifferent().history[position].payload[field]) as different;
+}

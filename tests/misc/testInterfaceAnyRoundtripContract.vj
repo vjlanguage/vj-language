@@ -1,0 +1,22 @@
+interface Counter {
+    func value() -> int;
+}
+
+struct CounterBox {
+    value: int
+}
+
+impl Counter for CounterBox {
+    func value(self: CounterBox) -> int {
+        return self.value;
+    }
+}
+
+func main() -> int {
+    let counter: Counter = CounterBox { value: 42 };
+    let dynamic: any = counter;
+    let recovered: Counter = dynamic as Counter;
+    assert(recovered.value() == 42,
+           "interface value should preserve dispatch across any roundtrip");
+    return 0;
+}

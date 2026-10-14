@@ -1,0 +1,94 @@
+import string from "std.string";
+import htmlSupport from "vjblog/src/htmlSupport";
+import attributeSupport from "vjblog/src/services/markdownHtmlAttributeSupport";
+
+/// Render results used by Markdown rewrites. This is pure API string
+/// rendering; it is not backed by VJBlog or Express template files.
+export struct MarkdownRenderResult {
+    ok: bool,
+    body: string,
+    errorCode: string,
+    errorMessage: string,
+    resolvedPath: string
+}
+
+func result(body: string, source: string) -> MarkdownRenderResult {
+    return MarkdownRenderResult { ok: true, body: body, errorCode: "", errorMessage: "", resolvedPath: source };
+}
+
+export func emptyResult(source: string) -> MarkdownRenderResult { return result("", source); }
+export func resultBody(value: MarkdownRenderResult) -> string { if value.ok { return value.body; } return ""; }
+export func hasResultBody(value: MarkdownRenderResult) -> bool { return string.len(resultBody(value)) > 0; }
+export func resultBodyOrFallback(value: MarkdownRenderResult, fallback: string) -> string { if hasResultBody(value) { return resultBody(value); } return fallback; }
+
+export func trimTrailingNewlines(value: string) -> string {
+    mut trimmed = value;
+    while string.endsWith(trimmed, "\n") || string.endsWith(trimmed, "\r") { trimmed = string.substring(trimmed, 0, string.len(trimmed) - 1); }
+    return trimmed;
+}
+
+export func appendTemplateResult(out: string, value: MarkdownRenderResult) -> string { return string.concat(out, resultBody(value)); }
+export func appendTemplateResultOrFallback(out: string, value: MarkdownRenderResult, fallback: string) -> string { return string.concat(out, resultBodyOrFallback(value, fallback)); }
+export func appendTemplateResultWithSuffix(out: string, value: MarkdownRenderResult, suffix: string) -> string { if !hasResultBody(value) { return out; } return string.concat(appendTemplateResult(out, value), suffix); }
+export func replaceTextWithTemplateResultSuffix(value: string, search: string, replacement: MarkdownRenderResult, suffix: string) -> string {
+    if !hasResultBody(replacement) || string.len(search) == 0 { return value; }
+    return string.replace(value, search, string.concat(resultBody(replacement), suffix));
+}
+export func removeResultText(value: string, replacement: MarkdownRenderResult) -> string { if !hasResultBody(replacement) { return value; } return string.replace(value, resultBody(replacement), ""); }
+export func removeResultTextWithSuffix(value: string, replacement: MarkdownRenderResult, suffix: string) -> string { if !hasResultBody(replacement) { return value; } return string.replace(value, string.concat(resultBody(replacement), suffix), ""); }
+
+export func orderedListSplitMarkerResult() -> MarkdownRenderResult { return result("<!-- vjblog-ol-split -->", "markdownOrderedListSplitMarker"); }
+export func rawHtmlOmissionCommentResult() -> MarkdownRenderResult { return emptyResult("rawHtmlOmissionComment"); }
+export func markdownMoreSeparatorSourcePatterns() -> [string] {
+    mut patterns: [string] = [];
+    patterns.append("<!--more-->");
+    patterns.append("<!-- more -->");
+    return patterns;
+}
+export func renderMarkdownLineBreakResult() -> MarkdownRenderResult { return result("<br>", "markdownLineBreak"); }
+export func renderMarkdownHorizontalRuleResult() -> MarkdownRenderResult { return result("<hr>", "markdownHorizontalRule"); }
+export func renderMarkdownParagraphResult(contentHtml: string) -> MarkdownRenderResult { return result(string.concat("<p>", string.concat(contentHtml, "</p>")), "markdownParagraph"); }
+export func renderMarkdownParagraphWithNormalizedLineBreaksResult(contentHtml: string) -> MarkdownRenderResult { return renderMarkdownParagraphResult(string.replace(contentHtml, "\n", "<br>\n")); }
+export func renderMarkdownListItemResult(contentHtml: string) -> MarkdownRenderResult { return result(string.concat("<li>", string.concat(contentHtml, "</li>")), "markdownListItem"); }
+export func markdownTaskListClassSourcePatterns() -> [string] {
+    mut patterns: [string] = [];
+    patterns.append(" class=\"contains-task-list\"");
+    patterns.append(" class=\"task-list-item\"");
+    patterns.append(" class=\"task-list-item-checkbox\"");
+    return patterns;
+}
+export func stripTaskListClassesFromOpeningTag(openingTag: string) -> string {
+    mut out = openingTag; let patterns = markdownTaskListClassSourcePatterns(); mut i = 0;
+    while i < (patterns).length { out = string.replace(out, (patterns)[i], ""); i = i + 1; }
+    return out;
+}
+export func renderMarkdownTaskCheckboxResult(checked: bool) -> MarkdownRenderResult {
+    if checked { return result("<input type=\"checkbox\" disabled checked>", "markdownTaskCheckbox"); }
+    return result("<input type=\"checkbox\" disabled>", "markdownTaskCheckbox");
+}
+export func renderNormalizedTaskListInputOpeningTagResult(openingTag: string) -> MarkdownRenderResult {
+    let strippedOpeningTag = stripTaskListClassesFromOpeningTag(openingTag);
+    let inputType = attributeSupport.openingTagAttributeValue(strippedOpeningTag, "type");
+    if inputType != "checkbox" || !attributeSupport.openingTagHasAttribute(strippedOpeningTag, "disabled") { return result(strippedOpeningTag, "markdownTaskCheckbox"); }
+    return renderMarkdownTaskCheckboxResult(attributeSupport.openingTagHasAttribute(strippedOpeningTag, "checked"));
+}
+export func renderMarkdownInlineUploadedMediaResult(kind: string, src: string, title: string) -> MarkdownRenderResult {
+    let safeSrc = htmlSupport.escapeHtml(src); let safeTitle = htmlSupport.escapeHtml(title);
+    if kind == "audio" { return result(string.concat("<audio controls preload=\"metadata\" src=\"", string.concat(safeSrc, string.concat("\" title=\"", string.concat(safeTitle, "\"></audio>")))), "markdownInlineUploadedMedia"); }
+    if kind == "video" { return result(string.concat("<video controls preload=\"metadata\" src=\"", string.concat(safeSrc, string.concat("\" title=\"", string.concat(safeTitle, "\"></video>")))), "markdownInlineUploadedMedia"); }
+    return emptyResult("markdownInlineUploadedMedia");
+}
+export func renderMarkdownExternalLinkResult(href: string, titleAttr: string, innerHtml: string) -> MarkdownRenderResult {
+    let safeHref = htmlSupport.escapeHtml(href); let safeTitle = htmlSupport.escapeHtml(titleAttr); mut title = "";
+    if string.len(titleAttr) > 0 { title = string.concat(" title=\"", string.concat(safeTitle, "\"")); }
+    return result(string.concat("<a href=\"", string.concat(safeHref, string.concat("\"", string.concat(title, string.concat(" target=\"_blank\" rel=\"noreferrer\">", string.concat(innerHtml, "</a>")))))), "markdownExternalLink");
+}
+export func renderMarkdownImageTagResult(src: string, alt: string, titleAttr: string, showReferrerPolicy: bool) -> MarkdownRenderResult {
+    let safeSrc = htmlSupport.escapeHtml(src); let safeAlt = htmlSupport.escapeHtml(alt); let safeTitle = htmlSupport.escapeHtml(titleAttr); mut title = ""; mut referrer = "";
+    if string.len(titleAttr) > 0 { title = string.concat(" title=\"", string.concat(safeTitle, "\"")); }
+    if showReferrerPolicy { referrer = " referrerpolicy=\"no-referrer\""; }
+    return result(string.concat("<img src=\"", string.concat(safeSrc, string.concat("\" alt=\"", string.concat(safeAlt, string.concat("\"", string.concat(title, string.concat(" loading=\"lazy\" decoding=\"async\"", string.concat(referrer, ">")))))))), "markdownImageTag");
+}
+export func renderMarkdownHeadingTagResult(tagName: string, headingId: string, contentHtml: string) -> MarkdownRenderResult {
+    return result(string.concat("<", string.concat(tagName, string.concat(" id=\"", string.concat(headingId, string.concat("\">", string.concat(contentHtml, string.concat("</", string.concat(tagName, ">")))))))), "markdownHeadingTag");
+}

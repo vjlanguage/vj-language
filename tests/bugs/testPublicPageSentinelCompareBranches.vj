@@ -1,0 +1,61 @@
+import json from "std/json";
+import { Request, createRequest } from "vj-express/request";
+import { configFromRoot } from "vjblog/config/app";
+import settingsRepo from "vjblog/src/db/repositories/settings";
+import publishedPageRequestSupport from "vjblog/src/public/publishedPageRequestSupport";
+import errorPageRequestSupport from "vjblog/src/public/errorPageRequestSupport";
+import pageProcess from "vjblog/src/public/processes/pages";
+
+func requestFor(path: string) -> Request {
+    return createRequest(json.parseObject(
+        "{\"method\":\"GET\",\"uri\":\"" + path + "\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}"
+    ));
+}
+
+func assertRequestFields(request: any, expectedTemplateName: string, expectedTitle: string, label: string) -> void {
+    assert(json.readObjectText(request, "contentType") == "text/html; charset=utf-8", label + " keeps contentType");
+    assert(json.readObjectText(request, "contentTemplateName") == expectedTemplateName, label + " keeps content template name");
+    let pageModel = json.objectGetObject(request, "pageModel");
+    assert(json.readObjectText(pageModel, "headTitle") == expectedTitle, label + " keeps page headTitle");
+    let shellModel = json.objectGetObject(request, "shellModel");
+    assert(json.readObjectText(shellModel, "siteTitle") == "VJ Blog", label + " keeps shell siteTitle");
+}
+
+func main() -> int {
+    let config = configFromRoot("/Users/linkworld01/lab/vj/vjblog");
+    let settings = settingsRepo.loadBaseline(config.dbUrl);
+
+    let missingAboutManagedRequest = publishedPageRequestSupport.buildAboutPageRenderRequest(
+        requestFor("/about"),
+        config.dbUrl,
+        "VJ Blog",
+        settings
+    );
+    assert(missingAboutManagedRequest == "{}", "missing about managed request still returns string sentinel");
+
+    let fallbackRequest = publishedPageRequestSupport.buildAboutFallbackRenderRequest(
+        requestFor("/about"),
+        config.dbUrl,
+        "VJ Blog",
+        settings
+    );
+    assertRequestFields(fallbackRequest, "public/about/index", "About | VJ Blog", "about fallback after sentinel compare");
+
+    let missingPageRequest = publishedPageRequestSupport.buildPublicPageRouteRenderRequest(
+        requestFor("/page/about"),
+        config.dbUrl,
+        "VJ Blog",
+        settings,
+        "about"
+    );
+    assert(missingPageRequest == "{}", "missing public page request still returns string sentinel");
+
+    let errorRequest = errorPageRequestSupport.buildStaticErrorRenderRequest(
+        "VJ Blog",
+        pageProcess.missingPageTitle(),
+        pageProcess.missingPageMessage(),
+        settings
+    );
+    assertRequestFields(errorRequest, "public/error/index", "Page not found | VJ Blog", "error request after sentinel compare");
+    return 0;
+}

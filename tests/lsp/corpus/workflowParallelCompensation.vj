@@ -1,0 +1,14 @@
+activity apply(value: any) -> int effect external;
+
+activity undo(value: any) effect external;
+
+activity explode() effect external;
+
+func release() {
+    parallel:
+        map item in records as normalized limit 1:
+            apply(item);
+            compensate:
+                undo(item);
+        explode();
+}

@@ -1,0 +1,21 @@
+/// P3-04 public std.fs flushResult effect propagation: checked mutation is explicit.
+
+import std.fs as fs
+import { Result } from "std.result"
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-std-fs-flush-result-effect-", ".tmp")
+    let handle = fs.open(path, "w")
+    assert(fs.writeChunk(handle, "chunk") == 5,
+           "flushResult fixture must seed the temporary file")
+    let result: Result<bool, object> = fs.flushResult(handle)
+    assert(match result {
+        Result::Ok(flushed) => flushed,
+        _ => false,
+    }, "flushResult must return Result::Ok(true) for a real file")
+    assert(fs.close(handle), "flushResult fixture handle must close")
+    assert(fs.readChecked(path) == "chunk",
+           "flushResult must preserve the exact payload")
+    assert(fs.deleteChecked(path), "the temporary file must be removed")
+    return 0
+}

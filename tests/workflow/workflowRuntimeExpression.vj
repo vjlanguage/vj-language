@@ -1,0 +1,10 @@
+func increment(value: int) -> int {
+    return value + 1;
+}
+
+activity consume(value: int) effect external;
+
+func release() {
+    input orderId: int;
+    consume(increment(orderId));
+}

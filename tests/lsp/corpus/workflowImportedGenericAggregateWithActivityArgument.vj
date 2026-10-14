@@ -1,0 +1,7 @@
+import { identity } from "./workflowImportedGenericRuntimeSinkHelper"
+
+activity consume(value: any) effect external;
+
+func release() {
+    consume() with identity<object>({value: 41});
+}

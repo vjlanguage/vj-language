@@ -1,0 +1,10 @@
+import io from "std.io"
+// Complete checking includes this uncalled body. Float execution is outside this fixture.
+func numericContract() -> int {
+    mut destination: float = 0.0
+    let direct: int = (destination = ((7)))
+    let present: int? = 11
+    let selected: int = (destination = ((present ?? 2)))
+    return direct + selected
+}
+func main() -> int { io.print("NUMERIC_ASSIGNMENT_SEMANTIC_PASS"); return 0; }

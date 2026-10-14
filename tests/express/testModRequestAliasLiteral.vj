@@ -1,0 +1,41 @@
+/// Regression: imported public struct alias supports local literal construction and field reads.
+
+import { Request, RequestRoute } from "./modRequestAliasLiteralFixture";
+import json from "std/json";
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func main() -> int {
+    let req = Request {
+        method: "GET",
+        path: "/alias",
+        query: "",
+        queryParams: json.object(),
+        body: "",
+        bodyValue: null,
+        headers: json.object(),
+        connId: 1,
+        serverId: 2,
+        params: [],
+        cookies: json.object(),
+        ip: "127.0.0.1",
+        hostname: "localhost",
+        protocol: "http",
+        secure: false,
+        baseUrl: "",
+        routePath: "",
+        route: RequestRoute {
+            method: "",
+            path: "",
+            direct: false
+        },
+        originalUrl: "/alias"
+    };
+
+    expectEqual("request alias literal path read", req.path, "/alias");
+    expectEqual("request alias literal method read", req.method, "GET");
+    return 0;
+}
+

@@ -1,0 +1,27 @@
+interface Readable<T> {
+    func read(value: T) -> T;
+}
+
+interface NamedReadable<T> : Readable<T> {
+    readonly name: string;
+}
+
+struct Box<T> {
+    value: T,
+    readonly name: string,
+}
+
+impl<T> NamedReadable<T> for Box<T> {
+    func read(value: T) -> T {
+        return value;
+    }
+}
+
+func main() -> int {
+    let box: Box<int> = Box { value: 42, name: "answer" };
+    assert(box.read(42) == 42, "generic inherited interface method contract")
+    assert(box.name == "answer", "readonly interface field contract")
+    return 0
+}
+
+main()

@@ -1,0 +1,53 @@
+interface Speaker {
+    func speak() -> string;
+}
+
+interface Counter {
+    func value() -> int;
+}
+
+struct Dog {
+    name: string
+}
+
+struct SpeakerBox {
+    speaker: Speaker
+}
+
+struct CounterBox {
+    value: int
+}
+
+impl Speaker for Dog {
+    func speak(self: Dog) -> string {
+        return self.name;
+    }
+}
+
+impl Counter for CounterBox {
+    func value(self: CounterBox) -> int {
+        return self.value;
+    }
+}
+
+func consume(speaker: Speaker) -> string {
+    return speaker.speak();
+}
+
+func makeCounter() -> Counter {
+    let counter: CounterBox = CounterBox { value: 42 };
+    return counter;
+}
+
+func main() -> int {
+    let dog: Dog = Dog { name: "Milo" };
+    let speaker: Speaker = dog;
+    let result: string = consume(speaker);
+    assert(result == "Milo", "interface call-only parameter should dispatch");
+    let returnedCounter: Counter = makeCounter();
+    assert(returnedCounter.value() == 42, "interface return should preserve receiver");
+    let box: SpeakerBox = SpeakerBox { speaker: dog };
+    let fieldResult: string = box.speaker.speak();
+    assert(fieldResult == "Milo", "interface field should preserve receiver");
+    return 0;
+}

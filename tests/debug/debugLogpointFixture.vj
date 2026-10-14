@@ -1,0 +1,8 @@
+func main() -> int {
+    mut x = 7;
+    // Logpoint lands here; should emit Output and not stop.
+    let probe = x;
+    // Real breakpoint for rendezvous after the logpoint.
+    let done = probe;
+    return done;
+}

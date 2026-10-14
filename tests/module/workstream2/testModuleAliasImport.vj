@@ -1,0 +1,7 @@
+import aliasSupport from "./moduleAliasSupport";
+
+func main() -> int {
+    let value = aliasSupport.aliasSupportValue();
+    assert(value == 42, "module alias import should resolve exported entrypoints without compile-on-reference fallback");
+    return 0;
+}

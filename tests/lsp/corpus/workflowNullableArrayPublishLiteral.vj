@@ -1,0 +1,3 @@
+func release() {
+    publish [41, null, 42] as published;
+}

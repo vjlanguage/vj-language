@@ -1,0 +1,6 @@
+// Intentional dependency failure for VLDD-003 span attribution.
+export func badNarrow() -> int {
+    let o: object = { n: 1 }
+    let x: int = o.n
+    return x
+}

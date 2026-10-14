@@ -1,0 +1,25 @@
+import string from "std.string";
+
+func collectParts(count: int, fragment: string) -> string {
+    if count < 0 { return "skip"; }
+    mut result = "";
+    for i in 0..count {
+        result = string.concat(result, fragment);
+        if i == 2 { return result; }
+        result = string.concat(result, "!\0");
+    }
+    return result;
+}
+
+func main() -> int {
+    let invoke: any = collectParts;
+    for i in 0..300 {
+        assert(invoke(-1, "é") == "skip", "return before accumulation initialization");
+        assert(collectParts(0, "é") == "", "zero-iteration materialization");
+        assert(collectParts(2, "é") == "é!\0é!\0", "binary fragments at loop exit");
+        assert(invoke(5, "é") == "é!\0é!\0é", "early return materializes the current prefix");
+    }
+    return 0;
+}
+
+main();

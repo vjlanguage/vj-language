@@ -1,0 +1,25 @@
+/// Cross-module helper for Stage Four tool product (VJLANG-LT-036.2).
+import fs from "std.fs"
+import string from "std.string"
+
+export func scanOne(filePath: string) -> string {
+    if !fs.exists(filePath) {
+        throw "TOOL-IO-001 missing: " + filePath
+    }
+    let size = fs.fileSize(filePath)
+    if size <= 0 {
+        throw "TOOL-PARSE-001 empty: " + filePath
+    }
+    return "ok:" + filePath + ":" + string.str(size)
+}
+
+export func formatToolExit(failed: int) -> int {
+    if failed > 0 {
+        return 1
+    }
+    return 0
+}
+
+export func toolDiagCode() -> string {
+    return "TOOL-IO-001"
+}

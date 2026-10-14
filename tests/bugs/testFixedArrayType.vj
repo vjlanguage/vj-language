@@ -1,0 +1,5 @@
+func main() -> int {
+    let values: [int; 3] = [1, 2, 3]
+    assert(len(values) == 3, "fixed array should preserve its declared length")
+    return 0
+}

@@ -1,0 +1,8 @@
+import { ImportedAddress as Address } from "./workflowImportedAddressSchema"
+
+export struct ImportedCustomer {
+    id: int,
+    active: bool,
+    address: Address,
+    tags: [string],
+}

@@ -1,0 +1,13 @@
+/// Regression: a user lifecycle hook must not shadow compiler global preparation.
+
+import string from "std/string";
+
+mut preparedValue = "";
+
+func __vj_prepare() {
+}
+
+func main() -> int {
+    assert(string.len(preparedValue) == 0, "global preparation must preserve the string value");
+    return 0;
+}

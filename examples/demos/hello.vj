@@ -1,0 +1,58 @@
+import io from "std.io"
+import string from "std.string"
+
+func main() {
+    let mut x = 42;
+    x += 5;
+    x++;
+    let name = "Alice";
+    let pi = 3.14159;
+    let floatSum = 1.5 + 2.5;
+    let mut fraction = 4.0;
+    fraction *= 1.5;
+    fraction /= 3.0;
+    let 变量 = 100;
+    io.print(string.concat("变量 ", string.fromInt(变量)));
+    io.print(name);
+    io.print("3.14159");
+    if floatSum == 4.0 {
+        io.print("Float arithmetic ok");
+    } else {
+        io.print("Float arithmetic failed");
+    }
+    if fraction == 2.0 {
+        io.print("Float compound arithmetic ok");
+    }
+    if x > 0 {
+        io.print("Positive");
+    } else {
+        io.print("Negative or zero");
+    }
+    let hexVal = 0xFF;
+    let binVal = 0b1010;
+    let octVal = 0o755;
+    let bigNum = 1_000_000;
+    let message = "Unicode support";
+    let sum = x + 10;
+    let product = x * 2;
+    let mut compound = 8;
+    compound *= 3;
+    compound /= 2;
+    compound %= 5;
+    if compound == 2 {
+        io.print("Compound arithmetic ok");
+    }
+    io.print(string.fromInt(hexVal));
+    io.print(string.fromInt(binVal));
+    io.print(string.fromInt(octVal));
+    io.print(string.fromInt(bigNum));
+    io.print(message);
+    io.print(string.fromInt(sum));
+    io.print(string.fromInt(product));
+    for i in 0..3 {
+        io.print(string.fromInt(i));
+    }
+    for (let mut j = 0; j < 3; j++) {
+        io.print(string.fromInt(j));
+    }
+}

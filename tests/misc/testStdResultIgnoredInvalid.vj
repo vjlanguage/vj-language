@@ -1,0 +1,12 @@
+/// Negative P3-01 ignored-result fixture: a bare Result expression is invalid.
+
+import { Result } from "std.result"
+
+func produceResult() -> Result<int, string> {
+    return Result::Err("retry")
+}
+
+func main() -> int {
+    produceResult()
+    return 0
+}

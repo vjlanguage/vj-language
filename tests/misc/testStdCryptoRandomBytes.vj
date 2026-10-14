@@ -1,0 +1,25 @@
+import std.bytes as bytes
+import std.crypto as crypto
+
+func main() {
+    // Generate 16 cryptographic random bytes
+    let b = crypto.randomBytes(16)
+    assert(bytes.isBytes(b), "randomBytes(16) should return Bytes")
+    assert(bytes.len(b) == 16, "randomBytes(16) length should be 16")
+
+    // Length 0 → empty bytes
+    let empty = crypto.randomBytes(0)
+    assert(bytes.isBytes(empty), "randomBytes(0) should return Bytes")
+    assert(bytes.len(empty) == 0, "randomBytes(0) length should be 0")
+
+    // Negative length → null
+    let bad = crypto.randomBytes(-1)
+    assert(bad == null, "randomBytes(-1) should return null")
+
+    // Larger buffer
+    let big = crypto.randomBytes(64)
+    assert(bytes.isBytes(big), "randomBytes(64) should return Bytes")
+    assert(bytes.len(big) == 64, "randomBytes(64) length should be 64")
+
+    println("CRYPTO_RANDOM_BYTES_OK")
+}

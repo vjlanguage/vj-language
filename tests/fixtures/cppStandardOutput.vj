@@ -1,0 +1,6 @@
+import io from "std.io"
+func main() -> int {
+    io.write("VJ_IO_A");
+    io.print("VJ_IO_B");
+    return 23;
+}

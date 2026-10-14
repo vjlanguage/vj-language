@@ -1,0 +1,11 @@
+/// P3-04 public std.fs.tempFileChecked effect propagation: checked creation consumes a resource.
+
+import std.fs as fs
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-std-fs-temp-file-checked-effect-", ".tmp")
+    assert(path != "", "tempFileChecked must return a real temporary-file path")
+    assert(fs.exists(path), "tempFileChecked must create a real filesystem entry")
+    assert(fs.deleteChecked(path), "the caller-owned temporary file must be removed")
+    return 0
+}

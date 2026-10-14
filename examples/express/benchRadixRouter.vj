@@ -1,0 +1,207 @@
+/// Benchmark: Linear Router vs Radix Tree Router
+/// Compare O(n) linear scan vs O(log n) radix tree lookup
+/// Run with: ./<artifact-root>/bin/vj run examples/express/benchRadixRouter.vj
+
+import time from "std/time";
+import string from "std/string";
+import { Request } from "stdlib/express/request";
+import { Response } from "stdlib/express/response";
+import { Router, createRouter, addRouteFn, matchRouteInfo } from "stdlib/express/router";
+import { radixSearch, routerToRadix } from "stdlib/express/radixRouter";
+
+func benchmarkHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.conn_id;
+}
+
+/// Generate test routes
+func generateRoutes(count: int) -> Router {
+    let router = createRouter();
+    let i = 0;
+
+    // Add varied routes to simulate real application
+    while i < count {
+        let path = "/api/v1/resource";
+        path = string.concat(path, string.str(i));
+        path = string.concat(path, "/:id/action");
+
+        let methodIdx = i % 4;
+        let method = "GET";
+        if methodIdx == 1 {
+            method = "POST";
+        } else if methodIdx == 2 {
+            method = "PUT";
+        } else if methodIdx == 3 {
+            method = "DELETE";
+        }
+
+        router = addRouteFn(router, method, path, benchmarkHandler);
+        i = i + 1;
+    }
+
+    return router;
+}
+
+/// Benchmark linear router
+func benchLinearRouter(router: Router, iterations: int) -> int {
+    let start = time.now();
+    let i = 0;
+
+    while i < iterations {
+        // Search for routes at beginning, middle, and end
+        let earlyPath = "/api/v1/resource5/123/action";
+        let middleIdx = router.routeCount / 2;
+        let middlePath = "/api/v1/resource";
+        middlePath = string.concat(middlePath, string.str(middleIdx));
+        middlePath = string.concat(middlePath, "/456/action");
+
+        let lateIdx = router.routeCount - 10;
+        if lateIdx < 0 {
+            lateIdx = 0;
+        }
+        let latePath = "/api/v1/resource";
+        latePath = string.concat(latePath, string.str(lateIdx));
+        latePath = string.concat(latePath, "/789/action");
+
+        let r1 = matchRouteInfo(router, "GET", earlyPath);
+        let r2 = matchRouteInfo(router, "POST", middlePath);
+        let r3 = matchRouteInfo(router, "DELETE", latePath);
+
+        i = i + 1;
+    }
+
+    let end = time.now();
+    return end - start;
+}
+
+/// Benchmark radix tree router
+func benchRadixRouter(tree: any, iterations: int, routeCount: int) -> int {
+    let start = time.now();
+    let i = 0;
+
+    while i < iterations {
+        // Same searches as linear router
+        let earlyPath = "/api/v1/resource5/123/action";
+        let middleIdx = routeCount / 2;
+        let middlePath = "/api/v1/resource";
+        middlePath = string.concat(middlePath, string.str(middleIdx));
+        middlePath = string.concat(middlePath, "/456/action");
+
+        let lateIdx = routeCount - 10;
+        if lateIdx < 0 {
+            lateIdx = 0;
+        }
+        let latePath = "/api/v1/resource";
+        latePath = string.concat(latePath, string.str(lateIdx));
+        latePath = string.concat(latePath, "/789/action");
+
+        let r1 = radixSearch(tree, "GET", earlyPath);
+        let r2 = radixSearch(tree, "POST", middlePath);
+        let r3 = radixSearch(tree, "DELETE", latePath);
+
+        i = i + 1;
+    }
+
+    let end = time.now();
+    return end - start;
+}
+
+/// Print benchmark results
+func printResults(routeCount: int, iterations: int, linearMs: int, radixMs: int) {
+    println("========================================");
+    println("Router Performance Benchmark");
+    println("========================================");
+    println("");
+
+    let routesStr = string.concat("Routes: ", string.str(routeCount));
+    println(routesStr);
+
+    let iterStr = string.concat("Iterations: ", string.str(iterations));
+    println(iterStr);
+
+    println("");
+    println("Results:");
+    println("--------");
+
+    let linearStr = string.concat("Linear Router (O(n)): ", string.str(linearMs));
+    linearStr = string.concat(linearStr, " ms");
+    println(linearStr);
+
+    let radixStr = string.concat("Radix Router (O(log n)): ", string.str(radixMs));
+    radixStr = string.concat(radixStr, " ms");
+    println(radixStr);
+
+    println("");
+
+    if radixMs > 0 {
+        let speedup = (linearMs * 100) / radixMs;
+        let speedupStr = string.concat("Speedup ratio (linear/radix * 100): ", string.str(speedup));
+        speedupStr = string.concat(speedupStr, "%");
+        println(speedupStr);
+
+        let improvement = ((linearMs - radixMs) * 100) / linearMs;
+        let improveStr = string.concat("Improvement: ", string.str(improvement));
+        improveStr = string.concat(improveStr, "%");
+        println(improveStr);
+    }
+
+    println("");
+}
+
+/// Run benchmarks with different route counts
+func runBenchmarks() {
+    println("Building test routers...");
+    println("");
+
+    // Start with a smaller test to avoid VM issues
+    let counts = [10, 50, 100];
+    let iterations = 100;  // Reduced iterations
+
+    let i = 0;
+    while i < 3 {  // Fixed size instead of _array_len()
+        let count = 10;
+        if i == 1 {
+            count = 50;
+        } else if i == 2 {
+            count = 100;
+        }
+
+        println("========================================");
+        let countStr = string.concat("Testing with ", string.str(count));
+        countStr = string.concat(countStr, " routes");
+        println(countStr);
+        println("========================================");
+
+        // Generate routes
+        let router = generateRoutes(count);
+
+        println("Converting router to radix tree...");
+        let tree = routerToRadix(router);
+        println("Conversion complete!");
+
+        // Run benchmarks
+        println("Running linear router benchmark...");
+        let linearMs = benchLinearRouter(router, iterations);
+
+        println("Running radix router benchmark...");
+        let radixMs = benchRadixRouter(tree, iterations, count);
+
+        // Print results
+        printResults(count, iterations, linearMs, radixMs);
+
+        i = i + 1;
+    }
+
+}
+
+/// Main entry point
+func main() {
+    println("VJ Express - Router Performance Benchmark");
+    println("");
+
+    runBenchmarks();
+
+    println("Benchmark complete!");
+}
+
+main();

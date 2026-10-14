@@ -1,0 +1,12 @@
+import { ImportedCounter } from "./comptimeImportedMethodHelper"
+
+func main() -> int {
+    let defaulted = comptime (ImportedCounter { value: 3 }).pack();
+    let explicit = comptime (ImportedCounter { value: 3 }).pack<string>("generic");
+    assert(defaulted.base == 3 && defaulted.value == 2 && defaulted.values[0] == 2,
+           "imported comptime generic method applies its default type")
+    assert(explicit.base == 3 && explicit.value == "generic" &&
+               explicit.values[0] == "generic",
+           "imported comptime generic method accepts an explicit type")
+    return 0;
+}

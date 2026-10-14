@@ -1,0 +1,2 @@
+// Note: std.io module removed - use global I/O functions
+func main() { println("Hello"); }

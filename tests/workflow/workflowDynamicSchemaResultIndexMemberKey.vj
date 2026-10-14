@@ -1,0 +1,21 @@
+struct Entry {
+    payload: object,
+}
+
+struct Envelope {
+    history: [Entry],
+}
+
+func makeEnvelope() -> Envelope {
+    return Envelope { history: [Entry { payload: {customer: [{value: 42}]} }] };
+}
+
+func release() {
+    input position: int;
+    input field: string;
+    input other: int;
+    input tail: string;
+    output selected from makeEnvelope().history[position].payload[field][other][tail];
+    publish makeEnvelope().history[position].payload[field][other][tail] as published;
+    artifact packaged from makeEnvelope().history[position].payload[field][other][tail];
+}

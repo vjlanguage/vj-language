@@ -1,0 +1,8 @@
+async func child() -> int {
+    return 41;
+}
+
+async func main() -> int {
+    let pending = child();
+    return (await pending) + 1;
+}

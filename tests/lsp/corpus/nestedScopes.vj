@@ -1,0 +1,8 @@
+func buildValue(seed: int) {
+    let value = seed;
+    if value > 0 {
+        let nested = value + 1;
+        return nested;
+    }
+    return value;
+}

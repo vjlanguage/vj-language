@@ -1,0 +1,9 @@
+import { helperSuffix } from "./helperOnlyImplicitSupport";
+
+func buildValue() {
+    return 40 + helperSuffix()
+}
+
+export func helperOnlyImplicitResult() -> int {
+    return buildValue()
+}

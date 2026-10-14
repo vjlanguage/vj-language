@@ -1,0 +1,16 @@
+import { ImportedEnvelope as Envelope } from "./importedGenericSchema"
+
+struct Order {
+    id: int,
+}
+
+func makeEnvelope() -> Envelope<Order> {
+    return Envelope { value: Order { id: 41 }, history: [Order { id: 42 }, Order { id: 43 }] };
+}
+
+func release() {
+    input position: int;
+    output selected from makeEnvelope().history[position].id;
+    publish makeEnvelope().history[position].id as published;
+    artifact packaged from makeEnvelope().history[position].id;
+}

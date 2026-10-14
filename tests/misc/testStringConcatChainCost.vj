@@ -1,0 +1,40 @@
+import string from "std.string";
+import env from "std.env";
+
+// Mirrors the four append operations used by response header serialization.
+// Keep the source operation visible to both VM tiers and the native compiler.
+func renderHeaderChain(count: int, key: string, value: string) -> string {
+    mut result = "";
+    for i in 0..count {
+        result = string.concat(result, key);
+        result = string.concat(result, ": ");
+        result = string.concat(result, value);
+        result = string.concat(result, "\r\n");
+    }
+    return result;
+}
+
+func main() -> int {
+    let size = env.get("VJ_CONCAT_CHAIN_HEADERS");
+    mut count = 4;
+    if size == "16" { count = 16; }
+    else if size == "64" { count = 64; }
+    else { assert(size == "" || size == "4", "supported header count"); }
+    let repetitions = env.get("VJ_CONCAT_CHAIN_ROUNDS");
+    mut rounds = 100;
+    if repetitions == "200" { rounds = 200; }
+    else if repetitions == "2000" { rounds = 2000; }
+    else { assert(repetitions == "" || repetitions == "100", "supported repetition count"); }
+    mut last = "";
+    for i in 0..rounds {
+        last = renderHeaderChain(count, "x-test", "value");
+    }
+    assert(string.len(last) == count * 15, "exact serialized size");
+    for i in 0..count {
+        assert(string.substring(last, i * 15, (i + 1) * 15) == "x-test: value\r\n",
+               "every header line preserves bytes and separators");
+    }
+    return 0;
+}
+
+main();

@@ -1,0 +1,15 @@
+import { answer } from "./validModule"
+
+func shadowedValue() -> int {
+    let value = 1;
+    if true {
+        let value = 2;
+        return value;
+    }
+    return value;
+}
+
+func shadowedImport() -> int {
+    let answer = 1;
+    return answer;
+}

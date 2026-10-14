@@ -1,0 +1,5 @@
+import { aliasLeafValue } from "./moduleAliasLeaf";
+
+export func aliasSupportValue() -> int {
+    return aliasLeafValue() + 3;
+}

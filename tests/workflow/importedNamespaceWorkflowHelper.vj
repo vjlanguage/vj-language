@@ -1,0 +1,11 @@
+export func makeValue() -> int {
+    return 7;
+}
+
+export func isApproved() -> bool {
+    return true;
+}
+
+export func isApprovedFor(value: int) -> bool {
+    return value > 0;
+}

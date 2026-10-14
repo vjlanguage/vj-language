@@ -1,0 +1,29 @@
+/// Regression: imported struct-return values must keep their exact field layout
+/// after binding to a local variable.
+
+import { Request } from "stdlib/express/request";
+import { Response } from "stdlib/express/response";
+import { createRouter, addRouteFn } from "stdlib/express/router";
+import { routeDirectHandlerNameAt, routeRecordAt } from "stdlib/express/routerCore";
+
+func getUser(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func main() -> int {
+    let router = createRouter();
+    let routed = addRouteFn(router, "GET", "/users/:id", getUser);
+
+    let direct = routeRecordAt(routed, 0);
+    assert(direct.present, "direct route record is present");
+    assert(direct.method == "GET", "direct route record keeps method");
+    assert(routeDirectHandlerNameAt(routed, 0) == "getUser", "direct route record derives direct handler name");
+
+    let local = routeRecordAt(routed, 0);
+    assert(local.present, "local route record is present");
+    assert(routeDirectHandlerNameAt(routed, 0) == "getUser", "local route record derives direct handler name");
+    assert(local.path == "/users/:id", "local route record keeps path");
+    return 0;
+}
+

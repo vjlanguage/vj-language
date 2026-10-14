@@ -1,0 +1,20 @@
+interface Transform<T> {
+    func apply(value: T) -> T;
+}
+
+struct Counter<T> {
+    value: T
+}
+
+impl<T> Transform<T> for Counter<T> {
+    func apply(value: T) -> T {
+        return value;
+    }
+}
+
+func main() -> int {
+    let concrete: Counter<int> = Counter { value: 42 };
+    let counter: Transform<int> = concrete;
+    assert(counter.apply(9) == 9, "generic interface dispatch should preserve specialization");
+    return 0;
+}

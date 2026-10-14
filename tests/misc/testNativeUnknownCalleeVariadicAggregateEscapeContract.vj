@@ -1,0 +1,54 @@
+/// VJ - Aggregate escape through a variadic unknown callee parameter
+
+type Callback = func(int) -> int;
+
+struct NestedValues {
+    values: [int],
+}
+
+struct MixedBox {
+    callback: Callback,
+    marker: int,
+    nested: NestedValues,
+}
+
+type VariadicSink = func(holder: any, rest: any...) -> int;
+
+func makeVariadicSink(holder: any) -> VariadicSink {
+    return (first: any, rest: any...) => {
+        assert(rest[1] == "tail", "variadic sink must preserve the scalar tail value");
+        holder.value = rest[0];
+        return 1;
+    };
+}
+
+func forwardVariadic(caller: VariadicSink, holder: any, value: any) -> int {
+    return caller(holder, value, "tail");
+}
+
+func makeBox(offset: int) -> MixedBox {
+    return MixedBox {
+        callback: (value: int) => value + offset,
+        marker: 47,
+        nested: NestedValues { values: [offset, offset + 1] },
+    };
+}
+
+func main() -> int {
+    let holder = { value: null };
+    let box = makeBox(9);
+    let dynamic: any = box;
+    let sink = makeVariadicSink(holder);
+    assert(forwardVariadic(sink, holder, dynamic) == 1,
+           "variadic aggregate sink should return the sink result");
+
+    let storedDynamic: any = holder.value;
+    let stored: MixedBox = storedDynamic as MixedBox;
+    assert(stored.callback(5) == 14,
+           "variadic aggregate argument escape must retain its callback");
+    assert(stored.marker == 47,
+           "variadic aggregate argument escape must preserve scalar payload");
+    assert(stored.nested.values[0] == 9 && stored.nested.values[1] == 10,
+           "variadic aggregate argument escape must preserve nested payload");
+    return 0;
+}

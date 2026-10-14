@@ -1,0 +1,9 @@
+import std.fs as fs
+
+async func invalidPublicBlockingCall() -> bool {
+    return fs.mkdirAll("/tmp/vj-async-mkdir-all-invalid/nested")
+}
+
+func main() -> int {
+    return 0
+}

@@ -1,0 +1,50 @@
+func declarationFlow() -> int {
+    let initialValue = 4
+    let mut totalValue = initialValue
+    const adjustmentValue: int = 2
+    totalValue = totalValue + adjustmentValue
+
+    {
+        let nestedValue = 3
+        totalValue = totalValue + nestedValue
+    }
+
+    if totalValue > 0 {
+        let branchValue = 4
+        totalValue = totalValue + branchValue
+    }
+
+    for (let mut loopValue = 0; loopValue < 2; loopValue = loopValue + 1) {
+        let iterationValue = loopValue
+        totalValue = totalValue + iterationValue
+    }
+
+    try {
+        let tryValue = totalValue
+        if tryValue > 0 {
+            throw "declaration"
+        }
+    }
+    catch (errorValue: string) {
+        let recoveredValue = adjustmentValue
+        if errorValue == "declaration" {
+            totalValue = totalValue + recoveredValue
+        }
+    }
+
+    return totalValue
+}
+
+func declarationWithPatterns() -> int {
+    let values = [5, 6, 7]
+    let [firstValue, _, ...restValues] = values
+    return firstValue + restValues[0]
+}
+
+func main() -> int {
+    assert(declarationFlow() == 16,
+           "declaration statements preserve scoped control flow")
+    assert(declarationWithPatterns() == 12,
+           "declaration statements preserve destructuring patterns")
+    return 0
+}

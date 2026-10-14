@@ -1,0 +1,21 @@
+struct Holder<T> {
+    value: T
+}
+
+func increment(value: int) -> int {
+    return value + 1
+}
+
+func identity<T>(value: T) -> T {
+    return value
+}
+
+func main() -> int {
+    let numbers = identity(Holder { value: [4, 5] })
+    let callback = identity(Holder { value: increment })
+    assert(numbers.value[0] == 4, "generic literal inference preserves array T")
+    assert(callback.value(8) == 9, "generic literal inference preserves function T")
+    return 0
+}
+
+main()

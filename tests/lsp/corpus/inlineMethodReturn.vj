@@ -1,0 +1,10 @@
+struct Counter {
+    n: int,
+    func bump(self: Counter) -> int { return self.n + 1 }
+}
+
+func readBump(bag: object) -> int {
+    let counter = bag as Counter;
+    let result = counter.bump();
+    return result;
+}

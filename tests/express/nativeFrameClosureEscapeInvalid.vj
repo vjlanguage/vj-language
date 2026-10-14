@@ -1,0 +1,11 @@
+/// Negative contract fixture: an owner-local frame cannot enter a closure.
+
+func invalidNative(frame: *any, sink: *any) -> void {
+    let callback = () => {
+        let _ = frame;
+        let _ = sink;
+    };
+    let _ = callback;
+}
+
+func main() -> void {}

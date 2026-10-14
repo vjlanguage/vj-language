@@ -1,0 +1,40 @@
+import json from "std.json";
+import { Request, RequestRoute, getHeader } from "vj-express/request";
+
+func makeRequest() -> Request {
+    return Request {
+        method: "GET",
+        path: "/",
+        query: "",
+        queryParams: json.object(),
+        body: "",
+        bodyValue: null,
+        headers: json.parseObject("{\"x-empty\":\"\"}"),
+        connId: 1,
+        serverId: 1,
+        params: [],
+        cookies: json.object(),
+        ip: "",
+        hostname: "",
+        protocol: "http",
+        secure: false,
+        baseUrl: "",
+        routePath: "/",
+        route: RequestRoute { method: "GET", path: "/", direct: true },
+        originalUrl: "/"
+    };
+}
+
+func main() -> int {
+    let req = makeRequest();
+    mut matched = 0;
+    mut i = 0;
+    while i < 2000 {
+        if getHeader(req, "x-empty") == "" {
+            matched = matched + 1;
+        }
+        i = i + 1;
+    }
+    assert(matched == 2000, "exact empty header remains readable across repeated lookups");
+    return 0;
+}

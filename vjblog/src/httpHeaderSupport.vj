@@ -1,0 +1,5 @@
+import string from "std.string";
+
+export func locationHeader(location: string) -> string {
+    return string.concat("Location: ", string.concat(location, "\r\n"));
+}

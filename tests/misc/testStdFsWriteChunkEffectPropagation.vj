@@ -1,0 +1,16 @@
+/// P3-04 public std.fs writeChunk effect propagation: synchronous mutation is explicit.
+
+import std.fs as fs
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-std-fs-write-chunk-effect-", ".tmp")
+    let handle = fs.open(path, "w")
+    assert(fs.writeChunk(handle, "chunk") == 5,
+           "writeChunk must report the bytes written to the real temporary file")
+    assert(fs.flush(handle), "writeChunk fixture must flush the temporary file")
+    assert(fs.close(handle), "writeChunk fixture handle must close")
+    assert(fs.readChecked(path) == "chunk",
+           "writeChunk must persist the exact payload")
+    assert(fs.deleteChecked(path), "the temporary file must be removed")
+    return 0
+}

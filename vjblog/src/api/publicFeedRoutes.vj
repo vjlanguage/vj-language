@@ -1,0 +1,105 @@
+import db from "std.db"
+import { Database, SqlValue } from "std.db"
+import { Header, Request, Response } from "std.http"
+import { JsonField, JsonValue } from "std.jsonValue"
+import json from "std.json"
+import { PathParameter, Route } from "std.httpRouter"
+import strings from "std.string"
+
+const PUBLIC_POST: string = "(posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP))"
+
+func text(value: SqlValue) -> string {
+    match value {
+        SqlValue::String(value) => { return value; }
+        SqlValue::Integer(value) => { return strings.fromInt(value); }
+        SqlValue::Bool(value) => {
+            if value { return "true"; }
+            return "false";
+        }
+        SqlValue::Float(value) => { return json.stringifyValue(JsonValue::Float(value)); }
+        SqlValue::Null => { return ""; }
+    }
+}
+
+func field(key: string, value: string) -> JsonField {
+    return JsonField { key: key, value: JsonValue::String(value) }
+}
+
+func postSummary(row: [SqlValue]) -> JsonValue {
+    return JsonValue::Object([
+        field("id", text(row[0])),
+        field("title", text(row[1])),
+        field("slug", text(row[2])),
+        field("excerpt", text(row[3])),
+        field("published_at", text(row[4])),
+        field("author_username", text(row[5])),
+        field("author_display_name", text(row[6])),
+        field("cover_media_id", text(row[7])),
+        field("cover_storage_path", text(row[8])),
+        field("cover_alt_text", text(row[9])),
+        field("cover_mime_type", text(row[10])),
+        field("updated_at", text(row[11])),
+    ])
+}
+
+async func handleFeed(database: Database, _request: Request) -> Response {
+    let settings = await db.query(database,
+        "SELECT COALESCE((SELECT value FROM site_settings WHERE key = 'site_title'), '') AS site_title, COALESCE((SELECT value FROM site_settings WHERE key = 'site_description'), (SELECT value FROM site_settings WHERE key = 'site_tagline'), '') AS site_description",
+        [])
+    mut siteTitle = ""
+    mut siteDescription = ""
+    if settings.length > 0 {
+        siteTitle = text(settings[0][0])
+        siteDescription = text(settings[0][1])
+    }
+    let rows = await db.query(database,
+        "SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(posts.updated_at, '') FROM posts LEFT JOIN users ON users.id = posts.author_id LEFT JOIN media ON media.id = posts.cover_media_id WHERE " + PUBLIC_POST + " ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC LIMIT 20",
+        [])
+    mut items: [JsonValue] = []
+    for row in rows {
+        items.append(postSummary(row))
+    }
+    let payload = JsonValue::Object([
+        field("site_title", siteTitle),
+        field("site_description", siteDescription),
+        field("limit", "20"),
+        JsonField { key: "items", value: JsonValue::Array(items) },
+    ])
+    return Response {
+        status: 200,
+        headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
+        body: json.stringifyValue(payload),
+    }
+}
+
+async func handleMetadata(database: Database, _request: Request) -> Response {
+    let rows = await db.query(database,
+        "SELECT COALESCE((SELECT value FROM site_settings WHERE key = 'site_title'), '') AS site_title, COALESCE((SELECT value FROM site_settings WHERE key = 'site_tagline'), '') AS site_tagline, COALESCE((SELECT value FROM site_settings WHERE key = 'site_description'), '') AS site_description, COALESCE((SELECT value FROM site_settings WHERE key = 'site_about_url'), '') AS site_about_url, COALESCE((SELECT value FROM site_settings WHERE key = 'site_github_url'), '') AS site_github_url, COALESCE((SELECT value FROM site_settings WHERE key = 'site_x_url'), '') AS site_x_url",
+        [])
+    let values = rows[0]
+    let payload = JsonValue::Object([
+        field("site_title", text(values[0])),
+        field("site_tagline", text(values[1])),
+        field("site_description", text(values[2])),
+        field("site_about_url", text(values[3])),
+        field("site_github_url", text(values[4])),
+        field("site_x_url", text(values[5])),
+    ])
+    return Response {
+        status: 200,
+        headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
+        body: json.stringifyValue(payload),
+    }
+}
+
+export func publicFeedRoutes(database: Database) -> [Route] {
+    return [Route {
+        method: "GET",
+        pattern: "/api/feed",
+        handler: (request: Request, _parameters: [PathParameter]) => handleFeed(database, request),
+    }, Route {
+        method: "GET",
+        pattern: "/api/metadata",
+        handler: (request: Request, _parameters: [PathParameter]) => handleMetadata(database, request),
+    }]
+}

@@ -1,0 +1,14 @@
+/// Verifies that `this` aliases the required explicitly typed method receiver.
+struct Counter {
+    value: int,
+
+    func read(self: Counter) -> int {
+        return this.value;
+    }
+}
+
+func main() -> int {
+    let counter = Counter { value: 42 };
+    assert(counter.read() == 42, "this aliases the explicitly typed method receiver")
+    return 0;
+}

@@ -1,0 +1,17 @@
+struct Order {
+    id: int,
+}
+
+struct Envelope<T> {
+    value: T,
+    history: [T],
+}
+
+type EnvelopeAlias<T> = Envelope<T>;
+
+activity consume(payload: EnvelopeAlias<Order>) effect external;
+
+func release() {
+    input payload: EnvelopeAlias<Order>;
+    consume() with payload;
+}

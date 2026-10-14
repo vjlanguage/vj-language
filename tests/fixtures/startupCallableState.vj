@@ -1,0 +1,14 @@
+mut preparedCallback: func() -> int = () => 0;
+
+func __vj_prepare() {
+    let captured = 44;
+    preparedCallback = () => captured;
+}
+
+func main() {
+    println("source-main");
+}
+
+func __vj_deserialize_main() {
+    println(preparedCallback());
+}

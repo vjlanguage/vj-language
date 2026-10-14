@@ -1,0 +1,6 @@
+func main() -> int {
+    let a: any = 42
+    let n: int = a as int
+    print(n)
+    return 0
+}

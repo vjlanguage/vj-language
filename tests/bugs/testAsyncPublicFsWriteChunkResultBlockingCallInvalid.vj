@@ -1,0 +1,10 @@
+import std.fs as fs
+import { Result } from "std.result"
+
+async func invalidPublicBlockingCall() -> Result<int, object> {
+    return fs.writeChunkResult(null, "payload")
+}
+
+func main() -> int {
+    return 0
+}

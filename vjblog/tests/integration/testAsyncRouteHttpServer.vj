@@ -1,0 +1,56 @@
+import env from "std.env";
+import string from "std.string";
+import clock from "std.clock";
+import io from "std.io";
+import httpRouter from "std.httpRouter";
+import { PathParameter, Route } from "std.httpRouter";
+import { Request, Response, ServerConfig } from "std.httpTypes";
+
+func port() -> int {
+    let raw = string.trim(env.get("VJBLOG_PORT"));
+    if string.len(raw) == 0 { return 39428; }
+    mut value = 0;
+    mut index = 0;
+    while index < string.len(raw) {
+        let digit = string.indexOf("0123456789", string.substring(raw, index, index + 1));
+        if digit < 0 { return 39428; }
+        value = value * 10 + digit;
+        index = index + 1;
+    }
+    return value > 0 ? value : 39428;
+}
+
+async func health(_request: Request, _parameters: [PathParameter]) -> Response {
+    return Response { status: 200, headers: [], body: "{\"status\":\"ok\"}" };
+}
+
+async func asyncSuccess(request: Request, _parameters: [PathParameter]) -> Response {
+    return Response {
+        status: 200,
+        headers: [],
+        body: "{\"route\":\"vjblog_async_success\",\"path\":\"" + request.path + "\"}",
+    };
+}
+
+async func asyncFailure(_request: Request, _parameters: [PathParameter]) -> Response {
+    throw "VJBLOG_ASYNC_REJECTED";
+}
+
+async func asyncAbort(_request: Request, _parameters: [PathParameter]) -> Response {
+    await clock.sleep(100);
+    io.print("VJBLOG_ASYNC_ABORT_LATE_COMMIT");
+    return Response { status: 200, headers: [], body: "{\"route\":\"vjblog_async_abort_late_commit\"}" };
+}
+
+async func main() -> void {
+    let routes = [
+        Route { method: "GET", pattern: "/health", handler: health },
+        Route { method: "GET", pattern: "/api/runtime/async", handler: asyncSuccess },
+        Route { method: "GET", pattern: "/api/runtime/async-reject", handler: asyncFailure },
+        Route { method: "GET", pattern: "/api/runtime/async-abort", handler: asyncAbort },
+    ];
+    await httpRouter.serve(
+        ServerConfig { host: "127.0.0.1", port: port(), maxRequestBodyBytes: 1048576 },
+        routes,
+    );
+}

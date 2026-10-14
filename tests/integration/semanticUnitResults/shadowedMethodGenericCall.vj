@@ -1,0 +1,13 @@
+import io from "std.io"
+func main() -> int {
+    let box: Box<int> = Box { value: 41 }
+    let text: string = box.choose("ok")
+    io.print("GENERIC_CALL_" + text)
+    return 0
+}
+struct Box<T> { value: T }
+impl<T> Box<T> {
+    func choose<T>(value: T) -> T {
+        return value
+    }
+}

@@ -1,0 +1,16 @@
+struct Payload {
+    value: int,
+}
+
+activity mapPayload(value: any) -> Payload effect external;
+
+activity reducePayload(left: Payload, right: Payload) -> Payload effect local {
+    return left;
+}
+
+func release() {
+    map item in records as payloadValues:
+        mapPayload(item);
+    reduce payloadValues with reducePayload as totalPayload
+    output invalid from totalPayload.value[missingPosition];
+}

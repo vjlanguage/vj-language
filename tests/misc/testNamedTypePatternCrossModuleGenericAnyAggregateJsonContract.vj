@@ -1,0 +1,44 @@
+import json from "std.json"
+
+import {
+    ImportedAnyBox,
+    makeImportedAnyBoxArray,
+    makeImportedAnyBoxObject,
+} from "./namedTypePatternCrossModuleGenericAnyHelper"
+
+func classifyObject(value: ImportedAnyBox<int>) -> int {
+    let decoded: any = json.parseValue(json.stringifyValue(value.value));
+    if json.nodeType(decoded) != "object" {
+        return -1
+    }
+    let nested = json.objectGetObject(decoded, "nested")
+    if json.objectGetInt(decoded, "count") != 7 ||
+        json.objectGetString(decoded, "label") != "object" ||
+        !json.objectGetBool(nested, "active") {
+        return -1
+    }
+    return 1
+}
+
+func classifyArray(value: ImportedAnyBox<int>) -> int {
+    let decoded: any = json.parseValue(json.stringifyValue(value.value));
+    if json.nodeType(decoded) != "array" || json.arrayLength(decoded) != 3 {
+        return -1
+    }
+    let nested = json.arrayGetObject(decoded, 1)
+    if json.arrayGetInt(decoded, 0) != 3 || json.objectGetInt(nested, "count") != 4 ||
+        !json.isNullValue(json.arrayGetValue(decoded, 2)) {
+        return -1
+    }
+    return 1
+}
+
+func main() -> int {
+    assert(classifyObject(makeImportedAnyBoxObject()) == 1,
+           "cross-module generic any object JSON mismatch")
+    assert(classifyArray(makeImportedAnyBoxArray()) == 1,
+           "cross-module generic any array JSON mismatch")
+    return 0
+}
+
+main()

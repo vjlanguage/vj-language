@@ -1,0 +1,83 @@
+/// Regression: VEJS tokenization should classify literal text, output tags,
+/// control tags, and include directives without breaking existing template work.
+
+import string from "std/string";
+import template from "vj-express/template";
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    mut message = string.concat(label, " expected=");
+    message = string.concat(message, expected);
+    message = string.concat(message, " actual=");
+    message = string.concat(message, actual);
+    assert(actual == expected, message);
+}
+
+func expectIntEqual(label: string, actual: int, expected: int) -> void {
+    mut message = string.concat(label, " expected=");
+    message = string.concat(message, string.str(expected));
+    message = string.concat(message, " actual=");
+    message = string.concat(message, string.str(actual));
+    assert(actual == expected, message);
+}
+
+func testLiteralOnlyTemplateProducesSingleTextToken() -> void {
+    let tokens = template.templateTokenize("<h1>Hello</h1>");
+    expectIntEqual("literal template keeps one token", len(tokens), 1);
+    let first = tokens[0];
+    expectEqual("literal token kind", first.kind, "text");
+    expectEqual("literal token value", first.value, "<h1>Hello</h1>");
+    expectIntEqual("literal token line", first.line, 1);
+    expectIntEqual("literal token column", first.column, 1);
+}
+
+func testEscapedAndRawOutputTagsAreClassified() -> void {
+    let tokens = template.templateTokenize("<h1><%= title %></h1><div><%- bodyHtml %></div>");
+    expectIntEqual("escaped/raw template token count", len(tokens), 5);
+
+    let escaped = tokens[1];
+    expectEqual("escaped output kind", escaped.kind, "output_escaped");
+    expectEqual("escaped output value", escaped.value, "title");
+
+    let raw = tokens[3];
+    expectEqual("raw output kind", raw.kind, "output_raw");
+    expectEqual("raw output value", raw.value, "bodyHtml");
+}
+
+func testControlAndIncludeTagsAreClassified() -> void {
+    let tokens = template.templateTokenize("<% if hasPosts %><% include \"partials/postCard\" %><% end %>");
+    expectIntEqual("control/include token count", len(tokens), 3);
+
+    let open = tokens[0];
+    expectEqual("control open kind", open.kind, "control_open");
+    expectEqual("control open value", open.value, "if hasPosts");
+
+    let include = tokens[1];
+    expectEqual("include kind", include.kind, "include");
+    expectEqual("include value", include.value, "\"partials/postCard\"");
+
+    let close = tokens[2];
+    expectEqual("control close kind", close.kind, "control_close");
+    expectEqual("control close value", close.value, "");
+}
+
+func testTokenizerTracksLineAndColumnForDirectiveStarts() -> void {
+    let templateText = "<section>\n  <%= title %>\n  <% end %>\n</section>";
+    let tokens = template.templateTokenize(templateText);
+    expectIntEqual("multiline token count", len(tokens), 5);
+
+    let escaped = tokens[1];
+    expectIntEqual("escaped token line", escaped.line, 2);
+    expectIntEqual("escaped token column", escaped.column, 3);
+
+    let close = tokens[3];
+    expectIntEqual("control close line", close.line, 3);
+    expectIntEqual("control close column", close.column, 3);
+}
+
+func main() -> int {
+    testLiteralOnlyTemplateProducesSingleTextToken();
+    testEscapedAndRawOutputTagsAreClassified();
+    testControlAndIncludeTagsAreClassified();
+    testTokenizerTracksLineAndColumnForDirectiveStarts();
+    return 0;
+}

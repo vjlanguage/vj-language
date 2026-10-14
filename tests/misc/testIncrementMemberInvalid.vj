@@ -1,0 +1,8 @@
+struct Box {
+    value: int
+}
+
+func main() -> int {
+    let mut box = Box { value: 1 }
+    return ++box.value
+}

@@ -1,0 +1,26 @@
+/// Native regression for rejection propagation through a fused tail await.
+
+import eventLoop from "std.eventLoop";
+import promise from "std.promise";
+
+async func childReject() -> any {
+    return await promise.reject("TAIL_AWAIT_REJECT");
+}
+
+async func wrapperReject() -> any {
+    return await childReject();
+}
+
+func main() -> int {
+    let result = wrapperReject();
+    let handled = promise.catchError(result, (reason: any) => {
+        assert((reason as string) == "TAIL_AWAIT_REJECT", "tail rejection reason");
+        return 0;
+    });
+    eventLoop.drainUntilIdle();
+    assert(promise.state(result) == "rejected", "tail rejection must reject wrapper");
+    assert(promise.state(handled) == "fulfilled", "tail rejection handler must run");
+    assert((promise.result(handled) as int) == 0, "tail rejection recovery result");
+    println("NATIVE_TAIL_AWAIT_REJECT_OK");
+    return 0;
+}

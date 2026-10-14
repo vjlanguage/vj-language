@@ -1,0 +1,526 @@
+/// Standard library filesystem module
+/// Provides file and directory operations
+
+import { Option, Result } from "std.result"
+
+/// Check if file exists
+export func exists(path: string) -> bool {
+    return _fs_exists(path);
+}
+
+/// Check path existence without collapsing non-ENOENT failures into false.
+export func existsResult(path: string) -> Result<bool, object> {
+    try {
+        return Result::Ok(_fs_exists_checked(path))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Read file contents
+export func read(path: string) -> string {
+    return _fs_read_file(path);
+}
+
+/// Read file contents on the libuv worker pool and resolve on the owner loop.
+export func readAsync(path: string) -> any {
+    return _fs_read_async(path)
+}
+
+/// Write file contents on the libuv worker pool and resolve on the owner loop.
+export func writeAsync(path: string, content: string) -> any {
+    return _fs_write_async(path, content)
+}
+
+/// Enumerate a directory on the libuv worker pool and resolve on the owner loop.
+export func listDirAsync(path: string) -> any {
+    return _fs_list_dir_async(path)
+}
+
+/// Write file contents
+export func write(path: string, content: string) -> bool {
+    return _fs_write_file(path, content);
+}
+
+/// Append to file
+export func append(path: string, content: string) -> bool {
+    return _fs_append_file(path, content);
+}
+
+/// Append file contents and preserve failures as a structured Result.
+export func appendResult(path: string, content: string) -> Result<bool, object> {
+    try {
+        return Result::Ok(_fs_append_file_checked(path, content))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Open a binary file handle. Supported modes are r, w, a, r+, w+, and a+.
+export func open(path: string, mode: string) -> any {
+    return _fs_open(path, mode);
+}
+
+/// Open a file and preserve failures as a structured Result.
+export func openResult(path: string, mode: string) -> Result<any, object> {
+    try {
+        return Result::Ok(_fs_open_checked(path, mode))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Open a directory handle for incremental enumeration.
+export func openDir(path: string) -> any {
+    return _fs_open_dir(path);
+}
+
+/// Open a directory and preserve failures as a structured Result.
+export func openDirResult(path: string) -> Result<any, object> {
+    try {
+        return Result::Ok(_fs_open_dir_checked(path))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Close a file or directory handle. Closing an already-closed handle succeeds.
+export func close(handle: any) -> bool {
+    return _fs_close_handle(handle);
+}
+
+/// Close a file or directory and preserve invalid-handle failures as a Result.
+export func closeResult(handle: any) -> Result<bool, object> {
+    try {
+        return Result::Ok(_fs_close_handle_checked(handle))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Read at most maxBytes from an open file, or Option::None at EOF/error.
+export func readChunk(file: any, maxBytes: int) -> Option<string> {
+    let chunk: string = _fs_read_chunk(file, maxBytes)
+    if chunk == "" {
+        return Option::None
+    }
+    return Option::Some(chunk)
+}
+
+/// Read at most maxBytes from an open file and preserve failures as a structured Result.
+export func readChunkResult(file: any, maxBytes: int) -> Result<Option<string>, object> {
+    try {
+        let chunk: string = _fs_read_chunk_checked(file, maxBytes)
+        if chunk == "" {
+            let empty: Option<string> = Option::None
+            return Result::Ok(empty)
+        }
+        return Result::Ok(Option::Some(chunk))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Write content to an open file and return the byte count, or -1 on error.
+export func writeChunk(file: any, content: string) -> int {
+    return _fs_write_chunk(file, content);
+}
+
+/// Write to an open file and preserve failures as a structured Result.
+export func writeChunkResult(file: any, content: string) -> Result<int, object> {
+    try {
+        return Result::Ok(_fs_write_chunk_checked(file, content))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Flush buffered output for an open file.
+export func flush(file: any) -> bool {
+    return _fs_flush_handle(file);
+}
+
+/// Flush buffered output and preserve failures as a structured Result.
+export func flushResult(file: any) -> Result<bool, object> {
+    try {
+        return Result::Ok(_fs_flush_handle_checked(file))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Seek from set, cur, or end.
+export func seek(file: any, offset: int, origin: string) -> bool {
+    return _fs_seek(file, offset, origin);
+}
+
+/// Seek and preserve invalid arguments or failures as a structured Result.
+export func seekResult(file: any, offset: int, origin: string) -> Result<bool, object> {
+    try {
+        return Result::Ok(_fs_seek_checked(file, offset, origin))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Return the current file offset, or Option::None for an invalid/closed handle.
+export func tell(file: any) -> Option<int> {
+    let position: int = _fs_tell(file)
+    if position < 0 {
+        return Option::None
+    }
+    return Option::Some(position)
+}
+
+/// Return the current file offset and preserve failures as a structured Result.
+export func tellResult(file: any) -> Result<int, object> {
+    try {
+        return Result::Ok(_fs_tell_checked(file))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Report whether the file is at end-of-file.
+export func eof(file: any) -> bool {
+    return _fs_eof(file);
+}
+
+/// Report EOF and preserve invalid handles as a structured Result.
+export func eofResult(file: any) -> Result<bool, object> {
+    try {
+        return Result::Ok(_fs_eof_checked(file))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Report whether a file or directory handle is open, preserving invalid values.
+export func isOpenResult(handle: any) -> Result<bool, object> {
+    try {
+        return Result::Ok(_fs_is_open_checked(handle))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Report whether a value is a file handle, preserving non-handle failures.
+export func isFileHandleResult(value: any) -> Result<bool, object> {
+    try {
+        return Result::Ok(_fs_is_file_handle_checked(value))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Report whether a value is a directory handle, preserving non-handle failures.
+export func isDirHandleResult(value: any) -> Result<bool, object> {
+    try {
+        return Result::Ok(_fs_is_dir_handle_checked(value))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Report whether a file or directory handle still owns its OS resource.
+export func isOpen(handle: any) -> bool {
+    return _fs_is_open(handle);
+}
+
+/// Report whether a value is a file handle, including a closed file handle.
+export func isFileHandle(value: any) -> bool {
+    return _fs_is_file_handle(value);
+}
+
+/// Report whether a value is a directory handle, including a closed directory handle.
+export func isDirHandle(value: any) -> bool {
+    return _fs_is_dir_handle(value);
+}
+
+/// Read the next directory entry name, or Option::None at end/error.
+export func readDirNext(dir: any) -> Option<string> {
+    let entry: string = _fs_read_dir_next(dir)
+    if entry == "" {
+        return Option::None
+    }
+    return Option::Some(entry)
+}
+
+/// Delete file or directory
+export func delete(path: string) -> bool {
+    return _fs_remove(path);
+}
+
+/// List directory contents
+export func listDir(path: string) -> [string] {
+    return _fs_read_dir(path);
+}
+
+/// Create directory
+export func mkdir(path: string) -> bool {
+    return _fs_mkdir(path);
+}
+
+/// Create a directory and all missing parent directories.
+export func mkdirAll(path: string) -> bool {
+    return _fs_mkdir_all(path);
+}
+
+/// Return portable owner/group/other permission bits.
+export func permissions(path: string) -> int {
+    return _fs_permissions(path);
+}
+
+/// Apply the portable owner/group/other permission bits.
+export func setPermissions(path: string, mode: int) -> bool {
+    return _fs_set_permissions(path, mode);
+}
+
+/// Create a unique caller-owned temporary file and return its path.
+export func tempFile(prefix: string, suffix: string) -> string {
+    return _fs_temp_file(prefix, suffix);
+}
+
+/// Create a unique caller-owned temporary directory and return its path.
+export func tempDir(prefix: string) -> string {
+    return _fs_temp_dir(prefix);
+}
+
+/// Return the platform temporary directory without creating a resource.
+export func tempPath() -> string {
+    return _fs_temp_path();
+}
+
+/// Checked read. Throws an IOError payload instead of returning an empty string.
+export func readChecked(path: string) -> string {
+    return _fs_read_checked(path);
+}
+
+/// Read a file as a canonical Result. The Err payload is the stable IOError object.
+export func readResult(path: string) -> Result<string, object> {
+    try {
+        return Result::Ok(_fs_read_checked(path))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Checked write. Throws an IOError payload instead of returning false.
+export func writeChecked(path: string, content: string) -> bool {
+    return _fs_write_checked(path, content);
+}
+
+/// Write a file as a canonical Result. The Err payload is the stable IOError object.
+export func writeResult(path: string, content: string) -> Result<bool, object> {
+    try {
+        return Result::Ok(_fs_write_checked(path, content))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Checked directory listing. Throws an IOError payload instead of returning an empty array.
+export func listDirChecked(path: string) -> [string] {
+    return _fs_list_dir_checked(path);
+}
+
+/// List a directory as a canonical Result. The Err payload is the stable IOError object.
+export func listDirResult(path: string) -> Result<[string], object> {
+    try {
+        return Result::Ok(_fs_list_dir_checked(path))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Checked recursive directory creation.
+export func mkdirAllChecked(path: string) -> bool {
+    return _fs_mkdir_all_checked(path);
+}
+
+/// Create a directory tree as a canonical Result. The Err payload is the stable IOError object.
+export func mkdirAllResult(path: string) -> Result<bool, object> {
+    try {
+        return Result::Ok(_fs_mkdir_all_checked(path))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Checked non-recursive delete.
+export func deleteChecked(path: string) -> bool {
+    return _fs_delete_checked(path);
+}
+
+/// Delete a file or directory as a canonical Result. The Err payload is the stable IOError object.
+export func deleteResult(path: string) -> Result<bool, object> {
+    try {
+        return Result::Ok(_fs_delete_checked(path))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Checked permission read/write.
+export func permissionsChecked(path: string) -> int {
+    return _fs_permissions_checked(path);
+}
+
+/// Read permission bits as a canonical Result. The Err payload is the stable IOError object.
+export func permissionsResult(path: string) -> Result<int, object> {
+    try {
+        return Result::Ok(_fs_permissions_checked(path))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+export func setPermissionsChecked(path: string, mode: int) -> bool {
+    return _fs_set_permissions_checked(path, mode);
+}
+
+/// Set permission bits as a canonical Result. The Err payload is the stable IOError object.
+export func setPermissionsResult(path: string, mode: int) -> Result<bool, object> {
+    try {
+        return Result::Ok(_fs_set_permissions_checked(path, mode))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Checked exclusive temporary-file creation.
+export func tempFileChecked(prefix: string, suffix: string) -> string {
+    return _fs_temp_file_checked(prefix, suffix);
+}
+
+/// Create a temporary file as a canonical Result. The Err payload is the stable IOError object.
+export func tempFileResult(prefix: string, suffix: string) -> Result<string, object> {
+    try {
+        return Result::Ok(_fs_temp_file_checked(prefix, suffix))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Checked exclusive temporary-directory creation.
+export func tempDirChecked(prefix: string) -> string {
+    return _fs_temp_dir_checked(prefix);
+}
+
+/// Create a temporary directory as a canonical Result. The Err payload is the stable IOError object.
+export func tempDirResult(prefix: string) -> Result<string, object> {
+    try {
+        return Result::Ok(_fs_temp_dir_checked(prefix))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Get file size in bytes
+export func fileSize(path: string) -> int {
+    return _fs_file_size(path);
+}
+
+/// Get file size as a canonical Result. The Err payload is the stable IOError object.
+export func fileSizeResult(path: string) -> Result<int, object> {
+    try {
+        return Result::Ok(_fs_file_size_checked(path))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Get file modification time as a canonical Result. The Err payload is the stable IOError object.
+export func lastModifiedResult(path: string) -> Result<int, object> {
+    try {
+        return Result::Ok(_fs_last_modified_checked(path))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Check whether a path is a regular file as a canonical Result.
+export func isFileResult(path: string) -> Result<bool, object> {
+    try {
+        return Result::Ok(_fs_is_file_checked(path))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Check whether a path is a directory as a canonical Result.
+export func isDirResult(path: string) -> Result<bool, object> {
+    try {
+        return Result::Ok(_fs_is_dir_checked(path))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Copy a file as a canonical Result. The Err payload is the stable IOError object.
+export func copyFileResult(src: string, dst: string) -> Result<bool, object> {
+    try {
+        return Result::Ok(_fs_copy_file_checked(src, dst))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Rename a file or directory as a canonical Result. The Err payload is the stable IOError object.
+export func renameResult(oldPath: string, newPath: string) -> Result<bool, object> {
+    try {
+        return Result::Ok(_fs_rename_checked(oldPath, newPath))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Get file modification time as Unix timestamp seconds.
+export func lastModified(path: string) -> int {
+    return _fs_last_modified(path);
+}
+
+/// Get absolute path
+export func absPath(path: string) -> string {
+    return _fs_absolute_path(path);
+}
+
+/// Check if path is a file
+export func isFile(path: string) -> bool {
+    return _fs_is_file(path);
+}
+
+/// Check if path is a directory
+export func isDir(path: string) -> bool {
+    return _fs_is_dir(path);
+}
+
+/// Copy a file
+export func copyFile(src: string, dst: string) -> bool {
+    return _fs_copy_file(src, dst);
+}
+
+/// Rename or move a file/directory
+export func rename(old_path: string, new_path: string) -> bool {
+    return _fs_rename(old_path, new_path);
+}
+
+/// Get current working directory
+export func cwd() -> string {
+    return _fs_cwd();
+}
+
+/// Change current working directory
+export func chdir(path: string) -> bool {
+    return _fs_chdir(path);
+}
+
+/// Returns the absolute directory of the currently running script
+export func scriptDir() -> string {
+    return _fs_script_dir();
+}
+
+/// Returns the absolute path of the currently running script file
+export func scriptFile() -> string {
+    return _fs_script_file();
+}

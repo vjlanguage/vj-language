@@ -1,0 +1,11 @@
+/// P3-04 public process wrappers must preserve the blocking diagnostic.
+
+import process from "std.process";
+
+async func invalidPublicBlockingCall() -> any {
+    return process.waitFor(null, 0)
+}
+
+func main() -> int {
+    return 0
+}

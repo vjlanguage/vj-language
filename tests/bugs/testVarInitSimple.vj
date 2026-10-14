@@ -1,0 +1,14 @@
+import json from "std/json";
+
+func main() -> int {
+    let i = 0;
+    assert(i == 0, "initialized local index stays zero");
+
+    let values = ["alpha"];
+    assert(json.arrayGetString(values, i) == "alpha", "initialized local index reads the first array entry");
+
+    let value = json.arrayGet("[\"alpha\"]", i);
+    assert(value == "alpha", "json array getter also accepts the initialized index");
+
+    return 0;
+}

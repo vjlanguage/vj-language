@@ -1,0 +1,92 @@
+/// VJLANG-LT-032: Stage Four game runtime boundary validation.
+/// Frame/alloc observation, GC diagnostics at frame edges, background tasks,
+/// deterministic shutdown. std.gc remains diagnostic-only (024/027.3).
+import gc from "std.gc"
+import string from "std.string"
+import task from "std.task"
+
+func loadAsset() -> any {
+    return [10, 20]
+}
+
+func loadNoise() -> int {
+    return 7
+}
+
+func frameWork(frame: int) -> int {
+    mut acc = 0
+    for i in 0..8 {
+        let chunk = "f" + string.str(frame) + "-" + string.str(i)
+        acc = acc + len(chunk)
+    }
+    return acc
+}
+
+func main() -> int {
+    let heap0 = gc.heapBytes()
+    let live0 = gc.liveObjects()
+    let cycles0 = gc.gcCycles()
+    let lastGc0 = gc.lastGcTimeUs()
+
+    let asset: any = task.spawn(loadAsset)
+    let noise: any = task.spawn(loadNoise)
+    assert(task.cancel(noise), "032.3 cancel background noise load")
+    assert(task.isCancelled(noise), "032.3 cancelled observable")
+
+    mut frame = 0
+    mut allocBytes = 0
+    mut resourceReady = false
+    mut score = 0
+    let frames = 4
+    mut frameHeapMax = heap0
+
+    while frame < frames {
+        // 032.1 / 032.2: observe allocation + GC diagnostics at frame boundary.
+        allocBytes = allocBytes + frameWork(frame)
+        let heapF = gc.heapBytes()
+        let liveF = gc.liveObjects()
+        let lastGcF = gc.lastGcTimeUs()
+        assert(heapF >= 0 && liveF >= 0 && lastGcF >= 0, "032.2 frame-boundary metrics")
+        if heapF > frameHeapMax {
+            frameHeapMax = heapF
+        }
+
+        if !resourceReady {
+            let resource: any = task.waitFor(asset, 0)
+            if resource != 0 {
+                let values: [int] = resource as [int]
+                score = values[0] + values[1]
+                resourceReady = true
+            } else {
+                assert(task.pump(1) >= 0, "032.3 pump advances asset load")
+            }
+        }
+        if resourceReady {
+            score = score + frame
+        }
+        frame = frame + 1
+    }
+
+    assert(resourceReady, "032.3 asset ready")
+    // base 30 + frames 0..3 once ready from early frame → typically 30+0+1+2+3=36
+    assert(score == 36, "032.3 deterministic score")
+    assert(allocBytes > 0, "032.1 allocation work observed")
+    assert(frameHeapMax >= heap0, "032.1 heap observation non-decreasing peak")
+
+    let report = gc.exportReport()
+    assert(len(report) > 0, "032.2 exportReport at shutdown boundary")
+    assert(gc.gcCycles() >= cycles0, "032.2 cycles monotonic")
+    assert(gc.lastGcTimeUs() >= 0, "032.2 lastGcTimeUs observation only")
+    assert(live0 >= 0 && lastGc0 >= 0, "032.1 baseline readable")
+
+    // 032.3 deterministic shutdown order.
+    assert(task.close(asset), "032.3 close asset task")
+    assert(task.close(noise), "032.3 close cancelled task")
+
+    // 032.4 native host boundary marker: no graphics/audio host imports in this
+    // fixture; VM/native parity is the integration surface for now.
+    println("STAGE4_GAME_032 frames=4 score=36 allocBytes=" + string.str(allocBytes) + " gcObserve=1 shutdown=1 exit=0")
+    return 0
+}
+
+main()

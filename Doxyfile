@@ -1,0 +1,362 @@
+# Doxyfile for vjlanguage
+# Configuration file for Doxygen documentation generator
+#
+# This file was generated for the vjlanguage compiler project.
+# See: https://www.doxygen.nl/manual/config.html
+
+#---------------------------------------------------------------------------
+# Project related configuration options
+#---------------------------------------------------------------------------
+
+# Project name displayed in the documentation
+PROJECT_NAME           = "vjlanguage"
+
+# Project brief description
+PROJECT_BRIEF          = "VJ Language compiler and VM — C11/C++20 dual-track implementation"
+
+# Version number
+PROJECT_NUMBER         = "0.1.0"
+
+# Project logo (optional)
+PROJECT_LOGO           = 
+
+# Output directory for generated documentation
+OUTPUT_DIRECTORY       = docs/generated
+
+# Create output directory if it doesn't exist
+CREATE_SUBDIRS         = YES
+
+# Allow unicode characters
+ALLOW_UNICODE_NAMES    = YES
+
+# Language for documentation output
+OUTPUT_LANGUAGE        = English
+
+#---------------------------------------------------------------------------
+# Build related configuration options
+#---------------------------------------------------------------------------
+
+# Extract documentation from all files
+EXTRACT_ALL            = YES
+
+# Extract private members
+EXTRACT_PRIVATE        = YES
+
+# Extract static members
+EXTRACT_STATIC         = YES
+
+# Extract local classes and methods
+EXTRACT_LOCAL_CLASSES  = YES
+
+# Extract anonymous namespaces
+EXTRACT_ANON_NSPACES   = YES
+
+# Hide undocumented members
+HIDE_UNDOC_MEMBERS     = NO
+
+# Hide undocumented classes
+HIDE_UNDOC_CLASSES     = NO
+
+# Hide scope names
+HIDE_SCOPE_NAMES       = NO
+
+# Sort members alphabetically
+SORT_MEMBER_DOCS       = YES
+
+# Sort brief documentation
+SORT_BRIEF_DOCS        = YES
+
+# Generate todo list
+GENERATE_TODOLIST      = YES
+
+# Generate test list
+GENERATE_TESTLIST      = YES
+
+# Generate bug list
+GENERATE_BUGLIST       = YES
+
+# Generate deprecation list
+GENERATE_DEPRECATEDLIST= YES
+
+#---------------------------------------------------------------------------
+# Configuration options related to warning and progress messages
+#---------------------------------------------------------------------------
+
+# Quiet mode - minimal output
+QUIET                  = NO
+
+# Warnings enabled
+WARNINGS               = YES
+
+# Warn for undocumented members
+WARN_IF_UNDOCUMENTED   = YES
+
+# Warn for documentation errors
+WARN_IF_DOC_ERROR      = YES
+
+# Warn for incomplete parameter documentation
+WARN_IF_INCOMPLETE_DOC = YES
+
+# Warning format
+WARN_FORMAT            = "$file:$line: $text"
+
+# Log warnings to file
+WARN_LOGFILE           = docs/generated/doxygen_warnings.log
+
+#---------------------------------------------------------------------------
+# Configuration options related to the input files
+#---------------------------------------------------------------------------
+
+# Input directories
+INPUT                  = src \
+                         include \
+                         README.md \
+                         docs/design \
+                         docs/guides
+
+# File patterns to include
+FILE_PATTERNS          = *.c \
+                         *.cpp \
+                         *.h \
+                         *.hpp \
+                         *.zig \
+                         *.md
+
+# Recursive search
+RECURSIVE              = YES
+
+# Exclude patterns
+EXCLUDE                = zig-cache \
+                         zig-out \
+                         .git \
+                         tests
+
+# Exclude patterns for files
+EXCLUDE_PATTERNS       = */test_* \
+                         *_test.c \
+                         *_test.h \
+                         *_test.cpp \
+                         */vendor/*
+
+# Example path for @example tags
+EXAMPLE_PATH           = examples/tutorial \
+                         examples/express \
+                         examples/demos \
+                         examples/advanced \
+                         examples/tests
+
+# Example patterns
+EXAMPLE_PATTERNS       = *.vj \
+                         *.c
+
+# Example recursive
+EXAMPLE_RECURSIVE      = YES
+
+# Image path for images
+IMAGE_PATH             = docs/images
+
+# Use mdfile as mainpage
+USE_MDFILE_AS_MAINPAGE = README.md
+
+#---------------------------------------------------------------------------
+# Configuration options related to source browsing
+#---------------------------------------------------------------------------
+
+# Include source code in documentation
+SOURCE_BROWSER         = YES
+
+# Inline sources
+INLINE_SOURCES         = NO
+
+# Strip code comments
+STRIP_CODE_COMMENTS    = YES
+
+# Reference source files
+REFERENCED_BY_RELATION = YES
+
+# Reference relations
+REFERENCES_RELATION    = YES
+
+# Reference link source
+REFERENCES_LINK_SOURCE = YES
+
+# Use htags for source browsing (if available)
+USE_HTAGS              = NO
+
+# Verbatim headers
+VERBATIM_HEADERS       = YES
+
+# Optimize output for C vs C++
+OPTIMIZE_OUTPUT_FOR_C  = NO
+
+#---------------------------------------------------------------------------
+# Configuration options related to the alphabetical class index
+#---------------------------------------------------------------------------
+
+# Alphabetical index
+ALPHABETICAL_INDEX     = YES
+
+# Columns in index
+COLS_IN_ALPHA_INDEX    = 5
+
+#---------------------------------------------------------------------------
+# Configuration options related to the HTML output
+#---------------------------------------------------------------------------
+
+# Generate HTML output
+GENERATE_HTML          = YES
+
+# HTML output directory
+HTML_OUTPUT            = html
+
+# HTML file extension
+HTML_FILE_EXTENSION    = .html
+
+# HTML header file (custom header, optional)
+HTML_HEADER            = 
+
+# HTML footer file (custom footer, optional)
+HTML_FOOTER            = 
+
+# HTML stylesheet (custom CSS, optional)
+HTML_EXTRA_STYLESHEET  = 
+
+# HTML colorstyle
+HTML_COLORSTYLE        = AUTO_LIGHT
+
+# Dynamic sections
+HTML_DYNAMIC_SECTIONS  = YES
+
+# Searchengine
+SEARCHENGINE           = YES
+
+# Server-side search
+SERVER_BASED_SEARCH    = NO
+
+#---------------------------------------------------------------------------
+# Configuration options related to the LaTeX output
+#---------------------------------------------------------------------------
+
+# Don't generate LaTeX by default
+GENERATE_LATEX         = NO
+
+#---------------------------------------------------------------------------
+# Configuration options related to the RTF output
+#---------------------------------------------------------------------------
+
+# Don't generate RTF
+GENERATE_RTF           = NO
+
+#---------------------------------------------------------------------------
+# Configuration options related to the man page output
+#---------------------------------------------------------------------------
+
+# Generate man pages
+GENERATE_MAN           = YES
+
+# Man output directory
+MAN_OUTPUT             = man
+
+# Man extension
+MAN_EXTENSION          = .3
+
+# Man page links
+MAN_LINKS              = YES
+
+#---------------------------------------------------------------------------
+# Configuration options related to the XML output
+#---------------------------------------------------------------------------
+
+# Generate XML for further processing
+GENERATE_XML           = NO
+
+#---------------------------------------------------------------------------
+# Configuration options related to the preprocessor
+#---------------------------------------------------------------------------
+
+# Enable preprocessing
+ENABLE_PREPROCESSING   = YES
+
+# Macro expansion
+MACRO_EXPANSION        = YES
+
+# Only expand macros that are defined
+EXPAND_ONLY_PREDEF     = NO
+
+# Search include path
+SEARCH_INCLUDES        = YES
+
+# Include path
+INCLUDE_PATH           = include
+
+# Include file patterns
+INCLUDE_FILE_PATTERNS  = *.h \
+                         *.hpp
+
+# Predefined macros
+PREDEFINED             = __cplusplus \
+                         VJ_DISPATCH_HOOK=1
+
+#---------------------------------------------------------------------------
+# Configuration options related to the dot tool
+#---------------------------------------------------------------------------
+
+# Have dot tool installed
+HAVE_DOT               = YES
+
+# Class diagrams
+CLASS_DIAGRAMS         = YES
+
+# Hide undocumented relations
+HIDE_UNDOC_RELATIONS   = YES
+
+# Class graph
+CLASS_GRAPH            = YES
+
+# Collaboration graph
+COLLABORATION_GRAPH    = YES
+
+# Group graphs
+GROUP_GRAPHS           = YES
+
+# Include graph
+INCLUDE_GRAPH          = YES
+
+# Included by graph
+INCLUDED_BY_GRAPH      = YES
+
+# Call graph
+CALL_GRAPH             = YES
+
+# Caller graph
+CALLER_GRAPH           = YES
+
+# Directory graph
+DIRECTORY_GRAPH        = YES
+
+# Dot image format
+DOT_IMAGE_FORMAT       = svg
+
+# Interactive SVG
+INTERACTIVE_SVG        = YES
+
+# Dot path (leave empty to use PATH)
+DOT_PATH               = 
+
+# Dot file directories
+DOTFILE_DIRS           = 
+
+# Max dot graph depth
+MAX_DOT_GRAPH_DEPTH    = 0
+
+# Dot transparent
+DOT_TRANSPARENT        = YES
+
+# Dot multi-targets
+DOT_MULTI_TARGETS      = YES
+
+# Generate legend
+GENERATE_LEGEND        = YES
+
+# Dot cleanup
+DOT_CLEANUP            = YES

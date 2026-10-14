@@ -1,0 +1,35 @@
+/// VJ Express - Response smoke tests
+/// Keeps the core express/responseModelCore path narrow.
+
+import json from "std/json";
+import { createResponse, getHeader, setHeader, setHeaderLines, setStatus } from "vj-express/responseModelCore";
+
+func main() -> int {
+    let res = createResponse(0, 42);
+    assert(res.serverId == 0, "server_id should be 0");
+    assert(res.connId == 42, "conn_id should be 42");
+    assert(res.statusCode == 200, "default status should be 200");
+    assert(json.stringifyValue(res.locals) == "{}", "locals should start empty");
+    assert(json.stringifyValue(res.headers) == "{}", "headers should start empty");
+
+    let res404 = setStatus(res, 404);
+    assert(res.statusCode == 200, "original response stays unchanged");
+    assert(res404.statusCode == 404, "setStatus updates status");
+
+    let withHeader = setHeader(res404, "Content-Type", "application/json");
+    assert(withHeader.serverId == 0, "setHeader preserves server_id");
+    assert(withHeader.connId == 42, "setHeader preserves conn_id");
+    assert(withHeader.statusCode == 404, "setHeader preserves status code");
+    assert(json.readObjectString(withHeader.headers, "Content-Type") == "application/json", "setHeader stores header value");
+
+    let batched = setHeaderLines(withHeader,
+        " content-type: text/plain \nmalformed\n:missing-name\nX-Test: works \n");
+    assert(getHeader(batched, "Content-Type") == "text/plain", "setHeaderLines trims and replaces case-insensitively");
+    assert(getHeader(batched, "X-Test") == "works", "setHeaderLines stores valid entries");
+    assert(getHeader(withHeader, "Content-Type") == "application/json", "setHeaderLines preserves the input response");
+
+    let unchanged = setHeaderLines(withHeader, "malformed\n:missing-name\n");
+    assert(getHeader(unchanged, "Content-Type") == "application/json", "malformed header lines are no-ops");
+
+    return 0;
+}

@@ -1,0 +1,13 @@
+import io from "std.io"
+import json from "std.json"
+import { JsonValue } from "std.jsonValue"
+func main() -> int {
+    if json.isValid("[1,]") { return -1 }
+    if !json.isValid("{\"key\":[null,true,42,\"hello\"]}") { return -2 }
+    let value = json.parseValue("{\"key\":[null,true,42,\"hello\"]}")
+    if json.stringifyValue(value) != "{\"key\":[null,true,42,\"hello\"]}" { return -3 }
+    if json.stringifyValue(json.parseValue("not JSON")) != "null" { return -4 }
+    if json.stringifyValue(json.parseValue("[]")) != "[]" { return -5 }
+    io.print("JSON_INGRESS_PASS")
+    return 0
+}

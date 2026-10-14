@@ -1,0 +1,135 @@
+/// Regression: file responses carry cache validators through real dispatch.
+
+import fs from "std/fs";
+import net from "std/net";
+import string from "std/string";
+import time from "std/time";
+import {
+    App, Request, Response, createApp, getRoute
+} from "vj-express/mod";
+import { downloadFile, sendFile } from "vj-express/response";
+import { dispatchRequest } from "vj-express/appServer";
+
+mut fileHits = 0;
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectContains(label: string, actual: string, needle: string) -> void {
+    expectTrue(label, string.indexOf(actual, needle) >= 0);
+}
+
+func expectNotContains(label: string, actual: string, needle: string) -> void {
+    expectTrue(label, string.indexOf(actual, needle) < 0);
+}
+
+func fixturePath() -> string {
+    return "tests/express/fixtures/mod_static_fixture.txt";
+}
+
+func fixtureEtag() -> string {
+    let path = fixturePath();
+    mut etag = "W/\"";
+    etag = string.concat(etag, string.str(fs.fileSize(path)));
+    etag = string.concat(etag, "-");
+    etag = string.concat(etag, string.str(string.len(path)));
+    etag = string.concat(etag, "\"");
+    return etag;
+}
+
+func fixtureLastModified() -> string {
+    return time.formatUtc(fs.lastModified(fixturePath()), "%a, %d %b %Y %H:%M:%S GMT");
+}
+
+func fileHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    fileHits = fileHits + 1;
+    let _ = sendFile(res, fixturePath());
+}
+
+func downloadHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    fileHits = fileHits + 1;
+    let _ = downloadFile(res, fixturePath(), "release-notes.txt");
+}
+
+func buildApp() -> App {
+    let app = createApp();
+    return getRoute(app, "/file", fileHandler);
+}
+
+func buildDownloadApp() -> App {
+    let app = createApp();
+    return getRoute(app, "/download", downloadHandler);
+}
+
+func makeEvent(connId: int, ifNoneMatch: string) -> string {
+    mut headers = "{}";
+    if string.hasText(ifNoneMatch) {
+        let escaped = string.replace(ifNoneMatch, "\"", "\\\"");
+        headers = "{\"if-none-match\":\"" + escaped + "\"}";
+    }
+    return "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"/file\",\"body\":\"\",\"headers\":" + headers + ",\"conn_id\":" + string.str(connId) + ",\"server_id\":48}";
+}
+
+func makeDownloadEvent(connId: int) -> string {
+    return "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"/download\",\"body\":\"\",\"headers\":{},\"conn_id\":" + string.str(connId) + ",\"server_id\":48}";
+}
+
+func makeEventWithIfModifiedSince(connId: int, ifModifiedSince: string) -> string {
+    let escaped = string.replace(ifModifiedSince, "\"", "\\\"");
+    mut headers = "{\"if-modified-since\":\"" + escaped + "\"}";
+    return "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"/file\",\"body\":\"\",\"headers\":" + headers + ",\"conn_id\":" + string.str(connId) + ",\"server_id\":48}";
+}
+
+func testFileSendHeaders() -> void {
+    fileHits = 0;
+    let _ = dispatchRequest(buildApp(), makeEvent(31, ""));
+    expectTrue("file handler runs", fileHits == 1);
+    mut headers = net.responseHeaders(48, 31);
+    expectContains("file response content type", headers, "Content-Type: text/plain; charset=utf-8");
+    expectContains("file response content length", headers, "Content-Length: 19");
+    expectContains("file response etag", headers, "ETag: " + fixtureEtag());
+    expectContains("file response last modified", headers, "Last-Modified: " + fixtureLastModified());
+}
+
+func testFileDownloadHeaders() -> void {
+    fileHits = 0;
+    let _ = dispatchRequest(buildDownloadApp(), makeDownloadEvent(34));
+    expectTrue("download handler runs", fileHits == 1);
+    mut headers = net.responseHeaders(48, 34);
+    expectContains("download response content type", headers, "Content-Type: text/plain; charset=utf-8");
+    expectContains("download response content disposition", headers, "Content-Disposition: attachment; filename=\"release-notes.txt\"");
+    expectContains("download response content length", headers, "Content-Length: 19");
+    expectContains("download response etag", headers, "ETag: " + fixtureEtag());
+    expectContains("download response last modified", headers, "Last-Modified: " + fixtureLastModified());
+}
+
+func testFileConditionalNotModified() -> void {
+    fileHits = 0;
+    let _ = dispatchRequest(buildApp(), makeEvent(32, fixtureEtag()));
+    expectTrue("conditional file handler runs", fileHits == 1);
+    mut headers = net.responseHeaders(48, 32);
+    expectContains("conditional response keeps etag", headers, "ETag: " + fixtureEtag());
+    expectContains("conditional response keeps last modified", headers, "Last-Modified: " + fixtureLastModified());
+    expectNotContains("etag 304 omits content length", headers, "Content-Length:");
+}
+
+func testFileIfModifiedSinceNotModified() -> void {
+    fileHits = 0;
+    let _ = dispatchRequest(buildApp(), makeEventWithIfModifiedSince(33, fixtureLastModified()));
+    expectTrue("ims file handler runs", fileHits == 1);
+    mut headers = net.responseHeaders(48, 33);
+    expectContains("ims response keeps etag", headers, "ETag: " + fixtureEtag());
+    expectContains("ims response keeps last modified", headers, "Last-Modified: " + fixtureLastModified());
+    expectNotContains("ims 304 omits content length", headers, "Content-Length:");
+}
+
+func main() -> int {
+    testFileSendHeaders();
+    testFileDownloadHeaders();
+    testFileConditionalNotModified();
+    testFileIfModifiedSinceNotModified();
+    return 0;
+}

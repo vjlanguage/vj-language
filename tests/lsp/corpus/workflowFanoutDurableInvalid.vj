@@ -1,0 +1,6 @@
+activity process(value: any) effect external;
+
+func release() {
+    parallelFor item in records limit "two":
+        process(item);
+}

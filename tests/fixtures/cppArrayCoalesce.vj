@@ -1,0 +1,6 @@
+func choose(rows: [[int]]?) -> [[int]] { let selected = rows ?? []; return selected }
+func main() -> int {
+    let rows = choose(null)
+    if rows.length != 0 { return -1 }
+    return 42
+}

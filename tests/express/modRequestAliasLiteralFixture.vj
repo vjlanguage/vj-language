@@ -1,0 +1,6 @@
+/// Minimal fixture: canonical alias to express/request.Request.
+
+import { Request as _Request, RequestRoute as _RequestRoute } from "vj-express/request";
+
+export type Request = _Request;
+export type RequestRoute = _RequestRoute;

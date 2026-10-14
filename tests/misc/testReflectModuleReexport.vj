@@ -1,0 +1,46 @@
+import { ReexportPayload } from "../bugs/reexportContractBarrel";
+import reflect from "std.reflect";
+
+// The fixture intentionally exercises bundled export provenance and namespace edges.
+
+func main() {
+    let typeId = reflect.typeByName("ReexportPayload")
+    assert(typeId > 0, "re-exported type must retain a canonical descriptor")
+    let importedValue: ReexportPayload = ReexportPayload { value: 17 }
+    assert(reflect.typeId(importedValue) == typeId &&
+               reflect.kindOf(importedValue) == "struct",
+           "imported runtime values must resolve through their canonical source descriptor")
+    let moduleId = reflect.moduleOfType(typeId)
+    assert(moduleId > 0, "re-exported type must retain its source module")
+    assert(reflect.moduleExportCount(moduleId) > 0,
+           "source module exports must remain inspectable after re-export loading")
+
+    let barrelModuleId = reflect.moduleByName(
+        "/Users/linkworld01/lab/vj/tests/bugs/reexportContractBarrel.vj")
+    assert(barrelModuleId > 0, "re-export barrel must have a registered module descriptor")
+    let mut exportIndex = 0
+    while exportIndex < reflect.moduleExportCount(barrelModuleId) &&
+          reflect.moduleExportName(barrelModuleId, exportIndex) != "ReexportPayload" {
+        exportIndex = exportIndex + 1
+    }
+    assert(exportIndex < reflect.moduleExportCount(barrelModuleId),
+           "barrel must expose the re-exported type")
+    assert(reflect.moduleExportOriginName(barrelModuleId, exportIndex) == "ReexportPayload",
+           "re-export must preserve the source declaration name")
+    let originModuleId = reflect.moduleByName(
+        reflect.moduleExportOriginModule(barrelModuleId, exportIndex))
+    assert(originModuleId > 0, "re-export origin module must be registered")
+    assert(reflect.moduleName(originModuleId) ==
+               reflect.moduleExportOriginModule(barrelModuleId, exportIndex),
+           "re-export must preserve the source module identity")
+
+    let mut namespaceIndex = 0
+    while namespaceIndex < reflect.moduleExportCount(barrelModuleId) &&
+          reflect.moduleExportName(barrelModuleId, namespaceIndex) != "sourceNamespace" {
+        namespaceIndex = namespaceIndex + 1
+    }
+    assert(namespaceIndex < reflect.moduleExportCount(barrelModuleId),
+           "namespace re-export must be discoverable by name")
+    assert(reflect.moduleExportKind(barrelModuleId, namespaceIndex) == 3,
+           "namespace re-export must report the module export kind")
+}

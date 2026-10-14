@@ -1,0 +1,45 @@
+/// Working demo - features that are fully implemented
+
+func main() {
+    // Basic output
+    println("=== VJ Language Demo ===")
+    println("")
+    
+    // String variables and concatenation
+    let greeting = "Hello"
+    let name = "World"
+    println(greeting + ", " + name + "!")
+    
+    // Integer arithmetic
+    let a = 10
+    let b = 5
+    let sum = a + b
+    let diff = a - b
+    let prod = a * b
+    let quot = a / b
+    
+    println("Arithmetic with a=10, b=5:")
+    print("  Sum: ")
+    println(str(sum))
+    print("  Difference: ")
+    println(str(diff))
+    print("  Product: ")
+    println(str(prod))
+    print("  Quotient: ")
+    println(str(quot))
+    
+    // Float arithmetic
+    let pi = 3.14159
+    let radius = 2.5
+    let area = pi * radius * radius
+    print("Circle area with radius 2.5: ")
+    println(str(area))
+    
+    // Nested expressions
+    let result = (a + b) * (a - b)
+    print("(a + b) * (a - b) = ")
+    println(str(result))
+    
+    println("")
+    println("=== Demo Complete ===")
+}

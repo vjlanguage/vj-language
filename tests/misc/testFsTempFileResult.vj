@@ -1,0 +1,50 @@
+import fs from "std.fs"
+import { Result } from "std.result"
+import json from "std.json"
+
+func assertTempFileError(error: any) -> int {
+    assert(json.objectGetString(error, "domain") == "fs", "Result error domain must be stable")
+    assert(json.objectGetString(error, "operation") == "tempFile", "Result error operation must be stable")
+    assert(json.objectGetString(error, "code") != "", "temporary-file Err must carry an error code")
+    return 1
+}
+
+func main() -> int {
+    let success: Result<string, object> = fs.tempFileResult("vj-temp-result-", ".tmp")
+    mut successObserved = false
+    mut temp = ""
+    match success {
+        Result::Ok(path) => {
+            assert(path != "", "temporary file Result::Ok must carry a path")
+            assert(fs.isFile(path), "temporary file Result::Ok path must exist")
+            temp = path
+            successObserved = true
+        },
+        Result::Err(error) => {
+            assert(false, "valid temporary file request must not produce Result::Err")
+        },
+        _ => {
+            assert(false, "temporary file creation must produce a Result variant")
+        }
+    }
+    assert(successObserved, "valid temporary file request must produce Result::Ok")
+    assert(fs.deleteChecked(temp), "temporary file should be deleted")
+
+    let failure: Result<string, object> = fs.tempFileResult("invalid/prefix", ".tmp")
+    mut failureObserved = false
+    match failure {
+        Result::Ok(path) => {
+            assert(false, "invalid prefix must not produce Result::Ok")
+        },
+        Result::Err(error) => {
+            assert(assertTempFileError(error as any) == 1, "tempFile Err payload must be inspected")
+            failureObserved = true
+        },
+        _ => {
+            assert(false, "temporary file creation must produce a Result variant")
+        }
+    }
+    assert(failureObserved, "invalid component must produce Result::Err")
+    print("FS_TEMP_FILE_RESULT_OK")
+    return 0
+}

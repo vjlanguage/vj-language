@@ -1,0 +1,9 @@
+import crypto from "std.crypto"
+import { VerificationKey } from "std.crypto"
+import output from "std.io"
+func main() -> int {
+    let forged = VerificationKey { token: 0 }
+    let valid = crypto.verifyEd25519(forged, "message", "bad")
+    output.print("unexpectedSideEffect")
+    return 42
+}

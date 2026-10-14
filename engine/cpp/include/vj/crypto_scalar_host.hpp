@@ -1,0 +1,76 @@
+#pragma once
+#include "vj/value_store.hpp"
+#include "vj/compiler_host_contract.hpp"
+#include "vj/utf8_scalars.hpp"
+#include <sodium.h>
+#include <array>
+#include <bit>
+#include <vector>
+
+namespace vj::engine::cpp {
+inline VjStatus call_crypto_scalar(ValueStore& values, VJCompilerHostIdentity operation,
+    std::uint32_t result_type, std::span<const VjValue> arguments,
+    VjValue& result, std::string& error) {
+    error.clear();
+    using I=VJCompilerHostIdentity;
+    const bool decode=operation==I::CryptoBase64UrlDecode;
+    const auto expected=decode?VJCompilerHostType::NullableString:VJCompilerHostType::String;
+    if ((operation!=I::CryptoSha256Hex && operation!=I::CryptoRandomToken &&
+         operation!=I::CryptoBase64UrlEncode && !decode) ||
+        result_type!=static_cast<std::uint32_t>(expected) || arguments.size()!=1) {
+        error="Crypto scalar signature mismatch";return VJ_STATUS_FAILED;
+    }
+    static const int initialized=sodium_init();
+    if(initialized<0) {error="libsodium initialization failed";return VJ_STATUS_FAILED;}
+    std::optional<VjValue> owned;
+    if(operation==I::CryptoBase64UrlEncode || decode) {
+        auto text=values.string_view(arguments[0],error);if(!text)return VJ_STATUS_FAILED;
+        if(decode) {
+            std::string decoded(text->size(),'\0');std::size_t length=0;const char* end=nullptr;
+            const auto status=sodium_base642bin(reinterpret_cast<unsigned char*>(decoded.data()),decoded.size(),
+                text->data(),text->size(),nullptr,&length,&end,sodium_base64_VARIANT_URLSAFE_NO_PADDING);
+            decoded.resize(length);
+            if(status!=0 || end!=text->data()+text->size() || !valid_utf8(decoded)) {
+                result={VJ_VALUE_NULL,0,0};return VJ_STATUS_OK;
+            }
+            owned=values.make_string(decoded,error);
+        } else {
+            // Check before libsodium's size arithmetic or allocating the output.
+            if(text->size()>(std::string{}.max_size()-4)/4*3) {
+                error="Base64url input exceeds output size limit";return VJ_STATUS_FAILED;
+            }
+            const auto length=sodium_base64_encoded_len(text->size(),sodium_base64_VARIANT_URLSAFE_NO_PADDING);
+            std::string encoded(length,'\0');
+            sodium_bin2base64(encoded.data(),encoded.size(),reinterpret_cast<const unsigned char*>(text->data()),
+                text->size(),sodium_base64_VARIANT_URLSAFE_NO_PADDING);
+            owned=values.make_string(std::string_view(encoded.data(),encoded.size()-1),error);
+        }
+    } else if(operation==I::CryptoSha256Hex) {
+        auto text=values.string_view(arguments[0],error);if(!text)return VJ_STATUS_FAILED;
+        std::array<unsigned char,crypto_hash_sha256_BYTES> digest{};
+        if(crypto_hash_sha256(digest.data(),reinterpret_cast<const unsigned char*>(text->data()),text->size())!=0) {
+            error="SHA-256 provider failed";return VJ_STATUS_FAILED;
+        }
+        std::array<char,crypto_hash_sha256_BYTES*2+1> hex{};
+        sodium_bin2hex(hex.data(),hex.size(),digest.data(),digest.size());
+        owned=values.make_string(std::string_view(hex.data(),hex.size()-1),error);
+    } else {
+        if(arguments[0].tag!=VJ_VALUE_INT || arguments[0].auxiliary!=0) {
+            error="Random token requires a canonical Int";return VJ_STATUS_FAILED;
+        }
+        const auto size=std::bit_cast<std::int64_t>(arguments[0].payload);
+        if(size<0 || size>1024*1024) {
+            error="Random token entropy must be between 0 and 1048576 bytes";return VJ_STATUS_FAILED;
+        }
+        std::vector<unsigned char> bytes(static_cast<std::size_t>(size));
+        struct Wipe {std::vector<unsigned char>& bytes;~Wipe(){if(!bytes.empty())sodium_memzero(bytes.data(),bytes.size());}} wipe{bytes};
+        if(!bytes.empty())randombytes_buf(bytes.data(),bytes.size());
+        const auto length=sodium_base64_encoded_len(bytes.size(),sodium_base64_VARIANT_URLSAFE_NO_PADDING);
+        std::string encoded(length,'\0');
+        sodium_bin2base64(encoded.data(),encoded.size(),bytes.data(),bytes.size(),sodium_base64_VARIANT_URLSAFE_NO_PADDING);
+        owned=values.make_string(std::string_view(encoded.data(),encoded.size()-1),error);
+    }
+    if(!owned)return VJ_STATUS_FAILED;
+    result=*owned;return VJ_STATUS_OK;
+}
+}

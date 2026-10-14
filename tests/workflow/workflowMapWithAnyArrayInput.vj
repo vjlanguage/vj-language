@@ -1,0 +1,9 @@
+activity normalizeArray(value: any, extra: [any]) -> string effect local {
+    return "ready";
+}
+
+func release() {
+    input items: [any];
+    map item in records as normalized:
+        normalizeArray(item, items);
+}

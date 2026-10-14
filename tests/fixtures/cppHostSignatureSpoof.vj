@@ -1,0 +1,6 @@
+import { _vjEnvironmentGet as ordinaryFunction } from "./cppHostSignatureSpoofModule"
+
+func main() -> int {
+    if ordinaryFunction("PATH") != "ordinary-source-value" { return -1 }
+    return 42
+}

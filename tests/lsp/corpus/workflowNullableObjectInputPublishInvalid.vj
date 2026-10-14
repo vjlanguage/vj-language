@@ -1,0 +1,4 @@
+func release() {
+    input payload: object?;
+    publish missing as published;
+}

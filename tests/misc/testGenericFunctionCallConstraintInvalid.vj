@@ -1,0 +1,13 @@
+interface NonPrimitive {
+    func check() -> int;
+}
+
+func requiresConstraint<T: NonPrimitive>(value: T) -> int {
+    return 1;
+}
+
+func main() -> int {
+    return requiresConstraint(3);
+}
+
+main();

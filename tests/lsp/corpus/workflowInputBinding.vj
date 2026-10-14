@@ -1,0 +1,8 @@
+activity publish(value: int) effect local {
+    return value;
+}
+
+func release() {
+    input orderId: int;
+    publish(orderId);
+}

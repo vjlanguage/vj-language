@@ -1,0 +1,7 @@
+activity produce(value: int) -> [int] effect external;
+
+activity consume(value: [int]) effect external;
+
+func release() {
+    consume() with produce(41);
+}

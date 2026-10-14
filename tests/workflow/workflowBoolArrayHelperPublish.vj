@@ -1,0 +1,7 @@
+func makeArray(value: bool) -> [bool] {
+    return [value, false, true];
+}
+
+func release() {
+    publish makeArray(true) as published;
+}

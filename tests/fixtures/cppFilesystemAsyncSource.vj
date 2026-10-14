@@ -1,0 +1,16 @@
+import fs from "std.fs"
+import env from "std.env"
+import * as bytes from "std.bytes"
+async func main() -> int {
+    let root = env.get("VJ_FS_TEST_ROOT")
+    if await fs.existsAsync(root + "/missing") { return -1 }
+    if !await fs.createDirectoryAsync(root + "/nested") { return -2 }
+    if !await fs.isDirectoryAsync(root + "/nested") { return -3 }
+    if !await fs.writeBytesNewAsync(root + "/data.bin", bytes.fromString("a\0b")) { return -4 }
+    if await fs.writeBytesNewAsync(root + "/data.bin", bytes.fromString("wrong")) { return -5 }
+    if !await fs.isFileAsync(root + "/data.bin") { return -6 }
+    if !await fs.writeBytesAsync(root + "/scratch", bytes.fromString("remove")) { return -7 }
+    if !await fs.removeFileAsync(root + "/scratch") { return -8 }
+    if await fs.existsAsync(root + "/scratch") { return -9 }
+    return 42
+}

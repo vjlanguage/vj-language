@@ -1,0 +1,861 @@
+//! Portable, validated representation of a fully lowered program.
+//!
+//! Type nodes use arena-independent table indices. CFG references retain their
+//! source-arena token for integrity checks, then are rebound into a fresh
+//! TypeStore before the interpreter can observe the program.
+
+use crate::cfg_ir::{
+    CfgInstructionKind, CfgTerminator, TypedCfgFunction, TypedCfgModule, TypedCfgProgram,
+};
+use crate::compilation_identity::{COMPILER_ABI_VERSION, CompilationInputManifest};
+use crate::module_graph::{HostModule, ModuleId};
+use crate::resolver::PackageResolver;
+use crate::semantic::{DeclarationId, PreludeSymbols};
+use crate::types::{
+    PortableExternalNominalBinding, PortableTypeError, PortableTypeKind, TypeId, TypeStore,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Arc;
+
+pub const CFG_ARTIFACT_FORMAT_VERSION: u32 = 6;
+const MAX_ARTIFACT_BYTES: usize = 256 * 1024 * 1024;
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct PortableCfgArtifact {
+    format_version: u32,
+    integrity: [u8; 32],
+    source_type_arena: u64,
+    identity: CompilationInputManifest,
+    entry_declaration: DeclarationId,
+    types: Vec<PortableTypeKind>,
+    external_nominals: Vec<PortableExternalNominalBinding>,
+    modules: Vec<TypedCfgModule>,
+    initialization_order: Vec<ModuleId>,
+    host_modules: Vec<HostModule>,
+    source_buffers: Vec<(ModuleId, String)>,
+    enum_payload_counts: Vec<(DeclarationId, usize, usize)>,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum CfgArtifactError {
+    InvalidSize,
+    Codec(String),
+    UnsupportedFormat,
+    CompilerAbiMismatch,
+    InputMismatch,
+    InvalidStructure,
+    IntegrityMismatch,
+    InvalidTypeGraph(PortableTypeError),
+}
+
+pub struct RestoredCfgParts {
+    pub(crate) types: TypeStore,
+    pub(crate) entry_declaration: DeclarationId,
+    pub(crate) modules: Arc<Vec<TypedCfgModule>>,
+    pub(crate) initialization_order: Arc<Vec<ModuleId>>,
+    pub(crate) host_modules: Arc<Vec<HostModule>>,
+    pub(crate) source_buffers: Arc<HashMap<ModuleId, Arc<str>>>,
+    pub(crate) enum_payload_counts: Arc<HashMap<(DeclarationId, usize), usize>>,
+}
+
+impl RestoredCfgParts {
+    pub fn entry_declaration(&self) -> DeclarationId {
+        self.entry_declaration
+    }
+
+    /// Build a runtime view whose type IDs are tied to this restored owner.
+    /// The owner must remain alive for as long as the view is used.
+    pub fn program(&self) -> TypedCfgProgram<'_> {
+        TypedCfgProgram::from_shared_parts(
+            &self.types,
+            Arc::clone(&self.modules),
+            Arc::clone(&self.initialization_order),
+            Arc::clone(&self.host_modules),
+            Arc::clone(&self.source_buffers),
+            Arc::clone(&self.enum_payload_counts),
+        )
+    }
+}
+
+impl TypedCfgProgram<'_> {
+    pub fn to_portable_artifact(
+        &self,
+        identity: CompilationInputManifest,
+        entry_declaration: DeclarationId,
+    ) -> Result<PortableCfgArtifact, CfgArtifactError> {
+        let types = self
+            .types()
+            .portable_types()
+            .map_err(CfgArtifactError::InvalidTypeGraph)?;
+        let external_nominals = self
+            .types()
+            .portable_external_nominals()
+            .map_err(CfgArtifactError::InvalidTypeGraph)?;
+        let mut source_buffers = self
+            .source_buffers()
+            .iter()
+            .map(|(module, source)| (*module, source.to_string()))
+            .collect::<Vec<_>>();
+        source_buffers.sort_by_key(|(module, _)| module.index());
+        let mut enum_payload_counts = self
+            .enum_variant_payload_counts()
+            .iter()
+            .map(|((declaration, variant), count)| (*declaration, *variant, *count))
+            .collect::<Vec<_>>();
+        enum_payload_counts.sort_by_key(|(declaration, variant, _)| {
+            (declaration.module.index(), declaration.item_index, *variant)
+        });
+        let artifact = PortableCfgArtifact {
+            format_version: CFG_ARTIFACT_FORMAT_VERSION,
+            integrity: [0; 32],
+            source_type_arena: self.types().arena_id(),
+            identity,
+            entry_declaration,
+            types,
+            external_nominals,
+            modules: self.modules.as_ref().clone(),
+            initialization_order: self.initialization_order.as_ref().clone(),
+            host_modules: self.host_modules.as_ref().clone(),
+            source_buffers,
+            enum_payload_counts,
+        };
+        artifact.validate_shape()?;
+        Ok(artifact)
+    }
+}
+
+impl PortableCfgArtifact {
+    pub fn entry_declaration(&self) -> DeclarationId {
+        self.entry_declaration
+    }
+
+    pub fn encode(&self) -> Result<Vec<u8>, CfgArtifactError> {
+        let mut artifact = self.clone();
+        artifact.integrity = [0; 32];
+        let canonical = serde_json::to_vec(&artifact)
+            .map_err(|error| CfgArtifactError::Codec(error.to_string()))?;
+        artifact.integrity = *blake3::hash(&canonical).as_bytes();
+        let bytes = serde_json::to_vec(&artifact)
+            .map_err(|error| CfgArtifactError::Codec(error.to_string()))?;
+        if bytes.len() > MAX_ARTIFACT_BYTES {
+            return Err(CfgArtifactError::InvalidSize);
+        }
+        Ok(bytes)
+    }
+
+    /// Decode and validate all external inputs before allowing type rebinding
+    /// or execution. Any error is a cache miss at the driver boundary.
+    pub fn decode_validated(
+        bytes: &[u8],
+        entry: &Path,
+        resolver: &PackageResolver,
+        prelude: &PreludeSymbols,
+    ) -> Result<Self, CfgArtifactError> {
+        if bytes.len() > MAX_ARTIFACT_BYTES {
+            return Err(CfgArtifactError::InvalidSize);
+        }
+        let mut artifact: Self = serde_json::from_slice(bytes)
+            .map_err(|error| CfgArtifactError::Codec(error.to_string()))?;
+        let integrity = artifact.integrity;
+        artifact.integrity = [0; 32];
+        let canonical = serde_json::to_vec(&artifact)
+            .map_err(|error| CfgArtifactError::Codec(error.to_string()))?;
+        if blake3::hash(&canonical).as_bytes() != &integrity {
+            return Err(CfgArtifactError::IntegrityMismatch);
+        }
+        artifact.integrity = integrity;
+        if artifact.format_version != CFG_ARTIFACT_FORMAT_VERSION {
+            return Err(CfgArtifactError::UnsupportedFormat);
+        }
+        if artifact.identity.compiler_abi_version != COMPILER_ABI_VERSION {
+            return Err(CfgArtifactError::CompilerAbiMismatch);
+        }
+        let canonical_entry =
+            std::fs::canonicalize(entry).map_err(|_| CfgArtifactError::InputMismatch)?;
+        if artifact.identity.entry != canonical_entry
+            || !artifact
+                .identity
+                .inputs_unchanged_with_prelude(resolver, prelude)
+        {
+            return Err(CfgArtifactError::InputMismatch);
+        }
+        artifact.validate_shape()?;
+        if artifact
+            .host_modules
+            .iter()
+            .any(|module| resolver.host_module_spec(&module.spec.key.name) != Some(&module.spec))
+        {
+            return Err(CfgArtifactError::InputMismatch);
+        }
+        Ok(artifact)
+    }
+
+    pub fn restore(self) -> Result<RestoredCfgParts, CfgArtifactError> {
+        self.validate_shape()?;
+        let (types, type_remap) = TypeStore::from_portable_types_with_external_nominals(
+            &self.types,
+            &self.external_nominals,
+        )
+        .map_err(CfgArtifactError::InvalidTypeGraph)?;
+        let mut modules = self.modules;
+        for module in &mut modules {
+            for constant in &mut module.constants {
+                constant.ty = remap_type(constant.ty, &type_remap, self.source_type_arena)?;
+            }
+            for global in &mut module.globals {
+                global.ty = remap_type(global.ty, &type_remap, self.source_type_arena)?;
+            }
+            if let Some(initializer) = &mut module.initializer {
+                remap_function(initializer, &type_remap, self.source_type_arena)?;
+            }
+            for function in module.functions.iter_mut().chain(&mut module.closures) {
+                remap_function(function, &type_remap, self.source_type_arena)?;
+            }
+        }
+        let source_buffers = self
+            .source_buffers
+            .into_iter()
+            .map(|(module, source)| (module, Arc::<str>::from(source)))
+            .collect();
+        let enum_payload_counts = self
+            .enum_payload_counts
+            .into_iter()
+            .map(|(declaration, variant, count)| ((declaration, variant), count))
+            .collect();
+        Ok(RestoredCfgParts {
+            types,
+            entry_declaration: self.entry_declaration,
+            modules: Arc::new(modules),
+            initialization_order: Arc::new(self.initialization_order),
+            host_modules: Arc::new(self.host_modules),
+            source_buffers: Arc::new(source_buffers),
+            enum_payload_counts: Arc::new(enum_payload_counts),
+        })
+    }
+
+    fn validate_shape(&self) -> Result<(), CfgArtifactError> {
+        if self.format_version != CFG_ARTIFACT_FORMAT_VERSION || self.source_type_arena == 0 {
+            return Err(CfgArtifactError::UnsupportedFormat);
+        }
+        if self.identity.compiler_abi_version != COMPILER_ABI_VERSION {
+            return Err(CfgArtifactError::CompilerAbiMismatch);
+        }
+        if self.modules.len() != self.identity.modules.len()
+            || self.source_buffers.len() != self.identity.modules.len()
+            || self.initialization_order.len() != self.modules.len()
+        {
+            return Err(CfgArtifactError::InvalidStructure);
+        }
+        if !self.modules.iter().any(|module| {
+            module.functions.iter().any(|function| {
+                function.declaration == Some(self.entry_declaration)
+                    && function.parameters.is_empty()
+                    && function.result.is_some()
+            })
+        }) {
+            return Err(CfgArtifactError::InvalidStructure);
+        }
+        for ((module_id, source), fingerprint) in
+            self.source_buffers.iter().zip(&self.identity.modules)
+        {
+            if *module_id != fingerprint.module
+                || blake3::hash(source.as_bytes()).as_bytes() != &fingerprint.digest
+            {
+                return Err(CfgArtifactError::InvalidStructure);
+            }
+        }
+        for (index, module) in self.modules.iter().enumerate() {
+            if module.module.index() != index {
+                return Err(CfgArtifactError::InvalidStructure);
+            }
+            for function in module
+                .initializer
+                .iter()
+                .chain(&module.functions)
+                .chain(&module.closures)
+            {
+                validate_function(
+                    function,
+                    self.types.len(),
+                    self.modules.len(),
+                    self.source_type_arena,
+                )?;
+            }
+        }
+        if self
+            .initialization_order
+            .iter()
+            .any(|module| module.index() >= self.modules.len())
+            || self
+                .initialization_order
+                .iter()
+                .map(|module| module.index())
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+                != self.modules.len()
+        {
+            return Err(CfgArtifactError::InvalidStructure);
+        }
+        for (declaration, _, _) in &self.enum_payload_counts {
+            if declaration.module.index() >= self.modules.len() {
+                return Err(CfgArtifactError::InvalidStructure);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn remap_type(id: TypeId, map: &[TypeId], expected_arena: u64) -> Result<TypeId, CfgArtifactError> {
+    TypeStore::remap_portable_id(id, map, expected_arena)
+        .map_err(CfgArtifactError::InvalidTypeGraph)
+}
+
+fn remap_function(
+    function: &mut TypedCfgFunction,
+    map: &[TypeId],
+    expected_arena: u64,
+) -> Result<(), CfgArtifactError> {
+    for parameter in &mut function.parameters {
+        parameter.ty = remap_type(parameter.ty, map, expected_arena)?;
+    }
+    for capture in &mut function.captures {
+        capture.ty = remap_type(capture.ty, map, expected_arena)?;
+    }
+    if let Some(result) = function.result {
+        function.result = Some(remap_type(result, map, expected_arena)?);
+    }
+    for local in &mut function.locals {
+        local.ty = remap_type(local.ty, map, expected_arena)?;
+    }
+    for block in &mut function.blocks {
+        for instruction in &mut block.instructions {
+            if let Some(result) = &mut instruction.result {
+                result.ty = remap_type(result.ty, map, expected_arena)?;
+            }
+            remap_instruction_types(&mut instruction.kind, map, expected_arena)?;
+        }
+        remap_terminator_types(&mut block.terminator, map, expected_arena)?;
+    }
+    Ok(())
+}
+
+fn remap_cfg_value(
+    value: &mut crate::cfg_ir::CfgValue,
+    map: &[TypeId],
+    expected_arena: u64,
+) -> Result<(), CfgArtifactError> {
+    value.ty = remap_type(value.ty, map, expected_arena)?;
+    Ok(())
+}
+
+fn remap_instruction_types(
+    instruction: &mut crate::cfg_ir::CfgInstructionKind,
+    map: &[TypeId],
+    expected_arena: u64,
+) -> Result<(), CfgArtifactError> {
+    use crate::cfg_ir::CfgInstructionKind as Kind;
+    let remap = |value: &mut crate::cfg_ir::CfgValue| remap_cfg_value(value, map, expected_arena);
+    match instruction {
+        Kind::Literal(_)
+        | Kind::LoadResolved(_)
+        | Kind::LoadLocal(_)
+        | Kind::ClearArrayIteration(_)
+        | Kind::ResumeValue => {}
+        Kind::StoreLocal { value, .. } | Kind::StoreGlobal { value, .. } => remap(value)?,
+        Kind::Unary { operand, .. } => remap(operand)?,
+        Kind::Binary { left, right, .. }
+        | Kind::ArraySet {
+            index: left,
+            value: right,
+            ..
+        } => {
+            remap(left)?;
+            remap(right)?;
+        }
+        Kind::Call { callee, arguments } => {
+            remap(callee)?;
+            for argument in arguments {
+                remap(&mut argument.value)?;
+            }
+        }
+        Kind::MakeClosure { captures, .. } => {
+            for capture in captures {
+                capture.ty = remap_type(capture.ty, map, expected_arena)?;
+            }
+        }
+        Kind::MakeArray(values) => {
+            for value in values {
+                remap(value)?;
+            }
+        }
+        Kind::MakeObject(fields) | Kind::MakeStruct { fields, .. } => {
+            for (_, value) in fields {
+                remap(value)?;
+            }
+        }
+        Kind::Template(parts) => {
+            for part in parts {
+                if let crate::cfg_ir::CfgTemplatePart::Value(value) = part {
+                    remap(value)?;
+                }
+            }
+        }
+        Kind::Index { receiver, index } => {
+            remap(receiver)?;
+            remap(index)?;
+        }
+        Kind::StructField { receiver, .. }
+        | Kind::EnumPayload {
+            value: receiver, ..
+        }
+        | Kind::ArrayLength(receiver) => remap(receiver)?,
+        Kind::Phi(inputs) => {
+            for input in inputs {
+                remap(&mut input.value)?;
+            }
+        }
+        Kind::ArrayAppend { value, .. } => remap(value)?,
+    }
+    Ok(())
+}
+
+fn remap_terminator_types(
+    terminator: &mut CfgTerminator,
+    map: &[TypeId],
+    expected_arena: u64,
+) -> Result<(), CfgArtifactError> {
+    match terminator {
+        CfgTerminator::Jump(_) | CfgTerminator::Unreachable => {}
+        CfgTerminator::Branch { condition, .. }
+        | CfgTerminator::ForEachArray {
+            iterable: condition,
+            ..
+        }
+        | CfgTerminator::EnumMatch {
+            value: condition, ..
+        } => {
+            remap_cfg_value(condition, map, expected_arena)?;
+        }
+        CfgTerminator::Return(value) => {
+            if let Some(value) = value {
+                remap_cfg_value(value, map, expected_arena)?;
+            }
+        }
+        CfgTerminator::Suspend {
+            task,
+            task_type,
+            result_type,
+            ..
+        } => {
+            remap_cfg_value(task, map, expected_arena)?;
+            *task_type = remap_type(*task_type, map, expected_arena)?;
+            *result_type = remap_type(*result_type, map, expected_arena)?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_function(
+    function: &TypedCfgFunction,
+    type_count: usize,
+    module_count: usize,
+    type_arena: u64,
+) -> Result<(), CfgArtifactError> {
+    if function.module.index() >= module_count
+        || function.blocks.is_empty()
+        || function.entry.0 >= function.blocks.len()
+        || function.local_count != function.locals.len()
+        || function
+            .blocks
+            .iter()
+            .enumerate()
+            .any(|(index, block)| block.id.0 != index)
+    {
+        return Err(CfgArtifactError::InvalidStructure);
+    }
+    let mut local_bindings = std::collections::HashSet::new();
+    let mut local_slots = std::collections::HashSet::new();
+    if function.locals.iter().any(|local| {
+        local.slot.0 >= function.local_count
+            || !local_bindings.insert(local.binding)
+            || !local_slots.insert(local.slot)
+    }) || local_slots.len() != function.local_count
+    {
+        return Err(CfgArtifactError::InvalidStructure);
+    }
+    let mut activation_bindings = std::collections::HashSet::new();
+    if function
+        .parameters
+        .iter()
+        .map(|parameter| parameter.binding)
+        .chain(function.captures.iter().map(|capture| capture.binding))
+        .any(|binding| !activation_bindings.insert(binding) || !local_bindings.contains(&binding))
+    {
+        return Err(CfgArtifactError::InvalidStructure);
+    }
+    let local_slot_valid = |slot: crate::cfg_ir::LocalSlotId| slot.0 < function.local_count;
+    let block_count = function.blocks.len();
+    let mut result_count = 0usize;
+    let mut result_ids = std::collections::HashSet::new();
+    for block in &function.blocks {
+        for instruction in &block.instructions {
+            if let Some(result) = instruction.result {
+                result_count = result_count
+                    .checked_add(1)
+                    .ok_or(CfgArtifactError::InvalidStructure)?;
+                if !result_ids.insert(result.id) {
+                    return Err(CfgArtifactError::InvalidStructure);
+                }
+                if !TypeStore::portable_id_valid(result.ty, type_arena, type_count) {
+                    return Err(CfgArtifactError::InvalidStructure);
+                }
+            }
+        }
+    }
+    if function.value_count != result_count
+        || result_ids
+            .iter()
+            .any(|value| value.0 >= function.value_count)
+    {
+        return Err(CfgArtifactError::InvalidStructure);
+    }
+    let value_valid = |value: crate::cfg_ir::CfgValue| {
+        value.id.0 < function.value_count
+            && TypeStore::portable_id_valid(value.ty, type_arena, type_count)
+    };
+    for ty in function
+        .parameters
+        .iter()
+        .map(|parameter| parameter.ty)
+        .chain(function.captures.iter().map(|capture| capture.ty))
+        .chain(function.result)
+        .chain(function.locals.iter().map(|local| local.ty))
+    {
+        if !TypeStore::portable_id_valid(ty, type_arena, type_count) {
+            return Err(CfgArtifactError::InvalidStructure);
+        }
+    }
+    for block in &function.blocks {
+        for instruction in &block.instructions {
+            let all_operands_valid = match &instruction.kind {
+                CfgInstructionKind::Literal(_) | CfgInstructionKind::LoadResolved(_) => true,
+                CfgInstructionKind::LoadLocal(slot) => local_slot_valid(*slot),
+                CfgInstructionKind::ClearArrayIteration(_) => true,
+                CfgInstructionKind::StoreLocal { slot, value }
+                | CfgInstructionKind::ArrayAppend { slot, value } => {
+                    local_slot_valid(*slot) && value_valid(*value)
+                }
+                CfgInstructionKind::StoreGlobal { value, .. } => value_valid(*value),
+                CfgInstructionKind::ArraySet { slot, index, value } => {
+                    local_slot_valid(*slot) && value_valid(*index) && value_valid(*value)
+                }
+                CfgInstructionKind::Unary { operand, .. } => value_valid(*operand),
+                CfgInstructionKind::ArrayLength(operand) => value_valid(*operand),
+                CfgInstructionKind::Binary { left, right, .. } => {
+                    value_valid(*left) && value_valid(*right)
+                }
+                CfgInstructionKind::Call { callee, arguments } => {
+                    value_valid(*callee)
+                        && arguments.iter().all(|argument| value_valid(argument.value))
+                }
+                CfgInstructionKind::MakeClosure { captures, .. } => {
+                    captures.iter().all(|capture| {
+                        local_slot_valid(capture.slot)
+                            && TypeStore::portable_id_valid(capture.ty, type_arena, type_count)
+                    })
+                }
+                CfgInstructionKind::MakeArray(values) => values.iter().all(|v| value_valid(*v)),
+                CfgInstructionKind::MakeObject(properties) => {
+                    properties.iter().all(|(_, value)| value_valid(*value))
+                }
+                CfgInstructionKind::MakeStruct { fields, .. } => {
+                    let mut names = std::collections::HashSet::new();
+                    fields
+                        .iter()
+                        .all(|(name, value)| names.insert(name) && value_valid(*value))
+                }
+                CfgInstructionKind::Template(parts) => parts.iter().all(|part| match part {
+                    crate::cfg_ir::CfgTemplatePart::Text(_) => true,
+                    crate::cfg_ir::CfgTemplatePart::Value(value) => value_valid(*value),
+                }),
+                CfgInstructionKind::Index { receiver, index } => {
+                    value_valid(*receiver) && value_valid(*index)
+                }
+                CfgInstructionKind::StructField { receiver, .. } => value_valid(*receiver),
+                CfgInstructionKind::EnumPayload { value, .. } => value_valid(*value),
+                CfgInstructionKind::Phi(inputs) => inputs
+                    .iter()
+                    .all(|input| input.predecessor.0 < block_count && value_valid(input.value)),
+                CfgInstructionKind::ResumeValue => true,
+            };
+            if !all_operands_valid {
+                return Err(CfgArtifactError::InvalidStructure);
+            }
+        }
+        let target_valid = |target: crate::cfg_ir::CfgBlockId| target.0 < block_count;
+        let valid = match &block.terminator {
+            CfgTerminator::Jump(target) => target_valid(*target),
+            CfgTerminator::Branch {
+                condition,
+                if_true,
+                if_false,
+            } => value_valid(*condition) && target_valid(*if_true) && target_valid(*if_false),
+            CfgTerminator::Return(Some(value)) => value_valid(*value),
+            CfgTerminator::Return(None) => true,
+            CfgTerminator::Suspend {
+                task,
+                task_type,
+                result_type,
+                resume,
+            } => {
+                value_valid(*task)
+                    && TypeStore::portable_id_valid(*task_type, type_arena, type_count)
+                    && TypeStore::portable_id_valid(*result_type, type_arena, type_count)
+                    && target_valid(*resume)
+            }
+            CfgTerminator::ForEachArray {
+                slot,
+                iterable,
+                body,
+                exit,
+                ..
+            } => {
+                local_slot_valid(*slot)
+                    && value_valid(*iterable)
+                    && target_valid(*body)
+                    && target_valid(*exit)
+            }
+            CfgTerminator::EnumMatch {
+                value,
+                targets,
+                wildcard,
+                ..
+            } => {
+                value_valid(*value)
+                    && targets.iter().flatten().all(|target| target_valid(*target))
+                    && wildcard.is_none_or(target_valid)
+            }
+            CfgTerminator::Unreachable => true,
+        };
+        if !valid {
+            return Err(CfgArtifactError::InvalidStructure);
+        }
+    }
+    if !crate::cfg_liveness::validate_cfg_call_ownership(function)
+        .map_err(|_| CfgArtifactError::InvalidStructure)?
+    {
+        return Err(CfgArtifactError::InvalidStructure);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cfg_ir::{
+        CfgBasicBlock, CfgBlockId, CfgInstruction, CfgInstructionKind, CfgLiteral, CfgTerminator,
+        CfgValue, CfgValueId, TypedCfgConstant, TypedCfgGlobal,
+    };
+    use crate::compilation_identity::CompilationInputManifest;
+    use crate::execution::{Interpreter, NoHostFunctions, RuntimeValue};
+    use crate::module_graph::{CompilationSession, ModuleId};
+    use crate::resolver::PackageResolver;
+    use crate::source_parser::VjSourceParser;
+    use crate::types::{BuiltinType, TypeKind};
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct TempPackage(PathBuf);
+
+    impl TempPackage {
+        fn new(source: &str) -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let root = std::env::temp_dir().join(format!(
+                "vj-cfg-artifact-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir_all(root.join("stdlib")).unwrap();
+            fs::write(
+                root.join("vj.json"),
+                r#"{"manifestVersion":1,"name":"artifact-test","version":"0.1.0","entry":"main.vj","exports":{".":"main.vj"}}"#,
+            )
+            .unwrap();
+            fs::write(root.join("main.vj"), source).unwrap();
+            Self(root)
+        }
+
+        fn entry(&self) -> PathBuf {
+            self.0.join("main.vj")
+        }
+
+        fn resolver(&self) -> PackageResolver {
+            PackageResolver::load(self.entry(), self.0.join("stdlib"), []).unwrap()
+        }
+    }
+
+    impl Drop for TempPackage {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn integer_program<'types>(types: &'types mut TypeStore) -> TypedCfgProgram<'types> {
+        let module = ModuleId::from_index(0);
+        let integer = types.intern(TypeKind::Builtin(BuiltinType::Int)).unwrap();
+        let result = CfgValue {
+            id: CfgValueId(0),
+            ty: integer,
+        };
+        let function = TypedCfgFunction {
+            module,
+            declaration: Some(DeclarationId {
+                module,
+                item_index: 0,
+            }),
+            closure_code: None,
+            asynchronous: false,
+            parameters: Vec::new(),
+            captures: Vec::new(),
+            result: Some(integer),
+            entry: CfgBlockId(0),
+            locals: Vec::new(),
+            local_count: 0,
+            value_count: 1,
+            blocks: vec![CfgBasicBlock {
+                id: CfgBlockId(0),
+                instructions: vec![CfgInstruction {
+                    source: crate::syntax::Span { start: 0, end: 0 },
+                    result: Some(result),
+                    kind: CfgInstructionKind::Literal(CfgLiteral::Integer("42".to_owned())),
+                }],
+                terminator: CfgTerminator::Return(Some(result)),
+            }],
+        };
+        TypedCfgProgram::from_parts(
+            types,
+            vec![TypedCfgModule {
+                module,
+                constants: Vec::<TypedCfgConstant>::new(),
+                globals: Vec::<TypedCfgGlobal>::new(),
+                initializer: None,
+                functions: vec![function],
+                closures: Vec::new(),
+            }],
+            vec![module],
+            Vec::new(),
+            HashMap::from([(
+                module,
+                Arc::<str>::from("func main() -> int { return 42; }"),
+            )]),
+            HashMap::new(),
+        )
+    }
+
+    fn manifest(package: &TempPackage, resolver: &PackageResolver) -> CompilationInputManifest {
+        let session = CompilationSession::load(package.entry(), &VjSourceParser, resolver).unwrap();
+        CompilationInputManifest::from_graph(session.graph(), resolver).unwrap()
+    }
+
+    #[test]
+    fn typed_cfg_artifact_restores_fresh_type_ids_and_executes() {
+        let package = TempPackage::new("func main() -> int { return 42; }");
+        let resolver = package.resolver();
+        let identity = manifest(&package, &resolver);
+        let mut types = TypeStore::new().unwrap();
+        let program = integer_program(&mut types);
+        let entry = DeclarationId {
+            module: ModuleId::from_index(0),
+            item_index: 0,
+        };
+        let artifact = program.to_portable_artifact(identity, entry).unwrap();
+        let bytes = artifact.encode().unwrap();
+        let decoded = PortableCfgArtifact::decode_validated(
+            &bytes,
+            &package.entry(),
+            &resolver,
+            &PreludeSymbols::default(),
+        )
+        .unwrap();
+        let restored = decoded.restore().unwrap();
+        let restored_program = restored.program();
+        let mut host = NoHostFunctions;
+        let mut interpreter = Interpreter::new(&restored_program, &mut host).unwrap();
+        let result = interpreter
+            .run_entry(
+                crate::semantic::DeclarationId {
+                    module: ModuleId::from_index(0),
+                    item_index: 0,
+                },
+                Vec::new(),
+            )
+            .unwrap();
+        assert_eq!(result, RuntimeValue::Integer(42));
+    }
+
+    #[test]
+    fn typed_cfg_artifact_rejects_inconsistent_dense_value_count() {
+        let package = TempPackage::new("func main() -> int { return 42; }");
+        let resolver = package.resolver();
+        let identity = manifest(&package, &resolver);
+        let mut types = TypeStore::new().unwrap();
+        let program = integer_program(&mut types);
+        let mut artifact = program
+            .to_portable_artifact(
+                identity,
+                DeclarationId {
+                    module: ModuleId::from_index(0),
+                    item_index: 0,
+                },
+            )
+            .unwrap();
+        artifact.modules[0].functions[0].value_count = usize::MAX;
+        assert_eq!(
+            artifact.validate_shape(),
+            Err(CfgArtifactError::InvalidStructure)
+        );
+    }
+
+    #[test]
+    fn typed_cfg_artifact_rejects_stale_sources_and_truncated_bytes() {
+        let package = TempPackage::new("func main() -> int { return 42; }");
+        let resolver = package.resolver();
+        let identity = manifest(&package, &resolver);
+        let mut types = TypeStore::new().unwrap();
+        let program = integer_program(&mut types);
+        let bytes = program
+            .to_portable_artifact(
+                identity,
+                DeclarationId {
+                    module: ModuleId::from_index(0),
+                    item_index: 0,
+                },
+            )
+            .unwrap()
+            .encode()
+            .unwrap();
+        assert!(
+            PortableCfgArtifact::decode_validated(
+                &bytes[..bytes.len() - 1],
+                &package.entry(),
+                &resolver,
+                &PreludeSymbols::default(),
+            )
+            .is_err()
+        );
+
+        fs::write(package.entry(), "func main() -> int { return 7; }").unwrap();
+        assert!(matches!(
+            PortableCfgArtifact::decode_validated(
+                &bytes,
+                &package.entry(),
+                &resolver,
+                &PreludeSymbols::default(),
+            ),
+            Err(CfgArtifactError::InputMismatch)
+        ));
+    }
+}

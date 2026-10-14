@@ -1,0 +1,56 @@
+/// @file 10ModulesSimple.vj
+/// @brief Modules and imports (working version)
+/// @category Basic Examples
+/// 
+/// This example demonstrates the module system in VJ with import patterns that work.
+
+// === Importing from Standard Library ===
+import std.io
+import std.math
+import std.string.{ len }
+
+// === Using Selective Imports ===
+import std.math.{ PI, E, sin, cos, sqrt }
+
+func main() {
+    println("=== VJ Module System ===")
+    println("")
+    
+    // === Test 1: Namespace Import ===
+    println("Test 1: Namespace Import (std.io)")
+    println("Using println() from std.io - works!")
+    println("")
+    
+    // === Test 2: Selective Math Imports ===
+    println("Test 2: Selective Math Imports")
+    println("PI = " + str(PI))
+    println("E = " + str(E))
+    println("sin(PI/2) = " + str(sin(PI / 2.0)))
+    println("cos(PI) = " + str(cos(PI)))
+    println("")
+    
+    // === Test 3: String Functions ===
+    println("Test 3: String Operations")
+    let msg = "Hello, Modules!"
+    println("Message: " + msg)
+    println("Length: " + str(len(msg)))
+    println("")
+    
+    // === Test 4: Math with Imports ===
+    println("Test 4: Math Operations")
+    let result1 = PI + E
+    println("PI + E = " + str(result1))
+    let result2 = PI * E
+    println("PI * E = " + str(result2))
+    let result3 = sqrt(E)
+    println("sqrt(E) = " + str(result3))
+    println("")
+    
+    // === Test 5: Combining Imports ===
+    println("Test 5: Combined Operations")
+    let area = PI * sqrt(2.0)
+    println("PI * sqrt(2) = " + str(area))
+    println("")
+    
+    println("=== Module System Tests Complete ===")
+}

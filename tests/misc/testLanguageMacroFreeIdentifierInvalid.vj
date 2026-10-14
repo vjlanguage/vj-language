@@ -1,0 +1,6 @@
+macro capturesCaller(value) { value + offset }
+
+func main() -> int {
+    let offset = 10
+    return @capturesCaller(1)
+}

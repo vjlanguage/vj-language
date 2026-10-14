@@ -1,0 +1,20 @@
+/// P3-04 public std.fs writeChunkResult effect propagation: checked mutation is explicit.
+
+import std.fs as fs
+import { Result } from "std.result"
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-std-fs-write-chunk-result-effect-", ".tmp")
+    let handle = fs.open(path, "w")
+    let result: Result<int, object> = fs.writeChunkResult(handle, "chunk")
+    assert(match result {
+        Result::Ok(bytesWritten) => bytesWritten == 5,
+        _ => false,
+    }, "writeChunkResult must report bytes written to the real temporary file")
+    assert(fs.flush(handle), "writeChunkResult fixture must flush the temporary file")
+    assert(fs.close(handle), "writeChunkResult fixture handle must close")
+    assert(fs.readChecked(path) == "chunk",
+           "writeChunkResult must persist the exact payload")
+    assert(fs.deleteChecked(path), "the temporary file must be removed")
+    return 0
+}

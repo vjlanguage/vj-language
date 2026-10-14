@@ -1,0 +1,36 @@
+import db from "std.db";
+import string from "std/string";
+
+func testExecAndQueryWithNativeArrayParams() -> void {
+    let conn = db.connect("sqlite::memory:");
+    assert(conn >= 0, "sqlite memory connection opens");
+    assert(db.exec(conn, "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT, qty INTEGER)") >= 0,
+           "fixture table is created");
+
+    let html = "<h1 id=\"stored-markdown-heading\">Stored Markdown Heading</h1>";
+    assert(db.execParams(conn, "INSERT INTO items (name, qty) VALUES (?, ?)", [html, 7]) >= 0,
+           "insert with native array params succeeds");
+
+    let rows = db.queryParams(conn, "SELECT name, qty FROM items WHERE qty = ?", [7]);
+    assert(rows >= 0, "select with native array params opens");
+    assert(db.next(rows), "inserted row is readable");
+    assert(db.getStr(rows, 0) == html, "string param binds without JSON escaping");
+    assert(db.getInt(rows, 1) == 7, "int param binds as integer");
+    assert(string.indexOf(db.getStr(rows, 0), "\\") < 0, "stored HTML keeps real quotes");
+    db.resultFree(rows);
+
+    assert(db.execParams(conn, "UPDATE items SET name = ? WHERE id = ?", [null, 1]) >= 0,
+           "null array element binds");
+    let nullRows = db.queryParams(conn, "SELECT name FROM items WHERE id = ?", [1]);
+    assert(nullRows >= 0, "null-bind select opens");
+    assert(db.next(nullRows), "updated row is readable");
+    assert(db.getStr(nullRows, 0) == "", "null bind stores SQL NULL readable as empty string");
+    db.resultFree(nullRows);
+
+    db.close(conn);
+}
+
+func main() -> int {
+    testExecAndQueryWithNativeArrayParams();
+    return 0;
+}

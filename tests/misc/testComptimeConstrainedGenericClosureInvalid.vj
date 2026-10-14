@@ -1,0 +1,15 @@
+interface Comparable {
+    func compare(other: Comparable) -> int;
+}
+
+func makeClosure<T: Comparable = int>(value: T = 7) -> any {
+    let identity = (input: T) => input;
+    return { value: value, callback: identity };
+}
+
+func main() -> int {
+    let invalid = comptime makeClosure<bool>(true);
+    return 0;
+}
+
+main()

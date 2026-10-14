@@ -1,0 +1,22 @@
+import dispatch from "std.dispatch";
+
+struct Payload { code: string }
+
+export func namedPayload(value: Payload) -> void {
+    assert(value.code == "expected", "named dispatch preserves struct argument");
+}
+
+func privatePayload(value: Payload) -> void {
+    assert(false, "private named handler must not execute");
+}
+
+func main() -> int {
+    let payload = Payload { code: "expected" };
+    assert(dispatch.handlerExists("namedPayload"), "declared named handler is discoverable");
+    assert(dispatch.tryNamedCall1("namedPayload", payload), "named struct dispatch succeeds");
+    assert(!dispatch.handlerExists("privatePayload"), "private handler stays undiscoverable");
+    assert(!dispatch.tryNamedCall1("privatePayload", payload), "private named dispatch is rejected");
+    return 0;
+}
+
+main();

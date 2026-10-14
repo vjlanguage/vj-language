@@ -1,0 +1,26 @@
+import task from "std.task"
+import { TaskState } from "std.task"
+
+func work() -> int {
+    return 7
+}
+
+func main() -> int {
+    let pending: any = task.spawn(work)
+    assert(task.waitFor(pending, 0) == 0,
+           "zero-timeout wait must not produce a pending result")
+    assert(task.state(pending) == TaskState::Pending,
+           "zero-timeout wait must not complete the task")
+    assert(task.waitFor(pending, 100) == 7,
+           "later wait must still complete the task")
+
+    let cancelled: any = task.spawn(work)
+    assert(task.cancel(cancelled), "pending cancellation must win")
+    assert(task.isCancelled(cancelled), "cancelled task must report cancellation")
+    assert(task.state(cancelled) == TaskState::Cancelled, "cancelled state is terminal")
+    assert(task.pump(1) == 1, "owner pump must drain cancelled transport")
+    assert(task.isCancelled(cancelled), "pumping cannot overwrite cancellation")
+    return 0
+}
+
+main()

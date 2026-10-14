@@ -1,0 +1,8 @@
+import io from "std.io"
+mod hidden {
+    pub func unused() -> int { return "invalid" }
+}
+func main() -> int {
+    io.print("UNEXPECTED_EFFECT")
+    return 0
+}

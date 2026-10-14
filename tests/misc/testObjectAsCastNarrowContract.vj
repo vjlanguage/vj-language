@@ -1,0 +1,76 @@
+struct Leaf {
+    value: int,
+}
+
+struct Inner {
+    n: int,
+}
+
+struct Outer {
+    inner: Inner,
+}
+
+struct OuterNullable {
+    inner: Inner?,
+}
+
+struct BoxT<T> {
+    value: T,
+}
+
+func main() -> int {
+    let bag: object = { value: 7 }
+    let leaf = bag as Leaf
+    if leaf.value != 7 {
+        print("object as Leaf field mismatch")
+        return 1
+    }
+
+    let field = bag.value
+    let n = field as int
+    if n != 7 {
+        print("object field as int mismatch")
+        return 1
+    }
+
+    let nestedBag: object = { inner: { n: 3 } }
+    let outer = nestedBag as Outer
+    if outer.inner.n != 3 {
+        print("object as Outer nested field mismatch")
+        return 1
+    }
+
+    let genericBag: object = { value: { n: 4 } }
+    let box = genericBag as BoxT<Inner>
+    if box.value.n != 4 {
+        print("object as BoxT<Inner> nested field mismatch")
+        return 1
+    }
+
+    let nullableBag: object = { value: 2 }
+    let maybeLeaf = nullableBag as Leaf?
+    if maybeLeaf == null {
+        print("object as Leaf? unexpectedly null")
+        return 1
+    }
+    if maybeLeaf.value != 2 {
+        print("object as Leaf? field mismatch")
+        return 1
+    }
+
+    let nestedNullableBag: object = { inner: { n: 5 } }
+    let outerNullable = nestedNullableBag as OuterNullable
+    if outerNullable.inner == null {
+        print("OuterNullable.inner unexpectedly null")
+        return 1
+    }
+    if outerNullable.inner.n != 5 {
+        print("OuterNullable.inner field mismatch")
+        return 1
+    }
+
+    print("ok")
+    return 0
+}
+
+main()

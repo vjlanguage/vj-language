@@ -1,0 +1,12 @@
+// Canonical import forms used by the VJ grammar contract.
+import std.math
+import { sqrt, pow as power } from "std.math"
+
+func main() {
+    let values = [1, 2, 3]
+    let record = { name: "vj", values: values }
+    return record
+}
+
+// Reserved expression words are not callable builtins:
+// typeof(value), instanceof(value), new Type(), and delete value are invalid.

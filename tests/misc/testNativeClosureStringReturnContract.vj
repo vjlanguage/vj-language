@@ -1,0 +1,15 @@
+/// VJ - Native closure string return contract
+/// Verifies typed string results survive a returned closure call.
+
+func makePrefix(prefix: string) -> func(string) -> string {
+    return (value: string) => string.concat(prefix, value)
+}
+
+func main() -> int {
+    let addPrefix = makePrefix("native:")
+    assert(addPrefix("closure") == "native:closure",
+           "native closure string return preserves the typed result")
+    return 0
+}
+
+assert(main() == 0, "native closure string return contract completes successfully")

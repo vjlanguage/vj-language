@@ -1,0 +1,4 @@
+func release() {
+    let mut localValue = 7;
+    output localResult from localValue;
+}

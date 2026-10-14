@@ -1,0 +1,23 @@
+macro twice(value) { value + value }
+macro bundle(left, right) {
+    ({
+        total: @twice(left),
+        values: [left, right],
+        pair: (left, right),
+        frozen: comptime (right + 1)
+    })
+}
+
+func main() -> int {
+    let precedence = @twice(1 + 2)
+    let result = @bundle(3, 4)
+
+    assert(precedence == 6, "macro arguments preserve AST precedence")
+    assert(result.total == 6, "nested macro calls expand recursively")
+    assert(result.values[0] == 3, "macro arrays preserve substituted values")
+    assert(result.values[1] == 4, "macro arrays preserve argument order")
+    assert(result.pair[0] == 3, "macro tuples preserve the first value")
+    assert(result.pair[1] == 4, "macro tuples preserve the second value")
+    assert(result.frozen == 5, "macro output composes with comptime materialization")
+    return 0
+}

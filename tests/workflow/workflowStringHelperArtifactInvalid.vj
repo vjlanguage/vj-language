@@ -1,0 +1,5 @@
+import { identity } from "./importedGenericRuntimeSinkHelper"
+
+func release() {
+    artifact packaged from identity<int>("wrong");
+}

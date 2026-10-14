@@ -1,0 +1,99 @@
+import string from "std/string";
+import { App, appWithRouteRuntime, createApp } from "vj-express/app";
+import { dispatchRequest } from "vj-express/appServer";
+import { Request } from "vj-express/request";
+import { Response } from "vj-express/response";
+import {
+    Router, createRouter, mountedRouterCount, mountedRouterNestedMountCountAt,
+    mountedRouterPrefixAt, mountedRouterRouteCountAt, mountedRouterRouteStartAt
+} from "vj-express/routerCore";
+import { addRouteFn, useRouter } from "vj-express/router";
+import { middlewareMergeWithPrefix, middlewareMergePrefixedChildBeforeBase } from "vj-express/middlewareChainCore";
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected, label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+mut listCalls = 0;
+mut nestedCalls = 0;
+mut healthCalls = 0;
+mut listBaseUrl = "__unset__";
+mut nestedBaseUrl = "__unset__";
+mut healthBaseUrl = "__unset__";
+
+func rebuildLikeMount(app: App, mergedRouter: Router, child: Router) -> App {
+    let mergedMiddleware = middlewareMergeWithPrefix(app.middleware, "/api", child.middleware);
+    let mergedErrorMiddleware = middlewareMergePrefixedChildBeforeBase(app.errorMiddleware, "/api", child.errorMiddleware);
+    return appWithRouteRuntime(app, mergedRouter, mergedMiddleware, mergedErrorMiddleware);
+}
+
+func listHandler(req: Request, res: Response) -> void {
+    let _ = res.connId;
+    listCalls = listCalls + 1;
+    listBaseUrl = req.baseUrl;
+}
+
+func nestedHandler(req: Request, res: Response) -> void {
+    let _ = res.connId;
+    nestedCalls = nestedCalls + 1;
+    nestedBaseUrl = req.baseUrl;
+}
+
+func healthHandler(req: Request, res: Response) -> void {
+    let _ = res.connId;
+    healthCalls = healthCalls + 1;
+    healthBaseUrl = req.baseUrl;
+}
+
+func createImportedChild() -> Router {
+    let child0 = createRouter();
+    let child1 = addRouteFn(child0, "GET", "/list", listHandler);
+    let child2 = addRouteFn(child1, "GET", "/health", healthHandler);
+    return addRouteFn(child2, "GET", "/:id", nestedHandler);
+}
+
+func main() -> int {
+    let app = createApp();
+    let child = createImportedChild();
+    let mergedRouter = useRouter(app.router, "/api", child);
+    let rebuilt = rebuildLikeMount(app, mergedRouter, child);
+    expectEqualInt("rebuilt app mount count", mountedRouterCount(rebuilt.router), 1);
+    expectEqual("rebuilt app mount prefix", mountedRouterPrefixAt(rebuilt.router, 0), "/api");
+    expectEqualInt("rebuilt app mount route start", mountedRouterRouteStartAt(rebuilt.router, 0), 0);
+    expectEqualInt("rebuilt app mount route count", mountedRouterRouteCountAt(rebuilt.router, 0), 3);
+    expectEqualInt("rebuilt app nested mount count", mountedRouterNestedMountCountAt(rebuilt.router, 0), 0);
+    expectEqualInt("rebuilt app route count", rebuilt.router.count, 3);
+    expectEqualInt("rebuilt app middleware count", rebuilt.middleware.count, 0);
+    expectEqualInt("rebuilt app error middleware count", rebuilt.errorMiddleware.count, 0);
+
+    listCalls = 0;
+    nestedCalls = 0;
+    healthCalls = 0;
+    listBaseUrl = "__unset__";
+    nestedBaseUrl = "__unset__";
+    healthBaseUrl = "__unset__";
+
+    mut handled = dispatchRequest(rebuilt, "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"/api/list\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}");
+    expectTrue("rebuilt imported list dispatch returns", handled);
+    expectEqualInt("rebuilt imported list handler runs once", listCalls, 1);
+    expectEqual("rebuilt imported list keeps base_url", listBaseUrl, "/api");
+
+    handled = dispatchRequest(rebuilt, "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"/api/77\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}");
+    expectTrue("rebuilt imported nested dispatch returns", handled);
+    expectEqualInt("rebuilt imported nested handler runs once", nestedCalls, 1);
+    expectEqual("rebuilt imported nested keeps base_url", nestedBaseUrl, "/api");
+
+    handled = dispatchRequest(rebuilt, "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"/api/health\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}");
+    expectTrue("rebuilt imported sibling dispatch returns", handled);
+    expectEqualInt("rebuilt imported sibling handler runs once", healthCalls, 1);
+    expectEqual("rebuilt imported sibling keeps base_url", healthBaseUrl, "/api");
+    return 0;
+}

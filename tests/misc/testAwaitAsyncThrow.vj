@@ -1,0 +1,21 @@
+/// F-A3-02: await of async that throws → catch (same shape as control-flow fixture).
+
+async func boom() -> int {
+    throw "BOOM";
+}
+
+async func main() -> int {
+    mut caught = false;
+    try {
+        let ignored: any = await boom();
+        assert(false, "await async throw must not return");
+        assert(ignored == null, "unreachable");
+    } catch (error) {
+        assert(error == "BOOM", "async throw reason");
+        caught = true;
+        println("CATCH");
+    }
+    assert(caught, "try/catch around await async throw");
+    println("AWAIT_ASYNC_THROW_OK");
+    return 0;
+}

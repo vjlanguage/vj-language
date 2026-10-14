@@ -1,0 +1,9 @@
+activity explode() effect external;
+
+func release() {
+    retry max 2:
+        timeout 1000ms body:
+            wait for "approval";
+        onTimeout:
+            explode();
+}

@@ -1,0 +1,12 @@
+func evaluate(flag: bool, value: int) -> int {
+    let adjusted = -value
+    return !flag ? adjusted + 2 : adjusted - 2
+}
+
+func main() -> int {
+    assert(evaluate(true, 5) == -7, "unary, binary, and ternary expressions compose")
+    assert(evaluate(false, 5) == -3, "ternary selects the alternate binary branch")
+    return 0
+}
+
+assert(main() == 0, "core expression contract completes successfully")

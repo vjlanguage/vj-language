@@ -1,0 +1,50 @@
+// Test struct pattern matching
+
+struct Point {
+    x: int,
+    y: int
+}
+
+func main() {
+    println("=== Struct Pattern Matching Test ===");
+    println("");
+    
+    // Test 1: Struct destructuring with literal values
+    println("Test 1: Struct with Literal Patterns");
+    let p1 = Point { x: 10, y: 20 };
+    match p1 {
+        Point { x: 10, y: 20 } => {
+            println("Matched exact struct pattern!");
+        }
+        _ => println("No match")
+    }
+    println("");
+    
+    // Test 2: Struct destructuring binding (shorthand)
+    println("Test 2: Struct Shorthand Binding");
+    let p2 = Point { x: 5, y: 15 };
+    match p2 {
+        Point { x, y } => {
+            println("Matched struct and bound:");
+            println("x =");
+            println(x);
+            println("y =");
+            println(y);
+        }
+        _ => println("No match")
+    }
+    println("");
+    
+    // Test 3: Identifier binding fallback
+    println("Test 3: Struct Identifier Binding");
+    let p3 = Point { x: 100, y: 200 };
+    match p3 {
+        p => {
+            println("Bound to p:");
+            println(p);
+        }
+    }
+    println("");
+    
+    println("=== Tests Complete ===");
+}

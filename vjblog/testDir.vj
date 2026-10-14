@@ -1,0 +1,6 @@
+import fs from "std.fs";
+
+func main() {
+    println("Script dir: ");
+    println(fs.entryDirectory());
+}

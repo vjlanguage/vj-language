@@ -1,0 +1,9 @@
+import io from "std.io";
+
+async func child() -> void {}
+
+async func main() -> int {
+    io.print("SHOULD_NOT_WRITE");
+    let value: int = await child();
+    return value;
+}

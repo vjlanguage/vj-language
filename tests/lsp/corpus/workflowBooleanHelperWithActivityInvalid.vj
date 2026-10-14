@@ -1,0 +1,9 @@
+func isReady(value: string) -> bool {
+    return true;
+}
+
+activity consume(value: bool) effect external;
+
+func release() {
+    consume() with isReady(41);
+}

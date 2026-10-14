@@ -1,0 +1,8 @@
+// Simple stderr test using global built-ins
+
+func main() {
+    println("STDOUT: This is standard output")
+    eprint("STDERR: This is standard error (eprint) ")
+    eprintln("- with eprintln")
+    println("STDOUT: Back to standard output")
+}

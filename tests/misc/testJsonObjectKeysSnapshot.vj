@@ -1,0 +1,41 @@
+import array from "std.array";
+import json from "std.json";
+
+func main() -> int {
+    let object = json.object();
+    assert(json.objectSet(object, "first", 1), "first field");
+    assert(json.objectSet(object, "", 2), "empty key");
+    assert(json.objectSet(object, "第二", 3), "Unicode key");
+    let snapshot = json.objectKeys(object);
+    assert(array.len(snapshot) == 3, "three original keys");
+    assert(array.getAt(snapshot, 0) == "first", "insertion order");
+    assert(array.getAt(snapshot, 1) == "", "empty key survives");
+    assert(array.getAt(snapshot, 2) == "第二", "Unicode key survives");
+    assert(json.objectSet(object, "later", 4), "source mutation");
+    assert(array.len(snapshot) == 3, "keys are a snapshot");
+    let changed = array.set(snapshot, 0, "replacement");
+    assert(array.getAt(changed, 0) == "replacement", "result is usable as a typed array");
+    assert(json.hasObjectField(object, "first"), "array write does not rename source");
+    assert(!json.hasObjectField(object, "replacement"), "no alias into source keys");
+    assert(array.len(json.objectKeys(null)) == 0, "non-object yields empty keys");
+    assert(array.len(json.objectKeys(json.object())) == 0, "empty object yields empty keys");
+    for i in 0..300 {
+        let keys = json.objectKeys(object);
+        assert(array.len(keys) == 4, "repeated complete result");
+        assert(array.getAt(keys, 0) == "first", "fresh result preserves source name");
+        assert(array.getAt(keys, 3) == "later", "source mutation is visible on next call");
+    }
+    assert(json.objectSet(object, "first", 99), "replace an existing value");
+    assert(array.getAt(json.objectKeys(object), 0) == "first", "value replacement preserves key order");
+    assert(json.objectRemove(object, "first"), "remove original key");
+    let removed = json.objectKeys(object);
+    assert(array.len(removed) == 3, "removed name is absent from new snapshot");
+    assert(array.getAt(removed, 0) == "", "remaining insertion order is preserved");
+    assert(json.objectSet(object, "first", 100), "reinsert original name");
+    let reinserted = json.objectKeys(object);
+    assert(array.getAt(reinserted, 3) == "first", "reinserted name appears at the end");
+    assert(array.len(removed) == 3, "reinsertion does not mutate an earlier snapshot");
+    return 0;
+}
+
+main();

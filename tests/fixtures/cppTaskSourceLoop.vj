@@ -1,0 +1,9 @@
+async func addOne(value: int) -> int { return value + 1; }
+
+async func main() -> int {
+    mut total = 0;
+    while (total < 3) {
+        total = await addOne(total);
+    }
+    return total + 39;
+}

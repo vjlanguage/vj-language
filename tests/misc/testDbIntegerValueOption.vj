@@ -1,0 +1,79 @@
+import db from "std.db"
+import { Option, Result } from "std.result"
+
+func main() -> int {
+    let conn = db.connect("sqlite::memory:")
+    assert(conn >= 0, "database connection should open")
+    match db.queryResult(conn, "SELECT 0 AS zero_value, 42 AS answer, NULL AS missing_value") {
+        Result::Ok(result) => {
+            assert(db.next(result), "integer query should produce a row")
+            match db.getIntResult(result, 0) {
+                Option::Some(value) => {
+                    assert(value == 0, "zero SQL integer must remain Some(0)")
+                }
+                Option::None => {
+                    assert(false, "zero SQL integer must not become None")
+                }
+                _ => {
+                    assert(false, "zero SQL integer must produce an Option variant")
+                }
+            }
+            match db.getIntResult(result, 1) {
+                Option::Some(value) => {
+                    assert(value == 42, "nonzero SQL integer returned the wrong value")
+                }
+                Option::None => {
+                    assert(false, "nonzero SQL integer must not become None")
+                }
+                _ => {
+                    assert(false, "nonzero SQL integer must produce an Option variant")
+                }
+            }
+            match db.getIntResult(result, 2) {
+                Option::Some(value) => {
+                    assert(false, "SQL NULL must not become Some")
+                }
+                Option::None => {
+                    assert(true, "SQL NULL must become None")
+                }
+                _ => {
+                    assert(false, "SQL NULL must produce an Option variant")
+                }
+            }
+            match db.getIntResult(result, 3) {
+                Option::Some(value) => {
+                    assert(false, "invalid column must not become Some")
+                }
+                Option::None => {
+                    assert(true, "invalid column must become None")
+                }
+                _ => {
+                    assert(false, "invalid column must produce an Option variant")
+                }
+            }
+            assert(db.resultFree(result), "integer query result was not released")
+        }
+        Result::Err(error) => {
+            assert(false, "valid integer query must not fail")
+        }
+        _ => {
+            assert(false, "integer query must produce a Result variant")
+        }
+    }
+
+    match db.getIntResult(-1, 0) {
+        Option::Some(value) => {
+            assert(false, "invalid result handle must not become Some")
+        }
+        Option::None => {
+            assert(true, "invalid result handle must become None")
+        }
+        _ => {
+            assert(false, "invalid result handle must produce an Option variant")
+        }
+    }
+
+    assert(db.close(conn), "integer query connection should be closed")
+    println("DB_INTEGER_VALUE_OPTION_OK")
+    return 0
+}

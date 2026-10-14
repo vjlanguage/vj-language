@@ -1,0 +1,143 @@
+/// @file 06ArraysStrings.vj
+/// @brief Arrays and Strings basics
+/// @category Basic Examples
+///
+/// This example covers arrays and basic string operations.
+func main() {
+    // === Array Basics ===
+    println("=== Array Basics ===");
+    let numbers = [
+        1,
+        2,
+        3,
+        4,
+        5,
+    ];
+    println("Created an array with 5 numbers");
+    let primes = [
+        2,
+        3,
+        5,
+        7,
+        11,
+    ];
+    println("Created an array of prime numbers");
+    let pair = [10, 20];
+    println("Created an array with 2 elements");
+    // === String Basics ===
+    println("");
+    println("=== String Basics ===");
+    let greeting = "Hello, World!";
+    println("greeting: " + greeting);
+    let name = "Alice";
+    let message = "Hello, " + name + "!";
+    println(message);
+    // === String Concatenation ===
+    println("");
+    println("=== String Concatenation ===");
+    let first = "Hello";
+    let second = "World";
+    let combined = first + " " + second;
+    println(combined);
+    // Build a sentence
+    let word1 = "VJ";
+    let word2 = "is";
+    let word3 = "awesome";
+    let sentence = word1 + " " + word2 + " " + word3 + "!";
+    println(sentence);
+    // === Working with Numbers and Strings ===
+    println("");
+    println("=== Numbers and Strings ===");
+    let x = 42;
+    let y = 100;
+    let result = "The sum of " + str(x) + " and " + str(y) + " is " + str(x + y);
+    println(result);
+    // Format multiple values
+    let price = 50;
+    let quantity = 3;
+    let total = price * quantity;
+    let receipt = "Price: " + str(price) + ", Quantity: " + str(quantity) + ", Total: " + str(total);
+    println(receipt);
+    // === Building Strings with Loops ===
+    println("");
+    println("=== Building Strings ===");
+    let mut output = "Numbers: ";
+    for i in 1..5 {
+        output += str(i);
+        if i < 5 {
+            output += ", ";
+        }
+    }
+    println(output);
+    // Build a line of stars
+    let mut stars = "";
+    for i in 0..10 {
+        stars += "*";
+    }
+    println(stars);
+    // Build a countdown
+    let mut countdown = "Countdown: ";
+    for i in 0..10 {
+        countdown += str(10 - i);
+        if i < 9 {
+            countdown += ", ";
+        }
+    }
+    countdown += "!";
+    println(countdown);
+    // === Comparing Strings ===
+    println("");
+    println("=== String Comparison ===");
+    let str1 = "hello";
+    let str2 = "hello";
+    let str3 = "world";
+    if str1 == str2 {
+        println("str1 and str2 are equal");
+    }
+    if str1 != str3 {
+        println("str1 and str3 are different");
+    }
+    // === String Variables ===
+    println("");
+    println("=== Multiple String Variables ===");
+    let student1 = "Alice";
+    let student2 = "Bob";
+    let student3 = "Charlie";
+    let score1 = 85;
+    let score2 = 92;
+    let score3 = 78;
+    println("Grade Report:");
+    println("  " + student1 + ": " + str(score1));
+    println("  " + student2 + ": " + str(score2));
+    println("  " + student3 + ": " + str(score3));
+    // Calculate average
+    let totalScore = score1 + score2 + score3;
+    let average = totalScore / 3;
+    println("Class Average: " + str(average));
+    // === String Conditionals ===
+    println("");
+    println("=== String Conditionals ===");
+    let language = "VJ";
+    let status = language == "VJ" ? "Correct language!" : "Wrong language";
+    println(status);
+    let greetingType = "formal";
+    let finalGreeting = greetingType == "formal" ? "Good day" : "Hey there";
+    println("Greeting: " + finalGreeting);
+    // === Building Complex Strings ===
+    println("");
+    println("=== Complex String Building ===");
+    let title = "Report";
+    let separator = "=" + "=" + "=" + "=" + "=" + "=" + "=" + "=" + "=" + "=";
+    let header = separator + " " + title + " " + separator;
+    println(header);
+    let item1 = "Item 1: Widget";
+    let item2 = "Item 2: Gadget";
+    let item3 = "Item 3: Tool";
+    println(item1);
+    println(item2);
+    println(item3);
+    let footer = separator + separator + separator;
+    println(footer);
+    println("");
+    println("Strings example complete!");
+}

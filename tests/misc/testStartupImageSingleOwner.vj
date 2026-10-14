@@ -1,0 +1,17 @@
+/// Startup-image publication must have one foreground owner.
+
+func startupHotValue(value: int) -> int {
+    return value + 1;
+}
+
+func main() -> int {
+    let mut total = 0;
+    let mut index = 0;
+    while index < 2000 {
+        total = total + startupHotValue(index);
+        index = index + 1;
+    }
+    assert(total == 2001000, "startup image single-owner result");
+    println("STARTUP_IMAGE_SINGLE_OWNER_OK");
+    return 0;
+}

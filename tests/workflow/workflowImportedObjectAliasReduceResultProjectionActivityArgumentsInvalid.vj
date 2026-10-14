@@ -1,0 +1,21 @@
+import { ImportedEnvelopeAlias as EnvelopeAlias } from "./importedGenericAliasSchema"
+
+struct Order {
+    id: int,
+}
+
+activity mapImportedAlias(value: any) -> EnvelopeAlias<Order> effect external;
+
+activity reduceImportedAlias(left: EnvelopeAlias<Order>, right: EnvelopeAlias<Order>) -> EnvelopeAlias<Order> effect local {
+    return left;
+}
+
+activity consume(value: int) effect external;
+
+func release() {
+    input historyPosition: string;
+    map item in records as aliasValues:
+        mapImportedAlias(item);
+    reduce aliasValues with reduceImportedAlias as totalAlias
+    consume(totalAlias.history[historyPosition].id);
+}

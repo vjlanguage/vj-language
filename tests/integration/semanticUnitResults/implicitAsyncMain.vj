@@ -1,0 +1,4 @@
+import io from "std.io"
+async func main() {
+    io.print("IMPLICIT_ASYNC_UNIT_OK")
+}

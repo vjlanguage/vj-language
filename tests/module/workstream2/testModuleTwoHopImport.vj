@@ -1,0 +1,8 @@
+/// Historical bug class: transitive-import / module-order once let parent entry compilation outrun two-hop imported support.
+import { middleValue } from "./twoHopMiddle";
+
+func main() -> int {
+    let value = middleValue();
+    assert(value == 42, "two-hop import resolves the full chain");
+    return 0;
+}

@@ -1,0 +1,16 @@
+func main() -> int {
+    let a: any = [{ x: 1 }, { y: 2 }]
+    let rows: [object] = a as [object]
+    if rows[0].x != 1 {
+        print("row0 mismatch")
+        return 1
+    }
+    if rows[1].y != 2 {
+        print("row1 mismatch")
+        return 1
+    }
+    print("ok")
+    return 0
+}
+
+main()

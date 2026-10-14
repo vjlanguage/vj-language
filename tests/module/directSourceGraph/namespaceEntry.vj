@@ -1,0 +1,5 @@
+import * as middle from "./middle.vj";
+
+func main(value: int) -> int {
+    return middle.apply(value);
+}

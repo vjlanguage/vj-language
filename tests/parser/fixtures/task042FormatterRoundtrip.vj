@@ -1,0 +1,138 @@
+import std.collections
+
+import promise from "std.promise"
+
+enum Result<T> {
+    None,
+    Some(T),
+    Error {code: int},
+}
+
+interface Readable<T> {
+    func read(value: T) -> T;
+}
+
+struct Box<T> {
+    value: T,
+}
+
+struct Point {
+    x: int,
+    y: int,
+}
+
+type Alias = int;
+
+export type ExportedAlias = int;
+
+type FixedValues = [int; 2];
+
+type RefValue = &int;
+
+type UnionValue = int | string;
+
+const limit = 3;
+
+impl<T> Readable<T> for Box<T> {
+    func read(value: T) -> T {
+        return value;
+    }
+}
+
+struct ExtensionBox {
+    value: int,
+}
+
+impl ExtensionBox {
+    func new(self: ExtensionBox) -> int {
+        return self.value;
+    }
+    func delete(self: ExtensionBox) -> int {
+        return self.value;
+    }
+    func operator+(self: ExtensionBox, other: ExtensionBox) -> ExtensionBox {
+        return ExtensionBox { value: self.value + other.value };
+    }
+}
+
+macro identity(value) {
+    value;
+}
+
+mod nested {
+    func value() -> int {
+        return 1;
+    }
+}
+
+comptime {
+    let answer = 40 + 2;
+}
+
+async func loadAnswer() -> int {
+    return await nested::value();
+}
+
+func main() -> int {
+    let message = "answer=${40 + 2}";
+    let selected = match 2 {
+        1 => nested::value(),
+        2 | 3 => @identity(2),
+        _ => 0,
+    };
+    return selected;
+}
+
+func forms(items: any) -> int {
+    let tuple = (1, 2);
+    let array = [1, 2];
+    let mixed = [1, "x"];
+    let object = {key: 1};
+    let jsonValue = {name: "vj", enabled: true};
+    let point = Point { x: 1, y: 2 };
+    let lambda = (value) => value;
+    let computed = comptime 1 + 2;
+    let decimal = 2.5;
+    let truth = true;
+    let nothing = null;
+    let negated = -1;
+    let conditional = truth ? 1 : 0;
+    let coalesced = nothing ?? 0;
+    let elvis = nothing ?: 1;
+    let optionalName = object?.key;
+    let casted = items as object;
+    let bag: object = {key: 1};
+    let indexed = items[0];
+    let member = point.x;
+    let mut counter: int = 0;
+    counter = counter + 1;
+    let [first, second] = items;
+    [left, right] = items;
+    if (truth) {
+        counter = counter + 1;
+    } else {
+        counter = counter - 1;
+    }
+    while(counter < 3) {
+        break;
+    }
+    for(let i = 0;
+    i < 1; i = i + 1) {
+        continue;
+    }
+    for item in items {
+        continue;
+    }
+    try {
+        throw "failure";
+    }
+    catch(error) {
+        defer {
+            ;
+        }
+    }
+    finally {
+        ;
+    }
+    return computed;
+}

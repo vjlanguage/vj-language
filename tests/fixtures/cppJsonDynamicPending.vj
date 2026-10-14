@@ -1,0 +1,2 @@
+import { parse } from "std.json"
+func main() -> int { let value = parse("{} "); return 42; }

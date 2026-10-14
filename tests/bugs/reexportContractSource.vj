@@ -1,0 +1,24 @@
+export struct ReexportPayload {
+    value: int
+}
+
+export const ReexportLimit: int = 17
+
+export type ReexportCount = int;
+
+export enum ReexportState {
+    Ready,
+    Waiting
+}
+
+export func identity<T>(value: T) -> T {
+    return value
+}
+
+export func sourceValue() -> int {
+    return 7
+}
+
+export func makePayload(value: int) -> ReexportPayload {
+    return ReexportPayload { value: value }
+}

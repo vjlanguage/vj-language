@@ -1,0 +1,29 @@
+func fail(message: string) -> never {
+    throw message;
+}
+
+func invoke() -> int {
+    return fail("never");
+}
+
+type NeverCallback = func(string) -> never;
+
+func callbackFactory() -> NeverCallback {
+    return fail;
+}
+
+func nullableInvoke() -> int? {
+    return fail("nullable");
+}
+
+func main() -> int {
+    try {
+        let callback: NeverCallback = callbackFactory();
+        callback("never");
+        return 1;
+    }
+    catch(caught: string) {
+        assert(caught == "never", "never callback should preserve the thrown value");
+        return 0;
+    }
+}

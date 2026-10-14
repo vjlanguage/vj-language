@@ -1,0 +1,66 @@
+import { Request } from "vj-express/request";
+import { Response } from "vj-express/response";
+import { createApp } from "vj-express/app";
+import { getRoute, useErrorMiddleware } from "vj-express/appRoutes";
+import { dispatchRequest } from "vj-express/appServer";
+import { HttpError } from "vj-express/middlewareCore";
+import { importedHandler, makeTaggedHandler } from "./directHandlersImportHelperLib";
+import json from "std/json";
+
+mut errorHandlerCalls = 0;
+mut lastErrorCode = "";
+mut callbackCalls = 0;
+mut lastErrorDetails = null;
+
+func errorHandler(err: HttpError, _req: Request, _res: Response) -> void {
+    errorHandlerCalls = errorHandlerCalls + 1;
+    lastErrorCode = err.code;
+    lastErrorDetails = err.details;
+}
+
+func callbackTracker() -> void {
+    callbackCalls = callbackCalls + 1;
+}
+
+func makeHttpEvent(method: string, path: string) -> string {
+    mut event = "{\"type\":\"http\",\"method\":\"";
+    event = event + method;
+    event = event + "\",\"uri\":\"";
+    event = event + path;
+    event = event + "\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}";
+    return event;
+}
+
+func testImportedDirectHandlerDispatch() -> void {
+    mut app = createApp();
+    app = useErrorMiddleware(app, errorHandler);
+    app = getRoute(app, "/imported/:id", importedHandler);
+
+    let handled = dispatchRequest(app, makeHttpEvent("GET", "/imported/7"));
+    assert(handled, "imported direct handler dispatch should execute");
+    assert(errorHandlerCalls == 0, "imported handler route should not trigger error handler");
+    let missing = dispatchRequest(app, makeHttpEvent("POST", "/imported/7"));
+    assert(missing, "unsupported method should route through app error handler");
+    assert(errorHandlerCalls == 1, "method mismatch should invoke app error handler");
+    assert(lastErrorCode == "METHOD_NOT_ALLOWED", "method mismatch error code should be METHOD_NOT_ALLOWED");
+    assert(json.objectGetString(lastErrorDetails, "path") == "/imported/7",
+           "method mismatch details should include request path");
+}
+
+func testImportedFactoryDirectHandlerDispatch() -> void {
+    mut app = createApp();
+    callbackCalls = 0;
+
+    let handler = makeTaggedHandler(callbackTracker, "tag", "alpha");
+    app = getRoute(app, "/factory/:id", handler);
+
+    let handled = dispatchRequest(app, makeHttpEvent("GET", "/factory/alpha"));
+    assert(handled, "factory imported handler dispatch should execute");
+    assert(callbackCalls == 1, "factory callback should execute once");
+}
+
+func main() -> int {
+    testImportedDirectHandlerDispatch();
+    testImportedFactoryDirectHandlerDispatch();
+    return 0;
+}

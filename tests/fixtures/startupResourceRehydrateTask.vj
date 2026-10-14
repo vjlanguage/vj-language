@@ -1,0 +1,23 @@
+import task from "std.task";
+
+mut preparedValue = 40;
+
+func __vj_prepare() {
+    preparedValue = 41;
+}
+
+func rehydratedWork() -> int {
+    return preparedValue + 1;
+}
+
+func main() {
+    println("source-main");
+}
+
+func __vj_deserialize_main() {
+    let handle: any = task.spawn(rehydratedWork);
+    let result: any = task.waitFor(handle, 1000);
+    assert(result == 42, "restored task must execute on the fresh owner domain");
+    assert(task.close(handle), "restored task handle must close");
+    println("RESTORED_TASK_RESOURCE");
+}

@@ -1,0 +1,162 @@
+import json from "std.json";
+
+/// Test std.json module - JSON parsing and manipulation (powered by cJSON)
+
+// ============================================
+// Test 1: Parse and validate JSON
+// ============================================
+println("=== Test 1: Parse & Validate ===")
+
+let validJson = '{"name":"VJ","version":1}'
+let parsed = json.parse(validJson)
+println("Parsed: " + parsed)
+
+let isValid = json.isValid(validJson)
+println("Valid JSON: " + str(isValid))
+
+let invalid = "not json at all"
+let isInvalid = json.isValid(invalid)
+println("Invalid JSON: " + str(isInvalid))
+
+// ============================================
+// Test 2: Stringify (compact)
+// ============================================
+println("\n=== Test 2: Stringify ===")
+
+let spaced = '{ "a" : 1,  "b" : 2 }'
+let compact = json.stringify(spaced)
+println("Compact: " + compact)
+
+// ============================================
+// Test 3: Pretty print
+// ============================================
+println("\n=== Test 3: Pretty Print ===")
+
+let obj = '{"name":"VJ","features":["fast","safe"]}'
+let pretty = json.pretty(obj)
+println("Pretty:")
+println(pretty)
+
+// ============================================
+// Test 4: Get values by path
+// ============================================
+println("\n=== Test 4: Get Values ===")
+
+let data = '{"user":{"name":"Alice","age":30},"tags":["dev","admin"]}'
+let name = json.get(data, "user.name")
+println("user.name: " + name)
+
+let age = json.get(data, "user.age")
+println("user.age: " + age)
+
+let firstTag = json.get(data, "tags[0]")
+println("tags[0]: " + firstTag)
+
+let secondTag = json.get(data, "tags[1]")
+println("tags[1]: " + secondTag)
+
+// ============================================
+// Test 5: Set values
+// ============================================
+println("\n=== Test 5: Set Values ===")
+
+let base = '{"x":1}'
+let updated = json.set(base, "y", "2")
+println("After set y=2: " + updated)
+
+let updated2 = json.set(updated, "x", "99")
+println("After set x=99: " + updated2)
+
+// Set with a JSON value (object)
+let updated3 = json.set(base, "nested", '{"a":1}')
+println("After set nested obj: " + updated3)
+
+// ============================================
+// Test 6: Has key
+// ============================================
+println("\n=== Test 6: Has Key ===")
+
+let check = '{"name":"VJ","version":2}'
+println("has 'name': " + str(json.has(check, "name")))
+println("has 'missing': " + str(json.has(check, "missing")))
+
+// ============================================
+// Test 7: Keys and Values
+// ============================================
+println("\n=== Test 7: Keys & Values ===")
+
+let kv = '{"a":1,"b":2,"c":3}'
+let keys = json.keys(kv)
+println("Keys: " + keys)
+
+let vals = json.values(kv)
+println("Values: " + vals)
+
+// ============================================
+// Test 8: Remove key
+// ============================================
+println("\n=== Test 8: Remove Key ===")
+
+let before = '{"a":1,"b":2,"c":3}'
+let after = json.remove(before, "b")
+println("After removing 'b': " + after)
+
+// ============================================
+// Test 9: Length and Type
+// ============================================
+println("\n=== Test 9: Length & Type ===")
+
+let arr = '[1,2,3,4,5]'
+println("Array length: " + str(json.length(arr)))
+
+let obj2 = '{"a":1,"b":2}'
+println("Object length: " + str(json.length(obj2)))
+
+println("Type of object: " + json.typeOf('{"a":1}'))
+println("Type of array: " + json.typeOf('[1,2]'))
+println("Type of string: " + json.typeOf('"hello"'))
+println("Type of number: " + json.typeOf("42"))
+println("Type of boolean: " + json.typeOf("true"))
+println("Type of null: " + json.typeOf("null"))
+
+// ============================================
+// Test 10: Merge objects
+// ============================================
+println("\n=== Test 10: Merge ===")
+
+let a = '{"x":1,"y":2}'
+let b = '{"y":99,"z":3}'
+let merged = json.merge(a, b)
+println("Merged: " + merged)
+
+// ============================================
+// Test 11: Array operations
+// ============================================
+println("\n=== Test 11: Array Ops ===")
+
+let arr2 = '[10,20,30]'
+println("arr[0]: " + json.arrayGet(arr2, 0))
+println("arr[1]: " + json.arrayGet(arr2, 1))
+println("arr[2]: " + json.arrayGet(arr2, 2))
+
+let pushed = json.arrayPush(arr2, "40")
+println("After push 40: " + pushed)
+
+let pushed2 = json.arrayPush(pushed, '{"key":"val"}')
+println("After push obj: " + pushed2)
+
+// ============================================
+// Test 12: Complex nested JSON
+// ============================================
+println("\n=== Test 12: Complex Nested ===")
+
+let complex = '{"users":[{"name":"Alice","scores":[95,87,92]},{"name":"Bob","scores":[88,91,85]}]}'
+println("Complex JSON is valid: " + str(json.isValid(complex)))
+
+let aliceName = json.get(complex, "users[0].name")
+println("users[0].name: " + aliceName)
+
+let bobScore = json.get(complex, "users[1].scores[2]")
+println("users[1].scores[2]: " + bobScore)
+
+println("\n=== All JSON tests passed! ===")

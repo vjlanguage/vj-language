@@ -1,0 +1,77 @@
+/// Regression: express/mod exported public types should remain field-access-safe.
+
+import { HttpError, Request, Response } from "vj-express/mod";
+import { RequestRoute } from "vj-express/request";
+import json from "std/json";
+import string from "std/string";
+
+func readRequest(req: Request) -> string {
+    return req.path;
+}
+
+func readResponse(res: Response) -> int {
+    return res.connId;
+}
+
+func readError(err: HttpError) -> string {
+    return err.code;
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected,
+        label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func main() -> int {
+    let req = Request {
+        method: "GET",
+        path: "/mod",
+        query: "",
+        queryParams: json.object(),
+        body: "",
+        bodyValue: null,
+        headers: json.object(),
+        connId: 7,
+        serverId: 9,
+        params: [],
+        cookies: json.object(),
+        ip: "127.0.0.1",
+        hostname: "localhost",
+        protocol: "http",
+        secure: false,
+        baseUrl: "",
+        routePath: "",
+        route: RequestRoute {
+            method: "",
+            path: "",
+            direct: false
+        },
+        originalUrl: "/mod"
+    };
+
+    let res = Response {
+        serverId: 9,
+        connId: 7,
+        statusCode: 200,
+        headers: json.object(),
+        locals: json.object(),
+        req: req
+    };
+
+    let err = HttpError {
+        status: 500,
+        message: "boom",
+        code: "MOD_TYPE_ERROR",
+        details: "{}"
+    };
+
+    expectEqual("mod request type field access", readRequest(req), "/mod");
+    expectEqualInt("mod response type field access", readResponse(res), 7);
+    expectEqual("mod error type field access", readError(err), "MOD_TYPE_ERROR");
+    return 0;
+}
+

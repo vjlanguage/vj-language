@@ -1,0 +1,26 @@
+func main() -> int {
+    let fromNull = null ?? 41
+    assert(fromNull == 41, "null ?? value selects the right-hand side")
+
+    let fromValue = 7 ?? 99
+    assert(fromValue == 7, "non-null ?? value keeps the left-hand side")
+
+    let zero = 0 ?? 5
+    assert(zero == 0, "zero is not nullish and must be preserved")
+
+    let empty = "" ?? "fallback"
+    assert(empty == "", "empty string is not nullish and must be preserved")
+
+    let missing: any = null
+    let filled = missing ?? "ready"
+    assert(filled == "ready", "any null ?? value selects the right-hand side")
+
+    let present: any = "ok"
+    let kept = present ?? "nope"
+    assert(kept == "ok", "any non-null ?? value keeps the left-hand side")
+
+    let chained = null ?? null ?? 3
+    assert(chained == 3, "right-associative ?? should chain to the first non-null")
+
+    return 0
+}

@@ -1,0 +1,25 @@
+Continue the Stage10 loop.
+
+Read `scripts/loop/stage9-loop-state.md` first, then read these Stage 10 docs:
+- `docs/stages/stage10-overview.md`
+- `docs/stages/stage10-vscode-vj.md`
+- `docs/stages/stage10-vjblog.md`
+- `docs/stages/stage10-website.md`
+
+The goal of this turn is to advance exactly one smallest unchecked Stage 10 product checkbox.
+
+Hard rules:
+- `current active item` must be the exact text of the smallest unfinished checkbox that already exists in a Stage10 document.
+- Keep the same active item until it is complete. Do not rotate just because another item looks easier.
+- Queue order is fixed:
+  1. `docs/stages/stage10-vscode-vj.md`
+  2. `docs/stages/stage10-vjblog.md`
+  3. `docs/stages/stage10-website.md`
+- Check the `VJ Language C++ source-layer root cause` first when the blocker is really in compiler/runtime/formatter/diagnostics/symbol resolution/module resolution/debug behavior.
+- Do not hide language/tooling defects behind VS Code extension glue, website copy, or app-layer workaround code.
+- `website` work must not run ahead of the real shipped truth of `vscode-vj` and `vjblog`.
+- Default to one focused verification step only. Do not widen into broad unrelated checks.
+- This turn should advance only one verifiable increment of the current item: change code or docs tied to that item, run one focused verification step if needed, update the corresponding Stage10 doc and `scripts/loop/stage9-loop-state.md`, and commit if possible.
+- `most recent result` must explicitly record: the doc path, the parent area, the exact current smallest checkbox text, and the verification command or verification method used in this turn.
+- Do not count generic cleanup, loop maintenance, or wording churn as progress unless it closes the current checkbox itself.
+- If Stage10 is ready to close, output exactly one standalone line: `STAGE10_COMPLETE`.

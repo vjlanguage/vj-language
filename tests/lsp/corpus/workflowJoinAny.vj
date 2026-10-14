@@ -1,0 +1,13 @@
+activity primary() effect local {
+    println("primary");
+}
+
+activity fallback() effect local {
+    println("fallback");
+}
+
+func release() {
+    join any:
+        primary;
+        fallback;
+}

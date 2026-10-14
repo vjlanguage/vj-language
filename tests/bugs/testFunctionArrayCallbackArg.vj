@@ -1,0 +1,25 @@
+/// Regression: function values stored in arrays remain callable through the natural array path.
+
+import arrays from "std.array";
+
+mut calls = 0;
+
+func nextFn() -> void {
+    calls = calls + 1;
+}
+
+func invoke(next: func() -> void) -> void {
+    next();
+}
+
+func main() -> int {
+    let arr = [];
+    let arr2 = arrays.push(arr, invoke);
+    assert(len(arr2) == 1, "function array keeps callback entry");
+
+    let f = arr2[0];
+    f(nextFn);
+
+    assert(calls == 1, "callback arg reaches function value stored in array");
+    return 0;
+}

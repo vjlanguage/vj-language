@@ -1,0 +1,65 @@
+/// VM/native parity fixture for the checked database execute boundary.
+import db from "std.db"
+import { Result } from "std.result"
+import json from "std.json"
+
+func assertDbExecError(error: any, expectedCode: string) -> int {
+    assert(json.objectGetString(error, "domain") == "db", "Result error domain must be stable")
+    assert(json.objectGetString(error, "operation") == "exec", "Result error operation must be stable")
+    assert(json.objectGetString(error, "code") == expectedCode, "execution error code must be stable")
+    assert(json.objectGetString(error, "message") != "", "execution error message must be present")
+    return 1
+}
+
+func main() -> int {
+    let conn = db.connect("sqlite::memory:")
+    assert(conn >= 0, "database connection should open")
+
+    let success: Result<int, object> = db.execResult(conn, "CREATE TABLE records (id INTEGER)")
+    match success {
+        Result::Ok(rows) => {
+            assert(rows == 0, "DDL success must preserve an Ok affected-row count of zero")
+        },
+        Result::Err(error) => {
+            assert(false, "valid SQL must not produce Result::Err")
+        },
+        _ => {
+            assert(false, "execution must produce a Result variant")
+        }
+    }
+
+    let failure: Result<int, object> = db.execResult(conn, "INSRT INTO records VALUES (1)")
+    let failureObserved = false
+    match failure {
+        Result::Ok(rows) => {
+            assert(false, "invalid SQL must not produce Result::Ok")
+        },
+        Result::Err(error) => {
+            assert(assertDbExecError(error as any, "executionFailed") == 1,
+                   "invalid SQL must produce a structured execution Err")
+            failureObserved = true
+        },
+        _ => {
+            assert(false, "failed execution must produce a Result variant")
+        }
+    }
+    assert(failureObserved, "invalid SQL must produce Result::Err")
+
+    let invalidConnection: Result<int, object> = db.execResult(-1, "SELECT 1")
+    match invalidConnection {
+        Result::Ok(rows) => {
+            assert(false, "invalid connection must not produce Result::Ok")
+        },
+        Result::Err(error) => {
+            assert(assertDbExecError(error as any, "invalidConnection") == 1,
+                   "invalid connection must produce invalidConnection")
+        },
+        _ => {
+            assert(false, "invalid connection must produce a Result variant")
+        }
+    }
+
+    assert(db.close(conn), "connection should be closed")
+    print("DB_EXEC_RESULT_OK")
+    return 0
+}

@@ -1,0 +1,38 @@
+/// Regression: express/mod keeps listen() as the thin aggregate lifecycle entry,
+/// while server inspection and shutdown stay on express/appServer.
+
+import string from "std/string";
+import { App, createApp, listen } from "vj-express/mod";
+import { ServerHandle, isServerRunning, stopServer } from "vj-express/appServer";
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func buildApp() -> App {
+    return createApp();
+}
+
+func startTestServer() -> ServerHandle {
+    let server = listen(buildApp(), 39231);
+    if isServerRunning(server) {
+        return server;
+    }
+
+    let fallback = listen(buildApp(), 39232);
+    if isServerRunning(fallback) {
+        return fallback;
+    }
+
+    return listen(buildApp(), 39233);
+}
+
+func main() -> int {
+    let server = startTestServer();
+    expectTrue("mod listen returns running handle", isServerRunning(server));
+    expectTrue("mod listen records a runnable address", string.indexOf(server.address, "http://0.0.0.0:") == 0);
+
+    let stopped = stopServer(server);
+    expectTrue("mod listen server stops via appServer", !isServerRunning(stopped));
+    return 0;
+}

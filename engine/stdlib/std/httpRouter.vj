@@ -1,0 +1,238 @@
+import { Header, Handler, Request, Response, ServerConfig, serve as serveHttp } from "std.http"
+import { len as stringLen, split as stringSplit, startsWith, substring } from "std.string"
+import { RouteIndex } from "std.httpRouterTypes"
+import { compileRoutes as compileRouteIndex, matchRoute as matchRouteIndex } from "intrinsic.httpRouter"
+import url from "std.url"
+
+/// One named value extracted from a dynamic path segment.
+export struct PathParameter {
+    name: string,
+    value: string,
+}
+
+/// A VJ-owned handler receives the matched path parameters as owned values.
+export type RouteHandler = func(Request, [PathParameter]) -> Task<Response>
+
+/// Wrap a complete request handler with reusable request/response behavior.
+export type Middleware = func(Handler) -> Handler
+
+/// One method and path pattern mapping owned by the VJ application.
+export struct Route {
+    method: string,
+    pattern: string,
+    handler: RouteHandler,
+}
+
+struct CompiledRoute {
+    method: string,
+    pattern: string,
+    segments: [string],
+    exact: bool,
+    handler: RouteHandler,
+}
+
+/// Compiled route table preserving registration order for ambiguous patterns.
+struct Router {
+    routes: [CompiledRoute],
+    methodIndex: RouteIndex,
+    pathIndex: RouteIndex,
+}
+
+struct RouteParameterResult {
+    valid: bool,
+    parameters: [PathParameter],
+}
+
+func routeIsExact(segments: [string]) -> bool {
+    mut index = 0
+    while index < segments.length {
+        if startsWith(segments[index], ":") { return false }
+        index = index + 1
+    }
+    return true
+}
+
+func compileRoute(route: Route) -> CompiledRoute {
+    let segments = stringSplit(route.pattern, "/")
+    return CompiledRoute {
+        method: route.method,
+        pattern: route.pattern,
+        segments: segments,
+        exact: routeIsExact(segments),
+        handler: route.handler,
+    }
+}
+
+func compileRoutes(routes: [Route]) -> Router {
+    mut compiled: [CompiledRoute] = []
+    mut methods: [string] = []
+    mut patterns: [string] = []
+    mut pathMethods: [string] = []
+    for route in routes {
+        compiled.append(compileRoute(route))
+        methods.append(route.method)
+        patterns.append(route.pattern)
+        pathMethods.append("*")
+    }
+    // Publish immutable method and path tries once. The VJ route table still
+    // owns handlers and parameter names; the native indexes own only matching
+    // structure and return the original registration index.
+    return Router {
+        routes: compiled,
+        methodIndex: compileRouteIndex(methods, patterns),
+        pathIndex: compileRouteIndex(pathMethods, patterns),
+    }
+}
+
+func pathMatches(segments: [string], pathParts: [string]) -> bool {
+    if segments.length != pathParts.length { return false }
+    mut part = 0
+    while part < segments.length {
+        let expected = segments[part]
+        if !startsWith(expected, ":") && expected != pathParts[part] { return false }
+        part = part + 1
+    }
+    return true
+}
+
+func matchCompiledRoute(routes: [CompiledRoute], method: string, pathParts: [string]) -> int {
+    mut index = 0
+    mut selected = -1
+    mut selectedExact = false
+    while index < routes.length {
+        let route = routes[index]
+        if route.method == method && pathMatches(route.segments, pathParts) {
+            let exact = route.exact
+            if selected < 0 || (exact && !selectedExact) {
+                selected = index
+                selectedExact = exact
+            }
+        }
+        index = index + 1
+    }
+    return selected
+}
+
+func matchExactRoute(routes: [CompiledRoute], method: string, path: string) -> int {
+    mut index = 0
+    while index < routes.length {
+        let route = routes[index]
+        if route.exact && route.method == method && route.pattern == path { return index }
+        index = index + 1
+    }
+    return -1
+}
+
+func exactPathExists(routes: [CompiledRoute], path: string) -> bool {
+    mut index = 0
+    while index < routes.length {
+        let route = routes[index]
+        if route.exact && route.pattern == path { return true }
+        index = index + 1
+    }
+    return false
+}
+
+func pathExists(routes: [CompiledRoute], pathParts: [string]) -> bool {
+    mut index = 0
+    while index < routes.length {
+        if pathMatches(routes[index].segments, pathParts) { return true }
+        index = index + 1
+    }
+    return false
+}
+
+func routeParameters(route: CompiledRoute, pathSegments: [string]) -> RouteParameterResult {
+    mut parameters: [PathParameter] = []
+    mut i = 0
+    while i < (route.segments).length {
+        let patternSegment = route.segments[i]
+        if startsWith(patternSegment, ":") {
+            let decoded = url.decodePathSegment(pathSegments[i])
+            if decoded == null {
+                return RouteParameterResult { valid: false, parameters: [] }
+            }
+            parameters.append(PathParameter {
+                name: substring(patternSegment, 1, stringLen(patternSegment)),
+                value: decoded ?? "",
+            })
+        }
+        i = i + 1
+    }
+    return RouteParameterResult { valid: true, parameters: parameters }
+}
+
+/// Return one path parameter or an empty string when the name is absent.
+/// Matched parameter segments cannot be empty, so the absence value is unique.
+export func parameter(parameters: [PathParameter], name: string) -> string {
+    mut i = 0
+    while i < (parameters).length {
+        let candidate = parameters[i]
+        if candidate.name == name {
+            return candidate.value
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+async func dispatch(router: Router, request: Request) -> Response {
+    let selectedIndex = matchRouteIndex(router.methodIndex, request.method, request.path)
+    if selectedIndex >= 0 {
+        let route = router.routes[selectedIndex]
+        if route.exact {
+            return await route.handler(request, [])
+        }
+        let pathParts = stringSplit(request.path, "/")
+        let decoded = routeParameters(route, pathParts)
+        if !decoded.valid {
+            return Response {
+                status: 400,
+                headers: [Header { name: "content-type", value: "text/plain; charset=utf-8" }],
+                body: "bad request",
+            }
+        }
+        return await route.handler(request, decoded.parameters)
+    }
+
+    if matchRouteIndex(router.pathIndex, "*", request.path) >= 0 {
+        return Response {
+            status: 405,
+            headers: [Header { name: "content-type", value: "text/plain; charset=utf-8" }],
+            body: "method not allowed",
+        }
+    }
+    return Response {
+        status: 404,
+        headers: [Header { name: "content-type", value: "text/plain; charset=utf-8" }],
+        body: "not found",
+    }
+}
+
+func composeMiddleware(handler: Handler, middleware: [Middleware]) -> Handler {
+    mut composed = handler
+    mut i = middleware.length
+    while i > 0 {
+        i = i - 1
+        composed = middleware[i](composed)
+    }
+    return composed
+}
+
+/// Compile and run a VJ-owned method and path-pattern table through HTTP.
+export func serve(config: ServerConfig, routes: [Route]) -> Task<void> {
+    return serveWithMiddleware(config, routes, [])
+}
+
+/// Compile routes, wrap the complete router in middleware, and serve HTTP.
+/// Middleware is listed outermost-first and applies to both matched routes
+/// and router-generated responses such as 404s.
+export func serveWithMiddleware(
+    config: ServerConfig,
+    routes: [Route],
+    middleware: [Middleware],
+) -> Task<void> {
+    let router = compileRoutes(routes)
+    let handler: Handler = (request: Request) => dispatch(router, request)
+    return serveHttp(config, composeMiddleware(handler, middleware))
+}

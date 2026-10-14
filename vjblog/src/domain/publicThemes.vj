@@ -1,0 +1,53 @@
+import string from "std.string";
+
+/// Supported public theme identifiers for vjblog.
+export func defaultThemeId() -> string {
+    return "default";
+}
+
+export func classicThemeId() -> string {
+    return "classic";
+}
+
+func defaultThemeOptions() -> object {
+    return {
+        id: defaultThemeId(),
+        homeEyebrow: "Default theme",
+        themeMetaContent: "",
+        bodyThemeName: "",
+        bodyThemeClass: "",
+    };
+}
+
+func classicThemeOptions() -> object {
+    return {
+        id: classicThemeId(),
+        homeEyebrow: "Classic theme",
+        themeMetaContent: "classic",
+        bodyThemeName: "classic",
+        bodyThemeClass: "theme-classic",
+    };
+}
+
+export func isKnownThemeId(value: string) -> bool {
+    let trimmed = string.trim(value);
+    return trimmed == "default" || trimmed == "classic";
+}
+
+export func normalizeThemeId(value: string) -> string {
+    if string.trim(value) == "classic" {
+        return "classic";
+    }
+    return "default";
+}
+
+export func isClassicTheme(value: string) -> bool {
+    return normalizeThemeId(value) == "classic";
+}
+
+export func themeOptionsFromSettings(settingsJson: object) -> object {
+    if normalizeThemeId(settingsJson.public_theme ?? "") == classicThemeId() {
+        return classicThemeOptions();
+    }
+    return defaultThemeOptions();
+}

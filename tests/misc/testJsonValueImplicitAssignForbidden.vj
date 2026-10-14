@@ -1,0 +1,8 @@
+/// JV-001: JsonValue must not soft-assign into concrete scalars.
+import jsonValue from "std/jsonValue";
+
+func main() {
+    let v: jsonValue.JsonValue = {a: 1};
+    let n: int = v;
+}
+main();

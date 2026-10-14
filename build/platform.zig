@@ -1,0 +1,248 @@
+const std = @import("std");
+const builtin = @import("builtin");
+const build_utils = @import("../build_utils.zig");
+
+pub const LLVMDetection = struct {
+    config: ?build_utils.LLVMConfig,
+    available: bool,
+    include_dir: []const u8,
+    lib_dir: []const u8,
+    version: []const u8,
+    lib_name: []const u8,
+    skip_reason: ?[]const u8,
+};
+
+pub fn getPlatformLibs(target: std.Target) []const []const u8 {
+    return switch (target.os.tag) {
+        .windows => &.{ "kernel32", "api-ms-win-core-synch-l1-2-0", "ws2_32", "psapi", "shlwapi", "iphlpapi", "winmm", "dbghelp", "bcrypt", "gdi32", "version" },
+        .linux, .macos => &.{ "pthread", "dl", "m" },
+        else => &.{ "pthread", "m" },
+    };
+}
+
+pub fn getCppPlatformFlags(target: std.Target) []const []const u8 {
+    const base_flags: []const []const u8 = &.{
+        "-std=c++20",
+        "-Wall",
+        "-Wextra",
+        "-Wpedantic",
+        "-Wno-nested-anon-types",
+        "-Wno-gnu-anonymous-struct",
+        "-Wno-gnu-designator",
+        "-Wno-gnu-label-as-value",
+        "-Wno-deprecated-declarations",
+    };
+    return switch (target.os.tag) {
+        .windows => base_flags ++ &[_][]const u8{ "-D_CRT_SECURE_NO_WARNINGS", "-DWIN32_LEAN_AND_MEAN", "-Wno-unknown-pragmas" },
+        .macos => base_flags ++ &[_][]const u8{"-D_DARWIN_C_SOURCE"},
+        else => base_flags ++ &[_][]const u8{ "-D_XOPEN_SOURCE=500", "-D_POSIX_C_SOURCE=200809L", "-D_DEFAULT_SOURCE" },
+    };
+}
+
+fn macOsLlvmLibraryPath(
+    allocator: std.mem.Allocator,
+    llvm_lib_dir: []const u8,
+    llvm_lib_name: []const u8,
+) ?[]const u8 {
+    return std.fmt.allocPrint(allocator, "{s}/lib{s}.dylib", .{ llvm_lib_dir, llvm_lib_name }) catch null;
+}
+
+fn lipoArchName(arch: std.Target.Cpu.Arch) ?[]const u8 {
+    return switch (arch) {
+        .aarch64 => "arm64",
+        .x86_64 => "x86_64",
+        else => null,
+    };
+}
+
+fn macOsLibraryHasTargetSlice(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    library_path: []const u8,
+    arch: std.Target.Cpu.Arch,
+) bool {
+    const expected_arch = lipoArchName(arch) orelse return false;
+    const result = std.process.run(allocator, io, .{
+        .argv = &.{ "lipo", "-archs", library_path },
+        .expand_arg0 = .expand,
+    }) catch return false;
+    defer allocator.free(result.stdout);
+    defer allocator.free(result.stderr);
+    if (switch (result.term) {
+        .exited => |code| code != 0,
+        else => true,
+    }) {
+        return false;
+    }
+    var arch_it = std.mem.tokenizeAny(u8, result.stdout, " \t\r\n");
+    while (arch_it.next()) |arch_name| {
+        if (std.mem.eql(u8, arch_name, expected_arch)) return true;
+    }
+    return false;
+}
+
+pub fn detectLLVM(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    enable_llvm: bool,
+) LLVMDetection {
+    var env_vars = build_utils.readEnvFile(b.allocator, ".env") catch |err| blk: {
+        std.debug.print("Warning: Failed to read LLVM environment file: {}\n", .{err});
+        break :blk std.StringHashMap([]const u8).init(b.allocator);
+    };
+    defer {
+        var it = env_vars.iterator();
+        while (it.next()) |entry| {
+            b.allocator.free(entry.key_ptr.*);
+            b.allocator.free(entry.value_ptr.*);
+        }
+        env_vars.deinit();
+    }
+
+    const config = if (enable_llvm)
+        build_utils.detectLLVMConfig(b.allocator, b.graph.io, &b.graph.environ_map, env_vars) catch |err| blk: {
+            std.debug.print("Error detecting LLVM: {}\n", .{err});
+            break :blk null;
+        }
+    else
+        null;
+
+    const target_matches_host = target.result.os.tag == builtin.os.tag and
+        target.result.cpu.arch == builtin.cpu.arch;
+    var available = enable_llvm and config != null and target_matches_host;
+    var include_dir: []const u8 = "";
+    var lib_dir: []const u8 = "";
+    var version: []const u8 = "";
+    var lib_name: []const u8 = "LLVM";
+    var skip_reason: ?[]const u8 = null;
+
+    if (config) |llvm_config| {
+        include_dir = llvm_config.include_dir;
+        lib_dir = llvm_config.lib_dir;
+        version = llvm_config.version;
+        lib_name = llvm_config.llvm_lib_name;
+
+        if (!target_matches_host) {
+            skip_reason = "no target-compatible LLVM toolchain configured";
+        } else if (target.result.os.tag == .macos) {
+            if (macOsLlvmLibraryPath(b.allocator, lib_dir, lib_name)) |library_path| {
+                defer b.allocator.free(library_path);
+                if (!macOsLibraryHasTargetSlice(b.allocator, b.graph.io, library_path, target.result.cpu.arch)) {
+                    available = false;
+                    skip_reason = b.fmt("LLVM dylib {s} does not contain target slice for {s}", .{
+                        library_path,
+                        @tagName(target.result.cpu.arch),
+                    });
+                }
+            } else {
+                available = false;
+                skip_reason = "failed to derive macOS LLVM dylib path";
+            }
+        }
+
+        std.debug.print("Found LLVM {s}\n", .{version});
+        std.debug.print("  Config: {s}\n", .{llvm_config.llvm_config_path});
+        std.debug.print("  Include: {s}\n", .{include_dir});
+        std.debug.print("  Library: {s}\n", .{lib_dir});
+        std.debug.print("  Link lib: {s}\n", .{lib_name});
+        if (!available) std.debug.print("  Skipping LLVM link for current target: {s}\n", .{skip_reason.?});
+    } else {
+        skip_reason = if (enable_llvm)
+            "LLVM configuration was not detected"
+        else
+            "LLVM backend explicitly disabled (-Dllvm=false)";
+        std.debug.print("LLVM native codegen unavailable: {s}\n", .{skip_reason.?});
+        std.debug.print("Native emission commands will reject asm, LLVM IR, object, and executable output.\n", .{});
+    }
+
+    return .{
+        .config = config,
+        .available = available,
+        .include_dir = include_dir,
+        .lib_dir = lib_dir,
+        .version = version,
+        .lib_name = lib_name,
+        .skip_reason = skip_reason,
+    };
+}
+
+pub fn freeLLVMConfig(allocator: std.mem.Allocator, config: ?build_utils.LLVMConfig) void {
+    if (config) |value| {
+        allocator.free(value.include_dir);
+        allocator.free(value.lib_dir);
+        allocator.free(value.version);
+        allocator.free(value.llvm_config_path);
+        allocator.free(value.llvm_lib_name);
+    }
+}
+
+/// Register the public platform-information step without exposing its command
+/// construction to the root orchestration file.
+pub fn addInfoStep(b: *std.Build) void {
+    const step = b.step("platform-info", "Show platform and cross-compilation information");
+    const command = b.addSystemCommand(&.{
+        "echo",
+        \\VJ Language Cross-Platform Build System
+        \\========================================
+        \\
+        \\Available targets:
+        \\  zig build                         - Build for current platform
+        \\  zig build -Dtarget=<triple>       - Build for specific target
+        \\  zig build release-macos-x86_64    - Build macOS x86_64 release
+        \\  zig build release-macos-aarch64   - Build macOS ARM64 release
+        \\  zig build release-linux-x86_64    - Build Linux x86_64 release
+        \\  zig build release-linux-aarch64   - Build Linux ARM64 release
+        \\  zig build release-all             - Build all four Linux/macOS release targets
+        \\
+        \\Examples:
+        \\  zig build -Dtarget=x86_64-linux-gnu
+        \\  zig build -Dtarget=aarch64-linux-gnu
+        \\  zig build -Dtarget=x86_64-windows-gnu
+        \\  zig build -Doptimize=ReleaseFast
+        ,
+    });
+    step.dependOn(&command.step);
+}
+
+// Build the direct first-tier owner without an LLVM configuration or provider.
+// This recipe is also used by execution qualification through DirectCodeOwner.cmake.
+pub const DirectCodeOwnerBuild = struct {
+    step: *std.Build.Step,
+    owner_archive: std.Build.LazyPath,
+    assembler_archive: std.Build.LazyPath,
+    component_archive: std.Build.LazyPath,
+};
+pub fn buildCppDirectCodeOwner(
+    b: *std.Build,
+    target: std.Target,
+    optimize: std.builtin.OptimizeMode,
+    sanitizers: []const u8,
+) DirectCodeOwnerBuild {
+    if (target.os.tag != .macos)
+        @panic("direct C++ code memory is currently qualified only on macOS");
+    if (sanitizers.len != 0)
+        @panic("direct C++ product sanitizer runtime qualification is pending");
+    const directory = b.pathJoin(&.{ b.install_prefix, "deps", "cpp-direct-code" });
+    const configure = b.addSystemCommand(&.{ "cmake", "-G", "Unix Makefiles", "-S" });
+    configure.addDirectoryArg(b.path("engine/cpp/direct-code"));
+    configure.addArgs(&.{ "-B", directory, "-DCMAKE_CXX_COMPILER=/usr/bin/clang++", "-DCMAKE_CXX_FLAGS=-stdlib=libc++ -D_LIBCPP_ABI_VERSION=1" });
+    configure.addArg(b.fmt("-DCMAKE_BUILD_TYPE={s}", .{switch (optimize) {
+        .Debug => "Debug",
+        .ReleaseFast => "Release",
+        .ReleaseSafe => "RelWithDebInfo",
+        .ReleaseSmall => "MinSizeRel",
+    }}));
+    configure.addArg(b.fmt("-DVJ_DIRECT_SANITIZERS={s}", .{sanitizers}));
+    configure.addArg(b.fmt("-DVJ_DIRECT_TRAP_UNDEFINED={s}", .{if (optimize == .Debug or optimize == .ReleaseSafe) "ON" else "OFF"}));
+    configure.addArg(b.fmt("-DCMAKE_OSX_ARCHITECTURES={s}", .{if (target.cpu.arch == .aarch64) "arm64" else "x86_64"}));
+    const min = target.os.version_range.semver.min;
+    configure.addArg(b.fmt("-DCMAKE_OSX_DEPLOYMENT_TARGET={d}.{d}.{d}", .{ min.major, min.minor, min.patch }));
+    const compile = b.addSystemCommand(&.{ "cmake", "--build", directory, "--parallel", "1", "--target", "vj_cpp_direct_code_memory", "vj_cpp_component_code" });
+    compile.step.dependOn(&configure.step);
+    return .{
+        .step = &compile.step,
+        .owner_archive = .{ .cwd_relative = b.pathJoin(&.{ directory, "libvj_cpp_direct_code_memory.a" }) },
+        .assembler_archive = .{ .cwd_relative = b.pathJoin(&.{ directory, "asmjit", "libasmjit.a" }) },
+        .component_archive = .{ .cwd_relative = b.pathJoin(&.{ directory, "libvj_cpp_component_code.a" }) },
+    };
+}

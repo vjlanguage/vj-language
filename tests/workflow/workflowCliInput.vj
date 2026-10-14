@@ -1,0 +1,13 @@
+activity prepare(value: int) effect local {
+    println("workflow-task:prepare=${value}");
+}
+
+activity publish() effect local {
+    println("workflow-task:publish");
+}
+
+func release() {
+    parallel:
+        prepare(7);
+        publish;
+}

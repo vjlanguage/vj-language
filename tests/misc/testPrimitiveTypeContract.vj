@@ -1,0 +1,37 @@
+func returnVoid() -> void {
+    return
+}
+
+func echoBool(value: bool) -> bool {
+    return value
+}
+
+func echoInt(value: int) -> int {
+    return value
+}
+
+func echoFloat(value: float) -> float {
+    return value
+}
+
+func echoString(value: string) -> string {
+    return value
+}
+
+func main() -> int {
+    let boolValue: bool = echoBool(true)
+    let intValue: int = echoInt(42)
+    let floatValue: float = echoFloat(2.5)
+    let stringValue: string = echoString("vj")
+    let nullValue = null
+    returnVoid()
+
+    assert(boolValue, "bool type contract")
+    assert(intValue == 42, "int type contract")
+    assert(floatValue == 2.5, "float type contract")
+    assert(stringValue == "vj", "string type contract")
+    assert(nullValue == null, "null type contract")
+    return 0
+}
+
+main()

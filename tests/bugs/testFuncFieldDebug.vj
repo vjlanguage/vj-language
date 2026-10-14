@@ -1,0 +1,17 @@
+/// Regression: function values stored in structs remain callable through the
+/// natural field path.
+
+struct Wrapper {
+    f: func(int) -> int
+}
+
+func main() -> int {
+    let double = (x: int) => x * 2;
+    let wrapper = Wrapper { f: double };
+    let fieldRef = wrapper.f;
+
+    assert(fieldRef(5) == 10, "debug repro keeps function value after field access");
+    assert(wrapper.f(7) == 14, "debug repro supports direct field call");
+    return 0;
+}
+

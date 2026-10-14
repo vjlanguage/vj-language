@@ -1,0 +1,22 @@
+import string from "std.string";
+import json from "std.json";
+
+func main() -> int {
+    let binary = json.objectGetString(json.parseObject("{\"s\":\"A\\u0000Z\"}"), "s");
+    for i in 0..300 {
+        assert(string.len(string.substring(binary, 1, 2)) == 1, "NUL remains one byte");
+        assert(string.substring(binary, 2, 3) == "Z", "slice past NUL");
+        assert(string.substring(binary, -10, 100) == binary, "clamp range");
+        assert(string.substring(binary, 2, 1) == "", "reversed range");
+        assert(string.substring(binary, 100, 101) == "", "out of bounds start");
+        assert(string.substring("中文", 0, 3) == "中", "UTF-8 byte boundaries");
+        let first = string.substring("中", 0, 1);
+        let rest = string.substring("中", 1, 3);
+        assert(string.len(first) == 1, "partial UTF-8 is a byte slice");
+        assert(string.concat(first, rest) == "中", "partial slices preserve exact bytes");
+        assert(binary == string.concat("A", string.concat(string.substring(binary, 1, 2), "Z")), "source is unchanged");
+    }
+    return 0;
+}
+
+main();

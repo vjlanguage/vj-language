@@ -1,0 +1,4 @@
+func main() -> int {
+    let value = { "name": "first", name: "second" }
+    return 0
+}

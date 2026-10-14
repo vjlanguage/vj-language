@@ -1,0 +1,32 @@
+/// P3-04 public std.fs.seek effect propagation: positioning mutation is explicit.
+
+import std.fs as fs
+import { Result } from "std.result"
+import { Option } from "std.result"
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-std-fs-seek-effect-", ".tmp")
+    let opened: Result<any, object> = fs.openResult(path, "w+")
+    match opened {
+        Result::Ok(handle) => {
+            assert(fs.writeChunk(handle, "chunk") == 5,
+                   "seek fixture must seed the temporary file")
+            assert(fs.seek(handle, 0, "set"),
+                   "seek must reposition a real open file")
+            let content: Option<string> = fs.readChunk(handle, 5)
+            assert(match content {
+                Option::Some(value) => value == "chunk",
+                _ => false,
+            }, "seek must make the written payload readable from the start")
+            assert(fs.close(handle), "seek fixture handle must close")
+        },
+        Result::Err(error) => {
+            assert(false, "temporary file must open before seek test")
+        },
+        _ => {
+            assert(false, "openResult must produce a Result variant")
+        }
+    }
+    assert(fs.deleteChecked(path), "the temporary file must be removed")
+    return 0
+}

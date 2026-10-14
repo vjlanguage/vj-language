@@ -1,0 +1,7 @@
+import strings from "std.string"
+func main() -> int {
+    if strings.len("abc") != 3 { return -1; }
+    let convert = strings.fromInt
+    if convert(42) != "42" { return -2; }
+    return 42
+}

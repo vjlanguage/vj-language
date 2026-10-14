@@ -1,0 +1,13 @@
+import json from "std.json"
+
+export func makeNestedState() -> any {
+    return [[{count: 1, label: "module"}]];
+}
+
+export func mutateNestedState(state: any, count: int, label: string) -> int {
+    let mut outer = json.arrayGetValue(state, 0);
+    let mut object = json.arrayGetValue(outer, 0);
+    object.count = count;
+    object.label = label;
+    return state[0][0].count;
+}

@@ -1,0 +1,9 @@
+func makeCounter() -> object {
+    return {value: 10};
+}
+
+func release() {
+    let counter = makeCounter();
+    counter.value += 1;
+    output invalid from counter;
+}

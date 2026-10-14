@@ -1,0 +1,15 @@
+struct Payload {
+    value: float,
+}
+
+func makePayload() -> Payload {
+    return Payload { value: 2.5 };
+}
+
+activity consume(value: float) effect local {
+    println("workflow-schema-result-with-float-subtraction=${value}");
+}
+
+func release() {
+    consume() with (makePayload().value - 0.5);
+}

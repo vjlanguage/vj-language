@@ -1,0 +1,39 @@
+/// NON-GA QUARANTINE: regression helper module.
+/// Historical snake_case exports in this file stay test-only and outside the Stage 9 product API scope.
+/// Bug test: struct field access cross-module
+/// Testing if struct size affects field access
+
+// Small struct (4 fields) - works
+export struct Small {
+    a: int,
+    b: int,
+    c: int,
+    d: int
+}
+
+export func smallSum(s: Small) -> int {
+    return s.a + s.b + s.c + s.d;
+}
+
+// Medium struct (8 fields)
+export struct Medium {
+    a: int, b: int, c: int, d: int,
+    e: int, f: int, g: int, h: int
+}
+
+export func mediumSum(m: Medium) -> int {
+    return m.a + m.b + m.c + m.d + m.e + m.f + m.g + m.h;
+}
+
+// Large struct (16 fields)
+export struct Large {
+    a: int, b: int, c: int, d: int,
+    e: int, f: int, g: int, h: int,
+    i: int, j: int, k: int, l: int,
+    m: int, n: int, o: int, p: int
+}
+
+export func largeSum(l: Large) -> int {
+    return l.a + l.b + l.c + l.d + l.e + l.f + l.g + l.h +
+           l.i + l.j + l.k + l.l + l.m + l.n + l.o + l.p;
+}

@@ -1,0 +1,46 @@
+/// Regression test for std/crypto EdDSA JWT roundtrip.
+
+import crypto from "std/crypto";
+import string from "std/string";
+
+func main() -> int {
+    let pair = crypto.ed25519KeypairHex();
+    let sep = string.indexOf(pair, "|");
+    assert(sep == 64, "Ed25519 public hex length");
+
+    let pk = string.substring(pair, 0, sep);
+    let sk = string.substring(pair, sep + 1, string.len(pair));
+    assert(string.len(sk) == 128, "Ed25519 secret hex length");
+
+    let payload = "{\"sub\":\"vj-crypto-test\",\"exp\":4102444800}";
+    let token = crypto.jwtSignEddsa(sk, payload, "");
+    assert(string.len(token) > 0, "EdDSA JWT sign");
+    assert(crypto.jwtVerifyEddsa(pk, token), "EdDSA JWT verify");
+
+    let status = crypto.jwtValidateEddsa(pk, token, 2000000000, "", "", 0, true);
+    assert(status == 0, "EdDSA JWT validate (VJ_JWT_OK)");
+    assert(crypto.jwtValidationStatusName(0) == "ok", "JWT status mapping for success");
+    assert(crypto.jwtValidationStatusName(2) == "algorithm", "JWT status mapping for algorithm");
+    assert(crypto.jwtValidationStatusName(3) == "signature", "JWT status mapping for signature");
+    assert(crypto.jwtValidationStatusName(9) == "required_claim", "JWT status mapping for required claim");
+
+    let missingExp = crypto.jwtSignEddsa(sk, "{\"sub\":\"vj-crypto-test\"}", "");
+    let missingExpStatus = crypto.jwtValidateEddsa(pk, missingExp, 2000000000, "", "", 0, true);
+    assert(missingExpStatus == 9, "EdDSA JWT missing required exp claim");
+
+    let wrongAlgorithmHeader = "{\"alg\":\"HS256\",\"typ\":\"JWT\"}";
+    let wrongAlgorithm = crypto.jwtSignEddsa(sk, payload, wrongAlgorithmHeader);
+    let wrongAlgorithmStatus = crypto.jwtValidateEddsa(pk, wrongAlgorithm, 2000000000, "", "", 0, true);
+    assert(wrongAlgorithmStatus == 2, "EdDSA JWT rejects wrong algorithm");
+
+    let kidToken = crypto.jwtSignEddsa(sk, payload, "{\"alg\":\"EdDSA\",\"typ\":\"JWT\",\"kid\":\"key-2026-01\"}");
+    assert(crypto.jwtHeaderKid(kidToken) == "key-2026-01", "EdDSA JWT extracts header kid");
+    assert(crypto.jwtHeaderKid(token) == "", "JWT without kid is rejected by kid extractor");
+    assert(crypto.jwtPayloadJson(kidToken) == payload, "EdDSA JWT extracts compact payload");
+
+    let digest = crypto.sha256Hex("hello");
+    assert(digest == "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+           "sha256Hex vector");
+
+    return 0;
+}

@@ -1,0 +1,9 @@
+/// F-H2-01: rejected Promise with no handler → fail-closed after main turn.
+
+import promise from "std.promise";
+
+func main() -> int {
+    let _ = promise.reject("boom-unhandled");
+    println("SCHEDULED");
+    return 0;
+}

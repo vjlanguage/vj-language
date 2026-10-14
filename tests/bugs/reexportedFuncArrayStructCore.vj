@@ -1,0 +1,20 @@
+/// Fixture: source module that defines a struct with a function-array field
+/// whose callback signature references sibling exported structs.
+
+export struct Req {
+    path: string
+}
+
+export struct Res {
+    serverId: int
+}
+
+export struct RouterPayload {
+    directHandlers: [func(Req, Res) -> void]
+}
+
+export func createPayload() -> RouterPayload {
+    return RouterPayload {
+        directHandlers: []
+    };
+}

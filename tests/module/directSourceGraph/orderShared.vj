@@ -1,0 +1,6 @@
+export mut order: int = 0;
+
+export func mark(value: int) -> int {
+    order = order * 10 + value;
+    return order;
+}

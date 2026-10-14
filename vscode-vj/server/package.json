@@ -1,0 +1,32 @@
+{
+  "name": "vj-language-server",
+  "displayName": "VJ Language Server",
+  "description": "Language server for VJ programming language",
+  "version": "0.1.0",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "main": "./dist/server.js",
+  "scripts": {
+    "compile": "tsc -b",
+    "watch": "tsc -b -w",
+    "test": "node ./dist/test/test.js",
+    "lint": "eslint src --ext ts",
+    "bench": "npx ts-node tests/bench_formatter.ts",
+    "bench:ci": "npx ts-node tests/bench_formatter.ts --json > benchmark-results.json"
+  },
+  "dependencies": {
+    "vscode-languageserver": "^9.0.1",
+    "vscode-languageserver-textdocument": "^1.0.11",
+    "vscode-uri": "^3.0.8"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.30",
+    "@typescript-eslint/eslint-plugin": "^6.13.0",
+    "@typescript-eslint/parser": "^6.13.0",
+    "eslint": "^8.54.0",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.9.3"
+  }
+}

@@ -1,0 +1,5 @@
+activity produce(value: int) -> [any] effect external;
+
+func release() {
+    output selected from produce(41);
+}

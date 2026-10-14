@@ -1,0 +1,16 @@
+/// P3-04 public std.fs flush effect propagation: synchronous mutation is explicit.
+
+import std.fs as fs
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-std-fs-flush-effect-", ".tmp")
+    let handle = fs.open(path, "w")
+    assert(fs.writeChunk(handle, "chunk") == 5,
+           "flush fixture must seed the temporary file")
+    assert(fs.flush(handle), "flush must flush the real temporary file")
+    assert(fs.close(handle), "flush fixture handle must close")
+    assert(fs.readChecked(path) == "chunk",
+           "flush must preserve the exact payload")
+    assert(fs.deleteChecked(path), "the temporary file must be removed")
+    return 0
+}

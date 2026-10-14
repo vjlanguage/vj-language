@@ -1,0 +1,75 @@
+/// VJ Express - Lifecycle Diagnostics Example
+///
+/// Demonstrates run/stop diagnostics from the API layer:
+/// - verify startup works via ServerHandle
+/// - verify startup failure diagnostics on port conflicts
+/// - stop service explicitly and exit cleanly
+
+import {
+    App, Request, Response,
+    createApp, getRoute, sendText
+} from "vj-express/mod";
+import {
+    isServerRunning, pollServer, startServer, stopServer, ServerHandle
+} from "vj-express/appServer";
+
+func handlePing(req: Request, res: Response) -> void {
+    let _ = req.path;
+    sendText(res, "pong");
+}
+
+func buildApp() -> App {
+    return getRoute(createApp(), "/ping", handlePing);
+}
+
+func assertNotRunning(server: ServerHandle, label: string) -> void {
+    if server.running {
+        print(label);
+        print(": unexpected running server\n");
+    } else {
+        print(label);
+        print(": startup failure captured\n");
+        print("  error: ");
+        print(server.error_message);
+        print("\n");
+    }
+}
+
+func main() -> void {
+    print("=== VJ Express - Lifecycle Diagnostics ===\n\n");
+    let app = buildApp();
+
+    let primary = startServer(app, 3100);
+    if !primary.running {
+        print("Primary start failed: \n");
+        print(primary.error_message);
+        print("\n");
+        return;
+    }
+
+    print("Primary listener started on port 3100.\n");
+    print("Now try a second bind on the same port to capture diagnostics:\n\n");
+
+    let conflict = startServer(app, 3100);
+    assertNotRunning(conflict, "Second bind to 3100");
+
+    print("Polling a few iterations for observability:\n");
+    let i = 0;
+    while i < 4 {
+        let _ = pollServer(primary, 100);
+        i = i + 1;
+    }
+
+    print("Stopping primary server now.\n");
+    let stopped = stopServer(primary);
+    if stopped.running {
+        print("stopServer returned running=true, expected false after stop.\n");
+    } else {
+        print("Server stopped cleanly.\n");
+    }
+
+    print("Run app in blocking mode with:\n");
+    print("  vj run examples/express/healthReadiness.vj\n");
+}
+
+main();

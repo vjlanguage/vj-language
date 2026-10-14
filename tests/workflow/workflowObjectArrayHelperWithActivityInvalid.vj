@@ -1,0 +1,9 @@
+func makeArray(value: string) -> [object] {
+    return [{value: 41}, {value: 42}];
+}
+
+activity consume(value: [object]) effect external;
+
+func release() {
+    consume() with makeArray(41);
+}

@@ -1,0 +1,31 @@
+/// P3-01 propagation: a match can return the same concrete Result type from
+/// either branch without losing the success/error payload types.
+
+import { Result } from "std.result"
+
+func leaf(shouldSucceed: bool) -> Result<int, string> {
+    if shouldSucceed {
+        return Result::Ok(7)
+    }
+    return Result::Err("retry")
+}
+
+func propagate(shouldSucceed: bool) -> Result<int, string> {
+    return match leaf(shouldSucceed) {
+        Result::Ok(value) => Result::Ok(value + 1),
+        Result::Err(message) => Result::Err(message),
+        _ => Result::Err("unreachable"),
+    }
+}
+
+func main() -> int {
+    let success = propagate(true)
+    let failure = propagate(false)
+    return match success {
+        Result::Ok(value) => value == 8 ? 0 : 1,
+        _ => 1,
+    } + match failure {
+        Result::Err(message) => len(message) == 5 ? 0 : 1,
+        _ => 1,
+    }
+}

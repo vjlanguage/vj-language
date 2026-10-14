@@ -1,0 +1,158 @@
+#ifndef VJ_CHECKED_CFG_HOST_ADMISSION_HPP
+#define VJ_CHECKED_CFG_HOST_ADMISSION_HPP
+
+#include "vj/checked_program_tables.hpp"
+#include "vj/checked_cfg_layout_admission.hpp"
+#include "vj/checked_aggregate_layouts.hpp"
+#include "vj/compiler_host_contract.hpp"
+#include "vj/optional_runtime.hpp"
+#include "vj/variant_runtime.hpp"
+#include "vj/integer_runtime.hpp"
+
+namespace vj::engine::cpp {
+
+[[nodiscard]] inline std::optional<ScalarType> compiler_host_storage(VJCompilerHostType identity) {
+    const auto* type = vj_compiler_host_type_node(identity);
+    if (!type) return std::nullopt;
+    switch (type->kind) {
+    case VJCompilerHostTypeKind::Bool: return ScalarType::Bool;
+    case VJCompilerHostTypeKind::Int: return ScalarType::Int;
+    case VJCompilerHostTypeKind::String: return ScalarType::String;
+    case VJCompilerHostTypeKind::Void: return ScalarType::Void;
+    case VJCompilerHostTypeKind::Function: return ScalarType::Function;
+    case VJCompilerHostTypeKind::Task: return ScalarType::Task;
+    case VJCompilerHostTypeKind::Nullable: return ScalarType::NullableHandle;
+    case VJCompilerHostTypeKind::Bytes: case VJCompilerHostTypeKind::Array:
+    case VJCompilerHostTypeKind::Nominal: case VJCompilerHostTypeKind::Enum: return ScalarType::Handle;
+    case VJCompilerHostTypeKind::Any: return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+// Requires structural/scalar CFG, checked host metadata and a graph-derived plan.
+// Checks operation membership/storage/completion, not exact nominal value flow
+// or authenticated host anchors. No host setup, heap binding or execution occurs.
+[[nodiscard]] inline bool validate_cfg_host_calls(const Function& function,
+    const CheckedProgramTables& tables, const CheckedAggregateLayoutPlan& plan, std::string& error) {
+    error.clear();
+    const auto layouts = plan.descriptors();
+    const auto reject = [&](const char* message) { error = message; return false; };
+    std::vector<std::optional<std::int64_t>> constants(function.value_count);
+    struct HostTarget { std::uint32_t module; std::uint32_t operation; };
+    std::vector<std::optional<HostTarget>> host_targets(function.value_count);
+    // Block serialization order need not follow dominance order.
+    for (const auto& block : function.blocks)
+        for (const auto& op : block.instructions) {
+            if (op.opcode == Opcode::IntConstant) constants[op.result] = op.immediate;
+            if (op.opcode == Opcode::HostFunctionId)
+                host_targets[op.result] = HostTarget{op.host_module_index, op.host_function_ordinal};
+        }
+    const auto primitive = [](std::uint32_t module, std::uint32_t operation) {
+        return (module == optional_runtime_module && operation >= 1 && operation <= 4) ||
+            (module == variant_runtime_module && operation >= 1 && operation <= 5) ||
+            (module == integer_runtime_module && operation >= 1 && operation <= 2);
+    };
+    for (const auto& block : function.blocks) for (const auto& op : block.instructions) {
+        auto module = op.host_module_index;
+        auto operation_id = op.host_function_ordinal;
+        if (op.opcode == Opcode::CallIndirect) {
+            // Dynamic targets require the separate full function-type flow gate.
+            if (op.left >= host_targets.size() || !host_targets[op.left]) continue;
+            module = host_targets[op.left]->module;
+            operation_id = host_targets[op.left]->operation;
+        } else if (op.opcode != Opcode::HostFunctionId && op.opcode != Opcode::CallHost) continue;
+        const auto* contract = vj_compiler_host_contract(static_cast<VJCompilerHostIdentity>(operation_id));
+        const bool known_contract = contract && contract->module == module;
+        if (!known_contract && !primitive(module, operation_id))
+            return reject("checked host operation has an unknown module or operation");
+        if (known_contract && contract->source_builtin &&
+            !tables.host_signatures_.contains(operation_id))
+            return reject("checked source host operation lacks owned signature metadata");
+        if (op.opcode == Opcode::HostFunctionId) continue;
+        const auto& args = op.call_arguments;
+        const auto matches = [&](std::size_t index, ScalarType type) {
+            return index < args.size() && args[index] < function.value_types.size() &&
+                function.value_types[args[index]] == type;
+        };
+        if (known_contract) {
+            if (args.size() != contract->parameters.size() || compiler_host_storage(contract->result) != op.result_type)
+                return reject("checked host call result storage or arity differs from compiler contract");
+            for (std::size_t i = 0; i < args.size(); ++i) {
+                const auto type = compiler_host_storage(contract->parameters.begin()[i]);
+                if (!type || !matches(i, *type)) return reject("checked host call argument storage differs from compiler contract");
+            }
+            const auto* result = vj_compiler_host_type_node(contract->result);
+            if (result->kind == VJCompilerHostTypeKind::Array || result->kind == VJCompilerHostTypeKind::Nominal ||
+                result->kind == VJCompilerHostTypeKind::Enum) {
+                const auto signature = tables.host_signatures_.find(operation_id);
+                if (signature == tables.host_signatures_.end()) return reject("checked aggregate host result lacks signature metadata");
+                const auto node = tables.checked_types_.nodes()[signature->second].children[0];
+                if (plan.layout(node) != op.host_result_type_index)
+                    return reject("checked aggregate host completion differs from its admitted result layout");
+            } else if (op.host_result_type_index != static_cast<std::uint32_t>(contract->result))
+                return reject("checked host completion identity differs from compiler contract");
+            continue;
+        }
+        if (module == integer_runtime_module) {
+            if (args.size() != 2 || !matches(0, ScalarType::Int) || !matches(1, ScalarType::Int) ||
+                op.result_type != ScalarType::Int || op.host_result_type_index != VJ_CPP_SCALAR_INT)
+                return reject("checked integer helper signature is invalid");
+            continue;
+        }
+        if (module == optional_runtime_module) {
+            const auto identity = op.host_result_type_index;
+            const auto operation = static_cast<OptionalOperation>(operation_id);
+            ScalarType inner = ScalarType::Void;
+            if (identity == 1) inner = ScalarType::Bool;
+            else if (identity == 2) inner = ScalarType::Int;
+            else if (identity == 3) inner = ScalarType::Float;
+            else if (identity == 4) inner = ScalarType::String;
+            else if (identity == 5) inner = ScalarType::Handle;
+            else if (identity > 6 && identity - 6 <= layouts.size() &&
+                     layouts[identity - 7].kind == AggregateKind::Array) inner = ScalarType::Handle;
+            else if (identity != 0 || operation != OptionalOperation::None)
+                return reject("checked optional helper has an invalid inner identity or array layout");
+            if (operation == OptionalOperation::None) {
+                if (!args.empty() || op.result_type != ScalarType::NullableHandle)
+                    return reject("checked optional None signature is invalid");
+            } else {
+                const auto input = operation == OptionalOperation::Wrap ? inner : ScalarType::NullableHandle;
+                const auto output = operation == OptionalOperation::Wrap ? ScalarType::NullableHandle :
+                    operation == OptionalOperation::HasValue ? ScalarType::Bool : inner;
+                if (args.size() != 1 || !matches(0, input) || op.result_type != output)
+                    return reject("checked optional helper storage signature is invalid");
+            }
+            continue;
+        }
+        const auto identity = op.host_result_type_index;
+        if (!identity || identity > layouts.size() || layouts[identity - 1].kind != AggregateKind::Variant)
+            return reject("checked variant helper has an invalid variant layout");
+        const auto& layout = layouts[identity - 1];
+        const auto operation = static_cast<VariantOperation>(operation_id);
+        if (operation == VariantOperation::Tag || operation == VariantOperation::Copy) {
+            const auto output = operation == VariantOperation::Tag ? ScalarType::Int : ScalarType::Handle;
+            if (args.size() != 1 || !matches(0, ScalarType::Handle) || op.result_type != output)
+                return reject("checked variant tag/copy signature is invalid");
+            continue;
+        }
+        const bool construct = operation == VariantOperation::Construct;
+        const std::size_t tag_index = construct ? 0 : 1;
+        if (!matches(tag_index, ScalarType::Int) || !constants[args[tag_index]])
+            return reject("checked variant discriminant is not an admitted integer constant");
+        const auto tag = *constants[args[tag_index]];
+        const auto alternative = std::find_if(layout.alternatives.begin(), layout.alternatives.end(),
+            [&](const auto& item) { return item.tag == tag; });
+        if (alternative == layout.alternatives.end()) return reject("checked variant discriminant is outside its layout");
+        if (construct) {
+            if (args.size() != (alternative->payload ? 2U : 1U) || op.result_type != ScalarType::Handle ||
+                (alternative->payload && !matches(1, aggregate_field_storage(alternative->payload->kind))))
+                return reject("checked variant construction payload storage is invalid");
+        } else if (args.size() != 2 || !matches(0, ScalarType::Handle) ||
+                   (operation == VariantOperation::Is ? op.result_type != ScalarType::Bool :
+                    !alternative->payload || op.result_type != aggregate_field_storage(alternative->payload->kind)))
+            return reject("checked variant projection/test storage signature is invalid");
+    }
+    return true;
+}
+} // namespace vj::engine::cpp
+#endif

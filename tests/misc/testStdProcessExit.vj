@@ -1,0 +1,7 @@
+/// VJLANG-STDLIB-LAYER-002.1: std.process.exit modulo 256.
+import process from "std/process"
+
+func main() {
+    process.exit(298)
+    println("EXIT_UNREACHABLE")
+}

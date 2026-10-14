@@ -1,0 +1,47 @@
+/// Regression: appSupport formatError should build both dev and production
+/// error payloads through native JSON objects rather than manual JSON strings.
+
+import json from "std/json";
+import string from "std/string";
+import {
+    createApp, setDevelopment, setProduction
+} from "vj-express/app";
+import {
+    createDetailedHttpError
+} from "vj-express/middlewareCore";
+import {
+    formatError
+} from "vj-express/appSupport";
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected,
+        label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func main() -> int {
+    let details = json.object();
+    let _ = json.objectSet(details, "retry", true);
+    let _ = json.objectSet(details, "scope", "users");
+
+    let err = createDetailedHttpError(403, "blocked", "ACCESS_DENIED", details);
+
+    let devApp = setDevelopment(createApp());
+    let prodApp = setProduction(createApp());
+
+    let devBody = json.parseObject(formatError(devApp, err));
+    let prodBody = json.parseObject(formatError(prodApp, err));
+
+    let devError = json.objectGetObject(devBody, "error");
+    expectEqualInt("dev body keeps status", json.objectGetInt(devError, "status"), 403);
+    expectEqual("dev body keeps message", json.objectGetString(devError, "message"), "blocked");
+    expectEqual("dev body keeps code", json.objectGetString(devError, "code"), "ACCESS_DENIED");
+    expectEqual("dev body keeps nested detail text", json.objectGetString(json.objectGetObject(devError, "details"), "scope"), "users");
+
+    expectEqual("prod body keeps minimal status text", json.objectGetString(prodBody, "error"), "Forbidden");
+    expectEqual("prod body omits nested error object", json.nodeType(json.objectGet(prodBody, "details")), "null");
+    return 0;
+}

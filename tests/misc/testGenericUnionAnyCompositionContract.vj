@@ -1,0 +1,30 @@
+type Scalar = int | string;
+
+struct Box<T> {
+    value: T
+}
+
+func identity<T>(value: T) -> T {
+    return value;
+}
+
+func nullableIdentity<T>(value: T?) -> T? {
+    return value;
+}
+
+func main() -> int {
+    let scalar: Scalar = "union";
+    let boxedUnion: Box<Scalar> = Box { value: scalar };
+    let roundTripBox: Box<Scalar> = identity<Box<Scalar>>(boxedUnion);
+    let dynamicValue: any = identity<Scalar>(roundTripBox.value);
+    let recovered: Scalar = identity<Scalar>(dynamicValue);
+    let nullable: Scalar? = nullableIdentity<Scalar>(recovered);
+    let values: [Scalar?] = [nullable, null, identity<Scalar>("array")];
+
+    assert(roundTripBox.value == "union", "generic union value should survive aggregate round-trip");
+    assert(dynamicValue == "union" && recovered == "union",
+           "union values should survive any round-trip");
+    assert(nullable == "union" && values[2] == "array",
+           "nullable union values should survive array composition");
+    return 0;
+}

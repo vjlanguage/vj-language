@@ -1,0 +1,38 @@
+import bytes from "std.bytes"
+import crypto from "std.crypto"
+import env from "std.env"
+import fs from "std.fs"
+import io from "std.io"
+import string from "std.string"
+
+async func main() -> int {
+    mut root = string.trim(env.get("VJBLOG_ROOT"));
+    if string.len(root) == 0 { root = fs.entryDirectory(); }
+    root = fs.absolutePath(root);
+    let dataDir = string.concat(root, "/host-effects");
+    if !(await fs.createDirectoryAsync(dataDir)) { return 1; }
+
+    let path = string.concat(dataDir, "/probe.txt");
+    let payload = bytes.fromString("vj-host-effects");
+    if !(await fs.writeBytesAsync(path, payload)) { return 2; }
+    if !(await fs.existsAsync(path)) || !(await fs.isFileAsync(path)) { return 3; }
+
+    let digest = crypto.sha256Hex("vj-host-effects");
+    if string.len(digest) != 64 { return 4; }
+    let pair = crypto.ed25519KeypairHex();
+    let separator = string.indexOf(pair, "|");
+    if separator < 1 { return 5; }
+    let publicKey = string.substring(pair, 0, separator);
+    let seedAndPublic = string.substring(pair, separator + 1, string.len(pair));
+    // The public keypair helper exports the libsodium secret key (seed||public);
+    // the loader accepts the seed portion as the stable signing-key input.
+    let signingKey = crypto.loadSigningKey(string.substring(seedAndPublic, 0, 64), publicKey);
+    let verificationKey = crypto.loadVerificationKey(publicKey);
+    let signature = crypto.signEd25519(signingKey, digest);
+    if !crypto.verifyEd25519(verificationKey, digest, signature) { return 6; }
+
+    if !(await fs.removeFileAsync(path)) { return 7; }
+    if await fs.existsAsync(path) { return 8; }
+    io.print("VJBLOG_HOST_EFFECTS_PASS");
+    return 0;
+}

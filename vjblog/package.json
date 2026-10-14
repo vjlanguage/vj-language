@@ -1,0 +1,28 @@
+{
+  "name": "vjblog",
+  "version": "1.0.0",
+  "description": "VJ HTTP starter for a production-ready blog and CMS",
+  "main": "api.vj",
+  "scripts": {
+    "build:api": "node scripts/build-api.mjs",
+    "migrate": "node scripts/migrate-api.mjs",
+    "start": "node scripts/start-api.mjs",
+    "verify:artifacts": "node scripts/artifact-manifest.mjs"
+  },
+  "license": "Apache-2.0",
+  "keywords": ["vj", "vjblog", "react", "vite", "http", "blog", "cms", "starter"],
+  "publishConfig": { "access": "public" },
+  "files": [
+    "api.vj",
+    "migrate.vj",
+    "worker.vj",
+    "config",
+    "scripts",
+    "src",
+    "client",
+    "vj.json",
+    "README.md",
+    "API_CONTRACT.md",
+    "OPERATIONS.md"
+  ]
+}

@@ -1,0 +1,9 @@
+activity normalizeNestedInts(value: any, extra: [[int]]) -> int effect local {
+    return extra[0][0];
+}
+
+func release() {
+    input matrices: [[int]];
+    map item in records as normalized:
+        normalizeNestedInts(item, matrices);
+}

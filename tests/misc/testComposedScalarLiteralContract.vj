@@ -1,0 +1,34 @@
+// GAP-033-01.01: scalar literals retain their declared union/nullable shape
+// through generic transport and any boxing.
+type Scalar = int | float | bool | string;
+
+struct MaybeBox<T> {
+    value: T?
+}
+
+func carry<T>(box: MaybeBox<T>) -> any {
+    return box.value
+}
+
+func main() -> int {
+    let intBox: MaybeBox<Scalar> = MaybeBox { value: 7 }
+    let floatBox: MaybeBox<Scalar> = MaybeBox { value: 3.5 }
+    let boolBox: MaybeBox<Scalar> = MaybeBox { value: true }
+    let stringBox: MaybeBox<Scalar> = MaybeBox { value: "vj" }
+    let nullBox = MaybeBox { value: null }
+
+    let intValue: any = carry(intBox)
+    let floatValue: any = carry(floatBox)
+    let boolValue: any = carry(boolBox)
+    let stringValue: any = carry(stringBox)
+    let nullValue: any = carry(nullBox)
+
+    assert(intValue == 7, "integer literal survives composed any transport")
+    assert(floatValue == 3.5, "float literal survives composed any transport")
+    assert(boolValue == true, "boolean literal survives composed any transport")
+    assert(stringValue == "vj", "string literal survives composed any transport")
+    assert(nullValue == null, "null literal survives composed nullable transport")
+    return 0
+}
+
+main()

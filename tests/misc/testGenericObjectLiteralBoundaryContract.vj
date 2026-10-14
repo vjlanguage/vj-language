@@ -1,0 +1,26 @@
+import json from "std.json"
+
+func identity<T>(value: T) -> T {
+    return value
+}
+
+func wrap<T>(value: T) -> any {
+    return { payload: value }
+}
+
+func main() -> int {
+    let direct = identity({ count: 7, nested: { label: "ok" }, items: [1, 2] })
+    assert(direct.count == 7 && direct.nested.label == "ok" && direct.items[1] == 2,
+           "generic identity preserves nested object literal fields")
+
+    let wrapped = wrap({ count: 9, nested: { label: "wrapped" } })
+    assert(wrapped.payload.count == 9 && wrapped.payload.nested.label == "wrapped",
+           "generic any wrapper preserves nested object literal fields")
+
+    let roundTrip = json.parseValue(json.stringifyValue(direct))
+    assert(roundTrip.count == 7 && roundTrip.nested.label == "ok",
+           "JSON round-trip preserves generic object literal fields")
+    return 0
+}
+
+main()

@@ -1,0 +1,26 @@
+struct Point {
+    x: int,
+    y: int,
+}
+
+func main() -> int {
+    let values = [7, 8, 9]
+    let [first, _, ...rest] = values
+    let (left, [nested, tail]) = (1, [2, 3])
+
+    let object = { left: 11, right: 13 }
+    let { left: objectLeft, right: objectRight } = object
+
+    let point = Point { x: 17, y: 19 }
+    let Point { x: pointX, y: pointY } = point
+
+    assert(first == 7, "array declaration pattern binds the first element")
+    assert(rest[0] == 9, "array declaration pattern preserves rest values")
+    assert(left == 1 && nested == 2 && tail == 3,
+        "nested tuple and array declaration patterns preserve shape")
+    assert(objectLeft == 11 && objectRight == 13,
+        "object declaration pattern preserves field aliases")
+    assert(pointX == 17 && pointY == 19,
+        "typed struct declaration pattern preserves field aliases")
+    return 0
+}

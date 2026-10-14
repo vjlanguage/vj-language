@@ -1,0 +1,26 @@
+func main() -> int {
+    let v1 = "a";
+    let v2 = "b";
+    let v3 = "c";
+    let v4 = "d";
+    let v5 = "e";
+    let v6 = "f";
+    let v7 = "g";
+    let v8 = "h";
+    let v9 = "i";
+    let v10 = "j";
+    let v11 = "k";
+    let word1 = "VJ";
+    let word2 = "is";
+    let word3 = "awesome";
+
+    assert(v1 == "a", "first local should stay intact before later variable declarations");
+    assert(v6 == "f", "middle local should stay intact before later variable declarations");
+    assert(v11 == "k", "eleventh local should stay intact before later variable declarations");
+    assert(word3 == "awesome", "word3 should preserve the later local value after 11 prior locals");
+
+    let sentence = word1 + " " + word2 + " " + word3 + "!";
+    assert(sentence == "VJ is awesome!", "11-vars concatenation should preserve the final sentence result");
+
+    return 0;
+}

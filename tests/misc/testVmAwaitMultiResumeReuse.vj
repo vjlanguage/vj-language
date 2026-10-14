@@ -1,0 +1,33 @@
+/// Regression: reusing an async function with multiple await boundaries must
+/// not reuse a single-segment continuation frame for a later resume point.
+
+import eventLoop from "std.eventLoop";
+import promise from "std.promise";
+import task from "std.task";
+import array from "std.array";
+
+async func twoStep(value: int) -> int {
+    let _ = await task.timer(1);
+    let _ = await task.timer(1);
+    return value + 2;
+}
+
+func main() -> int {
+    mut pending: [any] = [];
+    mut i = 0;
+    while i < 16 {
+        pending = array.push(pending, twoStep(i));
+        i = i + 1;
+    }
+    eventLoop.drainUntilIdle();
+    i = 0;
+    while i < 16 {
+        let current = pending[i];
+        assert(promise.state(current) == "fulfilled", "multi-resume task must fulfill");
+        assert((promise.result(current) as int) == i + 2,
+               "multi-resume task result must remain associated with its activation");
+        i = i + 1;
+    }
+    println("VM_AWAIT_MULTI_RESUME_REUSE_OK");
+    return 0;
+}

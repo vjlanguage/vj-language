@@ -1,0 +1,19 @@
+interface Speaker {
+    func speak() -> string;
+}
+
+struct Dog {
+    name: string
+}
+
+impl Speaker for Dog {
+    func speak() -> string {
+        return "woof";
+    }
+}
+
+func main() -> int {
+    let dog = Dog { name: "Milo" };
+    assert(dog.speak() == "woof", "interface impl method should execute");
+    return 0;
+}

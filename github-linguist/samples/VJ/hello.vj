@@ -1,0 +1,25 @@
+// Hello World in VJ
+func main() {
+    let mut x = 42
+    let name = "Alice"
+    let pi = 3.14159
+
+    if x > 0 {
+        println("Positive")
+    } else {
+        println("Negative or zero")
+    }
+
+    let hex_val = 0xFF
+    let bin_val = 0b1010
+    let oct_val = 0o755
+    let big_num = 1_000_000
+
+    let sum = x + 10
+    let product = x * 2
+    x += 5
+
+    for let mut i = 0; i < 10; i += 1 {
+        println(i)
+    }
+}

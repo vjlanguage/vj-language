@@ -1,0 +1,9 @@
+activity normalizeNestedFloats(value: any, extra: [[float]]) -> float effect local {
+    return extra[0][0];
+}
+
+func release() {
+    input measurements: [[float]];
+    map item in records as normalized:
+        normalizeNestedFloats(item, measurements);
+}

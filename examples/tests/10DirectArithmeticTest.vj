@@ -1,0 +1,19 @@
+/// @file 10DirectArithmeticTest.vj
+/// @brief Test direct arithmetic on struct field
+/// @category Basic Examples
+
+struct Point {
+    x: float,
+    y: float
+}
+
+func test(p: Point) {
+    // Direct subtraction from struct field
+    let result = p.x - 1.0;
+    println("Done");
+}
+
+func main() {
+    let p = Point { x: 3.0, y: 4.0 };
+    test(p);
+}

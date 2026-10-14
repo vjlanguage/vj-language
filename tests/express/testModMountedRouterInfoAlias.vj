@@ -1,0 +1,51 @@
+/// Regression: lower-level app mounted router metadata can use canonical alias type.
+
+import string from "std/string";
+import {
+    App, Request, Response, appUseRouter, createApp, createRouter, routerRoute, routerRouteGet
+} from "vj-express/mod";
+import { MountedRouterInfo } from "vj-express/routerCore";
+import { mountedRouterAt, mountedRouterCount, mountedRouters } from "vj-express/app";
+
+func handlePing(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected,
+        label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func buildApp() -> App {
+    let child = routerRouteGet(routerRoute(createRouter(), "/ping"), handlePing).router;
+    return appUseRouter(createApp(), "/api", child);
+}
+
+func readMount(info: MountedRouterInfo) -> string {
+    return info.prefix + ":" + string.str(info.routeCount);
+}
+
+func main() -> int {
+    let app = buildApp();
+    expectEqualInt("app mounted router count", mountedRouterCount(app), 1);
+
+    let info = mountedRouterAt(app, 0);
+    expectEqual("app mounted router alias read", readMount(info), "/api:1");
+    expectTrue("app mounted router alias route start non-negative", info.routeStart >= 0);
+    expectEqualInt("app mounted router alias param handler count", info.paramHandlerCount, 0);
+
+    let infos = mountedRouters(app);
+    expectEqualInt("app mounted router alias array count", len(infos), 1);
+    expectEqual("app mounted router alias array direct field read", infos[0].prefix, "/api");
+    expectEqualInt("app mounted router alias array direct int field read", infos[0].routeCount, 1);
+    return 0;
+}

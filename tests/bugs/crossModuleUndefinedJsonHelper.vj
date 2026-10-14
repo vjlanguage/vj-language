@@ -1,0 +1,9 @@
+import json from "std.json"
+
+export func makeUndefinedState() -> any {
+    return {objectMissing: null, items: [null, 1, null]};
+}
+
+export func stringifyUndefinedState(state: any) -> string {
+    return json.stringifyValue(state);
+}

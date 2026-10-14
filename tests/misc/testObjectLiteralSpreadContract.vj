@@ -1,0 +1,18 @@
+func main() -> int {
+    let base: any = { a: 1, b: 2 }
+    let merged: any = { ...base, c: 3 }
+    assert(merged.a == 1 && merged.b == 2 && merged.c == 3,
+        "object spread should copy source fields before explicit keys")
+
+    let override: any = { ...base, b: 9 }
+    assert(override.a == 1 && override.b == 9,
+        "explicit keys after object spread should win")
+
+    let left: any = { x: 1 }
+    let right: any = { y: 2 }
+    let both: any = { ...left, ...right, z: 3 }
+    assert(both.x == 1 && both.y == 2 && both.z == 3,
+        "multiple object spreads should merge left to right")
+
+    return 0
+}

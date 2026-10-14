@@ -1,0 +1,25 @@
+/// @file 08EnumsMatchSimple.vj
+/// @brief Simple match expression test
+/// @category Basic Examples
+func main() {
+    println("=== Simple Match Test ===\n");
+    // Test 1: Match on integers
+    let num = 2;
+    let result = match num {
+        1 => "one",
+        2 => "two",
+        3 => "three",
+        _ => "other"
+    };
+    println("Number match: " + result);
+    // Test 2: Match with different values
+    let x = 42;
+    let msg = match x {
+        0 => "zero",
+        42 => "answer",
+        100 => "hundred",
+        _ => "something else"
+    };
+    println("Value match: " + msg);
+    println("\nMatch test complete!");
+}

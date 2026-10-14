@@ -1,0 +1,16 @@
+import db from "std.db";
+import schema from "vjblog/src/db/schemaTyped";
+
+/// Perform the explicit control-plane migration and initial provisioning step.
+/// This module deliberately has no Express dependency.
+export async func provisionBlogApplication(dbUrl: string) -> bool {
+    return await schema.schemaBootstrap(dbUrl);
+}
+
+/// Verify that a provisioned runtime can serve requests without changing data.
+export async func validateBlogApplication(dbUrl: string) -> bool {
+    let database = await db.open(dbUrl);
+    let ready = await schema.schemaReady(database);
+    await db.close(database);
+    return ready;
+}

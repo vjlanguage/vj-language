@@ -1,0 +1,8 @@
+import { removeEnvironmentVariable } from "intrinsic.env"
+
+func main() -> int {
+    if removeEnvironmentVariable("VJ_CPP_PRODUCT_ENVIRONMENT_REMOVE_TEST") {
+        return 42
+    }
+    return 0
+}

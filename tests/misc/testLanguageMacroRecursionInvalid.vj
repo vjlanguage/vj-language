@@ -1,0 +1,5 @@
+macro recurse(value) { @recurse(value) }
+
+func main() -> int {
+    return @recurse(1)
+}

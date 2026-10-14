@@ -1,0 +1,60 @@
+/// Regression: app-level mount metadata is exposed via structured helpers.
+
+import json from "std/json";
+import { createApp, mountedRouterCount, mountedRouterPrefixAt,
+         mountedRouterNestedMountCountAt,
+         mountedRouterParamHandlerStartAt, mountedRouterRouteStartAt,
+         mountedRouterRouteCountAt, mountedRouterParamHandlerCountAt,
+         mountedRouters } from "vj-express/app";
+import { appUseRouter } from "vj-express/appRoutes";
+import { createRouter } from "vj-express/routerCore";
+import { addRouteFn } from "vj-express/router";
+import { dispatchRequest } from "vj-express/appServer";
+import { Request } from "vj-express/request";
+import { Response, sendJson } from "vj-express/response";
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected, label);
+}
+
+func ping(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let body = json.object();
+    let _ = json.objectSet(body, "ok", true);
+    sendJson(res, body);
+}
+
+func makeHttpEvent(path: string) -> string {
+    return "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"" + path + "\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}";
+}
+
+func main() -> int {
+    let mut router = createRouter();
+    router = addRouteFn(router, "GET", "/ping", ping);
+
+    let mut app = createApp();
+    app = appUseRouter(app, "/api", router);
+
+    expectEqualInt("app-level mount count helper", mountedRouterCount(app), 1);
+    expectEqual("app-level mount prefix helper", mountedRouterPrefixAt(app, 0), "/api");
+    expectEqualInt("app-level mount route start helper", mountedRouterRouteStartAt(app, 0), 0);
+    expectEqualInt("app-level mount route count helper", mountedRouterRouteCountAt(app, 0), 1);
+    expectEqualInt("app-level mount param handler count helper", mountedRouterParamHandlerCountAt(app, 0), 0);
+    expectEqualInt("app-level mount nested-count helper", mountedRouterNestedMountCountAt(app, 0), 0);
+    expectEqualInt("app-level mount param handler start helper", mountedRouterParamHandlerStartAt(app, 0), 0);
+
+    let mounts = mountedRouters(app);
+    expectEqualInt("app-mounted array length", len(mounts), 1);
+
+    let handled = dispatchRequest(app, makeHttpEvent("/api/ping"));
+    expectTrue("mounted child route dispatch works through app API", handled);
+    return 0;
+}

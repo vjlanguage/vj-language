@@ -1,0 +1,19 @@
+/// Triple slash comment test
+// Test preserving keywords func vs fn
+mod utils {
+    pub func helper(x: int) -> int {
+        return x * 2;
+    }
+    pub func alternative(y: int) -> int {
+        return y + 1;
+    }
+}
+
+func main() {
+    print("Testing keyword preservation...");
+    let result1 = utils::helper(21);
+    let result2 = utils::alternative(21);
+    print("Results: ");
+    print(result1);
+    print(result2);
+}

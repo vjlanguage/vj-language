@@ -1,0 +1,26 @@
+interface Comparable {
+    func compare(other: Comparable) -> int;
+}
+
+interface GenericContract<T: Comparable = int, U = string> {
+    func accept(value: T) -> U;
+}
+
+struct ConcreteContract {}
+
+impl GenericContract<int, string> for ConcreteContract {
+    func accept(value: int) -> string {
+        return "accepted"
+    }
+}
+
+func consume(value: GenericContract<int>) -> string {
+    return value.accept(7)
+}
+
+func main() -> int {
+    let contract: GenericContract<int> = ConcreteContract {}
+    assert(consume(contract) == "accepted",
+           "generic interface applies its default return type")
+    return 0;
+}

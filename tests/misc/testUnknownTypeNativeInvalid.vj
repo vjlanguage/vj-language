@@ -1,0 +1,9 @@
+func accepts(value: MissingType) -> int {
+    return 1
+}
+
+func main() -> int {
+    return accepts(1)
+}
+
+main()

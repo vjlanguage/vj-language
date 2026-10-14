@@ -1,0 +1,96 @@
+struct ErrorBox {
+    code: int,
+}
+
+import { ImportedErrorBox, ImportedGenericBox, raiseImportedAnyStruct, raiseImportedAnyGeneric } from "./typedCatchDynamicAnyHelper"
+
+func callback(value: int) -> int {
+    return value + 1;
+}
+
+func matchAnyStruct() -> int {
+    let error = ErrorBox { code: 7 };
+    let dynamic: any = error;
+    try {
+        throw dynamic;
+    }
+    catch(caught: ErrorBox) {
+        return caught.code == 7 ? 1 : 0;
+    }
+    catch(fallback) {
+        return 0;
+    }
+}
+
+func matchAnyInt() -> int {
+    let dynamic: any = 9;
+    try {
+        throw dynamic;
+    }
+    catch(caught: int) {
+        return 1;
+    }
+    catch(fallback) {
+        return 0;
+    }
+}
+
+func matchImportedAnyStruct() -> int {
+    try {
+        raiseImportedAnyStruct();
+    }
+    catch(caught: ImportedErrorBox) {
+        return caught.code == 11 ? 1 : 0;
+    }
+    catch(fallback) {
+        return 0;
+    }
+}
+
+func matchImportedAnyGeneric() -> int {
+    try {
+        raiseImportedAnyGeneric();
+    }
+    catch(caught: ImportedGenericBox<int>) {
+        return caught.value == 13 ? 1 : 0;
+    }
+    catch(fallback) {
+        return 0;
+    }
+}
+
+func matchAnyFunction() -> int {
+    let dynamic: any = callback;
+    try {
+        throw dynamic;
+    }
+    catch(caught: func(int) -> int) {
+        return 1;
+    }
+    catch(fallback) {
+        return 0;
+    }
+}
+
+func matchAnyArray() -> int {
+    let dynamic: any = [1, 2];
+    try {
+        throw dynamic;
+    }
+    catch(caught: array) {
+        return 1;
+    }
+    catch(fallback) {
+        return 0;
+    }
+}
+
+func main() -> int {
+    assert(matchAnyStruct() == 1, "any struct should match its typed catch");
+    assert(matchAnyInt() == 1, "any integer should match its typed catch");
+    assert(matchImportedAnyStruct() == 1, "imported any struct should match its typed catch");
+    assert(matchImportedAnyGeneric() == 1, "imported any generic should match its typed catch");
+    assert(matchAnyFunction() == 1, "any function should match its typed catch");
+    assert(matchAnyArray() == 1, "any array should match its typed catch");
+    return 0;
+}

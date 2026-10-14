@@ -1,0 +1,5 @@
+func runtimeValue() -> int {
+    return 42
+}
+
+const Invalid = runtimeValue()

@@ -1,0 +1,36 @@
+// Test pattern variable binding
+fn testIdentifierBinding() {
+    let result = match 42 {
+        x => x * 2,
+        _ => 0
+    };
+    print("Identifier binding result: " + result);  // Should print 84
+}
+
+fn testIdentifierWithLiteral() {
+    let result = match 100 {
+        50 => 1,
+        x => x + 10,
+        _ => 0
+    };
+    print("Fallback binding result: " + result);  // Should print 110
+}
+
+fn testMultipleMatches() {
+    let val1 = match 5 {
+        x => x * 10
+    };
+    
+    let val2 = match 3 {
+        y => y + 7
+    };
+    
+    print("Multiple bindings: " + val1 + ", " + val2);  // Should print 50, 10
+}
+
+fn main() {
+    print("=== Testing Pattern Variable Binding ===");
+    testIdentifierBinding();
+    testIdentifierWithLiteral();
+    testMultipleMatches();
+}

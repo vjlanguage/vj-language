@@ -1,0 +1,17 @@
+/// VJLANG-STDLIB-LAYER-002.1: std.args snapshot under `vj run` / native exe.
+import args from "std/args"
+import array from "std/array"
+
+func main() {
+    let argv = args.args()
+    let n = array.len(argv)
+    if n < 3 {
+        println("ARGS_FAIL len")
+        return
+    }
+    if argv[1] == "hello" && argv[2] == "world" {
+        println("ARGS_OK")
+        return
+    }
+    println("ARGS_FAIL values")
+}

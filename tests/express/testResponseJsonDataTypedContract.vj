@@ -1,0 +1,22 @@
+/// Regression: express/response should expose canonical native JSON sending
+/// through sendJson, not serialized-string response helpers.
+
+import json from "std/json";
+import net from "std/net";
+import { createResponse, headersSent, sendJson } from "vj-express/response";
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func main() -> int {
+    let _ = net.responseReset(4, 1);
+    let payload = json.object();
+    let _ = json.objectSet(payload, "ok", true);
+    let _ = json.objectSet(payload, "count", 2);
+
+    let res = createResponse(4, 1);
+    expectTrue("sendJson accepts native JSON object", sendJson(res, payload));
+    expectTrue("sendJson marks response sent", headersSent(res));
+    return 0;
+}

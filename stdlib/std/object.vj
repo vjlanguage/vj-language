@@ -1,0 +1,42 @@
+/// Open dynamic object helpers.
+/// Prefer this module for object CRUD; keep `std.json` for parse/stringify wire.
+
+/// Create an empty open object.
+export func create() -> object {
+    return _json_object_new_value()
+}
+
+/// Narrow any value to an open object (non-objects become {}).
+export func asObject(value: any) -> object {
+    return _json_as_object(value)
+}
+
+/// Set a field on an open object.
+export func set(obj: object, key: string, value: any) -> bool {
+    return _json_object_set_value(obj, key, value)
+}
+
+/// Get a field from an open object.
+export func get(obj: object, key: string) -> any {
+    return _json_object_get_value(obj, key)
+}
+
+/// True when the object has the given key.
+export func has(obj: object, key: string) -> bool {
+    return _json_object_has_value(obj, key)
+}
+
+/// Remove a key from an open object.
+export func remove(obj: object, key: string) -> bool {
+    return _json_object_remove_value(obj, key)
+}
+
+/// Object keys in insertion order.
+export func keys(obj: object) -> [string] {
+    return _json_object_keys_value(obj)
+}
+
+/// Number of keys on an open object.
+export func keyCount(obj: object) -> int {
+    return len(keys(obj))
+}

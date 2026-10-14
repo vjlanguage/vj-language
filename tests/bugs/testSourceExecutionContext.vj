@@ -1,0 +1,16 @@
+/// Regression: source execution must expose the entry module's path and process environment.
+
+import env from "std.env";
+import fs from "std.fs";
+
+func main() -> int {
+    let expectedScriptDir = env.get("VJ_TEST_EXPECT_SCRIPT_DIR");
+    let expectedPackageRoot = env.get("VJ_TEST_EXPECT_PACKAGE_ROOT");
+
+    assert(expectedScriptDir != "", "test requires VJ_TEST_EXPECT_SCRIPT_DIR");
+    assert(expectedPackageRoot != "", "test requires VJ_TEST_EXPECT_PACKAGE_ROOT");
+    assert(fs.scriptDir() == expectedScriptDir, "scriptDir must identify the source entry module");
+    assert(env.get("VJBLOG_PACKAGE_ROOT") == expectedPackageRoot,
+           "environment must remain visible to source execution");
+    return 0;
+}

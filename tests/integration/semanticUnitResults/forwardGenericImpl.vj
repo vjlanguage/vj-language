@@ -1,0 +1,16 @@
+import io from "std.io"
+import strings from "std.string"
+func main() -> int {
+    let box: Box<int> = Box { value: 41 }
+    io.print("FORWARD_GENERIC_IMPL_" + strings.fromInt(box.read()))
+    return 0
+}
+struct Box<T> { value: T }
+impl<T> Box<T> {
+    func read() {
+        return self.leaf()
+    }
+    func leaf() -> T {
+        return self.value
+    }
+}

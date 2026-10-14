@@ -1,0 +1,58 @@
+/// Minimal test for routerToRadix conversion
+/// Tests the basic conversion without benchmarking
+
+import string from "std/string";
+import { Router, createRouter } from "stdlib/express/routerCore";
+import { Request } from "stdlib/express/request";
+import { Response } from "stdlib/express/response";
+import { addRouteFn } from "stdlib/express/router";
+import { routerToRadix } from "stdlib/express/radixRouter";
+
+func routeHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.conn_id;
+}
+
+func testSimpleConversion() {
+    println("=== Test 1: Empty Router ===");
+    let router1 = createRouter();
+    println("Created empty router");
+    let tree1 = routerToRadix(router1);
+    println("✓ Converted empty router to radix tree");
+    println("");
+
+    println("=== Test 2: Single Route ===");
+    let router2 = createRouter();
+    router2 = addRouteFn(router2, "GET", "/api/users", routeHandler);
+    println("Added 1 route");
+    let tree2 = routerToRadix(router2);
+    println("✓ Converted router with 1 route");
+    println("");
+
+    println("=== Test 3: Multiple Routes ===");
+    let router3 = createRouter();
+    router3 = addRouteFn(router3, "GET", "/api/users", routeHandler);
+    router3 = addRouteFn(router3, "POST", "/api/posts", routeHandler);
+    router3 = addRouteFn(router3, "DELETE", "/api/items/:id", routeHandler);
+    println("Added 3 routes");
+    let tree3 = routerToRadix(router3);
+    println("✓ Converted router with 3 routes");
+    println("");
+
+    println("All tests passed!");
+}
+
+func main() {
+    println("===================================================");
+    println("Router to Radix Tree - Minimal Conversion Test");
+    println("===================================================");
+    println("");
+
+    testSimpleConversion();
+
+    println("===================================================");
+    println("Test complete!");
+    println("===================================================");
+}
+
+main();

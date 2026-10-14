@@ -1,0 +1,3 @@
+func release() {
+    publish ({value: [41, null, 42]}).missing as published;
+}

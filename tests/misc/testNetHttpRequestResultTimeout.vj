@@ -1,0 +1,15 @@
+/// B05: a stalled custom-method peer reaches the libuv whole-request deadline.
+import { Result } from "std.result"
+import std.net as net
+
+func main() -> int {
+    let result = net.httpRequestResultWithTimeout("PUT", "http://127.0.0.1:18125/request-stall", "", "payload", 50)
+    return match result {
+        Result::Err(error) =>
+            error.domain == "net" &&
+            error.code == "timeout" &&
+            error.operation == "httpRequest" ? 0 : 1,
+        Result::Ok(_) => 2,
+        _ => 3,
+    }
+}

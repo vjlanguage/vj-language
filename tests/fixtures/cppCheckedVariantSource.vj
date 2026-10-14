@@ -1,0 +1,14 @@
+enum Value {
+    Empty,
+    Integer(int),
+    Text(string),
+}
+func number(value: Value) -> int {
+    match value {
+        Value::Integer(number) => { return number; }
+        Value::Text(text) => { return 0; }
+        Value::Empty => { return -1; }
+    }
+    return -2
+}
+func main() -> int { return number(Value::Integer(42)) }

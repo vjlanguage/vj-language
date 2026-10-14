@@ -1,0 +1,50 @@
+import task from "std.task"
+
+func loadLevel() -> any {
+    return [4, 5]
+}
+
+func loadUnusedResource() -> int {
+    return 99
+}
+
+func main() -> int {
+    let resourceLoad: any = task.spawn(loadLevel)
+    let cancelledLoad: any = task.spawn(loadUnusedResource)
+    assert(task.cancel(cancelledLoad), "game fixture cancels an unused load")
+    assert(task.isCancelled(cancelledLoad), "cancelled resource load is observable")
+    assert(task.pump(1) == 1, "game frame pump drains cancelled load")
+
+    mut frame = 0
+    mut score = 0
+    mut resourceReady = false
+    while frame < 3 {
+        if !resourceReady {
+            let resource: any = task.waitFor(resourceLoad, 0)
+            if resource != 0 {
+                let resourceValues: [int] = resource as [int]
+                score = resourceValues[0] + resourceValues[1]
+                resourceReady = true
+            }
+        }
+        if resourceReady {
+            score = score + frame
+        }
+        frame = frame + 1
+        if !resourceReady {
+            assert(task.pump(1) == 1, "game frame pump advances background load")
+        }
+    }
+
+    assert(resourceReady, "background resource is ready before frame loop ends")
+    assert(score == 12, "frame updates are deterministic after resource load: " + str(score))
+    let retainedResource: [int] = task.waitFor(resourceLoad, 0) as [int]
+    assert(retainedResource[0] == 4,
+           "loaded resource remains available across frames")
+
+    assert(task.close(resourceLoad), "game shutdown closes resource load")
+    assert(task.close(cancelledLoad), "game shutdown closes cancelled load")
+    return 0
+}
+
+main()

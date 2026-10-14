@@ -1,0 +1,11 @@
+struct Payload { value: int }
+struct Envelope { history: [Payload] }
+
+func makeEnvelope() -> Envelope {
+  return Envelope { history: [Payload { value: 41 }, Payload { value: 42 }] }
+}
+
+func release() {
+  input position: int
+  output memberResult from makeEnvelope().history[position]
+}

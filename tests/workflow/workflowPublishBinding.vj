@@ -1,0 +1,4 @@
+func release() {
+    input orderId: int;
+    publish orderId as published;
+}

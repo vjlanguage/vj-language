@@ -1,0 +1,5 @@
+activity consume(value: int?) effect external;
+
+func release() {
+    consume() with "wrong";
+}

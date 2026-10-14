@@ -1,0 +1,10 @@
+func makeObject() -> object {
+    return {count: 10, other: 20};
+}
+
+func release() {
+    input field: string;
+    let values = makeObject();
+    values[field] = 7;
+    output invalid from values;
+}

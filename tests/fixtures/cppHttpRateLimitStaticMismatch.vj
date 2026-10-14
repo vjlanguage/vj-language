@@ -1,0 +1,11 @@
+import { rateLimitConsume } from "intrinsic.http"
+import { writeStdout } from "intrinsic.io"
+
+func unused() -> int {
+    return rateLimitConsume("scope", "address", 60000, 2)
+}
+
+func main() -> int {
+    writeStdout("UNEXPECTED_SIDE_EFFECT")
+    return 42
+}

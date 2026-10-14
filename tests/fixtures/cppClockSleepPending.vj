@@ -1,0 +1,2 @@
+import { sleep } from "std.clock"
+async func main() -> int { await sleep(1); return 42; }

@@ -1,0 +1,8 @@
+import fs from "std.fs"
+
+async func main() -> int {
+    let exists = await fs.existsAsync("vj.json")
+    let regular = await fs.isFileAsync("vj.json")
+    if exists && regular { return 42; }
+    return 0
+}

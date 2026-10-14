@@ -1,0 +1,16 @@
+struct Address {
+    city: string,
+}
+
+struct Customer {
+    id: int,
+    active: bool,
+    address: Address,
+    tags: [string],
+}
+
+activity normalize(customer: Customer) effect external;
+
+func release() {
+    normalize(Customer { id: 41, active: true, address: Address { city: "Singapore" }, tags: ["priority", "retail"] });
+}

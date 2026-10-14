@@ -1,0 +1,13 @@
+import { makeAdder, makePayload } from "./crossModuleDynamicCallableHelper"
+
+func main() -> int {
+    let adder: any = makeAdder(7)
+    assert(adder(5) == 12, "cross-module dynamic closure direct call preserves capture")
+
+    let payload: any = makePayload(10)
+    assert(payload.callback(2) == 12, "cross-module dynamic closure object field remains callable")
+    assert(payload.callbacks[0](3) == 13, "cross-module dynamic closure array element remains callable")
+    assert(payload.nested.callback(4) == 14, "cross-module dynamic closure nested field remains callable")
+
+    return 0
+}

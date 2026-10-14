@@ -1,0 +1,21 @@
+/// P3-04 public std.fs.writeResult effect propagation: Result-wrapped writes are mutating and blocking.
+
+import fs from "std.fs"
+import { Result } from "std.result"
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-std-fs-write-result-effect-", ".tmp")
+    let result: Result<bool, object> = fs.writeResult(path, "write result")
+    let didWrite = match result {
+        Result::Ok(value) => value,
+        Result::Err(error) => {
+            assert(false, "the temporary file must produce Result::Ok")
+            false
+        },
+        _ => false
+    }
+    assert(didWrite, "writeResult must report a successful real filesystem write")
+    assert(fs.read(path) == "write result", "writeResult must persist the file contents")
+    assert(fs.deleteChecked(path), "the temporary file must be removed")
+    return 0
+}

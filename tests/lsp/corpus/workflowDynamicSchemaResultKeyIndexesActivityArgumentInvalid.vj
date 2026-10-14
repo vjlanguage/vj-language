@@ -1,0 +1,16 @@
+struct Envelope {
+    payload: [int],
+}
+
+func makeEnvelope() -> Envelope {
+    return Envelope { payload: [42] };
+}
+
+activity consume(value: any) effect external;
+
+func release() {
+    input field: string;
+    input position: int;
+    input other: int;
+    consume() with (makeEnvelope().payload[field][position][other]);
+}

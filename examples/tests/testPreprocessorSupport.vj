@@ -1,0 +1,25 @@
+// Test preprocessor support in VSCode extension
+
+#define VERSION 1
+#define DEBUG 1
+
+#if DEBUG
+  #define LOG(msg) println(msg)
+#else
+  #define LOG(msg)
+#endif
+
+#define SQUARE(x) ((x) * (x))
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
+
+func main() {
+    let version = VERSION;
+    LOG("Starting program");
+    
+    let squared = SQUARE(5);
+    let maximum = MAX(10, 20);
+    
+    println("Version: " + version);
+    println("Square of 5: " + squared);
+    println("Max of 10 and 20: " + maximum);
+}

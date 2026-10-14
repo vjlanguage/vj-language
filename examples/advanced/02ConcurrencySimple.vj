@@ -1,0 +1,27 @@
+// Simplified concurrency test
+// (Actual async/await requires runtime support)
+
+// Simple task simulation
+struct Task {
+    id: int,
+    name: string
+}
+
+// Execute task synchronously
+func executeTask(task: Task) -> string {
+    println("Executing task: " + task.name)
+    return "Task " + task.name + " completed"
+}
+
+// Main demo
+func main() {
+    let task1 = Task { id: 1, name: "Task1" }
+    let result = executeTask(task1)
+    println(result)
+    
+    let task2 = Task { id: 2, name: "Task2" }
+    let result2 = executeTask(task2)
+    println(result2)
+    
+    println("Completed successfully")
+}

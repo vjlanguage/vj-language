@@ -1,0 +1,112 @@
+/// VJ - Native discarded closure reclamation contract
+
+func createAndDiscard(offset: int) -> int {
+    (value: int) => value + offset;
+    return offset;
+}
+
+func invokeAndDiscard(offset: int) -> int {
+    return ((value: int) => value + offset)(3);
+}
+
+func invokeLocalOnce(offset: int) -> int {
+    let callback = (value: int) => value + offset
+    return callback(3)
+}
+
+func makeOffsetIncrementer(offset: int) -> func(int) -> int {
+    return (value: int) => value + offset
+}
+
+func invokeReturnedOnce(offset: int) -> int {
+    return makeOffsetIncrementer(offset)(3)
+}
+
+func discardReturned(offset: int) -> int {
+    makeOffsetIncrementer(offset)
+    return offset
+}
+
+func discardIndirectReturned(offset: int) -> int {
+    let factory = makeOffsetIncrementer
+    factory(offset)
+    return offset
+}
+
+func storeAndDiscard(offset: int) -> int {
+    let callback = (value: int) => value + offset
+    return offset
+}
+
+func applyOnce(callback: func(int) -> int, value: int) -> int {
+    return callback(value)
+}
+
+func applyForward(callback: func(int) -> int, value: int) -> int {
+    return applyOnce(callback, value)
+}
+
+func preserveCallback(callback: func(int) -> int) -> func(int) -> int {
+    return callback
+}
+
+func invokeAndReturn(callback: func(int) -> int, value: int) -> func(int) -> int {
+    callback(value)
+    return callback
+}
+
+func invokeThroughAlias(callback: func(int) -> int, value: int) -> int {
+    let selected = callback
+    return selected(value)
+}
+
+func invokeThroughTwoAliases(callback: func(int) -> int, value: int) -> int {
+    let first = callback
+    let second = first
+    return second(value)
+}
+
+func passAndDiscard(offset: int) -> int {
+    applyOnce((value: int) => value + offset, 3)
+    return offset
+}
+
+func passForwardAndDiscard(offset: int) -> int {
+    applyForward((value: int) => value + offset, 3)
+    return offset
+}
+
+func passAndReturn(offset: int) -> int {
+    let callback = preserveCallback((value: int) => value + offset)
+    return callback(3)
+}
+
+func invokeAndReturnClosure(offset: int) -> int {
+    let callback = invokeAndReturn((value: int) => value + offset, 3)
+    return callback(4)
+}
+
+func passThroughAlias(offset: int) -> int {
+    return invokeThroughAlias((value: int) => value + offset, 3)
+}
+
+func passThroughTwoAliases(offset: int) -> int {
+    return invokeThroughTwoAliases((value: int) => value + offset, 3)
+}
+
+func main() -> int {
+    assert(createAndDiscard(7) == 7, "discarded captured closure result")
+    assert(invokeAndDiscard(7) == 10, "immediately invoked captured closure result")
+    assert(invokeLocalOnce(7) == 10, "local immediately invoked captured closure result")
+    assert(invokeReturnedOnce(7) == 10, "returned immediately invoked captured closure result")
+    assert(discardReturned(7) == 7, "discarded returned captured closure result")
+    assert(discardIndirectReturned(7) == 7, "discarded indirectly returned captured closure result")
+    assert(storeAndDiscard(7) == 7, "dead local captured closure result")
+    assert(passAndDiscard(7) == 7, "non-escaping callable parameter result")
+    assert(passForwardAndDiscard(7) == 7, "forwarded non-escaping callable parameter result")
+    assert(passAndReturn(7) == 10, "escaping callable parameter remains owned")
+    assert(invokeAndReturnClosure(7) == 11, "indirect call escape remains owned")
+    assert(passThroughAlias(7) == 10, "local callable alias remains owned")
+    assert(passThroughTwoAliases(7) == 10, "two local callable aliases remain owned")
+    return 0
+}

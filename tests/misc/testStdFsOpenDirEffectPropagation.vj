@@ -1,0 +1,13 @@
+/// P3-04 public std.fs openDir effect propagation: checked directory ownership is explicit.
+
+import std.fs as fs
+
+func main() -> int {
+    let path = fs.tempDirChecked("vj-std-fs-open-dir-effect-")
+    let directory = fs.openDir(path)
+    assert(fs.isDirHandle(directory), "openDir must return a directory handle")
+    assert(fs.isOpen(directory), "openDir handle must be open")
+    assert(fs.close(directory), "the opened directory must close")
+    assert(fs.deleteChecked(path), "the temporary directory must be removed")
+    return 0
+}

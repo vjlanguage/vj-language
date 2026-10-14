@@ -1,0 +1,50 @@
+import db from "std.db";
+import array from "std.array";
+import string from "std.string";
+
+/// Native + VM contract: db.execParams must bind string array params.
+func main() {
+    let conn = db.connect("sqlite::memory:");
+    if conn < 0 {
+        print("FAIL connect");
+        return;
+    }
+    if db.exec(conn, "CREATE TABLE t (a TEXT, b TEXT, c TEXT)") < 0 {
+        print("FAIL create");
+        return;
+    }
+
+    let lit = ["admin", "hash", "admin"];
+    let seedLit = db.execParams(conn, "INSERT INTO t (a,b,c) VALUES (?,?,?)", lit);
+    if seedLit < 0 {
+        print(string.concat("FAIL seedLit err=", db.error(conn)));
+        return;
+    }
+
+    mut pushed: [any] = [];
+    pushed = array.push(pushed, "x");
+    pushed = array.push(pushed, "y");
+    pushed = array.push(pushed, "z");
+    let seedPush = db.execParams(conn, "INSERT INTO t (a,b,c) VALUES (?,?,?)", pushed);
+    if seedPush < 0 {
+        print(string.concat("FAIL seedPush err=", db.error(conn)));
+        return;
+    }
+
+    let rows = db.query(conn, "SELECT COUNT(*) FROM t");
+    if rows < 0 || !db.next(rows) {
+        print("FAIL query");
+        return;
+    }
+    let count = db.getInt(rows, 0);
+    let _ = db.resultFree(rows);
+    db.close(conn);
+
+    if count != 2 {
+        print(string.concat("FAIL count=", string.str(count)));
+        return;
+    }
+    print("PASS dbExecParamsArrayContract");
+}
+
+main();

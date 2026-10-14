@@ -1,0 +1,8 @@
+// Negative contract: generic type arguments cannot be empty.
+type Values = Box<>;
+
+func main() -> void {
+    return;
+}
+
+main();

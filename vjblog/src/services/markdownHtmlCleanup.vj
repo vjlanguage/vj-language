@@ -1,0 +1,39 @@
+import string from "std.string";
+import markdownTagScanner from "vjblog/src/services/markdownTagScanner";
+import markdownTemplateSupport from "vjblog/src/services/markdownTemplateSupport";
+import sliceSupport from "vjblog/src/services/markdownHtmlSliceSupport";
+
+export func stripCmarkHtmlOmissions(html: string) -> string {
+    let markerResult = markdownTemplateSupport.rawHtmlOmissionCommentResult();
+    mut out = markdownTemplateSupport.removeResultText(html, markerResult);
+    out = markdownTemplateSupport.removeResultTextWithSuffix(out, markerResult, "\n");
+    return out;
+}
+
+export func normalizeBreakTags(html: string) -> string {
+    let lineBreakResult = markdownTemplateSupport.renderMarkdownLineBreakResult();
+    return sliceSupport.replaceStandaloneTagWithTemplateResult(html, "br", lineBreakResult);
+}
+
+export func normalizeHorizontalRules(html: string) -> string {
+    let ruleResult = markdownTemplateSupport.renderMarkdownHorizontalRuleResult();
+    return sliceSupport.replaceStandaloneTagWithTemplateResult(html, "hr", ruleResult);
+}
+
+export func compactBetweenTags(html: string) -> string {
+    mut out = "";
+    mut i = 0;
+    while i < string.len(html) {
+        if string.substring(html, i, i + 1) == ">" {
+            let j = markdownTagScanner.nextTagStartAfterOnlyNewlines(html, i + 1, []);
+            if j < string.len(html) && string.substring(html, j, j + 1) == "<" {
+                out = string.concat(out, ">");
+                i = j;
+                continue;
+            }
+        }
+        out = string.concat(out, string.substring(html, i, i + 1));
+        i = i + 1;
+    }
+    return out;
+}

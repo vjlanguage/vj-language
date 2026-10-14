@@ -1,0 +1,32 @@
+/// Regression: template module should expose a canonical typed config entrypoint
+/// instead of making JSON-string naming look like the product truth.
+
+import json from "std/json";
+import { templateRenderFileWithConfigResult } from "vj-express/template";
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func main() -> int {
+    let config = json.object();
+    let _ = json.objectSet(config, "cache_enabled", false);
+    let _ = json.objectSet(config, "templates_dir", "tests/express/fixtures/views");
+    let _ = json.objectSet(config, "extension", ".tpl");
+
+    let data = json.object();
+    let _ = json.objectSet(data, "brand", "VJ Express");
+    let _ = json.objectSet(data, "title", "Commercial Ready");
+    let _ = json.objectSet(data, "theme", "linen");
+
+    let result = templateRenderFileWithConfigResult(config, "greeting", data);
+    expectTrue("templateRenderFileWithConfigResult accepts typed config", result.ok);
+    expectEqual("templateRenderFileWithConfigResult renders expected template", result.body, "<h1>VJ Express</h1><p>Commercial Ready</p><span>linen</span>\n");
+    expectEqual("templateRenderFileWithConfigResult resolves configured path", result.resolvedPath, "tests/express/fixtures/views/greeting.tpl");
+
+    return 0;
+}

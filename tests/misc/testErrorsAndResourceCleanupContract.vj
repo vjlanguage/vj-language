@@ -1,0 +1,53 @@
+import db from "std.db"
+
+func successfulDatabaseScope() -> bool {
+    let conn = db.connect("sqlite::memory:")
+    assert(conn >= 0, "database connection opens")
+    defer db.close(conn)
+    assert(db.exec(conn, "CREATE TABLE records (id INTEGER)") >= 0,
+           "database work succeeds before scope exit")
+    return true
+}
+
+func throwingDatabaseScope() -> bool {
+    let conn = db.connect("sqlite::memory:")
+    assert(conn >= 0, "database connection opens before throw")
+    defer db.close(conn)
+    try {
+        throw "expected failure"
+    }
+    catch (errorValue: string) {
+        return errorValue == "expected failure"
+    }
+    return false
+}
+
+func resultCleanupScope() -> bool {
+    let conn = db.connect("sqlite::memory:")
+    assert(conn >= 0, "database connection opens for result cleanup")
+    defer db.close(conn)
+    assert(db.exec(conn, "CREATE TABLE items (value INTEGER)") >= 0,
+           "result fixture table is created")
+    assert(db.exec(conn, "INSERT INTO items (value) VALUES (7)") >= 0,
+           "result fixture row is inserted")
+    let rows = db.query(conn, "SELECT value FROM items")
+    assert(rows >= 0, "query result opens")
+    defer db.resultFree(rows)
+    assert(db.next(rows) && db.getInt(rows, 0) == 7,
+           "query result remains usable before scope cleanup")
+    return true
+}
+
+func main() -> int {
+    assert(successfulDatabaseScope(), "success cleanup scope failed")
+    assert(throwingDatabaseScope(), "throw cleanup scope failed")
+    assert(resultCleanupScope(), "result cleanup scope failed")
+
+    // A released handle must be reusable after each scope, including after a
+    // caught failure; this checks the public cleanup boundary rather than a
+    // private implementation counter.
+    let reusable = db.connect("sqlite::memory:")
+    assert(reusable >= 0, "released database handle is reusable")
+    assert(db.close(reusable), "reusable database handle closes explicitly")
+    return 0
+}

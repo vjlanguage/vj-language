@@ -1,0 +1,42 @@
+/// F-P3-02: Promise.all — empty [], ordered values, rejection short-circuit.
+
+import promise from "std.promise";
+import eventLoop from "std.eventLoop";
+import array from "std.array";
+
+func main() -> int {
+    let empty = promise.all([]);
+    assert(promise.state(empty) == "fulfilled", "all([]) must fulfill");
+    let emptyResult = promise.result(empty) as [any];
+    assert(array.len(emptyResult) == 0, "all([]) must yield []");
+
+    let a = promise.resolve(1);
+    let b = promise.create((resolve: any, reject: any) => {
+        let _j = reject;
+        // leave pending; fulfill later
+        let _r = resolve;
+    });
+    let c = promise.resolve(3);
+    let joined = promise.all([a, b, c]);
+    assert(promise.state(joined) == "pending", "all must wait for pending member");
+    promise.fulfill(b, 2);
+    eventLoop.drainOnce();
+    assert(promise.state(joined) == "fulfilled", "all must fulfill when all settle");
+    let values = promise.result(joined) as [any];
+    assert(array.len(values) == 3, "all must keep length");
+    assert((array.getAt(values, 0) as int) == 1, "all[0]");
+    assert((array.getAt(values, 1) as int) == 2, "all[1]");
+    assert((array.getAt(values, 2) as int) == 3, "all[2]");
+
+    let failed = promise.all([
+        promise.resolve(1),
+        promise.reject(77),
+        promise.resolve(3),
+    ]);
+    eventLoop.drainOnce();
+    assert(promise.state(failed) == "rejected", "all must reject on first reject");
+    assert(promise.result(failed) == 77, "all must expose first reject reason");
+
+    println("PROMISE_ALL_OK");
+    return 0;
+}

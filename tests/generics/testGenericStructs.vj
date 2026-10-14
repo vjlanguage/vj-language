@@ -1,0 +1,65 @@
+// Test: Generic Struct Parsing
+// This file tests the parsing of generic structs
+
+// Basic struct without generics
+struct Point {
+    x: int
+    y: int
+}
+
+// Generic struct with single type parameter
+struct Box<T> {
+    value: T
+}
+
+// Generic struct with two type parameters
+struct Pair<A, B> {
+    first: A
+    second: B
+}
+
+// Generic struct with methods
+struct Container<T> {
+    data: T
+    count: int
+    
+    func get(self: Container<T>) -> T {
+        return self.data
+    }
+    
+    func set(self: Container<T>, value: T) {
+        self.data = value
+    }
+}
+
+// Struct with applied generic types as field types
+struct ListNode<T> {
+    value: T
+    // next: Box<ListNode<T>>  // Recursive generics - for later
+}
+
+// Main function to test
+func main() -> int {
+    let point = Point {
+        x: 3,
+        y: 4
+    }
+    assert(point.x == 3, "basic struct field parsing stays intact")
+    assert(point.y == 4, "basic struct literal keeps both parsed fields")
+
+    let intBox: Box<int>
+    let pair: Pair<int, string>
+    let mut container: Container<int> = Container {
+        data: 5,
+        count: 1
+    }
+    let node: ListNode<int>
+    let _ = intBox
+    let _ = pair
+    let _ = node
+    assert(container.get() == 5, "generic struct method preserves the applied type")
+    container.set(9)
+    assert(container.get() == 9, "generic struct method mutation preserves receiver ownership")
+    assert(true, "generic struct declarations and generic method signatures execute")
+    return 0
+}

@@ -1,0 +1,6 @@
+import { getEnvironmentVariable } from "intrinsic.env"
+
+func main() -> int {
+    let inherited = getEnvironmentVariable("PATH")
+    return 42
+}

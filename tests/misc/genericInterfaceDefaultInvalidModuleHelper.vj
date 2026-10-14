@@ -1,0 +1,7 @@
+interface NonPrimitive {
+    func check() -> int;
+}
+
+export interface InvalidImportedContract<T: NonPrimitive = int> {
+    func accept(value: T) -> int;
+}

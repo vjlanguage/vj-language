@@ -1,0 +1,7 @@
+struct Headers { values: [int]; }
+struct Wrapper { readonly headers: Headers; }
+func invalid() {
+    mut wrapper = Wrapper { headers: Headers { values: [1] } };
+    wrapper.headers.values[0] = 2;
+}
+func main() -> int { return 0; }

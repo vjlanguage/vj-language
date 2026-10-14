@@ -1,0 +1,11 @@
+activity prepare() effect external;
+
+activity after() effect external;
+
+func release() {
+    parallel:
+        wait for "approval";
+        cancel parentScope;
+        prepare();
+    after();
+}

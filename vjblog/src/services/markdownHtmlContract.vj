@@ -1,0 +1,13 @@
+import markdownTemplateSupport from "vjblog/src/services/markdownTemplateSupport";
+import markdownHtmlAnchors from "vjblog/src/services/markdownHtmlAnchors";
+import markdownHtmlImages from "vjblog/src/services/markdownHtmlImages";
+import markdownHtmlHeadings from "vjblog/src/services/markdownHtmlHeadings";
+import markdownHtmlNormalization from "vjblog/src/services/markdownHtmlNormalization";
+
+export func applyBlogHtmlContract(html: string) -> string {
+    mut out = markdownHtmlNormalization.normalizeRenderedHtml(html);
+    out = markdownHtmlHeadings.injectHeadingIds(out);
+    out = markdownHtmlAnchors.rewriteAnchors(out);
+    out = markdownHtmlImages.applyImageAttrs(out);
+    return markdownTemplateSupport.trimTrailingNewlines(out);
+}

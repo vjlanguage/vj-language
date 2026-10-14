@@ -1,0 +1,27 @@
+import { markImported, importedCallCount } from "./deferImportedHelper"
+
+func makeDeferredReader() -> func() -> int {
+    let mut observed = 0;
+    let callback = () => {
+        observed = observed + 1;
+        markImported(observed);
+        return observed;
+    };
+    defer callback();
+    return () => observed;
+}
+
+func runImportedDefer() -> int {
+    defer markImported(2);
+    return importedCallCount();
+}
+
+func main() -> int {
+    let reader = makeDeferredReader();
+    let closureSnapshot = reader();
+    let importedSnapshot = runImportedDefer();
+    assert(closureSnapshot == 1, "deferred closure should preserve captured state");
+    assert(importedSnapshot == 1, "imported defer should observe the prior call count");
+    assert(importedCallCount() == 3, "deferred imported calls should run in order");
+    return 0;
+}

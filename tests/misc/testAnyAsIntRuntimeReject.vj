@@ -1,0 +1,8 @@
+func main() -> int {
+    let a: any = "nope"
+    let n: int = a as int
+    print(n)
+    return 0
+}
+
+main()

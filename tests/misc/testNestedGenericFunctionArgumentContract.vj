@@ -1,0 +1,22 @@
+struct Inner<T> {
+    value: T
+}
+
+struct CallbackBox<T> {
+    callback: T
+}
+
+func identity(value: Inner<int>) -> Inner<int> {
+    return value
+}
+
+func main() -> int {
+    let box: CallbackBox<fn(value: Inner<int>) -> Inner<int>> = CallbackBox {
+        callback: identity
+    }
+    let result = box.callback(Inner { value: 7 })
+    assert(result.value == 7, "nested generic function argument preserves closing delimiters")
+    return 0
+}
+
+main()

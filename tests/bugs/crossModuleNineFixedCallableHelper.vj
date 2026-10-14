@@ -1,0 +1,8 @@
+export func sumNine(first: int, second: int, third: int, fourth: int, fifth: int, sixth: int, seventh: int, eighth: int, ninth: int) -> int {
+    return first + second + third + fourth + fifth + sixth + seventh + eighth + ninth;
+}
+
+export func makeNineAdder(offset: int) -> any {
+    return (first: int, second: int, third: int, fourth: int, fifth: int, sixth: int, seventh: int, eighth: int, ninth: int) =>
+        offset + first + second + third + fourth + fifth + sixth + seventh + eighth + ninth;
+}

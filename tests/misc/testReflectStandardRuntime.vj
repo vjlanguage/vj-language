@@ -1,0 +1,12 @@
+import reflect from "std.reflect";
+
+export struct StandardPayload {
+    value: int
+}
+
+func main() {
+    let typeId = reflect.typeByName("StandardPayload")
+    assert(typeId > 0, "standard metadata must register public type identity")
+    assert(reflect.fieldCount(typeId) == 1,
+           "standard metadata must retain structural field descriptors")
+}

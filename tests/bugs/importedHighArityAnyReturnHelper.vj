@@ -1,0 +1,42 @@
+import json from "std/json";
+
+export func buildHighArityPageModel(
+    siteTitle: string,
+    eyebrow: string,
+    pageTitle: string,
+    excerpt: string,
+    bodyHtml: string,
+    coverPath: string,
+    coverAlt: string,
+    coverAssetPath: string,
+    seoTitle: string,
+    seoDescription: string
+) -> any {
+    let detailModel = json.object();
+    let _ = json.objectSet(detailModel, "bodyHtml", bodyHtml);
+    let _ = json.objectSet(detailModel, "coverPath", coverPath);
+    let _ = json.objectSet(detailModel, "coverAlt", coverAlt);
+    let _ = json.objectSet(detailModel, "coverAssetPath", coverAssetPath);
+
+    let model = json.object();
+    let _ = json.objectSet(model, "siteTitle", siteTitle);
+    let _ = json.objectSet(model, "eyebrow", eyebrow);
+    let _ = json.objectSet(model, "pageTitle", pageTitle);
+    let _ = json.objectSet(model, "excerpt", excerpt);
+    let _ = json.objectSet(model, "bodyHtml", bodyHtml);
+    let _ = json.objectSet(model, "coverPath", coverPath);
+    let _ = json.objectSet(model, "coverAlt", coverAlt);
+    let _ = json.objectSet(model, "coverAssetPath", coverAssetPath);
+    let _ = json.objectSet(model, "seoTitle", seoTitle);
+    let _ = json.objectSet(model, "seoDescription", seoDescription);
+    let _ = json.objectSet(model, "headTitle", seoTitle);
+    let _ = json.objectSet(model, "headDescription", seoDescription);
+    let _ = json.objectSet(model, "heroEyebrow", eyebrow);
+    let _ = json.objectSet(model, "heroTitle", pageTitle);
+    let _ = json.objectSet(model, "heroCopy", excerpt);
+    let _ = json.objectSet(model, "mainClass", "page-static");
+    let _ = json.objectSet(model, "contentTemplateName", "public/page/detail");
+    let _ = json.objectSet(model, "contentTemplateModel", detailModel);
+    let _ = json.objectSet(model, "detailModel", detailModel);
+    return model;
+}

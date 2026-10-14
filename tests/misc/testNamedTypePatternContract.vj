@@ -1,0 +1,21 @@
+func scoreInt(value: int) -> int {
+    return match value {
+        int(number) => number + 1,
+        _ => 0,
+    }
+}
+
+func scoreString(value: string) -> int {
+    return match value {
+        string(text) => len(text),
+        _ => 0,
+    }
+}
+
+func main() -> int {
+    assert(scoreInt(4) == 5, "named int type pattern binds the original subject")
+    assert(scoreString("vj") == 2, "named string type pattern binds the original subject")
+    return 0
+}
+
+main()

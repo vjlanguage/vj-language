@@ -1,0 +1,5 @@
+activity consume(value: any) effect external;
+
+func release() {
+    consume() with ({value: 42, tags: [true, null]});
+}

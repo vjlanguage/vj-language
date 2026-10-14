@@ -1,0 +1,24 @@
+interface Comparable {
+    func compare(other: Comparable) -> int;
+}
+
+struct Point {
+    value: int
+}
+
+impl Comparable for Point {
+    func compare(other: Comparable) -> int {
+        return 0;
+    }
+}
+
+struct Box<T: Comparable> {
+    value: T
+}
+
+func main() -> int {
+    let box: Box<Point> = Box { value: Point { value: 7 } };
+    assert(box.value.value == 7,
+           "generic constraint accepts a type with the required impl")
+    return 0;
+}

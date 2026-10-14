@@ -1,0 +1,28 @@
+/// Regression: response attachment helper should build Content-Disposition on
+/// the canonical response model and infer Content-Type from the filename.
+
+import { attachment, createResponse, getHeader } from "vj-express/response";
+
+func main() -> int {
+    let res = createResponse(8, 3);
+    let attached = attachment(res, "report.pdf");
+    assert(
+        getHeader(attached, "Content-Disposition") == "attachment; filename=\"report.pdf\"",
+        "attachment sets Content-Disposition"
+    );
+    assert(
+        getHeader(attached, "Content-Type") == "application/pdf",
+        "attachment infers Content-Type from filename"
+    );
+    assert(
+        getHeader(res, "Content-Disposition") == "",
+        "attachment keeps original response immutable"
+    );
+
+    let generic = attachment(res, "");
+    assert(
+        getHeader(generic, "Content-Disposition") == "attachment",
+        "attachment without filename keeps generic disposition"
+    );
+    return 0;
+}

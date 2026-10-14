@@ -1,0 +1,80 @@
+interface KeyHashable {
+    func hash() -> int;
+    func hashOffset(delta: int) -> int;
+}
+
+interface LegacyKeyHashable {
+    func hash() -> int;
+    func hashOffset(delta: int) -> int;
+}
+
+struct Key {
+    value: int;
+}
+
+impl KeyHashable for Key {
+    func hash(self: Key) -> int {
+        return self.value;
+    }
+
+    func hashOffset(self: Key, delta: int) -> int {
+        return self.value + delta;
+    }
+}
+
+impl LegacyKeyHashable for Key {
+    func hash(self: Key) -> int {
+        return self.value;
+    }
+
+    func hashOffset(self: Key, delta: int) -> int {
+        return self.value + delta;
+    }
+}
+
+func hashValue<T: KeyHashable + LegacyKeyHashable>(value: T) -> int {
+    let maybe: T? = value;
+    if maybe != null {
+        return maybe.hash();
+    }
+    return 0;
+}
+
+func hashNullable<T: KeyHashable + LegacyKeyHashable>(value: T?) -> int {
+    if value != null {
+        return hashValue(value);
+    }
+    return 0;
+}
+
+func hashValueWithOffset<T: KeyHashable + LegacyKeyHashable>(value: T, delta: int) -> int {
+    let maybe: T? = value;
+    if maybe != null {
+        return maybe.hashOffset(delta);
+    }
+    return 0;
+}
+
+func hashNullableWithOffset<T: KeyHashable + LegacyKeyHashable>(value: T?, delta: int) -> int {
+    if value != null {
+        return hashValueWithOffset(value, delta);
+    }
+    return 0;
+}
+
+func main() -> int {
+    let key = Key { value: 9 };
+    assert(hashValue(key) == 9,
+           "composed hashable constraints preserve direct hash dispatch")
+    assert(hashNullable(key) == 9,
+           "composed hashable constraints preserve nullable hash dispatch")
+    assert(hashNullable<Key>(null) == 0,
+           "composed hashable constraints handle null values")
+    assert(hashValueWithOffset(key, 4) == 13,
+           "composed hashable constraints preserve offset dispatch")
+    assert(hashNullableWithOffset(key, 5) == 14,
+           "composed hashable constraints preserve nullable offset dispatch")
+    assert(hashNullableWithOffset<Key>(null, 6) == 0,
+           "composed hashable constraints handle nullable offset null values")
+    return 0;
+}

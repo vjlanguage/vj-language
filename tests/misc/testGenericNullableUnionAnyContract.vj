@@ -1,0 +1,29 @@
+// Covers generic owner substitution across nullable, union, and any values.
+type Scalar = int | string;
+
+struct MaybeBox<T> {
+    value: T?
+
+    func get(self: MaybeBox<T>) -> T? {
+        return self.value
+    }
+
+    func replace(self: MaybeBox<T>, next: T?) {
+        self.value = next
+    }
+}
+
+func main() -> int {
+    let mut intBox: MaybeBox<int> = MaybeBox { value: 7 };
+    let first: int? = intBox.get();
+    assert(first != null, "generic nullable getter preserves a present value")
+    assert(first == 7, "generic nullable getter preserves the integer payload")
+
+    intBox.replace(null);
+    assert(intBox.get() == null, "generic nullable replacement preserves null")
+
+    let unionBox: MaybeBox<Scalar> = MaybeBox { value: "vj" };
+    let carried: any = unionBox.get();
+    assert(carried == "vj", "generic union value survives an any round-trip")
+    return 0;
+}

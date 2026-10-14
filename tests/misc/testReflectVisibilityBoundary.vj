@@ -1,0 +1,37 @@
+// Public reflection must not turn private source declarations into an API.
+
+import reflect from "std.reflect";
+
+struct SecretType {
+    value: int
+}
+
+export struct PublicType {
+    value: int
+}
+
+func main() {
+    assert(reflect.typeByName("PublicType") > 0,
+           "public type must be addressable through reflection")
+    assert(reflect.typeByName("SecretType") == 0,
+           "private type must not be addressable through public reflection")
+    assert(reflect.definitionModule() != "",
+           "definition-module authority must identify the source caller")
+    let authorizedSecretTypeId = reflect.typeByNameWithDefinitionAuthority("SecretType")
+    assert(authorizedSecretTypeId > 0,
+           "the defining module must be able to resolve its private type")
+    let secret: any = SecretType { value: 1 }
+    assert(reflect.fieldCount(reflect.typeId(secret)) == 0,
+           "private runtime values must not expose private field metadata")
+    assert(reflect.typeIdWithDefinitionAuthority(secret) == authorizedSecretTypeId,
+           "the defining module must be able to classify its private runtime value")
+    assert(reflect.authorizedFieldCount(authorizedSecretTypeId) == 1,
+           "the defining module must be able to inspect its private fields")
+    let privateValue = reflect.authorizedFieldGet(authorizedSecretTypeId, 0, secret)
+    assert(privateValue == 1,
+           "the defining module must be able to read its private field explicitly")
+    assert(reflect.authorizedFieldSet(authorizedSecretTypeId, 0, secret, 2) == true,
+           "the defining module must be able to write a private writable field explicitly")
+    assert(reflect.authorizedFieldGet(authorizedSecretTypeId, 0, secret) == 2,
+           "authorized reflective writes must update the private receiver")
+}

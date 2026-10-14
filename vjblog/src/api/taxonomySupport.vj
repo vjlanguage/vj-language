@@ -1,0 +1,35 @@
+import string from "std.string";
+
+export func parseInt(value: string) -> int {
+    let trimmed = string.trim(value);
+    if string.len(trimmed) == 0 { return 0; }
+    let digits = "0123456789";
+    mut result = 0;
+    mut i = 0;
+    while i < string.len(trimmed) {
+        let digit = string.indexOf(digits, string.substring(trimmed, i, i + 1));
+        if digit < 0 { return -1; }
+        result = result * 10 + digit;
+        i = i + 1;
+    }
+    return result;
+}
+
+export func isSupportedKind(kind: string) -> bool {
+    return kind == "categories" || kind == "tags";
+}
+
+export func slugify(value: string) -> string {
+    mut result = string.toLower(string.trim(value));
+    result = string.replace(result, " ", "-");
+    result = string.replace(result, "_", "-");
+    result = string.replace(result, "/", "-");
+    result = string.replace(result, ".", "-");
+    result = string.replace(result, ",", "");
+    result = string.replace(result, ";", "");
+    result = string.replace(result, ":", "");
+    result = string.replace(result, "!", "");
+    result = string.replace(result, "?", "");
+    result = string.replace(result, "--", "-");
+    return result;
+}

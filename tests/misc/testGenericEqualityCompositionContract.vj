@@ -1,0 +1,19 @@
+type Scalar = int | string;
+
+func same<T: Equatable>(left: T, right: T) -> bool {
+    return left == right;
+}
+
+func main() -> int {
+    assert(same<int>(7, 7), "generic equality matches equal concrete values")
+    assert(!same<int>(7, 8), "generic equality rejects different concrete values")
+
+    let scalar: Scalar = "same";
+    assert(same<Scalar>(scalar, "same"), "generic equality matches equal union values")
+    assert(!same<Scalar>(scalar, "other"), "generic equality rejects different union values")
+
+    let dynamic: any = "same";
+    assert(same<Scalar>(dynamic, "same"), "generic equality matches an any-wrapped union value")
+    assert(!same<Scalar>(dynamic, "other"), "generic equality rejects a different any-wrapped value")
+    return 0;
+}

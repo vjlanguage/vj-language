@@ -1,0 +1,45 @@
+/// Verify that URL-backed asynchronous execution acquires its connection on
+/// the database worker instead of requiring a listener-loop connection.
+
+import db from "std.db"
+import task from "std.task"
+
+async func main() -> int {
+    let url = "sqlite:/tmp/vj-db-url-exec-async-test.sqlite"
+    let createTask: any = db.execUrlAsync(
+        url, "CREATE TABLE IF NOT EXISTS url_exec_items (value TEXT)")
+    assert(task.isTask(createTask), "URL exec must return a task")
+    let created: any = await createTask
+    assert(created as int >= 0, "URL create must complete")
+
+    let insertTask: any = db.execUrlAsync(
+        url, "INSERT INTO url_exec_items (value) VALUES ('URL_EXEC_ASYNC_OK')")
+    let inserted: any = await insertTask
+    assert(inserted as int >= 0, "URL insert must complete")
+
+    let parameterTask: any = db.execUrlParamsAsync(
+        url,
+        "INSERT INTO url_exec_items (value) VALUES (?)",
+        ["URL_EXEC_PARAMS_ASYNC_OK"])
+    assert(task.isTask(parameterTask), "URL parameter exec must return a task")
+    let parameterInserted: any = await parameterTask
+    assert(parameterInserted as int >= 0, "URL parameter insert must complete")
+
+    let queryTask: any = db.queryUrlAsync(
+        url, "SELECT value FROM url_exec_items ORDER BY rowid DESC LIMIT 1")
+    let result: any = await queryTask
+    assert(result as int >= 0, "URL query must resolve a result handle")
+    assert(db.next(result as int), "URL query must return a row")
+    let value = db.getStr(result as int, 0)
+    assert(value == "URL_EXEC_PARAMS_ASYNC_OK",
+           "URL query must observe the URL async write")
+    assert(db.resultFree(result as int), "URL result must be released")
+    assert(task.close(createTask), "URL create task must close")
+    assert(task.close(insertTask), "URL insert task must close")
+    assert(task.close(parameterTask), "URL parameter task must close")
+    assert(task.close(queryTask), "URL query task must close")
+    println("DB_URL_EXEC_ASYNC_OK")
+    return 0
+}
+
+main()

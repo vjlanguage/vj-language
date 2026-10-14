@@ -1,0 +1,6 @@
+import io from "std.io"
+enum Payload { Values([int]) }
+func invalid(value: Payload) -> int {
+    return match value { Payload::Values([]) => 1, }
+}
+func main() -> int { io.print("UNEXPECTED_EFFECT"); return 0 }

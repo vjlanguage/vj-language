@@ -1,0 +1,168 @@
+import string from "std.string";
+import json from "std.json";
+import { JsonField, JsonValue } from "std.jsonValue";
+
+export func findSubstringFrom(value: string, needle: string, start: int) -> int {
+    if start < 0 || start >= string.len(value) {
+        return -1;
+    }
+    let tail = string.substring(value, start, string.len(value));
+    let offset = string.indexOf(tail, needle);
+    if offset < 0 {
+        return -1;
+    }
+    return start + offset;
+}
+
+func isOpeningTagBoundary(ch: string) -> bool {
+    return ch == " " || ch == ">" || ch == "/";
+}
+
+func matchesTagNameAt(html: string, pos: int, tagName: string) -> bool {
+    let tagLen = string.len(tagName);
+    if pos < 0 || pos + tagLen > string.len(html) {
+        return false;
+    }
+    mut i = 0;
+    while i < tagLen {
+        if string.substring(html, pos + i, pos + i + 1) != string.substring(tagName, i, i + 1) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+export func findOpeningTagStart(html: string, start: int, tagName: string) -> int {
+    mut pos = start;
+    while pos < string.len(html) {
+        if string.substring(html, pos, pos + 1) == "<" && matchesTagNameAt(html, pos + 1, tagName) {
+            let nextPos = pos + 1 + string.len(tagName);
+            if nextPos < string.len(html) {
+                let nextCh = string.substring(html, nextPos, nextPos + 1);
+                if isOpeningTagBoundary(nextCh) {
+                    return pos;
+                }
+            }
+        }
+        pos = pos + 1;
+    }
+    return -1;
+}
+
+func findClosingTagStart(html: string, start: int, tagName: string) -> int {
+    mut pos = start;
+    while pos < string.len(html) {
+        if string.substring(html, pos, pos + 1) == "<"
+            && pos + 1 < string.len(html)
+            && string.substring(html, pos + 1, pos + 2) == "/"
+            && matchesTagNameAt(html, pos + 2, tagName) {
+            let nextPos = pos + 2 + string.len(tagName);
+            if nextPos < string.len(html) && string.substring(html, nextPos, nextPos + 1) == ">" {
+                return pos;
+            }
+        }
+        pos = pos + 1;
+    }
+    return -1;
+}
+
+func missingTagSlice() -> JsonValue {
+    return JsonValue::Object([
+        JsonField { key: "found", value: JsonValue::Bool(false) },
+        JsonField { key: "start", value: JsonValue::Integer(-1) },
+        JsonField { key: "end", value: JsonValue::Integer(-1) },
+        JsonField { key: "closeStart", value: JsonValue::Integer(-1) },
+        JsonField { key: "closeEnd", value: JsonValue::Integer(-1) },
+        JsonField { key: "innerStart", value: JsonValue::Integer(-1) },
+        JsonField { key: "innerEnd", value: JsonValue::Integer(-1) },
+        JsonField { key: "openingTag", value: JsonValue::String("") },
+        JsonField { key: "innerHtml", value: JsonValue::String("") },
+        JsonField { key: "fullHtml", value: JsonValue::String("") }
+    ]);
+}
+
+export func nextOpeningTagSlice(html: string, start: int, tagName: string) -> JsonValue {
+    let tagStart = findOpeningTagStart(html, start, tagName);
+    if tagStart < 0 {
+        return missingTagSlice();
+    }
+    let tagEnd = findSubstringFrom(html, ">", tagStart);
+    if tagEnd < 0 {
+        return missingTagSlice();
+    }
+    return JsonValue::Object([
+        JsonField { key: "found", value: JsonValue::Bool(true) },
+        JsonField { key: "start", value: JsonValue::Integer(tagStart) },
+        JsonField { key: "end", value: JsonValue::Integer(tagEnd) },
+        JsonField { key: "closeStart", value: JsonValue::Integer(-1) },
+        JsonField { key: "closeEnd", value: JsonValue::Integer(-1) },
+        JsonField { key: "innerStart", value: JsonValue::Integer(-1) },
+        JsonField { key: "innerEnd", value: JsonValue::Integer(-1) },
+        JsonField { key: "openingTag", value: JsonValue::String(string.substring(html, tagStart, tagEnd + 1)) },
+        JsonField { key: "innerHtml", value: JsonValue::String("") },
+        JsonField { key: "fullHtml", value: JsonValue::String("") }
+    ]);
+}
+
+export func nextWrappedTagSlice(html: string, start: int, tagName: string) -> JsonValue {
+    let opening = nextOpeningTagSlice(html, start, tagName);
+    if !json.objectGetBool(opening, "found") {
+        return opening;
+    }
+    let end = json.objectGetInteger(opening, "end");
+    let closeStart = findClosingTagStart(html, end + 1, tagName);
+    if closeStart < 0 {
+        return missingTagSlice();
+    }
+    let closeEnd = closeStart + string.len(tagName) + 2;
+    mut withClose = json.objectSet(opening, "closeStart", JsonValue::Integer(closeStart));
+    withClose = json.objectSet(withClose, "closeEnd", JsonValue::Integer(closeEnd));
+    withClose = json.objectSet(withClose, "innerStart", JsonValue::Integer(end + 1));
+    withClose = json.objectSet(withClose, "innerEnd", JsonValue::Integer(closeStart));
+    withClose = json.objectSet(withClose, "innerHtml", JsonValue::String(string.substring(html, end + 1, closeStart)));
+    withClose = json.objectSet(withClose, "fullHtml", JsonValue::String(string.substring(html, json.objectGetInteger(opening, "start"), closeEnd + 1)));
+    return withClose;
+}
+
+export func nextHeadingTagSlice(html: string, start: int) -> JsonValue {
+    let levels = ["h1", "h2", "h3", "h4", "h5", "h6"];
+    mut best: JsonValue = missingTagSlice();
+    mut bestStart = -1;
+    mut i = 0;
+    while i < (levels).length {
+        let tagName = (levels)[i];
+        let heading = nextWrappedTagSlice(html, start, tagName);
+        if json.objectGetBool(heading, "found") {
+            let headingStart = json.objectGetInteger(heading, "start");
+            if bestStart < 0 || headingStart < bestStart {
+                best = heading;
+                bestStart = headingStart;
+                best = json.objectSet(best, "tagName", JsonValue::String(tagName));
+            }
+        }
+        i = i + 1;
+    }
+    return best;
+}
+
+export func nextTagStartAfterOnlyNewlines(html: string, start: int, tagNames: [string]) -> int {
+    mut pos = start;
+    while pos < string.len(html) && string.substring(html, pos, pos + 1) == "\n" {
+        pos = pos + 1;
+    }
+    if pos >= string.len(html) || string.substring(html, pos, pos + 1) != "<" {
+        return -1;
+    }
+    if (tagNames).length == 0 {
+        return pos;
+    }
+    mut i = 0;
+    while i < (tagNames).length {
+        if findOpeningTagStart(html, start, (tagNames)[i]) == pos {
+            return pos;
+        }
+        i = i + 1;
+    }
+    return -1;
+}

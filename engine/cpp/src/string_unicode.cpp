@@ -1,0 +1,49 @@
+#include "vj/string_unicode.hpp"
+#define UTF8PROC_STATIC
+#include "../../../src/vendor/utf8proc/utf8proc.h"
+#include <stdexcept>
+#include <cstdint>
+#include <limits>
+namespace vj::engine::cpp {
+namespace {
+bool space(std::int32_t value) {
+    return (value >= 9 && value <= 13) || value == 0x20 || value == 0x85 ||
+        value == 0xa0 || value == 0x1680 || (value >= 0x2000 && value <= 0x200a) ||
+        value == 0x2028 || value == 0x2029 || value == 0x202f || value == 0x205f || value == 0x3000;
+}
+std::size_t next(std::string_view text, std::size_t index, std::int32_t& scalar) {
+    const auto remaining = text.size() - index;
+    const auto length = utf8proc_iterate(reinterpret_cast<const utf8proc_uint8_t*>(text.data() + index),
+        static_cast<utf8proc_ssize_t>(remaining > 4 ? 4 : remaining), &scalar);
+    if (length <= 0) throw std::invalid_argument("C++ Unicode operation requires valid UTF-8");
+    return index + static_cast<std::size_t>(length);
+}
+}
+std::string unicode_simple_case(std::string_view text, bool upper) {
+    std::string result;
+    result.reserve(text.size());
+    for (std::size_t index = 0; index < text.size();) {
+        std::int32_t scalar = 0;
+        index = next(text, index, scalar);
+        utf8proc_uint8_t encoded[4]{};
+        const auto length = utf8proc_encode_char(upper ? utf8proc_toupper(scalar) : utf8proc_tolower(scalar), encoded);
+        if (length <= 0) throw std::invalid_argument("C++ Unicode case mapping produced an invalid scalar");
+        result.append(reinterpret_cast<const char*>(encoded), static_cast<std::size_t>(length));
+    }
+    return result;
+}
+std::string_view unicode_trim_space(std::string_view text) {
+    std::size_t start = text.size(), end = text.size();
+    for (std::size_t index = 0; index < text.size();) {
+        const auto before = index;
+        std::int32_t scalar = 0;
+        index = next(text, index, scalar);
+        if (!space(scalar)) {
+            if (start == text.size()) start = before;
+            end = index;
+        }
+    }
+    return text.substr(start, end - start);
+}
+const char* string_unicode_version() noexcept { return utf8proc_unicode_version(); }
+}

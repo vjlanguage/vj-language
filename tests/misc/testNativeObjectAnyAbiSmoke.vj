@@ -1,0 +1,19 @@
+func main() -> int {
+    mut bag: object = { n: 1 }
+    bag.n = 2
+    let x: int = bag.n as int
+    if x != 2 {
+        print("field write/read mismatch")
+        return 1
+    }
+    let a: any = [{ x: 1 }, { y: 2 }]
+    let rows: [object] = a as [object]
+    if rows[0].x as int != 1 {
+        print("array cast mismatch")
+        return 1
+    }
+    print("ok")
+    return 0
+}
+
+main()

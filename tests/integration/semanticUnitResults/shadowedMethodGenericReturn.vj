@@ -1,0 +1,11 @@
+import io from "std.io"
+func main() -> int {
+    io.print("FORBIDDEN_UNIT_EFFECT")
+    return 0
+}
+struct Box<T> { value: T }
+impl<T> Box<T> {
+    func leak<T>(value: T) -> T {
+        return self.value
+    }
+}

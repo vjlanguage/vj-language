@@ -1,0 +1,15 @@
+import { ImportedSignal, makeValue, makeEmpty } from "./genericEnumVariantHelper"
+
+func score(signal: ImportedSignal<int>) -> int {
+    return match signal {
+        ImportedSignal::Value(value) => value + 1,
+        ImportedSignal::Empty => 0,
+        _ => 0
+    };
+}
+
+func main() -> int {
+    assert(score(makeValue()) == 12, "cross-module generic enum payload mismatch");
+    assert(score(makeEmpty()) == 0, "cross-module generic enum empty mismatch");
+    return 0;
+}

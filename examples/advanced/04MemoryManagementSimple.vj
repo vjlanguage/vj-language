@@ -1,0 +1,40 @@
+// Simplified memory management test
+// (Actual ownership/borrowing requires advanced runtime support)
+
+// Data holder struct
+struct DataHolder {
+    data: string
+}
+
+// Simple data wrapper
+struct Wrapper {
+    value: int
+}
+
+// Copy value
+func copyValue(x: int) -> int {
+    return x
+}
+
+// Create new wrapper
+func createWrapper(val: int) -> Wrapper {
+    return Wrapper { value: val }
+}
+
+// Main demo
+func main() {
+    // Test basic value copy
+    let x = 5
+    let y = copyValue(x)
+    println(y)
+    
+    // Test struct creation
+    let w = createWrapper(42)
+    println(w.value)
+    
+    // Test string holder
+    let h = DataHolder { data: "test" }
+    println(h.data)
+    
+    println("Completed successfully")
+}

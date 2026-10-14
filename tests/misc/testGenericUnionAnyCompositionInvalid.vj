@@ -1,0 +1,10 @@
+func identity<T>(value: T) -> T {
+    return value;
+}
+
+func main() -> int {
+    let invalid: int = identity<int>("wrong");
+    return invalid;
+}
+
+main();

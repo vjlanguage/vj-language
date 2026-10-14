@@ -1,0 +1,96 @@
+import db from "std.db"
+import { Result } from "std.result"
+import json from "std.json"
+
+func assertDbQueryParamsError(error: any, expectedCode: string) -> int {
+    assert(json.objectGetString(error, "domain") == "db", "Result error domain must be stable")
+    assert(json.objectGetString(error, "operation") == "queryParams", "Result error operation must be stable")
+    assert(json.objectGetString(error, "code") == expectedCode, "parameter query error code must be stable")
+    assert(json.objectGetString(error, "message") != "", "parameter query error message must be present")
+    return 1
+}
+
+func main() -> int {
+    let conn = db.connect("sqlite::memory:")
+    assert(conn >= 0, "database connection should open")
+    match db.execResult(conn, "CREATE TABLE records (name TEXT)") {
+        Result::Ok(rows) => {
+            assert(rows == 0, "parameter query fixture table should preserve Ok(0)")
+        }
+        Result::Err(error) => {
+            assert(false, "parameter query fixture table should be created")
+        }
+        _ => {
+            assert(false, "table creation must produce a Result variant")
+        }
+    }
+    match db.execParamsResult(conn, "INSERT INTO records (name) VALUES (?)", ["Alice"]) {
+        Result::Ok(rows) => {
+            assert(rows == 1, "parameter query fixture insert should affect one row")
+        }
+        Result::Err(error) => {
+            assert(false, "parameter query fixture insert should succeed")
+        }
+        _ => {
+            assert(false, "parameter query fixture insert must produce a Result variant")
+        }
+    }
+
+    match db.queryParamsResult(conn, "SELECT name FROM records WHERE name = ?", ["Alice"]) {
+        Result::Ok(result) => {
+            assert(db.next(result), "parameterized query should produce a row")
+            assert(db.getStr(result, 0) == "Alice", "parameterized query returned the wrong value")
+            assert(!db.next(result), "parameterized query should have exactly one row")
+            assert(db.resultFree(result), "parameterized query result was not released")
+        }
+        Result::Err(error) => {
+            assert(false, "valid parameterized query must not produce Result::Err")
+        }
+        _ => {
+            assert(false, "parameterized query must produce a Result variant")
+        }
+    }
+
+    match db.queryParamsResult(conn, "SELECT name FROM records WHERE name = ?", ["Missing"]) {
+        Result::Ok(result) => {
+            assert(!db.next(result), "empty parameterized query should have no rows")
+            assert(db.resultFree(result), "empty parameterized query result was not released")
+        }
+        Result::Err(error) => {
+            assert(false, "valid empty parameterized query must not fail")
+        }
+        _ => {
+            assert(false, "empty parameterized query must produce a Result variant")
+        }
+    }
+
+    match db.queryParamsResult(conn, "SELCT name FROM records WHERE name = ?", ["Alice"]) {
+        Result::Ok(result) => {
+            assert(false, "malformed parameterized query unexpectedly succeeded")
+        }
+        Result::Err(error) => {
+            assert(assertDbQueryParamsError(error as any, "queryFailed") == 1,
+                   "malformed parameterized query must produce queryFailed")
+        }
+        _ => {
+            assert(false, "failed parameterized query must produce a Result variant")
+        }
+    }
+
+    match db.queryParamsResult(-1, "SELECT 1 WHERE 1 = ?", [1]) {
+        Result::Ok(result) => {
+            assert(false, "invalid connection must not succeed")
+        }
+        Result::Err(error) => {
+            assert(assertDbQueryParamsError(error as any, "invalidConnection") == 1,
+                   "invalid connection must produce invalidConnection")
+        }
+        _ => {
+            assert(false, "invalid connection must produce a Result variant")
+        }
+    }
+
+    assert(db.close(conn), "parameterized query connection should be closed")
+    println("DB_QUERY_PARAMS_RESULT_OK")
+    return 0
+}

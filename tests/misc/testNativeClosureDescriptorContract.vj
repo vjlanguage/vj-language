@@ -1,0 +1,38 @@
+/// Compiler-owned closure signatures survive dynamic calls and hidden targets.
+
+func makeMixed(captured: float) -> func(int, float) -> float {
+    return (integer: int, value: float) => captured + integer + value;
+}
+
+func invokeMixed(callback: any) -> any {
+    return callback(3, 2.25);
+}
+
+func makeTagged(captured: any) -> func() -> any {
+    return () => captured;
+}
+
+func invokeZero(callback: any) -> any {
+    return callback();
+}
+
+func invokeTaggedArgument(callback: any) -> any {
+    return callback(41);
+}
+
+func main() -> int {
+    let mixed: any = makeMixed(1.5);
+    assert(invokeMixed(mixed) == 6.75, "dynamic mixed closure keeps its captured float ABI");
+    let tagged: any = makeTagged("tagged");
+    assert(invokeZero(tagged) == "tagged", "dynamic any capture keeps its string tag");
+    assert(invokeZero(makeTagged(41)) == 41, "dynamic any capture keeps its integer tag");
+    assert(invokeZero(makeTagged(true)) == true, "dynamic any capture keeps its boolean tag");
+    let noCapture: any = () => 4.5;
+    assert(invokeZero(noCapture) == 4.5, "zero-capture hidden target returns a float");
+    let identity: any = (value: any) => value;
+    assert(invokeTaggedArgument(identity) == 41, "dynamic any parameter keeps its integer tag");
+    println("closure descriptor contract passed");
+    return 0;
+}
+
+assert(main() == 0, "closure descriptor source contract completes");

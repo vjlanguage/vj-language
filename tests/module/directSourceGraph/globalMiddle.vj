@@ -1,0 +1,3 @@
+import { seed } from "./globalLeaf.vj";
+export let offset: int = seed + 2;
+export func apply(value: int) -> int { return value + offset; }

@@ -1,0 +1,36 @@
+/// P3-01 filesystem resource boundary: seekResult preserves positioning success.
+import fs from "std.fs"
+import { Option, Result } from "std.result"
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-seek-result-", ".tmp")
+    let opened: Result<any, object> = fs.openResult(path, "w+")
+    match opened {
+        Result::Ok(handle) => {
+            assert(fs.writeChunk(handle, "payload") == 7,
+                   "temporary file must accept the payload")
+            let positioned: Result<bool, object> = fs.seekResult(handle, 0, "set")
+            assert(match positioned {
+                Result::Ok(value) => value,
+                _ => false,
+            }, "seekResult must position an open file")
+
+            let content: Option<string> = fs.readChunk(handle, 7)
+            assert(match content {
+                Option::Some(value) => value == "payload",
+                _ => false,
+            }, "seekResult must make the written payload readable")
+            assert(fs.close(handle), "positioned file must close successfully")
+        },
+        Result::Err(error) => {
+            assert(false, "temporary file must open before seekResult")
+        },
+        _ => {
+            assert(false, "openResult must produce a Result variant")
+        }
+    }
+
+    assert(fs.deleteChecked(path), "temporary file cleanup must succeed")
+    print("FS_SEEK_RESULT_OK")
+    return 0
+}

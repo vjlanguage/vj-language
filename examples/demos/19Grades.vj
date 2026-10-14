@@ -1,0 +1,82 @@
+// Grade Processing System
+// Demonstrates conditional logic and classification
+
+struct Student {
+    name: string,
+    score: int
+}
+
+func getLetterGrade(score: int) -> string {
+    if score >= 90 {
+        return "A"
+    } else if score >= 80 {
+        return "B"
+    } else if score >= 70 {
+        return "C"
+    } else if score >= 60 {
+        return "D"
+    } else {
+        return "F"
+    }
+}
+
+func isPassing(score: int) -> bool {
+    return score >= 60
+}
+
+func calculateClassAverage(scores: int, count: int) -> int {
+    if count == 0 {
+        return 0
+    }
+    return scores / count
+}
+
+func getGradeStatus(score: int) -> string {
+    if score >= 90 {
+        return "Excellent"
+    } else if score >= 70 {
+        return "Good"
+    } else if score >= 60 {
+        return "Passing"
+    } else {
+        return "Needs Improvement"
+    }
+}
+
+func main() {
+    println("Grade Processing Demo")
+    println("")
+    
+    // Create students
+    let student1 = Student { name: "Alice", score: 95 }
+    let student2 = Student { name: "Bob", score: 78 }
+    let student3 = Student { name: "Charlie", score: 55 }
+    
+    // Process grades
+    println(student1.name)
+    println(student1.score)
+    println(getLetterGrade(student1.score))
+    println(isPassing(student1.score))
+    println("")
+    
+    println(student2.name)
+    println(student2.score)
+    println(getLetterGrade(student2.score))
+    println(isPassing(student2.score))
+    println("")
+    
+    println(student3.name)
+    println(student3.score)
+    println(getLetterGrade(student3.score))
+    println(isPassing(student3.score))
+    println("")
+    
+    // Calculate class stats
+    let total = student1.score + student2.score + student3.score
+    let average = calculateClassAverage(total, 3)
+    println(average)
+    println(getGradeStatus(average))
+    
+    println("")
+    println("Completed successfully")
+}

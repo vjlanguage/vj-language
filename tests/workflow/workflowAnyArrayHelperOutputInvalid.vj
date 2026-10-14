@@ -1,0 +1,7 @@
+func makeArray(value: int) -> [any] {
+    return [value, "ready", true, null];
+}
+
+func release() {
+    output selected from makeArray("wrong");
+}

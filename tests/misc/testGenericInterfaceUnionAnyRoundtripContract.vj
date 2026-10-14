@@ -1,0 +1,30 @@
+interface Transform<T> {
+    func apply(value: T) -> bool;
+}
+
+struct Counter<T> {
+    value: T
+}
+
+impl<T> Transform<T> for Counter<T> {
+    func apply(value: T) -> bool {
+        return true;
+    }
+}
+
+type TransformOrInt = Transform<int> | int;
+
+func main() -> int {
+    let concrete: Counter<int> = Counter { value: 42 };
+    let counter: Transform<int> = concrete;
+    let unionValue: TransformOrInt = counter;
+    let dynamic: any = unionValue;
+    let recovered: TransformOrInt = dynamic as TransformOrInt;
+    let result = match recovered {
+        Transform(value) => value.apply(9),
+        int(number) => false,
+        _ => false,
+    };
+    assert(result, "generic interface union match should dispatch");
+    return 0;
+}

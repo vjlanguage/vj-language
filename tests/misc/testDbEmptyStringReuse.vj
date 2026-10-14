@@ -1,0 +1,23 @@
+import db from "std.db";
+import string from "std/string";
+
+func main() -> int {
+    let conn = db.connect("sqlite::memory:");
+    assert(conn >= 0, "sqlite memory connection opens");
+
+    let rows = db.query(conn, "SELECT ''");
+    assert(rows >= 0, "empty-text query opens");
+    assert(db.next(rows), "empty-text query returns one row");
+
+    let mut totalLength = 0;
+    for (let mut index = 0; index < 1500; index = index + 1) {
+        totalLength = totalLength + string.len(db.getStr(rows, 0));
+    }
+    assert(totalLength == 0, "repeated empty-text reads preserve their value");
+
+    db.resultFree(rows);
+    db.close(conn);
+    return 0;
+}
+
+main();

@@ -1,0 +1,11 @@
+/// P3-04 public std.fs write effect propagation: synchronous file writes are explicit.
+
+import std.fs as fs
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-std-fs-write-effect-", ".tmp")
+    assert(fs.write(path, "write-effect-body"), "the temporary file must accept a write")
+    assert(fs.read(path) == "write-effect-body", "the write must persist through the real filesystem")
+    assert(fs.deleteChecked(path), "the temporary file must be removed")
+    return 0
+}

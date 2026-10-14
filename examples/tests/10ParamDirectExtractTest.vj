@@ -1,0 +1,31 @@
+/// @file 10ParamDirectExtractTest.vj
+/// @brief Test direct extraction from parameter field
+/// @category Basic Examples
+
+struct Point {
+    x: float,
+    y: float
+}
+
+func testTwoSteps(p: Point) {
+    // Two steps: works
+    let p2 = p;
+    let val = p2.x;
+    let r = val - 1.0;
+    println("Two steps:");
+    println(str(r));
+}
+
+func testOneStep(p: Point) {
+    // One step: fails?
+    let val = p.x;
+    let r = val - 1.0;
+    println("One step:");
+    println(str(r));
+}
+
+func main() {
+    let p = Point { x: 3.0, y: 4.0 };
+    testTwoSteps(p);
+    testOneStep(p);
+}

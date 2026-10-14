@@ -1,0 +1,15 @@
+struct Address {
+    city: string,
+}
+
+struct Customer {
+    id: int,
+    active: bool,
+    address: Address,
+    tags: [string],
+}
+
+func release() {
+    input customer: Customer;
+    publish customer as published;
+}

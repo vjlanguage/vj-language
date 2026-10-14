@@ -1,0 +1,221 @@
+/// @file 10ModulesBasicTest.vj
+/// @brief Basic module system demo (simplified, using only implemented features)
+/// @category Basic Examples
+/// 
+/// This demonstrates function and enum organization patterns
+/// that work with the current compiler implementation.
+
+// === Basic Functions and Organization ===
+
+enum Color {
+    Red,
+    Green,
+    Blue
+}
+
+enum Shape {
+    Circle,
+    Square,
+    Triangle
+}
+
+// Math helper functions
+func double(x: int) -> int {
+    return x * 2;
+}
+
+func add(a: int, b: int) -> int {
+    return a + b;
+}
+
+func multiply(a: int, b: int) -> int {
+    return a * b;
+}
+
+// Shape calculation functions
+func circleArea(radius: float) -> float {
+    let pi = 3.14159;
+    return radius * radius * pi;
+}
+
+func squareArea(side: float) -> float {
+    return side * side;
+}
+
+func triangleArea(base: float, height: float) -> float {
+    return base * height / 2.0;
+}
+
+// Color utility functions
+func colorName(c: Color) -> string {
+    return match c {
+        Color::Red => "Red",
+        Color::Green => "Green",
+        Color::Blue => "Blue"
+    };
+}
+
+func colorCode(c: Color) -> int {
+    return match c {
+        Color::Red => 255,
+        Color::Green => 128,
+        Color::Blue => 64
+    };
+}
+
+// Shape utility functions
+func shapeName(s: Shape) -> string {
+    return match s {
+        Shape::Circle => "Circle",
+        Shape::Square => "Square",
+        Shape::Triangle => "Triangle"
+    };
+}
+
+// Configuration helper
+enum ConfigOption {
+    Debug,
+    Release,
+    Testing
+}
+
+func configDescription(opt: ConfigOption) -> string {
+    return match opt {
+        ConfigOption::Debug => "Debug mode with full logging",
+        ConfigOption::Release => "Optimized release build",
+        ConfigOption::Testing => "Testing configuration"
+    };
+}
+
+// Main function demonstrating usage
+func main() {
+    println("╔════════════════════════════════════════════╗");
+    println("║  VJ Module System Demonstration            ║");
+    println("║  (Using basic organizational patterns)     ║");
+    println("╚════════════════════════════════════════════╝\n");
+    
+    // === Math Functions ===
+    println("📊 Math Functions");
+    println("─────────────────────────────────────");
+    
+    let x = 5;
+    let y = 3;
+    
+    print("double(5) = ");
+    println(str(double(x)));
+    
+    print("add(5, 3) = ");
+    println(str(add(x, y)));
+    
+    print("multiply(5, 3) = ");
+    println(str(multiply(x, y)));
+    println("");
+    
+    // === Shape Calculations ===
+    println("🔷 Shape Calculations");
+    println("─────────────────────────────────────");
+    
+    let circleR = 2.5;
+    let squareS = 4.0;
+    let triangleB = 5.0;
+    let triangleH = 3.0;
+    
+    print("Circle with radius ");
+    print(str(circleR));
+    print(" area: ");
+    println(str(circleArea(circleR)));
+    
+    print("Square with side ");
+    print(str(squareS));
+    print(" area: ");
+    println(str(squareArea(squareS)));
+    
+    print("Triangle with base ");
+    print(str(triangleB));
+    print(" and height ");
+    print(str(triangleH));
+    print(" area: ");
+    println(str(triangleArea(triangleB, triangleH)));
+    println("");
+    
+    // === Color Information ===
+    println("🎨 Color Information");
+    println("─────────────────────────────────────");
+    
+    let red = Color::Red;
+    let green = Color::Green;
+    let blue = Color::Blue;
+    
+    print("Color 1: ");
+    print(colorName(red));
+    print(" (code: ");
+    print(str(colorCode(red)));
+    println(")");
+    
+    print("Color 2: ");
+    print(colorName(green));
+    print(" (code: ");
+    print(str(colorCode(green)));
+    println(")");
+    
+    print("Color 3: ");
+    print(colorName(blue));
+    print(" (code: ");
+    print(str(colorCode(blue)));
+    println(")");
+    println("");
+    
+    // === Shape Information ===
+    println("🔺 Shape Information");
+    println("─────────────────────────────────────");
+    
+    let circle = Shape::Circle;
+    let square = Shape::Square;
+    let triangle = Shape::Triangle;
+    
+    print("Shape 1: ");
+    println(shapeName(circle));
+    
+    print("Shape 2: ");
+    println(shapeName(square));
+    
+    print("Shape 3: ");
+    println(shapeName(triangle));
+    println("");
+    
+    // === Configuration Options ===
+    println("⚙️  Configuration Options");
+    println("─────────────────────────────────────");
+    
+    let debugConfig = ConfigOption::Debug;
+    let releaseConfig = ConfigOption::Release;
+    let testConfig = ConfigOption::Testing;
+    
+    print("Debug: ");
+    println(configDescription(debugConfig));
+    
+    print("Release: ");
+    println(configDescription(releaseConfig));
+    
+    print("Testing: ");
+    println(configDescription(testConfig));
+    println("");
+    
+    // === Summary ===
+    println("╔════════════════════════════════════════════╗");
+    println("║  ✨ Organization Patterns Working ✨       ║");
+    println("╠════════════════════════════════════════════╣");
+    println("║  ✅ Function organization                  ║");
+    println("║  ✅ Enum-based configurations              ║");
+    println("║  ✅ Type-safe pattern matching             ║");
+    println("║  ✅ Function composition                   ║");
+    println("╠════════════════════════════════════════════╣");
+    println("║  ⏳ TODO: Import statements                ║");
+    println("║  ⏳ TODO: Module system (mod blocks)       ║");
+    println("║  ⏳ TODO: Struct definitions                ║");
+    println("║  ⏳ TODO: Method implementations           ║");
+    println("║  ⏳ TODO: Visibility modifiers             ║");
+    println("╚════════════════════════════════════════════╝\n");
+    
+    println("✅ Module organization patterns working!");
+}

@@ -1,0 +1,71 @@
+func sumValues(values: [int]) -> int {
+    mut total = 0;
+    for value in values {
+        total += value;
+    }
+    return total;
+}
+
+func sumPairs(values: [[int]]) -> int {
+    mut total = 0;
+    for [left, right] in values {
+        total += left + right;
+    }
+    return total;
+}
+
+func sumRest(values: [[int]]) -> int {
+    mut total = 0;
+    for [head, ...tail] in values {
+        total += head;
+        total += tail[0];
+        total += tail[1];
+    }
+    return total;
+}
+
+func sumEmptyRest(values: [[int]]) -> int {
+    mut total = 0;
+    for [head, ...tail] in values {
+        total += head;
+    }
+    return total;
+}
+
+func sumNestedRest(values: [[[int]]]) -> int {
+    mut total = 0;
+    for [[head, ...tail]] in values {
+        total += head;
+        total += tail[0];
+    }
+    return total;
+}
+
+struct Point {
+    left: int
+    right: int
+}
+
+func sumObjects(values: [Point]) -> int {
+    mut total = 0;
+    for Point{left, right: second} in values {
+        total += left + second;
+    }
+    return total;
+}
+
+func main() -> int {
+    let values = comptime sumValues([1, 2, 3, 4]);
+    let pairs = comptime sumPairs([[1, 2], [3, 4]]);
+    let rest = comptime sumRest([[1, 2, 3], [4, 5, 6]]);
+    let emptyRest = comptime sumEmptyRest([[7]]);
+    let nestedRest = comptime sumNestedRest([[[8, 9]]]);
+    let objects = comptime sumObjects([Point {left: 10, right: 11}, Point {left: 12, right: 13}]);
+    assert(values == 10, "comptime collection for-in binds array elements");
+    assert(pairs == 10, "comptime collection for-in destructures array elements");
+    assert(rest == 21, "comptime collection for-in binds array rest values");
+    assert(emptyRest == 7, "comptime collection for-in binds empty rest values");
+    assert(nestedRest == 17, "comptime collection for-in binds nested rest values");
+    assert(objects == 46, "comptime collection for-in binds object fields");
+    return 0;
+}

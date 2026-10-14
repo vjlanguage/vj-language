@@ -1,0 +1,13 @@
+activity normalizeObject(value: any) -> object effect local {
+    return {value: 1};
+}
+
+activity mergeObjects(left: object, right: object) -> object effect local {
+    return left;
+}
+
+func release() {
+    map item in records as normalized:
+        normalizeObject(item);
+    reduce normalized with mergeObjects as merged
+}

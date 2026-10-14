@@ -1,0 +1,10 @@
+import std.fs as fs
+
+async func invalidPublicBlockingCall() -> bool {
+    let result = fs.tempFileResult("vj-async-temp-file-result-invalid-", ".tmp")
+    return true
+}
+
+func main() -> int {
+    return 0
+}

@@ -1,0 +1,34 @@
+import array from "std.array";
+import express from "vj-express";
+import { addRouteBatch } from "vj-express/appRoutes";
+
+func syncDelete(_req: express.Request, _res: express.Response) -> void {
+}
+
+func syncPost(_req: express.Request, _res: express.Response) -> void {
+}
+
+async func registeredDelete(_req: express.Request, _res: express.Response) -> any {
+    return 42;
+}
+
+func main() -> void {
+    let app = express.createApp();
+    let syncApp = express.deleteRoute(app, "/async-delete/:id", syncDelete);
+    let nextApp = express.deleteAsyncRoute(syncApp, "/async-delete/:id", registeredDelete);
+    let record = array.getAt(nextApp.router.routeRecords, 0);
+    assert(record.method == "DELETE", "async delete route must retain DELETE method");
+    assert(record.directIndex == -1, "async delete route must not enter sync direct handler table");
+    assert(record.asyncIndex == 0, "async delete route must retain its async handler index");
+    assert(array.len(nextApp.router.asyncHandlers) == 1,
+        "async delete route must retain its handler in the async table");
+
+    let withPost = addRouteBatch(nextApp, ["POST"], ["/after-async"], [syncPost]);
+    let postRecord = array.getAt(withPost.router.routeRecords, 1);
+    assert(postRecord.directIndex == 1,
+        "batch route direct index must count only synchronous handlers");
+    assert(withPost.router.directHandlerNames[postRecord.directIndex] == "syncPost",
+        "batch route must resolve its own synchronous handler after an async route");
+}
+
+main();

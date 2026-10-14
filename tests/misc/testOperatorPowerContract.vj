@@ -1,0 +1,14 @@
+func main() -> int {
+    let result = 2 ** 3
+    let rightAssociative = 2 ** 3 ** 2
+    let fractional = 9.0 ** 0.5
+    let negativeExponent = 2.0 ** -2.0
+    let operands = [2, 3]
+    let selected = true ? operands[0] : operands[1]
+    assert(result == 8, "integer power must lower through VM and native runtime")
+    assert(rightAssociative == 512, "power must remain right-associative at runtime")
+    assert(fractional == 3.0, "float power must preserve runtime result")
+    assert(negativeExponent == 0.25, "negative float exponents must reach runtime lowering")
+    assert(selected ** 2 == 4, "power must compose with array indexing and ternary selection")
+    return 0
+}

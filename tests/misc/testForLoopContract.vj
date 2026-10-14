@@ -1,0 +1,94 @@
+func main() -> int {
+    let values = [1, 2, 3];
+    let mut seen = 0;
+    for item in values {
+        seen += 1;
+    }
+    assert(seen == 3, "for-in array iteration visits every value")
+
+    let pairs = [[1, 2], [3, 4]];
+    let mut arrayPatternCount = 0;
+    for [left, right] in pairs {
+        arrayPatternCount += 1;
+    }
+    assert(arrayPatternCount == 2, "for-in array patterns visit every pair")
+
+    let tuples = [(5, 6), (7, 8)];
+    let mut tuplePatternCount = 0;
+    for (first, second) in tuples {
+        tuplePatternCount += 1;
+    }
+    assert(tuplePatternCount == 2, "for-in tuple patterns visit every tuple")
+
+    let text = "abc";
+    let mut characterCount = 0;
+    let mut matchedCharacters = 0;
+    for character in text {
+        characterCount += 1;
+        if character == "b" {
+            matchedCharacters += 1;
+        }
+    }
+    assert(characterCount == 3 && matchedCharacters == 1,
+           "for-in string iteration visits and matches each character")
+
+    let triples = [[1, 2, 3], [4, 5, 6]];
+    let mut restPatternCount = 0;
+    let mut restPatternMatches = 0;
+    for [head, ...tail] in triples {
+        restPatternCount += 1;
+        if tail[0] == 2 || tail[0] == 5 {
+            restPatternMatches += 1;
+        }
+    }
+    assert(restPatternCount == 2 && restPatternMatches == 2,
+           "for-in rest patterns preserve the trailing values")
+
+    let nestedTriples = [[[1, 2, 3], [9, 10]], [[4, 5, 6], [8, 9]]];
+    let mut nestedRestMatches = 0;
+    for [[first, ...middle], last] in nestedTriples {
+        assert(middle[0] == 2 || middle[0] == 5,
+               "nested rest pattern preserves the middle values")
+        assert(last[0] == 9 || last[0] == 8,
+               "nested rest pattern preserves the final values")
+        nestedRestMatches += 1;
+    }
+    assert(nestedRestMatches == 2, "nested array patterns visit every nested value")
+
+    let mut total = 6;
+
+    let mut exclusiveRangeTotal = 0;
+    for i in 0..3 {
+        exclusiveRangeTotal += i;
+    }
+    assert(exclusiveRangeTotal == 3, "exclusive literal ranges exclude their upper bound")
+
+    let rangeStart = 1;
+    let rangeEnd = 4;
+    let mut variableRangeTotal = 0;
+    for i in rangeStart..rangeEnd {
+        variableRangeTotal += i;
+    }
+    assert(variableRangeTotal == 6, "variable ranges preserve their start and end")
+
+    let mut expressionRangeTotal = 0;
+    for i in (rangeStart + 1)..(rangeEnd + 1) {
+        expressionRangeTotal += i;
+    }
+    assert(expressionRangeTotal == 9, "expression ranges evaluate both endpoints")
+
+    for i in 0..=3 {
+        total += i;
+    }
+
+    for (; total < 18; ) {
+        total += 1;
+    }
+
+    for (mut i = 0; i < 3; i++) {
+        total += i;
+    }
+
+    assert(total == 21, "for loops compose ranges and mutable loop variables")
+    return 0;
+}

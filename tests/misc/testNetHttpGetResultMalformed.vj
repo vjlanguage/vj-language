@@ -1,0 +1,18 @@
+/// A malformed HTTP response is a structured transport Result::Err.
+import { Result } from "std.result"
+import std.net as net
+
+func main() -> int {
+    let result = net.httpGetResult("http://127.0.0.1:18131/malformed")
+    return match result {
+        Result::Err(error) => {
+            return error.domain == "net" &&
+                error.code == "transport" &&
+                error.operation == "httpGet" &&
+                error.url == "http://127.0.0.1:18131/malformed" &&
+                error.message == "HTTP GET failed: response head is malformed (http://127.0.0.1:18131/malformed)" ? 0 : 1
+        },
+        Result::Ok(_) => 2,
+        _ => 3,
+    }
+}

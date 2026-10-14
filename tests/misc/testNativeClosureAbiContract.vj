@@ -1,0 +1,18 @@
+/// VJ - Native closure call ABI contract for typed scalar parameters and returns
+
+func makeAdder(offset: float) -> func(float) -> float {
+    return (value: float) => value + offset
+}
+
+func makeScaled(scale: float) -> func(float, int) -> float {
+    return (value: float, offset: int) => value * scale + offset
+}
+
+func main() -> int {
+    let add = makeAdder(1.5)
+    assert(add(2.5) == 4.0, "native closure float parameter and return")
+
+    let scaled = makeScaled(1.5)
+    assert(scaled(2.5, 3) == 6.75, "native closure mixed float and integer parameters")
+    return 0
+}

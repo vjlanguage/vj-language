@@ -1,0 +1,12 @@
+import { buildMaybeScalar, clearMaybeInt } from "./genericNullableUnionAnyModuleHelper"
+
+func main() -> int {
+    let carried = buildMaybeScalar();
+    assert(carried == "module",
+        "imported generic nullable union value must survive any transport");
+
+    let cleared = clearMaybeInt();
+    assert(cleared == null,
+        "imported generic nullable value must preserve null through any transport");
+    return 0;
+}

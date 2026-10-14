@@ -1,0 +1,15 @@
+export func buildPayload(seed: int) -> any {
+    return {
+        label: "module",
+        meta: {
+            count: seed,
+            tags: ["initial", "stable"],
+        },
+    }
+}
+
+export func mutatePayload(payload: any) -> any {
+    payload.meta["count"] += 1
+    payload.meta.tags[0] = "changed"
+    return payload
+}

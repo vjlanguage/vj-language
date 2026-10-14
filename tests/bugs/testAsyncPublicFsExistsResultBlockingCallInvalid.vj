@@ -1,0 +1,12 @@
+/// P3-04 public std.fs existsResult must preserve the blocking diagnostic.
+
+import { Result } from "std.result"
+import std.fs as fs
+
+async func invalidPublicBlockingCall() -> Result<bool, object> {
+    return fs.existsResult("stdlib/std/fs.vj")
+}
+
+func main() -> int {
+    return 0
+}

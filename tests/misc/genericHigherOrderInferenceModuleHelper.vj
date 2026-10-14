@@ -1,0 +1,69 @@
+export type Callback = func(int) -> int;
+
+export struct CallbackBox<T> {
+    value: T,
+    callback: Callback,
+}
+
+export func identity<T>(box: CallbackBox<T>) -> CallbackBox<T> {
+    return box;
+}
+
+export func forward<T>(caller: func(CallbackBox<T>) -> CallbackBox<T>,
+                      box: CallbackBox<T>) -> CallbackBox<T> {
+    return caller(box);
+}
+
+export type AnyCallback = func() -> any;
+
+export struct AnyClosureBox<T> {
+    value: T,
+    callback: AnyCallback,
+}
+
+export func identityAnyClosure<T>(box: AnyClosureBox<T>) -> AnyClosureBox<T> {
+    return box;
+}
+
+export func forwardAnyClosure<T>(caller: func(AnyClosureBox<T>) -> AnyClosureBox<T>,
+                                 box: AnyClosureBox<T>) -> AnyClosureBox<T> {
+    return caller(box);
+}
+
+export func identityAnyClosureArray<T>(boxes: [AnyClosureBox<T?>]) -> [AnyClosureBox<T?>] {
+    return boxes;
+}
+
+export func forwardAnyClosureArray<T>(caller: func([AnyClosureBox<T?>]) -> [AnyClosureBox<T?>],
+                                      boxes: [AnyClosureBox<T?>]) -> [AnyClosureBox<T?>] {
+    return caller(boxes);
+}
+
+export func identityNestedAnyClosureArray<T>(boxes: [[AnyClosureBox<T?>]]) -> [[AnyClosureBox<T?>]] {
+    return boxes;
+}
+
+export func forwardNestedAnyClosureArray<T>(caller: func([[AnyClosureBox<T?>]]) -> [[AnyClosureBox<T?>]],
+                                             boxes: [[AnyClosureBox<T?>]]) -> [[AnyClosureBox<T?>]] {
+    return caller(boxes);
+}
+
+export func consumeNestedAnyClosureArray<T>(boxes: [[AnyClosureBox<T?>]]) -> any {
+    return boxes[0][0].callback();
+}
+
+export func discardNestedAnyClosureArray<T>(boxes: [[AnyClosureBox<T?>]]) -> int {
+    return 1;
+}
+
+export func discardAnyClosureArray(boxes: [AnyCallback]) -> int {
+    return 1;
+}
+
+export func forwardAnyCallbackArray(boxes: [AnyCallback]) -> [AnyCallback] {
+    return boxes;
+}
+
+export func extractAnyCallback(boxes: [AnyCallback], index: int) -> AnyCallback {
+    return boxes[index];
+}

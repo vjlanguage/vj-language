@@ -1,0 +1,17 @@
+struct Envelope<T> {
+    value: T?,
+    history: [T?]?,
+}
+
+func makeEnvelope() -> Envelope<int> {
+    return Envelope { value: 41, history: [1, null, 3] };
+}
+
+func release() {
+    output value from makeEnvelope().value;
+    publish makeEnvelope().value as published;
+    artifact packaged from makeEnvelope().value;
+    output history from makeEnvelope().history;
+    publish makeEnvelope().history as historyPublished;
+    artifact historyPackaged from makeEnvelope().history;
+}

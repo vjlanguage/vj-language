@@ -1,0 +1,26 @@
+/// CAF Phase B: std.mailbox backed by actor-framework (CAF) actors.
+/// API: create/send/tryReceive/close. No actor/channel syntax.
+/// Submodule: third_party/vendor/actor-framework.
+
+import mailbox from "std.mailbox"
+
+func main() {
+    let left = mailbox.create()
+    let right = mailbox.create()
+    assert(mailbox.isMailbox(left), "left mailbox live")
+    assert(mailbox.isMailbox(right), "right mailbox live")
+
+    assert(mailbox.send(left, 1), "ping send")
+    assert(mailbox.send(right, 2), "pong send")
+    assert(mailbox.tryReceive(left) == 1, "ping receive")
+    assert(mailbox.tryReceive(right) == 2, "pong receive")
+    assert(mailbox.tryReceive(left) == null, "empty left is null")
+
+    assert(mailbox.close(left), "close left once")
+    assert(!mailbox.close(left), "double-close fails closed")
+    assert(!mailbox.send(left, 3), "send-after-close fails closed")
+    assert(!mailbox.isMailbox(left), "closed mailbox is not live")
+    assert(mailbox.close(right), "close right")
+
+    print("CAF-001 mailbox API shape ping/pong ok")
+}

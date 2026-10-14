@@ -1,0 +1,39 @@
+/// Regression: express/mod function wrappers should still work when handlers use
+/// the underlying split-module public types.
+
+import json from "std/json";
+import { App } from "vj-express/app";
+import { Request } from "vj-express/request";
+import { Response, sendJson } from "vj-express/response";
+import { dispatchRequest } from "vj-express/appServer";
+import { createApp, getRoute } from "vj-express/mod";
+
+mut routeCalls = 0;
+
+func handlePing(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    routeCalls = routeCalls + 1;
+    let body = json.object();
+    let _ = json.objectSet(body, "ok", true);
+    sendJson(res, body);
+}
+
+func makeHttpEvent(path: string) -> string {
+    return "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"" + path + "\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}";
+}
+
+func buildApp() -> App {
+    let app = createApp();
+    return getRoute(app, "/ping", handlePing);
+}
+
+func main() -> int {
+    routeCalls = 0;
+    let app = buildApp();
+    let handled = dispatchRequest(app, makeHttpEvent("/ping"));
+    assert(handled, "mod wrapper dispatch returns with split types");
+    assert(routeCalls == 1, "mod wrapper handler ran once with split types");
+    return 0;
+}
+

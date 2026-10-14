@@ -1,0 +1,41 @@
+/// LT-018.5: negative typed Map/Set behavior (unsupported keys, miss vs null).
+
+import collections from "std/collections";
+
+func main() -> int {
+    let mapId = collections.typedMapNew();
+
+    assert(!collections.typedMapSet(mapId, [1, 2], "x"), "reject array key");
+    assert(!collections.typedMapHas(mapId, [1, 2]), "has rejects array key");
+    let [badFound, badValue] = collections.typedMapTryGet(mapId, [1, 2]);
+    assert(badFound == false && badValue == null, "tryGet rejects array key");
+
+    assert(collections.typedMapSet(mapId, "slot", null), "store null");
+    let [foundNull, valueNull] = collections.typedMapTryGet(mapId, "slot");
+    assert(foundNull == true && valueNull == null, "present null != miss");
+
+    let [missFound, missValue] = collections.typedMapTryGet(mapId, "gone");
+    assert(missFound == false && missValue == null, "absent key");
+
+    assert(!collections.typedMapRemove(mapId, "gone"), "remove missing is false");
+    assert(collections.typedMapRemove(mapId, "slot"), "remove present");
+    assert(collections.typedMapLen(mapId) == 0, "empty after remove");
+
+    let setId = collections.typedSetNew();
+    assert(!collections.typedSetAdd(setId, ["no"]), "reject array set value");
+    assert(collections.typedSetAdd(setId, "ok"), "add scalar");
+    assert(!collections.typedSetAdd(setId, "ok"), "duplicate no-op false");
+    assert(!collections.typedSetRemove(setId, "missing"), "remove missing set");
+
+    assert(collections.typedMapFree(mapId), "free map");
+    assert(!collections.typedMapSet(mapId, "a", 1), "use-after-free set");
+    assert(collections.typedMapLen(mapId) == 0, "use-after-free len");
+    let [afterFreeFound, _] = collections.typedMapTryGet(mapId, "a");
+    assert(afterFreeFound == false, "use-after-free tryGet");
+
+    assert(collections.typedSetFree(setId), "free set");
+    assert(!collections.typedSetAdd(setId, "z"), "use-after-free set add");
+    assert(collections.typedSetLen(setId) == 0, "use-after-free set len");
+
+    return 0;
+}

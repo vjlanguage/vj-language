@@ -1,0 +1,39 @@
+/// @file 09StructPatternsTest.vj
+/// @brief Test struct pattern matching
+/// @category Basic Examples
+
+struct Point {
+    x: int,
+    y: int
+}
+
+struct Color {
+    r: int,
+    g: int,
+    b: int
+}
+
+func describePoint(p: Point) -> string {
+    // For now, return a default string since struct patterns in match aren't implemented yet
+    // This is a placeholder for when struct pattern matching is implemented
+    return "point"
+}
+
+func main() {
+    println("=== Struct Pattern Test ===\n")
+    
+    let p1 = Point { x: 0, y: 0 }
+    let p2 = Point { x: 10, y: 20 }
+    
+    println("Point 1: (" + str(p1.x) + ", " + str(p1.y) + ")")
+    println("Point 2: (" + str(p2.x) + ", " + str(p2.y) + ")")
+    
+    let c1 = Color { r: 255, g: 0, b: 0 }
+    println("\nColor: (" + str(c1.r) + ", " + str(c1.g) + ", " + str(c1.b) + ")")
+    
+    println("\n=== Struct Pattern Matching (TODO) ===")
+    println("Struct patterns in match expressions are not yet implemented")
+    println("This requires checking individual fields in the IR")
+    
+    println("\n=== Test Complete ===")
+}

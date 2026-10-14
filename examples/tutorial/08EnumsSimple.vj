@@ -1,0 +1,102 @@
+/// @file 08EnumsSimple.vj
+/// @brief Basic Enums and pattern matching (simplified)
+/// @category Basic Examples
+///
+/// This example demonstrates basic enum definitions and pattern matching.
+/// Simple enum (like C enums)
+enum Color {
+    Red,
+    Green,
+    Blue,
+    Yellow
+}
+
+/// Result enum
+enum Result {
+    Ok,
+    Error
+}
+
+/// Status enum
+enum Status {
+    Active,
+    Inactive,
+    Pending
+}
+
+/// Get color name using match
+func getColorName(color: Color) -> string {
+    return match color {
+        Color::Red => "Red",
+        Color::Green => "Green",
+        Color::Blue => "Blue",
+        Color::Yellow => "Yellow"
+    };
+}
+
+/// Check if result is ok
+func isOk(result: Result) -> bool {
+    return match result {
+        Result::Ok => true,
+        Result::Error => false
+    };
+}
+
+/// Get status message
+func getStatusMessage(status: Status) -> string {
+    return match status {
+        Status::Active => "System is running",
+        Status::Inactive => "System is stopped",
+        Status::Pending => "System is starting"
+    };
+}
+
+func main() {
+    // === Simple Enums ===
+    println("=== Simple Enums ===");
+    let color = Color::Blue;
+    // Match on simple enum
+    let colorName = getColorName(color);
+    println("Color: " + colorName);
+    // Test each color
+    println("\n=== All Colors ===");
+    let c1 = Color::Red;
+    println("Color 1: " + getColorName(c1));
+    let c2 = Color::Green;
+    println("Color 2: " + getColorName(c2));
+    let c3 = Color::Yellow;
+    println("Color 3: " + getColorName(c3));
+    // === Result Type ===
+    println("\n=== Result Type ===");
+    let okResult = Result::Ok;
+    let errorResult = Result::Error;
+    println("Is OK result ok? " + str(isOk(okResult)));
+    println("Is Error result ok? " + str(isOk(errorResult)));
+    // === Status Type ===
+    println("\n=== Status Type ===");
+    let status1 = Status::Active;
+    let status2 = Status::Inactive;
+    let status3 = Status::Pending;
+    println("Status 1: " + getStatusMessage(status1));
+    println("Status 2: " + getStatusMessage(status2));
+    println("Status 3: " + getStatusMessage(status3));
+    // === Pattern Matching in Match ===
+    println("\n=== Direct Pattern Matching ===");
+    let testColor = Color::Green;
+    match testColor {
+        Color::Red => println("Found red"),
+        Color::Green => println("Found green"),
+        Color::Blue => println("Found blue"),
+        Color::Yellow => println("Found yellow")
+    }
+
+    // === Wildcard Pattern ===
+    println("\n=== Wildcard Pattern ===");
+    let testResult = Result::Ok;
+    match testResult {
+        Result::Ok => println("Operation succeeded"),
+        _ => println("Operation failed")
+    }
+
+    println("\n=== Enum Tests Complete ===");
+}

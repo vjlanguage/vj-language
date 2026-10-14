@@ -1,0 +1,7 @@
+import { helperOnlyImplicitResult } from "./helperOnlyImplicitEntry";
+
+func main() -> int {
+    let value = helperOnlyImplicitResult()
+    assert(value == 42, "expected imported implicit local helper result")
+    return 0
+}

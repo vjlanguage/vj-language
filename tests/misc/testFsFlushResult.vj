@@ -1,0 +1,35 @@
+/// P3-01 filesystem resource boundary: flushResult preserves flush success.
+import fs from "std.fs"
+import { Result } from "std.result"
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-flush-result-", ".tmp")
+    let opened: Result<any, object> = fs.openResult(path, "w")
+    match opened {
+        Result::Ok(handle) => {
+            assert(fs.writeChunk(handle, "payload") == 7,
+                   "temporary file must accept the payload")
+            let flushed: Result<bool, object> = fs.flushResult(handle)
+            assert(match flushed {
+                Result::Ok(value) => value,
+                _ => false,
+            }, "open file must flush with Result::Ok(true)")
+            let closed: Result<bool, object> = fs.closeResult(handle)
+            assert(match closed {
+                Result::Ok(value) => value,
+                _ => false,
+            }, "flushed file must close successfully")
+        },
+        Result::Err(error) => {
+            assert(false, "temporary file must open before flushResult")
+        },
+        _ => {
+            assert(false, "openResult must produce a Result variant")
+        }
+    }
+
+    assert(fs.readChecked(path) == "payload", "flushResult must preserve file contents")
+    assert(fs.deleteChecked(path), "temporary file cleanup must succeed")
+    print("FS_FLUSH_RESULT_OK")
+    return 0
+}

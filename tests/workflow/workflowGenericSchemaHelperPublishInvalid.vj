@@ -1,0 +1,16 @@
+struct Order {
+    id: int,
+}
+
+struct Envelope<T> {
+    value: T,
+    history: [T],
+}
+
+func makeEnvelope(value: int) -> Envelope<Order> {
+    return Envelope { value: Order { id: value }, history: [Order { id: value }, Order { id: value + 1 }] };
+}
+
+func release() {
+    publish makeEnvelope("wrong") as published;
+}

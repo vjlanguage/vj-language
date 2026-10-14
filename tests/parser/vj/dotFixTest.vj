@@ -1,0 +1,13 @@
+// Testing import formats without double dots
+import std.io;
+import { PI, E, sin, cos } from "std.math";
+import { len, substr } from "std.string";
+import std.collections;
+import { connect, listen } from "std.net";
+
+func main() {
+    println("Testing imports with proper dots...");
+    let piVal = PI;
+    let strLen = len("hello");
+    println("Fixed!");
+}

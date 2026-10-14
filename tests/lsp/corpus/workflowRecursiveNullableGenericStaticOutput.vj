@@ -1,0 +1,8 @@
+struct Tree {
+    value: int?,
+    children: [Tree?]?,
+}
+
+func release() {
+    output selected from Tree { value: 41, children: [null] };
+}

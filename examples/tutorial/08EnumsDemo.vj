@@ -1,0 +1,73 @@
+/// @file 08EnumsDemo.vj
+/// @brief Comprehensive enum demonstration
+/// @category Basic Examples
+/// Simple enum without data
+enum Color {
+    Red,
+    Green,
+    Blue,
+    Yellow
+}
+
+/// Enum with different variant styles
+enum Message {
+    Quit,
+    Move,
+    Write,
+    ChangeColor
+}
+
+/// Direction enum
+enum Direction {
+    North,
+    South,
+    East,
+    West
+}
+
+impl Direction {
+    func opposite(self: Direction) -> Direction {
+        // Note: match expressions not yet supported in IR
+        // Returning North as placeholder
+        return Direction::North;
+    }
+
+    func name(self: Direction) -> string {
+        return "Direction";
+    }
+}
+
+func testBasicEnums() {
+    println("=== Basic Enum Usage ===");
+    // Assign enum values
+    let color1 = Color::Red;
+    let color2 = Color::Blue;
+    let color3 = Color::Green;
+    println("Created three color values");
+    // Enum values work in variables
+    let currentColor = Color::Yellow;
+    println("Current color assigned");
+}
+
+func testEnumInFunctions() {
+    println("\n=== Enums in Functions ===");
+    let msg = Message::Write;
+    println("Message created: Write");
+    let dir = Direction::North;
+    println("Direction created: North");
+}
+
+func main() {
+    println("=== VJ Language Enum Demo ===\n");
+    testBasicEnums();
+    testEnumInFunctions();
+    println("\n=== Implementation Status ===");
+    println("✓ Enum declarations");
+    println("✓ Enum variants (Type::Variant syntax)");
+    println("✓ Impl blocks for enums");
+    println("✓ Enum values in variables");
+    println("✓ Basic enum operations");
+    println("\n⚠ Pattern matching (match expressions) - parser ready, IR pending");
+    println("⚠ Enum variants with data - parser ready, runtime pending");
+    println("\nEnum demo complete!");
+}

@@ -1,0 +1,3 @@
+import { write } from "std.io"
+func unused() -> bool { return _vjJsonIsValid("{}"); }
+func main() -> int { write("JSON_PRIVATE_SIDE_EFFECT_SENTINEL"); return 42; }

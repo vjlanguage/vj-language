@@ -1,0 +1,8 @@
+// Negative contract: quoted and identifier object keys cannot be duplicated.
+
+func main() -> void {
+    let payload = { "name": 1, name: 2 }
+    return
+}
+
+main()

@@ -1,0 +1,13 @@
+import { enabled, setFlag } from "./paramExportNameCollisionHelper"
+
+func main() -> int {
+    assert(enabled(1, "feature"),
+           "imported enabled export keeps its spelled bool return")
+    assert(setFlag(1, true) == 2,
+           "imported bool parameter named enabled keeps its spelled type")
+    assert(setFlag(1, false) == 1,
+           "imported bool parameter remains a boolean at call sites")
+    return 0
+}
+
+main()

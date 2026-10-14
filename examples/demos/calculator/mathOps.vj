@@ -1,0 +1,57 @@
+// mathOps.vj — Basic arithmetic operations module
+// This file provides arithmetic functions used by the main program.
+
+/// Add two integers
+export func add(a: int, b: int) -> int {
+    return a + b;
+}
+
+/// Subtract two integers
+export func subtract(a: int, b: int) -> int {
+    return a - b;
+}
+
+/// Multiply two integers
+export func multiply(a: int, b: int) -> int {
+    return a * b;
+}
+
+/// Integer division (safe — returns 0 on divide by zero)
+export func divide(a: int, b: int) -> int {
+    if b == 0 {
+        println("Error: division by zero");
+        return 0;
+    }
+    return a / b;
+}
+
+/// Remainder / modulo
+export func modulo(a: int, b: int) -> int {
+    if b == 0 {
+        println("Error: modulo by zero");
+        return 0;
+    }
+    return a % b;
+}
+
+/// Compute the absolute value
+export func abs(x: int) -> int {
+    if x < 0 {
+        return 0 - x;
+    }
+    return x;
+}
+
+/// Compute power (base^exp) for non-negative exponents
+export func power(base: int, exp: int) -> int {
+    if exp < 0 {
+        return 0;
+    }
+    let mut result = 1;
+    mut n = 0;
+    while n < exp {
+        result = result * base;
+        n = n + 1;
+    }
+    return result;
+}

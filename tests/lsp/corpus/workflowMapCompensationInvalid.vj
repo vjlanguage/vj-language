@@ -1,0 +1,12 @@
+activity apply(value: any) -> int effect external;
+
+activity undo(value: any) effect external;
+
+func release() {
+    map item in records as normalized limit 1:
+        apply(item);
+        compensate:
+            undo(item);
+        compensate:
+            undo(item);
+}

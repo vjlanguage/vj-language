@@ -1,0 +1,20 @@
+/// P3-04 public std.fs.deleteResult effect propagation: Result-wrapped deletion is mutating and blocking.
+
+import std.fs as fs
+import { Result } from "std.result"
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-std-fs-delete-result-effect-", ".tmp")
+    let result: Result<bool, object> = fs.deleteResult(path)
+    let deleted = match result {
+        Result::Ok(value) => value,
+        Result::Err(error) => {
+            assert(false, "deleteResult must delete the real temporary file")
+            false
+        },
+        _ => false
+    }
+    assert(deleted, "deleteResult must report successful deletion")
+    assert(!fs.exists(path), "deleteResult must remove the file from the host filesystem")
+    return 0
+}

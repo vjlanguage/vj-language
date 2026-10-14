@@ -1,0 +1,5 @@
+import left from "./circularImportLeft.vj"
+
+export func rightValue() -> int {
+    return 2
+}

@@ -1,0 +1,8 @@
+import * as io from "std.io"
+
+func main() -> int {
+    io.write("typed-output:")
+    io.write("A\0B")
+    io.print("-complete")
+    return 0
+}

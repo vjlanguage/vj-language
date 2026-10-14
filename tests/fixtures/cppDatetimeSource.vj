@@ -1,0 +1,11 @@
+import { formatUtc, parseUtc } from "std.datetime"
+func main() -> int {
+    let epoch = formatUtc(0, "%Y-%m-%d %H:%M:%S")
+    if epoch != "1970-01-01 00:00:00" { return 1; }
+    let previous = parseUtc("1969-12-31 23:59:59", "%Y-%m-%d %H:%M:%S") ?? 0
+    if previous != -1 { return 2; }
+    if parseUtc("2023-02-29", "%Y-%m-%d") != null { return 3; }
+    let missing = parseUtc("2023-02-29", "%Y-%m-%d") ?? 42
+    if missing != 42 { return 4; }
+    return 42;
+}

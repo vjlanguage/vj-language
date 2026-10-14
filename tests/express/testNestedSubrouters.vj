@@ -1,0 +1,111 @@
+/// Test nested sub-routers
+/// Tests the ability to mount sub-routers on sub-routers (e.g., /api/v1/users)
+
+import string from "std/string";
+import { Request } from "vj-express/request";
+import { Response } from "vj-express/response";
+import { Router, createRouter, routeRecordCount } from "vj-express/routerCore";
+import { addRouteFn, useRouter } from "vj-express/router";
+import { createApp } from "vj-express/app";
+import { appUseRouter } from "vj-express/appRoutes";
+import {
+    mountedRouterCount, mountedRouterPrefixAt, mountedRouterRouteCountAt,
+    mountedRouterParamHandlerCountAt
+} from "vj-express/routerCore";
+
+/// Handler for users list
+func usersListHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+/// Handler for get user by id
+func usersGetHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+/// Handler for v1 info
+func v1InfoHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+/// Handler for API health
+func apiHealthHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected, label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+/// Create users sub-router
+func createUsersRouter() -> Router {
+    mut r = createRouter();
+    r = addRouteFn(r, "GET", "/list", usersListHandler);
+    r = addRouteFn(r, "GET", "/:id", usersGetHandler);
+    return r;
+}
+
+/// Create API v1 sub-router with nested users router
+func createApiV1Router() -> Router {
+    mut r = createRouter();
+
+    // Mount users router at /users prefix
+    let users = createUsersRouter();
+    r = useRouter(r, "/users", users);
+
+    // Add direct v1 routes
+    r = addRouteFn(r, "GET", "/info", v1InfoHandler);
+
+    return r;
+}
+
+/// Main API router with v1 sub-router
+func createApiRouter() -> Router {
+    mut r = createRouter();
+
+    // Mount v1 router at /v1 prefix
+    let v1 = createApiV1Router();
+    r = useRouter(r, "/v1", v1);
+
+    // Add direct API routes
+    r = addRouteFn(r, "GET", "/health", apiHealthHandler);
+
+    return r;
+}
+
+func main() -> int {
+    let users = createUsersRouter();
+    expectEqualInt("users router route count", routeRecordCount(users), 2);
+    expectEqualInt("users router mounted-router count", mountedRouterCount(users), 0);
+
+    let v1 = createApiV1Router();
+    expectEqualInt("v1 router direct+mounted route count", routeRecordCount(v1), 3);
+    expectEqualInt("v1 mounted-router count", mountedRouterCount(v1), 1);
+    expectEqual("v1 mounted prefix", mountedRouterPrefixAt(v1, 0), "/users");
+    expectEqualInt("v1 mounted route count", mountedRouterRouteCountAt(v1, 0), 2);
+    expectEqualInt("v1 mounted param-handler count", mountedRouterParamHandlerCountAt(v1, 0), 0);
+
+    let api = createApiRouter();
+    expectEqualInt("api router direct+mounted route count", routeRecordCount(api), 4);
+    expectEqualInt("api mounted-router count", mountedRouterCount(api), 1);
+    expectEqual("api mounted prefix", mountedRouterPrefixAt(api, 0), "/v1");
+    expectEqualInt("api mounted route count", mountedRouterRouteCountAt(api, 0), 3);
+    expectEqualInt("api mounted param-handler count", mountedRouterParamHandlerCountAt(api, 0), 0);
+
+    mut app = createApp();
+    app = appUseRouter(app, "/api", api);
+    expectEqualInt("app mounted-router count", mountedRouterCount(app.router), 1);
+    expectEqual("app mounted prefix", mountedRouterPrefixAt(app.router, 0), "/api");
+    expectEqualInt("app mounted route count", mountedRouterRouteCountAt(app.router, 0), 4);
+    expectEqualInt("app mounted param-handler count", mountedRouterParamHandlerCountAt(app.router, 0), 0);
+    return 0;
+}
+

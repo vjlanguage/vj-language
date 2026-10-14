@@ -1,0 +1,135 @@
+import db from "std.db"
+import { Database, SqlValue } from "std.db"
+import { Header, Request, Response } from "std.http"
+import { JsonField, JsonValue } from "std.jsonValue"
+import json from "std.json"
+import { PathParameter, Route } from "std.httpRouter"
+import url from "std.url"
+import strings from "std.string"
+
+const PUBLIC_POST: string = "(posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP))"
+
+func text(value: SqlValue) -> string {
+    match value {
+        SqlValue::String(value) => { return value; }
+        SqlValue::Integer(value) => { return strings.fromInt(value); }
+        SqlValue::Bool(value) => {
+            if value { return "true"; }
+            return "false";
+        }
+        SqlValue::Float(value) => { return json.stringifyValue(JsonValue::Float(value)); }
+        SqlValue::Null => { return ""; }
+    }
+}
+
+func integer(value: SqlValue) -> int {
+    match value {
+        SqlValue::Integer(value) => { return value; }
+        _ => { return 0; }
+    }
+}
+
+func field(key: string, value: string) -> JsonField {
+    return JsonField { key: key, value: JsonValue::String(value) }
+}
+
+func errorResponse(status: int, code: string, message: string) -> Response {
+    return Response {
+        status: status,
+        headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
+        body: json.stringifyValue(JsonValue::Object([
+            field("error", code),
+            field("message", message),
+        ])),
+    }
+}
+
+func queryValue(request: Request, name: string) -> string {
+    let values = url.getAll(url.parseQuery(request.query), name)
+    if values.length == 0 { return ""; }
+    mut value = ""
+    mut index = 0
+    while index < values.length {
+        if index > 0 { value = strings.concat(value, ","); }
+        value = strings.concat(value, values[index])
+        index = index + 1
+    }
+    return value
+}
+
+func queryInteger(request: Request, name: string, fallback: int) -> int {
+    let values = url.getAll(url.parseQuery(request.query), name)
+    if values.length != 1 { return fallback; }
+    return url.positiveQueryInteger(values[0], fallback)
+}
+
+func summary(row: [SqlValue]) -> JsonValue {
+    return JsonValue::Object([
+        field("id", text(row[0])),
+        field("title", text(row[1])),
+        field("slug", text(row[2])),
+        field("excerpt", text(row[3])),
+        field("published_at", text(row[4])),
+        field("author_username", text(row[5])),
+        field("author_display_name", text(row[6])),
+        field("cover_media_id", text(row[7])),
+        field("cover_storage_path", text(row[8])),
+        field("cover_alt_text", text(row[9])),
+        field("cover_mime_type", text(row[10])),
+        field("updated_at", text(row[11])),
+    ])
+}
+
+func searchSql() -> string {
+    return "WITH params AS (SELECT CAST(? AS INTEGER) AS requested, CAST(? AS INTEGER) AS size), matched AS MATERIALIZED ( SELECT posts.id, COALESCE(posts.published_at, posts.created_at) AS sort_key FROM posts WHERE (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) AND (posts.title LIKE ? OR posts.excerpt LIKE ? OR posts.body_source LIKE ? OR posts.body_html LIKE ?) ), totals AS (SELECT COUNT(*) AS total FROM matched), stats AS (SELECT total, MAX(1, CASE WHEN total > 0 THEN 1 + (total - 1) / size ELSE 1 END) AS pages, MIN(requested, MAX(1, CASE WHEN total > 0 THEN 1 + (total - 1) / size ELSE 1 END)) AS page FROM totals CROSS JOIN params), selected AS MATERIALIZED (SELECT id, sort_key FROM matched ORDER BY sort_key DESC, id ASC LIMIT (SELECT size FROM params) OFFSET (SELECT (page - 1) * size FROM stats CROSS JOIN params)) SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(posts.updated_at, ''), stats.total, stats.page, stats.pages FROM stats LEFT JOIN selected ON 1 LEFT JOIN posts ON posts.id = selected.id LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id ORDER BY selected.sort_key DESC, selected.id ASC"
+}
+
+func searchParameters(pattern: string, pageSize: int, page: int) -> [SqlValue] {
+    return [SqlValue::Integer(page), SqlValue::Integer(pageSize), SqlValue::String(pattern), SqlValue::String(pattern), SqlValue::String(pattern), SqlValue::String(pattern)]
+}
+
+func response(rows: [[SqlValue]], query: string, page: int, pageSize: int, total: int) -> Response {
+    mut totalPages = 1
+    if total > 0 { totalPages = 1 + (total - 1) / pageSize; }
+    mut items: [JsonValue] = []
+    for row in rows {
+        match row[0] {
+            SqlValue::Null => {}
+            _ => { items.append(summary(row)); }
+        }
+    }
+    let payload = JsonValue::Object([
+        field("query", query),
+        JsonField { key: "items", value: JsonValue::Array(items) },
+        field("page", strings.fromInt(page)),
+        field("page_size", strings.fromInt(pageSize)),
+        field("total_items", strings.fromInt(total)),
+        field("total_pages", strings.fromInt(totalPages)),
+    ])
+    return Response {
+        status: 200,
+        headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
+        body: json.stringifyValue(payload),
+    }
+}
+
+async func handleSearch(database: Database, request: Request) -> Response {
+    let query = strings.trim(queryValue(request, "q"))
+    if query == "" {
+        return errorResponse(400, "invalid_query", "Search query is required.")
+    }
+    let pattern = strings.concat("%", strings.concat(query, "%"))
+    mut pageSize = queryInteger(request, "limit", 10)
+    if pageSize > 50 { pageSize = 50; }
+    let requestedPage = queryInteger(request, "page", 1)
+    let rows = await db.query(database, searchSql(), searchParameters(pattern, pageSize, requestedPage))
+    return response(rows, query, integer(rows[0][13]), pageSize, integer(rows[0][12]))
+}
+
+export func publicSearchRoutes(database: Database) -> [Route] {
+    return [Route {
+        method: "GET",
+        pattern: "/api/search",
+        handler: (request: Request, _parameters: [PathParameter]) => handleSearch(database, request),
+    }]
+}

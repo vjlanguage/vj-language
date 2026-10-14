@@ -1,0 +1,10 @@
+import { BoxAlias, buildBox } from "./genericAliasReexportModule"
+
+func main() -> int {
+    let box: BoxAlias<int> = buildBox(7)
+    assert(box.convert<int>(9) == 9, "re-exported alias explicit method mismatch")
+    assert(box.convert() == 7, "re-exported alias default method mismatch")
+    return 0
+}
+
+main()

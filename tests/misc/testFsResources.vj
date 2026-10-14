@@ -1,0 +1,27 @@
+import fs from "std.fs"
+import path from "std.path"
+
+func main() -> int {
+    let tempRoot = fs.tempDir("vj-fs-")
+    assert(tempRoot != "", "tempDir should create a unique directory")
+    assert(fs.isDir(tempRoot), "tempDir result should be a directory")
+
+    let nested = path.join(tempRoot, "nested/deeper")
+    assert(fs.mkdirAll(nested), "mkdirAll should create missing parents")
+    assert(fs.mkdirAll(nested), "mkdirAll should accept an existing directory")
+
+    let file = fs.tempFile("vj-file-", ".tmp")
+    assert(file != "", "tempFile should create a unique file")
+    assert(fs.isFile(file), "tempFile result should be a file")
+    assert(fs.write(file, "hello"), "write should persist temporary file content")
+    assert(fs.read(file) == "hello", "read should return temporary file content")
+    assert(fs.permissions(file) >= 0, "permissions should read a portable mode")
+    assert(fs.setPermissions(file, 0x180), "setPermissions should apply owner read/write bits")
+    assert(len(fs.listDir(tempRoot)) == 1, "listDir should expose the nested directory")
+
+    assert(fs.delete(file), "delete should remove the temporary file")
+    assert(fs.delete(nested), "delete should remove an empty nested directory")
+    assert(fs.delete(path.join(tempRoot, "nested")), "delete should remove the parent directory")
+    assert(fs.delete(tempRoot), "delete should remove the temporary directory")
+    return 0
+}

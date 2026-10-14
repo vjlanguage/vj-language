@@ -1,0 +1,17 @@
+struct Payload {
+    value: int,
+}
+
+struct Envelope {
+    payload: Payload,
+}
+
+func makeEnvelope() -> Envelope {
+    return Envelope { payload: Payload { value: 41 } };
+}
+
+func release() {
+    output result from makeEnvelope().payload;
+    publish makeEnvelope().payload as published;
+    artifact packaged from makeEnvelope().payload;
+}

@@ -1,0 +1,38 @@
+#include "vj/workflow_native.hpp"
+
+#include <cassert>
+#include <cstring>
+
+extern "C" const VjWorkflowNativeProgram* vj_workflow_native_generated_program(void);
+
+namespace {
+
+bool emit_artifact(void*, const char* name, size_t name_length,
+                   const VjWorkflowArgumentSpec* value) {
+    return name != nullptr && name_length == 8 && std::memcmp(name, "packaged", 8) == 0 &&
+           value != nullptr && value->kind == VJ_WORKFLOW_ARGUMENT_BOOLEAN &&
+           value->boolean_value;
+}
+
+}  // namespace
+
+int main() {
+    const auto* program = vj_workflow_native_generated_program();
+    assert(program != nullptr && program->abi_version == VJ_WORKFLOW_NATIVE_ABI_VERSION &&
+           program->operation_count == 1);
+    const auto& artifact = program->operations[0];
+    assert(artifact.kind == VJ_WORKFLOW_OPERATION_ARTIFACT && artifact.binding_length == 8 &&
+           std::memcmp(artifact.binding, "packaged", 8) == 0 && artifact.argument_count == 1 &&
+           artifact.arguments[0].kind == VJ_WORKFLOW_ARGUMENT_BOOLEAN &&
+           artifact.arguments[0].boolean_value);
+    VjWorkflowHostCallbacks callbacks{};
+    callbacks.emit_artifact = emit_artifact;
+    VjWorkflowNativeInstance* instance =
+        vj_workflow_native_instance_create(program, 1, &callbacks);
+    assert(instance != nullptr);
+    const VjWorkflowNativeExecutionResult result = vj_workflow_native_instance_start(instance);
+    assert(result.status == VJ_WORKFLOW_RUNTIME_SUCCEEDED &&
+           result.failed_operation_id == VJ_WORKFLOW_INVALID_ID);
+    vj_workflow_native_instance_destroy(instance);
+    return 0;
+}

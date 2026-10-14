@@ -1,0 +1,15 @@
+import fs from "std/fs";
+import string from "std/string";
+import time from "std/time";
+
+func main() -> int {
+    let path = "tests/express/fixtures/mod_static_fixture.txt";
+    let modifiedAt = fs.lastModified(path);
+    let httpDate = time.formatUtc(modifiedAt, "%a, %d %b %Y %H:%M:%S GMT");
+    let parsed = time.parseUtc(httpDate, "%a, %d %b %Y %H:%M:%S GMT");
+
+    assert(modifiedAt > 0);
+    assert(string.indexOf(httpDate, "GMT") >= 0);
+    assert(parsed == modifiedAt);
+    return 0;
+}

@@ -1,0 +1,26 @@
+/// VJLANG-LT-043.5: Stage Five compatibility fixture — canonical camelCase APIs.
+/// Proves the supported migration target surface (not a snake_case alias lane).
+import fs from "std.fs"
+import string from "std.string"
+import task from "std.task"
+
+func sampleWork() -> int {
+    return 7
+}
+
+func main() -> int {
+    // Canonical camelCase stdlib / task surface that migrations must preserve.
+    assert(string.str(sampleWork()) == "7", "043.5 string.str remains camelCase API")
+    assert(fs.exists("VERSION") || fs.exists("build.zig"), "043.5 fs.exists camelCase API")
+
+    let handle: any = task.spawn(sampleWork)
+    assert(task.waitFor(handle, 200) == 7, "043.5 task.waitFor camelCase API")
+    assert(task.close(handle), "043.5 task.close camelCase API")
+
+    // Document that snake_case aliases are not the migration target.
+    // (No snake_case helper is defined or imported here on purpose.)
+    println("STAGE5_COMPAT camelCase=ok aliases=rejected exit=0")
+    return 0
+}
+
+main()

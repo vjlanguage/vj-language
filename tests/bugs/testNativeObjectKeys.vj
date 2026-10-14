@@ -1,0 +1,17 @@
+import json from "std/json";
+import string from "std/string";
+
+func main() -> int {
+    let obj = json.parseObject("{\"Host\":\"127.0.0.1\",\"Accept\":\"*/*\"}");
+    let keys = json.objectKeys(obj);
+    assert(len(keys) == 2, "objectKeys returns both header names");
+    let first = keys[0];
+    let second = keys[1];
+    let fields = json.objectStringFields(obj);
+    assert(len(fields) == 2, "objectStringFields walks keyed object");
+    let host = json.readObjectString(obj, "Host");
+    assert(string.len(host) > 0, "header value readable");
+    let _ = first;
+    let _ = second;
+    return 0;
+}

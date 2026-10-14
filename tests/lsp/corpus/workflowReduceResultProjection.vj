@@ -1,0 +1,39 @@
+struct Payload {
+    value: int,
+}
+
+struct Order {
+    id: int,
+}
+
+struct Envelope<T> {
+    value: T,
+    history: [T],
+}
+
+activity mapPayload(value: any) -> Payload effect external;
+
+activity reducePayload(left: Payload, right: Payload) -> Payload effect local {
+    return left;
+}
+
+activity mapEnvelope(value: any) -> Envelope<Order> effect external;
+
+activity reduceEnvelope(left: Envelope<Order>, right: Envelope<Order>) -> Envelope<Order> effect local {
+    return left;
+}
+
+func release() {
+    map item in records as payloadValues:
+        mapPayload(item);
+    reduce payloadValues with reducePayload as totalPayload
+    output reducedPayloadValue from totalPayload.value;
+    publish totalPayload.value as publishedReducedPayloadValue;
+    artifact packagedReducedPayloadValue from totalPayload.value;
+    map item in records as envelopeValues:
+        mapEnvelope(item);
+    reduce envelopeValues with reduceEnvelope as totalEnvelope
+    output reducedEnvelopeId from totalEnvelope.value.id;
+    publish totalEnvelope.value.id as publishedReducedEnvelopeId;
+    artifact packagedReducedEnvelopeId from totalEnvelope.value.id;
+}

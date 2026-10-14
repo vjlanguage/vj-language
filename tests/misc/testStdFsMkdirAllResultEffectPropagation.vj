@@ -1,0 +1,24 @@
+/// P3-04 public std.fs.mkdirAllResult effect propagation: Result-wrapped creation is mutating and blocking.
+
+import std.fs as fs
+import { Result } from "std.result"
+
+func main() -> int {
+    let root = fs.tempDirChecked("vj-std-fs-mkdir-all-result-effect-")
+    let nested = root + "/one/two"
+    let result: Result<bool, object> = fs.mkdirAllResult(nested)
+    let didCreate = match result {
+        Result::Ok(value) => value,
+        Result::Err(error) => {
+            assert(false, "mkdirAllResult must produce Result::Ok")
+            false
+        },
+        _ => false
+    }
+    assert(didCreate, "mkdirAllResult must report a real directory-tree creation")
+    assert(fs.isDir(nested), "mkdirAllResult must leave a real directory at the nested path")
+    assert(fs.deleteChecked(nested), "the nested directory must be removed")
+    assert(fs.deleteChecked(root + "/one"), "the intermediate directory must be removed")
+    assert(fs.deleteChecked(root), "the temporary root directory must be removed")
+    return 0
+}

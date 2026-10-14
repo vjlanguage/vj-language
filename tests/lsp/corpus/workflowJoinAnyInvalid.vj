@@ -1,0 +1,6 @@
+activity primary() effect local {}
+
+func release() {
+    join any:
+        primary
+}

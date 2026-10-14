@@ -1,0 +1,16 @@
+import { ImportedEnvelope as Envelope } from "./workflowImportedGenericSchema"
+
+struct Order {
+    id: int,
+}
+
+activity consume(value: Order) effect external;
+
+func release() {
+    input payload: Envelope<Order>;
+    input position: string;
+    consume() with (payload.history[position]);
+    output selected from payload.history[position];
+    publish payload.history[position] as published;
+    artifact packaged from payload.history[position];
+}

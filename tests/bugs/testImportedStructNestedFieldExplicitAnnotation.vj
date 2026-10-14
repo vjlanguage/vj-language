@@ -1,0 +1,12 @@
+import { App, createApp } from "vj-express/app";
+
+func main() -> int {
+    let app: App = createApp();
+    let middlewareCount = app.middleware.count;
+    let errorMiddlewareCount = app.errorMiddleware.count;
+
+    assert(middlewareCount == 0, "explicit imported App keeps middleware count");
+    assert(errorMiddlewareCount == 0, "explicit imported App keeps error middleware count");
+    return 0;
+}
+

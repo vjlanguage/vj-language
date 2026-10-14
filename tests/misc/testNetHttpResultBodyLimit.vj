@@ -1,0 +1,50 @@
+/// B05: public body-returning entrypoints reject a response above the 1 MiB limit.
+import { Result } from "std.result"
+import std.net as net
+
+func main() -> int {
+    let getUrl = "http://127.0.0.1:18125/body-too-large"
+    let getResult = net.httpGetResult(getUrl)
+    match getResult {
+        Result::Err(error) => {
+            assert(error.domain == "net" &&
+                error.code == "transport" &&
+                error.operation == "httpGet" &&
+                error.url == getUrl &&
+                error.message == "HTTP GET failed: response body is too large (" + getUrl + ")")
+        },
+        Result::Ok(_) => { return 2 },
+        _ => { return 3 },
+    }
+
+    let postUrl = "http://127.0.0.1:18125/post-body-too-large"
+    let postResult = net.httpPostResult(postUrl, "payload", "text/plain")
+    match postResult {
+        Result::Err(error) => {
+            assert(error.domain == "net" &&
+                error.code == "transport" &&
+                error.operation == "httpPost" &&
+                error.url == postUrl &&
+                error.message == "HTTP POST failed: response body is too large (" + postUrl + ")")
+        },
+        Result::Ok(_) => { return 2 },
+        _ => { return 3 },
+    }
+
+    let requestUrl = "http://127.0.0.1:18125/request-body-too-large"
+    let requestResult = net.httpRequestResult(
+        "PUT", requestUrl, "", "payload")
+    match requestResult {
+        Result::Err(error) => {
+            assert(error.domain == "net" &&
+                error.code == "transport" &&
+                error.operation == "httpRequest" &&
+                error.url == requestUrl &&
+                error.message == "HTTP request failed: response body is too large (" + requestUrl + ")")
+        },
+        Result::Ok(_) => { return 2 },
+        _ => { return 3 },
+    }
+
+    return 0
+}

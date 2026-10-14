@@ -1,0 +1,12 @@
+export enum ImportedSignal<T> {
+    Empty,
+    Value(T)
+}
+
+export func makeValue() -> ImportedSignal<int> {
+    return ImportedSignal::Value(11);
+}
+
+export func makeEmpty() -> ImportedSignal<int> {
+    return ImportedSignal::Empty;
+}

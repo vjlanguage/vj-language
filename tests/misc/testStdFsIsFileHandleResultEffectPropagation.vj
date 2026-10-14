@@ -1,0 +1,32 @@
+/// P3-04 public std.fs.isFileHandleResult effect propagation: registry kind observation is explicit.
+
+import std.fs as fs
+import { Result } from "std.result"
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-std-fs-is-file-handle-result-effect-", ".tmp")
+    let opened: Result<any, object> = fs.openResult(path, "w+")
+    match opened {
+        Result::Ok(handle) => {
+            let file_state: Result<bool, object> = fs.isFileHandleResult(handle)
+            assert(match file_state {
+                Result::Ok(value) => value,
+                _ => false,
+            }, "isFileHandleResult must observe a file handle")
+            assert(fs.close(handle), "isFileHandleResult fixture handle must close")
+            let closed_state: Result<bool, object> = fs.isFileHandleResult(handle)
+            assert(match closed_state {
+                Result::Ok(value) => value,
+                _ => false,
+            }, "isFileHandleResult must retain a closed file handle kind")
+        },
+        Result::Err(error) => {
+            assert(false, "temporary file must open before isFileHandleResult test")
+        },
+        _ => {
+            assert(false, "openResult must produce a Result variant")
+        }
+    }
+    assert(fs.deleteChecked(path), "the temporary file must be removed")
+    return 0
+}

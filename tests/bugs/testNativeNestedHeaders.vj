@@ -1,0 +1,13 @@
+import json from "std/json";
+import string from "std/string";
+
+func main() -> int {
+    let event = "{\"headers\":{\"Host\":\"127.0.0.1\"}}";
+    let parsed = json.parseObject(event);
+    let headers = json.readObjectObject(parsed, "headers");
+    let fields = json.objectStringFields(headers);
+    let field = fields[0];
+    let value = field.value;
+    assert(string.len(value) > 0, "nested JSON header value must remain a non-empty string");
+    return 0;
+}

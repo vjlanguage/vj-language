@@ -1,0 +1,12 @@
+/// P3-01 ignored-result policy: an explicit `_` binding consumes a Result.
+
+import { Result } from "std.result"
+
+func produceResult() -> Result<int, string> {
+    return Result::Err("retry")
+}
+
+func main() -> int {
+    let _ = produceResult()
+    return 0
+}

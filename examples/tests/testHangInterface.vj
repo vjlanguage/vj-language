@@ -1,0 +1,8 @@
+// Test - just interface
+interface Comparable {
+    compare: func(other: int) -> int;
+}
+
+func main() {
+    println("OK");
+}

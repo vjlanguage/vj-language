@@ -1,0 +1,23 @@
+import process from "std.process"
+import { Option } from "std.result"
+
+func main() -> int {
+    let missing: any = process.spawn("/nonexistent/vj-process-missing-xyz", [])
+    assert(!process.isProcess(missing), "missing program must not yield a process")
+
+    let missingRun: any = process.run("/nonexistent/vj-process-missing-xyz", [])
+    assert(missingRun == null, "failed run must return null status")
+
+    assert(!process.isProcess(null), "null is not a process")
+    assert(!process.isProcess(123), "integers are not process handles")
+    assert(!process.close(null), "close must reject non-process values")
+    assert(!process.terminate(null), "terminate must reject non-process values")
+    assert(!process.kill(null), "kill must reject non-process values")
+    let invalidFrame = process.receiveFrame(null, 0, 1024)
+    assert(match invalidFrame {
+        Option::None => true,
+        _ => false,
+    }, "receiveFrame must reject non-process values with Option::None")
+    assert(process.waitFor(null, 0) == null, "waitFor must reject non-process values")
+    return 0
+}

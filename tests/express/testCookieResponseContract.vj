@@ -1,0 +1,109 @@
+/// Regression: response cookies are safe, option-aware, and can emit multiple
+/// Set-Cookie header lines through the real response send path.
+
+import string from "std/string";
+import net from "std/net";
+import {
+    App, Request, Response, createApp, getRoute
+} from "vj-express/mod";
+import { dispatchRequest } from "vj-express/appServer";
+import {
+    CookieOptions,
+    clearCookie,
+    createResponse,
+    getHeader,
+    redirect,
+    sendText,
+    setCookie,
+    setCookieWithOptions,
+} from "vj-express/response";
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectContains(label: string, actual: string, needle: string) -> void {
+    expectTrue(label, string.indexOf(actual, needle) >= 0);
+}
+
+func expectNotContains(label: string, actual: string, needle: string) -> void {
+    expectTrue(label, string.indexOf(actual, needle) < 0);
+}
+
+func cookieHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    mut response = res;
+    response = setCookie(response, "sid", "abc123");
+    response = setCookie(response, "theme", "dark");
+    sendText(response, "ok");
+}
+
+func buildApp() -> App {
+    let app = createApp();
+    return getRoute(app, "/cookies", cookieHandler);
+}
+
+func main() -> int {
+    let res0 = createResponse(46, 10);
+    let res1 = setCookie(res0, "sid", "abc123");
+    let header1 = getHeader(res1, "set-cookie");
+    expectContains("default cookie includes value", header1, "sid=abc123");
+    expectContains("default cookie includes path", header1, "Path=/");
+    expectContains("default cookie is httpOnly", header1, "HttpOnly");
+    expectContains("default cookie sameSite", header1, "SameSite=Lax");
+
+    let opts = CookieOptions {
+        path: "/admin",
+        domain: "example.com",
+        maxAge: 3600,
+        secure: true,
+        httpOnly: false,
+        sameSite: "Strict"
+    };
+    let res2 = setCookieWithOptions(res1, "token", "xyz", opts);
+    let header2 = getHeader(res2, "Set-Cookie");
+    expectContains("multiple cookies keep first cookie", header2, "sid=abc123");
+    expectContains("multiple cookies append second cookie line", header2, "Set-Cookie: token=xyz");
+    expectContains("option cookie path", header2, "Path=/admin");
+    expectContains("option cookie domain", header2, "Domain=example.com");
+    expectContains("option cookie max age", header2, "Max-Age=3600");
+    expectContains("option cookie secure", header2, "Secure");
+    expectContains("option cookie strict sameSite", header2, "SameSite=Strict");
+
+    let resBad = setCookie(res2, "bad\nname", "oops");
+    let badHeader = getHeader(resBad, "Set-Cookie");
+    expectNotContains("invalid cookie name is ignored", badHeader, "oops");
+
+    let insecureNone = CookieOptions {
+        path: "/",
+        domain: "",
+        maxAge: -1,
+        secure: false,
+        httpOnly: true,
+        sameSite: "None"
+    };
+    let resBadNone = setCookieWithOptions(res2, "cross", "site", insecureNone);
+    let badNoneHeader = getHeader(resBadNone, "Set-Cookie");
+    expectNotContains("SameSite=None without Secure is ignored", badNoneHeader, "cross=site");
+
+    let res3 = clearCookie(res2, "sid");
+    let header3 = getHeader(res3, "Set-Cookie");
+    expectContains("clear cookie appends max-age zero", header3, "Set-Cookie: sid=; Path=/; Max-Age=0");
+
+    let _ = net.responseReset(46, 12);
+    let resRedirect0 = createResponse(46, 12);
+    let resRedirect1 = setCookie(resRedirect0, "sid", "redirect123");
+    expectTrue("cookie plus redirect send succeeds", redirect(resRedirect1, "/admin"));
+    let redirectHeaders = net.responseHeaders(46, 12);
+    expectContains("cookie plus redirect keeps location header", redirectHeaders, "Location: /admin");
+    expectContains("cookie plus redirect keeps set-cookie header", redirectHeaders, "Set-Cookie: sid=redirect123");
+
+    let event = "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"/cookies\",\"query\":\"\",\"body\":\"\",\"headers\":{},\"conn_id\":11,\"server_id\":46}";
+    let dispatched = dispatchRequest(buildApp(), event);
+    expectTrue("cookie dispatch succeeds", dispatched);
+    let sentHeaders = net.responseHeaders(46, 11);
+    expectContains("sent headers include first cookie", sentHeaders, "Set-Cookie: sid=abc123");
+    expectContains("sent headers include second cookie", sentHeaders, "Set-Cookie: theme=dark");
+
+    return 0;
+}

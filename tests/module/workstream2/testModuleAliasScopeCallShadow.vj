@@ -1,0 +1,12 @@
+import aliasSupport from "./moduleAliasSupport";
+
+func aliasSupportValue() -> int {
+    return -1
+}
+
+func main() -> int {
+    let value = aliasSupport::aliasSupportValue();
+    assert(value == 42,
+           "module namespace scope-access calls must not fall back to same-name local functions");
+    return 0;
+}

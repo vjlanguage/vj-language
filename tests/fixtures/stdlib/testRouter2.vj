@@ -1,0 +1,17 @@
+/// NON-GA QUARANTINE: internal fixture module.
+/// Fixture-only exports in this file stay outside public stdlib entrypoints and the Stage 9 GA naming scope.
+export struct Router2 {
+    data: string
+}
+
+export func r2TestContains(haystack: string, needle: string) -> bool {
+    return string.contains(haystack, needle);
+}
+
+export func r2TestContains2(haystack: string, needle: string) -> string {
+    let r = string.contains(haystack, needle);
+    if r {
+        return "YES";
+    }
+    return "NO";
+}

@@ -1,0 +1,17 @@
+/// P3-01 filesystem boundary: append failure is a structured Err payload.
+import { Result } from "std.result"
+import std.fs as fs
+import std.json as json
+
+func main() -> int {
+    let result: Result<bool, object> = fs.appendResult(
+        "/vj/path/that/does/not/exist/append.txt", "payload")
+    return match result {
+        Result::Err(error) =>
+            json.objectGetString(error as any, "domain") == "fs" &&
+            json.objectGetString(error as any, "code") == "notFound" &&
+            json.objectGetString(error as any, "operation") == "append" ? 0 : 1,
+        Result::Ok(_) => 2,
+        _ => 3,
+    }
+}

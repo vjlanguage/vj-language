@@ -1,0 +1,13 @@
+export enum ImportedShape<T, U> {
+    Pair(T, U),
+    Named { value: T, count: U },
+    Empty
+}
+
+export func makePair() -> ImportedShape<int, string> {
+    return ImportedShape::Pair(7, "pair");
+}
+
+export func makeNamed() -> ImportedShape<int, int> {
+    return ImportedShape::Named(4, 5);
+}

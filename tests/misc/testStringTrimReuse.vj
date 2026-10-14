@@ -1,0 +1,14 @@
+import string from "std.string";
+
+func main() -> int {
+    for i in 0..300 {
+        assert(string.trim("content-type") == "content-type", "unchanged header");
+        assert(string.trim("") == "", "empty string");
+        assert(string.trim("中文") == "中文", "unchanged Unicode");
+        assert(string.trim(" \tvalue\r\n") == "value", "ASCII whitespace");
+        assert(string.trim(" 中文 ") == "中文", "Unicode content");
+    }
+    return 0;
+}
+
+main();

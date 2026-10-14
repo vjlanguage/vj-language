@@ -1,0 +1,5 @@
+func release() {
+    input payload: object;
+    input field: int;
+    output selected from payload[field].value;
+}

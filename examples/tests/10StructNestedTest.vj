@@ -1,0 +1,40 @@
+/// @file 10StructNestedTest.vj
+/// @brief Test nested struct field access
+/// @category Basic Examples
+
+struct Point {
+    x: float,
+    y: float
+}
+
+struct Person {
+    name: string,
+    age: int,
+    location: Point
+}
+
+func main() {
+    println("Testing nested struct field access");
+    
+    let p = Point { x: 10.0, y: 20.0 };
+    println("Point created");
+    
+    let person = Person {
+        name: "Alice",
+        age: 30,
+        location: p
+    };
+    println("Person created");
+    
+    print("Person name: ");
+    println(person.name);
+    
+    print("Person age: ");
+    println(str(person.age));
+    
+    print("Nested field x: ");
+    let xVal = person.location.x;
+    println(str(xVal));
+    
+    println("Done!");
+}

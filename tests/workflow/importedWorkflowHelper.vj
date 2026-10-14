@@ -1,0 +1,3 @@
+export func makeObject() -> object {
+    return {value: 41};
+}

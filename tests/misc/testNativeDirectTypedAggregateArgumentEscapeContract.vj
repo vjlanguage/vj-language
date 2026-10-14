@@ -1,0 +1,43 @@
+/// VJ - Typed aggregate escape through a direct known callee parameter
+
+import json from "std.json"
+
+type Callback = func(int) -> int;
+
+struct NestedValues {
+    values: [int],
+}
+
+struct MixedBox {
+    callback: Callback,
+    marker: int,
+    nested: NestedValues,
+}
+
+func storeDirect(value: MixedBox) -> any {
+    let holder: any = { value: null };
+    assert(json.objectSet(holder, "value", value),
+           "direct aggregate callee should store the parameter");
+    return json.objectGet(holder, "value");
+}
+
+func makeBox(offset: int) -> MixedBox {
+    return MixedBox {
+        callback: (value: int) => value + offset,
+        marker: 37,
+        nested: NestedValues { values: [offset, offset + 1] },
+    };
+}
+
+func main() -> int {
+    let box = makeBox(11);
+    let storedDynamic: any = storeDirect(box);
+    let stored: MixedBox = storedDynamic as MixedBox;
+    assert(stored.callback(5) == 16,
+           "direct aggregate argument escape must retain its callback");
+    assert(stored.marker == 37,
+           "direct aggregate argument escape must preserve scalar payload");
+    assert(stored.nested.values[0] == 11 && stored.nested.values[1] == 12,
+           "direct aggregate argument escape must preserve nested payload");
+    return 0;
+}

@@ -1,0 +1,17 @@
+/// P3-01 network boundary: generic HTTP request transport failure is a typed Err payload.
+import { Result } from "std.result"
+import std.net as net
+
+func main() -> int {
+    let result = net.httpRequestResult(
+        "PUT", "http://127.0.0.1:18130/missing", "", "request-result-input")
+    return match result {
+        Result::Err(error) =>
+            error.domain == "net" &&
+            error.code == "transport" &&
+            error.operation == "httpRequest" &&
+            error.url == "http://127.0.0.1:18130/missing" ? 0 : 1,
+        Result::Ok(body) => body == "" ? 2 : 3,
+        _ => 4,
+    }
+}

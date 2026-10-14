@@ -1,0 +1,56 @@
+/// Phase 1 Tests: setHeader, PATCH method support
+/// Tests use only function-call-level verification to avoid cross-module
+/// struct field access limitations in the current VM.
+
+import { createResponse, setHeader, setStatus } from "vj-express/response";
+import json from "std/json";
+
+func headerValue(headers: any, name: string) -> string {
+    if !json.objectHas(headers, name) {
+        return "";
+    }
+    return json.objectGet(headers, name);
+}
+
+func main() -> int {
+    let res = createResponse(1, 1);
+    let res2 = setHeader(res, "X-Custom", "hello");
+    let res3 = setHeader(res2, "Cache-Control", "no-cache");
+
+    let hdrs = res3.headers;
+    let hasCustom = json.objectHas(hdrs, "X-Custom");
+    let hasCache = json.objectHas(hdrs, "Cache-Control");
+    let customVal = headerValue(hdrs, "X-Custom");
+    assert(hasCustom, "setHeader stores X-Custom");
+    assert(hasCache, "setHeader stores Cache-Control");
+    assert(customVal == "hello", "setHeader preserves inserted header value");
+
+    let resS = setStatus(createResponse(1, 1), 404);
+    let sc = resS.statusCode;
+    assert(sc == 404, "setStatus sets status code");
+
+    mut r3 = createResponse(1, 1);
+    r3 = setStatus(r3, 201);
+    r3 = setHeader(r3, "X-Request-Id", "abc123");
+    r3 = setHeader(r3, "X-Rate-Limit", "100");
+
+    let h3 = r3.headers;
+    let sc3 = r3.statusCode;
+    let hasReqId = json.objectHas(h3, "X-Request-Id");
+    let hasRate = json.objectHas(h3, "X-Rate-Limit");
+    assert(sc3 == 201, "setHeader chaining preserves status");
+    assert(hasReqId, "setHeader chaining stores request id");
+    assert(hasRate, "setHeader chaining stores rate limit");
+
+    mut r4 = createResponse(1, 1);
+    r4 = setHeader(r4, "X-Version", "v1");
+    r4 = setHeader(r4, "X-Version", "v2");
+    let v4 = headerValue(r4.headers, "X-Version");
+    assert(v4 == "v2", "setHeader overwrites existing header");
+
+    let r5 = createResponse(1, 1);
+    let h5 = json.stringifyValue(r5.headers);
+    assert(h5 == "{}", "fresh response has empty headers");
+
+    return 0;
+}

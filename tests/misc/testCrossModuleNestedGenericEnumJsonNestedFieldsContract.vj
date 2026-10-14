@@ -1,0 +1,39 @@
+import json from "std.json"
+import { ImportedEnvelope, ImportedLeaf } from "./genericEnumInlineMatchHelper"
+
+func main() -> int {
+    let nestedObject = ImportedEnvelope::Nested(
+        ImportedLeaf::Value(json.parseValue("{\"meta\":{\"count\":7}}"))
+    );
+    let objectScore = match nestedObject {
+        ImportedEnvelope::Nested(ImportedLeaf::Value(value))
+            if json.objectGetInt(json.objectGetObject(value, "meta"), "count") == 7 =>
+            json.objectGetInt(json.objectGetObject(value, "meta"), "count"),
+        _ => 0,
+    };
+    assert(objectScore == 7, "nested generic enum nested JSON object mismatch");
+
+    let source = json.parseValue("{\"items\":[{\"count\":2},{\"count\":3}]}" );
+    let nestedArray = ImportedEnvelope::Nested(
+        ImportedLeaf::Value(json.objectGetArray(source, "items"))
+    );
+    let arrayScore = match nestedArray {
+        ImportedEnvelope::Nested(ImportedLeaf::Value(value))
+            if json.arrayLength(value) == 2 &&
+                json.objectGetInt(json.arrayGetObject(value, 1), "count") == 3 =>
+            json.objectGetInt(json.arrayGetObject(value, 0), "count") +
+                json.objectGetInt(json.arrayGetObject(value, 1), "count"),
+        _ => 0,
+    };
+    assert(arrayScore == 5, "nested generic enum nested JSON array getter mismatch");
+
+    let restScore = match nestedArray {
+        ImportedEnvelope::Nested(ImportedLeaf::Value([first, ...rest]))
+            if json.objectGetInt(first, "count") == 2 && len(rest) == 1 =>
+            json.objectGetInt(first, "count") +
+                json.objectGetInt(rest[0], "count") + len(rest),
+        _ => 0,
+    };
+    assert(restScore == 6, "nested generic enum tagged JSON array rest mismatch");
+    return 0;
+}

@@ -1,0 +1,29 @@
+/// F-P3-03: Promise.race — first settle wins.
+
+import promise from "std.promise";
+import eventLoop from "std.eventLoop";
+
+func main() -> int {
+    let slow = promise.create((resolve: any, reject: any) => {
+        let _r = resolve;
+        let _j = reject;
+    });
+    let fast = promise.resolve(5);
+    let raced = promise.race([slow, fast]);
+    eventLoop.drainOnce();
+    assert(promise.state(raced) == "fulfilled", "race must take first fulfill");
+    assert(promise.result(raced) == 5, "race must expose first value");
+
+    let loser = promise.create((resolve: any, reject: any) => {
+        let _r = resolve;
+        let _j = reject;
+    });
+    let winner = promise.reject(11);
+    let racedReject = promise.race([loser, winner]);
+    eventLoop.drainOnce();
+    assert(promise.state(racedReject) == "rejected", "race must take first reject");
+    assert(promise.result(racedReject) == 11, "race must expose first reason");
+
+    println("PROMISE_RACE_OK");
+    return 0;
+}

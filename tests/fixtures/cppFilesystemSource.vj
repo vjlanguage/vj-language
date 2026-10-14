@@ -1,0 +1,30 @@
+import fs from "std.fs"
+import env from "std.env"
+import * as bytes from "std.bytes"
+
+func main() -> int {
+    let root = env.get("VJ_FS_TEST_ROOT")
+    if fs.entryDirectory() != env.get("VJ_FS_ENTRY_DIRECTORY") { return -1 }
+    if fs.currentDirectory() != env.get("VJ_FS_CURRENT_DIRECTORY") { return -2 }
+    if fs.absolutePath("child") != fs.currentDirectory() + "/child" { return -3 }
+    if fs.exists(root + "/missing") { return -4 }
+    if fs.isFile(root + "/missing") || fs.isDirectory(root + "/missing") { return -5 }
+    if !fs.removeFile(root + "/missing") { return -6 }
+    if !fs.createDirectory(root + "/nested") { return -7 }
+    if !fs.createDirectory(root + "/nested") { return -8 }
+    if !fs.isDirectory(root + "/nested") { return -9 }
+    let file = root + "/data.bin"
+    if !fs.writeBytesNew(file, bytes.fromString("a\0b")) { return -10 }
+    if fs.writeBytesNew(file, bytes.fromString("wrong")) { return -11 }
+    if !fs.exists(file) || !fs.isFile(file) || fs.isDirectory(file) { return -12 }
+    let metadata = fs.metadata(file)
+    if !metadata.isFile || metadata.isDirectory || metadata.length != 3 { return -13 }
+    if metadata.modifiedUnixSeconds == null { return -14 }
+    if fs.canonicalize(root + "/alias") != fs.canonicalize(file) { return -15 }
+    let scratch = root + "/scratch.bin"
+    if !fs.writeBytes(scratch, bytes.fromString("old")) { return -16 }
+    if !fs.writeBytes(scratch, bytes.fromString("x")) { return -17 }
+    if fs.metadata(scratch).length != 1 { return -18 }
+    if !fs.removeFile(scratch) || fs.exists(scratch) { return -19 }
+    return 42
+}

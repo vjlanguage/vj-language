@@ -1,0 +1,24 @@
+/// @file nativeComposition.vj
+/// @brief A runnable native VJ workflow composition example
+/// @category Workflow Reference
+activity fetchPrimary() effect local {
+    println("primary");
+}
+
+activity fetchReplica() effect local {
+    println("replica");
+}
+
+activity publish() effect local {
+    println("published");
+}
+
+func release() {
+    parallel:
+        fetchPrimary;
+        fetchReplica;
+    race firstSuccess:
+        fetchPrimary;
+        fetchReplica;
+    publish;
+}

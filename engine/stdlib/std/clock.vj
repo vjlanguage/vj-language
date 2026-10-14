@@ -1,0 +1,21 @@
+import { unixSeconds, unixMilliseconds, monotonicMilliseconds, sleep as sleepTask } from "intrinsic.clock"
+
+/// Return Unix time in whole seconds.
+export func now() -> int {
+    return unixSeconds()
+}
+
+/// Return Unix time in milliseconds for timestamps and external protocols.
+export func unixTimeMilliseconds() -> int {
+    return unixMilliseconds()
+}
+
+/// Return elapsed process time in milliseconds from an unspecified origin.
+export func monotonicTimeMilliseconds() -> int {
+    return monotonicMilliseconds()
+}
+
+/// Suspend the current async task for at least the requested duration.
+export async func sleep(milliseconds: int) -> void {
+    await sleepTask(milliseconds)
+}

@@ -1,0 +1,26 @@
+/// P3-01 filesystem boundary: append Result preserves writes and empty content.
+import { Result } from "std.result"
+import std.fs as fs
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-append-result-", ".tmp")
+    if !fs.writeChecked(path, "prefix") { return 1 }
+
+    let appended: Result<bool, object> = fs.appendResult(path, "-suffix")
+    let appendedOk = match appended {
+        Result::Ok(value) => value,
+        Result::Err(_) => false,
+        _ => false,
+    }
+    if !appendedOk { return 2 }
+
+    let empty: Result<bool, object> = fs.appendResult(path, "")
+    let emptyOk = match empty {
+        Result::Ok(value) => value,
+        Result::Err(_) => false,
+        _ => false,
+    }
+    if !emptyOk || fs.readChecked(path) != "prefix-suffix" { return 3 }
+    if !fs.deleteChecked(path) { return 4 }
+    return 0
+}

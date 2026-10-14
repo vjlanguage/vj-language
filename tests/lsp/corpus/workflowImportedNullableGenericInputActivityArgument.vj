@@ -1,0 +1,12 @@
+import { ImportedEnvelope as Envelope } from "./importedGenericSchema"
+
+struct Order {
+    id: int,
+}
+
+activity consume(payload: Envelope<Order>?) effect external;
+
+func release() {
+    input payload: Envelope<Order>?;
+    consume(payload);
+}

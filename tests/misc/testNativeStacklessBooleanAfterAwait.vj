@@ -1,0 +1,35 @@
+/// Regression for async local values that are consumed after an await.
+
+import eventLoop from "std.eventLoop";
+import promise from "std.promise";
+import task from "std.task";
+
+struct ProbeState {
+    status: string,
+    ready: bool,
+}
+
+async func stateAfterAwait() -> ProbeState {
+    let first = await task.timer(0);
+    let ready = first == 1;
+    return ProbeState { status: ready ? "ok" : "error", ready: ready };
+}
+
+async func booleanAfterAwait() -> bool {
+    let before = true;
+    let state = await stateAfterAwait();
+    let after = state.status == "ok" && state.ready;
+    if before && after {
+        return true;
+    }
+    return false;
+}
+
+func main() -> int {
+    let result = booleanAfterAwait();
+    assert(promise.isPromise(result), "async boolean probe must return a Promise");
+    eventLoop.drainUntilIdle();
+    assert((promise.result(result) as bool), "boolean local must survive async resume");
+    println("NATIVE_STACKLESS_BOOLEAN_AFTER_AWAIT_OK");
+    return 0;
+}

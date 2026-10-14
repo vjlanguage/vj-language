@@ -1,0 +1,8 @@
+struct Order {
+    id: int,
+    tags: [string],
+}
+
+func release() {
+    output selected from Order { id: "wrong", tags: ["priority"] };
+}

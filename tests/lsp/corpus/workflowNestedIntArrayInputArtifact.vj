@@ -1,0 +1,4 @@
+func release() {
+    input items: [[int]];
+    artifact packaged from items;
+}

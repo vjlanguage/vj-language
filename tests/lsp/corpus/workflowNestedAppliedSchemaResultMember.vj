@@ -1,0 +1,16 @@
+struct InnerValue<T> {
+    value: T,
+}
+
+struct Envelope<T> {
+    payload: InnerValue<T>,
+}
+
+func identity<T>(value: T) -> T {
+    return value;
+}
+
+func release() {
+    input payload: Envelope<int>;
+    output memberResult from identity<Envelope<int>>(payload).payload.value;
+}

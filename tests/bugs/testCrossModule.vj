@@ -1,0 +1,28 @@
+/// Test: struct with function field - cross module boundary
+
+import { FuncStruct, createStruct, getValue, internalTest } from "../fixtures/stdlib/funcStruct2";
+
+func localHandler(x: string) -> string {
+    let _ = x;
+    return "local";
+}
+
+func main() -> int {
+    let localOnly = FuncStruct { name: "local", handler: localHandler, value: 55 };
+    assert(localOnly.value == 55, "local struct field access stays readable");
+
+    let libS = createStruct();
+    assert(libS.value == 42, "imported struct field access stays readable");
+
+    let localS = FuncStruct { name: "local", handler: localHandler, value: 99 };
+    mut result = getValue(localS);
+    assert(result == 99, "local function-field struct survives library readback");
+
+    result = internalTest();
+    assert(result == 42, "same-module struct path stays intact");
+
+    let libS2 = createStruct();
+    result = getValue(libS2);
+    assert(result == 42, "library-created struct survives library readback");
+    return 0;
+}

@@ -1,0 +1,29 @@
+import db from "std.db";
+import string from "std/string";
+
+func testExecParamsBindsNativeArrayWithQuotes() -> void {
+    let conn = db.connect("sqlite::memory:");
+    assert(conn >= 0, "sqlite memory connection opens");
+    assert(db.exec(conn, "CREATE TABLE html_store (body TEXT)") >= 0, "fixture table is created");
+
+    let expected = "<h1 id=\"stored-markdown-heading\">Stored Markdown Heading</h1>";
+    assert(db.execParams(conn, "INSERT INTO html_store (body) VALUES (?)", [expected]) >= 0,
+           "insert with native array params succeeds");
+
+    let rows = db.query(conn, "SELECT body FROM html_store");
+    assert(rows >= 0, "select query opens");
+    assert(db.next(rows), "inserted row is readable");
+
+    let actual = db.getStr(rows, 0);
+    assert(actual == expected,
+           "db.execParams stores HTML with real quote characters");
+    assert(string.indexOf(actual, "\\") < 0, "stored HTML does not keep escape backslashes");
+
+    db.resultFree(rows);
+    db.close(conn);
+}
+
+func main() -> int {
+    testExecParamsBindsNativeArrayWithQuotes();
+    return 0;
+}

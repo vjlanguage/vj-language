@@ -1,0 +1,14 @@
+mut fallbacks: int = 0
+func fallback() -> [[int]] { fallbacks = fallbacks + 1; return [] }
+async func absent() -> [[int]]? { return null }
+async func presentEmpty() -> [[int]]? { return [] }
+async func presentRows() -> [[int]]? { return [[20, 22]] }
+async func main() -> int {
+    let first = await absent() ?? fallback()
+    if first.length != 0 || fallbacks != 1 { return -1 }
+    let second = await presentEmpty() ?? fallback()
+    if second.length != 0 || fallbacks != 1 { return -2 }
+    let third = await presentRows() ?? fallback()
+    if fallbacks != 1 { return -3 }
+    return third[0][0] + third[0][1]
+}

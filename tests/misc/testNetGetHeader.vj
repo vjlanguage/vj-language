@@ -1,0 +1,60 @@
+/// Test: net.getHeader helper backed by _net_get_header native
+/// Covers case-insensitive lookup and missing-header behavior.
+
+import { getHeader } from "std/net";
+import string from "std.string";
+
+func assertEq(actual: string, expected: string, message: string) {
+    assert(
+        actual == expected,
+        string.concat(
+            message,
+            string.concat(
+                " expected=",
+                string.concat(expected, string.concat(" actual=", actual))
+            )
+        )
+    );
+}
+
+func testLowercaseLookup() {
+    let event = "{\"type\":\"http\",\"headers\":{\"content-type\":\"application/json\",\"x-request-id\":\"abc-123\"}}";
+    let contentType = getHeader(event, "content-type");
+    assertEq(contentType, "application/json", "lowercase header lookup returns value");
+}
+
+func testCaseInsensitiveLookup() {
+    let event = "{\"type\":\"http\",\"headers\":{\"Content-Type\":\"text/html\",\"X-Trace-Id\":\"trace-42\"}}";
+
+    let contentType = getHeader(event, "CONTENT-TYPE");
+    let traceId = getHeader(event, "x-trace-id");
+
+    assertEq(contentType, "text/html", "header lookup is case-insensitive (requested upper, stored mixed)");
+    assertEq(traceId, "trace-42", "header lookup is case-insensitive (requested lower, stored mixed)");
+}
+
+func testMissingHeaderReturnsEmpty() {
+    let event = "{\"type\":\"http\",\"headers\":{\"content-length\":\"123\"}}";
+    let value = getHeader(event, "authorization");
+    assertEq(value, "", "missing header returns empty string");
+}
+
+func testMissingHeadersObjectReturnsEmpty() {
+    let event = "{\"type\":\"http\",\"method\":\"GET\"}";
+    let value = getHeader(event, "content-type");
+    assertEq(value, "", "missing headers object returns empty string");
+}
+
+func testInvalidJsonReturnsEmpty() {
+    let value = getHeader("{invalid-json", "content-type");
+    assertEq(value, "", "invalid event JSON returns empty string");
+}
+
+func main() -> int {
+    testLowercaseLookup();
+    testCaseInsensitiveLookup();
+    testMissingHeaderReturnsEmpty();
+    testMissingHeadersObjectReturnsEmpty();
+    testInvalidJsonReturnsEmpty();
+    return 0;
+}

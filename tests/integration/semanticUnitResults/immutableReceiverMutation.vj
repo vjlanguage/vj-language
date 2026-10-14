@@ -1,0 +1,16 @@
+import io from "std.io"
+import strings from "std.string"
+func main() -> int {
+    io.print("FORBIDDEN_UNIT_EFFECT")
+    let counter = Counter { value: 41 }
+    let result = counter.shift()
+    io.print("RECEIVER_ALIAS_" + strings.fromInt(result) + "_" + strings.fromInt(counter.value))
+    return 0
+}
+struct Counter {
+    value: int
+    func shift(self: Counter) -> int {
+        self.value = self.value + 1
+        return this.value
+    }
+}

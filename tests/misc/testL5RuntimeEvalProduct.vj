@@ -1,0 +1,6 @@
+// Server/plugin product fixture: a tenant-scoped rule can be replaced and
+// evaluated without changing the host binary.
+func evaluateTenantRule(amount: int, limit: int) -> bool {
+    return amount <= limit
+}
+

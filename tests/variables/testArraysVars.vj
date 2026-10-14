@@ -1,0 +1,43 @@
+func main() -> int {
+    let arr1 = [
+        1,
+        2,
+        3,
+        4,
+        5,
+    ];
+    let arr2 = [
+        2,
+        3,
+        5,
+        7,
+        11,
+    ];
+    let arr3 = [10, 20];
+    let s1 = "one";
+    let s2 = "two";
+    let s3 = "three";
+    let s4 = "four";
+    let s5 = "five";
+    let s6 = "six";
+    let word1 = "VJ";
+    let word2 = "is";
+    let word3 = "awesome";
+
+    assert(arr1[0] == 1, "first array preserves its first integer");
+    assert(arr1[4] == 5, "first array preserves its last integer");
+    assert(arr2[0] == 2, "second array preserves its first integer");
+    assert(arr2[4] == 11, "second array preserves its last integer");
+    assert(arr3[0] == 10, "third array preserves its first integer");
+    assert(arr3[1] == 20, "third array preserves its second integer");
+    assert(s1 == "one", "first string local preserves its literal");
+    assert(s6 == "six", "last string local preserves its literal");
+    assert(word1 == "VJ", "sentence builder preserves the first word");
+    assert(word2 == "is", "sentence builder preserves the middle word");
+    assert(word3 == "awesome", "sentence builder preserves the last word");
+
+    let sentence = word1 + " " + word2 + " " + word3 + "!";
+    assert(sentence == "VJ is awesome!", "array-and-variable sentence concatenation preserves final punctuation");
+
+    return 0;
+}

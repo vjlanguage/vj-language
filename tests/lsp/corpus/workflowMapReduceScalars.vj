@@ -1,0 +1,46 @@
+activity mapFloat(value: any) -> float effect local {
+    return 1.5;
+}
+
+activity reduceFloat(left: float, right: float) -> float effect local {
+    return left;
+}
+
+activity mapBool(value: any) -> bool effect local {
+    return true;
+}
+
+activity reduceBool(left: bool, right: bool) -> bool effect local {
+    return left;
+}
+
+activity mapString(value: any) -> string effect local {
+    return "mapped";
+}
+
+activity reduceString(left: string, right: string) -> string effect local {
+    return left;
+}
+
+activity mapNull(value: any) -> null effect local {
+    return null;
+}
+
+activity reduceNull(left: null, right: null) -> null effect local {
+    return null;
+}
+
+func release() {
+    map item in records as floatValues:
+        mapFloat(item);
+    reduce floatValues with reduceFloat as floatResult
+    map item in records as boolValues:
+        mapBool(item);
+    reduce boolValues with reduceBool as boolResult
+    map item in records as stringValues:
+        mapString(item);
+    reduce stringValues with reduceString as stringResult
+    map item in records as nullValues:
+        mapNull(item);
+    reduce nullValues with reduceNull as nullResult
+}

@@ -1,0 +1,11 @@
+struct AmbiguousNegation {
+    value: int,
+
+    func operator-(self: AmbiguousNegation) -> AmbiguousNegation {
+        return self
+    }
+
+    func operator-(self: AmbiguousNegation, other: AmbiguousNegation) -> AmbiguousNegation {
+        return other
+    }
+}

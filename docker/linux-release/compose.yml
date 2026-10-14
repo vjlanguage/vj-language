@@ -1,0 +1,47 @@
+name: vj-linux-release
+
+services:
+  release:
+    build:
+      context: ../..
+      dockerfile: docker/linux-release/Dockerfile
+      platforms:
+        - ${VJ_LINUX_PLATFORM:-linux/arm64}
+    platform: ${VJ_LINUX_PLATFORM:-linux/arm64}
+    user: "${VJ_HOST_UID:-1000}:${VJ_HOST_GID:-1000}"
+    working_dir: /workspace
+    environment:
+      HOME: /tmp/vj-home
+      LLVM_CONFIG: /usr/lib/llvm-18/bin/llvm-config
+      VJ_ZIG: /opt/zig/zig
+      ZIG_GLOBAL_CACHE_DIR: /workspace/.docker-cache/zig
+      VJ_CACHE: /workspace/.docker-cache/vj
+    volumes:
+      - ../..:/workspace
+    # Keep target-specific generated files out of the shared checkout. A
+    # Linux container must never overwrite a macOS host's zig-out or cache.
+    # Explicit exec is required because the build invokes the generated vj CLI.
+    tmpfs:
+      - /workspace/zig-out:exec,mode=1777
+      - /workspace/.zig-cache:exec,mode=1777
+    command:
+      - bash
+      - -lc
+      - mkdir -p /workspace/.docker-cache/zig /workspace/.docker-cache/vj /tmp/vj-home && exec sleep infinity
+    stdin_open: true
+    tty: true
+  runtime:
+    image: ubuntu:22.04
+    platform: ${VJ_LINUX_PLATFORM:-linux/arm64}
+    working_dir: /tmp
+    environment:
+      HOME: /tmp/vj-home
+    volumes:
+      - ../../dist:/release:ro
+      - ../../scripts/checks/release/check_release_archive_clean_host_smoke.sh:/verify/check_release_archive_clean_host_smoke.sh:ro
+      - ../../scripts/build/tooling/release_linux_glibc_baseline.sh:/verify/release_linux_glibc_baseline.sh:ro
+      - ./runtime-clean-host.sh:/verify/runtime-clean-host.sh:ro
+    command:
+      - bash
+      - -lc
+      - mkdir -p /tmp/vj-home && exec sleep infinity

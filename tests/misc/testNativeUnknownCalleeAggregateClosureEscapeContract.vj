@@ -1,0 +1,35 @@
+/// VJ - Closure escape through an unknown callable parameter and aggregate
+
+type Callback = func(int) -> int;
+struct CallbackBox {
+    first: Callback,
+    second: Callback,
+}
+type BoxForwarder = func(CallbackBox) -> CallbackBox;
+
+func identityBox(box: CallbackBox) -> CallbackBox {
+    return box;
+}
+
+func forwardBoxThroughUnknown(caller: BoxForwarder, box: CallbackBox) -> CallbackBox {
+    return caller(box);
+}
+
+func makeBox(offset: int) -> CallbackBox {
+    let first = (value: int) => value + offset;
+    let second = (value: int) => value + offset + 1;
+    return CallbackBox {
+        first: first,
+        second: second,
+    };
+}
+
+func main() -> int {
+    let box = makeBox(7);
+    let escaped = forwardBoxThroughUnknown(identityBox, box);
+    assert(escaped.first(5) == 12,
+           "first closure in aggregate must survive unknown callable transport");
+    assert(escaped.second(5) == 13,
+           "second closure in aggregate must survive unknown callable transport");
+    return 0;
+}

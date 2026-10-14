@@ -1,0 +1,9 @@
+/// P3-04 public std.fs read effect propagation: synchronous file reads are explicit.
+
+import std.fs as fs
+
+func main() -> int {
+    let content = fs.read("stdlib/std/fs.vj")
+    assert(content != "", "the canonical std.fs module must be readable")
+    return 0
+}

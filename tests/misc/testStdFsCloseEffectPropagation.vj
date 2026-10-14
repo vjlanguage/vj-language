@@ -1,0 +1,14 @@
+/// P3-04 public std.fs close effect propagation: resource release is explicit.
+
+import std.fs as fs
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-std-fs-close-effect-", ".tmp")
+    let handle = fs.open(path, "r+")
+    assert(fs.isFileHandle(handle), "close fixture must open a file handle")
+    assert(fs.isOpen(handle), "close fixture handle must be open")
+    assert(fs.close(handle), "close must release the file handle")
+    assert(!fs.isOpen(handle), "closed handle must no longer be open")
+    assert(fs.deleteChecked(path), "the temporary file must be removed")
+    return 0
+}

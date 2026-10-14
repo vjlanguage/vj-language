@@ -1,0 +1,15 @@
+/// Regression: create-only aggregate can at least roundtrip as an opaque value.
+
+import { App, createApp } from "./minimalRouteCreateOnly";
+
+func identityApp(app: App) -> App {
+    return app;
+}
+
+func main() -> int {
+    let app = createApp();
+    let roundtrip = identityApp(app);
+    assert(roundtrip.enableLogging == false,
+        "opaque App roundtrip through aggregate type keeps field-safe app state");
+    return 0;
+}

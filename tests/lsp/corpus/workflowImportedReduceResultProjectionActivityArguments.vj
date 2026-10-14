@@ -1,0 +1,54 @@
+import { ImportedEnvelope as Envelope } from "./importedGenericSchema"
+
+import { ImportedTree as Tree } from "./importedRecursiveGenericSchema"
+
+struct Order {
+    id: int,
+}
+
+activity mapImportedEnvelope(value: any) -> Envelope<Order> effect external;
+
+activity reduceImportedEnvelope(left: Envelope<Order>, right: Envelope<Order>) -> Envelope<Order> effect local {
+    return left;
+}
+
+activity mapImportedTree(value: any) -> Tree<int> effect external;
+
+activity reduceImportedTree(left: Tree<int>, right: Tree<int>) -> Tree<int> effect local {
+    return left;
+}
+
+activity consumeEnvelopeValueId(value: int) effect external;
+
+activity consumeEnvelopeValueIdWith(value: int) effect external;
+
+activity consumeEnvelopeHistoryId(value: int) effect external;
+
+activity consumeEnvelopeHistoryIdWith(value: int) effect external;
+
+activity consumeTreeValue(value: int?) effect external;
+
+activity consumeTreeValueWith(value: int?) effect external;
+
+activity consumeTreeChild(value: Tree<int>?) effect external;
+
+activity consumeTreeChildWith(value: Tree<int>?) effect external;
+
+func release() {
+    input historyPosition: int;
+    input childPosition: int;
+    map item in records as envelopeValues:
+        mapImportedEnvelope(item);
+    reduce envelopeValues with reduceImportedEnvelope as totalEnvelope
+    consumeEnvelopeValueId(totalEnvelope.value.id);
+    consumeEnvelopeValueIdWith() with (totalEnvelope.value.id);
+    consumeEnvelopeHistoryId(totalEnvelope.history[historyPosition].id);
+    consumeEnvelopeHistoryIdWith() with (totalEnvelope.history[historyPosition].id);
+    map item in records as treeValues:
+        mapImportedTree(item);
+    reduce treeValues with reduceImportedTree as totalTree
+    consumeTreeValue(totalTree.value);
+    consumeTreeValueWith() with (totalTree.value);
+    consumeTreeChild(totalTree.children[childPosition]);
+    consumeTreeChildWith() with (totalTree.children[childPosition]);
+}

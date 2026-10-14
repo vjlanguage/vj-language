@@ -1,0 +1,29 @@
+func accumulate(seed: int) -> int {
+    mut current = seed;
+    current += 2;
+    current += 1;
+    return current;
+}
+
+func mutateAggregates(seed: int) -> any {
+    mut values = [seed, seed + 1];
+    mut objectValue = { count: seed, nested: { value: seed } };
+    values[0] += 2;
+    values[1] = values[0] + 1;
+    objectValue.count += 2;
+    objectValue.nested.value = seed + 3;
+    return { values: values, objectValue: objectValue };
+}
+
+func main() -> int {
+    let result = comptime accumulate(39);
+    let aggregates = comptime mutateAggregates(40);
+    assert(result == 42, "comptime mutable locals preserve sequential assignments");
+    assert(aggregates.values[0] == 42, "comptime indexed compound assignment updates arrays");
+    assert(aggregates.values[1] == 43, "comptime indexed assignment reads updated arrays");
+    assert(aggregates.objectValue.count == 42,
+           "comptime member compound assignment updates objects");
+    assert(aggregates.objectValue.nested.value == 43,
+           "comptime nested member assignment updates objects");
+    return 0;
+}

@@ -1,0 +1,10 @@
+import { createDirectory } from "std.fs";
+func requireInt(value: int) -> int { return value; }
+func unused() -> int {
+    let callback = (value: int) => { return requireInt("wrong"); };
+    return 0;
+}
+func main() -> int {
+    createDirectory("zig-out/performance/cpp-startup-validation-2026-10-02/lambdaValidationEntryReached");
+    return 42;
+}

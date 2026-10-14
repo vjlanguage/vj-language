@@ -1,0 +1,16 @@
+// FOUNDATION-007: the semantic type surface must accept typed Map/Set names.
+// Runtime construction and operations remain covered by the later vertical
+// collection fixtures; this fixture isolates type resolution.
+
+struct CollectionOwner {
+    scores: Map<string, int>
+    tags: Set<string>
+}
+
+func acceptsCollections(owner: CollectionOwner) -> int {
+    return 1
+}
+
+func main() {
+    println("typed collection names resolved")
+}

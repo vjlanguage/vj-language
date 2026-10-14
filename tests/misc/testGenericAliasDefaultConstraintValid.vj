@@ -1,0 +1,12 @@
+interface Comparable {
+    func compare(other: Comparable) -> int;
+}
+
+type Alias<T: Comparable = int, U = string> = [T];
+
+func main() -> int {
+    let values: Alias = [7];
+    assert(values[0] == 7,
+           "generic alias applies its default constrained type arguments")
+    return 0;
+}

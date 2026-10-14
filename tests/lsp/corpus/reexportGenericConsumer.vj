@@ -1,0 +1,12 @@
+import { ReexportBox, makeReexportedBox } from "./reexportGenericSecondBarrel";
+
+func readReexported(box: ReexportBox<int>) -> int {
+    let result = box.get();
+    return result;
+}
+
+func readInferredReexported() -> int {
+    let inferredBox = makeReexportedBox();
+    let inferredResult = inferredBox.get();
+    return inferredResult;
+}

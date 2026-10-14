@@ -1,0 +1,46 @@
+func throwWithNestedDefers() -> int {
+    let mut observed = 0;
+    try {
+        {
+            defer observed = observed * 10 + 1;
+            defer observed = observed * 10 + 2;
+            throw "boom";
+        }
+    }
+    catch (err: string) {
+        if err == "boom" {
+            observed = observed * 10 + 3;
+        }
+    }
+    return observed;
+}
+
+func finallyDeferOverride() -> int {
+    let mut observed = 0;
+    try {
+        try {
+            throw "inner";
+        }
+        catch (err: string) {
+            observed = observed + 1;
+        }
+        finally {
+            defer observed = observed + 1;
+            throw "override";
+        }
+    }
+    catch (err: string) {
+        if err == "override" {
+            observed = observed + 10;
+        }
+    }
+    return observed;
+}
+
+func main() -> int {
+    assert(throwWithNestedDefers() == 213,
+           "nested defers execute in LIFO order before a typed catch")
+    assert(finallyDeferOverride() == 12,
+           "finally defer runs before a replacement throw reaches the outer catch")
+    return 0
+}

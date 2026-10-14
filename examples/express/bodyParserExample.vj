@@ -1,0 +1,91 @@
+/// VJ Express - Canonical middleware body parsing example
+///
+/// Demonstrates `express/middleware` body parser modules as first-class middleware,
+/// including global JSON parsing and route-specific parser selection.
+///
+/// Usage:
+///   vj run examples/express/bodyParserExample.vj
+///
+/// Test JSON:
+///   curl -X POST -H "Content-Type: application/json" -d '{"name":"Alice","age":28}' \
+///        http://localhost:3000/api/json
+///
+/// Test urlencoded form:
+///   curl -X POST -H "Content-Type: application/x-www-form-urlencoded" \
+///        --data "name=Alice&status=active" http://localhost:3000/api/form
+///
+/// Test text:
+///   curl -X POST -H "Content-Type: text/plain" -d 'ping=42' http://localhost:3000/api/text
+///
+/// Test raw:
+///   curl -X POST -H "Content-Type: application/octet-stream" --data-binary 'VJ body parser example' \
+///        http://localhost:3000/api/raw
+
+import json from "std/json";
+import {
+    App,
+    Request,
+    Response,
+    createApp,
+    postRoute,
+} from "vj-express/mod";
+import { getBodyValue, getHeader } from "vj-express/request";
+import { postRouteWithNextMiddleware, useGlobalMiddleware } from "vj-express/appRoutes";
+import { run } from "vj-express/appServer";
+import { sendJson } from "vj-express/response";
+import {
+    jsonBodyParser,
+    textBodyParser,
+    rawBodyParser,
+    urlencodedBodyParser
+} from "vj-express/middleware";
+
+func inspectBody(req: Request, res: Response, parser: string, sampleKey: string) -> void {
+    let bodyValue = getBodyValue(req);
+    let response = json.object();
+    let _ = json.objectSet(response, "parser", parser);
+    let _ = json.objectSet(response, "content_type", getHeader(req, "content-type"));
+    let _ = json.objectSet(response, "body", bodyValue);
+    let _ = json.objectSet(response, sampleKey, getBodyValue(req));
+    let _ = sendJson(res, response);
+}
+
+func handleJson(req: Request, res: Response) -> void {
+    inspectBody(req, res, "json", "json_body");
+}
+
+func handleForm(req: Request, res: Response) -> void {
+    inspectBody(req, res, "urlencoded", "form_body");
+}
+
+func handleText(req: Request, res: Response) -> void {
+    inspectBody(req, res, "text", "text_body");
+}
+
+func handleRaw(req: Request, res: Response) -> void {
+    inspectBody(req, res, "raw", "raw_body");
+}
+
+func buildApp() -> App {
+    let app = createApp();
+    let app1 = useGlobalMiddleware(app, jsonBodyParser);
+    let app2 = postRoute(app1, "/api/json", handleJson);
+    let app3 = postRouteWithNextMiddleware(app2, "/api/form", handleForm, urlencodedBodyParser);
+    let app4 = postRouteWithNextMiddleware(app3, "/api/text", handleText, textBodyParser);
+    let app5 = postRouteWithNextMiddleware(app4, "/api/raw", handleRaw, rawBodyParser);
+    return app5;
+}
+
+func main() -> void {
+    print("=== VJ Express - Body Parsing Example ===\n");
+    print("Supported routes:\n");
+    print("  POST /api/json   - Content-Type: application/json");
+    print("  POST /api/form   - Content-Type: application/x-www-form-urlencoded");
+    print("  POST /api/text   - Content-Type: text/plain");
+    print("  POST /api/raw    - Content-Type: application/octet-stream\n");
+    print("Starting on http://localhost:3000\n");
+    print("Press Ctrl+C to stop");
+    run(buildApp(), 3000);
+}
+
+main();

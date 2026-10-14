@@ -1,0 +1,36 @@
+import { buildCloneSource, buildMergeBase, buildMergeOverride } from "./crossModuleCloneMergeHelper"
+
+import json from "std.json"
+
+func main() -> int {
+    let source: object = buildCloneSource() as object;
+    let sourceNested: object = source.nested as object;
+    let sourceItems: [object] = source.items as [object];
+    let mut cloned: object = json.clone(source) as object;
+    let mut clonedNested: object = cloned.nested as object;
+    let mut clonedItems: [object] = cloned.items as [object];
+    clonedNested.count = 2;
+    clonedItems[0].value = "clone";
+    assert((sourceNested.count as int) == 1 && sourceItems[0].value == "source",
+        "cross-module clone keeps the imported source isolated")
+    let base: object = buildMergeBase() as object;
+    let baseNested: object = base.nested as object;
+    let baseItems: [object] = base.items as [object];
+    let overrideValue: object = buildMergeOverride() as object;
+    let overrideNested: object = overrideValue.nested as object;
+    let mut merged: object = json.mergeValue(base, overrideValue) as object;
+    let mergedNested: object = merged.nested as object;
+    assert(base.name == "base" && (baseNested.left as int) == 1,
+        "cross-module merge keeps the base input unchanged")
+    assert(overrideValue.name == "override" && (overrideNested.right as int) == 2,
+        "cross-module merge keeps the override input unchanged")
+    assert(merged.name == "override" && (mergedNested.right as int) == 2,
+        "cross-module merge applies override precedence")
+    json.objectSet(merged, "nested", { right: 3 } as object);
+    json.objectSet(merged, "items", [{ value: "merged" }] as [object]);
+    assert((overrideNested.right as int) == 2 && baseItems[0].value == "base",
+        "cross-module merged output owns nested mutations independently")
+    assert(json.stringifyValue(merged) == "{\"name\":\"override\",\"nested\":{\"right\":3},\"items\":[{\"value\":\"merged\"}]}",
+        "cross-module merged output has stable serialization")
+    return 0;
+}

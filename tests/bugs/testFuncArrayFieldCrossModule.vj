@@ -1,0 +1,38 @@
+/// Regression: function arrays inside imported structs are callable and field-safe.
+import {
+    Payload,
+    newCollection,
+    addHandler,
+    invokeFirst
+} from "./func_array_cross_module_lib";
+
+func okHandler(value: string) -> string {
+    return string.concat("ok:", value);
+}
+
+func altHandler(value: string) -> string {
+    return string.concat("alt:", value);
+}
+
+func showPayload(payload: Payload) -> string {
+    return payload.label;
+}
+
+func main() -> int {
+    let seed = Payload {
+        label: "seed",
+        values: [1, 2, 3]
+    };
+    assert(showPayload(seed) == "seed", "imported struct argument access");
+
+    let c0 = newCollection("alpha");
+    let c1 = addHandler(c0, okHandler);
+    let c2 = addHandler(c1, altHandler);
+
+    let out0 = invokeFirst(c2, "v1");
+    assert(out0 == "ok:v1", "invoke first function in imported struct array");
+
+    let handlers: [func(string) -> string] = c2.handlers;
+    assert(len(handlers) == 2, "imported function-array field is still typed as array");
+    return 0;
+}

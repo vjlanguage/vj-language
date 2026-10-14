@@ -1,0 +1,6 @@
+import { closeTask as runtimeCloseTask } from "intrinsic.task"
+
+/// Release a terminal task handle. Active tasks remain owned by their scope.
+export func close(value: any) -> bool {
+    return runtimeCloseTask(value)
+}

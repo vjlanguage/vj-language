@@ -1,0 +1,30 @@
+/// Regression: HEAD requests keep the default error fallback body empty.
+
+import net from "std/net";
+import { App, createApp } from "vj-express/app";
+import { getRoute } from "vj-express/appRoutes";
+import { dispatchRequest } from "vj-express/appServer";
+import { Request } from "vj-express/request";
+import { Response, sendText } from "vj-express/response";
+
+func helloHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = sendText(res, "hello ok");
+}
+
+func makeEvent(method: string, path: string, connId: int) -> string {
+    return "{\"type\":\"http\",\"method\":\"" + method + "\",\"uri\":\"" + path + "\",\"body\":\"\",\"headers\":{},\"conn_id\":" + string.str(connId) + ",\"server_id\":71}";
+}
+
+func buildHelloApp() -> App {
+    let app = createApp();
+    return getRoute(app, "/hello", helloHandler);
+}
+
+func main() -> int {
+    let handled = dispatchRequest(buildHelloApp(), makeEvent("HEAD", "/missing", 1));
+    assert(handled, "HEAD missing-route dispatch returns");
+    assert(net.responseStatus(71, 1) == 404, "HEAD missing-route transport status");
+    assert(net.responseBody(71, 1) == "", "HEAD missing-route suppresses body");
+    return 0;
+}

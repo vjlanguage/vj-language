@@ -1,0 +1,4 @@
+func release() {
+    input values: [int];
+    output selected from missing;
+}

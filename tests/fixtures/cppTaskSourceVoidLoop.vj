@@ -1,0 +1,10 @@
+async func child() -> void {}
+
+async func main() -> int {
+    mut count = 0;
+    while count < 3 {
+        await child();
+        count = count + 1;
+    }
+    return count + 39;
+}

@@ -1,0 +1,45 @@
+import json from "std/json";
+import { createApp } from "vj-express/app";
+import { getRoute } from "vj-express/appRoutes";
+import { run } from "vj-express/appServer";
+import { Request } from "vj-express/request";
+import { Response, sendJson } from "vj-express/response";
+
+mut retainedPayload: object = json.object();
+mut retainedItems: [string] = [];
+
+func local(req: Request, res: Response) -> void {
+    let payload = json.object();
+    let _ = json.objectSet(payload, "status", "local");
+    let _ = sendJson(res, payload);
+}
+
+func inspect(req: Request, res: Response) -> void {
+    let _ = sendJson(res, retainedPayload);
+}
+
+func retain(req: Request, res: Response) -> void {
+    let payload = json.object();
+    let _ = json.objectSet(payload, "status", "retained");
+    retainedPayload = payload;
+    let _ = sendJson(res, retainedPayload);
+}
+
+func retainArray(req: Request, res: Response) -> void {
+    retainedItems = ["first", "second"];
+    let _ = sendJson(res, retainedItems);
+}
+
+func inspectArray(req: Request, res: Response) -> void {
+    let _ = sendJson(res, retainedItems);
+}
+
+func main() -> void {
+    let app = getRoute(createApp(), "/local", local);
+    let app2 = getRoute(app, "/inspect", inspect);
+    let app3 = getRoute(app2, "/retain", retain);
+    let app4 = getRoute(app3, "/retain-array", retainArray);
+    let _ = run(getRoute(app4, "/inspect-array", inspectArray), 39223);
+}
+
+main();

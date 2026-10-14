@@ -1,0 +1,10 @@
+import { ImportedEnvelopeAlias as EnvelopeAlias } from "./importedGenericAliasSchema"
+
+struct Order {
+    id: int,
+}
+
+func release() {
+    input payload: EnvelopeAlias<Order>;
+    artifact packaged from payload;
+}

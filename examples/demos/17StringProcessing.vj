@@ -1,0 +1,56 @@
+// String and Text Processing Example
+// Demonstrates string operations and comparisons
+
+// Compare two strings
+func stringsEqual(a: string, b: string) -> bool {
+    return a == b
+}
+
+// Simple string operations
+func concatStrings(a: string, b: string) -> string {
+    return a + b
+}
+
+// Check if strings match
+func checkMatch(text: string, pattern: string) -> bool {
+    return text == pattern
+}
+
+// Create greeting
+func createGreeting(name: string) -> string {
+    return "Hello, " + name
+}
+
+// Process text
+func processText(text: string, suffix: string) -> string {
+    return text + suffix
+}
+
+// Main demo
+func main() {
+    println("String Processing Demo")
+    println("")
+    
+    // Test equality
+    println(stringsEqual("hello", "hello"))
+    println(stringsEqual("hello", "world"))
+    
+    // Test concatenation
+    let combined = concatStrings("Hello", "World")
+    println(combined)
+    
+    // Test greeting
+    let greeting = createGreeting("Alice")
+    println(greeting)
+    
+    // Test processing
+    let processed = processText("Test", "123")
+    println(processed)
+    
+    // Test pattern matching
+    println(checkMatch("test", "test"))
+    println(checkMatch("test", "demo"))
+    
+    println("")
+    println("Completed successfully")
+}

@@ -1,0 +1,16 @@
+struct Payload {
+    value: int,
+}
+
+activity mapPayload(value: any) -> Payload effect external;
+
+activity mergeObject(left: object, right: object) -> object effect local {
+    return left;
+}
+
+func release() {
+    map item in records as values:
+        mapPayload(item);
+    reduce values with mergeObject as total
+    ;
+}

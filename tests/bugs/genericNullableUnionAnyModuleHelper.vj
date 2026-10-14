@@ -1,0 +1,24 @@
+type Scalar = int | string;
+
+struct MaybeBox<T> {
+    value: T?
+
+    func get(self: MaybeBox<T>) -> T? {
+        return self.value
+    }
+
+    func replace(self: MaybeBox<T>, next: T?) {
+        self.value = next
+    }
+}
+
+export func buildMaybeScalar() -> any {
+    let box: MaybeBox<Scalar> = MaybeBox { value: "module" };
+    return box.get();
+}
+
+export func clearMaybeInt() -> any {
+    let mut box: MaybeBox<int> = MaybeBox { value: 11 };
+    box.replace(null);
+    return box.get();
+}

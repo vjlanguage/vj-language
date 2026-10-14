@@ -1,0 +1,17 @@
+struct Address {
+    city: string,
+}
+
+type AddressAlias = Address;
+
+struct Envelope {
+    address: AddressAlias,
+}
+
+func makeEnvelope() -> Envelope {
+    return Envelope { address: Address { city: 41 } };
+}
+
+func release() {
+    output city from makeEnvelope().address.city;
+}

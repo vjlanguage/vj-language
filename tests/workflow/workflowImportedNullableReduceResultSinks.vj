@@ -1,0 +1,58 @@
+import { ImportedEnvelope as Envelope } from "./importedGenericSchema"
+
+import { ImportedTree as Tree } from "./importedRecursiveGenericSchema"
+
+import { ImportedObjectEnvelope as ObjectEnvelope } from "./importedGenericObjectSchema"
+
+import { ImportedEnvelopeAlias as EnvelopeAlias } from "./importedGenericAliasSchema"
+
+struct Order {
+    id: int,
+}
+
+activity mapEnvelope(value: any) -> Envelope<Order>? effect external;
+
+activity reduceEnvelope(left: Envelope<Order>?, right: Envelope<Order>?) -> Envelope<Order>? effect local {
+    return left;
+}
+
+activity mapTree(value: any) -> Tree<int>? effect external;
+
+activity reduceTree(left: Tree<int>?, right: Tree<int>?) -> Tree<int>? effect local {
+    return left;
+}
+
+activity mapObjectEnvelope(value: any) -> ObjectEnvelope<Order>? effect external;
+
+activity reduceObjectEnvelope(left: ObjectEnvelope<Order>?, right: ObjectEnvelope<Order>?) -> ObjectEnvelope<Order>? effect local {
+    return left;
+}
+
+activity mapAlias(value: any) -> EnvelopeAlias<Order>? effect external;
+
+activity reduceAlias(left: EnvelopeAlias<Order>?, right: EnvelopeAlias<Order>?) -> EnvelopeAlias<Order>? effect local {
+    return left;
+}
+
+func release() {
+    map item in records as envelopeValues:
+        mapEnvelope(item);
+    reduce envelopeValues with reduceEnvelope as totalEnvelope
+    output envelopeOutput from totalEnvelope;
+    publish totalEnvelope as publishedEnvelope;
+    map item in records as treeValues:
+        mapTree(item);
+    reduce treeValues with reduceTree as totalTree
+    output treeOutput from totalTree;
+    publish totalTree as publishedTree;
+    map item in records as objectEnvelopeValues:
+        mapObjectEnvelope(item);
+    reduce objectEnvelopeValues with reduceObjectEnvelope as totalObjectEnvelope
+    output objectEnvelopeOutput from totalObjectEnvelope;
+    publish totalObjectEnvelope as publishedObjectEnvelope;
+    map item in records as aliasValues:
+        mapAlias(item);
+    reduce aliasValues with reduceAlias as totalAlias
+    output aliasOutput from totalAlias;
+    publish totalAlias as publishedAlias;
+}

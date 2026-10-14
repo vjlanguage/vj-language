@@ -1,0 +1,7 @@
+func makeValue() -> int { return 7 }
+
+func release() {
+  output result from makeValue();
+  publish makeValue() as published;
+  artifact packaged from makeValue();
+}

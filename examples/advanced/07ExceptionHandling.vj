@@ -1,0 +1,48 @@
+// Exception Handling Example
+// Demonstrates basic try-catch-finally
+
+// Simple divide function that can throw
+func divide(a: int, b: int) -> int {
+    if b == 0 {
+        throw "Division by zero error";
+    }
+    return a / b;
+}
+
+// Wrapper that catches the error and uses the error object
+func safeDivide(a: int, b: int) -> int {
+    try {
+        return divide(a, b);
+    }
+    catch(e) {
+        print("Caught: ");
+        println(e);
+        return 0;
+    }
+}
+
+func main() {
+    println("=== Exception Handling Demo ===");
+
+    // Normal division (no exception)
+    let result1 = safeDivide(10, 2);
+    print("10 / 2 = ");
+    println(result1);
+
+    // Division by zero (exception caught)
+    let result2 = safeDivide(10, 0);
+    print("10 / 0 = ");
+    println(result2);
+
+    // Inline try-catch with error object
+    try {
+        let x = divide(42, 0);
+        println(x);
+    }
+    catch(e) {
+        print("Inline catch got: ");
+        println(e);
+    }
+
+    println("=== Done ===");
+}

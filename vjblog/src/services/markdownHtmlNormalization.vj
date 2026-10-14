@@ -1,0 +1,15 @@
+import markdownHtmlCleanup from "vjblog/src/services/markdownHtmlCleanup";
+import markdownHtmlStructure from "vjblog/src/services/markdownHtmlStructure";
+import markdownHtmlTaskLists from "vjblog/src/services/markdownHtmlTaskLists";
+
+export func normalizeRenderedHtml(html: string) -> string {
+    mut out = markdownHtmlCleanup.stripCmarkHtmlOmissions(html);
+    out = markdownHtmlCleanup.normalizeBreakTags(out);
+    out = markdownHtmlStructure.normalizeParagraphLineBreaks(out);
+    out = markdownHtmlStructure.unwrapListItemParagraphs(out);
+    out = markdownHtmlStructure.normalizeNestedListSpacing(out);
+    out = markdownHtmlCleanup.normalizeHorizontalRules(out);
+    out = markdownHtmlCleanup.compactBetweenTags(out);
+    out = markdownHtmlTaskLists.normalizeTaskListInputs(out);
+    return out;
+}

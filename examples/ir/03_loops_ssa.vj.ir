@@ -1,0 +1,75 @@
+; Loop with SSA form (phi nodes)
+; Source: func sum_to_n(n: i32) -> i32 { 
+;   var sum = 0
+;   var i = 0
+;   while (i <= n) { sum = sum + i; i = i + 1 }
+;   return sum
+; }
+
+function i32 @sum_to_n(i32 %n) {
+entry:
+    jump loop_head
+
+loop_head:
+    %sum = phi i32 [0, entry], [%sum_next, loop_body]
+    %i = phi i32 [0, entry], [%i_next, loop_body]
+    %cond = le i32 %i, %n
+    branch %cond, loop_body, loop_exit
+
+loop_body:
+    %sum_next = add i32 %sum, %i
+    %i_next = add i32 %i, 1
+    jump loop_head
+
+loop_exit:
+    ret i32 %sum
+}
+
+; Source: func factorial(n: i32) -> i32 {
+;   var result = 1
+;   var i = 1
+;   while (i <= n) { result = result * i; i = i + 1 }
+;   return result
+; }
+
+function i32 @factorial(i32 %n) {
+entry:
+    jump loop_head
+
+loop_head:
+    %result = phi i32 [1, entry], [%result_next, loop_body]
+    %i = phi i32 [1, entry], [%i_next, loop_body]
+    %cond = le i32 %i, %n
+    branch %cond, loop_body, loop_exit
+
+loop_body:
+    %result_next = mul i32 %result, %i
+    %i_next = add i32 %i, 1
+    jump loop_head
+
+loop_exit:
+    ret i32 %result
+}
+
+; Source: func count_down(n: i32) -> i32 {
+;   var count = n
+;   while (count > 0) { count = count - 1 }
+;   return count
+; }
+
+function i32 @count_down(i32 %n) {
+entry:
+    jump loop_head
+
+loop_head:
+    %count = phi i32 [%n, entry], [%count_next, loop_body]
+    %cond = gt i32 %count, 0
+    branch %cond, loop_body, loop_exit
+
+loop_body:
+    %count_next = sub i32 %count, 1
+    jump loop_head
+
+loop_exit:
+    ret i32 %count
+}

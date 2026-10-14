@@ -1,0 +1,26 @@
+/// Regression fixture: nested async calls must resume through independent promises.
+
+import eventLoop from "std.eventLoop";
+import promise from "std.promise";
+import task from "std.task";
+
+async func inner() -> int {
+    let timer = task.timer(5);
+    let _ = await timer;
+    task.close(timer);
+    return 7;
+}
+
+async func outer() -> int {
+    let value = await inner();
+    return (value as int) + 1;
+}
+
+func main() -> int {
+    let outerPromise = outer();
+    eventLoop.drainUntilIdle();
+    let result = promise.result(outerPromise);
+    assert((result as int) == 8, "nested pending async result");
+    println("VM_AWAIT_NESTED_ASYNC_PENDING_OK");
+    return 0;
+}

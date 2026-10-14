@@ -1,0 +1,19 @@
+func sumRange(limit: int) -> int {
+    mut total = 0;
+    for index in 0..limit {
+        if index == 2 {
+            continue;
+        }
+        if index == 5 {
+            break;
+        }
+        total += index;
+    }
+    return total;
+}
+
+func main() -> int {
+    let result = comptime sumRange(10);
+    assert(result == 8, "comptime range for loops preserve control and mutation state");
+    return 0;
+}

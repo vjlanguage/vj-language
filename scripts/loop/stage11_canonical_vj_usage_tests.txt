@@ -1,0 +1,28 @@
+# Stage 11 canonical VJ usage tests
+# This manifest is intentionally narrow: it names the maintained product-facing
+# VJ proofs that must read like intended style before historical test debt.
+
+tests/express/testModSmallProdApp.vj
+tests/express/testTodoApiExample.vj
+tests/express/testModAggregateSurface.vj
+tests/express/testModCanonicalRouterExports.vj
+tests/express/testRouterRouteBuilderContract.vj
+tests/express/testAppRouteBuilderContract.vj
+tests/express/testNestedRouterParentChildParams.vj
+tests/express/testNestedRouterDuplicateParamShadowing.vj
+tests/express/testRequest.vj
+tests/express/testRequestBodyValueContract.vj
+tests/express/testResponseLifecycle.vj
+tests/express/testNegativePathHttpContract.vj
+tests/express/testAccessLogFormat.vj
+tests/express/testDirectHandlers.vj
+tests/express/testMiddleware.vj
+tests/express/testRouteLevelMiddleware.vj
+tests/express/testThrowErrorPipelineContract.vj
+tests/express/testMiddlewareErrorPropagation.vj
+tests/express/testJsonBodyParserMiddleware.vj
+tests/express/testUrlencodedBodyParserMiddleware.vj
+tests/express/testBasicAuthMiddleware.vj
+tests/express/testAppDefaultHeadersContract.vj
+tests/express/testViewContractAndRenderErrors.vj
+tests/express/testTemplateLocalsIntegration.vj

@@ -1,0 +1,8 @@
+import { globalBackedValue } from "./globalSupport";
+
+func main() -> int {
+    let value = globalBackedValue();
+    assert(value == 42, "imported global support should preserve global initializer state before the imported entry runs");
+    return 0;
+}
+

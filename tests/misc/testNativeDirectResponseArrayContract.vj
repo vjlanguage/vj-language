@@ -1,0 +1,18 @@
+/// A compiler-proven empty response array may use the direct response-array ABI.
+
+import net from "std/net";
+import { createResponse, sendJson } from "vj-express/response";
+
+func main() -> int {
+    let _ = net.responseReset(79, 1);
+    let payload = { items: [] };
+    let response = createResponse(79, 1);
+
+    assert(sendJson(response, payload),
+           "a compiler-proven empty response array should send successfully");
+    assert(net.responseBody(79, 1) == "{\"items\":[]}",
+           "the direct response-array ABI should preserve empty-array wire bytes");
+    return 0;
+}
+
+main();

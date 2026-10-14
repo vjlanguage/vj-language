@@ -1,0 +1,19 @@
+struct Order {
+    id: int,
+}
+
+struct Envelope<T> {
+    value: T,
+    payload: object,
+}
+
+func makeEnvelope() -> Envelope<Order> {
+    return Envelope { value: Order { id: 41 }, payload: {ready: {id: 42, label: "ready"}} };
+}
+
+activity consume(value: any) effect external;
+
+func release() {
+    input field: string;
+    consume() with (makeEnvelope().payload[field] as any);
+}

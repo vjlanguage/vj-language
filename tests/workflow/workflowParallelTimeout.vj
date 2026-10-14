@@ -1,0 +1,13 @@
+activity timedOut() effect external;
+
+activity siblingDone() effect external;
+
+func release() {
+    parallel:
+        timeout 1000ms body:
+            wait for "slow";
+        onTimeout:
+            timedOut();
+        wait for "sibling";
+    siblingDone();
+}

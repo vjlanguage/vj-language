@@ -1,0 +1,22 @@
+/// @file 10ParamAssignTest.vj
+/// @brief Test assigning parameter to variable
+/// @category Basic Examples
+
+struct Point {
+    x: float,
+    y: float
+}
+
+func test(p: Point) {
+    // Assign parameter to variable
+    let p2 = p;
+    // Try to access its field
+    let val = p2.x;
+    let r = val - 1.0;
+    println(str(r));
+}
+
+func main() {
+    let p = Point { x: 3.0, y: 4.0 };
+    test(p);
+}

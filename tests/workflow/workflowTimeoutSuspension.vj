@@ -1,0 +1,10 @@
+activity handleTimeout() effect local {
+    println(9);
+}
+
+func release() {
+    timeout 1000ms body:
+        wait for "approval";
+    onTimeout:
+        handleTimeout();
+}

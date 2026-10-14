@@ -1,0 +1,25 @@
+interface Comparable {
+    func compare(other: Comparable) -> int;
+}
+
+func defaultValue<T = int>() -> any {
+    return 7;
+}
+
+func constrainedDefault<T: Comparable = int>() -> any {
+    return 11;
+}
+
+func constrainedValue<T: Comparable>(value: T) -> int {
+    return 1;
+}
+
+func main() -> int {
+    let first: any = defaultValue();
+    let second: any = constrainedDefault();
+    let third: int = constrainedValue(3);
+    assert(first == 7, "generic function should use its default type argument");
+    assert(second == 11, "constrained generic function should use its default type argument");
+    assert(third == 1, "constrained generic function should infer the argument type");
+    return 0;
+}

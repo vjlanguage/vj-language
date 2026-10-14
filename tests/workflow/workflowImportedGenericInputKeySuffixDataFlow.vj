@@ -1,0 +1,16 @@
+import { ImportedObjectEnvelope as Envelope } from "./importedGenericObjectSchema"
+
+struct Order {
+    id: int,
+}
+
+activity consume(value: any) effect external;
+
+func release() {
+    input payload: Envelope<Order>;
+    input field: string;
+    consume() with (payload.payload[field].id);
+    output selected from payload.payload[field].id;
+    publish payload.payload[field].id as published;
+    artifact packaged from payload.payload[field].id;
+}

@@ -1,0 +1,9 @@
+activity mergeInt(left: int, right: int) -> int effect local {
+    return left;
+}
+
+func release() {
+    input values: [int];
+    reduce values with mergeInt as total
+    ;
+}

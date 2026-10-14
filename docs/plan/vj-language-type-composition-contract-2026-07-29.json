@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "authority": "VJLANG-FOUNDATION-006",
+  "composition": {
+    "generics": {
+      "supported": ["generic functions", "generic structs", "generic interfaces", "generic type aliases", "inferred and explicit type arguments", "cross-module instantiation"],
+      "unsupported": ["HKT", "typeclass resolution", "associated types", "tuple-returning generic functions"]
+    },
+    "constraints": {
+      "supported": ["interface constraints", "union constraints", "nullable constraints", "generic parameter constraints", "default type constraints where covered by fixtures"],
+      "unsupported": ["implicit structural conformance", "unbounded constraint search", "typeclass-style blanket implementations"]
+    },
+    "interfaces_impl": {
+      "supported": ["interface declarations", "explicit impl Interface for Type", "generic interfaces", "cross-module interface calls", "interface to any", "runtime-checked any to interface"],
+      "unsupported": ["automatic duck typing", "implicit OO inheritance", "extends/implements declarations", "automatic interface discovery"]
+    },
+    "function_types": {
+      "supported": ["func parameter and return types", "closures", "named callbacks", "generic function type arguments", "cross-module callable values", "variadic dynamic callbacks where explicitly declared"],
+      "unsupported": ["function types without a return type", "implicit callable recovery from unknown object fields"]
+    },
+    "enum_payloads": {
+      "supported": ["unit variants", "tuple payloads", "struct payloads", "generic enum payloads", "cross-module payloads", "payload construction and pattern binding"],
+      "unsupported": ["empty tuple payload variants", "untyped payload access without variant narrowing"]
+    },
+    "patterns": {
+      "supported": ["literal patterns", "wildcards", "identifier bindings", "tuple patterns", "array patterns", "struct patterns", "enum variant patterns", "OR patterns", "guard patterns", "range patterns inside match", "rest bindings"],
+      "unsupported": ["refutable declaration patterns", "refutable assignment patterns", "refutable for-in patterns", "destructuring catch parameters", "general range values outside for-in and match"]
+    },
+    "operator_overloads": {
+      "supported": ["unary arithmetic/logical operators", "binary arithmetic/comparison/bitwise operators", "read-only index operator", "struct methods and impl methods", "cross-module lookup", "generic receiver instantiation"],
+      "unsupported": ["operator selection by arity", "operator selection by parameter type", "index assignment overload", "compound assignment overload", "short-circuit/nullish/range overloads", "nullable or union receiver dispatch without narrowing"]
+    }
+  },
+  "global_rules": {
+    "composition_is_explicit": true,
+    "nominal_structs": true,
+    "impl_is_required_for_interface_conformance": true,
+    "dynamic_values_must_be_narrowed": true,
+    "vm_native_semantics_match": true,
+    "new_composition_surface_requires_owner_task": true
+  },
+  "verification": {
+    "positive": [
+      "tests/misc/testGenericTypeCompositionContract.vj",
+      "tests/misc/testGenericConstraintImplContract.vj",
+      "tests/misc/testFunctionTypeCompositionContract.vj",
+      "tests/misc/testGenericEnumVariantMatchContract.vj",
+      "tests/misc/testOrPatternNativeContract.vj",
+      "tests/misc/testImplOperatorOverloadContract.vj",
+      "tests/misc/testImportedOperatorOverloadContract.vj"
+    ],
+    "negative": [
+      "tests/misc/testGenericTypeCompositionInvalid.vj",
+      "tests/misc/testGenericInterfaceUnionAnyConstraintInvalid.vj",
+      "tests/bugs/testGenericFunctionTypeArgumentInvalid.vj",
+      "tests/bugs/testEnumEmptyTupleVariantInvalid.vj",
+      "tests/misc/testRefutableDeclarationPatternInvalid.vj",
+      "tests/misc/testOperatorArityOverloadInvalid.vj",
+      "tests/misc/testOperatorIndexAssignmentInvalid.vj",
+      "tests/misc/testNullableOperatorOverloadInvalid.vj"
+    ],
+    "cross_module": [
+      "tests/misc/testImportedGenericImplSemanticContract.vj",
+      "tests/misc/testImportedInterfaceRuntimeDispatchContract.vj",
+      "tests/misc/testCrossModuleGenericEnumVariantMatchContract.vj",
+      "tests/misc/testImportedOperatorOverloadContract.vj"
+    ],
+    "native": [
+      "tests/misc/testGenericPairNativeContract.vj",
+      "tests/misc/testFunctionTypeCallbackNativeContract.vj",
+      "tests/misc/testNativeInterfaceCallOnlyLifecycleContract.vj",
+      "tests/misc/testGuardPatternNativeContract.vj"
+    ],
+    "docs": [
+      "docs/design/types.md",
+      "docs/reference/language-reference.md",
+      "docs/design/grammar.md"
+    ]
+  }
+}

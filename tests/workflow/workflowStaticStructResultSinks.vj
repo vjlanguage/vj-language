@@ -1,0 +1,10 @@
+struct Order {
+    id: int,
+    tags: [string],
+}
+
+func release() {
+    output selected from Order { id: 41, tags: ["priority"] };
+    publish Order { id: 41, tags: ["priority"] } as published;
+    artifact packaged from Order { id: 41, tags: ["priority"] };
+}

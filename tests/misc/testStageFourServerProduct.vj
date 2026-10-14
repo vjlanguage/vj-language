@@ -1,0 +1,242 @@
+/// VJLANG-LT-028.2 / 028.3 / 029.3: Stage Four durable server product.
+/// Config + log sink + TCP + SQLite + tasks + module helper + resource cases.
+/// HTTP/Express and public std.log / std.config are out of scope.
+import db from "std.db"
+import env from "std.env"
+import fs from "std.fs"
+import json from "std.json"
+import path from "std.path"
+import socket from "std.socket"
+import string from "std.string"
+import task from "std.task"
+import { TaskState } from "std.task"
+import {
+    usersRoute,
+    errorRoute,
+    missingRoute,
+    formatOk,
+    formatErr
+} from "./stageFourServerRoutes"
+
+func redactFields(fields: object) -> object {
+    let mut out: object = {}
+    if fields.correlationId != null {
+        out.correlationId = fields.correlationId
+    }
+    if fields.route != null {
+        out.route = fields.route
+    }
+    if fields.status != null {
+        out.status = fields.status
+    }
+    if fields.token != null {
+        out.token = "[REDACTED]"
+    }
+    if fields.password != null {
+        out.password = "[REDACTED]"
+    }
+    if fields.passwordHash != null {
+        out.passwordHash = fields.passwordHash
+    }
+    return out
+}
+
+func makeLog(level: string, message: string, fields: object) -> object {
+    return {
+        level: level,
+        logger: "server",
+        message: message,
+        fields: redactFields(fields)
+    }
+}
+
+func parsePortOverride(raw: string, fallback: int) -> int {
+    if string.len(string.trim(raw)) == 0 {
+        return fallback
+    }
+    let overlay = json.parseValue("{\"port\":" + string.trim(raw) + "}")
+    if json.nodeType(overlay) != "object" {
+        return fallback
+    }
+    return json.objectGetIntDefault(overlay, "port", fallback)
+}
+
+func loadServerConfig(configPath: string) -> object {
+    let text = fs.readChecked(configPath)
+    let root = json.parseValue(text)
+    if json.nodeType(root) != "object" {
+        throw "server config must be a JSON object"
+    }
+    if !json.hasObjectField(root, "host") {
+        throw "missing required config field: host"
+    }
+    let host = json.objectGetString(root, "host")
+    let mut port = json.objectGetIntDefault(root, "port", 0)
+    port = parsePortOverride(env.get("VJ_SERVER_CONFIG_PORT"), port)
+    let workers = json.objectGetIntDefault(root, "workers", 1)
+    return {host: host, port: port, workers: workers}
+}
+
+func handleRoute(route: string, conn: int) -> int {
+    if route == errorRoute() {
+        throw "request failed"
+    }
+    if route == usersRoute() {
+        let rows = db.query(conn, "SELECT COUNT(*) FROM users")
+        assert(rows >= 0, "query opens")
+        assert(db.next(rows), "query returns a row")
+        let count = db.getInt(rows, 0)
+        db.resultFree(rows)
+        return 200 + count
+    }
+    return 404
+}
+
+/// Single-threaded TCP exchange: connect completes against the listen backlog,
+/// then accept/read/write/close. Task admission covers route paths separately.
+func serveTcpRequest(listener: any, host: string, port: int, dbConn: int, route: string) -> string {
+    let client: any = socket.connectTcp(host, port, 2000)
+    assert(socket.isConnection(client), "client connects against backlog")
+    let serverConn: any = socket.acceptTcp(listener, 2000)
+    assert(socket.isConnection(serverConn), "server accepts")
+
+    assert(socket.writeTcp(client, route) == string.len(route), "client writes request")
+    let request: any = socket.readTcp(serverConn, 64, 2000)
+    assert((request as string) == route, "TCP request route")
+
+    mut response = formatErr(500)
+    try {
+        let status = handleRoute(request as string, dbConn)
+        response = formatOk(status)
+    } catch (error) {
+        assert(error == "request failed", "TCP handler error is caught at admission boundary")
+        response = formatErr(500)
+    }
+    assert(socket.writeTcp(serverConn, response) == string.len(response), "server writes response")
+    let reply: any = socket.readTcp(client, 64, 2000)
+
+    assert(socket.close(serverConn), "server closes accepted connection")
+    assert(socket.close(client), "client closes")
+    return reply as string
+}
+
+/// 028.3: zero-timeout accept with no client must observe null and keep the listener.
+func observeAcceptTimeout(listener: any) {
+    let timed: any = socket.acceptTcp(listener, 0)
+    assert(timed == null, "accept timeout observation returns null")
+    assert(socket.isListener(listener), "listener survives accept timeout")
+}
+
+func cleanupTemp(root: string) {
+    let names = fs.listDir(root)
+    for index in 0..len(names) {
+        let entry = path.join(root, names[index])
+        if fs.isDir(entry) {
+            cleanupTemp(entry)
+        } else {
+            assert(fs.deleteChecked(entry), "temp file removed")
+        }
+    }
+    assert(fs.deleteChecked(root), "temp dir removed")
+}
+
+func main() -> int {
+    let root = fs.tempDir("vj-stage4-server-")
+    assert(root != "", "temp dir created")
+    let configPath = path.join(root, "server.json")
+    assert(fs.writeChecked(configPath, "{\"host\":\"127.0.0.1\",\"port\":0,\"workers\":1}"),
+           "config written")
+
+    let cfg = loadServerConfig(configPath)
+    assert((cfg.host as string) == "127.0.0.1", "config host")
+    assert((cfg.port as int) == 0, "ephemeral port from config")
+
+    let dbConn = db.connect("sqlite::memory:")
+    assert(dbConn >= 0, "database opens")
+    assert(db.exec(dbConn, "CREATE TABLE users (id INTEGER)") >= 0, "schema created")
+    assert(db.exec(dbConn, "INSERT INTO users VALUES (1)") >= 0, "seed written")
+
+    let admitted = makeLog("info", "request admitted", {
+        correlationId: "req-1",
+        route: "/users",
+        status: 201,
+        token: "secret-session"
+    })
+    let authFailed = makeLog("error", "auth failed", {
+        correlationId: "req-2",
+        route: "/login",
+        status: 401,
+        password: "hunter2",
+        passwordHash: "abc"
+    })
+    assert((admitted.fields as object).token == "[REDACTED]", "token redacted")
+    assert((authFailed.fields as object).password == "[REDACTED]", "password redacted")
+    assert((authFailed.fields as object).passwordHash == "abc", "digest preserved")
+
+    let listener: any = socket.listenTcp(cfg.host as string, cfg.port as int)
+    assert(socket.isListener(listener), "listener opens")
+    let port = socket.localPort(listener)
+    assert(port > 0, "ephemeral listen port assigned")
+
+    assert(usersRoute() == "/users", "029.3 module export usersRoute")
+    assert(formatOk(201) == "OK 201", "029.3 module export formatOk")
+    assert(formatErr(500) == "ERR 500", "029.3 module export formatErr")
+
+    let tcpReply = serveTcpRequest(listener, cfg.host as string, port, dbConn, usersRoute())
+    assert(tcpReply == "OK 201", "TCP success payload includes DB count")
+
+    // 028.3.1 / 028.3.2: handler failure over TCP + accept-timeout without leak.
+    let errorLog = makeLog("error", "request failed", {
+        correlationId: "req-3",
+        route: errorRoute(),
+        status: 500,
+        token: "leak-me"
+    })
+    assert((errorLog.fields as object).token == "[REDACTED]", "failure log redacts token")
+    let tcpError = serveTcpRequest(listener, cfg.host as string, port, dbConn, errorRoute())
+    assert(tcpError == "ERR 500", "handler throw becomes TCP error response, not abort")
+    observeAcceptTimeout(listener)
+
+    let ok: any = task.spawn(() => handleRoute(usersRoute(), dbConn))
+    let missing: any = task.spawn(() => handleRoute(missingRoute(), dbConn))
+    let failed: any = task.spawn(() => handleRoute(errorRoute(), dbConn))
+    let pending: any = task.spawn(() => handleRoute(usersRoute(), dbConn))
+    assert(task.waitFor(ok, 100) == 201, "task success path")
+    assert(task.waitFor(missing, 100) == 404, "task not-found path")
+    mut errorResponse = 0
+    try {
+        let ignored: any = task.waitFor(failed, 100)
+        assert(false, "failed request must not return success")
+    } catch (error) {
+        assert(error == "request failed", "handler error crosses task boundary")
+        errorResponse = 500
+    }
+    assert(errorResponse == 500, "failed request becomes error response")
+    assert(task.state(pending) == TaskState::Pending || task.state(pending) == TaskState::Ready,
+           "partial-failure path keeps another handle observable")
+
+    // 028.3.3: after a failed request, remaining handles still close cleanly.
+    assert(task.close(ok), "shutdown closes success task")
+    assert(task.close(missing), "shutdown closes missing task")
+    assert(task.close(failed), "shutdown closes failed task")
+    assert(task.close(pending), "shutdown closes pending/ready task after failure")
+
+    // 029.3 resource cases: wrong-kind / use-after-close fail closed; second
+    // socket close is idempotent; raw int is not a listener (FFI-ish boundary).
+    assert(!socket.isListener(dbConn), "db connection int is not a TcpListener")
+    assert(socket.acceptTcp(dbConn, 0) == null, "wrong-kind accept fails closed")
+    assert(socket.close(listener), "shutdown closes listener")
+    assert(!socket.isListener(listener), "listener is not live after close")
+    assert(socket.acceptTcp(listener, 0) == null, "use-after-close accept fails closed")
+    // Opaque socket close is idempotent at the public boundary (019.4).
+    assert(socket.close(listener), "second listener close remains defined/idempotent")
+    assert(db.close(dbConn), "shutdown closes database")
+    assert(db.query(dbConn, "SELECT 1") < 0, "use-after-close db query fails closed")
+    cleanupTemp(root)
+
+    // 029.1/029.2 machine-checkable observables for VM/native comparison.
+    println("STAGE4_SERVER tcpSuccess=OK 201 tcpError=ERR 500 taskOk=201 taskMissing=404 taskError=500 exit=0")
+    return 0
+}
+
+main()

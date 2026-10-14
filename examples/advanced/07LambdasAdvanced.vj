@@ -1,0 +1,131 @@
+/**
+ * @file advanced_lambdas.vj
+ * @brief Comprehensive examples of lambda expressions in advanced contexts
+ * @description This file demonstrates lambda expressions used in realistic scenarios:
+ *  - Higher-order functions (functions taking lambdas)
+ *  - Function factories (functions returning lambdas)
+ *  - Currying (nested lambdas)
+ *  - Lambda composition
+ */
+
+// ============================================================================
+// 1. Higher-Order Function: Apply Function to Value
+// ============================================================================
+
+func apply(f: func(int) -> int, x: int) -> int {
+    return f(x);
+}
+
+// ============================================================================
+// 2. Function Factory: Make Adder
+// ============================================================================
+
+func makeAdder(n: int) -> func(int) -> int {
+    return (x) => x + n;
+}
+
+// ============================================================================
+// 3. Function Factory: Make Multiplier
+// ============================================================================
+
+func makeMultiplier(n: int) -> func(int) -> int {
+    return (x) => x * n;
+}
+
+// ============================================================================
+// 4. Function Factory: Make Comparator
+// ============================================================================
+
+func makeGt(threshold: int) -> func(int) -> bool {
+    return (x) => x > threshold;
+}
+
+// ============================================================================
+// 5. Currying: Nested Lambdas Returning Lambdas
+// ============================================================================
+
+func curryAdd() -> func(int) -> func(int) -> int {
+    return (a) => (b) => a + b;
+}
+
+func curryMultiply() -> func(int) -> func(int) -> int {
+    return (a) => (b) => a * b;
+}
+
+// ============================================================================
+// 6. Lambda Composition: Higher-Order Function Taking Lambda
+// ============================================================================
+
+func compose(f: func(int) -> int) -> func(int) -> int {
+    return (x) => f(x) * 2;
+}
+
+// ============================================================================
+// 7. Chained Function Calls with Lambdas
+// ============================================================================
+
+func applyTwice(f: func(int) -> int, x: int) -> int {
+    return f(f(x));
+}
+
+// ============================================================================
+// 8. Main: Demonstrating Lambda Usage
+// ============================================================================
+
+func main() {
+    // 1. Higher-order function - apply lambda to value
+    let x = apply((n) => n * 2, 5);
+    println("apply((n) => n * 2, 5) = " + str(x));
+
+    // 2. Function factory - create adder
+    let add10 = makeAdder(10);
+    let result1 = add10(20);
+    println("make_adder(10)(20) = " + str(result1));
+
+    // 3. Function factory - create multiplier
+    let mul3 = makeMultiplier(3);
+    let result2 = mul3(7);
+    println("make_multiplier(3)(7) = " + str(result2));
+
+    // 4. Function factory - create comparator
+    let gt5 = makeGt(5);
+    let result3 = gt5(10);
+    let str3 = result3 ? "true" : "false";
+    println("make_gt(5)(10) = " + str3);
+
+    // 5. Currying - function returning function returning function
+    let add = curryAdd();
+    let add5 = add(5);
+    let result4 = add5(3);
+    println("curry_add()(5)(3) = " + str(result4));
+
+    let mul = curryMultiply();
+    let mul2 = mul(2);
+    let result5 = mul2(6);
+    println("curry_multiply()(2)(6) = " + str(result5));
+
+    // 6. Lambda composition - lambda that transforms another lambda
+    let square = (x) => x * x;
+    let doubleSquare = compose(square);
+    let result6 = doubleSquare(5);
+    println("compose(square)(5) = " + str(result6));
+
+    // 7. Conditional lambda - choosing between lambdas
+    let addOp = (a, b) => a + b;
+    let subOp = (a, b) => a - b;
+    let result7 = addOp(10, 3);
+    let result8 = subOp(10, 3);
+    println("add_op(10, 3) = " + str(result7));
+    println("sub_op(10, 3) = " + str(result8));
+
+    // 8. Chained function calls with lambdas
+    let increment = (x: int) => x + 1;
+    let result10 = applyTwice(increment, 5);
+    println("apply_twice(increment, 5) = " + str(result10));
+
+    // 9. Higher-order function with explicit types
+    // Note: For lambdas that accept functions, type annotations are required
+    let doubleFn = (x: int) => x * 2;
+    let result9 = applyTwice(doubleFn, 5);
+    println("apply_twice(double_fn, 5) = " + str(result9));
+}

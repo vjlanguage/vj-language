@@ -1,0 +1,130 @@
+/// LT-015.4: product-shaped configuration ingress without std.config.
+/// Compose fs.read + json.parseValue + env override + *Default helpers.
+import env from "std/env"
+
+import fs from "std/fs"
+
+import json from "std/json"
+
+import path from "std/path"
+
+import string from "std/string"
+
+func parsePortOverride(raw: string, fallback: int) -> int {
+    if string.len(string.trim(raw)) == 0 {
+        return fallback;
+    }
+    let overlay = json.parseValue("{\"port\":" + string.trim(raw) + "}");
+    if json.nodeType(overlay) != "object" {
+        return fallback;
+    }
+    return json.objectGetIntDefault(overlay, "port", fallback);
+}
+
+func requireStringField(obj: any, key: string) -> string {
+    if !json.hasObjectField(obj, key) {
+        throw "missing required config field: " + key;
+    }
+    let field = json.objectGet(obj, key);
+    if json.nodeType(field) != "string" {
+        throw "invalid config field type: " + key;
+    }
+    return json.objectGetString(obj, key);
+}
+
+/// Server-shaped: listen host/port from JSON file, optional env port override.
+func loadServerConfig(configPath: string) -> object {
+    let text = fs.readChecked(configPath);
+    let root = json.parseValue(text);
+    if json.nodeType(root) != "object" {
+        throw "server config must be a JSON object";
+    }
+    let host = requireStringField(root, "host");
+    let mut port = json.objectGetIntDefault(root, "port", 8080);
+    port = parsePortOverride(env.get("VJ_SERVER_CONFIG_PORT"), port);
+    let workers = json.objectGetIntDefault(root, "workers", 1);
+    assert(json.hasObjectField(root, "extraFeature"), "server unknown-to-schema keys must be preserved");
+    return {host: host, port: port, workers: workers, kind: "server"};
+}
+
+/// Game-shaped: asset root + tick rate with defaults for optional fields.
+func loadGameConfig(configPath: string) -> object {
+    let text = fs.readChecked(configPath);
+    let root = json.parseValue(text);
+    if json.nodeType(root) != "object" {
+        throw "game config must be a JSON object";
+    }
+    let assetRoot = requireStringField(root, "assetRoot");
+    let tickRate = json.objectGetIntDefault(root, "tickRate", 60);
+    let vsync = json.readObjectBoolDefault(root, "vsync", true);
+    return {assetRoot: assetRoot, tickRate: tickRate, vsync: vsync, kind: "game"};
+}
+
+/// Tool-shaped: workdir + fail-closed missing required mode.
+func loadToolConfig(configPath: string) -> object {
+    let text = fs.readChecked(configPath);
+    let root = json.parseValue(text);
+    if json.nodeType(root) != "object" {
+        throw "tool config must be a JSON object";
+    }
+    let workDir = requireStringField(root, "workDir");
+    let mode = json.objectGetStringDefault(root, "mode", "scan");
+    return {workDir: workDir, mode: mode, kind: "tool"};
+}
+
+func cleanupTree(root: string) {
+    let names = fs.listDir(root);
+    for index in 0..len(names) {
+        let entry = path.join(root, names[index]);
+        if fs.isDir(entry) {
+            cleanupTree(entry);
+            assert(fs.delete(entry), "cleanup removes directories");
+        } else if fs.isFile(entry) {
+            assert(fs.delete(entry), "cleanup removes files");
+        }
+    }
+}
+
+func main() -> int {
+    let root = fs.tempDir("vj-config-product-");
+    assert(root != "", "config fixture needs temp root");
+    let serverPath = path.join(root, "server.json");
+    let gamePath = path.join(root, "game.json");
+    let toolPath = path.join(root, "tool.json");
+    let badToolPath = path.join(root, "tool-bad.json");
+    assert(fs.write(serverPath, "{\"host\":\"127.0.0.1\",\"port\":8080,\"extraFeature\":true}"), "server config file written");
+    assert(fs.write(gamePath, "{\"assetRoot\":\"assets\",\"tickRate\":30}"), "game config file written");
+    assert(fs.write(toolPath, "{\"workDir\":\".\",\"mode\":\"lint\"}"), "tool config file written");
+    assert(fs.write(badToolPath, "{\"mode\":\"lint\"}"), "bad tool config written");
+    assert(env.set("VJ_SERVER_CONFIG_PORT", "9090"), "env override set");
+    let server = loadServerConfig(serverPath);
+    assert(server.kind == "server", "server kind");
+    assert(server.host == "127.0.0.1", "server host from file");
+    assert(server.port == 9090, "server port from env override");
+    assert(server.workers == 1, "server workers default");
+    assert(env.set("VJ_SERVER_CONFIG_PORT", ""), "clear env override");
+    let serverFilePort = loadServerConfig(serverPath);
+    assert(serverFilePort.port == 8080, "server port from file when env empty");
+    let game = loadGameConfig(gamePath);
+    assert(game.kind == "game", "game kind");
+    assert(game.assetRoot == "assets", "game asset root");
+    assert(game.tickRate == 30, "game tick from file");
+    assert(game.vsync == true, "game vsync default");
+    let tool = loadToolConfig(toolPath);
+    assert(tool.kind == "tool", "tool kind");
+    assert(tool.workDir == ".", "tool workDir");
+    assert(tool.mode == "lint", "tool mode from file");
+    let mut missingThrown = false;
+    try {
+        loadToolConfig(badToolPath);
+    }
+    catch(e: string) {
+        missingThrown = e == "missing required config field: workDir";
+    }
+    assert(missingThrown, "tool missing required field fails closed");
+    cleanupTree(root);
+    assert(fs.delete(root), "remove temp root");
+    return 0;
+}
+
+main();

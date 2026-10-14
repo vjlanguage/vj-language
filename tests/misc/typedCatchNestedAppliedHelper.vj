@@ -1,0 +1,13 @@
+export struct ImportedInnerBox<T> {
+    value: T,
+}
+
+export struct ImportedOuterBox<T> {
+    value: T,
+}
+
+export func raiseImportedNested() -> void {
+    let inner = ImportedInnerBox { value: 11 };
+    let outer = ImportedOuterBox { value: inner };
+    throw outer;
+}

@@ -1,0 +1,9 @@
+/// JV-003 Invalid: leading `null | ...` is not a stable type-alias form.
+export type MaybeInt = null | int;
+
+func main() {
+    let value: MaybeInt = null;
+    print(value);
+}
+
+main();

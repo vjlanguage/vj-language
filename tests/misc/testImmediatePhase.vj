@@ -1,0 +1,19 @@
+/// F-Q3-02: From a timer callback, setImmediate runs before setTimeout(0) (Node).
+
+import eventLoop from "std.eventLoop";
+
+func main() -> int {
+    println("SYNC");
+    eventLoop.setTimeout(() => {
+        eventLoop.setTimeout(() => {
+            println("TIMER");
+        }, 0);
+        eventLoop.setImmediate(() => {
+            println("IMM");
+        });
+    }, 0);
+
+    eventLoop.drainUntilIdle();
+    println("IMMEDIATE_PHASE_OK");
+    return 0;
+}

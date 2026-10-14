@@ -1,0 +1,19 @@
+export func applyWide(callback: func(int, int, int, int, int, int, int) -> int) -> int {
+    return callback(1, 2, 3, 4, 5, 6, 7)
+}
+
+export func applyMixed(callback: func(int, float, string, bool) -> int) -> int {
+    return callback(5, 2.5, "mixed", true)
+}
+
+export func applyWideMixed(callback: func(int, float, string, bool, int, float, string) -> int) -> int {
+    return callback(5, 2.5, "first", true, 7, 1.5, "second")
+}
+
+export func applyWideFloat(callback: func(float, float, float, float, float, float, float) -> float) -> float {
+    return callback(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0)
+}
+
+export func applyVariadic(callback: func(label: string, rest: any...) -> int) -> int {
+    return callback("wide", 1, 2, 3, 4, 5, 6, 7)
+}

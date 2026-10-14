@@ -1,0 +1,17 @@
+/// Real-listener fixture for lazy Request route metadata in the native plan.
+import express from "vj-express/mod";
+import { Request } from "vj-express/request";
+import { Response, sendText } from "vj-express/response";
+import { run } from "vj-express/appServer";
+
+func metadata(req: Request, res: Response) -> void {
+    let direct = req.route.direct ? "true" : "false";
+    let body = req.route.method + "|" + req.routePath + "|" + req.route.path + "|" + direct;
+    let _ = sendText(res, body);
+}
+
+func main() {
+    mut app = express.createApp();
+    app = express.getRoute(app, "/metadata", metadata);
+    run(app, 39225);
+}

@@ -1,0 +1,473 @@
+// This file is part of CAF, the C++ Actor Framework. See the file LICENSE in
+// the main distribution directory for license terms and copyright or visit
+// https://github.com/actor-framework/actor-framework/blob/main/LICENSE.
+
+#pragma once
+
+#include "caf/abstract_ref_counted.hpp"
+#include "caf/caf_deprecated.hpp"
+#include "caf/config.hpp"
+#include "caf/deep_to_string.hpp"
+#include "caf/detail/arg_wrapper.hpp"
+#include "caf/detail/core_export.hpp"
+#include "caf/detail/log_level.hpp"
+#include "caf/detail/pp.hpp"
+#include "caf/format_string_with_location.hpp"
+#include "caf/fwd.hpp"
+#include "caf/log/event.hpp"
+#include "caf/log/level.hpp"
+
+#include <cstring>
+#include <string>
+#include <string_view>
+#include <type_traits>
+
+namespace caf {
+
+/// Centrally logs events from all actors in an actor system.
+class CAF_CORE_EXPORT logger : public abstract_ref_counted {
+public:
+  // -- friends ----------------------------------------------------------------
+
+  class trace_exit_guard;
+
+  friend class trace_exit_guard;
+
+  friend class log::event_sender;
+
+  // -- member types -----------------------------------------------------------
+
+  /// Provides an API entry point for sending a log event to the current logger.
+  class entrypoint {
+  public:
+    entrypoint(unsigned level, std::string_view component,
+               std::source_location loc)
+      : level_(level), component_(component), loc_(loc) {
+      // nop
+    }
+
+    template <class... Args>
+    log::event_sender message(std::string_view fmt, Args&&... args) {
+      auto* instance = current_logger();
+      if (instance && instance->accepts(level_, component_)) {
+        return {instance,
+                level_,
+                component_,
+                loc_,
+                logger::thread_local_aid(),
+                fmt,
+                std::forward<Args>(args)...};
+      }
+      return {};
+    }
+
+  private:
+    unsigned level_;
+    std::string_view component_;
+    std::source_location loc_;
+  };
+
+  /// Helper class to print exit trace messages on scope exit.
+  class trace_exit_guard {
+  public:
+    trace_exit_guard() = default;
+
+    trace_exit_guard(logger* instance, log::event_ptr event)
+      : instance_(instance), event_(std::move(event)) {
+      // nop
+    }
+
+    trace_exit_guard(trace_exit_guard&& other) {
+      instance_ = other.instance_;
+      if (instance_) {
+        other.instance_ = nullptr;
+        event_ = other.event_;
+      }
+    }
+
+    trace_exit_guard& operator=(trace_exit_guard&& other) {
+      using std::swap;
+      swap(instance_, other.instance_);
+      swap(event_, other.event_);
+      return *this;
+    }
+
+    ~trace_exit_guard() {
+      if (instance_)
+        instance_->do_log(event_->with_message("EXIT"));
+    }
+
+  private:
+    logger* instance_ = nullptr;
+    log::event_ptr event_;
+  };
+
+  /// Utility class for building user-defined log messages with `CAF_ARG`.
+  class CAF_CORE_EXPORT line_builder {
+  public:
+    line_builder();
+
+    template <class T>
+      requires(!std::is_pointer_v<T>)
+    line_builder&& operator<<(const T& x) && {
+      if (!str_.empty())
+        str_ += " ";
+      str_ += deep_to_string(x);
+      return std::move(*this);
+    }
+
+    line_builder&& operator<<(const local_actor* self) &&;
+
+    line_builder&& operator<<(const std::string& str) &&;
+
+    line_builder&& operator<<(std::string_view str) &&;
+
+    line_builder&& operator<<(const char* str) &&;
+
+    line_builder&& operator<<(char x) &&;
+
+    std::string get() && {
+      return std::move(str_);
+    }
+
+  private:
+    std::string str_;
+  };
+
+  // -- constructors, destructors, and assignment operators --------------------
+
+  virtual ~logger();
+
+  // -- logging ----------------------------------------------------------------
+
+  /// Logs a message.
+  /// @param level Severity of the message.
+  /// @param component Name of the component logging the message.
+  /// @param fmt_str The format string (with source location) for the message.
+  /// @param args Arguments for the format string.
+  template <class... Ts>
+  static void log(unsigned level, std::string_view component,
+                  format_string_with_location fmt_str, Ts&&... args) {
+    auto* instance = current_logger();
+    if (instance && instance->accepts(level, component)) {
+      instance->do_log(log::event::make(level, component, fmt_str.location,
+                                        thread_local_aid(), fmt_str.value,
+                                        std::forward<Ts>(args)...));
+    }
+  }
+
+  /// Starts a new log event.
+  /// @param level Severity of the message.
+  /// @param component Name of the component logging the message.
+  /// @param loc Source location of the logging call.
+  template <class... Ts>
+  static entrypoint
+  log(unsigned level, std::string_view component,
+      std::source_location loc = std::source_location::current()) {
+    return {level, component, loc};
+  }
+
+  /// Logs a message with `trace` severity.
+  /// @param component Name of the component logging the message.
+  /// @param fmt_str The format string (with source location) for the message.
+  /// @param args Arguments for the format string.
+  template <class... Ts>
+  [[nodiscard]] static trace_exit_guard
+  trace(std::string_view component, format_string_with_location fmt_str,
+        Ts&&... args) {
+    auto* instance = current_logger();
+    if (instance && instance->accepts(log::level::trace, component)) {
+      auto msg = std::string{"ENTRY"};
+      if (!fmt_str.value.empty()) {
+        msg += ' ';
+        msg += fmt_str.value;
+      }
+      auto event = log::event::make(log::level::trace, component,
+                                    fmt_str.location, thread_local_aid(), msg,
+                                    std::forward<Ts>(args)...);
+      auto event_copy = event;
+      instance->do_log(std::move(event_copy));
+      return {instance, event};
+    }
+    return {nullptr, {}};
+  }
+
+  // -- legacy API (for the logging macros) ------------------------------------
+
+  /// @private
+  CAF_DEPRECATED("use the new logging functions instead")
+  void
+  legacy_api_log(unsigned level, std::string_view component, std::string msg,
+                 std::source_location loc = std::source_location::current());
+
+  /// @private
+  CAF_DEPRECATED("use the new logging functions instead")
+  trace_exit_guard legacy_api_log_trace(std::string_view component,
+                                        std::string msg,
+                                        std::source_location loc
+                                        = std::source_location::current()) {
+    auto event = log::event::make(log::level::trace, component, loc,
+                                  thread_local_aid(), msg);
+    auto event_copy = event;
+    do_log(std::move(event_copy));
+    return {this, event};
+  }
+
+  // -- properties -------------------------------------------------------------
+
+  /// Returns the ID of the actor currently associated to the calling thread.
+  static actor_id thread_local_aid();
+
+  /// Returns whether the logger is configured to accept input for given
+  /// component and log level.
+  virtual bool accepts(unsigned level, std::string_view component_name) = 0;
+
+  // -- thread-local properties ------------------------------------------------
+
+  static void set_current_actor_system();
+
+  /// Returns the logger for the current thread or `nullptr` if none is
+  /// registered.
+  static logger* current_logger();
+
+  /// Sets the logger for the current thread.
+  static void current_logger(actor_system* sys);
+
+  /// Sets the logger for the current thread.
+  static void current_logger(logger* ptr);
+
+  /// Sets the logger for the current thread.
+  static void current_logger(std::nullptr_t);
+
+private:
+  // -- internal logging API ---------------------------------------------------
+
+  virtual void do_log(log::event_ptr&& event) = 0;
+};
+
+} // namespace caf
+
+// -- macro constants ----------------------------------------------------------
+
+/// Expands to a no-op.
+#define CAF_VOID_STMT static_cast<void>(0)
+
+#ifndef CAF_LOG_COMPONENT
+/// Name of the current component when logging.
+#  define CAF_LOG_COMPONENT "caf"
+#endif // CAF_LOG_COMPONENT
+
+// -- utility macros -----------------------------------------------------------
+
+#ifdef CAF_MSVC
+/// Expands to a string representation of the current function name that
+/// includes the full function name and its signature.
+#  define CAF_PRETTY_FUN __FUNCSIG__
+#else // CAF_MSVC
+/// Expands to a string representation of the current function name that
+/// includes the full function name and its signature.
+#  define CAF_PRETTY_FUN __PRETTY_FUNCTION__
+#endif // CAF_MSVC
+
+/// Concatenates `a` and `b` to a single preprocessor token.
+#define CAF_CAT(a, b) a##b
+
+/// Expands to `argument = <argument>` in log output.
+#define CAF_ARG(argument) caf::detail::make_arg_wrapper(#argument, argument)
+
+/// Expands to `argname = <argval>` in log output.
+#define CAF_ARG2(argname, argval) caf::detail::make_arg_wrapper(argname, argval)
+
+/// Expands to `argname = [argval, last)` in log output.
+#define CAF_ARG3(argname, first, last)                                         \
+  caf::detail::make_arg_wrapper(argname, first, last)
+
+// -- logging macros -----------------------------------------------------------
+
+#define CAF_LOG_IMPL(component, loglvl, message)                               \
+  do {                                                                         \
+    if (auto* caf_logger_instance = caf::logger::current_logger();             \
+        caf_logger_instance                                                    \
+        && caf_logger_instance->accepts(loglvl, component)) {                  \
+      caf_logger_instance->legacy_api_log(                                     \
+        loglvl, component, (caf::logger::line_builder{} << message).get());    \
+    }                                                                          \
+  } while (false)
+
+#define CAF_SET_LOGGER_SYS(ptr) caf::logger::current_logger(ptr)
+
+#ifdef CAF_ENABLE_TRACE_LOGGING
+
+#  define CAF_LOG_TRACE(entry_message)                                         \
+    caf::logger::trace_exit_guard caf_trace_log_auto_guard;                    \
+    if (auto* caf_logger_instance = caf::logger::current_logger();             \
+        caf_logger_instance                                                    \
+        && caf_logger_instance->accepts(CAF_LOG_LEVEL_TRACE,                   \
+                                        CAF_LOG_COMPONENT)) {                  \
+      caf_trace_log_auto_guard = caf_logger_instance->legacy_api_log_trace(    \
+        CAF_LOG_COMPONENT,                                                     \
+        (caf::logger::line_builder{} << "ENTRY" << entry_message).get());      \
+    }                                                                          \
+    static_cast<void>(0)
+
+#else // CAF_ENABLE_TRACE_LOGGING
+
+#  define CAF_LOG_TRACE(unused) CAF_VOID_STMT
+
+#endif // CAF_ENABLE_TRACE_LOGGING
+
+#define CAF_LOG_DEBUG(output)                                                  \
+  CAF_LOG_IMPL(CAF_LOG_COMPONENT, CAF_LOG_LEVEL_DEBUG, output)
+
+#define CAF_LOG_DEBUG_IF(cond, output)                                         \
+  if (cond)                                                                    \
+    CAF_LOG_IMPL(CAF_LOG_COMPONENT, CAF_LOG_LEVEL_DEBUG, output);              \
+  CAF_VOID_STMT
+
+#define CAF_LOG_INFO(output)                                                   \
+  CAF_LOG_IMPL(CAF_LOG_COMPONENT, CAF_LOG_LEVEL_INFO, output)
+
+#define CAF_LOG_INFO_IF(cond, output)                                          \
+  if (cond)                                                                    \
+    CAF_LOG_IMPL(CAF_LOG_COMPONENT, CAF_LOG_LEVEL_INFO, output);               \
+  CAF_VOID_STMT
+
+#define CAF_LOG_WARNING(output)                                                \
+  CAF_LOG_IMPL(CAF_LOG_COMPONENT, CAF_LOG_LEVEL_WARNING, output)
+
+#define CAF_LOG_WARNING_IF(cond, output)                                       \
+  if (cond)                                                                    \
+    CAF_LOG_IMPL(CAF_LOG_COMPONENT, CAF_LOG_LEVEL_WARNING, output);            \
+  CAF_VOID_STMT
+
+#define CAF_LOG_ERROR(output)                                                  \
+  CAF_LOG_IMPL(CAF_LOG_COMPONENT, CAF_LOG_LEVEL_ERROR, output)
+
+#define CAF_LOG_ERROR_IF(cond, output)                                         \
+  if (cond)                                                                    \
+    CAF_LOG_IMPL(CAF_LOG_COMPONENT, CAF_LOG_LEVEL_ERROR, output);              \
+  CAF_VOID_STMT
+
+// -- macros for logging CE-0001 events ----------------------------------------
+
+/// The log component responsible for logging control flow events that are
+/// crucial for understanding happens-before relations. See RFC SE-0001.
+#define CAF_LOG_FLOW_COMPONENT "caf_flow"
+
+#ifdef CAF_ENABLE_TRACE_LOGGING
+
+#  define CAF_LOG_SEND_EVENT(ptr)                                              \
+    do {                                                                       \
+      if (auto* caf_logger_instance = caf::logger::current_logger();           \
+          caf_logger_instance                                                  \
+          && caf_logger_instance->accepts(::caf::log::level::debug,            \
+                                          CAF_LOG_FLOW_COMPONENT)) {           \
+        caf_logger_instance->log(                                              \
+          ::caf::log::level::debug, CAF_LOG_FLOW_COMPONENT,                    \
+          "SEND ; TO = {}; FROM = {}; CONTENT = {}",                           \
+          ::caf::strong_actor_ptr{this->ctrl(), ::caf::add_ref}, ptr->sender,  \
+          ::caf::deep_to_string(ptr->content()));                              \
+      }                                                                        \
+    } while (false)
+
+#  define CAF_LOG_RECEIVE_EVENT(ptr)                                           \
+    do {                                                                       \
+      if (auto* caf_logger_instance = caf::logger::current_logger();           \
+          caf_logger_instance                                                  \
+          && caf_logger_instance->accepts(::caf::log::level::debug,            \
+                                          CAF_LOG_FLOW_COMPONENT)) {           \
+        caf_logger_instance->log(::caf::log::level::debug,                     \
+                                 CAF_LOG_FLOW_COMPONENT,                       \
+                                 "RECEIVE ; FROM = {}; CONTENT = {}",          \
+                                 ::caf::deep_to_string(ptr->sender),           \
+                                 ::caf::deep_to_string(ptr->content()));       \
+      }                                                                        \
+    } while (false)
+
+#  define CAF_LOG_REJECT_EVENT()                                               \
+    do {                                                                       \
+      if (auto* caf_logger_instance = caf::logger::current_logger();           \
+          caf_logger_instance                                                  \
+          && caf_logger_instance->accepts(::caf::log::level::debug,            \
+                                          CAF_LOG_FLOW_COMPONENT)) {           \
+        caf_logger_instance->log(::caf::log::level::debug,                     \
+                                 CAF_LOG_FLOW_COMPONENT, "REJECT");            \
+      }                                                                        \
+    } while (false)
+
+#  define CAF_LOG_ACCEPT_EVENT(unblocked)                                      \
+    do {                                                                       \
+      if (auto* caf_logger_instance = caf::logger::current_logger();           \
+          caf_logger_instance                                                  \
+          && caf_logger_instance->accepts(::caf::log::level::debug,            \
+                                          CAF_LOG_FLOW_COMPONENT)) {           \
+        caf_logger_instance->log(::caf::log::level::debug,                     \
+                                 CAF_LOG_FLOW_COMPONENT,                       \
+                                 "ACCEPT ; UNBLOCKED = {}", unblocked);        \
+      }                                                                        \
+    } while (false)
+
+#  define CAF_LOG_SKIP_EVENT()                                                 \
+    do {                                                                       \
+      if (auto* caf_logger_instance = caf::logger::current_logger();           \
+          caf_logger_instance                                                  \
+          && caf_logger_instance->accepts(::caf::log::level::debug,            \
+                                          CAF_LOG_FLOW_COMPONENT)) {           \
+        caf_logger_instance->log(::caf::log::level::debug,                     \
+                                 CAF_LOG_FLOW_COMPONENT, "SKIP");              \
+      }                                                                        \
+    } while (false)
+
+#  define CAF_LOG_FINALIZE_EVENT()                                             \
+    do {                                                                       \
+      if (auto* caf_logger_instance = caf::logger::current_logger();           \
+          caf_logger_instance                                                  \
+          && caf_logger_instance->accepts(::caf::log::level::debug,            \
+                                          CAF_LOG_FLOW_COMPONENT)) {           \
+        caf_logger_instance->log(::caf::log::level::debug,                     \
+                                 CAF_LOG_FLOW_COMPONENT, "FINALIZE");          \
+      }                                                                        \
+    } while (false)
+
+#  define CAF_LOG_SKIP_OR_FINALIZE_EVENT(invoke_result)                        \
+    do {                                                                       \
+      if (invoke_result == caf::invoke_message_result::skipped)                \
+        CAF_LOG_SKIP_EVENT();                                                  \
+      else                                                                     \
+        CAF_LOG_FINALIZE_EVENT();                                              \
+    } while (false)
+
+#  define CAF_LOG_TERMINATE_EVENT(thisptr, rsn)                                \
+    do {                                                                       \
+      if (auto* caf_logger_instance = caf::logger::current_logger();           \
+          caf_logger_instance                                                  \
+          && caf_logger_instance->accepts(::caf::log::level::debug,            \
+                                          CAF_LOG_FLOW_COMPONENT)) {           \
+        caf_logger_instance->log(                                              \
+          ::caf::log::level::debug, CAF_LOG_FLOW_COMPONENT,                    \
+          "TERMINATE ; ID = {}; REASON = {}; NODE = {}", thisptr->id(), rsn,   \
+          thisptr->node());                                                    \
+      }                                                                        \
+    } while (false)
+
+#else // CAF_ENABLE_TRACE_LOGGING
+
+#  define CAF_LOG_SPAWN_EVENT(ref, ctor_data) CAF_VOID_STMT
+
+#  define CAF_LOG_SEND_EVENT(ptr) CAF_VOID_STMT
+
+#  define CAF_LOG_RECEIVE_EVENT(ptr) CAF_VOID_STMT
+
+#  define CAF_LOG_REJECT_EVENT() CAF_VOID_STMT
+
+#  define CAF_LOG_ACCEPT_EVENT(unblocked) CAF_VOID_STMT
+
+#  define CAF_LOG_SKIP_EVENT() CAF_VOID_STMT
+
+#  define CAF_LOG_SKIP_OR_FINALIZE_EVENT(unused) CAF_VOID_STMT
+
+#  define CAF_LOG_FINALIZE_EVENT() CAF_VOID_STMT
+
+#  define CAF_LOG_TERMINATE_EVENT(thisptr, rsn) CAF_VOID_STMT
+
+#endif // CAF_ENABLE_TRACE_LOGGING

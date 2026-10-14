@@ -1,0 +1,17 @@
+type VoidCallback = func(int) -> void;
+
+func consume(value: int) -> void {
+    assert(value == 7, "void callback receives its argument")
+}
+
+func callbackFactory() -> VoidCallback {
+    return consume;
+}
+
+func main() -> int {
+    let callback: VoidCallback = callbackFactory();
+    callback(7);
+    return 0;
+}
+
+assert(main() == 0, "void callback contract completes successfully")

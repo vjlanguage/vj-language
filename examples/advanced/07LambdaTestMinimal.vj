@@ -1,0 +1,15 @@
+/**
+ * @file lambda_test_minimal.vj
+ * @brief Minimal lambda test for debugging type inference
+ */
+
+// Simple function that takes a lambda
+func apply(f: func(int) -> int, x: int) -> int {
+    return f(x);
+}
+
+func main() {
+    // Test 1: Lambda passed as function argument
+    let result = apply((n) => n + 1, 5);
+    println("Result 1: " + str(result));
+}

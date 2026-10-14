@@ -1,0 +1,55 @@
+func guardedValue(value: int) -> int {
+    try {
+        if value < 0 {
+            throw "negative"
+        }
+        return value + 1
+    } catch (error) {
+        return 0
+    }
+}
+
+func main() -> int {
+    mut result = 0
+    result = guardedValue(39)
+    result = guardedValue(39)
+    result = guardedValue(39)
+    result = guardedValue(39)
+    result = guardedValue(39)
+    result = guardedValue(39)
+    result = guardedValue(39)
+    result = guardedValue(39)
+    result = guardedValue(39)
+    result = guardedValue(39)
+    result = guardedValue(39)
+    result = guardedValue(39)
+    result = guardedValue(39)
+    result = guardedValue(39)
+    result = guardedValue(39)
+    result = guardedValue(39)
+    result = guardedValue(39)
+    result = guardedValue(39)
+    result = guardedValue(39)
+    result = guardedValue(39)
+    result = guardedValue(39)
+    result = guardedValue(39)
+    result = guardedValue(39)
+    result = guardedValue(39)
+    result = guardedValue(39)
+    result = guardedValue(39)
+    result = guardedValue(39)
+    result = guardedValue(39)
+    result = guardedValue(39)
+    result = guardedValue(39)
+    result = guardedValue(39)
+    result = guardedValue(39)
+    result = guardedValue(40)
+    if result != 40 {
+        return 1
+    }
+    let negativeResult = guardedValue(-1)
+    if negativeResult != 0 {
+        return 2
+    }
+    return 0
+}

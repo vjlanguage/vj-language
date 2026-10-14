@@ -1,0 +1,6 @@
+activity record() effect external;
+
+func release() {
+    once with idempotencyKey "release:42":
+        wait for "approval";
+}

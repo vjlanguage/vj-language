@@ -1,0 +1,73 @@
+/// Regression: static routes must be represented by a parameter-free route
+/// pattern so dispatch can keep Request.params lazy.
+
+import { createApp } from "vj-express/app";
+import { App } from "vj-express/app";
+import { getRoute } from "vj-express/appRoutes";
+import { addRouteBatch } from "vj-express/appRoutes";
+import { createRouter, useRouter } from "vj-express/router";
+import { Request } from "vj-express/request";
+import { Response } from "vj-express/response";
+import { matchResultMatched, matchResultRouteIndex, matchRouteIndex,
+         matchRouteInfo, pathExtractParamsCompiled, routePatternAt,
+         routePatternKindAt } from "vj-express/router";
+import json from "std.json";
+
+func staticHandler(req: Request, res: Response) -> void {
+    let _ = req;
+    let _ = res;
+}
+
+func parameterHandler(req: Request, res: Response) -> void {
+    let _ = req;
+    let _ = res;
+}
+
+func main() -> int {
+    let indexedApp: App = addRouteBatch(createApp(),
+        ["GET", "GET", "GET", "GET"],
+        ["/users/:id", "/health", "/:slug", "/users/me"],
+        [parameterHandler, staticHandler, parameterHandler, staticHandler]);
+    assert(json.objectGetIntPairDefault(
+               indexedApp.router.exactRouteIndex, "GET", "/health", -1) == 1,
+           "batch registration builds the immutable exact-route index");
+    assert(matchRouteIndex(indexedApp.router, "GET", "/health") == 1,
+           "exact route skips preceding nonmatching patterns");
+    assert(matchRouteIndex(indexedApp.router, "GET", "/users/me") == 0,
+           "earlier matching pattern keeps Express registration precedence");
+    assert(matchRouteIndex(indexedApp.router, "GET", "/unknown") == 2,
+           "pattern-only lookup preserves dynamic route order");
+    let rebuiltRouter = useRouter(createRouter(), "", indexedApp.router);
+    assert(json.objectGetIntPairDefault(
+               rebuiltRouter.exactRouteIndex, "GET", "/health", -1) == 1,
+           "full router rebuild preserves exact-route lookup metadata");
+    assert(matchRouteIndex(rebuiltRouter, "GET", "/health") == 1 &&
+           matchRouteIndex(rebuiltRouter, "GET", "/users/me") == 0,
+           "rebuilt index preserves exact lookup and earlier-pattern precedence");
+    assert(len(rebuiltRouter.patternRouteIndices) == 2,
+           "full router rebuild preserves ordered dynamic-route metadata");
+
+    let staticApp: App = getRoute(createApp(), "/health", staticHandler);
+    let staticMatch = matchRouteInfo(staticApp.router, "GET", "/health");
+    assert(matchResultMatched(staticMatch), "static route matches");
+    assert(matchRouteIndex(staticApp.router, "GET", "/health") ==
+           matchResultRouteIndex(staticMatch),
+           "scalar route-index dispatch agrees with structured match");
+    assert(routePatternKindAt(staticApp.router, matchRouteIndex(staticApp.router, "GET", "/health")) == 3,
+           "scalar route-index dispatch keeps static route shape");
+    let staticPattern = routePatternAt(
+        staticApp.router, matchResultRouteIndex(staticMatch));
+    assert(staticPattern.kind == 3, "static route has parameter-free pattern shape");
+    assert(len(pathExtractParamsCompiled(staticPattern, "/health")) == 0,
+           "static route extracts no parameters");
+
+    let parameterApp: App = getRoute(createApp(), "/users/:id", parameterHandler);
+    let parameterMatch = matchRouteInfo(parameterApp.router, "GET", "/users/42");
+    assert(matchResultMatched(parameterMatch), "parameter route matches");
+    let parameterPattern = routePatternAt(
+        parameterApp.router, matchResultRouteIndex(parameterMatch));
+    let params = pathExtractParamsCompiled(parameterPattern, "/users/42");
+    assert(len(params) == 1 && params[0].name == "id" && params[0].value == "42",
+           "parameter route keeps typed extraction");
+    return 0;
+}

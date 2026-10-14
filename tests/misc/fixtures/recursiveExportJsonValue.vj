@@ -1,0 +1,6 @@
+/// Direct recursive export type must import without segfault (JV-002).
+export type JsonValue = bool | int | float | string | object | [JsonValue];
+
+export func identity(value: JsonValue) -> JsonValue {
+    return value;
+}

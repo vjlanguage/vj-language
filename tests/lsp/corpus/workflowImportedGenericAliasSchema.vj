@@ -1,0 +1,6 @@
+struct ImportedEnvelope<T> {
+    value: T,
+    history: [T],
+}
+
+export type ImportedEnvelopeAlias<T, U = T> = ImportedEnvelope<U>;

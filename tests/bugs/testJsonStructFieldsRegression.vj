@@ -1,0 +1,117 @@
+import json from "std/json";
+import arrays from "std.array";
+
+struct JsonBox {
+    payload: any
+}
+
+struct JsonArrayBox {
+    items: [any]
+}
+
+struct MixedJsonState {
+    name: string,
+    enabled: bool,
+    payload: any,
+    count: int,
+    tags: [string]
+}
+
+struct ImportedJsonBox {
+    payload: any
+}
+
+func expectTrue(cond: bool, label: string) -> void {
+    assert(cond, label);
+}
+
+func expectEqual(actual: string, expected: string, label: string) -> void {
+    assert(actual == expected, label);
+}
+
+func buildBox() -> JsonBox {
+    let obj = json.object();
+    json.objectSet(obj, "name", "vj");
+    json.objectSet(obj, "count", 9);
+    return JsonBox { payload: obj };
+}
+
+func buildArrayBox() -> JsonArrayBox {
+    let obj = json.object();
+    json.objectSet(obj, "kind", "router");
+    let arr = [];
+    let withObj = arrays.push(arr, obj);
+    let withInt = arrays.push(withObj, 7);
+    return JsonArrayBox { items: withInt };
+}
+
+func buildImportedJsonBox() -> ImportedJsonBox {
+    let obj = json.object();
+    json.objectSet(obj, "kind", "imported");
+    json.objectSet(obj, "count", 2);
+    return ImportedJsonBox { payload: obj };
+}
+
+func withPayload(state: MixedJsonState, key: string, value: string) -> MixedJsonState {
+    let payload = state.payload;
+    let _ = json.objectSet(payload, key, value);
+    return MixedJsonState {
+        name: state.name,
+        enabled: state.enabled,
+        payload: payload,
+        count: state.count,
+        tags: state.tags
+    };
+}
+
+func main() -> int {
+    let box = buildBox();
+    expectTrue(json.objectHas(box.payload, "name"),
+        "json handle survives struct field");
+    expectEqual(
+        json.stringifyValue(box.payload),
+        "{\"name\":\"vj\",\"count\":9}",
+        "json handle stringifies after struct roundtrip");
+    expectEqual(
+        json.stringifyValue(json.objectGet(box.payload, "name")),
+        "\"vj\"",
+        "json objectGet survives struct field");
+
+    let arrBox = buildArrayBox();
+    expectEqual(
+        json.stringifyValue(arrBox.items[0]),
+        "{\"kind\":\"router\"}",
+        "json handle survives [any] array in struct");
+    expectEqual(
+        json.stringifyValue(arrBox.items[1]),
+        "7",
+        "primitive survives [any] array in struct");
+
+    let importedBox: ImportedJsonBox = buildImportedJsonBox();
+    expectTrue(json.objectHas(importedBox.payload, "kind"),
+        "imported struct any field keeps json handle");
+    expectEqual(
+        json.stringifyValue(importedBox.payload),
+        "{\"kind\":\"imported\",\"count\":2}",
+        "imported struct any field stringifies");
+
+    let baseState = MixedJsonState {
+        name: "app",
+        enabled: true,
+        payload: json.object(),
+        count: 2,
+        tags: ["a", "b"]
+    };
+    let state1 = withPayload(baseState, "brand", "VJ");
+    let state2 = withPayload(state1, "theme", "light");
+    expectTrue(json.objectHas(state1.payload, "brand"),
+        "mixed struct copied any field keeps first key");
+    expectTrue(json.objectHas(state2.payload, "theme"),
+        "mixed struct copied any field keeps second key");
+    expectEqual(
+        json.stringifyValue(state2.payload),
+        "{\"brand\":\"VJ\",\"theme\":\"light\"}",
+        "mixed struct copied any field stringifies all keys");
+
+    return 0;
+}

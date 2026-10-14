@@ -1,0 +1,48 @@
+// Standard math library for VJ Language
+
+export func sqrt(x: float) -> float {
+    // Simple Newton's method for square root
+    if (x < 0.0) {
+        return 0.0;  // Return 0 for negative numbers
+    }
+    if (x == 0.0) {
+        return 0.0;
+    }
+    
+    let guess = x / 2.0;
+    let epsilon = 0.00001;
+    let max_iterations = 100;
+    let i = 0;
+    
+    while (i < max_iterations) {
+        let next_guess = (guess + x / guess) / 2.0;
+        let diff = guess - next_guess;
+        if (diff < 0.0) {
+            diff = -diff;
+        }
+        if (diff < epsilon) {
+            return next_guess;
+        }
+        guess = next_guess;
+        i = i + 1;
+    }
+    
+    return guess;
+}
+
+export func pow(base: float, exp: int) -> float {
+    let result = 1.0;
+    let i = 0;
+    while (i < exp) {
+        result = result * base;
+        i = i + 1;
+    }
+    return result;
+}
+
+export func abs(x: float) -> float {
+    if (x < 0.0) {
+        return -x;
+    }
+    return x;
+}

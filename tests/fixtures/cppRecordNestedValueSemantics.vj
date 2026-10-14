@@ -1,0 +1,17 @@
+struct InnerRecord {
+    value: int;
+}
+
+struct OuterRecord {
+    inner: InnerRecord;
+    marker: int;
+}
+
+func main() -> int {
+    mut outer = OuterRecord { inner: InnerRecord { value: 1 }, marker: 3 };
+    mut copied = outer;
+    copied.inner.value = 7;
+    mut detached = outer.inner;
+    detached.value = 5;
+    return outer.inner.value * 1000 + copied.inner.value * 100 + detached.value * 10 + outer.marker;
+}

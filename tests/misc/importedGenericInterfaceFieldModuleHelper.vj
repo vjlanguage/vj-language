@@ -1,0 +1,44 @@
+export interface Transform<T> {
+    func apply(value: T) -> T;
+}
+
+export struct Counter<T> {
+    value: T
+}
+
+export struct Holder<T> {
+    counter: Transform<T>
+}
+
+export struct Outer<T> {
+    holder: Holder<T>
+}
+
+impl<T> Transform<T> for Counter<T> {
+    func apply(value: T) -> T {
+        return value;
+    }
+}
+
+export func makeHolder() -> Holder<int?> {
+    let concrete: Counter<int?> = Counter { value: null };
+    let counter: Transform<int?> = concrete;
+    return Holder { counter: counter };
+}
+
+export func makeIntHolder() -> Holder<int> {
+    let concrete: Counter<int> = Counter { value: 42 };
+    let counter: Transform<int> = concrete;
+    return Holder { counter: counter };
+}
+
+export func makeNestedIntHolder() -> Outer<int> {
+    return Outer { holder: makeIntHolder() };
+}
+
+export func makeNestedNullableHolder() -> Outer<int?> {
+    let concrete: Counter<int?> = Counter { value: null };
+    let counter: Transform<int?> = concrete;
+    let holder: Holder<int?> = Holder { counter: counter };
+    return Outer { holder: holder };
+}

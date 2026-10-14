@@ -1,0 +1,21 @@
+import db from "std.db";
+
+func testMultiStringParamsRemainGeneric() -> void {
+    let conn = db.connect("sqlite::memory:");
+    assert(conn >= 0, "sqlite memory connection opens");
+
+    let first = "alpha";
+    let second = "beta";
+    let rows = db.queryParams(conn, "SELECT ? || ?", [first, second]);
+    assert(rows >= 0, "multi-string query opens through the generic ABI");
+    assert(db.next(rows), "multi-string query returns a row");
+    assert(db.getStr(rows, 0) == "alphabeta", "generic string parameters preserve order");
+
+    db.resultFree(rows);
+    db.close(conn);
+}
+
+func main() -> int {
+    testMultiStringParamsRemainGeneric();
+    return 0;
+}

@@ -1,0 +1,108 @@
+import {
+    entryDirectory as runtimeEntryDirectory,
+    currentDirectory as runtimeCurrentDirectory,
+    absolutePath as runtimeAbsolutePath,
+    canonicalize as runtimeCanonicalize,
+    exists as runtimeExists,
+    metadata as runtimeMetadata,
+    isFile as runtimeIsFile,
+    isDirectory as runtimeIsDirectory,
+    createDirectory as runtimeCreateDirectory,
+    writeBytes as runtimeWriteBytes,
+    writeBytesNew as runtimeWriteBytesNew,
+    removeFile as runtimeRemoveFile,
+} from "intrinsic.fs"
+
+import { FileMetadata } from "std.fsTypes"
+/// Metadata captured from one filesystem query. Metadata follows symbolic links.
+export { FileMetadata } from "std.fsTypes"
+/// Return the directory containing the source file passed to `vj run`.
+export func entryDirectory() -> string {
+    return runtimeEntryDirectory()
+}
+
+/// Return the process working directory captured when the process host starts.
+export func currentDirectory() -> string {
+    return runtimeCurrentDirectory()
+}
+
+/// Make a path absolute relative to the process working directory without resolving symlinks.
+export func absolutePath(path: string) -> string {
+    return runtimeAbsolutePath(path)
+}
+
+/// Resolve a path through the filesystem, following symlinks and requiring it to exist.
+export func canonicalize(path: string) -> string {
+    return runtimeCanonicalize(path)
+}
+
+/// Check whether a filesystem entry exists, propagating errors other than not-found.
+export func exists(path: string) -> bool {
+    return runtimeExists(path)
+}
+
+/// Query file kind, byte length, and optional modification timestamp together.
+export func metadata(path: string) -> FileMetadata {
+    return runtimeMetadata(path)
+}
+
+/// Check whether a path resolves to a regular file. Missing paths return false.
+export func isFile(path: string) -> bool {
+    return runtimeIsFile(path)
+}
+
+/// Check whether a path resolves to a directory. Missing paths return false.
+export func isDirectory(path: string) -> bool {
+    return runtimeIsDirectory(path)
+}
+
+/// Create one directory. Existing directories count as success; parents are not created.
+export func createDirectory(path: string) -> bool {
+    return runtimeCreateDirectory(path)
+}
+
+/// Write the complete byte sequence, creating or replacing the file.
+export func writeBytes(path: string, contents: Bytes) -> bool {
+    return runtimeWriteBytes(path, contents)
+}
+
+/// Create a new file exclusively and write its complete byte sequence.
+export func writeBytesNew(path: string, contents: Bytes) -> bool {
+    return runtimeWriteBytesNew(path, contents)
+}
+
+/// Remove a regular file. A missing file also counts as success.
+export func removeFile(path: string) -> bool {
+    return runtimeRemoveFile(path)
+}
+
+/// Awaitable filesystem operations execute on the bounded native worker service.
+import { existsAsync as runtimeExistsAsync, isFileAsync as runtimeIsFileAsync, isDirectoryAsync as runtimeIsDirectoryAsync, createDirectoryAsync as runtimeCreateDirectoryAsync, writeBytesAsync as runtimeWriteBytesAsync, writeBytesNewAsync as runtimeWriteBytesNewAsync, removeFileAsync as runtimeRemoveFileAsync } from "intrinsic.fsAsync"
+
+export func existsAsync(path: string) -> Task<bool> {
+    return runtimeExistsAsync(path)
+}
+
+export func isFileAsync(path: string) -> Task<bool> {
+    return runtimeIsFileAsync(path)
+}
+
+export func isDirectoryAsync(path: string) -> Task<bool> {
+    return runtimeIsDirectoryAsync(path)
+}
+
+export func createDirectoryAsync(path: string) -> Task<bool> {
+    return runtimeCreateDirectoryAsync(path)
+}
+
+export func writeBytesAsync(path: string, contents: Bytes) -> Task<bool> {
+    return runtimeWriteBytesAsync(path, contents)
+}
+
+export func writeBytesNewAsync(path: string, contents: Bytes) -> Task<bool> {
+    return runtimeWriteBytesNewAsync(path, contents)
+}
+
+export func removeFileAsync(path: string) -> Task<bool> {
+    return runtimeRemoveFileAsync(path)
+}

@@ -1,0 +1,7 @@
+import { makeObject } from "./importedWorkflowHelper"
+
+activity consumeObject(value: object) effect external;
+
+func release() {
+    consumeObject(makeObject());
+}

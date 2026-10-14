@@ -1,0 +1,407 @@
+#pragma once
+
+#include "vj/component_value_walk.hpp"
+#include "vj/component_frame.hpp"
+#include "vj/root_source.hpp"
+#include "vj/value_store.hpp"
+#include "vj/utf8_scalars.hpp"
+#include <memory>
+#include <thread>
+#include <variant>
+
+namespace vj::engine::cpp {
+
+// This policy belongs to trusted native publication, never source record fields.
+struct ComponentNativePolicy {
+    std::shared_ptr<void> context;
+    bool (*validate)(void*, std::uint32_t, const std::shared_ptr<NativeResource>&, std::string&) = nullptr;
+};
+
+// Certifies only immutable, capture-free direct code leaves. This cannot trace
+// closures/Tasks or stand in for their future managed-edge owner.
+struct ComponentCodePolicy {
+    std::shared_ptr<const void> context;
+    bool (*validate_leaf)(const void*,VjValue,std::string&)=nullptr;
+};
+
+class ComponentCollector;
+class ComponentJson;
+
+class ComponentHeap final {
+public:
+    class StringView final {
+        friend class ComponentHeap;
+        std::shared_ptr<const std::string> storage_;
+        std::string_view text_;
+        std::size_t scalars_;
+        std::size_t offset_;
+        StringView(std::shared_ptr<const std::string> storage,std::size_t offset,
+            std::size_t length,std::size_t scalars)
+            : storage_(std::move(storage)),
+              text_(storage_ ? std::string_view(*storage_).substr(offset,length) : std::string_view{}),
+              scalars_(scalars),offset_(offset){}
+    public:
+        StringView(const StringView& other)
+            : storage_(other.storage_),
+              text_(storage_ ? std::string_view(*storage_).substr(other.offset_,other.text_.size()) : std::string_view{}),
+              scalars_(other.scalars_),offset_(other.offset_){}
+        StringView(StringView&& other) noexcept
+            : storage_(std::move(other.storage_)),
+              text_(storage_ ? std::string_view(*storage_).substr(other.offset_,other.text_.size()) : std::string_view{}),
+              scalars_(other.scalars_),offset_(other.offset_) {
+            other.text_ = {};
+            other.scalars_ = 0;
+            other.offset_ = 0;
+        }
+        StringView& operator=(const StringView& other) {
+            if(this==&other)return *this;
+            storage_=other.storage_;offset_=other.offset_;scalars_=other.scalars_;
+            text_=storage_ ? std::string_view(*storage_).substr(offset_,other.text_.size()) : std::string_view{};
+            return *this;
+        }
+        StringView& operator=(StringView&& other) noexcept {
+            if(this==&other)return *this;
+            storage_=std::move(other.storage_);offset_=other.offset_;scalars_=other.scalars_;
+            text_=storage_ ? std::string_view(*storage_).substr(offset_,other.text_.size()) : std::string_view{};
+            other.text_={};other.scalars_=0;other.offset_=0;
+            return *this;
+        }
+        static std::size_t width(unsigned char first) noexcept{return first<0x80?1:first<0xe0?2:first<0xf0?3:4;}
+    public:
+        std::string_view text() const noexcept{return text_;}
+        std::size_t scalars() const noexcept{return scalars_;}
+        template<class Consumer> bool each_scalar(Consumer&& consume) const {
+            for(std::size_t at=0;at<text_.size();){const auto count=width(static_cast<unsigned char>(text_[at]));
+                if(!consume(text_.substr(at,count)))return false;at+=count;}
+            return true;
+        }
+        std::optional<std::string_view> slice(std::uint64_t start,std::uint64_t end,std::string& error) const {
+            if(start>end || end>scalars_ || end>INT64_MAX){error="String slice requires ordered in-range nonnegative scalar positions";return {};}
+            if(scalars_==text_.size())return text_.substr(static_cast<std::size_t>(start),static_cast<std::size_t>(end-start));
+            std::size_t byte=0,begin=0;
+            for(std::size_t scalar=0;scalar<end;++scalar){if(scalar==start)begin=byte;byte+=width(static_cast<unsigned char>(text_[byte]));}
+            if(start==end)begin=byte;return text_.substr(begin,byte-begin);
+        }
+        std::optional<std::size_t> scalar_position(std::size_t byte,std::string& error) const {
+            if(byte>text_.size() || (byte<text_.size() && (static_cast<unsigned char>(text_[byte])&0xc0)==0x80)){
+                error="String position is not a scalar boundary";return {};
+            }
+            if(scalars_==text_.size())return byte;
+            std::size_t count=0;for(std::size_t at=0;at<byte;at+=width(static_cast<unsigned char>(text_[at])))++count;return count;
+        }
+        std::optional<std::size_t> byte_position(std::size_t scalar,std::string& error) const {
+            if (scalar > scalars_) { error="String scalar position is outside the string"; return {}; }
+            if (scalars_ == text_.size()) return scalar;
+            std::size_t byte=0;
+            for (std::size_t index=0; index<scalar; ++index)
+                byte += width(static_cast<unsigned char>(text_[byte]));
+            return byte;
+        }
+    };
+private:
+    friend class ComponentCollector;
+    friend class ComponentJson;
+    // Strings own immutable backing storage separately from their logical
+    // range.  A scalar slice therefore publishes a small handle while keeping
+    // the original bytes alive; it does not copy the selected substring.
+    struct String {
+        std::shared_ptr<const std::string> storage;
+        std::size_t offset;
+        std::size_t length;
+        std::size_t scalars;
+    };
+    struct Array { std::size_t count; std::vector<std::uint64_t> words; };
+    using Data = std::variant<String, std::vector<std::uint8_t>, Array, std::shared_ptr<NativeResource>>;
+    struct Entry { std::uint32_t shape; Data data; };
+    struct Slot { std::uint32_t generation = 1; std::unique_ptr<Entry> entry; };
+    ArenaIdentity arena_;
+    std::shared_ptr<const CheckedValueLayouts> shapes_;
+    ComponentNativePolicy native_;
+    ComponentCodePolicy code_;
+    std::weak_ptr<const ComponentReferenceOwner> references_;
+    bool references_bound_ = false;
+    std::uint32_t max_entries_;
+    std::size_t max_words_;
+    std::vector<Slot> slots_;
+    std::vector<std::uint32_t> free_;
+    std::vector<std::uint64_t> scratch_;
+    std::thread::id thread_ = std::this_thread::get_id();
+    bool busy_ = false;
+    std::uint64_t allocation_debt_ = 0;
+
+    struct Busy { bool& flag; explicit Busy(bool& value) : flag(value) { flag = true; } ~Busy() { flag = false; } };
+    bool enter(std::string& error) const {
+        if (thread_ != std::this_thread::get_id() || busy_) {
+            error = "typed heap requires its idle execution owner"; return false;
+        }
+        return true;
+    }
+    std::optional<std::uint32_t> shape(std::uint32_t word, std::string& error) const {
+        if (!word || shapes_->graph().identity(word - 1) != std::optional<std::uint32_t>(word)) {
+            error = "typed heap shape word is not canonical"; return {};
+        }
+        return word - 1;
+    }
+    const Entry* resolve(VjValue value, std::string& error) const {
+        const auto index = static_cast<std::uint32_t>(value.payload);
+        if (thread_ != std::this_thread::get_id() || value.tag != VJ_VALUE_HEAP_HANDLE ||
+            value.auxiliary != arena_.id() || !index || index > slots_.size()) {
+            error = "typed heap reference has a foreign owner or invalid slot"; return nullptr;
+        }
+        const auto& slot = slots_[index - 1];
+        if (!slot.entry || slot.generation != static_cast<std::uint32_t>(value.payload >> 32)) {
+            error = "typed heap reference is stale"; return nullptr;
+        }
+        return slot.entry.get();
+    }
+    VjValue reference(std::uint64_t payload) const noexcept { return {VJ_VALUE_HEAP_HANDLE, arena_.id(), payload}; }
+    std::optional<VjValue> publish(std::uint32_t id, Data data, std::string& error) {
+        auto entry = std::make_unique<Entry>(Entry{id, std::move(data)});
+        std::uint32_t index;
+        if (free_.empty()) {
+            if (slots_.size() >= max_entries_) { error = "typed heap entry limit reached"; return {}; }
+            index = static_cast<std::uint32_t>(slots_.size());
+            slots_.emplace_back();
+        } else { index = free_.back(); free_.pop_back(); }
+        auto& slot = slots_[index]; slot.entry = std::move(entry);
+        if(allocation_debt_!=UINT64_MAX)++allocation_debt_;
+        return reference((std::uint64_t(slot.generation) << 32) | (std::uint64_t(index) + 1));
+    }
+    std::optional<std::size_t> array_components(std::uint32_t id, std::size_t count, std::string& error) const {
+        const auto& node = shapes_->graph().nodes()[id];
+        if (node.kind != IR_TYPE_ARRAY) { error = "typed array requires Array shape"; return {}; }
+        const auto stride = shapes_->layouts()[node.children[0]].words;
+        if ((node.array_fixed_length && node.array_length != count) || count > max_words_ ||
+            (stride && count > max_words_ / stride)) {
+            error = "typed array count, stride or component limit differs"; return {};
+        }
+        return count * stride;
+    }
+    bool validate_edge(std::uint32_t shape, IRTypeKind kind, std::uint64_t payload, std::string& error) const {
+        if (kind != IR_TYPE_TASK && kind != IR_TYPE_FUNCTION) return validate(shape, reference(payload), error);
+        auto authority = references_.lock();
+        if (!authority) { error = "typed heap Task/function edges require joint tracing ownership"; return false; }
+        const VjValue value = kind == IR_TYPE_TASK
+            ? VjValue{VJ_VALUE_TASK_HANDLE, authority->task_arena, payload}
+            : VjValue{VJ_VALUE_FUNCTION_ID, arena_.id(), payload};
+        return authority->validate(authority->context.get(), *shapes_, shape, value, error);
+    }
+public:
+    ComponentHeap(std::shared_ptr<const CheckedValueLayouts> shapes,
+        std::uint32_t max_entries, std::size_t max_words, ComponentNativePolicy native = {}, ComponentCodePolicy code = {})
+        : shapes_(std::move(shapes)), native_(std::move(native)), code_(std::move(code)), max_entries_(max_entries), max_words_(max_words) {
+        if (!shapes_ || !max_entries_) throw std::invalid_argument("typed heap requires shapes and a positive entry limit");
+        std::size_t depth = 0;
+        for (const auto& layout : shapes_->layouts()) depth = std::max(depth, std::size_t(layout.traversal_depth));
+        scratch_.resize(2 * depth);
+    }
+    ComponentHeap(const ComponentHeap&) = delete;
+    ComponentHeap& operator=(const ComponentHeap&) = delete;
+    ~ComponentHeap() { if (thread_ != std::this_thread::get_id()) std::terminate(); }
+    std::uint32_t arena_id() const noexcept { return arena_.id(); }
+    const auto& shapes() const noexcept { return shapes_; }
+    bool belongs_to(const ComponentReferenceOwner& references) const noexcept{
+        return thread_==std::this_thread::get_id() && !busy_ && references_bound_ && references_.lock().get()==&references;
+    }
+
+    bool uses_native_policy(const ComponentNativePolicy& policy) const noexcept{
+        return thread_==std::this_thread::get_id() && !busy_ && native_.context.get()==policy.context.get() &&
+            native_.validate==policy.validate;
+    }
+
+    bool bind_references(std::shared_ptr<const ComponentReferenceOwner> references, std::string& error) {
+        error.clear(); if (!enter(error)) return false;
+        if (references_bound_ || !references || references->value_arena != arena_.id() ||
+            !references->task_arena || !references->context || !references->validate) {
+            error = "typed heap authority binding requires its exact unbound owner"; return false;
+        }
+        references_ = references; references_bound_ = true; return true;
+    }
+
+    // Shape validation is noncollecting. Native-use admission is resource().
+    bool validate(std::uint32_t id, VjValue value, std::string& error) const {
+        if (id >= shapes_->layouts().size() || shapes_->layouts()[id].kind != ValueLayoutKind::Reference) {
+            error = "typed heap reference requires an admitted reference shape"; return false;
+        }
+        const auto* entry = resolve(value, error);
+        if (!entry) { error += " [shape=" + std::to_string(id) + ", kind=" + std::to_string(static_cast<unsigned>(shapes_->graph().nodes()[id].kind)) + "]"; return false; }
+        if (!shapes_->graph().structurally_equivalent(id, entry->shape)) {
+            error = "typed heap reference shape differs"; return false;
+        }
+        return true;
+    }
+    std::optional<VjValue> make_string(std::uint32_t word, std::string_view value, std::string& error) {
+        error.clear(); if (!enter(error)) return {}; Busy guard(busy_);
+        const auto id = shape(word, error);
+        if (!id) return {};
+        const auto scalars=utf8_scalar_count(value);
+        if (shapes_->graph().nodes()[*id].kind != IR_TYPE_STRING || !scalars) {
+            error = "typed string requires String shape and valid UTF-8"; return {};
+        }
+        return publish(*id, String{std::make_shared<const std::string>(value),0,value.size(),*scalars}, error);
+    }
+    std::optional<VjValue> make_string_slice(std::uint32_t word, const StringView& input,
+        std::uint64_t start, std::uint64_t end, std::string& error) {
+        error.clear(); if (!enter(error)) return {}; Busy guard(busy_);
+        const auto id = shape(word, error); if (!id) return {};
+        if (shapes_->graph().nodes()[*id].kind != IR_TYPE_STRING || !input.storage_) {
+            error = "typed string slice requires a String shape and owned backing"; return {};
+        }
+        const auto sliced = input.slice(start,end,error); if (!sliced) return {};
+        const auto begin = input.offset_ + static_cast<std::size_t>(sliced->data() - input.text_.data());
+        return publish(*id, String{input.storage_,begin,sliced->size(),static_cast<std::size_t>(end-start)},error);
+    }
+    std::optional<VjValue> make_bytes(std::uint32_t word, std::span<const std::uint8_t> value, std::string& error) {
+        error.clear(); if (!enter(error)) return {}; Busy guard(busy_);
+        const auto id = shape(word, error); if (!id) return {};
+        if (shapes_->graph().nodes()[*id].kind != IR_TYPE_BYTES) { error = "typed bytes require Bytes shape"; return {}; }
+        return publish(*id, std::vector<std::uint8_t>(value.begin(), value.end()), error);
+    }
+    // Let native producers check limits before allocating temporary element storage.
+    std::optional<std::size_t> array_component_count(std::uint32_t word, std::size_t count, std::string& error) const {
+        error.clear(); if (!enter(error)) return {};
+        const auto id = shape(word, error); if (!id) return {};
+        return array_components(*id, count, error);
+    }
+    std::optional<VjValue> make_array(std::uint32_t word, std::size_t count,
+        std::span<const std::uint64_t> words, std::string& error) {
+        error.clear(); if (!enter(error)) return {}; Busy guard(busy_);
+        const auto id = shape(word, error); if (!id) return {};
+        const auto total = array_components(*id, count, error); if (!total) return {};
+        if (words.size() != *total) { error = "typed array component count differs"; return {}; }
+        const auto element = shapes_->graph().nodes()[*id].children[0], stride = shapes_->layouts()[element].words;
+        // Stage before validation; input may borrow another immutable entry.
+        Array pending{count, std::vector<std::uint64_t>(words.begin(), words.end())};
+        for (std::size_t i = 0; i < count; ++i)
+            if (!walk_component_value(*shapes_, element, std::span<const std::uint64_t>(pending.words).subspan(i * stride, stride),
+                {}, true, scratch_, [&](std::uint32_t child, IRTypeKind kind, std::uint64_t payload) {
+                    return validate_edge(child, kind, payload, error);
+                }, error)) return {};
+        return publish(*id, std::move(pending), error);
+    }
+    // Transfer an already-owned decoded array without copying its component
+    // storage. The same shape, traversal and reference checks as the borrowed
+    // span overload remain mandatory before publication.
+    std::optional<VjValue> make_array_owned(std::uint32_t word, std::size_t count,
+        std::vector<std::uint64_t>&& words, std::string& error) {
+        error.clear(); if (!enter(error)) return {}; Busy guard(busy_);
+        const auto id = shape(word, error); if (!id) return {};
+        const auto total = array_components(*id, count, error); if (!total) return {};
+        if (words.size() != *total) { error = "typed array component count differs"; return {}; }
+        const auto element = shapes_->graph().nodes()[*id].children[0], stride = shapes_->layouts()[element].words;
+        Array pending{count, std::move(words)};
+        for (std::size_t i = 0; i < count; ++i)
+            if (!walk_component_value(*shapes_, element, std::span<const std::uint64_t>(pending.words).subspan(i * stride, stride),
+                {}, true, scratch_, [&](std::uint32_t child, IRTypeKind kind, std::uint64_t payload) {
+                    return validate_edge(child, kind, payload, error);
+                }, error)) return {};
+        return publish(*id, std::move(pending), error);
+    }
+
+private:
+    // JSON decoding may construct nested entries in one pass, but publication
+    // still has to certify every managed edge before the value can reach a
+    // Task result or a frame. GC must never be the first owner check.
+    std::optional<VjValue> make_array_owned_admitted(std::uint32_t word, std::size_t count,
+        std::vector<std::uint64_t>&& words, std::string& error) {
+        error.clear(); if (!enter(error)) return {}; Busy guard(busy_);
+        const auto id = shape(word, error); if (!id) return {};
+        const auto total = array_components(*id, count, error); if (!total) return {};
+        if (words.size() != *total) { error = "typed array component count differs"; return {}; }
+        const auto element = shapes_->graph().nodes()[*id].children[0];
+        const auto stride = shapes_->layouts()[element].words;
+        Array pending{count, std::move(words)};
+        for (std::size_t i = 0; i < count; ++i)
+            if (!walk_component_value(*shapes_, element,
+                std::span<const std::uint64_t>(pending.words).subspan(i * stride, stride),
+                {}, true, scratch_, [&](std::uint32_t child, IRTypeKind kind, std::uint64_t payload) {
+                    return validate_edge(child, kind, payload, error);
+                }, error)) return {};
+        return publish(*id, std::move(pending), error);
+    }
+public:
+    std::optional<VjValue> make_resource(std::uint32_t word, std::shared_ptr<NativeResource> value, std::string& error) {
+        error.clear(); if (!enter(error)) return {}; Busy guard(busy_);
+        const auto id = shape(word, error); if (!id) return {};
+        const auto kind = shapes_->layouts()[*id].resource_kind;
+        if (!kind || !value || value->kind() != kind || !native_.context || !native_.validate) {
+            error = "typed resource requires its native construction policy and kind"; return {};
+        }
+        if (!native_.validate(native_.context.get(), kind, value, error)) return {};
+        return publish(*id, std::move(value), error);
+    }
+    std::shared_ptr<NativeResource> resource(VjValue value, std::uint32_t word, std::string& error) {
+        error.clear(); if (!enter(error)) return {}; Busy guard(busy_);
+        const auto id = shape(word, error); if (!id || !validate(*id, value, error)) return {};
+        const auto* entry = resolve(value, error);
+        const auto* resource = std::get_if<std::shared_ptr<NativeResource>>(&entry->data);
+        const auto kind = shapes_->layouts()[*id].resource_kind;
+        if (!resource || !kind || (*resource)->kind() != kind || !native_.context || !native_.validate) {
+            error = "typed resource borrow lacks its native policy"; return {};
+        }
+        if (!native_.validate(native_.context.get(), kind, *resource, error)) return {};
+        return *resource;
+    }
+    // Rooted immutable views survive publication of new entries: Entry objects
+    // stay at stable addresses even when the slot vector grows. Views must end
+    // before collection or heap destruction; no operation mutates live backings.
+    std::optional<StringView> string_info(VjValue value,std::string& error) const {
+        error.clear();const auto* entry=resolve(value,error);if(!entry)return {};
+        if(const auto* text=std::get_if<String>(&entry->data))return StringView(text->storage,text->offset,text->length,text->scalars);
+        error="typed reference is not a String";return {};
+    }
+    std::optional<std::string_view> string(VjValue value, std::string& error) const {
+        error.clear();
+        const auto* entry = resolve(value, error); if (!entry) return {};
+        if (const auto* text = std::get_if<String>(&entry->data)) return std::string_view(*text->storage).substr(text->offset,text->length);
+        error = "typed reference is not a String"; return {};
+    }
+    std::optional<std::span<const std::uint8_t>> bytes(VjValue value, std::string& error) const {
+        error.clear();
+        const auto* entry = resolve(value, error); if (!entry) return {};
+        if (const auto* data = std::get_if<std::vector<std::uint8_t>>(&entry->data)) return std::span<const std::uint8_t>(*data);
+        error = "typed reference is not Bytes"; return {};
+    }
+    std::optional<std::size_t> array_count(VjValue value, std::string& error) const {
+        error.clear();
+        const auto* entry = resolve(value, error); if (!entry) return {};
+        if (const auto* array = std::get_if<Array>(&entry->data)) return array->count;
+        error = "typed reference is not an Array"; return {};
+    }
+    std::optional<std::span<const std::uint64_t>> array_element(VjValue value, std::size_t index, std::string& error) const {
+        error.clear();
+        const auto* entry = resolve(value, error); if (!entry) return {};
+        const auto* array = std::get_if<Array>(&entry->data);
+        if (!array || index >= array->count) { error = "typed array index is out of bounds"; return {}; }
+        const auto stride = shapes_->layouts()[shapes_->graph().nodes()[entry->shape].children[0]].words;
+        return std::span<const std::uint64_t>(array->words).subspan(index * stride, stride);
+    }
+    std::optional<std::span<const std::uint64_t>> array_words(VjValue value, std::string& error) const {
+        error.clear();
+        const auto* entry = resolve(value, error); if (!entry) return {};
+        if (const auto* array = std::get_if<Array>(&entry->data)) return std::span<const std::uint64_t>(array->words);
+        error = "typed reference is not an Array"; return {};
+    }
+    bool collection_due(std::string& error) const {
+        error.clear();if(!enter(error))return false;
+        const auto budget=std::max(std::uint32_t{1},max_entries_/2);
+        return allocation_debt_>=budget;
+    }
+    bool allocation_blocked(std::string& error) const {
+        error.clear();if(!enter(error))return false;
+        return free_.empty() && slots_.size()>=max_entries_;
+    }
+    // A snapshot, not a reservation: the serialized owner must exclude
+    // allocation, collection and reentry until its planned kernel completes.
+    std::optional<std::size_t> available_entries(std::string& error) const {
+        error.clear(); if (!enter(error)) return {};
+        // Retired generation-exhausted slots are deliberately absent from free_.
+        return free_.size() + (std::size_t(max_entries_) - slots_.size());
+    }
+    bool collect(const RootSource* roots, std::string& error);
+
+};
+
+} // namespace vj::engine::cpp
+
+#include "vj/component_collection.hpp"

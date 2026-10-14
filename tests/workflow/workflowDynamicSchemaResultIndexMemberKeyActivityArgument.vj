@@ -1,0 +1,23 @@
+struct Entry {
+    payload: object,
+}
+
+struct Envelope {
+    history: [Entry],
+}
+
+func makeEnvelope() -> Envelope {
+    return Envelope { history: [Entry { payload: {customer: {value: 41}} }] };
+}
+
+func preserve(value: any) -> any {
+    return value;
+}
+
+activity consume(value: any) effect external;
+
+func release() {
+    input position: int;
+    input field: string;
+    consume(preserve((makeEnvelope().history[position].payload[field]) as any));
+}

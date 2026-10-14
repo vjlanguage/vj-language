@@ -1,0 +1,17 @@
+/// Regression: std/string core helpers should stay usable without the old
+/// debug-only smoke harness.
+
+import string from "std/string";
+
+func main() -> int {
+    assert(string.concat("hel", "lo") == "hello", "concat");
+    assert(string.substring("hello", 1, 4) == "ell", "substring");
+    assert(string.indexOf("hello world", "world") == 6, "indexOf");
+    assert(string.replace("foo bar foo", "foo", "baz") == "baz bar baz", "replace");
+    assert(string.toUpper("abc") == "ABC", "toUpper");
+    assert(string.toLower("XYZ") == "xyz", "toLower");
+    assert(string.trim("  vj  ") == "vj", "trim");
+    assert(string.startsWith("hello", "he"), "startsWith");
+    assert(string.endsWith("hello", "lo"), "endsWith");
+    return 0;
+}

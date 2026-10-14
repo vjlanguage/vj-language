@@ -1,0 +1,16 @@
+import { ImportedTree as Tree } from "./importedRecursiveGenericSchemaResultSinks"
+
+func makeChild() -> Tree<int> {
+    return Tree { value: 42, children: null };
+}
+
+func makeTree() -> Tree<int> {
+    return Tree { value: 41, children: [makeChild(), null] };
+}
+
+func release() {
+    input position: int;
+    output selected from makeTree().children[position];
+    publish makeTree().children[position] as published;
+    artifact packaged from makeTree().children[position];
+}

@@ -1,0 +1,90 @@
+#pragma once
+#include <stdio.h>
+#include "vj/concurrency.hpp"
+
+namespace vj::runtime {
+
+VjConcurrencyConfig concurrency_default_config_impl(void);
+VjScheduler* scheduler_create_impl(VjVM* vm);
+VjScheduler* scheduler_create_with_config_impl(VjVM* vm, VjConcurrencyConfig* config);
+void scheduler_destroy_impl(VjScheduler* sched);
+bool scheduler_start_impl(VjScheduler* sched);
+void scheduler_stop_impl(VjScheduler* sched);
+void scheduler_run_impl(VjScheduler* sched);
+bool scheduler_step_impl(VjScheduler* sched);
+VjTask* task_create_impl(VjScheduler* sched, VjTaskFunc func, VjValue arg);
+VjTask* task_create_with_stack_impl(VjScheduler* sched, VjTaskFunc func, VjValue arg, size_t stack_size);
+VjTask* task_create_named_impl(VjScheduler* sched, const char* name, VjTaskFunc func, VjValue arg);
+bool task_start_impl(VjTask* task);
+void task_yield_impl(void);
+void task_sleep_ms_impl(uint64_t milliseconds);
+void task_sleep_ns_impl(uint64_t nanoseconds);
+VjTask* task_current_impl(void);
+VjTask* task_get_impl(VjScheduler* sched, uint64_t id);
+VjValue task_join_impl(VjTask* task);
+bool task_cancel_impl(VjTask* task);
+void task_set_priority_impl(VjTask* task, VjTaskPriority priority);
+VjTaskState task_get_state_impl(VjTask* task);
+VjValue task_get_result_impl(VjTask* task);
+VjChannel* channel_create_impl(VjScheduler* sched);
+VjChannel* channel_create_buffered_impl(VjScheduler* sched, size_t capacity);
+void channel_close_impl(VjChannel* chan);
+void channel_destroy_impl(VjChannel* chan);
+bool channel_send_impl(VjChannel* chan, VjValue value);
+bool channel_try_send_impl(VjChannel* chan, VjValue value);
+bool channel_send_timeout_impl(VjChannel* chan, VjValue value, uint64_t timeout_ms);
+VjValue channel_recv_impl(VjChannel* chan);
+bool channel_try_recv_impl(VjChannel* chan, VjValue* out);
+bool channel_recv_timeout_impl(VjChannel* chan, VjValue* out, uint64_t timeout_ms);
+bool channel_is_closed_impl(VjChannel* chan);
+size_t channel_len_impl(VjChannel* chan);
+size_t channel_capacity_impl(VjChannel* chan);
+int channel_select_impl(VjSelectCase* cases, size_t count, uint64_t timeout_ms);
+int channel_select_default_impl(VjSelectCase* cases, size_t count);
+VjMutex* mutex_create_impl(void);
+VjMutex* mutex_create_recursive_impl(void);
+void mutex_destroy_impl(VjMutex* mutex);
+void mutex_lock_impl(VjMutex* mutex);
+bool mutex_try_lock_impl(VjMutex* mutex);
+bool mutex_lock_timeout_impl(VjMutex* mutex, uint64_t timeout_ms);
+void mutex_unlock_impl(VjMutex* mutex);
+bool mutex_is_locked_impl(VjMutex* mutex);
+VjSemaphore* semaphore_create_impl(int32_t initial_count);
+VjSemaphore* semaphore_create_bounded_impl(int32_t initial_count, int32_t max_count);
+void semaphore_destroy_impl(VjSemaphore* sem);
+void semaphore_wait_impl(VjSemaphore* sem);
+bool semaphore_try_wait_impl(VjSemaphore* sem);
+bool semaphore_wait_timeout_impl(VjSemaphore* sem, uint64_t timeout_ms);
+void semaphore_signal_impl(VjSemaphore* sem);
+int32_t semaphore_get_count_impl(VjSemaphore* sem);
+VjBarrier* barrier_create_impl(uint32_t count);
+void barrier_destroy_impl(VjBarrier* barrier);
+void barrier_wait_impl(VjBarrier* barrier);
+void barrier_reset_impl(VjBarrier* barrier, uint32_t count);
+VjCondVar* condvar_create_impl(void);
+void condvar_destroy_impl(VjCondVar* cv);
+void condvar_wait_impl(VjCondVar* cv, VjMutex* mutex);
+bool condvar_wait_timeout_impl(VjCondVar* cv, VjMutex* mutex, uint64_t timeout_ms);
+void condvar_signal_impl(VjCondVar* cv);
+void condvar_broadcast_impl(VjCondVar* cv);
+VjWaitGroup* waitgroup_create_impl(void);
+void waitgroup_destroy_impl(VjWaitGroup* wg);
+void waitgroup_add_impl(VjWaitGroup* wg, int32_t delta);
+void waitgroup_done_impl(VjWaitGroup* wg);
+void waitgroup_wait_impl(VjWaitGroup* wg);
+void scheduler_gc_pause_impl(VjScheduler* sched);
+void scheduler_gc_resume_impl(VjScheduler* sched);
+void task_gc_safepoint_impl(VjTask* task);
+void task_add_gc_root_impl(VjTask* task, void* root);
+void task_remove_gc_root_impl(VjTask* task, void* root);
+void scheduler_mark_roots_impl(VjScheduler* sched);
+VjConcurrencyStats* scheduler_get_stats_impl(VjScheduler* sched);
+void scheduler_reset_stats_impl(VjScheduler* sched);
+void scheduler_print_stats_impl(VjScheduler* sched, FILE* output);
+int scheduler_detect_deadlocks_impl(VjScheduler* sched);
+void scheduler_dump_impl(VjScheduler* sched, FILE* output);
+void task_dump_impl(VjTask* task, FILE* output);
+const char* task_state_name_impl(VjTaskState state);
+const char* block_reason_name_impl(VjBlockReason reason);
+
+}  // namespace vj::runtime

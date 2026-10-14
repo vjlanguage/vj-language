@@ -1,0 +1,13 @@
+import io from "std.io";
+
+async func child() -> void {
+    io.print("VJ_VOID_CHILD");
+}
+
+async func main() -> int {
+    let pending = child();
+    io.print("VJ_VOID_PARENT");
+    await pending;
+    io.print("VJ_VOID_RESUMED");
+    return 42;
+}

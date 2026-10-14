@@ -1,0 +1,9 @@
+struct Tree {
+    value: int?,
+    children: [Tree?]?,
+}
+
+func release() {
+    input payload: Tree?;
+    publish payload as published;
+}

@@ -1,0 +1,5 @@
+func release() {
+    input payload: any;
+    let localPayload = missingPayload;
+    output inputObject from localPayload;
+}

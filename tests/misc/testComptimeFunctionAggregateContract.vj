@@ -1,0 +1,11 @@
+func makeValues(seed: int) -> [int] {
+    return [seed, seed + 1, seed + 2];
+}
+
+func main() -> int {
+    let values = comptime makeValues(40);
+    assert(values[0] == 40, "comptime function aggregate preserves the first element");
+    assert(values[1] == 41, "comptime function aggregate evaluates element expressions");
+    assert(values[2] == 42, "comptime function aggregate preserves the final element");
+    return 0;
+}

@@ -1,0 +1,21 @@
+import strings from "std.string";
+
+func main() -> int {
+    if strings.len("Aé😀") == 3 {} else { return 1; }
+    if strings.byteLen("Aé😀") == 7 {} else { return 2; }
+    if strings.substring("Aé😀", 1, 2) == "é" {} else { return 3; }
+    if strings.indexOf("Aé😀", "😀") == 2 {} else { return 4; }
+    if strings.toLower("ÉΣ") == "éσ" {} else { return 5; }
+    if strings.toUpper("éσ") == "ÉΣ" {} else { return 6; }
+    if strings.trim("　hello　") == "hello" {} else { return 7; }
+    let parts = strings.split("Aé😀", "");
+    if parts.length == 3 {} else { return 8; }
+    if parts[1] == "é" {} else { return 8; }
+    if strings.replace("aaa", "a", "z") == "zzz" {} else { return 9; }
+    if strings.fromInt(-42) == "-42" {} else { return 10; }
+    if strings.startsWith("hello", "he") {} else { return 11; }
+    if strings.endsWith("hello", "lo") {} else { return 11; }
+    if strings.contains("hello", "ell") {} else { return 12; }
+    if strings.concat("A", "é") == "Aé" {} else { return 13; }
+    return 42;
+}

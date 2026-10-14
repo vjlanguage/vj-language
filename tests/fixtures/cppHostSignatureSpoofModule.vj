@@ -1,0 +1,3 @@
+export func _vjEnvironmentGet(name: string) -> string {
+    return "ordinary-source-value"
+}

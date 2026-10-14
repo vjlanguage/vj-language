@@ -1,0 +1,7 @@
+async func child() -> string { return "ready"; }
+
+async func main() -> int {
+    let result = await child();
+    if (result == "ready") { return 42; }
+    return 0;
+}

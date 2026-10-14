@@ -1,0 +1,15 @@
+func makeObject() -> object {
+    return {value: 7, label: "ready"};
+}
+
+func makeArray() -> [int] {
+    return [7, 8];
+}
+
+func release() {
+    let objectValue = makeObject();
+    output localObject from objectValue;
+    let arrayValue = makeArray();
+    publish arrayValue as localArray;
+    artifact localAggregate from makeObject();
+}

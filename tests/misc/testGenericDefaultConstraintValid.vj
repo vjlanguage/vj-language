@@ -1,0 +1,15 @@
+interface Comparable {
+    func compare(other: Comparable) -> int;
+}
+
+struct Box<T: Comparable = int> {
+    value: T
+}
+
+func main() -> int {
+    let defaultBox: Box = Box { value: 7 };
+    let explicitBox: Box<int> = Box { value: 9 };
+    assert(defaultBox.value == 7, "generic struct should use its default type argument");
+    assert(explicitBox.value == 9, "generic struct should accept an explicit type argument");
+    return 0;
+}

@@ -1,0 +1,18 @@
+import json from "std/json";
+import objectUtil from "std/object";
+
+func readViaObjectModule(value: object, key: string) -> any {
+    return objectUtil.get(value, key);
+}
+
+func main() {
+    let parsed = json.parseValue("{\"q\":\"Ada Q\",\"zero\":0}");
+    assert(json.objectGetString(parsed, "q") == "Ada Q",
+           "typed JSON string access sees parsed wrapper field");
+    assert(objectUtil.get(parsed as object, "q") == "Ada Q",
+           "std.object.get reads JSON wrapper string fields");
+    assert(readViaObjectModule(parsed as object, "q") == "Ada Q",
+           "cross-function std.object.get reads JSON wrapper string fields");
+    assert(objectUtil.get(parsed as object, "zero") == 0,
+           "std.object.get preserves zero rather than treating it as missing");
+}

@@ -1,0 +1,13 @@
+struct Point {
+    x: int
+    y: int
+}
+
+func main() -> int {
+    mut p = Point { x: 1, y: 2 };
+    // Stop here; install data breakpoint on p.x, then continue.
+    let arm = p.x;
+    p.x = 40;
+    p.y = 50;
+    return p.x + p.y;
+}

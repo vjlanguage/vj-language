@@ -1,0 +1,10 @@
+func main() -> int {
+    let mixed = [1, "x", true];
+    assert(mixed[0] == 1, "union array should preserve integer element");
+    assert(mixed[1] == "x", "union array should preserve string element");
+    assert(mixed[2] == true, "union array should preserve boolean element");
+
+    let typedEmpty: [int] = [];
+    assert(len(typedEmpty) == 0, "typed empty array should retain its declared type");
+    return 0;
+}

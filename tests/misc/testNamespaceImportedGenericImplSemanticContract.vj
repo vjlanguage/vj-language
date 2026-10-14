@@ -1,0 +1,22 @@
+import genericModule from "./genericImplModuleHelper"
+
+func applyConverted(callback: func(value: int) -> int, value: int) -> int {
+    return callback(value);
+}
+
+func main() -> int {
+    let box: genericModule.Box<int> = genericModule.buildBox(7);
+    assert(box.map(42) == 42, "namespace imported generic impl map preserves the value")
+    assert(box.convert<int>(7) == 7,
+           "namespace imported generic impl explicit conversion preserves the value")
+    assert(box.convert() == 7,
+           "namespace imported generic impl default conversion preserves the value")
+    assert(box.defaultValue() == 7,
+           "namespace imported generic impl default method preserves the value")
+    let convertInt = (value: int) => box.convert<int>(value);
+    assert(convertInt(7) == 7,
+           "namespace imported generic impl closure preserves the value")
+    assert(applyConverted(convertInt, 7) == 7,
+           "namespace imported generic impl callback preserves the value")
+    return 0;
+}

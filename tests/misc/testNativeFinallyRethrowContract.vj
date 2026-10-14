@@ -1,0 +1,18 @@
+func main() -> int {
+    let mut observed = 0;
+    try {
+        try {
+            throw "boom";
+        }
+        finally {
+            observed = observed + 1;
+        }
+    }
+    catch (err: string) {
+        assert(err == "boom", "finally rethrows the original exception")
+        observed = observed + 10;
+    }
+    assert(observed == 11,
+           "finally executes before the rethrown exception reaches catch")
+    return 0;
+}

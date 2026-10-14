@@ -1,0 +1,9 @@
+import crypto from "std.crypto"
+import strings from "std.string"
+func main() -> int {
+    let pair = crypto.ed25519KeypairHex()
+    if strings.len(pair) != 193 { return -1; }
+    if strings.substring(pair, 64, 65) != "|" { return -2; }
+    if strings.substring(pair, 0, 64) != strings.substring(pair, 129, 193) { return -3; }
+    return 42
+}

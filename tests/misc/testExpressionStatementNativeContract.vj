@@ -1,0 +1,21 @@
+func add(leftValue: int, rightValue: int) -> int {
+    return leftValue + rightValue
+}
+
+func observe(value: int) {
+    assert(value == 3, "discarded call expression executes")
+}
+
+func main() -> int {
+    let mut totalValue = 1
+    totalValue = add(totalValue, 2)
+    observe(totalValue)
+
+    let mut values = [4, 5]
+    values[0] = values[0] + totalValue
+
+    assert(totalValue == 3, "assignment expression statement preserves its side effect")
+    assert(values[0] == 7 && values[1] == 5,
+        "indexed assignment expression statement preserves its side effect")
+    return 0
+}

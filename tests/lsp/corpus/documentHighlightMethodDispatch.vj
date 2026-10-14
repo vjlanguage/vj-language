@@ -1,0 +1,27 @@
+interface Runnable {
+    func run() -> int;
+}
+
+struct Alpha {
+    value: int,
+}
+
+struct Beta {
+    value: int,
+}
+
+impl Runnable for Alpha {
+    func run() -> int {
+        return 1;
+    }
+}
+
+impl Runnable for Beta {
+    func run() -> int {
+        return 2;
+    }
+}
+
+func useTypes(alpha: Alpha, beta: Beta) -> int {
+    return alpha.run() + beta.run();
+}

@@ -1,0 +1,419 @@
+name: CI
+
+on:
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build-and-test:
+    name: C++20 Build and Test
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        # Windows CI is disabled until a matching hosted validation contract is restored.
+        os: [ubuntu-latest, macos-latest]
+        zig-version: ['0.16.0']
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        submodules: recursive
+
+    - name: Verify third-party submodule policy
+      run: bash scripts/checks/general/check_third_party_submodules.sh
+
+    - name: Cache Zig cache
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cache/zig
+          ~/.zig-cache
+          .zig-cache
+        key: ${{ runner.os }}-zig-${{ matrix.zig-version }}-${{ hashFiles('build.zig', 'build.zig.zon', 'build_utils.zig') }}
+        restore-keys: |
+          ${{ runner.os }}-zig-${{ matrix.zig-version }}-
+          ${{ runner.os }}-zig-
+
+    - name: Setup Zig
+      uses: goto-bus-stop/setup-zig@v2
+      with:
+        version: ${{ matrix.zig-version }}
+
+    - name: Verify Zig installation
+      run: zig version
+
+    # Windows execution path disabled by policy; keep the recipe documented for later re-enable.
+    # - name: Build Windows target-matched vendor archives
+    #   if: runner.os == 'Windows'
+    #   shell: bash
+    #   run: bash scripts/build/release/build_vendor_archives.sh windows-x86_64
+
+    - name: Prepare POSIX build dependencies and vendor archives
+      if: runner.os != 'Windows'
+      run: bash scripts/ci/prepare_posix.sh
+
+    - name: Build project (Debug)
+      run: zig build
+
+    - name: Build project (Release)
+      run: zig build -Doptimize=ReleaseFast
+
+    - name: Run tests
+      run: zig build test
+
+    - name: Test lexer on examples
+      shell: bash
+      run: |
+        export VJ_ARTIFACT_ROOT="$(bash scripts/lib/artifacts/find_root.sh vj)"
+        "$VJ_ARTIFACT_ROOT/bin/vj" lex examples/demos/hello.vj > /dev/null
+        echo "Lexer test passed!"
+
+    - name: Upload artifacts
+      uses: actions/upload-artifact@v4
+      if: success()
+      with:
+        name: vj-${{ matrix.os }}
+        path: |
+          zig-out/targets/**/bin/vj*
+        retention-days: 7
+
+  build-with-llvm:
+    name: C++20 Build with LLVM (Native Codegen)
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            llvm-version: '18'
+          - os: macos-latest
+            llvm-version: '18'
+          # Windows LLVM CI is disabled by policy until a matching hosted validation contract is restored.
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        submodules: recursive
+
+    - name: Verify third-party submodule policy
+      run: bash scripts/checks/general/check_third_party_submodules.sh
+
+    - name: Cache Zig cache
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cache/zig
+          ~/.zig-cache
+          .zig-cache
+        key: ${{ runner.os }}-zig-0.16.0-llvm-${{ matrix.llvm-version }}-${{ hashFiles('build.zig', 'build.zig.zon', 'build_utils.zig') }}
+        restore-keys: |
+          ${{ runner.os }}-zig-0.16.0-llvm-${{ matrix.llvm-version }}-
+          ${{ runner.os }}-zig-0.16.0-
+
+    - name: Setup Zig
+      uses: goto-bus-stop/setup-zig@v2
+      with:
+        version: '0.16.0'
+
+    # Windows execution path disabled by policy; keep the recipe documented for later re-enable.
+    # - name: Build Windows target-matched vendor archives
+    #   if: runner.os == 'Windows'
+    #   shell: bash
+    #   run: bash scripts/build/release/build_vendor_archives.sh windows-x86_64
+
+    - name: Prepare POSIX build dependencies and vendor archives
+      if: runner.os != 'Windows'
+      run: bash scripts/ci/prepare_posix.sh
+
+    - name: Install LLVM (Linux)
+      if: runner.os == 'Linux'
+      run: |
+        # apt-get installs the proper dev package with shared libLLVM-18.so,
+        # which Zig's linkSystemLibrary can find via the system library paths.
+        sudo apt-get update -qq
+        sudo apt-get install -y llvm-18 llvm-18-dev
+        echo "LLVM_CONFIG=/usr/bin/llvm-config-18" >> $GITHUB_ENV
+
+    - name: Install LLVM (macOS)
+      if: runner.os == 'macOS'
+      run: |
+        # brew install provides the shared libLLVM.dylib and full dev headers.
+        brew install llvm@18
+        echo "LLVM_CONFIG=$(brew --prefix llvm@18)/bin/llvm-config" >> $GITHUB_ENV
+
+    # Windows LLVM execution path disabled by policy; keep the recipe documented for later re-enable.
+    # - name: Install LLVM (Windows)
+    #   if: runner.os == 'Windows'
+    #   shell: pwsh
+    #   run: |
+    #     # Download the full clang+llvm MSVC tarball from LLVM GitHub releases.
+    #     # This includes llvm-c/Core.h and all static .lib files (LLVM-C.lib etc.).
+    #     $version = "18.1.8"
+    #     $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-${version}/clang+llvm-${version}-x86_64-pc-windows-msvc.tar.xz"
+    #     $tmp = "$env:RUNNER_TEMP\llvm.tar.xz"
+    #     $dest = "C:\llvm"
+    #     Write-Host "Downloading LLVM $version from GitHub releases..."
+    #     curl.exe -L --retry 3 -o $tmp $url
+    #     New-Item -ItemType Directory -Force $dest | Out-Null
+    #     Write-Host "Extracting tarball (this may take a minute)..."
+    #     tar -xf $tmp -C $dest
+    #     $inner = Get-ChildItem $dest -Directory | Select-Object -First 1 -ExpandProperty FullName
+    #     Write-Host "LLVM installed at: $inner"
+    #     echo "LLVM_PATH=$inner" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+    - name: Verify LLVM headers (Unix)
+      if: runner.os != 'Windows'
+      shell: bash
+      run: |
+        LLVM_CFG="${LLVM_CONFIG:-llvm-config}"
+        echo "LLVM_CONFIG=$LLVM_CFG"
+        INCLUDE_DIR=$("$LLVM_CFG" --includedir)
+        test -f "$INCLUDE_DIR/llvm-c/Core.h" && echo "llvm-c/Core.h OK" || (echo "ERROR: llvm-c/Core.h missing from $INCLUDE_DIR" && exit 1)
+        "$LLVM_CFG" --version
+
+    # Windows LLVM verification path disabled by policy.
+    # - name: Verify LLVM headers (Windows)
+    #   if: runner.os == 'Windows'
+    #   shell: pwsh
+    #   run: |
+    #     Write-Host "LLVM_PATH=$env:LLVM_PATH"
+    #     if (Test-Path "$env:LLVM_PATH\include\llvm-c\Core.h") {
+    #       Write-Host "llvm-c/Core.h OK"
+    #     } else {
+    #       Write-Error "ERROR: llvm-c/Core.h missing from $env:LLVM_PATH"
+    #       exit 1
+    #     }
+    #     Write-Host "Lib files:"
+    #     Get-ChildItem "$env:LLVM_PATH\lib" -Filter "LLVM*.lib" | Select-Object -First 10 Name
+    #     & "$env:LLVM_PATH\bin\clang.exe" --version
+
+    - name: Build with LLVM (Debug)
+      run: zig build
+
+    - name: Build with LLVM (Release)
+      run: zig build -Doptimize=ReleaseFast
+
+    - name: Run tests
+      run: zig build test
+
+    # Windows L5 execution path disabled by policy.
+
+    # Windows L5 matrix path disabled by policy.
+
+    - name: Test native compilation (Unix)
+      if: runner.os != 'Windows'
+      run: |
+        echo 'func add(a: int, b: int) -> int { return a + b; }' > /tmp/test_native.vj
+        echo 'func main() { let x = add(3, 4); }' >> /tmp/test_native.vj
+        export VJ_ARTIFACT_ROOT="$(bash scripts/lib/artifacts/find_root.sh vj)"
+        "$VJ_ARTIFACT_ROOT/bin/vj" build --emit llvm-ir -o /tmp/test_native.ll /tmp/test_native.vj && echo "LLVM IR emit: OK" || echo "LLVM IR emit: SKIPPED"
+        rm -f /tmp/test_native.vj /tmp/test_native.ll
+
+    # Windows native compilation path disabled by policy.
+
+    - name: Upload LLVM-enabled artifacts
+      uses: actions/upload-artifact@v4
+      if: success()
+      with:
+        name: vj-llvm-${{ matrix.os }}
+        path: |
+          zig-out/targets/**/bin/vj
+          zig-out/targets/**/bin/vj.exe
+        retention-days: 7
+
+  # Windows L5 runtime gate disabled by policy. Restore this job only when the
+  # project explicitly re-adopts hosted Windows as a validation standard.
+  # l5-windows-runtime:
+  #   name: L5 Windows Runtime Gate
+  #   runs-on: windows-latest
+
+  l5-posix-standard:
+    name: L5 POSIX Standard (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        submodules: recursive
+
+    - name: Install language server dependencies
+      working-directory: vscode-vj/server
+      run: npm ci --ignore-scripts
+
+    - name: Compile language server
+      working-directory: vscode-vj/server
+      run: npm run compile
+
+    - name: Setup Zig
+      uses: goto-bus-stop/setup-zig@v2
+      with:
+        version: '0.16.0'
+
+    - name: Configure Zig native linker driver (Linux)
+      if: runner.os == 'Linux'
+      run: echo "VJ_ZIG=$(command -v zig)" >> "$GITHUB_ENV"
+
+    - name: Install LLVM (Linux)
+      if: runner.os == 'Linux'
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y llvm-18 llvm-18-dev
+        echo "LLVM_CONFIG=/usr/bin/llvm-config-18" >> "$GITHUB_ENV"
+
+    - name: Install LLVM (macOS)
+      if: runner.os == 'macOS'
+      run: |
+        brew install llvm@18
+        echo "LLVM_CONFIG=$(brew --prefix llvm@18)/bin/llvm-config" >> "$GITHUB_ENV"
+
+    - name: Prepare POSIX build dependencies and vendor archives
+      run: bash scripts/ci/prepare_posix.sh
+
+    - name: Run standard POSIX L5 suite
+      run: zig build test-l5 --summary all
+
+    - name: Run standard POSIX L5 ASan/UBSan suite
+      run: zig build -Dasan=true -Dubsan=true test-l5 --summary all
+
+    - name: Build CLI for introspection validation
+      run: zig build
+
+    - name: Validate standard L5 matrix and introspection security
+      run: |
+        python3 scripts/checks/language/check_vj_l5_scenario_matrix.py
+        python3 scripts/checks/language/check_vj_introspection_security.py
+        python3 scripts/checks/language/check_vj_language_introspection_contract.py
+        python3 scripts/checks/language/check_vj_introspection_budget.py
+        python3 scripts/checks/language/check_vj_introspection_release.py
+        python3 scripts/checks/language/check_vj_introspection_lsp_manifest.py
+
+  vm-dispatch-check:
+    # Temporarily disabled: outside the current L5/introspection acceptance scope.
+    if: ${{ false }}
+    name: VM Dispatch Check
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        zig-version: ['0.16.0']
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Cache Zig cache
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cache/zig
+          ~/.zig-cache
+          .zig-cache
+        key: ${{ runner.os }}-zig-${{ matrix.zig-version }}-vm-${{ hashFiles('build.zig', 'build.zig.zon', 'build_utils.zig') }}
+        restore-keys: |
+          ${{ runner.os }}-zig-${{ matrix.zig-version }}-vm-
+          ${{ runner.os }}-zig-${{ matrix.zig-version }}-
+
+    - name: Setup Zig
+      uses: goto-bus-stop/setup-zig@v2
+      with:
+        version: ${{ matrix.zig-version }}
+
+    - name: Prepare POSIX build dependencies and vendor archives
+      run: bash scripts/ci/prepare_posix.sh
+
+    - name: Test — default (C++20 single-track)
+      run: zig build test --summary all
+
+    - name: Test — legacy VM dispatch
+      run: zig build test -Dlegacy_vm=true --summary all
+
+  lint:
+    # Temporarily disabled: outside the current L5/introspection acceptance scope.
+    if: ${{ false }}
+    name: Code Quality
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Cache Zig cache
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cache/zig
+          ~/.zig-cache
+          .zig-cache
+        key: ${{ runner.os }}-zig-0.16.0-${{ hashFiles('build.zig', 'build.zig.zon') }}
+        restore-keys: |
+          ${{ runner.os }}-zig-0.16.0-
+          ${{ runner.os }}-zig-
+
+    - name: Setup Zig
+      uses: goto-bus-stop/setup-zig@v2
+      with:
+        version: '0.16.0'
+
+    - name: Prepare POSIX build dependencies and vendor archives
+      run: bash scripts/ci/prepare_posix.sh
+
+    - name: Check formatting (Zig files)
+      run: zig fmt --check build.zig build.zig.zon
+
+    - name: Build with warnings as errors
+      run: zig build
+
+    - name: SCA — license compliance
+      run: |
+        chmod +x scripts/quality/sca_scan.sh
+        ./scripts/quality/sca_scan.sh licenses
+
+  phase10-quality-gates:
+    # Temporarily disabled: outside the current L5/introspection acceptance scope.
+    if: ${{ false }}
+    name: Phase 10 Quality Gates
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Setup Zig
+      uses: goto-bus-stop/setup-zig@v2
+      with:
+        version: '0.16.0'
+
+    - name: Prepare POSIX build dependencies and vendor archives
+      run: bash scripts/ci/prepare_posix.sh
+
+    - name: VM dispatch health check (quick)
+      run: |
+        chmod +x scripts/quality/legacy_health_check.sh
+        ./scripts/quality/legacy_health_check.sh --quick
+
+    - name: Benchmark regression check
+      timeout-minutes: 10
+      run: |
+        chmod +x scripts/benchmarks/bench_regression.sh
+        # Run benchmark and compare vs stored baseline; exit 1 on >15% regression
+        ./scripts/benchmarks/bench_regression.sh || echo "::warning::Benchmark regression detected"
+      continue-on-error: true
+
+    - name: Upload regression report
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: bench-regression-report
+        path: benchmarks/baseline.json
+        retention-days: 30

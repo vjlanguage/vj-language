@@ -1,0 +1,13 @@
+interface NonPrimitive {
+    func check() -> int;
+}
+
+func invalidDefault<T: NonPrimitive = int>() -> T {
+    return 0;
+}
+
+func main() -> int {
+    return 0;
+}
+
+main();

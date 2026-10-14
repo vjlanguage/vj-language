@@ -1,0 +1,2 @@
+func unused(rows: [[int]]?) -> [[int]] { let selected = rows ?? [["wrong"]]; return selected }
+func main() -> int { return 42 }

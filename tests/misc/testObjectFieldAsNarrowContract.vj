@@ -1,0 +1,25 @@
+func main() -> int {
+    let o: object = { n: 1, name: "vj" }
+    let x: int = o.n as int
+    let s: string = o.name as string
+    if x != 1 {
+        print("int cast mismatch")
+        return 1
+    }
+    if s != "vj" {
+        print("string cast mismatch")
+        return 1
+    }
+    // Nested bag field reads remain chainable as unknown projections.
+    let nested: object = { child: { v: 7 } }
+    let child: object = nested.child as object
+    let v: int = child.v as int
+    if v != 7 {
+        print("nested mismatch")
+        return 1
+    }
+    print("ok")
+    return 0
+}
+
+main()

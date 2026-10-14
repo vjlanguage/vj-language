@@ -1,0 +1,4 @@
+# Stage 11 explicit temporary VJ camelCase allowlist debt
+# Exact violation entries use the same keys as scripts/checks/language/check_vj_camelcase.py.
+# path|... entries allow all current debt inside an explicitly deferred file.
+# (empty: examples/modules lane converged 2026-07-29)

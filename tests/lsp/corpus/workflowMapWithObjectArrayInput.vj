@@ -1,0 +1,9 @@
+activity normalizeObjects(value: any, extra: [object]) -> object effect local {
+    return extra[0];
+}
+
+func release() {
+    input objects: [object];
+    map item in records as normalized:
+        normalizeObjects(item, objects);
+}

@@ -1,0 +1,9 @@
+import std.fs as fs
+
+async func invalidPublicBlockingCall() -> bool {
+    return fs.mkdir("/tmp/vj-async-mkdir-invalid")
+}
+
+func main() -> int {
+    return 0
+}

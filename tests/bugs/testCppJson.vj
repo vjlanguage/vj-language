@@ -1,0 +1,54 @@
+/// Regression: the legacy std/json string APIs should stay usable without the
+/// old debug-only smoke harness.
+
+import json from "std/json";
+import string from "std/string";
+
+func main() -> int {
+    let parsed = json.parse("{\"name\":\"VJ\",\"version\":1}");
+    assert(parsed == "{\"name\":\"VJ\",\"version\":1}",
+        "json.parse preserves canonical compact object text");
+
+    let stringified = json.stringify("{ \"name\" : \"VJ\", \"version\" : 1 }");
+    assert(stringified == "{\"name\":\"VJ\",\"version\":1}",
+        "json.stringify normalizes whitespace to canonical compact text");
+
+    assert(json.isValid(parsed),
+        "json.isValid accepts canonical parsed object text");
+    assert(!json.isValid("{oops"),
+        "json.isValid rejects malformed JSON");
+
+    assert(json.has(parsed, "name"),
+        "json.has finds object keys");
+    assert(json.typeOf(parsed) == "object",
+        "json.typeOf reports object for object text");
+    assert(json.typeOf("[1,2,3]") == "array",
+        "json.typeOf reports array for array text");
+
+    let keys = json.keys(parsed);
+    assert(string.indexOf(keys, "\"name\"") >= 0 &&
+        string.indexOf(keys, "\"version\"") >= 0,
+        "json.keys returns both canonical object keys");
+
+    let values = json.values(parsed);
+    assert(string.indexOf(values, "\"VJ\"") >= 0 &&
+        string.indexOf(values, "1") >= 0,
+        "json.values returns both canonical object values");
+
+    let removed = json.remove(parsed, "version");
+    assert(removed == "{\"name\":\"VJ\"}",
+        "json.remove drops the requested key");
+
+    assert(json.length(parsed) == 2,
+        "json.length counts object keys");
+
+    let pushed = json.arrayPush("[1,2]", "3");
+    assert(json.arrayGet(pushed, 2) == "3",
+        "json.arrayPush and json.arrayGet round-trip appended values");
+
+    let merged = json.merge("{\"a\":1}", "{\"b\":2}");
+    assert(merged == "{\"a\":1,\"b\":2}",
+        "json.merge combines object members into canonical text");
+
+    return 0;
+}

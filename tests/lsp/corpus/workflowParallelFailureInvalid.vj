@@ -1,0 +1,8 @@
+activity failFirst() effect external;
+
+activity parallelSibling() effect external;
+
+func release() {
+    parallel:
+        failFirst;
+}

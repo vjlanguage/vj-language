@@ -1,0 +1,7 @@
+func makeValue(value: int) -> int {
+    return value;
+}
+
+func release() {
+    artifact packaged from makeValue("wrong");
+}

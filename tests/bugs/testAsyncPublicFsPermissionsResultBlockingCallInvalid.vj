@@ -1,0 +1,10 @@
+import std.fs as fs
+
+async func invalidPublicBlockingCall() -> bool {
+    let result = fs.permissionsResult("/tmp/vj-async-permissions-result-effect-invalid")
+    return true
+}
+
+func main() -> int {
+    return 0
+}

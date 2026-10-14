@@ -1,0 +1,61 @@
+; Type conversion operations
+; Source: func int_to_float(x: i32) -> f64 {
+;   return x as f64
+; }
+
+function f64 @int_to_float(i32 %x) {
+entry:
+    %result = itof i32 %x to f64
+    ret f64 %result
+}
+
+; Source: func float_to_int(x: f64) -> i32 {
+;   return x as i32
+; }
+
+function i32 @float_to_int(f64 %x) {
+entry:
+    %result = ftoi f64 %x to i32
+    ret i32 %result
+}
+
+; Source: func truncate_i64_to_i32(x: i64) -> i32 {
+;   return x as i32
+; }
+
+function i32 @truncate_i64_to_i32(i64 %x) {
+entry:
+    %result = trunc i64 %x to i32
+    ret i32 %result
+}
+
+; Source: func extend_i32_to_i64(x: i32) -> i64 {
+;   return x as i64
+; }
+
+function i64 @extend_i32_to_i64(i32 %x) {
+entry:
+    %result = sext i32 %x to i64
+    ret i64 %result
+}
+
+; Source: func bool_to_int(b: i1) -> i32 {
+;   return b as i32
+; }
+
+function i32 @bool_to_int(i1 %b) {
+entry:
+    %result = zext i1 %b to i32
+    ret i32 %result
+}
+
+; Source: func celsius_to_fahrenheit(c: f32) -> f32 {
+;   return c * 1.8 + 32.0
+; }
+
+function f32 @celsius_to_fahrenheit(f32 %c) {
+entry:
+    %temp = mul f32 %c, 1.8
+    %result = add f32 %temp, 32.0
+    ret f32 %result
+}

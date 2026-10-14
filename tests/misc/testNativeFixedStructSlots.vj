@@ -1,0 +1,13 @@
+struct Pair {
+    left: int
+    right: int
+}
+
+func sumPair() -> int {
+    let pair = Pair { left: 20, right: 22 }
+    return pair.left + pair.right
+}
+
+func main() {
+    println(sumPair())
+}

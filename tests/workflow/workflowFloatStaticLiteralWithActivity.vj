@@ -1,0 +1,5 @@
+activity consume(value: float) effect external;
+
+func release() {
+    consume() with 2.5;
+}

@@ -1,0 +1,43 @@
+import json from "std/json";
+import string from "std/string";
+
+func expect(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label);
+}
+
+func main() -> int {
+    let obj = json.object()
+    let _ = json.objectSet(obj, "name", "vj")
+    let _ = json.objectSet(obj, "count", 7)
+    let _ = json.objectSet(obj, "enabled", true)
+    let _ = json.objectSet(obj, "items", json.parseValue("[1,2]"))
+    let _ = json.objectSet(obj, "meta", json.parseValue("{\"kind\":\"test\"}"))
+    let _ = json.objectSet(obj, "empty", null)
+
+    expect("objectGetString returns string field", json.objectGetString(obj, "name"), "vj")
+    expect("objectGetInt returns number field", string.str(json.objectGetInt(obj, "count")), "7")
+    expect("objectGetBool returns boolean field", json.objectGetBool(obj, "enabled") ? "true" : "false", "true")
+    expect("objectGetString defaults for missing field", json.objectGetString(obj, "missing"), "")
+    expect("objectGetString defaults for non-string field", json.objectGetString(obj, "count"), "")
+    expect("objectGetInt defaults for wrong type", string.str(json.objectGetInt(obj, "name")), "0")
+    expect("objectGetBool defaults for wrong type", json.objectGetBool(obj, "name") ? "true" : "false", "false")
+    expect("objectGetStringDefault keeps fallback for missing field", json.objectGetStringDefault(obj, "missing", "fallback"), "fallback")
+    expect("objectGetIntDefault keeps fallback for missing field", string.str(json.objectGetIntDefault(obj, "missing", 11)), "11")
+    let _ = json.objectSet(obj, "GET /health", 17)
+    expect("objectGetIntPairDefault reads composite number field",
+        string.str(json.objectGetIntPairDefault(obj, "GET", "/health", -1)), "17")
+    expect("objectGetIntPairDefault keeps fallback for missing pair",
+        string.str(json.objectGetIntPairDefault(obj, "POST", "/health", -1)), "-1")
+    expect("objectGetIntPairDefault keeps fallback for wrong pair type",
+        string.str(json.objectGetIntPairDefault(obj, "GET", "name", -1)), "-1")
+    expect("objectGetBoolDefault keeps fallback for missing field", json.objectGetBoolDefault(obj, "missing", true) ? "true" : "false", "true")
+    expect("readObjectText keeps string text", json.readObjectText(obj, "name"), "vj")
+    expect("readObjectText stringifies number", json.readObjectText(obj, "count"), "7")
+    expect("readObjectText stringifies boolean", json.readObjectText(obj, "enabled"), "true")
+    expect("readObjectText stringifies array", json.readObjectText(obj, "items"), "[1,2]")
+    expect("readObjectText stringifies object", json.readObjectText(obj, "meta"), "{\"kind\":\"test\"}")
+    expect("readObjectText stringifies null", json.readObjectText(obj, "empty"), "null")
+    expect("readObjectText keeps missing field empty", json.readObjectText(obj, "missing"), "")
+    expect("readObjectText keeps non-object root empty", json.readObjectText(7, "name"), "")
+    return 0
+}

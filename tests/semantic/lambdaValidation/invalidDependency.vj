@@ -1,0 +1,5 @@
+func requireInt(value: int) -> int { return value; }
+export func unused() -> int {
+    let callback = (value: int) => requireInt("wrong");
+    return 0;
+}

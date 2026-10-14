@@ -1,0 +1,8 @@
+/// P3-04 public std.fs effect propagation: filesystem existence is explicit.
+
+import fs from "std.fs";
+
+func main() -> int {
+    assert(fs.exists("stdlib/std/fs.vj"), "the canonical std.fs module must exist")
+    return 0
+}

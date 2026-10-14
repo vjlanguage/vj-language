@@ -1,0 +1,73 @@
+func continueToForIncrement() -> int {
+    let mut sumValue = 0
+    for (let mut indexValue = 0; indexValue < 5; indexValue = indexValue + 1) {
+        if indexValue == 1 || indexValue == 3 {
+            continue
+        }
+        sumValue = sumValue + indexValue
+    }
+    return sumValue
+}
+
+func continueInForIn() -> int {
+    let mut countValue = 0
+    let mut skippedValue = 0
+    for itemValue in [1, 2, 3, 4] {
+        countValue = countValue + 1
+        if countValue == 2 {
+            skippedValue = skippedValue + 1
+            continue
+        }
+        skippedValue = skippedValue + 10
+    }
+    return countValue * 10 + skippedValue
+}
+
+func continueRunsDeferCleanup() -> int {
+    let mut observedValue = 0
+    let mut stepValue = 0
+
+    while stepValue < 3 {
+        stepValue = stepValue + 1
+        {
+            defer observedValue = observedValue + 1
+            if stepValue < 3 {
+                continue
+            }
+        }
+    }
+
+    return observedValue * 10 + stepValue
+}
+
+func continueRunsFinally() -> int {
+    let mut observedValue = 0
+    let mut stepValue = 0
+
+    while stepValue < 3 {
+        stepValue = stepValue + 1
+        try {
+            if stepValue < 3 {
+                continue
+            }
+            observedValue = observedValue + 1
+        }
+        finally {
+            observedValue = observedValue + 10
+        }
+    }
+
+    return observedValue
+}
+
+func main() -> int {
+    assert(continueToForIncrement() == 6,
+           "continue preserves the for-loop increment path")
+    assert(continueInForIn() == 71,
+           "continue preserves for-in iteration accounting")
+    assert(continueRunsDeferCleanup() == 33,
+           "continue runs defer cleanup before the next iteration")
+    assert(continueRunsFinally() == 31,
+           "continue runs finally cleanup before the next iteration")
+    return 0
+}

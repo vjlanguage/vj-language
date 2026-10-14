@@ -1,0 +1,40 @@
+/// P3-01 filesystem resource boundary: writeChunkResult preserves byte counts.
+import fs from "std.fs"
+import { Result } from "std.result"
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-write-chunk-result-", ".tmp")
+    let opened: Result<any, object> = fs.openResult(path, "w")
+    match opened {
+        Result::Ok(handle) => {
+            let payload: Result<int, object> = fs.writeChunkResult(handle, "payload")
+            assert(match payload {
+                Result::Ok(bytesWritten) => bytesWritten == 7,
+                _ => false,
+            }, "writeChunkResult must preserve the payload byte count")
+
+            let empty: Result<int, object> = fs.writeChunkResult(handle, "")
+            assert(match empty {
+                Result::Ok(bytesWritten) => bytesWritten == 0,
+                _ => false,
+            }, "empty write must return Result::Ok(0)")
+
+            let closed: Result<bool, object> = fs.closeResult(handle)
+            assert(match closed {
+                Result::Ok(value) => value,
+                _ => false,
+            }, "write handle must close successfully")
+        },
+        Result::Err(error) => {
+            assert(false, "temporary file must open before writeChunkResult")
+        },
+        _ => {
+            assert(false, "openResult must produce a Result variant")
+        }
+    }
+
+    assert(fs.readChecked(path) == "payload", "writeChunkResult must persist exact bytes")
+    assert(fs.deleteChecked(path), "temporary file cleanup must succeed")
+    print("FS_WRITE_CHUNK_RESULT_OK")
+    return 0
+}

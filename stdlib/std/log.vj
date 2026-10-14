@@ -1,0 +1,158 @@
+/// Public structured logging (VJLANG-STDLIB-LAYER-002.2).
+/// Levels/fields/sinks/redaction follow docs/plan/vj-language-logging-*-2026-07-30.md.
+/// Emission goes through the C logging ABI (console + optional capture callback),
+/// not through print/println.
+
+import string from "std.string"
+import objectUtil from "std.object"
+import json from "std.json"
+import array from "std.array"
+
+func secretLeafName(key: string) -> string {
+    let lowered = string.toLower(key)
+    let parts = string.split(lowered, ".")
+    let n = array.len(parts)
+    if n == 0 {
+        return lowered
+    }
+    return parts[n - 1]
+}
+
+/// True when a field leaf name is on the minimum secret denylist.
+export func isSecretLeaf(key: string) -> bool {
+    let leaf = secretLeafName(key)
+    return leaf == "password" || leaf == "passwd" || leaf == "secret" || leaf == "token" || leaf == "accesstoken" || leaf == "refreshtoken" || leaf == "authorization" || leaf == "apikey" || leaf == "privatekey" || leaf == "clientsecret" || leaf == "cookie" || leaf == "setcookie"
+}
+
+func redactAny(value: any) -> any {
+    if json.isObjectValue(value) {
+        return redactFields(objectUtil.asObject(value))
+    }
+    if json.isArrayValue(value) {
+        let mut out = json.array()
+        let n = json.arrayLength(value)
+        for index in 0..n {
+            let _ = json.arrayPushValue(out, redactAny(json.arrayGetValue(value, index)))
+        }
+        return out
+    }
+    return value
+}
+
+/// Replace secret-bearing leaves with `[REDACTED]` before sink write.
+export func redactFields(fields: object) -> object {
+    let mut out = objectUtil.create()
+    let keys = objectUtil.keys(fields)
+    for index in 0..array.len(keys) {
+        let key = keys[index]
+        let value = objectUtil.get(fields, key)
+        if isSecretLeaf(key) {
+            let _ = objectUtil.set(out, key, "[REDACTED]")
+        } else {
+            let _ = objectUtil.set(out, key, redactAny(value))
+        }
+    }
+    return out
+}
+
+func sortKeys(keys: [string]) -> [string] {
+    let mut sorted = keys
+    let n = array.len(sorted)
+    if n < 2 {
+        return sorted
+    }
+    mut pass = 0
+    while pass < n {
+        for j in 0..(n - 1) {
+            if sorted[j + 1] < sorted[j] {
+                let tmp = sorted[j]
+                sorted[j] = sorted[j + 1]
+                sorted[j + 1] = tmp
+            }
+        }
+        pass = pass + 1
+    }
+    return sorted
+}
+
+func formatFieldValue(value: any) -> string {
+    if value == null {
+        return "null"
+    }
+    return json.text(value)
+}
+
+/// Deterministic capture line: `level|logger|message|key=value;...;`
+export func formatCanonical(level: string, logger: string, message: string, fields: object) -> string {
+    let safe = redactFields(fields)
+    let keys = sortKeys(objectUtil.keys(safe))
+    let mut body = level + "|" + logger + "|" + message + "|"
+    for index in 0..array.len(keys) {
+        let key = keys[index]
+        body = body + key + "=" + formatFieldValue(objectUtil.get(safe, key)) + ";"
+    }
+    return body
+}
+
+/// Emit a structured record through the logging sinks (best-effort).
+export func emit(level: string, logger: string, message: string, fields: object) -> bool {
+    let line = formatCanonical(level, logger, message, fields)
+    return _log_emit(level, logger, line)
+}
+
+export func trace(message: string) -> bool {
+    return emit("trace", "root", message, {})
+}
+
+export func debug(message: string) -> bool {
+    return emit("debug", "root", message, {})
+}
+
+export func info(message: string) -> bool {
+    return emit("info", "root", message, {})
+}
+
+export func warn(message: string) -> bool {
+    return emit("warn", "root", message, {})
+}
+
+export func error(message: string) -> bool {
+    return emit("error", "root", message, {})
+}
+
+export func fatal(message: string) -> bool {
+    return emit("fatal", "root", message, {})
+}
+
+export func setLevel(level: string) -> bool {
+    return _log_set_level(level)
+}
+
+export func getLevel() -> string {
+    return _log_get_level()
+}
+
+export func flush() -> bool {
+    return _log_flush()
+}
+
+export func configureDefault() -> bool {
+    return _log_configure_default()
+}
+
+/// Install/enable the in-process callback capture sink (test/product bridge).
+export func useCapture(enabled: int) -> bool {
+    return _log_use_capture(enabled)
+}
+
+export func captureCount() -> int {
+    return _log_capture_count()
+}
+
+export func captureAt(index: int) -> string {
+    return _log_capture_at(index)
+}
+
+export func captureClear() -> bool {
+    return _log_capture_clear()
+}

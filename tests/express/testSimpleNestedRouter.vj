@@ -1,0 +1,99 @@
+/// Simple test for nested sub-router structure creation
+/// Tests that nested sub-routers can be created without runtime execution
+
+import string from "std/string";
+import { Request } from "vj-express/request";
+import { Response } from "vj-express/response";
+import { createRouter, routeRecordCount } from "vj-express/routerCore";
+import { addRouteFn, useRouter } from "vj-express/router";
+import { createApp } from "vj-express/app";
+import { appUseRouter } from "vj-express/appRoutes";
+import {
+    mountedRouterCount, mountedRouterPrefixAt, mountedRouterRouteCountAt,
+    mountedRouterParamHandlerCountAt
+} from "vj-express/routerCore";
+
+func handler1(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func handler2(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func handler3(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func handler4(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected, label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func main() -> int {
+    print("=== Simple Nested Sub-Router Test ===\n");
+
+    // Test 1: Create users router
+    mut users = createRouter();
+    users = addRouteFn(users, "GET", "/list", handler1);
+    users = addRouteFn(users, "GET", "/:id", handler2);
+    print("Test 1: Created users router\n");
+    print("  Route count: " + routeRecordCount(users) + "\n");
+    print("  Mounted router count: " + mountedRouterCount(users) + "\n");
+
+    // Test 2: Mount users router on v1 router
+    mut v1 = createRouter();
+    v1 = useRouter(v1, "/users", users);
+    v1 = addRouteFn(v1, "GET", "/info", handler3);
+    print("\nTest 2: Created v1 router with nested users\n");
+    print("  Route count: " + routeRecordCount(v1) + "\n");
+    print("  Mounted router count: " + mountedRouterCount(v1) + "\n");
+
+    // Test 3: Mount v1 router on API router
+    mut api = createRouter();
+    api = useRouter(api, "/v1", v1);
+    api = addRouteFn(api, "GET", "/health", handler4);
+    print("\nTest 3: Created API router with nested v1\n");
+    print("  Route count: " + routeRecordCount(api) + "\n");
+    print("  Mounted router count: " + mountedRouterCount(api) + "\n");
+
+    // Test 4: Mount API router on app
+    mut app = createApp();
+    app = appUseRouter(app, "/api", api);
+
+    print("\nTest 4: Mounted API router on app\n");
+    print("  App mounted router count: " + mountedRouterCount(app.router) + "\n");
+
+    print("\nTest 5: Verify structure\n");
+    expectEqualInt("users mounted-router count", mountedRouterCount(users), 0);
+
+    expectEqualInt("v1 mounted-router count", mountedRouterCount(v1), 1);
+    expectEqual("v1 mounted prefix", mountedRouterPrefixAt(v1, 0), "/users");
+    expectEqualInt("v1 mounted route count", mountedRouterRouteCountAt(v1, 0), users.routeCount);
+    expectEqualInt("v1 mounted param-handler count", mountedRouterParamHandlerCountAt(v1, 0), 0);
+
+    expectEqualInt("api mounted-router count", mountedRouterCount(api), 1);
+    expectEqual("api mounted prefix", mountedRouterPrefixAt(api, 0), "/v1");
+    expectEqualInt("api mounted route count", mountedRouterRouteCountAt(api, 0), v1.routeCount);
+    expectEqualInt("api mounted param-handler count", mountedRouterParamHandlerCountAt(api, 0), 0);
+
+    expectEqualInt("app mounted-router count", mountedRouterCount(app.router), 1);
+    expectEqual("app mounted prefix", mountedRouterPrefixAt(app.router, 0), "/api");
+    expectEqualInt("app mounted route count", mountedRouterRouteCountAt(app.router, 0), api.routeCount);
+    expectEqualInt("app mounted param-handler count", mountedRouterParamHandlerCountAt(app.router, 0), 0);
+
+    print("  Nested sub-router structure created\n");
+    print("  Expected structure: /api -> /v1 -> /users -> /list and /:id\n");
+    return 0;
+}

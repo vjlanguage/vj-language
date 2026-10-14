@@ -1,0 +1,15 @@
+import crypto from "std.crypto"
+import strings from "std.string"
+func main() -> int {
+    let pair = crypto.ed25519KeypairHex()
+    let publicHex = strings.substring(pair, 0, 64)
+    let seedHex = strings.substring(pair, 65, 129)
+    let signing = crypto.loadSigningKey(seedHex, publicHex)
+    let verification = crypto.loadVerificationKey(publicHex)
+    let message = "hello\0world"
+    let signature = crypto.signEd25519(signing, message)
+    if !crypto.verifyEd25519(verification, message, signature) { return -1; }
+    if crypto.verifyEd25519(verification, "different", signature) { return -2; }
+    if crypto.verifyEd25519(verification, message, "bad") { return -3; }
+    return 42
+}

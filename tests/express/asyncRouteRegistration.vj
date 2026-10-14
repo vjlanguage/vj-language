@@ -1,0 +1,18 @@
+/// P3-03 registration contract: async handlers retain a dedicated route slot.
+
+import array from "std.array";
+import express from "vj-express";
+
+async func registeredAsync(_req: express.Request, _res: express.Response) -> int {
+    return 42;
+}
+
+func main() -> void {
+    let app = express.createApp();
+    let nextApp = express.getAsyncRoute(app, "/async", registeredAsync);
+    let record = array.getAt(nextApp.router.routeRecords, 0);
+    assert(record.directIndex == -1, "async route must not enter sync direct handler table");
+    assert(record.asyncIndex == 0, "async route must retain its async handler index");
+    assert(array.len(nextApp.router.asyncHandlers) == 1,
+        "async route must retain its handler in the async table");
+}

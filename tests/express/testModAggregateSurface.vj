@@ -1,0 +1,117 @@
+/// Regression: express/mod exposes a coherent GA onboarding surface for app + router flows;
+/// response helpers stay owned by express/response, including header reads and response lifecycle helpers.
+
+import json from "std/json";
+import string from "std/string";
+import { basicAuthMiddleware, buildCorsHeaders, CorsConfig, defaultCorsConfig, defaultStaticConfig, getMimeType, isPreflightRequest, rawBodyParser, serveStaticFile, textBodyParser } from "vj-express/middleware";
+import { Request, createRequest } from "vj-express/request";
+import { Response, createResponse, sendText } from "vj-express/response";
+import { dispatchRequest } from "vj-express/appServer";
+import { createApp, getRoute, useMiddleware } from "vj-express/mod";
+import { disable, disabled, enable, enabled, getAppLocal, getAppLocalValue, hasAppLocal, setAppLocal } from "vj-express/app";
+
+mut bodyParserNextCalls = 0;
+mut middlewareCalls = 0;
+mut middlewareRouteCalls = 0;
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected, label);
+}
+
+func resetState() -> void {
+    bodyParserNextCalls = 0;
+    middlewareCalls = 0;
+    middlewareRouteCalls = 0;
+}
+
+func aggregateBodyParserNext() -> void {
+    bodyParserNextCalls = bodyParserNextCalls + 1;
+}
+
+func aggregateMiddlewareNext(req: Request, res: Response, next: func() -> void) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    middlewareCalls = middlewareCalls + 1;
+    next();
+}
+
+func aggregateMiddlewareRoute(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    middlewareRouteCalls = middlewareRouteCalls + 1;
+    let _ = sendText(res, "middleware ok");
+}
+
+func makeMiddlewareEvent(path: string) -> string {
+    return "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"" + path + "\",\"body\":\"\",\"headers\":{},\"conn_id\":19,\"server_id\":3}";
+}
+
+func testMiddlewareHelperSurface() -> void {
+    let cors: CorsConfig = defaultCorsConfig();
+    let corsHeaders = buildCorsHeaders(cors);
+    expectTrue("middleware helper buildCorsHeaders includes allow-origin", string.indexOf(corsHeaders, "Access-Control-Allow-Origin") >= 0);
+    expectTrue("middleware helper isPreflightRequest helper", isPreflightRequest("OPTIONS"));
+
+    let config = defaultStaticConfig("tests/express/fixtures");
+    let result = serveStaticFile(config, "/mod_static_fixture.txt");
+    expectTrue("middleware helper serveStaticFile finds fixture", result.found);
+    expectEqual("middleware helper serveStaticFile content", result.content, "mod static fixture\n");
+    expectEqual("middleware helper serveStaticFile resolved path", result.resolvedPath, "tests/express/fixtures/mod_static_fixture.txt");
+    expectEqual("middleware helper getMimeType text", getMimeType("/mod_static_fixture.txt"), "text/plain; charset=utf-8");
+
+    resetState();
+    let textReq = createRequest(json.parseObject("{\"method\":\"POST\",\"uri\":\"/notes\",\"body\":\"hello\",\"headers\":{\"content-type\":\"text/plain\"},\"conn_id\":7,\"server_id\":3}"));
+    let textRes = createResponse(3, 7);
+    textBodyParser(textReq, textRes, aggregateBodyParserNext);
+    expectEqualInt("mod aggregate text body parser calls next", bodyParserNextCalls, 1);
+
+    let rawReq = createRequest(json.parseObject("{\"method\":\"POST\",\"uri\":\"/upload\",\"body\":\"raw-octets\",\"headers\":{\"content-type\":\"application/octet-stream\"},\"conn_id\":8,\"server_id\":3}"));
+    let rawRes = createResponse(3, 8);
+    rawBodyParser(rawReq, rawRes, aggregateBodyParserNext);
+    expectEqualInt("mod aggregate raw body parser calls next", bodyParserNextCalls, 2);
+
+    let authReq = createRequest(json.parseObject("{\"method\":\"GET\",\"uri\":\"/private\",\"body\":\"\",\"headers\":{\"authorization\":\"Basic YWRtaW46c2VjcmV0\"},\"conn_id\":9,\"server_id\":3}"));
+    let authRes = createResponse(3, 9);
+    let auth = basicAuthMiddleware("admin", "secret");
+    auth(authReq, authRes, aggregateBodyParserNext);
+    expectEqualInt("mod aggregate basic auth middleware calls next", bodyParserNextCalls, 3);
+}
+
+func testModAppHelpers() -> void {
+    let appLocals = setAppLocal(createApp(), "brand", "VJ");
+    expectTrue("mod aggregate app local helper sets entry", hasAppLocal(appLocals, "brand"));
+    expectEqual("app helper gets entry", getAppLocal(appLocals, "brand"), "VJ");
+    let appLocalsNative = setAppLocal(appLocals, "meta", json.parseObject("{\"tier\":\"ga\"}"));
+    expectEqual("mod aggregate app local value helper gets native entry", json.stringifyValue(getAppLocalValue(appLocalsNative, "meta")), "{\"tier\":\"ga\"}");
+    let appSettings = enable(appLocalsNative, "case sensitive routing");
+    expectTrue("mod aggregate app enable helper turns setting on", enabled(appSettings, "case sensitive routing"));
+    let appSettings4 = disable(appSettings, "case sensitive routing");
+    expectTrue("mod aggregate app disable helper turns setting off", disabled(appSettings4, "case sensitive routing"));
+}
+
+func testModMiddlewareHelpers() -> void {
+    resetState();
+    let app0 = createApp();
+    let app1 = useMiddleware(app0, "/middleware", aggregateMiddlewareNext);
+    let app2 = getRoute(app1, "/middleware", aggregateMiddlewareRoute);
+
+    let handled = dispatchRequest(app2, makeMiddlewareEvent("/middleware"));
+    expectTrue("mod aggregate useMiddleware dispatch returns", handled);
+    expectEqualInt("mod aggregate useMiddleware middleware runs once", middlewareCalls, 1);
+    expectEqualInt("mod aggregate useMiddleware route runs once", middlewareRouteCalls, 1);
+}
+
+func main() -> int {
+    testMiddlewareHelperSurface();
+    testModAppHelpers();
+    testModMiddlewareHelpers();
+    return 0;
+}

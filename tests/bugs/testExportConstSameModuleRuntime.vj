@@ -1,0 +1,8 @@
+export const ONE: int = 1
+export const SCALE: float = 2.5
+
+func main() -> int {
+    assert(ONE == 1, "same-module export const int remains readable at runtime")
+    assert(SCALE > 2.4 && SCALE < 2.6, "same-module export const float remains readable at runtime")
+    return 0
+}

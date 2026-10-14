@@ -1,0 +1,75 @@
+/// Path manipulation: lexical operations and filesystem-aware resolution.
+///
+/// Most functions are lexical and never touch the filesystem.
+/// resolveWithin and resolveSymlinks are filesystem-aware; they use realpath
+/// and stat to resolve symlinks and verify containment.
+
+export func normalize(path: string) -> string {
+    return _path_normalize(path);
+}
+
+export func join(base: string, path: string) -> string {
+    return _path_join(base, path);
+}
+
+export func relative(base: string, target: string) -> string {
+    return _path_relative(base, target);
+}
+
+export func dirname(path: string) -> string {
+    return _path_dirname(path);
+}
+
+export func basename(path: string) -> string {
+    return _path_basename(path);
+}
+
+export func extension(path: string) -> string {
+    return _path_extension(path);
+}
+
+export func stem(path: string) -> string {
+    return _path_stem(path);
+}
+
+export func withExtension(path: string, extension: string) -> string {
+    return _path_with_extension(path, extension);
+}
+
+export func isAbsolute(path: string) -> bool {
+    return _path_is_absolute(path);
+}
+
+export func isRelative(path: string) -> bool {
+    return _path_is_relative(path);
+}
+
+export func hasExtension(path: string, extension: string) -> bool {
+    return _path_has_extension(path, extension);
+}
+
+export func equals(path: string, other: string) -> bool {
+    return _path_equals(path, other);
+}
+
+export func startsWith(path: string, prefix: string) -> bool {
+    return _path_starts_with(path, prefix);
+}
+
+/// Return "ok", "invalidPath", or "tooLarge" without touching the filesystem.
+export func validate(path: string) -> string {
+    return _path_validate(path);
+}
+
+/// Filesystem-aware: resolve child under root with symlink containment.
+/// root must exist and be a directory; child must be relative with no leading "..".
+/// Symlinks inside root are followed but must not escape the canonical root.
+/// Returns the resolved path, or empty string on any failure.
+export func resolveWithin(root: string, child: string) -> string {
+    return _path_resolve_within(root, child);
+}
+
+/// Honest realpath; returns empty string if the path cannot be resolved.
+export func resolveSymlinks(path: string) -> string {
+    return _path_resolve_symlinks(path);
+}

@@ -1,0 +1,13 @@
+import { ImportedObjectEnvelope as ObjectEnvelope } from "./importedGenericObjectSchema"
+
+struct Order {
+    id: int,
+}
+
+activity mapObjectEnvelope(value: any) -> ObjectEnvelope<Order> effect external;
+
+func release() {
+    map item in records as objectEnvelopeValues:
+        mapObjectEnvelope(item);
+    publish objectEnvelopeValues[field] as publishedInvalid;
+}

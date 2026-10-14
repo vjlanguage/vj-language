@@ -1,0 +1,119 @@
+{
+  "name": "vejs-template",
+  "displayName": "VEJS Template",
+  "description": "Commercial-grade VEJS template support for Visual Studio Code with HTML plus VJ SSR tag highlighting, snippets, and editor ergonomics.",
+  "version": "0.1.0",
+  "publisher": "vj-lang",
+  "license": "MIT",
+  "icon": "images/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/vj-lang/vj-language"
+  },
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Snippets",
+    "Other"
+  ],
+  "keywords": [
+    "vejs",
+    "vj",
+    "template",
+    "ssr",
+    "ejs",
+    "vjblog",
+    "vjexpress"
+  ],
+  "main": "./dist/extension.js",
+  "extensionDependencies": [
+    "vj-lang.vj-language"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "vejs",
+        "aliases": [
+          "VEJS",
+          "vejs"
+        ],
+        "extensions": [
+          ".vejs",
+          ".vjes"
+        ],
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./images/icon.svg",
+          "dark": "./images/icon.svg"
+        }
+      }
+    ],
+    "grammars": [
+      {
+        "language": "vejs",
+        "scopeName": "text.vejs",
+        "path": "./syntaxes/vejs.tmLanguage.json",
+        "embeddedLanguages": {
+          "meta.embedded.inline.vj": "vj",
+          "meta.embedded.block.vj": "vj"
+        }
+      }
+    ],
+    "snippets": [
+      {
+        "language": "vejs",
+        "path": "./snippets/vejs.code-snippets"
+      }
+    ],
+    "configuration": {
+      "type": "object",
+      "title": "VEJS Template",
+      "properties": {
+        "vejs.trace.activation": {
+          "scope": "window",
+          "type": "string",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
+          "default": "off",
+          "description": "Trace VEJS extension activation and lightweight runtime messages."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "vejs.showSupportInfo",
+        "title": "Show VEJS Support Info",
+        "category": "VEJS"
+      }
+    ]
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run esbuild-base -- --production",
+    "esbuild-base": "node esbuild.js",
+    "esbuild": "npm run esbuild-base",
+    "esbuild-watch": "npm run esbuild-base -- --watch",
+    "compile": "npm run esbuild-base",
+    "regression": "node ./scripts/validate-package.js && node ./scripts/validate-grammar-fixture.js",
+    "test": "npm run compile && npm run regression && node ./test/runTest.js",
+    "package": "npm run esbuild-base -- --production && vsce package",
+    "publish": "npm run esbuild-base -- --production && vsce publish",
+    "dev": "code --extensionDevelopmentPath=\"$(pwd)\"",
+    "cursor:dev": "cursor --extensionDevelopmentPath=\"$(pwd)\"",
+    "vs:local": "npm run package && code --install-extension vejs-template-$(node -p \"require('./package.json').version\").vsix --force",
+    "cursor:local": "npm run package && cursor --install-extension vejs-template-$(node -p \"require('./package.json').version\").vsix --force"
+  },
+  "devDependencies": {
+    "@vscode/test-electron": "^2.4.1",
+    "@types/node": "^20.14.10",
+    "@types/vscode": "^1.75.0",
+    "esbuild": "^0.23.0",
+    "mocha": "^10.7.0",
+    "typescript": "^5.5.4",
+    "@vscode/vsce": "^3.0.0"
+  }
+}

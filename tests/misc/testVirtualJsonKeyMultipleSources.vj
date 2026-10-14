@@ -1,0 +1,31 @@
+import array from "std.array";
+import json from "std.json";
+import string from "std.string";
+
+func readsTwoSources(first: object, second: object) -> bool {
+    let firstKeys = json.objectKeys(first);
+    let firstCount = array.len(firstKeys);
+    let secondKeys = json.objectKeys(second);
+    let secondCount = array.len(secondKeys);
+    let secondKey = array.getAt(secondKeys, 0);
+    let firstKey = array.getAt(firstKeys, 0);
+    let firstKeyAgain = array.getAt(firstKeys, 0);
+    let secondKeyAgain = array.getAt(secondKeys, 0);
+    return firstCount == 1 &&
+        secondCount == 1 &&
+        string.toLower(firstKey) == "first" &&
+        string.toLower(secondKey) == "éx" &&
+        string.toLower(firstKeyAgain) == "first" &&
+        string.toLower(secondKeyAgain) == "éx";
+}
+
+func main() -> int {
+    let first = json.parseObject("{\"First\":1}");
+    let second = json.parseObject("{\"Éx\":1}");
+    for i in 0..4000 {
+        assert(readsTwoSources(first, second), "two virtual JSON sources recover independently");
+    }
+    return 0;
+}
+
+main();

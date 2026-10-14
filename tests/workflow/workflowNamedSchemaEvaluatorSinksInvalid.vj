@@ -1,0 +1,11 @@
+struct Payload {
+    value: int,
+}
+
+func makePayload() -> Payload {
+    return Payload { value: "invalid" };
+}
+
+func release() {
+    output result from makePayload();
+}

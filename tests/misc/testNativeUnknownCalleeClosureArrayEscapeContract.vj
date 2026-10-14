@@ -1,0 +1,34 @@
+/// VJ - Closure array escape through an unknown callable parameter
+
+type Callback = func(int) -> int;
+struct CallbackBatch {
+    callbacks: [Callback],
+}
+type BatchForwarder = func(CallbackBatch) -> CallbackBatch;
+
+func identityBatch(batch: CallbackBatch) -> CallbackBatch {
+    return batch;
+}
+
+func forwardBatchThroughUnknown(caller: BatchForwarder,
+                                batch: CallbackBatch) -> CallbackBatch {
+    return caller(batch);
+}
+
+func makeBatch(offset: int) -> CallbackBatch {
+    let first = (value: int) => value + offset;
+    let second = (value: int) => value + offset + 1;
+    return CallbackBatch {
+        callbacks: [first, second],
+    };
+}
+
+func main() -> int {
+    let batch = makeBatch(7);
+    let escaped = forwardBatchThroughUnknown(identityBatch, batch);
+    assert(escaped.callbacks[0](5) == 12,
+           "first closure in callback array must survive unknown transport");
+    assert(escaped.callbacks[1](5) == 13,
+           "second closure in callback array must survive unknown transport");
+    return 0;
+}

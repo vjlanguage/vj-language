@@ -1,0 +1,28 @@
+/// NON-GA QUARANTINE: regression helper module.
+/// Historical snake_case exports in this file stay test-only and outside the Stage 9 product API scope.
+/// Regression: named dispatch should only invoke exported handlers.
+
+import dispatch from "std.dispatch";
+
+func privatePing(x: int) -> int {
+    return x + 1;
+}
+
+export func publicPing(x: int) -> int {
+    return privatePing(x);
+}
+
+func main() -> int {
+    let publicExists = dispatch.handlerExists("publicPing");
+    let privateExists = dispatch.handlerExists("privatePing");
+    let publicOk = dispatch.tryNamedCall1("publicPing", 7);
+    let privateOk = dispatch.tryNamedCall1("privatePing", 7);
+    let publicValue = publicPing(7);
+
+    assert(publicExists, "exported public handler is discoverable by name");
+    assert(!privateExists, "private helper is not discoverable by name");
+    assert(publicOk, "exported public handler is callable by name");
+    assert(!privateOk, "private helper is not callable by name");
+    assert(publicValue == 8, "local exported function keeps behavior");
+    return 0;
+}

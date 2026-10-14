@@ -1,0 +1,289 @@
+/// Regression: the public TODO API example stays aligned with the GA Express
+/// surface and exercises a realistic CRUD flow through direct handlers.
+
+import string from "std/string";
+import json from "std/json";
+import {
+    App,
+    createApp,
+    deleteRoute,
+    getRoute,
+    postRoute,
+    putRoute,
+} from "vj-express/mod";
+import { Request, getBodyValue, getParam, getQuery } from "vj-express/request";
+import { Response, sendJson, setStatus } from "vj-express/response";
+import { dispatchRequest } from "vj-express/appServer";
+
+mut todos: any = json.array();
+mut nextId = 1;
+mut lastStatusCode = 0;
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected, label);
+}
+
+func resetState() -> void {
+    todos = json.array();
+    let _ = json.arrayPushValue(todos, buildTodo(1, "Learn VJ programming", false));
+    let _ = json.arrayPushValue(todos, buildTodo(2, "Build a web server", false));
+    let _ = json.arrayPushValue(todos, buildTodo(3, "Create REST API", false));
+    nextId = 4;
+    lastStatusCode = 0;
+}
+
+func buildTodo(id: int, title: string, completed: bool) -> any {
+    let todo = json.object();
+    let _ = json.objectSet(todo, "id", id);
+    let _ = json.objectSet(todo, "title", title);
+    let _ = json.objectSet(todo, "completed", completed);
+    return todo;
+}
+
+func todoCount() -> int {
+    return json.arrayLength(todos);
+}
+
+func todoAt(index: int) -> any {
+    return json.arrayGetValue(todos, index);
+}
+
+func todoTitle(todo: any) -> string {
+    return json.objectGetString(todo, "title");
+}
+
+func todoCompleted(todo: any) -> bool {
+    return json.objectGetBool(todo, "completed");
+}
+
+func findTodoIndex(idText: string) -> int {
+    mut i = 0;
+    while i < todoCount() {
+        let todo = todoAt(i);
+        if string.str(json.objectGetInt(todo, "id")) == idText {
+            return i;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+func rebuildWithoutIndex(skipIndex: int) -> any {
+    let rebuilt = json.array();
+    mut i = 0;
+    while i < todoCount() {
+        if i != skipIndex {
+            let _ = json.arrayPushValue(rebuilt, todoAt(i));
+        }
+        i = i + 1;
+    }
+    return rebuilt;
+}
+
+func rebuildWithReplacement(targetIndex: int, replacement: any) -> any {
+    let rebuilt = json.array();
+    mut i = 0;
+    while i < todoCount() {
+        if i == targetIndex {
+            let _ = json.arrayPushValue(rebuilt, replacement);
+        } else {
+            let _ = json.arrayPushValue(rebuilt, todoAt(i));
+        }
+        i = i + 1;
+    }
+    return rebuilt;
+}
+
+func errorBody(message: string) -> any {
+    let body = json.object();
+    let _ = json.objectSet(body, "error", message);
+    return body;
+}
+
+func handleRoot(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let body = json.object();
+    let _ = json.objectSet(body, "name", "VJ TODO API");
+    let _ = json.objectSet(body, "version", "1.0.0");
+    let _ = json.objectSet(body, "status", "ready");
+    let _ = sendJson(res, body);
+}
+
+func handleListTodos(req: Request, res: Response) -> void {
+    let status = getQuery(req, "status");
+    let body = json.array();
+    mut i = 0;
+    while i < todoCount() {
+        let todo = todoAt(i);
+        mut completed = todoCompleted(todo);
+        if string.len(status) == 0
+            || (status == "completed" && completed)
+            || (status == "pending" && !completed) {
+            let _ = json.arrayPushValue(body, todo);
+        }
+        i = i + 1;
+    }
+    let _ = sendJson(res, body);
+}
+
+func handleGetTodo(req: Request, res: Response) -> void {
+    let index = findTodoIndex(getParam(req, "id"));
+    if index < 0 {
+        let missing = setStatus(res, 404);
+        lastStatusCode = missing.statusCode;
+        let _ = sendJson(missing, errorBody("Todo not found"));
+        return;
+    }
+
+    let _ = sendJson(res, todoAt(index));
+}
+
+func handleCreateTodo(req: Request, res: Response) -> void {
+    let bodyValue = getBodyValue(req);
+    mut title = json.objectGetString(bodyValue, "title");
+    if string.len(title) == 0 {
+        let invalid = setStatus(res, 400);
+        lastStatusCode = invalid.statusCode;
+        let _ = sendJson(invalid, errorBody("Title is required"));
+        return;
+    }
+
+    let todo = buildTodo(nextId, title, false);
+    let _ = json.arrayPushValue(todos, todo);
+    nextId = nextId + 1;
+
+    let created = setStatus(res, 201);
+    lastStatusCode = created.statusCode;
+    let _ = sendJson(created, todo);
+}
+
+func handleUpdateTodo(req: Request, res: Response) -> void {
+    let index = findTodoIndex(getParam(req, "id"));
+    if index < 0 {
+        let missing = setStatus(res, 404);
+        lastStatusCode = missing.statusCode;
+        let _ = sendJson(missing, errorBody("Todo not found"));
+        return;
+    }
+
+    let existing = todoAt(index);
+    let bodyValue = getBodyValue(req);
+    mut title = json.objectGetString(bodyValue, "title");
+    let hasCompleted = json.objectHas(bodyValue, "completed");
+    if string.len(title) == 0 {
+        title = todoTitle(existing);
+    }
+
+    mut completed = todoCompleted(existing);
+    if hasCompleted {
+        completed = json.objectGetBool(bodyValue, "completed");
+    }
+
+    let updated = buildTodo(json.objectGetInt(existing, "id"), title, completed);
+    todos = rebuildWithReplacement(index, updated);
+    let _ = sendJson(res, updated);
+}
+
+func handleToggleTodo(req: Request, res: Response) -> void {
+    let index = findTodoIndex(getParam(req, "id"));
+    if index < 0 {
+        let missing = setStatus(res, 404);
+        lastStatusCode = missing.statusCode;
+        let _ = sendJson(missing, errorBody("Todo not found"));
+        return;
+    }
+
+    let existing = todoAt(index);
+    let toggled = buildTodo(
+        json.objectGetInt(existing, "id"),
+        todoTitle(existing),
+        !todoCompleted(existing)
+    );
+    todos = rebuildWithReplacement(index, toggled);
+    let _ = sendJson(res, toggled);
+}
+
+func handleDeleteTodo(req: Request, res: Response) -> void {
+    let index = findTodoIndex(getParam(req, "id"));
+    if index < 0 {
+        let missing = setStatus(res, 404);
+        lastStatusCode = missing.statusCode;
+        let _ = sendJson(missing, errorBody("Todo not found"));
+        return;
+    }
+
+    let deleted = todoAt(index);
+    todos = rebuildWithoutIndex(index);
+    let _ = sendJson(res, deleted);
+}
+
+func buildApp() -> App {
+    let app = createApp();
+    let app2 = getRoute(app, "/", handleRoot);
+    let app3 = getRoute(app2, "/api/todos", handleListTodos);
+    let app4 = getRoute(app3, "/api/todos/:id", handleGetTodo);
+    let app5 = postRoute(app4, "/api/todos", handleCreateTodo);
+    let app6 = putRoute(app5, "/api/todos/:id", handleUpdateTodo);
+    let app7 = putRoute(app6, "/api/todos/:id/toggle", handleToggleTodo);
+    return deleteRoute(app7, "/api/todos/:id", handleDeleteTodo);
+}
+
+func makeEvent(method: string, path: string) -> string {
+    return "{\"type\":\"http\",\"method\":\"" + method + "\",\"uri\":\"" + path + "\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}";
+}
+
+func makeJsonEvent(method: string, path: string, body: string) -> string {
+    return "{\"type\":\"http\",\"method\":\"" + method + "\",\"uri\":\"" + path + "\",\"body\":\"" + body + "\",\"headers\":{\"content-type\":\"application/json\"},\"conn_id\":1,\"server_id\":1}";
+}
+
+func testReadListAndLookup() -> void {
+    resetState();
+    let app = buildApp();
+    expectTrue("todo list dispatch returns", dispatchRequest(app, makeEvent("GET", "/api/todos")));
+    expectTrue("filtered list dispatch returns", dispatchRequest(app, makeEvent("GET", "/api/todos?status=pending")));
+    expectTrue("todo lookup dispatch returns", dispatchRequest(app, makeEvent("GET", "/api/todos/2")));
+    expectEqualInt("list and lookup do not mutate count", todoCount(), 3);
+}
+
+func testCreateUpdateDelete() -> void {
+    resetState();
+    let app = buildApp();
+
+    expectTrue("todo create dispatch returns", dispatchRequest(app, makeJsonEvent("POST", "/api/todos", "{\\\"title\\\":\\\"Ship Stage 9C\\\"}")));
+    expectEqualInt("create sets status 201", lastStatusCode, 201);
+    expectEqualInt("create appends todo", todoCount(), 4);
+    expectEqual("created title preserved", todoTitle(todoAt(3)), "Ship Stage 9C");
+    expectTrue("created todo starts incomplete", !todoCompleted(todoAt(3)));
+
+    expectTrue("todo update dispatch returns", dispatchRequest(app, makeJsonEvent("PUT", "/api/todos/1", "{\\\"title\\\":\\\"Learn VJ programming\\\",\\\"completed\\\":true}")));
+    expectTrue("updated todo toggles completion", todoCompleted(todoAt(0)));
+
+    expectTrue("todo toggle dispatch returns", dispatchRequest(app, makeJsonEvent("PUT", "/api/todos/2/toggle", "{}")));
+    expectTrue("toggle flips completion state", todoCompleted(todoAt(1)));
+
+    expectTrue("todo delete dispatch returns", dispatchRequest(app, makeEvent("DELETE", "/api/todos/1")));
+    expectEqualInt("delete removes one todo", todoCount(), 3);
+}
+
+func testMissingTodoSets404() -> void {
+    resetState();
+    let app = buildApp();
+    expectTrue("missing todo dispatch returns", dispatchRequest(app, makeEvent("GET", "/api/todos/999")));
+    expectEqualInt("missing todo sets 404", lastStatusCode, 404);
+}
+
+func main() -> int {
+    testReadListAndLookup();
+    testCreateUpdateDelete();
+    testMissingTodoSets404();
+    return 0;
+}
+

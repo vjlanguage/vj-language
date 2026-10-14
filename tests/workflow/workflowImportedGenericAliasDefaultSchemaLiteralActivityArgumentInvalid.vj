@@ -1,0 +1,11 @@
+import { ImportedEnvelopeAlias as EnvelopeAlias } from "./importedGenericAliasSchema"
+
+struct Order {
+    id: int,
+}
+
+activity consume(payload: EnvelopeAlias<Order>) effect external;
+
+func release() {
+    consume(EnvelopeAlias { value: Order { id: "wrong" }, history: [Order { id: 42 }] });
+}

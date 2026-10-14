@@ -1,0 +1,49 @@
+import fs from "std.fs"
+import { Result } from "std.result"
+import json from "std.json"
+
+func assertCopyFileError(error: any) -> int {
+    assert(json.objectGetString(error, "domain") == "fs", "Result error domain must be stable")
+    assert(json.objectGetString(error, "operation") == "copyFile", "Result error operation must be stable")
+    assert(json.objectGetString(error, "code") == "notFound", "missing source must produce notFound Err")
+    return 1
+}
+
+func main() -> int {
+    let source = fs.tempFileChecked("vj-copy-file-source-", ".tmp")
+    let target = fs.tempFileChecked("vj-copy-file-target-", ".tmp")
+    assert(fs.writeChecked(source, "copy payload"), "source file should be written")
+    let success: Result<bool, object> = fs.copyFileResult(source, target)
+    match success {
+        Result::Ok(copied) => {
+            assert(copied, "copyFile Result::Ok must carry true")
+        },
+        Result::Err(error) => {
+            assert(false, "existing source and target must not produce Result::Err")
+        },
+        _ => {
+            assert(false, "copyFile must produce a Result variant")
+        }
+    }
+    assert(fs.readChecked(target) == "copy payload", "copied target must contain source bytes")
+
+    assert(fs.deleteChecked(source), "source file should be deleted")
+    assert(fs.deleteChecked(target), "target file should be deleted")
+    let failure: Result<bool, object> = fs.copyFileResult("/vj/path/that/does/not/exist", target)
+    mut failureObserved = false
+    match failure {
+        Result::Ok(copied) => {
+            assert(false, "missing source must not produce Result::Ok")
+        },
+        Result::Err(error) => {
+            assert(assertCopyFileError(error as any) == 1, "copyFile Err payload must be inspected")
+            failureObserved = true
+        },
+        _ => {
+            assert(false, "copyFile must produce a Result variant")
+        }
+    }
+    assert(failureObserved, "missing source must produce Result::Err")
+    print("FS_COPY_FILE_RESULT_OK")
+    return 0
+}

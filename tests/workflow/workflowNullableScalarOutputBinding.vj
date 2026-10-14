@@ -1,0 +1,4 @@
+func release() {
+    input value: int?;
+    output result from value;
+}

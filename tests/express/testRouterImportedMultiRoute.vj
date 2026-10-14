@@ -1,0 +1,70 @@
+/// Regression: imported wrappers can return routers that already contain
+/// multiple routes, and the mounted result keeps dispatching through both.
+
+import { createApp } from "vj-express/app";
+import { appUseRouter } from "vj-express/appRoutes";
+import { dispatchRequest } from "vj-express/appServer";
+import { Request } from "vj-express/request";
+import { Response } from "vj-express/response";
+import { Router, createRouter, mountedRouterCount } from "vj-express/routerCore";
+import { addRouteFn } from "vj-express/router";
+import { mergeRouters } from "./routerImportedDirectReturnHelper";
+
+mut listCalls = 0;
+mut createCalls = 0;
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected, label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func handleList(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    listCalls = listCalls + 1;
+}
+
+func handleCreate(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    createCalls = createCalls + 1;
+}
+
+func makeChildRouter() -> Router {
+    let router = createRouter();
+    let router2 = addRouteFn(router, "GET", "/users", handleList);
+    return addRouteFn(router2, "POST", "/users", handleCreate);
+}
+
+func makeHttpEvent(method: string, path: string) -> string {
+    return "{\"type\":\"http\",\"method\":\"" + method + "\",\"uri\":\"" + path + "\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}";
+}
+
+func main() -> int {
+    let parent = createRouter();
+    let child = makeChildRouter();
+    let merged = mergeRouters(parent, "/api", child);
+
+    expectEqualInt("imported multi-route wrapper keeps route count", merged.count, 2);
+    expectEqualInt("imported multi-route wrapper keeps mount count", mountedRouterCount(merged), 1);
+
+    let app = createApp();
+    let mounted = appUseRouter(app, "/root", merged);
+
+    listCalls = 0;
+    createCalls = 0;
+    let getOk = dispatchRequest(mounted, makeHttpEvent("GET", "/root/api/users"));
+    expectTrue("imported multi-route GET dispatch returns", getOk);
+    expectEqualInt("imported multi-route GET handler runs once", listCalls, 1);
+    expectEqualInt("imported multi-route GET handler leaves POST idle", createCalls, 0);
+
+    let postOk = dispatchRequest(mounted, makeHttpEvent("POST", "/root/api/users"));
+    expectTrue("imported multi-route POST dispatch returns", postOk);
+    expectEqualInt("imported multi-route POST handler runs once", createCalls, 1);
+    expectEqualInt("imported multi-route POST handler keeps GET count stable", listCalls, 1);
+    return 0;
+}
+

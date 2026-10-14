@@ -1,0 +1,13 @@
+struct Point {
+    x: int,
+}
+
+struct Size {
+    x: int,
+}
+
+func main() -> int {
+    let size = Size { x: 1 };
+    let Point { x } = size;
+    return x;
+}

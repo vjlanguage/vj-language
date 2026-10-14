@@ -1,0 +1,27 @@
+/// P3-01 filesystem resource boundary: openResult returns a usable handle.
+import fs from "std.fs"
+import { Result } from "std.result"
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-open-result-", ".tmp")
+    let success: Result<any, object> = fs.openResult(path, "r+")
+    let observed = false
+    match success {
+        Result::Ok(handle) => {
+            assert(fs.isFileHandle(handle), "openResult must return a file handle")
+            assert(fs.isOpen(handle), "openResult handle must be open")
+            assert(fs.close(handle), "openResult handle must close")
+            observed = true
+        },
+        Result::Err(error) => {
+            assert(false, "existing temporary file must open successfully")
+        },
+        _ => {
+            assert(false, "openResult must produce a Result variant")
+        }
+    }
+    assert(observed, "openResult success must be observed")
+    assert(fs.deleteChecked(path), "temporary file cleanup must succeed")
+    print("FS_OPEN_RESULT_OK")
+    return 0
+}

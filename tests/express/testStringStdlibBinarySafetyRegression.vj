@@ -1,0 +1,57 @@
+/// Regression: std/string must preserve full VJ byte strings, including embedded nulls.
+
+import json from "std/json";
+import string from "std/string";
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected,
+        label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func expectEqualBool(label: string, actual: bool, expected: bool) -> void {
+    assert(actual == expected, label);
+}
+
+func main() -> int {
+    let text = json.get("{\"text\":\"a\\u0000b\\u0000c\"}", "text");
+
+    expectEqualInt("len keeps full byte length", string.len(text), 5);
+    expectEqual("substring scans through embedded null bytes",
+        json.stringifyValue(string.substring(text, 2, 5)),
+        "\"b\\u0000c\"");
+    expectEqualInt("indexOf scans through embedded null bytes",
+        string.indexOf(text, "c"),
+        4);
+    expectEqualBool("startsWith compares full prefix bytes",
+        string.startsWith(text, json.get("{\"x\":\"a\\u0000b\"}", "x")),
+        true);
+    expectEqualBool("endsWith compares full suffix bytes",
+        string.endsWith(text, json.get("{\"x\":\"b\\u0000c\"}", "x")),
+        true);
+    expectEqual("replace preserves bytes around embedded nulls",
+        json.stringifyValue(string.replace(text, json.get("{\"x\":\"\\u0000b\\u0000\"}", "x"), "::")),
+        "\"a::c\"");
+    expectEqual("toUpper preserves embedded null bytes",
+        json.stringifyValue(string.toUpper(text)),
+        "\"A\\u0000B\\u0000C\"");
+    expectEqual("toLower preserves embedded null bytes",
+        json.stringifyValue(string.toLower(json.get("{\"x\":\"A\\u0000B\\u0000C\"}", "x"))),
+        "\"a\\u0000b\\u0000c\"");
+
+    let parts = string.split(text, json.get("{\"x\":\"\\u0000\"}", "x"));
+    expectEqualInt("split keeps all segments", len(parts), 3);
+    expectEqual("split preserves left segment", json.stringifyValue(parts[0]), "\"a\"");
+    expectEqual("split preserves middle segment", json.stringifyValue(parts[1]), "\"b\"");
+    expectEqual("split preserves right segment", json.stringifyValue(parts[2]), "\"c\"");
+
+    let joined = string.concat(parts[0], string.concat(json.get("{\"x\":\"\\u0000\"}", "x"), parts[1]));
+    expectEqual("concat still works with binary-safe fragments",
+        json.stringifyValue(string.concat(joined, string.concat(json.get("{\"x\":\"\\u0000\"}", "x"), parts[2]))),
+        "\"a\\u0000b\\u0000c\"");
+
+    return 0;
+}

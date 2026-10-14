@@ -1,0 +1,8 @@
+activity produceFloat(value: int) -> float effect external;
+
+activity produceBool(value: int) -> bool effect external;
+
+func release() {
+    output floatValue from produceFloat(2) + 1.5;
+    publish produceBool(2) && true as boolValue;
+}

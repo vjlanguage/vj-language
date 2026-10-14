@@ -1,0 +1,22 @@
+/// F-H1-02: pending Promise + libuv timer keep the host drain alive
+/// without user waitFor / waitSettled.
+
+import eventLoop from "std.eventLoop";
+import promise from "std.promise";
+
+func main() -> int {
+    println("START");
+    let p = promise.create((resolve: any, reject: any) => {
+        eventLoop.setTimeout(() => {
+            resolve(9);
+        }, 25);
+    });
+    promise.then(p, (v: any) => {
+        assert((v as int) == 9, "pending promise resolved");
+        println("THEN");
+        println("PENDING_PROMISE_KEEPALIVE_OK");
+        return null;
+    }, null);
+    println("SCHEDULED");
+    return 0;
+}

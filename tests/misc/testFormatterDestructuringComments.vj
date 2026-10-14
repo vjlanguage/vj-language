@@ -1,0 +1,6 @@
+func main() -> int {
+    let [first, ...rest] = [7, 8, 9]; // declaration pattern comment
+    assert(first == 7, "destructuring declaration remains valid after formatting");
+    assert(rest[0] == 8, "destructuring rest remains valid after formatting");
+    return 0;
+}

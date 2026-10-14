@@ -1,0 +1,24 @@
+enum GenericSignal<T> {
+    Value(T),
+    Items([T]),
+    Empty,
+}
+
+func main() -> int {
+    let signal: GenericSignal<int> = GenericSignal::Value(7);
+    let score = match signal {
+        GenericSignal::Value(value) if value >= 5 => value,
+        GenericSignal::Value(_) => 0,
+        GenericSignal::Empty => 0,
+        _ => -1,
+    };
+    assert(score == 7, "inline match over inferred generic enum mismatch");
+
+    let items: GenericSignal<int> = GenericSignal::Items([2, 3, 4] as [int]);
+    let itemScore = match items {
+        GenericSignal::Items([first, ...rest]) => first + len(rest),
+        _ => 0,
+    };
+    assert(itemScore == 4, "inline match over inferred generic array enum mismatch");
+    return 0;
+}

@@ -1,0 +1,70 @@
+import {
+    base64UrlDecode as hostBase64UrlDecode,
+    bcryptVerify as hostBcryptVerify,
+    base64UrlEncode as hostBase64UrlEncode,
+    loadSigningKey as hostLoadSigningKey,
+    loadVerificationKey as hostLoadVerificationKey,
+    randomToken as hostRandomToken,
+    sha256Hex as hostSha256Hex,
+    signEd25519 as hostSignEd25519,
+    uuid as hostUuid,
+    verifyEd25519 as hostVerifyEd25519,
+    ed25519KeypairHex as hostEd25519KeypairHex,
+} from "intrinsic.crypto"
+
+import { SigningKey, VerificationKey } from "std.cryptoTypes"
+export { SigningKey, VerificationKey } from "std.cryptoTypes"
+/// Validate and retain one seed/public-key pair in the process host.
+export func loadSigningKey(seedHex: string, publicKeyHex: string) -> SigningKey {
+    return hostLoadSigningKey(seedHex, publicKeyHex)
+}
+
+/// Validate and retain one Ed25519 public key in the process host.
+export func loadVerificationKey(publicKeyHex: string) -> VerificationKey {
+    return hostLoadVerificationKey(publicKeyHex)
+}
+
+/// Sign a UTF-8 message and return its unpadded base64url signature.
+export func signEd25519(key: SigningKey, message: string) -> string {
+    return hostSignEd25519(key, message)
+}
+
+/// Verify a UTF-8 message and unpadded base64url Ed25519 signature.
+export func verifyEd25519(key: VerificationKey, message: string, signature: string) -> bool {
+    return hostVerifyEd25519(key, message, signature)
+}
+
+/// Return the lowercase hexadecimal SHA-256 digest of UTF-8 text.
+export func sha256Hex(message: string) -> string {
+    return hostSha256Hex(message)
+}
+
+/// Return cryptographically secure random bytes encoded as unpadded base64url.
+export func randomToken(byteCount: int) -> string {
+    return hostRandomToken(byteCount)
+}
+
+/// Return an RFC 4122 version 4 UUID generated from the operating system RNG.
+export func uuid() -> string {
+    return hostUuid()
+}
+
+/// Encode UTF-8 text using unpadded base64url.
+export func base64UrlEncode(value: string) -> string {
+    return hostBase64UrlEncode(value)
+}
+
+/// Decode unpadded base64url as UTF-8 text, or return null for invalid input.
+export func base64UrlDecode(value: string) -> string? {
+    return hostBase64UrlDecode(value)
+}
+
+/// Verify a bcrypt password hash asynchronously on the bounded host worker pool.
+export func bcryptVerify(password: string, hash: string) -> Task<bool> {
+    return hostBcryptVerify(password, hash)
+}
+
+/// Generate an Ed25519 keypair as `publicHex|seedAndPublicHex` using the OS RNG.
+export func ed25519KeypairHex() -> string {
+    return hostEd25519KeypairHex()
+}

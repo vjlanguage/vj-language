@@ -1,0 +1,3 @@
+async func child() -> int { return 41; }
+async func consume(pending: Task<int>) -> int { return await pending; }
+async func main() -> int { let pending: Task<int> = child(); return (await consume(pending)) + 1; }

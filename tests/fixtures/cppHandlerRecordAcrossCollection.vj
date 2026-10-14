@@ -1,0 +1,19 @@
+type Handler = func(int) -> int
+struct Route { handler: Handler; }
+
+func makeRoute(offset: int) -> Route {
+    return Route { handler: (value: int) => value + offset }
+}
+
+async func tick() -> int { return 0 }
+
+async func main() -> int {
+    let route = makeRoute(2)
+    mut index = 0
+    while index < 300 {
+        let discarded = makeRoute(index)
+        index += 1
+    }
+    let ignored = await tick()
+    return route.handler(40) + ignored
+}

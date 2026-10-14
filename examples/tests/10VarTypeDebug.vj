@@ -1,0 +1,19 @@
+/// @file 10VarTypeDebug.vj
+/// @brief Debug variable type assignment
+/// @category Basic Examples
+
+struct Point {
+    x: float,
+    y: float
+}
+
+func main() {
+    println("Testing variable assignment from struct field");
+    
+    let p = Point { x: 3.0, y: 4.0 };
+    
+    // Extract field into variable
+    let val = p.x;
+    
+    println("Done!");
+}

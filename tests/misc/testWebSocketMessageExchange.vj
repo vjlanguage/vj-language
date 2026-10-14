@@ -1,0 +1,57 @@
+import json from "std.json";
+import net from "std.net";
+import string from "std.string";
+import { Option } from "std.result";
+
+func assert(condition: bool, message: string) {
+    if !condition {
+        throw message;
+    }
+}
+
+func main() -> int {
+    let tlsServer = net.listen("wss://127.0.0.1:39390");
+    assert(tlsServer < 0, "WebSocket TLS listen fails closed");
+    assert(string.indexOf(net.lastError(), "WebSocket TLS is not supported") >= 0,
+        "WebSocket TLS failure is explicit");
+
+    let server = net.listen("ws://127.0.0.1:39391");
+    assert(server >= 0, "WebSocket message server listens");
+
+    mut opened = false;
+    mut echoed = false;
+    mut attempts = 0;
+    while !echoed && attempts < 120 {
+        let eventResult = net.serverPoll(server, 100);
+        if match eventResult {
+            Option::Some(_) => true,
+            _ => false,
+        } {
+            let event = match eventResult {
+                Option::Some(value) => value,
+                _ => "",
+            };
+            let eventType = json.get(event, "type");
+            if string.indexOf(eventType, "ws_open") >= 0 {
+                opened = true;
+            }
+            if string.indexOf(eventType, "ws_msg") >= 0 {
+                assert(opened, "WebSocket message follows open event");
+                assert(string.indexOf(json.get(event, "data"), "hello-from-client") >= 0,
+                    "WebSocket message payload is preserved");
+                let connId = json.getInt(event, "conn");
+                assert(net.wsSend(server, connId, "hello-from-client"),
+                    "WebSocket owner accepts an established connection send");
+                echoed = true;
+            }
+        }
+        attempts = attempts + 1;
+    }
+
+    assert(opened, "WebSocket open event is delivered");
+    assert(echoed, "WebSocket message event is delivered and echoed");
+    assert(!net.wsSend(server, -1, "invalid-connection"),
+        "WebSocket send rejects an invalid connection id");
+    assert(net.serverStop(server), "WebSocket message server stops");
+    return 0;
+}

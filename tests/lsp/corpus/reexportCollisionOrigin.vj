@@ -1,0 +1,7 @@
+export func left() -> int {
+    return 1;
+}
+
+export func right() -> int {
+    return 2;
+}

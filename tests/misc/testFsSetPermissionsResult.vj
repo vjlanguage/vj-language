@@ -1,0 +1,50 @@
+import fs from "std.fs"
+import { Result } from "std.result"
+import json from "std.json"
+
+func assertSetPermissionsError(error: any) -> int {
+    assert(json.objectGetString(error, "domain") == "fs", "Result error domain must be stable")
+    assert(json.objectGetString(error, "operation") == "setPermissions", "Result error operation must be stable")
+    assert(json.objectGetString(error, "code") == "notFound", "missing path must produce notFound Err")
+    return 1
+}
+
+func main() -> int {
+    let temp = fs.tempFileChecked("vj-set-permissions-result-", ".tmp")
+    let success: Result<bool, object> = fs.setPermissionsResult(temp, 0x180)
+    mut successObserved = false
+    match success {
+        Result::Ok(updated) => {
+            assert(updated, "existing file permission update must produce Result::Ok(true)")
+            let mode = fs.permissions(temp)
+            assert(mode >= 0, "updated file permissions must remain readable")
+            successObserved = true
+        },
+        Result::Err(error) => {
+            assert(false, "existing file must not produce Result::Err")
+        },
+        _ => {
+            assert(false, "permission update must produce a Result variant")
+        }
+    }
+    assert(successObserved, "existing file must produce Result::Ok")
+    assert(fs.deleteChecked(temp), "temporary file should be deleted")
+
+    let failure: Result<bool, object> = fs.setPermissionsResult("/vj/path/that/does/not/exist", 0x180)
+    mut failureObserved = false
+    match failure {
+        Result::Ok(updated) => {
+            assert(false, "missing path must not produce Result::Ok")
+        },
+        Result::Err(error) => {
+            assert(assertSetPermissionsError(error as any) == 1, "setPermissions Err payload must be inspected")
+            failureObserved = true
+        },
+        _ => {
+            assert(false, "permission update must produce a Result variant")
+        }
+    }
+    assert(failureObserved, "missing path must produce Result::Err")
+    print("FS_SET_PERMISSIONS_RESULT_OK")
+    return 0
+}

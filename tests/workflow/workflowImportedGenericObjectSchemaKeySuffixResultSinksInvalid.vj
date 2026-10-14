@@ -1,0 +1,16 @@
+import { ImportedObjectEnvelope as Envelope } from "./importedGenericObjectSchema"
+
+struct Item {
+    id: int,
+}
+
+func makeEnvelope() -> Envelope<Item> {
+    return Envelope { value: Item { id: 41 }, payload: {ready: {id: 42, label: "ready"}} };
+}
+
+func release() {
+    input flag: bool;
+    output selected from makeEnvelope().payload[flag].id;
+    publish makeEnvelope().payload[flag].id as published;
+    artifact packaged from makeEnvelope().payload[flag].id;
+}

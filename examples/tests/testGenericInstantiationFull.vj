@@ -1,0 +1,43 @@
+// Test comprehensive generic type instantiation
+// This file tests creating and using concrete instances of generic types
+struct Box<T> {
+    value: T;
+}
+
+struct Pair<A, B> {
+    first: A;
+    second: B;
+}
+
+struct Triple<T, U, V> {
+    a: T;
+    b: U;
+    c: V;
+}
+
+func main() {
+    println("=== Testing Generic Type Instantiation ===");
+    // Test 1: Simple generic variable declarations
+    println("\n1. Variable declarations:");
+    let intBox: Box<int>;
+    let strBox: Box<string>;
+    let pair: Pair<int, string>;
+    println("  ✓ Box<int>, Box<string>, Pair<int, string> declared");
+    // Test 2: Triple type parameters
+    println("\n2. Triple type parameters:");
+    let triple: Triple<int, string, bool>;
+    println("  ✓ Triple<int, string, bool> declared");
+    // Test 3: Same type parameter repeated
+    println("\n3. Same type parameter repeated:");
+    let samePair: Pair<int, int>;
+    let sameTriple: Triple<string, string, string>;
+    println("  ✓ Pair<int, int> declared");
+    println("  ✓ Triple<string, string, string> declared");
+    // Test 4: Different numeric types
+    println("\n4. Different numeric types:");
+    let floatBox: Box<float>;
+    let boolBox: Box<bool>;
+    println("  ✓ Box<float> declared");
+    println("  ✓ Box<bool> declared");
+    println("\n=== All generic instantiation tests passed! ===");
+}

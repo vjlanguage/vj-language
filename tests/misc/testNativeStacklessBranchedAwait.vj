@@ -1,0 +1,24 @@
+/// Native stackless continuation regression for a branched second await.
+
+import eventLoop from "std.eventLoop";
+import promise from "std.promise";
+import task from "std.task";
+
+async func branchedProbe() -> int {
+    let base = 40;
+    let first = await task.timer(0);
+    if first == 1 {
+        let second = await task.timer(0);
+        return base + (second as int) + 1;
+    }
+    return base + 1;
+}
+
+func main() -> int {
+    let result = branchedProbe();
+    assert(promise.isPromise(result), "branched async body must return a Promise");
+    eventLoop.drainUntilIdle();
+    assert((promise.result(result) as int) == 42, "branched await result");
+    println("NATIVE_STACKLESS_BRANCHED_AWAIT_OK");
+    return 0;
+}

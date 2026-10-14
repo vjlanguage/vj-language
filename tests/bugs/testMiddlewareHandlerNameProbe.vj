@@ -1,0 +1,21 @@
+import { middlewareChainNew, middlewareAddWithNextFn, middlewareEntryRecordAt } from "vj-express/middlewareChainCore";
+import { Request } from "vj-express/request";
+import { Response } from "vj-express/response";
+
+func tracked(req: Request, res: Response, next: func() -> void) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    next();
+}
+
+func main() -> int {
+    let chain = middlewareChainNew();
+    let chain2 = middlewareAddWithNextFn(chain, "tracked", "/", tracked);
+    let entry = middlewareEntryRecordAt(chain2, 0);
+
+    assert(chain2.count == 1, "middleware chain keeps one entry");
+    assert(entry.name == "tracked", "entry name stays tracked");
+    assert(entry.handlerName == "tracked", "entry handler name stays tracked");
+    assert(len(chain2.middlewareHandlers) == 1, "middleware handler array keeps one entry");
+    return 0;
+}

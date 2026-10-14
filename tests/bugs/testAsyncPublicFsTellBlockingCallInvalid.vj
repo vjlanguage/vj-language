@@ -1,0 +1,10 @@
+import std.fs as fs
+import { Option } from "std.result"
+
+async func invalidPublicBlockingCall() -> Option<int> {
+    return fs.tell(null)
+}
+
+func main() -> int {
+    return 0
+}

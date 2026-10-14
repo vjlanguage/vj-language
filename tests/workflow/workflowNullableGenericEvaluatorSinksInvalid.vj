@@ -1,0 +1,11 @@
+struct Payload {
+    value: int,
+}
+
+func identity<T>(value: T) -> T {
+    return value;
+}
+
+func release() {
+    output result from identity<Payload?>(Payload { value: "invalid" });
+}

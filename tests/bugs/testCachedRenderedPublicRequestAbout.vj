@@ -1,0 +1,54 @@
+import net from "std/net";
+import json from "std/json";
+import string from "std/string";
+import { Request, createRequest } from "vj-express/request";
+import { createResponse } from "vj-express/response";
+import { withRequestContext } from "vj-express/responseModelCore";
+import { configFromRoot } from "vjblog/config/app";
+import settingsRepo from "vjblog/src/db/repositories/settings";
+import publishedPageRequestSupport from "vjblog/src/public/publishedPageRequestSupport";
+import errorPageRequestSupport from "vjblog/src/public/errorPageRequestSupport";
+import pageProcess from "vjblog/src/public/processes/pages";
+import cacheSupport from "vjblog/src/public/handlers/cacheSupport";
+
+func requestFor(path: string) -> Request {
+    return createRequest(json.parseObject(
+        "{\"method\":\"GET\",\"uri\":\"" + path + "\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}"
+    ));
+}
+
+func assertContains(body: string, needle: string, label: string) -> void {
+    assert(string.indexOf(body, needle) >= 0, label);
+}
+
+func assertCachedRequest(path: string, request: any, expectedTitle: string, expectedContentType: string, label: string) -> void {
+    let req = requestFor(path);
+    let res = withRequestContext(createResponse(901, 901), req);
+    assert(cacheSupport.sendCachedRenderedPublicRequest(req, res, request), label + " sends response");
+    let headers = net.responseHeaders(901, 901);
+    let body = net.responseBody(901, 901);
+    assertContains(headers, expectedContentType, label + " keeps content type");
+    assertContains(body, expectedTitle, label + " keeps rendered title");
+}
+
+func main() -> int {
+    let config = configFromRoot("/Users/linkworld01/lab/vj/vjblog");
+    let settings = settingsRepo.loadBaseline(config.dbUrl);
+
+    let aboutFallback = publishedPageRequestSupport.buildAboutFallbackRenderRequest(
+        requestFor("/about"),
+        config.dbUrl,
+        "VJ Blog",
+        settings
+    );
+    assertCachedRequest("/about", aboutFallback, "About | VJ Blog", "text/html; charset=utf-8", "about fallback through cached sender");
+
+    let missingPageError = errorPageRequestSupport.buildStaticErrorRenderRequest(
+        "VJ Blog",
+        pageProcess.missingPageTitle(),
+        pageProcess.missingPageMessage(),
+        settings
+    );
+    assertCachedRequest("/page/about", missingPageError, "Page not found | VJ Blog", "text/html; charset=utf-8", "error page through cached sender");
+    return 0;
+}

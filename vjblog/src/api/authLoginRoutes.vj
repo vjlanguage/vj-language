@@ -1,0 +1,458 @@
+import db from "std.db"
+import { Database, SqlValue } from "std.db"
+import { Header, Request, Response } from "std.http"
+import { JsonField, JsonValue } from "std.jsonValue"
+import json from "std.json"
+import { PathParameter, Route } from "std.httpRouter"
+import crypto from "std.crypto"
+import { SigningKey, VerificationKey } from "std.crypto"
+import clock from "std.clock"
+import datetime from "std.datetime"
+import strings from "std.string"
+import io from "std.io"
+
+/// Startup-validated token policy and process-owned signing capabilities for auth routes.
+export struct LoginConfig {
+    signingKey: SigningKey,
+    verificationKey: VerificationKey,
+    previousVerificationKey: VerificationKey,
+    issuer: string,
+    audience: string,
+    keyId: string,
+    previousKeyId: string,
+    rotationStartedAt: int,
+    clockSkewSeconds: int,
+    accessTtlSeconds: int,
+    refreshTtlSeconds: int,
+}
+
+func jsonStringField(key: string, value: string) -> JsonField {
+    return JsonField { key: key, value: JsonValue::String(value) }
+}
+
+func jsonIntegerField(key: string, value: int) -> JsonField {
+    return JsonField { key: key, value: JsonValue::Integer(value) }
+}
+
+func errorResponse(status: int, code: string, message: string) -> Response {
+    return Response {
+        status: status,
+        headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
+        body: json.stringifyValue(JsonValue::Object([
+            jsonStringField("error", code),
+            jsonStringField("message", message),
+        ])),
+    }
+}
+
+func objectText(value: JsonValue, key: string) -> string {
+    match value {
+        JsonValue::Object(fields) => {
+            for field in fields {
+                if field.key == key {
+                    match field.value {
+                        JsonValue::String(text) => { return text; }
+                        _ => { return ""; }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    return ""
+}
+
+func objectInteger(value: JsonValue, key: string, fallback: int) -> int {
+    match value {
+        JsonValue::Object(fields) => {
+            for field in fields {
+                if field.key == key {
+                    match field.value {
+                        JsonValue::Integer(number) => { return number; }
+                        _ => { return fallback; }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    return fallback
+}
+
+func hasJsonContentType(request: Request) -> bool {
+    for header in request.headers {
+        if header.name == "content-type" {
+            return strings.indexOf(strings.toLower(header.value), "application/json") >= 0
+        }
+    }
+    return false
+}
+
+func sqlText(value: SqlValue) -> string {
+    match value {
+        SqlValue::String(text) => { return text; }
+        SqlValue::Integer(number) => { return strings.fromInt(number); }
+        _ => { return ""; }
+    }
+}
+
+func sqlInteger(value: SqlValue) -> int {
+    match value {
+        SqlValue::Integer(number) => { return number; }
+        SqlValue::Bool(flag) => {
+            if flag { return 1; }
+            return 0;
+        }
+        _ => { return 0; }
+    }
+}
+
+func accessToken(config: LoginConfig, userId: int, role: string, authVersion: int) -> string {
+    let now = clock.now()
+    let header = JsonValue::Object([
+        jsonStringField("alg", "EdDSA"),
+        jsonStringField("typ", "JWT"),
+        jsonStringField("kid", config.keyId),
+    ])
+    let payload = JsonValue::Object([
+        jsonStringField("iss", config.issuer),
+        jsonStringField("sub", strings.fromInt(userId)),
+        jsonStringField("aud", config.audience),
+        jsonIntegerField("iat", now),
+        jsonIntegerField("nbf", now),
+        jsonIntegerField("exp", now + config.accessTtlSeconds),
+        jsonStringField("jti", crypto.uuid()),
+        jsonStringField("role", role),
+        jsonIntegerField("ver", authVersion),
+        jsonStringField("typ", "access"),
+    ])
+    let encodedHeader = crypto.base64UrlEncode(json.stringifyValue(header))
+    let encodedPayload = crypto.base64UrlEncode(json.stringifyValue(payload))
+    let signingInput = strings.concat(encodedHeader, strings.concat(".", encodedPayload))
+    let signature = crypto.signEd25519(config.signingKey, signingInput)
+    return strings.concat(signingInput, strings.concat(".", signature))
+}
+
+func publicUser(row: [SqlValue]) -> JsonValue {
+    return JsonValue::Object([
+        jsonStringField("id", sqlText(row[0])),
+        jsonStringField("username", sqlText(row[1])),
+        jsonStringField("role", sqlText(row[3])),
+        jsonStringField("display_name", sqlText(row[4])),
+        jsonStringField("bio", sqlText(row[5])),
+        jsonStringField("website_url", sqlText(row[6])),
+        jsonStringField("github_url", sqlText(row[7])),
+        jsonStringField("x_url", sqlText(row[8])),
+        jsonStringField("avatar_media_id", sqlText(row[9])),
+        jsonStringField("is_active", strings.fromInt(sqlInteger(row[10]))),
+    ])
+}
+
+func loginConfigIsReady(config: LoginConfig) -> bool {
+    return strings.trim(config.issuer) != "" && strings.trim(config.audience) != "" &&
+        strings.trim(config.keyId) != "" && config.accessTtlSeconds >= 60 &&
+        config.accessTtlSeconds <= 3600 && config.refreshTtlSeconds >= config.accessTtlSeconds &&
+        config.refreshTtlSeconds <= 31536000
+}
+
+func bearerToken(request: Request) -> string {
+    for header in request.headers {
+        if header.name == "authorization" {
+            let value = strings.trim(header.value)
+            if !strings.startsWith(strings.toLower(value), "bearer ") {
+                return ""
+            }
+            let token = strings.trim(strings.substring(value, 7, strings.len(value)))
+            if token == "" || strings.contains(token, " ") || strings.contains(token, "\t") {
+                return ""
+            }
+            return token
+        }
+    }
+    return ""
+}
+
+func authenticationFailureTelemetry(request: Request, reason: string) -> void {
+    mut requestId = "unknown"
+    for header in request.headers {
+        if header.name == "x-request-id" { requestId = header.value; }
+    }
+    mut safe = ""
+    mut i = 0
+    while i < strings.len(requestId) && strings.len(safe) < 128 {
+        let c = strings.substring(requestId, i, i + 1)
+        let allowed = (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") ||
+            (c >= "0" && c <= "9") || c == "-" || c == "_" || c == "." || c == ":" || c == "/"
+        safe = safe + (allowed ? c : "_")
+        i = i + 1
+    }
+    if safe == "" { safe = "-" }
+    io.print(strings.concat("[AUTH_FAILURE] req=", strings.concat(safe, strings.concat(" reason=", reason))))
+}
+
+struct Principal {
+    valid: bool,
+    expired: bool,
+    userId: string,
+    role: string,
+    authVersion: int,
+}
+
+func invalidPrincipal(expired: bool) -> Principal {
+    return Principal { valid: false, expired: expired, userId: "", role: "", authVersion: 0 }
+}
+
+func verifyAccessToken(config: LoginConfig, token: string, now: int) -> Principal {
+    let parts = strings.split(token, ".")
+    if parts.length != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
+        return invalidPrincipal(false)
+    }
+    let headerText = crypto.base64UrlDecode(parts[0]) ?? ""
+    let payloadText = crypto.base64UrlDecode(parts[1]) ?? ""
+    if headerText == "" || payloadText == "" || !json.isValid(headerText) || !json.isValid(payloadText) {
+        return invalidPrincipal(false)
+    }
+    let header = json.parseValue(headerText)
+    if objectText(header, "alg") != "EdDSA" || objectText(header, "typ") != "JWT" {
+        return invalidPrincipal(false)
+    }
+    let kid = objectText(header, "kid")
+    mut key = config.verificationKey
+    if kid != config.keyId {
+        let previousEnd = config.rotationStartedAt + config.accessTtlSeconds + config.clockSkewSeconds
+        if kid != config.previousKeyId || config.previousKeyId == "" ||
+            now < config.rotationStartedAt - config.clockSkewSeconds || now > previousEnd {
+            return invalidPrincipal(false)
+        }
+        key = config.previousVerificationKey
+    }
+    let signingInput = strings.concat(parts[0], strings.concat(".", parts[1]))
+    if !crypto.verifyEd25519(key, signingInput, parts[2]) {
+        return invalidPrincipal(false)
+    }
+
+    let payload = json.parseValue(payloadText)
+    let subject = objectText(payload, "sub")
+    let userId = subject
+    let validSubject = userId != "" && userId != "0"
+    let role = objectText(payload, "role")
+    let authVersion = objectInteger(payload, "ver", -1)
+    let issuedAt = objectInteger(payload, "iat", -1)
+    let notBefore = objectInteger(payload, "nbf", -1)
+    let expiresAt = objectInteger(payload, "exp", -1)
+    if objectText(payload, "iss") != config.issuer || objectText(payload, "aud") != config.audience ||
+        objectText(payload, "typ") != "access" || objectText(payload, "jti") == "" ||
+        !validSubject || authVersion < 0 || (role != "admin" && role != "editor") ||
+        issuedAt < 0 || notBefore < 0 || expiresAt < 0 || issuedAt > now + config.clockSkewSeconds ||
+        now + config.clockSkewSeconds < notBefore {
+        return invalidPrincipal(false)
+    }
+    if now - config.clockSkewSeconds >= expiresAt {
+        return invalidPrincipal(true)
+    }
+    return Principal { valid: true, expired: false, userId: userId, role: role, authVersion: authVersion }
+}
+
+export async func authenticate(database: Database, config: LoginConfig, request: Request) -> Response {
+    let token = bearerToken(request)
+    if token == "" {
+        authenticationFailureTelemetry(request, "missing_bearer")
+        return errorResponse(401, "unauthorized", "Authentication required.")
+    }
+    let principal = verifyAccessToken(config, token, clock.now())
+    if !principal.valid {
+        if principal.expired {
+            return errorResponse(401, "access_expired", "The access token has expired.")
+        }
+        return errorResponse(401, "unauthorized", "Authentication required.")
+    }
+    let rows = await db.query(database,
+        "SELECT id, username, password_hash, role, COALESCE(display_name, ''), COALESCE(bio, ''), COALESCE(website_url, ''), COALESCE(github_url, ''), COALESCE(x_url, ''), COALESCE(avatar_media_id, 0), COALESCE(is_active, 1), COALESCE(auth_version, 0) FROM users WHERE id = ? LIMIT 1",
+        [SqlValue::String(principal.userId)])
+    if rows.length == 0 || sqlText(rows[0][0]) != principal.userId || sqlInteger(rows[0][10]) == 0 ||
+        sqlText(rows[0][3]) != principal.role ||
+        sqlInteger(rows[0][11]) != principal.authVersion {
+        return errorResponse(403, "forbidden", "The account is not authorized.")
+    }
+    return Response {
+        status: 200,
+        headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
+        body: json.stringifyValue(JsonValue::Object([
+            JsonField { key: "user", value: publicUser(rows[0]) },
+        ])),
+    }
+}
+
+async func session(database: Database, config: LoginConfig, request: Request) -> Response {
+    return await authenticate(database, config, request)
+}
+
+func refreshTokenFromRequest(request: Request) -> string {
+    if !hasJsonContentType(request) || !json.isValid(request.body) {
+        return ""
+    }
+    return strings.trim(objectText(json.parseValue(request.body), "refresh_token"))
+}
+
+async func refresh(database: Database, config: LoginConfig, request: Request) -> Response {
+    if !loginConfigIsReady(config) {
+        return errorResponse(503, "service_unavailable", "Authentication is temporarily unavailable.")
+    }
+    let presented = refreshTokenFromRequest(request)
+    let presentedHash = crypto.sha256Hex(presented)
+    let transaction = await db.begin(database)
+    let active = await db.queryTransaction(transaction,
+        "SELECT id, family_id, user_id FROM refresh_tokens WHERE token_hash = ? AND used_at = '' AND revoked_at = '' AND expires_at > CURRENT_TIMESTAMP LIMIT 1",
+        [SqlValue::String(presentedHash)])
+    if active.length == 0 {
+        let existing = await db.queryTransaction(transaction,
+            "SELECT family_id FROM refresh_tokens WHERE token_hash = ? LIMIT 1",
+            [SqlValue::String(presentedHash)])
+        if existing.length > 0 {
+            let familyId = sqlText(existing[0][0])
+            let _ = await db.executeTransaction(transaction,
+                "UPDATE refresh_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE family_id = ? AND revoked_at = ''",
+                [SqlValue::String(familyId)])
+            await db.commit(transaction)
+        } else {
+            await db.rollback(transaction)
+        }
+        return errorResponse(401, "refresh_invalid", "The refresh token is invalid.")
+    }
+    let userId = sqlInteger(active[0][2])
+    let users = await db.queryTransaction(transaction,
+        "SELECT id, username, password_hash, role, COALESCE(display_name, ''), COALESCE(bio, ''), COALESCE(website_url, ''), COALESCE(github_url, ''), COALESCE(x_url, ''), COALESCE(avatar_media_id, 0), COALESCE(is_active, 1), COALESCE(auth_version, 0) FROM users WHERE id = ? LIMIT 1",
+        [SqlValue::Integer(userId)])
+    if users.length == 0 || sqlInteger(users[0][10]) == 0 {
+        let _ = await db.executeTransaction(transaction,
+            "UPDATE refresh_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE user_id = ? AND revoked_at = ''",
+            [SqlValue::Integer(userId)])
+        await db.commit(transaction)
+        return errorResponse(401, "refresh_invalid", "The refresh token is invalid.")
+    }
+    let user = users[0]
+    let replacement = strings.substring(crypto.randomToken(48), 0, 63)
+    let replacementHash = crypto.sha256Hex(replacement)
+    let updated = await db.executeTransaction(transaction,
+        "UPDATE refresh_tokens SET used_at = CURRENT_TIMESTAMP, replaced_by_hash = ? WHERE id = ? AND used_at = '' AND revoked_at = ''",
+        [SqlValue::String(replacementHash), SqlValue::Integer(sqlInteger(active[0][0]))])
+    if updated != 1 {
+        await db.rollback(transaction)
+        return errorResponse(401, "refresh_invalid", "The refresh token is invalid.")
+    }
+    let expiresAt = datetime.formatUtc(clock.now() + config.refreshTtlSeconds, "%Y-%m-%d %H:%M:%S")
+    let inserted = await db.executeTransaction(transaction,
+        "INSERT INTO refresh_tokens (token_hash, family_id, user_id, expires_at, created_ip, user_agent) VALUES (?, ?, ?, ?, '', '')",
+        [SqlValue::String(replacementHash), SqlValue::String(sqlText(active[0][1])), SqlValue::Integer(userId), SqlValue::String(expiresAt)])
+    if inserted != 1 {
+        await db.rollback(transaction)
+        return errorResponse(503, "service_unavailable", "Authentication is temporarily unavailable.")
+    }
+    await db.commit(transaction)
+    return Response {
+        status: 200,
+        headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
+        body: json.stringifyValue(JsonValue::Object([
+            JsonField { key: "user", value: publicUser(user) },
+            jsonStringField("access_token", accessToken(config, userId, sqlText(user[3]), sqlInteger(user[11]))),
+            jsonStringField("refresh_token", replacement),
+        ])),
+    }
+}
+
+async func logout(database: Database, request: Request) -> Response {
+    let presented = refreshTokenFromRequest(request)
+    if presented != "" {
+        let tokenHash = crypto.sha256Hex(presented)
+        let rows = await db.query(database,
+            "SELECT family_id FROM refresh_tokens WHERE token_hash = ? AND used_at = '' AND revoked_at = '' AND expires_at > CURRENT_TIMESTAMP LIMIT 1",
+            [SqlValue::String(tokenHash)])
+        if rows.length > 0 {
+            let _ = await db.execute(database,
+                "UPDATE refresh_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE family_id = ? AND revoked_at = ''",
+                [SqlValue::String(sqlText(rows[0][0]))])
+        }
+    }
+    return Response {
+        status: 200,
+        headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
+        body: "{\"ok\":true}",
+    }
+}
+
+async func login(database: Database, config: LoginConfig, request: Request) -> Response {
+    if !loginConfigIsReady(config) {
+        return errorResponse(503, "service_unavailable", "Authentication is temporarily unavailable.")
+    }
+    if !hasJsonContentType(request) || !json.isValid(request.body) {
+        return errorResponse(400, "invalid_request", "JSON username and password are required.")
+    }
+    let body = json.parseValue(request.body)
+    let username = strings.trim(objectText(body, "username"))
+    let password = objectText(body, "password")
+    if username == "" || password == "" {
+        return errorResponse(400, "invalid_request", "JSON username and password are required.")
+    }
+
+    let rows = await db.query(database,
+        "SELECT id, username, password_hash, role, COALESCE(display_name, ''), COALESCE(bio, ''), COALESCE(website_url, ''), COALESCE(github_url, ''), COALESCE(x_url, ''), COALESCE(avatar_media_id, 0), COALESCE(is_active, 1), COALESCE(auth_version, 0) FROM users WHERE username = ? LIMIT 1",
+        [SqlValue::String(username)])
+    if rows.length == 0 || sqlInteger(rows[0][10]) == 0 {
+        return errorResponse(401, "invalid_credentials", "Invalid username or password.")
+    }
+
+    let row = rows[0]
+    let passwordHash = sqlText(row[2])
+    if !await crypto.bcryptVerify(password, passwordHash) {
+        return errorResponse(401, "invalid_credentials", "Invalid username or password.")
+    }
+
+    let userId = sqlInteger(row[0])
+    let role = sqlText(row[3])
+    let token = strings.substring(crypto.randomToken(48), 0, 63)
+    let familyId = crypto.uuid()
+    let tokenHash = crypto.sha256Hex(token)
+    let expiresAt = datetime.formatUtc(clock.now() + config.refreshTtlSeconds, "%Y-%m-%d %H:%M:%S")
+    let inserted = await db.execute(database,
+        "INSERT INTO refresh_tokens (token_hash, family_id, user_id, expires_at, created_ip, user_agent) VALUES (?, ?, ?, ?, '', '')",
+        [SqlValue::String(tokenHash), SqlValue::String(familyId), SqlValue::Integer(userId), SqlValue::String(expiresAt)])
+    if inserted < 0 {
+        return errorResponse(503, "service_unavailable", "Authentication is temporarily unavailable.")
+    }
+
+    return Response {
+        status: 200,
+        headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
+        body: json.stringifyValue(JsonValue::Object([
+            JsonField { key: "user", value: publicUser(row) },
+            jsonStringField("access_token", accessToken(config, userId, role, sqlInteger(row[11]))),
+            jsonStringField("refresh_token", token),
+        ])),
+    }
+}
+
+/// Build the VJ-owned login endpoint around one database pool and validated key.
+export func authLoginRoutes(database: Database, config: LoginConfig) -> [Route] {
+    return [
+        Route {
+            method: "GET",
+            pattern: "/api/auth/session",
+            handler: (request: Request, _parameters: [PathParameter]) => session(database, config, request),
+        },
+        Route {
+            method: "POST",
+            pattern: "/api/auth/login",
+            handler: (request: Request, _parameters: [PathParameter]) => login(database, config, request),
+        },
+        Route {
+            method: "POST",
+            pattern: "/api/auth/refresh",
+            handler: (request: Request, _parameters: [PathParameter]) => refresh(database, config, request),
+        },
+        Route {
+            method: "POST",
+            pattern: "/api/auth/logout",
+            handler: (request: Request, _parameters: [PathParameter]) => logout(database, request),
+        },
+    ]
+}

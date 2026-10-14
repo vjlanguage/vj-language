@@ -1,0 +1,7 @@
+func makeArray(value: int) -> [object] {
+    return [{value: value}, {value: 42}];
+}
+
+func release() {
+    publish makeArray("ready") as published;
+}

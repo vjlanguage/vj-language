@@ -1,0 +1,8 @@
+activity primary() effect external;
+activity fallback() effect external;
+
+func release() {
+    join any:
+        primary;
+        fallback;
+}

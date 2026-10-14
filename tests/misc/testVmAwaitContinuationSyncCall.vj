@@ -1,0 +1,39 @@
+/// F-S1-04: a synchronous lowering helper may remain in an optimized continuation.
+
+import eventLoop from "std.eventLoop";
+import promise from "std.promise";
+
+struct Point {
+    value: int,
+}
+
+struct OtherPoint {
+    value: int,
+    other: int,
+}
+
+async func identity(value: Point | OtherPoint) -> Point | OtherPoint {
+    return value;
+}
+
+async func readValue(value: Point | OtherPoint) -> int {
+    let awaited = await identity(value);
+    return awaited.value as int;
+}
+
+func main() -> int {
+    for i in 0..1100 {
+        let warmPromise = readValue(Point { value: i });
+        eventLoop.drainUntilIdle();
+        assert((promise.result(warmPromise) as int) == i,
+               "warm async continuation must settle correctly");
+    }
+    let thirdInput = OtherPoint { value: 11, other: 1 };
+    let third = readValue(thirdInput);
+    let thirdPromise = third;
+    eventLoop.drainUntilIdle();
+    assert((promise.result(thirdPromise) as int) == 11,
+           "shape-miss async continuation must settle once");
+    println("VM_AWAIT_CONTINUATION_SYNC_CALL_OK");
+    return 0;
+}

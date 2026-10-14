@@ -1,0 +1,3 @@
+func release() {
+    publish ["ready", "done"] as published;
+}

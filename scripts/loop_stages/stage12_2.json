@@ -1,0 +1,40 @@
+{
+  "stage_name": "Stage12.2",
+  "slug": "stage12_2",
+  "completion_signal": "STAGE12_2_COMPLETE",
+  "skill_name": "stage12-2-loop-generated",
+  "skill_description": "Generated loop skill for the Stage12.2 incremental vj run module-graph rebuild queue.",
+  "goal": "Advance the Stage12.2 incremental vj run module-graph rebuild queue one smallest checkbox at a time until single-file edits rebuild only the affected dirty module closure and watch-mode uses the same incremental planner.",
+  "docs": [
+    "docs/stages/stage12-2-overview.md",
+    "docs/stages/stage12-2-incremental-run-graph.md",
+    "docs/stages/stage12-2-loop-engineering.md",
+    "docs/plan/stage12-2-incremental-run-graph-plan.md"
+  ],
+  "queue": [
+    "`docs/stages/stage12-2-incremental-run-graph.md` - active Stage12.2 queue",
+    "`Phase 0` - freeze the current run contract and invalidation rules",
+    "`Phase 1` - persist graph and fingerprint metadata",
+    "`Phase 2` - extract reusable module bytecode units",
+    "`Phase 3` - compute dirty closures correctly",
+    "`Phase 4` - switch watch-mode and close with proof"
+  ],
+  "execution_policy": [
+    "Work only from the exact smallest unchecked checkbox.",
+    "Do not count docs-only cleanup as progress unless it closes the current checkbox itself.",
+    "Prefer real module-closure rebuild ownership over fast-but-false whole-entry fallbacks."
+  ],
+  "rules": [
+    "`current active item` must be the exact text of the smallest unchecked Stage12.2 checkbox.",
+    "Keep the same item active until it is actually complete.",
+    "Check the `VJ Language C++ source-layer root cause` first when the blocker is really in parser behavior, module resolution, semantic ownership, linker behavior, bytecode serialization, cache identity, or VM/runtime ownership.",
+    "Do not call whole-entry recompilation incremental just because the changed-file set is known.",
+    "Do not hide stale dependent-bytecode bugs behind cache invalidation that quietly falls back to unconditional full recompilation.",
+    "Queue order is fixed: freeze contract first, then graph persistence, then per-module bytecode, then dirty closures, then watch-mode integration, then closure proof.",
+    "Run one focused verification step only. Do not widen into unrelated checks."
+  ],
+  "intro": "Continue the Stage12.2 loop.",
+  "active_item": "freeze the current `vj run` compile/cache ownership map in the Stage12.2 plan and confirm the exact owners for:",
+  "recent_result": "Stage12.2 loop scaffolding is initialized. Next active item is the first Phase 0 contract-freeze checkbox.",
+  "blockers": "none yet; begin from the current Stage12.2 Phase 0 checkbox"
+}

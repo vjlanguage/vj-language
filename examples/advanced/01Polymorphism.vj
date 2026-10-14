@@ -1,0 +1,48 @@
+// Concrete type polymorphism - simulating generics
+
+func identityInt(x: int) -> int {
+    return x
+}
+
+func identityString(x: string) -> string {
+    return x
+}
+
+func double(x: int) -> int {
+    return x * 2
+}
+
+// Structs
+struct IntBox {
+    value: int
+}
+
+struct StringPair {
+    first: string,
+    second: string
+}
+
+// Main test
+func main() {
+    // Test identity functions
+    let x = identityInt(42)
+    println(x)
+    
+    let s = identityString("hello")
+    println(s)
+    
+    // Test transformation
+    let doubled = double(21)
+    println(doubled)
+    
+    // Test struct
+    let box = IntBox { value: 99 }
+    println(box.value)
+    
+    // Test pair
+    let pair = StringPair { first: "hello", second: "world" }
+    println(pair.first)
+    println(pair.second)
+    
+    println("Completed successfully")
+}

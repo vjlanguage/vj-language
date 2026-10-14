@@ -1,0 +1,5 @@
+import { sharedValue } from "./diamondLeaf";
+
+export func rightValue() -> int {
+    return sharedValue() + 2;
+}

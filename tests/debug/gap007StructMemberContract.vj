@@ -1,0 +1,11 @@
+struct Box<T> {
+    pub readonly value: T = fallback,
+    label: string = "box",
+    pub func read(self: Box<T>) -> T {
+        let nested = {value: self.value};
+        return self.value;
+    }
+    func operator+(self: Box<T>, other: Box<T>) -> Box<T> {
+        return other;
+    }
+}

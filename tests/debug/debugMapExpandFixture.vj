@@ -1,0 +1,21 @@
+import collections from "std/collections";
+
+func holdForDebug(plain: int, mapId: int, setId: int) -> int {
+    // Pause after entry so args are live for Variables expand.
+    let probe = plain;
+    return probe + mapId - mapId + setId - setId;
+}
+
+func main() -> int {
+    let plain = 0;
+    let mapId = collections.typedMapNew();
+    collections.typedMapSet(mapId, "a", 1);
+    collections.typedMapSet(mapId, "b", 2);
+    let setId = collections.typedSetNew();
+    collections.typedSetAdd(setId, 10);
+    collections.typedSetAdd(setId, 20);
+    let result = holdForDebug(plain, mapId, setId);
+    collections.typedMapFree(mapId);
+    collections.typedSetFree(setId);
+    return result;
+}

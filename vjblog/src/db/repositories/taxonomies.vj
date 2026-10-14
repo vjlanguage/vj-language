@@ -1,0 +1,755 @@
+/// Generic taxonomy repository for `categories` (id, name, slug, description)
+/// and `tags` (id, name, slug). The `kind` argument is "categories" or "tags".
+
+import db from "std.db";
+import string from "std.string";
+
+/// The public detail response uses one stable four-field taxonomy shape for
+/// both categories and tags. Keeping the row typed lets native compilation
+/// publish database strings directly into the response array without creating
+/// an intermediate object for each taxonomy row.
+export struct PublicTaxonomyRecord {
+    id: string,
+    name: string,
+    slug: string,
+    description: string
+}
+
+func openConn(dbUrl: string) -> int {
+    return db.connect(dbUrl);
+}
+
+func tableFor(kind: string) -> string {
+    if kind == "tags" {
+        return "tags";
+    }
+    return "categories";
+}
+
+func hasDescription(kind: string) -> bool {
+    return kind == "categories";
+}
+
+func rowToRecord(rows: int, withDesc: bool) -> object {
+    if withDesc {
+        return {
+            id: string.str(db.getInt(rows, 0)),
+            name: db.getStr(rows, 1),
+            slug: db.getStr(rows, 2),
+            description: db.getStr(rows, 3),
+        };
+    }
+    return {
+        id: string.str(db.getInt(rows, 0)),
+        name: db.getStr(rows, 1),
+        slug: db.getStr(rows, 2),
+        description: "",
+    };
+}
+
+func rowToPublicDetailRecord(rows: int) -> PublicTaxonomyRecord {
+    return PublicTaxonomyRecord {
+        id: string.str(db.getInt(rows, 0)),
+        name: db.getStr(rows, 1),
+        slug: db.getStr(rows, 2),
+        description: db.getStr(rows, 3)
+    };
+}
+
+func rowToPublicAssignedRecord(rows: int, withDesc: bool) -> object {
+    mut countIndex = 3;
+    if withDesc {
+        countIndex = 4;
+    }
+    if withDesc {
+        return {
+            id: string.str(db.getInt(rows, 0)),
+            name: db.getStr(rows, 1),
+            slug: db.getStr(rows, 2),
+            description: db.getStr(rows, 3),
+            public_post_count: string.str(db.getInt(rows, countIndex)),
+        };
+    }
+    return {
+        id: string.str(db.getInt(rows, 0)),
+        name: db.getStr(rows, 1),
+        slug: db.getStr(rows, 2),
+        description: "",
+        public_post_count: string.str(db.getInt(rows, countIndex)),
+    };
+}
+
+func rowToPublicPost(rows: int) -> object {
+    return {
+        id: string.str(db.getInt(rows, 0)),
+        title: db.getStr(rows, 1),
+        slug: db.getStr(rows, 2),
+        excerpt: db.getStr(rows, 3),
+        published_at: db.getStr(rows, 4),
+        author_username: db.getStr(rows, 5),
+        author_display_name: db.getStr(rows, 6),
+    };
+}
+
+func joinTableFor(kind: string) -> string {
+    if kind == "tags" {
+        return "post_tags";
+    }
+    return "post_categories";
+}
+
+func joinColumnFor(kind: string) -> string {
+    if kind == "tags" {
+        return "tag_id";
+    }
+    return "category_id";
+}
+
+func searchPattern(searchQuery: string) -> string {
+    let term = string.trim(searchQuery);
+    if string.len(term) == 0 {
+        return "";
+    }
+    return string.concat("%", string.concat(term, "%"));
+}
+
+func listWhereFor(kind: string, searchQuery: string) -> string {
+    let pattern = searchPattern(searchQuery);
+    if string.len(pattern) == 0 {
+        return "";
+    }
+    if hasDescription(kind) {
+        return " WHERE name LIKE ? OR slug LIKE ? OR description LIKE ?";
+    }
+    return " WHERE name LIKE ? OR slug LIKE ?";
+}
+
+func listParamsFor(kind: string, searchQuery: string) -> [any] {
+    let pattern = searchPattern(searchQuery);
+    mut params = [];
+    if string.len(pattern) == 0 {
+        return params;
+    }
+
+    params.append(pattern);
+    params.append(pattern);
+    if hasDescription(kind) {
+        params.append(pattern);
+    }
+    return params;
+}
+
+func listParamsWithLimit(kind: string, searchQuery: string, limit: int, offset: int) -> [any] {
+    mut params = listParamsFor(kind, searchQuery);
+    params.append(limit);
+    params.append(offset);
+    return params;
+}
+
+/// List all rows of the given kind, ordered by name.
+export func taxoListAll(dbUrl: string, kind: string) -> [object] {
+    return taxoListPage(dbUrl, kind, "", 1000000, 0);
+}
+
+export func taxoListFiltered(dbUrl: string, kind: string, searchQuery: string) -> [object] {
+    return taxoListPage(dbUrl, kind, searchQuery, 1000000, 0);
+}
+
+export func taxoListPage(dbUrl: string, kind: string, searchQuery: string, limit: int, offset: int) -> [object] {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return [];
+    }
+    let table = tableFor(kind);
+    let withDesc = hasDescription(kind);
+    mut sql = "";
+    if withDesc {
+        sql = string.concat("SELECT id, name, slug, description FROM ", table);
+    } else {
+        sql = string.concat("SELECT id, name, slug FROM ", table);
+    }
+    sql = string.concat(sql, listWhereFor(kind, searchQuery));
+    sql = string.concat(sql, " ORDER BY name COLLATE NOCASE");
+    sql = string.concat(sql, " LIMIT ? OFFSET ?");
+
+    let rows = db.queryParams(conn, sql, listParamsWithLimit(kind, searchQuery, limit, offset));
+    if rows == -1 {
+        db.close(conn);
+        return [];
+    }
+    mut arr = [];
+    while db.next(rows) {
+        arr.append(rowToRecord(rows, withDesc));
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return arr;
+}
+
+export func taxoListPublicAssigned(dbUrl: string, kind: string) -> [object] {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return [];
+    }
+
+    let table = tableFor(kind);
+    mut joinTable = joinTableFor(kind);
+    mut joinCol = joinColumnFor(kind);
+    let withDesc = hasDescription(kind);
+    mut sql = "";
+    if withDesc {
+        sql = "SELECT t.id, t.name, t.slug, t.description, COUNT(DISTINCT p.id) " +
+            "FROM " + table + " t " +
+            "JOIN " + joinTable + " j ON j." + joinCol + " = t.id " +
+            "JOIN posts p ON p.id = j.post_id " +
+            "WHERE (p.status = 'published' OR (p.status = 'scheduled' AND p.published_at IS NOT NULL AND p.published_at <= CURRENT_TIMESTAMP)) " +
+            "GROUP BY t.id, t.name, t.slug, t.description " +
+            "ORDER BY t.name COLLATE NOCASE";
+    } else {
+        sql = "SELECT t.id, t.name, t.slug, COUNT(DISTINCT p.id) " +
+            "FROM " + table + " t " +
+            "JOIN " + joinTable + " j ON j." + joinCol + " = t.id " +
+            "JOIN posts p ON p.id = j.post_id " +
+            "WHERE (p.status = 'published' OR (p.status = 'scheduled' AND p.published_at IS NOT NULL AND p.published_at <= CURRENT_TIMESTAMP)) " +
+            "GROUP BY t.id, t.name, t.slug " +
+            "ORDER BY t.name COLLATE NOCASE";
+    }
+
+    let rows = db.query(conn, sql);
+    if rows == -1 {
+        db.close(conn);
+        return [];
+    }
+
+    mut arr = [];
+    while db.next(rows) {
+        arr.append(rowToPublicAssignedRecord(rows, withDesc));
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return arr;
+}
+
+/// Queue the public taxonomy query without crossing the worker boundary with
+/// VJ heap state. The returned result handle is projected by the owner after
+/// await, then released by publicAssignedFromRows.
+export async func taxoListPublicAssignedAsync(dbUrl: string, kind: string) -> any {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return -1;
+    }
+    let table = tableFor(kind);
+    let joinTable = joinTableFor(kind);
+    let joinCol = joinColumnFor(kind);
+    let withDesc = hasDescription(kind);
+    mut sql = "";
+    if withDesc {
+        sql = "SELECT t.id, t.name, t.slug, t.description, COUNT(DISTINCT p.id) " +
+            "FROM " + table + " t JOIN " + joinTable + " j ON j." + joinCol + " = t.id " +
+            "JOIN posts p ON p.id = j.post_id " +
+            "WHERE (p.status = 'published' OR (p.status = 'scheduled' AND p.published_at IS NOT NULL AND p.published_at <= CURRENT_TIMESTAMP)) " +
+            "GROUP BY t.id, t.name, t.slug, t.description ORDER BY t.name COLLATE NOCASE";
+    } else {
+        sql = "SELECT t.id, t.name, t.slug, COUNT(DISTINCT p.id) " +
+            "FROM " + table + " t JOIN " + joinTable + " j ON j." + joinCol + " = t.id " +
+            "JOIN posts p ON p.id = j.post_id " +
+            "WHERE (p.status = 'published' OR (p.status = 'scheduled' AND p.published_at IS NOT NULL AND p.published_at <= CURRENT_TIMESTAMP)) " +
+            "GROUP BY t.id, t.name, t.slug ORDER BY t.name COLLATE NOCASE";
+    }
+    let queryTask: any = db.queryAsync(conn, sql);
+    let rowsAny: any = await queryTask;
+    let rows = rowsAny as int;
+    db.close(conn);
+    return rows;
+}
+
+/// Owner-side projection for an async public taxonomy result handle.
+export func publicAssignedFromRows(rows: int, kind: string) -> [object] {
+    mut arr: [object] = [];
+    if rows < 0 {
+        return arr;
+    }
+    let withDesc = hasDescription(kind);
+    while db.next(rows) {
+        arr.append(rowToPublicAssignedRecord(rows, withDesc));
+    }
+    db.resultFree(rows);
+    return arr;
+}
+
+export func taxoCountFiltered(dbUrl: string, kind: string, searchQuery: string) -> int {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return 0;
+    }
+
+    mut sql = string.concat("SELECT COUNT(*) FROM ", tableFor(kind));
+    let finalSql = string.concat(sql, listWhereFor(kind, searchQuery));
+    let rows = db.queryParams(conn, finalSql, listParamsFor(kind, searchQuery));
+    if rows == -1 {
+        db.close(conn);
+        return 0;
+    }
+
+    mut count = 0;
+    if db.next(rows) {
+        count = db.getInt(rows, 0);
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return count;
+}
+
+/// Find one record by id. Returns null when missing.
+export func taxoFindById(dbUrl: string, kind: string, id: int) -> object? {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return null;
+    }
+    let table = tableFor(kind);
+    let withDesc = hasDescription(kind);
+    mut sql = "";
+    if withDesc {
+        sql = string.concat("SELECT id, name, slug, description FROM ", table);
+    } else {
+        sql = string.concat("SELECT id, name, slug FROM ", table);
+    }
+    sql = string.concat(sql, " WHERE id = ? LIMIT 1");
+
+    let rows = db.queryParams(conn, sql, [id]);
+    if rows == -1 {
+        db.close(conn);
+        return null;
+    }
+    mut record: object? = null;
+    if db.next(rows) {
+        record = rowToRecord(rows, withDesc);
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return record;
+}
+
+export async func taxoFindByIdAsync(dbUrl: string, kind: string, id: int) -> any {
+    let conn = openConn(dbUrl);
+    if conn == -1 { return null; }
+    let table = tableFor(kind);
+    let withDesc = hasDescription(kind);
+    mut sql = "";
+    if withDesc {
+        sql = string.concat("SELECT id, name, slug, description FROM ", table);
+    } else {
+        sql = string.concat("SELECT id, name, slug FROM ", table);
+    }
+    sql = string.concat(sql, " WHERE id = ? LIMIT 1");
+    let queryTask: any = db.queryParamsAsync(conn, sql, [id]);
+    let rowsValue: any = await queryTask;
+    let rows = rowsValue as int;
+    if rows == -1 {
+        db.close(conn);
+        return null;
+    }
+    mut record: object? = null;
+    if db.next(rows) { record = rowToRecord(rows, withDesc); }
+    db.resultFree(rows);
+    db.close(conn);
+    return record;
+}
+
+/// Find one record by slug. Returns null when missing.
+export func taxoFindBySlug(dbUrl: string, kind: string, slug: string) -> object? {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return null;
+    }
+    let table = tableFor(kind);
+    let withDesc = hasDescription(kind);
+    mut sql = "";
+    if withDesc {
+        sql = string.concat("SELECT id, name, slug, description FROM ", table);
+    } else {
+        sql = string.concat("SELECT id, name, slug FROM ", table);
+    }
+    sql = string.concat(sql, " WHERE slug = ? LIMIT 1");
+
+    let rows = db.queryParams(conn, sql, [slug]);
+    if rows == -1 {
+        db.close(conn);
+        return null;
+    }
+    mut record: object? = null;
+    if db.next(rows) {
+        record = rowToRecord(rows, withDesc);
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return record;
+}
+
+/// Returns true when `slug` already belongs to a row other than `exclude_id`.
+export func taxoSlugExists(dbUrl: string, kind: string, slug: string, excludeId: int) -> bool {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+    let table = tableFor(kind);
+    mut sql = string.concat("SELECT COUNT(*) FROM ", table);
+    sql = string.concat(sql, " WHERE slug = ? AND id != ?");
+
+    let rows = db.queryParams(conn, sql, [slug, excludeId]);
+    if rows == -1 {
+        db.close(conn);
+        return false;
+    }
+    mut count = 0;
+    if db.next(rows) {
+        count = db.getInt(rows, 0);
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return count > 0;
+}
+
+/// Insert a new row. Returns its id, or -1 on failure.
+export func taxoCreateRow(dbUrl: string, kind: string, name: string, slug: string, description: string) -> int {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return -1;
+    }
+    let table = tableFor(kind);
+    let withDesc = hasDescription(kind);
+    mut sql = "";
+    mut params = [];
+    if withDesc {
+        sql = string.concat("INSERT INTO ", table);
+        sql = string.concat(sql, " (name, slug, description) VALUES (?, ?, ?)");
+        params = [name, slug, description];
+    } else {
+        sql = string.concat("INSERT INTO ", table);
+        sql = string.concat(sql, " (name, slug) VALUES (?, ?)");
+        params = [name, slug];
+    }
+
+    let rc = db.execParams(conn, sql, params);
+    if rc < 0 {
+        db.close(conn);
+        return -1;
+    }
+    let newId = db.lastInsertId(conn);
+    db.close(conn);
+    return newId;
+}
+
+/// Update an existing row.
+export func taxoUpdateRow(dbUrl: string, kind: string, id: int, name: string, slug: string, description: string) -> bool {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+    let table = tableFor(kind);
+    let withDesc = hasDescription(kind);
+    mut sql = "";
+    mut params = [];
+    if withDesc {
+        sql = string.concat("UPDATE ", table);
+        sql = string.concat(sql, " SET name = ?, slug = ?, description = ? WHERE id = ?");
+        params = [name, slug, description, id];
+    } else {
+        sql = string.concat("UPDATE ", table);
+        sql = string.concat(sql, " SET name = ?, slug = ? WHERE id = ?");
+        params = [name, slug, id];
+    }
+    let rc = db.execParams(conn, sql, params);
+    db.close(conn);
+    return rc >= 0;
+}
+
+/// Delete a row and detach it from its join table.
+export func taxoDeleteById(dbUrl: string, kind: string, id: int) -> bool {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+    let table = tableFor(kind);
+    mut joinTable = "post_categories";
+    mut joinCol = "category_id";
+    if kind == "tags" {
+        joinTable = "post_tags";
+        joinCol = "tag_id";
+    }
+    let params = [id];
+
+    mut joinSql = string.concat("DELETE FROM ", joinTable);
+    joinSql = string.concat(joinSql, " WHERE ");
+    joinSql = string.concat(joinSql, joinCol);
+    joinSql = string.concat(joinSql, " = ?");
+    db.execParams(conn, joinSql, params);
+
+    mut delSql = string.concat("DELETE FROM ", table);
+    delSql = string.concat(delSql, " WHERE id = ?");
+    let rc = db.execParams(conn, delSql, params);
+    db.close(conn);
+    return rc >= 0;
+}
+
+export async func taxoDeleteByIdAsync(dbUrl: string, kind: string, id: int) -> any {
+    let conn = openConn(dbUrl);
+    if conn == -1 { return false; }
+    mut joinTable = "post_categories";
+    mut joinCol = "category_id";
+    if kind == "tags" {
+        joinTable = "post_tags";
+        joinCol = "tag_id";
+    }
+    mut joinSql = string.concat("DELETE FROM ", joinTable);
+    joinSql = string.concat(joinSql, " WHERE ");
+    joinSql = string.concat(joinSql, joinCol);
+    joinSql = string.concat(joinSql, " = ?");
+    let detachTask: any = db.execParamsAsync(conn, joinSql, [id]);
+    let detachValue: any = await detachTask;
+    let detachRc = detachValue as int;
+    if detachRc < 0 {
+        db.close(conn);
+        return false;
+    }
+
+    mut delSql = string.concat("DELETE FROM ", tableFor(kind));
+    delSql = string.concat(delSql, " WHERE id = ?");
+    let deleteTask: any = db.execParamsAsync(conn, delSql, [id]);
+    let deleteValue: any = await deleteTask;
+    let deleteRc = deleteValue as int;
+    db.close(conn);
+    return deleteRc >= 0;
+}
+
+/// List public posts assigned to the taxonomy record addressed by slug.
+export func taxoListPublicPostsBySlug(dbUrl: string, kind: string, slug: string) -> [object] {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return [];
+    }
+
+    let table = tableFor(kind);
+    mut joinTable = joinTableFor(kind);
+    mut joinCol = joinColumnFor(kind);
+
+    mut sql = "SELECT p.id, p.title, p.slug, p.excerpt, COALESCE(p.published_at, p.created_at) " +
+        "FROM posts p " +
+        "JOIN " + joinTable + " j ON j.post_id = p.id " +
+        "JOIN " + table + " t ON t.id = j." + joinCol + " " +
+        "WHERE t.slug = ? " +
+        "AND (p.status = 'published' OR (p.status = 'scheduled' AND p.published_at IS NOT NULL AND p.published_at <= CURRENT_TIMESTAMP)) " +
+        "ORDER BY COALESCE(p.published_at, p.created_at) DESC";
+
+    let rows = db.queryParams(conn, sql, [slug]);
+    if rows == -1 {
+        db.close(conn);
+        return [];
+    }
+
+    mut posts: [object] = [];
+    while db.next(rows) {
+        posts.append(rowToPublicPost(rows));
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return posts;
+}
+
+export func taxoCountPublicPostsBySlug(dbUrl: string, kind: string, slug: string) -> int {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return 0;
+    }
+
+    let table = tableFor(kind);
+    mut joinTable = joinTableFor(kind);
+    mut joinCol = joinColumnFor(kind);
+
+    mut sql = "SELECT COUNT(*) " +
+        "FROM posts p " +
+        "JOIN " + joinTable + " j ON j.post_id = p.id " +
+        "JOIN " + table + " t ON t.id = j." + joinCol + " " +
+        "WHERE t.slug = ? " +
+        "AND (p.status = 'published' OR (p.status = 'scheduled' AND p.published_at IS NOT NULL AND p.published_at <= CURRENT_TIMESTAMP))";
+
+    let rows = db.queryParams(conn, sql, [slug]);
+    if rows == -1 {
+        db.close(conn);
+        return 0;
+    }
+
+    mut count = 0;
+    if db.next(rows) {
+        count = db.getInt(rows, 0);
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return count;
+}
+
+export func taxoListPublicPostsBySlugPage(dbUrl: string, kind: string, slug: string, limit: int, offset: int) -> [object] {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return [];
+    }
+
+    let table = tableFor(kind);
+    mut joinTable = joinTableFor(kind);
+    mut joinCol = joinColumnFor(kind);
+
+    mut sql = "SELECT p.id, p.title, p.slug, p.excerpt, COALESCE(p.published_at, p.created_at), COALESCE(u.username, ''), COALESCE(u.display_name, '') " +
+        "FROM posts p " +
+        "LEFT JOIN users u ON u.id = p.author_id " +
+        "JOIN " + joinTable + " j ON j.post_id = p.id " +
+        "JOIN " + table + " t ON t.id = j." + joinCol + " " +
+        "WHERE t.slug = ? " +
+        "AND (p.status = 'published' OR (p.status = 'scheduled' AND p.published_at IS NOT NULL AND p.published_at <= CURRENT_TIMESTAMP)) " +
+        "ORDER BY COALESCE(p.published_at, p.created_at) DESC, p.id ASC " +
+        "LIMIT ? OFFSET ?";
+
+    let rows = db.queryParams(conn, sql, [slug, limit, offset]);
+    if rows == -1 {
+        db.close(conn);
+        return [];
+    }
+
+    mut posts: [object] = [];
+    while db.next(rows) {
+        posts.append(rowToPublicPost(rows));
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return posts;
+}
+
+// Query taxonomy rows on a caller-owned connection. The caller remains
+// responsible for closing conn after all dependent detail queries finish.
+func taxoListDetailWithSql(conn: int, postId: int, sql: string) -> [PublicTaxonomyRecord] {
+    // Keep every exit on the same compact typed-array identity. Returning a
+    // fresh generic empty array from an error branch would make callers merge
+    // typed database rows with a managed array and would block the direct
+    // response terminal.
+    mut records: [PublicTaxonomyRecord] = [];
+    if conn == -1 {
+        return records;
+    }
+
+    let rows = db.queryParams(conn, sql, [postId]);
+    if rows == -1 {
+        return records;
+    }
+
+    while db.next(rows) {
+        records.append(rowToPublicDetailRecord(rows));
+    }
+
+    db.resultFree(rows);
+    return records;
+}
+
+export func taxoListTagsForPostIdOnConnection(conn: int, postId: int) -> [PublicTaxonomyRecord] {
+    return taxoListDetailWithSql(conn, postId,
+        "SELECT t.id, t.name, t.slug, '' " +
+        "FROM tags t " +
+        "JOIN post_tags j ON j.tag_id = t.id " +
+        "WHERE j.post_id = ? ORDER BY t.name COLLATE NOCASE");
+}
+
+export func taxoListCategoriesForPostIdOnConnection(conn: int, postId: int) -> [PublicTaxonomyRecord] {
+    return taxoListDetailWithSql(conn, postId,
+        "SELECT t.id, t.name, t.slug, t.description " +
+        "FROM categories t " +
+        "JOIN post_categories j ON j.category_id = t.id " +
+        "WHERE j.post_id = ? ORDER BY t.name COLLATE NOCASE");
+}
+
+func taxoListUnsupportedForPostIdOnConnection(conn: int, postId: int) -> [PublicTaxonomyRecord] {
+    // Preserve the generic repository contract for unsupported kinds:
+    // resolve them to the historical category table with an empty
+    // description, without rebuilding the query from managed strings.
+    return taxoListDetailWithSql(conn, postId,
+        "SELECT t.id, t.name, t.slug, '' " +
+        "FROM categories t " +
+        "JOIN post_categories j ON j.category_id = t.id " +
+        "WHERE j.post_id = ? ORDER BY t.name COLLATE NOCASE");
+}
+
+export func taxoListForPostIdOnConnection(conn: int, kind: string, postId: int) -> [PublicTaxonomyRecord] {
+    mut sql = "";
+    if kind == "tags" {
+        sql = "SELECT t.id, t.name, t.slug, '' " +
+            "FROM tags t " +
+            "JOIN post_tags j ON j.tag_id = t.id " +
+            "WHERE j.post_id = ? ORDER BY t.name COLLATE NOCASE";
+    } else if kind == "categories" {
+        sql = "SELECT t.id, t.name, t.slug, t.description " +
+            "FROM categories t " +
+            "JOIN post_categories j ON j.category_id = t.id " +
+            "WHERE j.post_id = ? ORDER BY t.name COLLATE NOCASE";
+    } else {
+        // Preserve the generic repository contract for unsupported kinds:
+        // resolve them to the historical category table with an empty
+        // description, without rebuilding the query from managed strings.
+        sql = "SELECT t.id, t.name, t.slug, '' " +
+            "FROM categories t " +
+            "JOIN post_categories j ON j.category_id = t.id " +
+            "WHERE j.post_id = ? ORDER BY t.name COLLATE NOCASE";
+    }
+    if conn == -1 {
+        return [];
+    }
+    let rows = db.queryParams(conn, sql, [postId]);
+    if rows == -1 {
+        return [];
+    }
+    mut records: [PublicTaxonomyRecord] = [];
+    while db.next(rows) {
+        records.append(rowToPublicDetailRecord(rows));
+    }
+    db.resultFree(rows);
+    return records;
+}
+
+/// Load post taxonomies through the worker-backed query boundary and project
+/// them only after owner-loop resumption.
+export async func taxoListForPostIdAsync(dbUrl: string, kind: string, postId: int) -> [PublicTaxonomyRecord] {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return [];
+    }
+    mut sql = "";
+    if kind == "tags" {
+        sql = "SELECT t.id, t.name, t.slug, '' FROM tags t JOIN post_tags j ON j.tag_id = t.id WHERE j.post_id = ? ORDER BY t.name COLLATE NOCASE";
+    } else {
+        sql = "SELECT t.id, t.name, t.slug, t.description FROM categories t JOIN post_categories j ON j.category_id = t.id WHERE j.post_id = ? ORDER BY t.name COLLATE NOCASE";
+    }
+    let queryTask: any = db.queryParamsAsync(conn, sql, [postId]);
+    let rowsValue: any = await queryTask;
+    let rows = rowsValue as int;
+    if rows < 0 {
+        db.close(conn);
+        return [];
+    }
+    mut records: [PublicTaxonomyRecord] = [];
+    while db.next(rows) {
+        records.append(rowToPublicDetailRecord(rows));
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return records;
+}
+
+export func taxoListForPostId(dbUrl: string, kind: string, postId: int) -> [PublicTaxonomyRecord] {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return [];
+    }
+
+    let records = taxoListForPostIdOnConnection(conn, kind, postId);
+    db.close(conn);
+    return records;
+}

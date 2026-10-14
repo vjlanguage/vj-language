@@ -1,0 +1,62 @@
+import fs from "std.fs"
+import task from "std.task"
+
+func scanFile(path: string) -> bool {
+    if !fs.exists(path) {
+        throw "file scan failed: " + path
+    }
+    return true
+}
+
+func scanBuildZig() -> bool {
+    return scanFile("build.zig")
+}
+
+func scanAgents() -> bool {
+    return scanFile("AGENTS.md")
+}
+
+func scanMissing() -> bool {
+    return scanFile(".vj-missing-tool-fixture")
+}
+
+func main() -> int {
+    let directSize = fs.fileSize("build.zig")
+    assert(directSize > 0, "direct file size is valid: " + str(directSize))
+    let first: any = task.spawn(scanBuildZig)
+    let second: any = task.spawn(scanAgents)
+    let missing: any = task.spawn(scanMissing)
+
+    mut completed = 0
+    mut failures = 0
+    mut successfulScans = 0
+
+    assert(task.waitFor(first, 100), "build file scan succeeds")
+    successfulScans = successfulScans + 1
+    completed = completed + 1
+    assert(task.waitFor(second, 100), "agent file scan succeeds")
+    successfulScans = successfulScans + 1
+    completed = completed + 1
+    try {
+        let ignored: any = task.waitFor(missing, 100)
+        assert(false, "missing file scan must fail")
+    } catch (error) {
+        assert(error == "file scan failed: .vj-missing-tool-fixture",
+               "tool fixture preserves scan failure payload")
+        failures = failures + 1
+        completed = completed + 1
+    }
+
+    assert(completed == 3, "tool progress counts every scan")
+    assert(failures == 1, "tool aggregates one scan failure")
+    assert(successfulScans == 2, "successful scans are aggregated")
+    let exitCode = failures
+    assert(exitCode == 1, "tool returns a deterministic failure exit code")
+
+    assert(task.close(first), "tool shutdown closes first scan")
+    assert(task.close(second), "tool shutdown closes second scan")
+    assert(task.close(missing), "tool shutdown closes failed scan")
+    return exitCode - 1
+}
+
+main()

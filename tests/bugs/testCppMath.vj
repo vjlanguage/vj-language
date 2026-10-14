@@ -1,0 +1,31 @@
+/// Regression: the legacy std/math surface should remain usable without the
+/// old debug-only smoke harness.
+
+import math from "std/math";
+
+func main() -> int {
+    let s = math.sin(0.0);
+    let c = math.cos(0.0);
+    let sq = math.sqrt(16.0);
+    let p = math.pow(2.0, 3.0);
+    let mn = math.min(3.0, 7.0);
+    let mx = math.max(3.0, 7.0);
+    let ab = math.abs(-9.0);
+
+    assert(s == 0.0,
+        "math.sin should keep the canonical zero-angle result");
+    assert(c == 1.0,
+        "math.cos should keep the canonical zero-angle result");
+    assert(sq == 4.0,
+        "math.sqrt should keep the canonical square-root result");
+    assert(p == 8.0,
+        "math.pow should keep the canonical exponentiation result");
+    assert(mn == 3.0,
+        "math.min should keep the canonical minimum result");
+    assert(mx == 7.0,
+        "math.max should keep the canonical maximum result");
+    assert(ab == 9.0,
+        "math.abs should keep the canonical absolute-value result");
+
+    return 0;
+}

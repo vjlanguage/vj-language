@@ -1,0 +1,12 @@
+import io from "std.io"
+import strings from "std.string"
+let offset: int = 1
+func main() -> int {
+    let offset: string = "caller"
+    let number = value()
+    io.print("FORWARD_SCOPE_" + strings.fromInt(number) + "_" + offset)
+    return 0
+}
+func value() {
+    return 40 + offset
+}

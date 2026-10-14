@@ -1,0 +1,15 @@
+/// Regression: std.array.push keeps string arrays usable after appending.
+
+import arrays from "std.array";
+
+func main() -> int {
+    let arr = [];
+    let arr2 = arrays.push(arr, "x");
+    let arr3 = arrays.push(arr2, "y");
+
+    assert(len(arr3) == 2, "push returns a two-item array");
+    assert(arr3[0] == "x", "first pushed item stays at index 0");
+    assert(arr3[1] == "y", "second pushed item stays at index 1");
+
+    return 0;
+}

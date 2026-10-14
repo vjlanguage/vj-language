@@ -1,0 +1,17 @@
+import io from "std.io"
+import strings from "std.string"
+func main() -> int {
+    io.print("FORBIDDEN_UNIT_EFFECT")
+    let counter = Counter { value: 41 }
+    io.print("FORWARD_METHOD_OVERLOAD_" + strings.fromInt(Counter::choose(counter, "value")))
+    return 0
+}
+struct Counter {
+    value: int
+    func choose(self: Counter, text: string) {
+        return Counter::choose(self, 1)
+    }
+    func choose(self: Counter, number: int) {
+        return self.value
+    }
+}

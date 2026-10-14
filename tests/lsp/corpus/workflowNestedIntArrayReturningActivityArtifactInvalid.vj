@@ -1,0 +1,5 @@
+activity produce(value: int) -> [[int]] effect external;
+
+func release() {
+    artifact packaged from produce("wrong");
+}

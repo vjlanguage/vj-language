@@ -1,0 +1,17 @@
+import json from "std.json";
+
+func main() -> int {
+    let payload = json.parseObject("{\"name\":\"VJ\",\"empty\":\"\"}");
+    mut checksum = 0;
+    for i in 0..2000 {
+        assert(json.objectGetStringDefault(payload, "name", "fallback") == "VJ",
+               "present string field keeps its value");
+        assert(json.objectGetStringDefault(payload, "empty", "fallback") == "",
+               "present empty string does not use the fallback");
+        assert(json.objectGetStringDefault(payload, "missing", "fallback") == "fallback",
+               "missing field uses the fallback");
+        checksum = checksum + i;
+    }
+    assert(checksum == 1999000, "repeated default lookups preserve loop semantics");
+    return 0;
+}

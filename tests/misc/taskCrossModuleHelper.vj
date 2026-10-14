@@ -1,0 +1,8 @@
+export func importedWork() -> int {
+    return 5
+}
+
+export func makeImportedTask(seed: int) -> any {
+    let captured = seed
+    return () => captured + 1
+}

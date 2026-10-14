@@ -1,0 +1,7 @@
+import { ModuleBoundaryPayload, moduleBoundaryValue } from "./moduleBoundaryHelper"
+
+func main() -> int {
+    let payload = ModuleBoundaryPayload { value: moduleBoundaryValue() + 1 }
+    assert(payload.value == 42, "named module exports cross the executable boundary")
+    return 0
+}

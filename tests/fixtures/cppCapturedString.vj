@@ -1,0 +1,9 @@
+type Getter = func() -> string
+
+func makeGetter(text: string) -> Getter { return () => text }
+
+func main() -> int {
+    let getter = makeGetter("hello")
+    if getter() == "hello" { return 42 }
+    return 0
+}

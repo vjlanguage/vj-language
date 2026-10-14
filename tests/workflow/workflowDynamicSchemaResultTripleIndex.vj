@@ -1,0 +1,14 @@
+struct CubeEnvelope {
+    cube: [[[int]]],
+}
+
+func makeCube() -> CubeEnvelope {
+    return CubeEnvelope { cube: [[[111, 112], [121, 122]], [[211, 212], [221, 222]]] };
+}
+
+func release() {
+    input row: int;
+    input layer: int;
+    input column: int;
+    output selected from makeCube().cube[row][layer][column];
+}

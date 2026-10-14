@@ -1,0 +1,10 @@
+activity produce() -> object effect external;
+
+activity finish() effect external;
+
+func release() {
+    parallel:
+        once with idempotencyKey "release:42":
+            produce();
+        finish();
+}

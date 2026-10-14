@@ -1,0 +1,28 @@
+/// P3-04 public std.fs.tempDirResult effect propagation: Result-wrapped creation consumes a resource.
+
+import std.fs as fs
+import { Result } from "std.result"
+
+func main() -> int {
+    let result: Result<string, object> =
+        fs.tempDirResult("vj-std-fs-temp-dir-result-effect-")
+    mut path = ""
+    mut created = false
+    match result {
+        Result::Ok(value) => {
+            assert(value != "", "tempDirResult must return a real temporary-directory path")
+            path = value
+            created = true
+        },
+        Result::Err(error) => {
+            assert(false, "tempDirResult must create the real temporary directory")
+        },
+        _ => {
+            assert(false, "tempDirResult must produce a Result variant")
+        }
+    }
+    assert(created, "tempDirResult must produce Result::Ok")
+    assert(fs.isDir(path), "tempDirResult must create a real directory entry")
+    assert(fs.deleteChecked(path), "the caller-owned temporary directory must be removed")
+    return 0
+}

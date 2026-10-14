@@ -1,0 +1,6 @@
+import { diamondValue } from "./diamond_import_entry";
+
+func main() -> int {
+    assert(diamondValue() == 23, "diamond import resolves the full branch merge");
+    return 0;
+}

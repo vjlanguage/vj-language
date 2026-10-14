@@ -1,0 +1,11 @@
+export func makeImportedValue(seed: int = 5) -> any {
+    return {value: seed, nested: {label: "imported"}};
+}
+
+export func makeImportedInt(seed: int = 5) -> int {
+    return seed + 1;
+}
+
+export func makeImportedGeneric<T: Comparable = int>(seed: T = 5) -> any {
+    return {value: seed, values: [seed], nested: {label: "generic-imported"}};
+}

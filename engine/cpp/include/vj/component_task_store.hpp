@@ -1,0 +1,232 @@
+#pragma once
+
+#include "vj/value_construction.hpp"
+#include "vj/component_ready_queue.hpp"
+#include "vj/value_store.hpp"
+
+namespace vj::engine::cpp {
+
+class ComponentCollector;
+
+// Task nodes own canonical results, not registered activation frames. Active
+// execution and external completions must be rooted by the scheduler separately.
+class ComponentTaskStore final : public std::enable_shared_from_this<ComponentTaskStore> {
+    friend class ComponentCollector;
+public:
+    enum class State { Pending, Fulfilled, Rejected, Cancelled };
+    enum class FailureKind { None, Execution, OutOfMemory };
+    class Resolver final {
+        friend class ComponentTaskStore;
+        std::weak_ptr<ComponentTaskStore> store_;
+        VjValue task_;
+        const std::thread::id thread_ = std::this_thread::get_id();
+        Resolver(std::weak_ptr<ComponentTaskStore> store, VjValue task)
+            : store_(std::move(store)), task_(task) {}
+        std::shared_ptr<ComponentTaskStore> owner(std::string& error) {
+            if (thread_ != std::this_thread::get_id()) {
+                error = "Task resolver requires its execution thread"; return {};
+            }
+            auto store = store_.lock();
+            if (!store) error = "Task resolver owner has expired";
+            return store;
+        }
+    public:
+        Resolver(const Resolver&) = delete;
+        Resolver& operator=(const Resolver&) = delete;
+        bool belongs_to(const ComponentTaskStore& store,VjValue task) const noexcept {
+            return thread_==std::this_thread::get_id() && store_.lock().get()==&store &&
+                task_.tag==task.tag && task_.auxiliary==task.auxiliary && task_.payload==task.payload;
+        }
+        bool fulfill(ValueConstruction& value, std::string& error) {
+            error.clear(); auto store = owner(error);
+            return store && store->settle(task_, &value, State::Fulfilled, {}, error);
+        }
+        bool reject(std::string_view diagnostic, std::string& error) {
+            error.clear(); auto store = owner(error);
+            return store && store->settle(task_, nullptr, State::Rejected, diagnostic, error);
+        }
+        bool reject_owned(std::string diagnostic,std::string& error) {
+            error.clear();auto store=owner(error);
+            return store && store->settle(task_,nullptr,State::Rejected,{},error,&diagnostic,FailureKind::Execution);
+        }
+        bool reject_out_of_memory(std::string& error) {
+            error.clear();auto store=owner(error);
+            return store && store->settle(task_,nullptr,State::Rejected,{},error,nullptr,FailureKind::OutOfMemory);
+        }
+        bool cancel(std::string& error) {
+            error.clear(); auto store = owner(error);
+            return store && store->settle(task_, nullptr, State::Cancelled, {}, error);
+        }
+    };
+    struct Publication { VjValue task; std::unique_ptr<Resolver> resolver; };
+private:
+    struct Entry {
+        std::uint32_t shape;
+        State state = State::Pending;
+        FailureKind failure = FailureKind::None;
+        std::unique_ptr<ComponentOwnedValue> result;
+        std::string diagnostic;
+        std::vector<std::weak_ptr<ComponentReadyQueue::Token>> waiters;
+    };
+    struct Slot { std::uint32_t generation = 1; std::unique_ptr<Entry> entry; };
+    ArenaIdentity arena_;
+    std::shared_ptr<const CheckedValueLayouts> shapes_;
+    std::weak_ptr<const ComponentReferenceOwner> references_;
+    bool bound_ = false;
+    std::uint32_t max_entries_;
+    std::vector<Slot> slots_;
+    std::vector<std::uint32_t> free_;
+    const std::thread::id thread_ = std::this_thread::get_id();
+    bool busy_ = false;
+    std::uint64_t allocation_debt_ = 0;
+    struct Busy { bool& flag; explicit Busy(bool& flag) : flag(flag) { flag = true; } ~Busy() { flag = false; } };
+    explicit ComponentTaskStore(std::shared_ptr<const CheckedValueLayouts> shapes, std::uint32_t limit)
+        : shapes_(std::move(shapes)), max_entries_(limit) {}
+    bool enter(std::string& error) const {
+        if (thread_ != std::this_thread::get_id() || busy_) {
+            error = "Task store requires its idle execution thread"; return false;
+        }
+        return true;
+    }
+    Entry* resolve(VjValue task, std::string& error) const {
+        const auto index = static_cast<std::uint32_t>(task.payload);
+        if (thread_ != std::this_thread::get_id() || task.tag != VJ_VALUE_TASK_HANDLE ||
+            task.auxiliary != arena_.id() || !index || index > slots_.size()) {
+            error = "Task reference has a foreign owner or invalid slot"; return nullptr;
+        }
+        const auto& slot = slots_[index - 1];
+        if (!slot.entry || slot.generation != static_cast<std::uint32_t>(task.payload >> 32)) {
+            error = "Task reference is stale"; return nullptr;
+        }
+        return slot.entry.get();
+    }
+    bool settle(VjValue task, ValueConstruction* value, State state,
+        std::string_view diagnostic, std::string& error,std::string* owned_diagnostic=nullptr,FailureKind failure=FailureKind::Execution) {
+        if (!enter(error)) return false;
+        auto authority = references_.lock();
+        if (!authority) { error = "Task reference authority has expired"; return false; }
+        Busy guard(busy_);
+        auto* entry = resolve(task, error); if (!entry) return false;
+        if (entry->state != State::Pending) { error = "Task is already settled"; return false; }
+        if (state == State::Fulfilled) {
+            const auto completion = *shapes_->graph().identity(shapes_->graph().nodes()[entry->shape].children[0]);
+            if (!value || !value->belongs_to(*shapes_, *authority, completion)) {
+                error = "Task completion crosses canonical shape or reference owners"; return false;
+            }
+            auto result = value->seal(error); if (!result) return false;
+            entry->result = std::move(result); // Nonthrowing publication before terminal state.
+        } else if (state == State::Rejected) {
+            if(failure==FailureKind::Execution){
+                if(owned_diagnostic)entry->diagnostic.swap(*owned_diagnostic);
+                else{std::string pending(diagnostic);entry->diagnostic.swap(pending);}
+            }
+            entry->failure=failure;
+        }
+        entry->state = state;
+        for (auto& waiter : entry->waiters) if (auto token = waiter.lock()) token->notify();
+        std::vector<std::weak_ptr<ComponentReadyQueue::Token>>{}.swap(entry->waiters);
+        return true;
+    }
+public:
+    ComponentTaskStore(const ComponentTaskStore&) = delete;
+    ComponentTaskStore& operator=(const ComponentTaskStore&) = delete;
+    ~ComponentTaskStore() { if (thread_ != std::this_thread::get_id() || busy_) std::terminate(); }
+    static std::shared_ptr<ComponentTaskStore> create(std::shared_ptr<const CheckedValueLayouts> shapes,
+        std::uint32_t limit, std::string& error) {
+        error.clear();
+        if (!shapes || !limit) { error = "Task store requires canonical shapes and a positive entry limit"; return {}; }
+        return std::shared_ptr<ComponentTaskStore>(new ComponentTaskStore(std::move(shapes), limit));
+    }
+    std::uint32_t arena_id() const noexcept { return arena_.id(); }
+    bool bind_references(std::shared_ptr<const ComponentReferenceOwner> references, std::string& error) {
+        error.clear(); if (!enter(error)) return false;
+        if (bound_ || !references || references->task_arena != arena_.id() ||
+            !references->value_arena || !references->context || !references->validate) {
+            error = "Task authority binding requires its exact unbound owner"; return false;
+        }
+        references_ = references; bound_ = true; return true;
+    }
+    bool belongs_to(const CheckedValueLayouts& shapes, const ComponentReferenceOwner& references) const noexcept {
+        return thread_ == std::this_thread::get_id() && !busy_ && shapes_.get() == &shapes &&
+            references_.lock().get() == &references;
+    }
+    bool watch(VjValue task, const std::shared_ptr<ComponentReadyQueue::Token>& token, std::string& error) {
+        error.clear(); if (!enter(error)) return false;
+        if (!token || !token->can_bind()) { error = "Task watch requires an unbound execution-local token"; return false; }
+        auto authority = references_.lock();
+        if (!authority) { error = "Task watch authority has expired"; return false; }
+        Busy guard(busy_); auto* entry = resolve(task, error); if (!entry) return false;
+        if (entry->state == State::Pending) {
+            if (entry->waiters.size() == entry->waiters.capacity())
+                std::erase_if(entry->waiters, [](const auto& waiter) {
+                    auto token = waiter.lock();
+                    return !token || token->phase_ == ComponentReadyQueue::Token::Phase::Cancelled;
+                });
+            entry->waiters.emplace_back(token);
+        }
+        token->bound_ = true;
+        if (entry->state != State::Pending) token->notify();
+        return true;
+    }
+    bool validate(std::uint32_t shape, VjValue task, std::string& error) const {
+        if (shape >= shapes_->layouts().size() || shapes_->graph().nodes()[shape].kind != IR_TYPE_TASK) {
+            error = "Task reference requires its admitted Task shape"; return false;
+        }
+        const auto* entry = resolve(task, error);
+        if (!entry) return false;
+        if (!shapes_->graph().structurally_equivalent(shape, entry->shape)) {
+            error = "Task reference completion shape differs"; return false;
+        }
+        return true;
+    }
+    std::optional<Publication> pending(std::uint32_t type_word, std::string& error) {
+        error.clear(); if (!enter(error)) return {}; auto authority = references_.lock();
+        if (!authority || !type_word || shapes_->graph().identity(type_word - 1) != std::optional(type_word) ||
+            shapes_->graph().nodes()[type_word - 1].kind != IR_TYPE_TASK) {
+            error = "Task publication requires its live authority and canonical Task shape"; return {};
+        }
+        Busy guard(busy_);
+        if (free_.empty() && slots_.size() >= max_entries_) { error = "Task entry limit reached"; return {}; }
+        auto entry = std::make_unique<Entry>(); entry->shape = type_word - 1;
+        const auto index = free_.empty() ? static_cast<std::uint32_t>(slots_.size()) : free_.back();
+        const auto generation = free_.empty() ? 1u : slots_[index].generation;
+        const VjValue task{VJ_VALUE_TASK_HANDLE, arena_.id(), (std::uint64_t(generation) << 32) | (std::uint64_t(index) + 1)};
+        auto resolver = std::unique_ptr<Resolver>(new Resolver(weak_from_this(), task));
+        if (free_.empty()) slots_.emplace_back(); else free_.pop_back();
+        slots_[index].entry = std::move(entry);
+        if (allocation_debt_ != UINT64_MAX) ++allocation_debt_;
+        return Publication{task, std::move(resolver)};
+    }
+    bool collection_due(std::string& error) const {
+        error.clear(); if (!enter(error)) return false;
+        return allocation_debt_ >= std::max(std::uint32_t{1}, max_entries_ / 2);
+    }
+    bool allocation_blocked(std::string& error) const {
+        error.clear(); if (!enter(error)) return false;
+        return free_.empty() && slots_.size() >= max_entries_;
+    }
+    std::optional<State> state(VjValue task, std::string& error) const {
+        error.clear(); if (!enter(error)) return {}; const auto* entry = resolve(task, error);
+        if (!entry) return {}; return entry->state;
+    }
+    template<class Reader>
+    bool borrow_result(VjValue task, Reader&& reader, std::string& error) {
+        error.clear(); if (!enter(error)) return false; Busy guard(busy_);
+        auto* entry = resolve(task, error); if (!entry) return false;
+        if (entry->state != State::Fulfilled) { error = "Task does not have a fulfilled result"; return false; }
+        return entry->result->borrow(std::forward<Reader>(reader), error);
+    }
+    std::optional<FailureKind> failure_kind(VjValue task,std::string& error) const {
+        error.clear();if(!enter(error))return {};const auto* entry=resolve(task,error);if(!entry)return {};
+        return entry->failure;
+    }
+    std::optional<std::string> diagnostic(VjValue task, std::string& error) const {
+        error.clear(); if (!enter(error)) return {}; const auto* entry = resolve(task, error);
+        if (!entry) return {};
+        if (entry->state != State::Rejected) { error = "Task does not have a rejection diagnostic"; return {}; }
+        if(entry->failure==FailureKind::OutOfMemory)return std::string("Task producer ran out of memory");
+        return entry->diagnostic;
+    }
+};
+
+} // namespace vj::engine::cpp

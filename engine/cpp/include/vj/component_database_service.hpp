@@ -1,0 +1,289 @@
+#pragma once
+#include "vj/component_database_capabilities.hpp"
+#include "vj/component_service_task.hpp"
+#include "vj/component_sql_codec.hpp"
+#include "vj/native_database_operations.hpp"
+
+namespace vj::engine::cpp {
+// Typed standard-library boundary; native producers never own managed operands.
+class ComponentDatabaseService final {
+public:
+    using I=VJCompilerHostIdentity;
+    using T=VJCompilerHostType;
+    enum class ReadDispatchPolicy { WorkerOnly, InlineReadQueries };
+    struct Anchors{unsigned database=0,transaction=0,value=0;};
+    struct Signature{I identity;unsigned word;};
+    struct Binding{unsigned signature,task,completion;std::vector<unsigned> parameters;};
+private:
+    struct Pending{
+        I identity;
+        std::unique_ptr<ComponentServiceTask> task;
+        std::optional<NativeDatabaseOperations::Outcome> outcome;
+        std::unique_ptr<ValueConstruction> result;
+        bool constructed=false,publication_failed=false;
+    };
+    std::shared_ptr<ComponentHeap> heap_;
+    std::shared_ptr<const ComponentReferenceOwner> references_;
+    std::shared_ptr<ConstructionRoots> roots_;
+    std::shared_ptr<ComponentTaskStore> tasks_;
+    std::unique_ptr<ComponentDatabaseCapabilities> capabilities_;
+    std::unique_ptr<ComponentSqlCodec> codec_;
+    NativeDatabaseOperations operations_;
+    std::map<I,Binding> bindings_;
+    std::map<std::uint64_t,Pending> pending_;
+    std::array<unsigned,std::size(vj_compiler_host_type_nodes)> words_{};
+    std::size_t capacity_,budget_;
+    ReadDispatchPolicy read_dispatch_policy_=ReadDispatchPolicy::WorkerOnly;
+    const std::thread::id thread_=std::this_thread::get_id();
+    bool busy_=false,closed_=false;
+    ComponentDatabaseService(std::shared_ptr<ComponentHeap> heap,std::shared_ptr<const ComponentReferenceOwner> references,
+        std::shared_ptr<ConstructionRoots> roots,std::shared_ptr<ComponentTaskStore> tasks,
+        std::unique_ptr<ComponentDatabaseCapabilities> capabilities,std::size_t capacity,std::size_t budget,SqliteStorageConfig storage)
+        :heap_(std::move(heap)),references_(std::move(references)),roots_(std::move(roots)),tasks_(std::move(tasks)),
+         capabilities_(std::move(capabilities)),operations_(2,capacity,budget,storage),capacity_(capacity),budget_(budget){}
+    unsigned word(T type) const noexcept{return words_[static_cast<unsigned>(type)-1];}
+    bool owner(std::string& error) const{
+        error.clear();if(thread_!=std::this_thread::get_id() || busy_ || closed_ || !roots_->belongs_to(*references_)){
+            error="database service requires its live idle execution/root owner";return false;
+        }return true;
+    }
+    struct Busy{bool& flag;explicit Busy(bool& value):flag(value){flag=true;}~Busy(){flag=false;}};
+    bool match(unsigned index,T expected,const Anchors& anchors){
+        const auto& shapes=*heap_->shapes();const auto& graph=shapes.graph();const auto& actual=graph.nodes()[index];
+        const auto* wanted=vj_compiler_host_type_node(expected);if(!wanted)return false;
+        bool valid=false;
+        switch(wanted->kind){
+        case VJCompilerHostTypeKind::String:valid=actual.kind==IR_TYPE_STRING;break;
+        case VJCompilerHostTypeKind::Int:valid=actual.kind==IR_TYPE_I64;break;
+        case VJCompilerHostTypeKind::Void:valid=actual.kind==IR_TYPE_VOID;break;
+        case VJCompilerHostTypeKind::Nominal:{
+            const auto anchor=expected==T::DbDatabase?anchors.database:expected==T::DbTransaction?anchors.transaction:0;
+            valid=(anchor && graph.identity(index)==std::optional(anchor) &&
+                shapes.layouts()[index].resource_kind==static_cast<unsigned>(expected)) ||
+                (actual.kind==IR_TYPE_STRUCT && !actual.is_variant && wanted->nominal_name &&
+                 actual.name==wanted->nominal_name);break;
+        }
+        case VJCompilerHostTypeKind::Enum:valid=(expected==T::DbSqlValue && anchors.value &&
+            graph.identity(index)==std::optional(anchors.value)) ||
+            (expected==T::DbSqlValue && actual.kind==IR_TYPE_STRUCT && actual.is_variant &&
+             wanted->nominal_name && actual.name==wanted->nominal_name);break;
+        case VJCompilerHostTypeKind::Array:
+        case VJCompilerHostTypeKind::Nullable:
+        case VJCompilerHostTypeKind::Task:{
+            const auto kind=wanted->kind==VJCompilerHostTypeKind::Array?IR_TYPE_ARRAY:wanted->kind==VJCompilerHostTypeKind::Nullable?IR_TYPE_NULLABLE:IR_TYPE_TASK;
+            valid=actual.kind==kind && actual.children.size()==1 && (kind!=IR_TYPE_ARRAY || !actual.array_fixed_length) && match(actual.children[0],wanted->child,anchors);break;
+        }
+        default:break;
+        }
+        if(!valid)return false;const auto canonical=*graph.identity(index);auto& selected=words_[static_cast<unsigned>(expected)-1];
+        if(selected && selected!=canonical)return false;selected=canonical;return true;
+    }
+    static bool transaction(I identity) noexcept{return identity==I::DbCommit || identity==I::DbRollback || identity==I::DbQueryTransaction ||
+        identity==I::DbQueryTransactionOrNull || identity==I::DbExecuteTransaction || identity==I::DbExecuteTransactionOrNull;}
+    static bool rows(I identity) noexcept{return identity==I::DbQuery || identity==I::DbQueryOrNull || identity==I::DbQueryTransaction || identity==I::DbQueryTransactionOrNull || identity==I::DbQuerySync;}
+    static bool nullable(I identity) noexcept{return identity==I::DbQueryOrNull || identity==I::DbExecuteOrNull || identity==I::DbQueryTransactionOrNull || identity==I::DbExecuteTransactionOrNull;}
+    static NativeDatabaseOperations::Operation operation(I identity) noexcept{
+        using O=NativeDatabaseOperations::Operation;
+        return identity==I::DbOpen?O::Open:identity==I::DbBegin?O::Begin:identity==I::DbCommit?O::Commit:identity==I::DbRollback?O::Rollback:rows(identity)?O::Query:O::Execute;
+    }
+    void publication_failed(Pending& pending) noexcept{
+        pending.publication_failed=true;pending.result.reset();
+        pending.outcome->pool.reset();pending.outcome->transaction.reset();
+    }
+    bool deliver(Pending& pending,std::string& error){
+        if(!pending.task->pending()){pending.outcome.reset();return true;}
+        const auto& binding=bindings_.at(pending.identity);auto& outcome=*pending.outcome;
+        if(outcome.cancelled){pending.task->cancel();return true;}
+        const bool sql_null=nullable(pending.identity) && outcome.failure==NativeDatabaseOperations::Failure::Worker;
+        if(pending.publication_failed || (outcome.error.code && !sql_null)){
+            const auto message=pending.publication_failed?std::string_view("database result publication failed"):
+                outcome.error.message.empty()?std::string_view("native database operation failed"):std::string_view(outcome.error.message);
+            return pending.task->reject(message,error);
+        }
+        if(!pending.result)pending.result=ValueConstruction::create(heap_->shapes(),roots_,binding.completion,error);
+        if(!pending.result)return false;
+        if(!pending.constructed){
+            bool complete=false;
+            if(nullable(pending.identity)){
+                if(sql_null){const std::uint64_t absent[]{0,0};complete=pending.result->write({},absent,error);}
+                else{
+                    const auto child=rows(pending.identity)?word(T::DbRows):word(T::Int);
+                    auto value=ValueConstruction::create(heap_->shapes(),roots_,child,error);if(!value)return false;
+                    if(rows(pending.identity))complete=outcome.rows && codec_->publish_rows(*outcome.rows,*value,error,budget_);
+                    else if(outcome.affected){const std::uint64_t integer[]{std::bit_cast<std::uint64_t>(*outcome.affected)};complete=value->write({},integer,error);}
+                    if(complete){const auto layout=component_optional_layout(*heap_->shapes(),binding.completion-1,error);
+                        if(layout){const unsigned path[]{layout->child};complete=pending.result->select({},layout->present,error) && pending.result->adopt(path,*value,error);}else complete=false;}
+                }
+            }else if(pending.identity==I::DbOpen)complete=capabilities_->publish_database(std::move(outcome.pool),*pending.result,error);
+            else if(pending.identity==I::DbBegin)complete=capabilities_->publish_transaction(outcome.transaction,*pending.result,error);
+            else if(rows(pending.identity))complete=outcome.rows && codec_->publish_rows(*outcome.rows,*pending.result,error,budget_);
+            else if(pending.identity==I::DbClose || pending.identity==I::DbCommit || pending.identity==I::DbRollback)complete=pending.result->write({},std::span<const std::uint64_t>{},error);
+            else if(outcome.affected){const std::uint64_t integer[]{std::bit_cast<std::uint64_t>(*outcome.affected)};complete=pending.result->write({},integer,error);}
+            if(!complete){const std::string reason=error.empty()?"database result publication failed":error;publication_failed(pending);return pending.task->reject(reason,error);}
+            pending.constructed=true;
+        }
+        return pending.task->fulfill(*pending.result,error);
+    }
+public:
+    ComponentDatabaseService(const ComponentDatabaseService&)=delete;
+    ~ComponentDatabaseService(){if(thread_!=std::this_thread::get_id() || busy_)std::terminate();close();}
+    static std::unique_ptr<ComponentDatabaseService> bind(std::shared_ptr<ComponentHeap> heap,
+        std::shared_ptr<const ComponentReferenceOwner> references,std::shared_ptr<ConstructionRoots> roots,
+        std::shared_ptr<ComponentTaskStore> tasks,std::unique_ptr<ComponentDatabaseCapabilities> capabilities,
+        Anchors anchors,std::span<const Signature> signatures,std::string& error,std::size_t capacity=256,std::size_t budget=128*1024*1024,SqliteStorageConfig storage={},ReadDispatchPolicy read_dispatch_policy=ReadDispatchPolicy::WorkerOnly){
+        error.clear();if(!heap || !references || !roots || !tasks || !capabilities || !capacity || !budget || !sqlite_storage_policy(storage.profile) || storage.busy_timeout_milliseconds<0 ||
+            !heap->belongs_to(*references) || !roots->belongs_to(*references) || !tasks->belongs_to(*heap->shapes(),*references)){
+            error="database binding requires exact retained heap, Task and root owners";return {};
+        }
+        auto service=std::unique_ptr<ComponentDatabaseService>(new ComponentDatabaseService(heap,references,roots,tasks,std::move(capabilities),capacity,budget,storage));
+        service->read_dispatch_policy_=read_dispatch_policy;
+        const auto& graph=heap->shapes()->graph();
+        for(const auto& signature:signatures){
+            const auto* contract=vj_compiler_host_contract(signature.identity);
+            if(!contract || contract->module!=vj_db_host_module || !signature.word || signature.word>graph.nodes().size() ||
+                graph.identity(signature.word-1)!=std::optional(signature.word)){
+                error="database signature requires an admitted canonical Host identity";return {};
+            }
+            const auto& function=graph.nodes()[signature.word-1];
+            if(function.kind!=IR_TYPE_FUNCTION || function.children.size()!=contract->arity+1 || !service->match(function.children[0],contract->result,anchors)){
+                error="database result signature differs from compiler contract";return {};
+            }
+            Binding binding{signature.word,*graph.identity(function.children[0]),*graph.identity(graph.nodes()[function.children[0]].children[0]),{}};
+            unsigned index=1;
+            for(const auto parameter:contract->parameters){
+                if(!service->match(function.children[index],parameter,anchors)){error="database parameter signature differs from compiler contract";return {};}
+                binding.parameters.push_back(*graph.identity(function.children[index++]));
+            }
+            if(!service->bindings_.emplace(signature.identity,std::move(binding)).second){error="database Host identity is duplicated";return {};}
+        }
+        if(signatures.empty() || !service->capabilities_->bind(heap,references,roots,anchors.database,anchors.transaction,error))return {};
+        if(service->word(T::DbSqlValues)){
+            service->codec_=ComponentSqlCodec::bind(heap,references,roots,anchors.value,service->word(T::DbSqlValues),service->word(T::DbRows),error);if(!service->codec_)return {};
+        }
+        return service;
+    }
+    const Binding* binding(I identity) const noexcept{auto it=bindings_.find(identity);return it==bindings_.end()?nullptr:&it->second;}
+    bool set_read_dispatch_policy(ReadDispatchPolicy policy,std::string& error) {
+        if(!owner(error))return false;
+        read_dispatch_policy_=policy;
+        return true;
+    }
+    bool submit(I identity,std::span<const std::span<const std::uint64_t>> arguments,ValueConstruction& output,std::string& error){
+        if(!owner(error))return false;Busy guard(busy_);const auto* selected=binding(identity);
+        if(!selected || arguments.size()!=selected->parameters.size() || !output.belongs_to(*heap_->shapes(),*references_,selected->task,*roots_)){
+            error="database call requires its admitted operands and private Task output";return false;
+        }
+        std::size_t closes=0;for(const auto& [id,pending]:pending_){(void)id;closes+=pending.identity==I::DbClose;}
+        if(identity==I::DbClose?closes>=64:pending_.size()-closes>=capacity_){error="database Task capacity exhausted";return false;}
+        for(unsigned i=0;i<arguments.size();++i)if(arguments[i].size()!=heap_->shapes()->layouts()[selected->parameters[i]-1].words){error="database operand width differs";return false;}
+        NativeDatabaseOperations::Input input;input.operation=operation(identity);input.close=identity==I::DbClose;
+        const auto reference=[&](unsigned i){return VjValue{VJ_VALUE_HEAP_HANDLE,heap_->arena_id(),arguments[i][0]};};
+        if(identity==I::DbOpen){
+            auto url=heap_->string(reference(0),error);if(!url)return false;
+            if(!url->starts_with("sqlite:") || url->size()==7 || url->find('\0')!=std::string_view::npos){error="database URL requires a nonempty SQLite filename without NUL";return false;}
+            input.filename=url->substr(7);
+        }else{
+            if(transaction(identity)){input.transaction=capabilities_->transaction(reference(0),error);if(!input.transaction){error="database transaction admission for host "+std::to_string(static_cast<unsigned>(identity))+": "+error;return false;}}
+            else{input.database=capabilities_->database(reference(0),error);if(!input.database){error="database resource admission for host "+std::to_string(static_cast<unsigned>(identity))+": "+error;return false;}}
+            if(arguments.size()==3){
+                auto sql=heap_->string(reference(1),error);if(!sql || sql->size()>budget_){if(error.empty())error="database input budget exhausted";return false;}
+                auto parameters=codec_->detach_parameters(reference(2),error,budget_-sql->size());if(!parameters)return false;
+                input.sql=*sql;input.parameters=std::move(*parameters);
+            }
+        }
+        auto task=ComponentServiceTask::create(heap_->shapes(),references_,roots_,tasks_,selected->task,error);if(!task)return false;
+        std::map<std::uint64_t,Pending> staging;staging.emplace(0,Pending{identity,std::move(task),{},{},false,false});auto node=staging.extract(0);
+        auto prepared=ValueConstruction::create(heap_->shapes(),roots_,selected->task,error);if(!prepared)return false;
+        const std::uint64_t words[]{node.mapped().task->task().payload};if(!prepared->write({},words,error))return false;
+        if(read_dispatch_policy_==ReadDispatchPolicy::InlineReadQueries && (identity==I::DbQuery || identity==I::DbQueryOrNull)){
+            // Keep the public Task contract while completing short read-only
+            // statements on the execution owner. SQLite reports write SQL via
+            // needs_writer; those statements continue through the worker path.
+            SqliteError native_error;
+            auto lease=input.database->acquire_accepted(native_error);
+            bool needs_writer=false;
+            bool retry_worker=false;
+            if(lease){
+                auto rows=lease->query_with_admission(input.sql,input.parameters,native_error,false,needs_writer);
+                if(!needs_writer){
+                    // SQLITE_BUSY/LOCKED is a temporary admission condition.
+                    // Let the worker queue park and retry it rather than
+                    // converting contention into rejection or SQL null.
+                    retry_worker=native_error.code==5 || native_error.code==6;
+                    if(!retry_worker){
+                        NativeDatabaseOperations::Outcome outcome;
+                        outcome.rows=std::move(rows); outcome.error=native_error;
+                        outcome.failure=outcome.error.code ? NativeDatabaseOperations::Failure::Worker : NativeDatabaseOperations::Failure::None;
+                        node.mapped().outcome=std::move(outcome);
+                        return output.adopt_after({},*prepared,[&](std::string& detail){return deliver(node.mapped(),detail);},error);
+                    }
+                }
+            }
+            if(!needs_writer && !retry_worker && native_error.code != 0){
+                NativeDatabaseOperations::Outcome outcome;
+                outcome.error=native_error; outcome.failure=NativeDatabaseOperations::Failure::Worker;
+                node.mapped().outcome=std::move(outcome);
+                return output.adopt_after({},*prepared,[&](std::string& detail){return deliver(node.mapped(),detail);},error);
+            }
+        }
+        return output.adopt_after({},*prepared,[&](std::string& detail){
+            auto id=operations_.submit(std::move(input),detail);if(!id)return false;
+            node.key()=*id;auto inserted=pending_.insert(std::move(node));if(!inserted.inserted)std::terminate();
+            return true;
+        },error);
+    }
+    // Synchronous read-only effect. This is a distinct language contract from
+    // Task-returning queryDatabase: no Task, pending record, wakeup, or frame
+    // suspension is created. The owner thread must already hold the live
+    // database capability and the SQL must be admitted as read-only.
+    bool query_sync(I identity,std::span<const std::span<const std::uint64_t>> arguments,ValueConstruction& output,std::string& error){
+        if(identity!=I::DbQuerySync || !owner(error))return false;
+        Busy guard(busy_);const auto* selected=binding(identity);
+        if(!selected || arguments.size()!=3 || !output.belongs_to(*heap_->shapes(),*references_,selected->task,*roots_)){
+            error="synchronous database query requires its admitted rows output";return false;
+        }
+        for(std::size_t i=0;i<arguments.size();++i)
+            if(arguments[i].size()!=heap_->shapes()->layouts()[selected->parameters[i]-1].words){error="database operand width differs";return false;}
+        const auto reference=[&](std::size_t i){return VjValue{VJ_VALUE_HEAP_HANDLE,heap_->arena_id(),arguments[i][0]};};
+        auto database=capabilities_->database(reference(0),error);if(!database)return false;
+        auto sql=heap_->string(reference(1),error);if(!sql || sql->size()>budget_){if(error.empty())error="database input budget exhausted";return false;}
+        auto parameters=codec_->detach_parameters(reference(2),error,budget_-sql->size());if(!parameters)return false;
+        SqliteError native_error;auto lease=database->acquire_accepted(native_error);
+        if(!lease){error=native_error.message.empty()?"synchronous database query admission failed":native_error.message;return false;}
+        bool needs_writer=false;auto rows=lease->query_with_admission(*sql,*parameters,native_error,false,needs_writer);
+        if(needs_writer){error="synchronous database query requires a read-only SQL statement";return false;}
+        if(!rows){error=native_error.message.empty()?"synchronous database query failed":native_error.message;return false;}
+        if(!codec_->publish_rows(*rows,output,error,budget_)){if(error.empty())error="database result publication failed";return false;}
+        return true;
+    }
+    bool drain(std::string& error){
+        if(!owner(error))return false;Busy guard(busy_);if(!operations_.drain(error))return false;
+        while(auto outcome=operations_.take(error)){
+            auto found=pending_.find(outcome->id);if(found==pending_.end())std::terminate();found->second.outcome=std::move(*outcome);
+        }
+        if(!error.empty())return false;
+        for(auto it=pending_.begin();it!=pending_.end();){
+            if(!it->second.outcome){++it;continue;}
+            try{if(!deliver(it->second,error))return false;}catch(...){publication_failed(it->second);throw;}
+            it=pending_.erase(it);
+        }
+        return operations_.advance(error);
+    }
+    bool cancel(VjValue task,std::string& error){
+        if(!owner(error))return false;
+        for(auto& [id,pending]:pending_)if(pending.task->task().tag==task.tag && pending.task->task().auxiliary==task.auxiliary && pending.task->task().payload==task.payload){
+            pending.task->cancel();std::string detail;(void)operations_.cancel(id,detail);return true;
+        }
+        error="database Task is absent";return false;
+    }
+    bool set_wakeup(std::shared_ptr<NativeCompletionWake> wake,std::string& error){return owner(error) && operations_.set_wakeup(std::move(wake),error);}
+    bool pending() const noexcept{if(thread_!=std::this_thread::get_id())std::terminate();return !pending_.empty() || operations_.pending();}
+    auto deadline() const noexcept{return operations_.deadline();}
+    bool started() const noexcept{return operations_.started();}
+    void close() noexcept{
+        if(thread_!=std::this_thread::get_id() || busy_)std::terminate();if(closed_)return;closed_=true;
+        for(auto& [id,pending]:pending_){(void)id;pending.task->cancel();}
+        operations_.shutdown();pending_.clear();std::string error;if(!capabilities_->revoke(error))std::terminate();
+    }
+};
+}

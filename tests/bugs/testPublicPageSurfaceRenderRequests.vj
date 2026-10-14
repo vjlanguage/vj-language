@@ -1,0 +1,64 @@
+import json from "std/json";
+import publicThemes from "vjblog/src/domain/publicThemes";
+import pageSurfaceSupport from "vjblog/src/public/pageSurfaceSupport";
+import renderPageViews from "vjblog/src/public/viewModels/renderPage";
+
+func settingsJson() -> string {
+    return "{\"site_title\":\"VJ Blog\",\"site_tagline\":\"A real blog and CMS built on the VJ Language.\",\"site_description\":\"Managed about SEO\",\"site_footer_text\":\"Built with the VJ Language for a real publishing workflow.\",\"site_about_url\":\"/about\",\"site_github_url\":\"\",\"site_x_url\":\"\",\"site_logo_storage_path\":\"\",\"site_favicon_storage_path\":\"\",\"theme_primary\":\"#8b2e1e\",\"theme_surface\":\"#fffaf2\",\"theme_accent\":\"#eadfc3\",\"theme_text\":\"#1f1a17\"}";
+}
+
+func shellModel() -> any {
+    return pageSurfaceSupport.buildPageShellViewModel(
+        "VJ Blog",
+        "Built with the VJ Language for a real publishing workflow.",
+        "/about",
+        "",
+        "",
+        "",
+        "",
+        "http://localhost:3101/about"
+    );
+}
+
+func assertRenderRequest(pageModel: any, expectedTemplateName: string, label: string) -> void {
+    let renderRequest = renderPageViews.buildRenderSurfaceRequest(
+        publicThemes.themeOptionsFromSettings(settingsJson()),
+        shellModel(),
+        pageModel,
+        json.object(),
+        ""
+    );
+    assert(json.readObjectText(renderRequest, "contentType") == "text/html; charset=utf-8", label + " keeps html content type");
+    assert(json.readObjectText(renderRequest, "contentTemplateName") == expectedTemplateName, label + " keeps content template name");
+}
+
+func main() -> int {
+    let aboutModel = pageSurfaceSupport.buildAboutPageViewModel(
+        "VJ Blog",
+        "A real blog and CMS built on the VJ Language.",
+        "Learn more about this VJ Blog publication.",
+        "Built with the VJ Language for a real publishing workflow."
+    );
+    assert(json.readObjectText(aboutModel, "contentTemplateName") == "public/about/index", "about page model keeps template name");
+    assertRenderRequest(aboutModel, "public/about/index", "about page render request");
+
+    let contactModel = pageSurfaceSupport.buildContactPageViewModel(
+        "VJ Blog",
+        "A real blog and CMS built on the VJ Language.",
+        "Contact the VJ Blog editorial team.",
+        json.object()
+    );
+    assert(json.readObjectText(contactModel, "contentTemplateName") == "public/contact/index", "contact page model keeps template name");
+    assertRenderRequest(contactModel, "public/contact/index", "contact page render request");
+
+    let directoryModel = pageSurfaceSupport.buildTaxonomyDirectoryPageViewModel(
+        "VJ Blog",
+        "categories",
+        "Categories",
+        "Browse public categories used by published VJ Blog posts.",
+        json.object()
+    );
+    assert(json.readObjectText(directoryModel, "contentTemplateName") == "public/taxonomyDirectory/index", "taxonomy page model keeps template name");
+    assertRenderRequest(directoryModel, "public/taxonomyDirectory/index", "taxonomy page render request");
+    return 0;
+}

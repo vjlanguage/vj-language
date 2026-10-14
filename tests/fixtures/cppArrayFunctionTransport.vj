@@ -1,0 +1,10 @@
+func echo(values: [int]) -> [int] {
+    return values;
+}
+
+func main() -> int {
+    let first = [11, 23];
+    let second = echo(first);
+    let third = second;
+    return third[1];
+}

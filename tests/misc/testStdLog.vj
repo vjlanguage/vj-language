@@ -1,0 +1,53 @@
+/// VJLANG-STDLIB-LAYER-002.2: public std.log emit, redaction, level, capture.
+import log from "std/log"
+import string from "std/string"
+
+func main() -> int {
+    assert(log.isSecretLeaf("password"), "password leaf")
+    assert(log.isSecretLeaf("APIKEY"), "apiKey case-insensitive")
+    assert(!log.isSecretLeaf("passwordHash"), "passwordHash not auto-secret")
+
+    let admitted = log.formatCanonical("info", "server", "request admitted", {
+        correlationId: "req-1",
+        route: "/users",
+        status: 200,
+        token: "secret-session"
+    })
+    assert(admitted == "info|server|request admitted|correlationId=req-1;route=/users;status=200;token=[REDACTED];", "admitted canonical")
+
+    let authFailed = log.formatCanonical("error", "server", "auth failed", {
+        correlationId: "req-2",
+        route: "/login",
+        status: 401,
+        password: "hunter2",
+        passwordHash: "abc"
+    })
+    assert(string.contains(authFailed, "password=[REDACTED];"), "password redacted")
+    assert(string.contains(authFailed, "passwordHash=abc;"), "digest preserved")
+
+    assert(log.setLevel("warn"), "set warn")
+    assert(log.getLevel() == "warn", "get warn")
+
+    assert(log.useCapture(1), "capture on")
+    assert(log.captureClear(), "clear")
+    assert(log.info("should-skip"), "info emit")
+    assert(log.captureCount() == 0, "info filtered at warn")
+    assert(log.warn("visible-warn"), "warn emit")
+    assert(log.captureCount() == 1, "warn captured")
+    let line = log.captureAt(0)
+    assert(string.contains(line, "warn|root|visible-warn|"), "warn line shape")
+
+    assert(log.emit("error", "tool", "scan failed", {token: "ci-token", exitCode: 1}), "emit fields")
+    assert(log.captureCount() == 2, "error captured")
+    let errLine = log.captureAt(1)
+    assert(string.contains(errLine, "token=[REDACTED];"), "emit redacts")
+    assert(string.contains(errLine, "exitCode=1;"), "exitCode kept")
+
+    assert(log.flush(), "flush")
+    assert(log.useCapture(0), "capture off")
+    assert(log.setLevel("info"), "restore info")
+    println("LOG_OK")
+    return 0
+}
+
+main()

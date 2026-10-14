@@ -1,0 +1,9 @@
+struct Value {
+    value: int,
+    func operator+(self: Value, other: Value) -> Value {
+        return other;
+    }
+    func operator+(self: Value, other: Value) -> Value {
+        return other;
+    }
+}

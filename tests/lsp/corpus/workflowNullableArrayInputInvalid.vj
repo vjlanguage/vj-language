@@ -1,0 +1,5 @@
+activity consumeNullable(values: [int?]) effect external;
+
+func release() {
+    consumeNullable() with ([41, "bad"]);
+}

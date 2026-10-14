@@ -1,0 +1,102 @@
+import {
+    byteLength as intrinsicByteLength,
+    scalarLength as intrinsicScalarLength,
+    sliceScalars as intrinsicSliceScalars,
+    concat as intrinsicConcat,
+    trim as intrinsicTrim,
+    toLower as intrinsicToLower,
+    toUpper as intrinsicToUpper,
+    contains as intrinsicContains,
+    startsWith as intrinsicStartsWith,
+    endsWith as intrinsicEndsWith,
+    indexOf as intrinsicIndexOf,
+    indexOfFrom as intrinsicIndexOfFrom,
+    replace as intrinsicReplace,
+    split as intrinsicSplit,
+    concatParts as intrinsicConcatParts,
+    integerToString as intrinsicIntegerToString
+} from "intrinsic.string"
+
+/// Return the UTF-8 storage length in bytes.
+export func byteLen(value: string) -> int {
+    return intrinsicByteLength(value)
+}
+
+/// Return the number of Unicode scalar values in the string.
+export func scalarLen(value: string) -> int {
+    return intrinsicScalarLength(value)
+}
+
+/// Return the number of Unicode scalar values. Kept as the concise string length operation.
+export func len(value: string) -> int {
+    return scalarLen(value)
+}
+
+/// Slice by Unicode scalar positions using a half-open [start, end) range.
+export func sliceScalars(value: string, start: int, end: int) -> string {
+    return intrinsicSliceScalars(value, start, end)
+}
+
+/// Slice by Unicode scalar positions using the established library spelling.
+export func substring(value: string, start: int, end: int) -> string {
+    return sliceScalars(value, start, end)
+}
+
+export func concat(left: string, right: string) -> string {
+    return intrinsicConcat(left, right)
+}
+
+/// Concatenate string parts in one allocation.
+export func concatParts(parts: [string]) -> string {
+    return intrinsicConcatParts(parts)
+}
+
+export func indexOfFrom(value: string, needle: string, start: int) -> int {
+    return intrinsicIndexOfFrom(value, needle, start)
+}
+
+export func trim(value: string) -> string {
+    return intrinsicTrim(value)
+}
+
+export func hasText(value: string) -> bool {
+    return scalarLen(trim(value)) > 0
+}
+
+export func toLower(value: string) -> string {
+    return intrinsicToLower(value)
+}
+
+export func toUpper(value: string) -> string {
+    return intrinsicToUpper(value)
+}
+
+export func contains(value: string, needle: string) -> bool {
+    return intrinsicContains(value, needle)
+}
+
+export func startsWith(value: string, prefix: string) -> bool {
+    return intrinsicStartsWith(value, prefix)
+}
+
+export func endsWith(value: string, suffix: string) -> bool {
+    return intrinsicEndsWith(value, suffix)
+}
+
+/// Return a Unicode scalar position or -1 when the needle is absent.
+export func indexOf(value: string, needle: string) -> int {
+    return intrinsicIndexOf(value, needle)
+}
+
+export func replace(value: string, needle: string, replacement: string) -> string {
+    return intrinsicReplace(value, needle, replacement)
+}
+
+export func split(value: string, delimiter: string) -> [string] {
+    return intrinsicSplit(value, delimiter)
+}
+
+/// Format a signed integer in base ten without locale-dependent separators.
+export func fromInt(value: int) -> string {
+    return intrinsicIntegerToString(value)
+}

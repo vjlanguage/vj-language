@@ -1,0 +1,22 @@
+/// Regression: boolean app-setting helpers stay on express/app so the
+/// aggregate express/mod surface can remain thinner.
+
+import { createApp, disable, disabled, enable, enabled } from "vj-express/app";
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func main() -> int {
+    let app0 = createApp();
+    expectTrue("aggregate app starts disabled for custom flag", disabled(app0, "etag"));
+
+    let app1 = enable(app0, "etag");
+    expectTrue("aggregate enable turns setting on", enabled(app1, "etag"));
+
+    let app2 = disable(app1, "etag");
+    expectTrue("aggregate disable turns setting off", !enabled(app2, "etag"));
+    expectTrue("aggregate disabled helper returns true", disabled(app2, "etag"));
+    return 0;
+}
+

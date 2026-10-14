@@ -1,0 +1,13 @@
+import std.fs as fs
+
+async func invalidPublicBlockingCall() -> bool {
+    let entry = fs.readDirNext(null)
+    return match entry {
+        Option::Some(value) => value != "",
+        Option::None => false,
+    }
+}
+
+func main() -> int {
+    return 0
+}

@@ -1,0 +1,4 @@
+func release() {
+    input ratio: float;
+    output result from ratio;
+}

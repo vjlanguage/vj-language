@@ -1,0 +1,19 @@
+type Scalar = int | string;
+
+func classify<T>(value: T) -> int {
+    return match value {
+        "text" => 1,
+        42 => 2,
+        _ => 0,
+    };
+}
+
+func main() -> int {
+    assert(classify<Scalar>("text") == 1,
+           "generic union pattern matches its string literal")
+    assert(classify<Scalar>(42) == 2,
+           "generic union pattern matches its integer literal")
+    assert(classify<Scalar>("other") == 0,
+           "generic union pattern falls through to wildcard")
+    return 0;
+}

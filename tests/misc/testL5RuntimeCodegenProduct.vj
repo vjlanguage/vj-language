@@ -1,0 +1,5 @@
+// L5-B follow-up fixture: a generated rule artifact has a stable entry point.
+func generatedTenantRule() -> int {
+    return 42
+}
+

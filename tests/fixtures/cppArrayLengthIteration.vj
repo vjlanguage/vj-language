@@ -1,0 +1,13 @@
+struct Header { value: int; }
+func main() -> int {
+    let input = [Header { value: 3 }, Header { value: 7 }];
+    mut output: [Header] = [];
+    for header in input {
+        output.append(header);
+    }
+    mut total = 0;
+    for header in output {
+        total = total + header.value;
+    }
+    return output.length * 100 + total;
+}

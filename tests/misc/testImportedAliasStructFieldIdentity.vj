@@ -1,0 +1,16 @@
+/// Regression: structs with imported type-alias fields must keep one identity
+/// across modules (JV / JsonValueOrNull wire migration).
+import { Request, take } from "./fixtures/aliasStructFieldIdentityReq";
+import { add } from "./fixtures/aliasStructFieldIdentityChain";
+
+func handler(req: Request) -> void {
+    let _ = req;
+}
+
+func main() {
+    take(handler);
+    add(handler);
+    print("PASS imported alias struct field identity");
+}
+
+main();

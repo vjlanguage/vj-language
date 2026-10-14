@@ -1,0 +1,13 @@
+func makeEnvelope() -> object {
+    return {payload: [{count: 10, ratio: 1.5, enabled: false, text: "old", empty: null}]};
+}
+
+func release() {
+    let mut envelope = makeEnvelope();
+    envelope.payload[0].count = 7;
+    envelope.payload[0].ratio = 2.5;
+    envelope.payload[0].enabled = true;
+    envelope.payload[0].text = "ready";
+    envelope.payload[0].empty = null;
+    output result from envelope;
+}

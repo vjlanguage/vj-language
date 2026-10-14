@@ -1,0 +1,8 @@
+import crypto from "std.crypto"
+import strings from "std.string"
+async func main() -> int {
+    let first = crypto.uuid()
+    let second = crypto.uuid()
+    if strings.len(first) == 36 && first != second { return 42; }
+    return 1
+}

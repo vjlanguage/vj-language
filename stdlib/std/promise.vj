@@ -1,0 +1,280 @@
+/// Node-aligned language Promise (Phase 2 / P1–P3).
+///
+/// Distinct from the low-level async.h future write-side. Constructor executor
+/// runs synchronously; settle at most once. `then` / `catchError` / `finallyDo`
+/// reactions run as microtasks (`catch`/`finally` are keywords). Statics mirror
+/// Node `Promise.resolve` / `reject` / `all` / `race` / `allSettled` / `any`.
+
+import array from "std.array";
+
+/// Settled-result row for `allSettled` (Node `{status, value|reason}`).
+export struct PromiseSettledResult {
+    status: string,
+    value: any,
+    reason: any,
+}
+
+/// Rejection reason for `any` when every input rejects (Node AggregateError-like).
+export struct AggregateError {
+    name: string,
+    errors: [any],
+}
+
+/// Create a Promise and run `executor(resolve, reject)` synchronously.
+export func create(executor: any) -> any {
+    let p = _promise_new()
+    executor(
+        (value: any) => {
+            _promise_resolve(p, value)
+        },
+        (reason: any) => {
+            _promise_reject(p, reason)
+        }
+    )
+    return p
+}
+
+/// Node `then(onFulfilled, onRejected)`. Pass `null` for a missing handler.
+export func then(p: any, onFulfilled: any, onRejected: any) -> any {
+    return _promise_then(p, onFulfilled, onRejected)
+}
+
+/// Node `catch` (named `catchError` because `catch` is a keyword).
+export func catchError(p: any, onRejected: any) -> any {
+    return _promise_then(p, null, onRejected)
+}
+
+/// Node `finally` (named `finallyDo` because `finally` is a keyword).
+export func finallyDo(p: any, onFinally: any) -> any {
+    return _promise_finally(p, onFinally)
+}
+
+export func state(p: any) -> string {
+    return _promise_state(p)
+}
+
+export func result(p: any) -> any {
+    return _promise_result(p)
+}
+
+export func isPromise(p: any) -> bool {
+    return _promise_is_promise(p)
+}
+
+/// Bridge used by language `async` desugar: run `work` as a task body and
+/// return a Promise of its result/rejection (Node: `async f()` returns Promise).
+export func fromAsyncBody(work: any) -> any {
+    return _promise_from_async_body(work)
+}
+
+/// Compiler-only tail adapter: invoke an async child and assimilate its
+/// result without allocating a second resumable task for the forwarding body.
+export func fromAsyncTailCall(work: any) -> any {
+    return _promise_from_async_tail_call(work)
+}
+
+/// Compiler-marked direct await call; native execution may fuse its child body.
+export func awaitCall(work: any) -> any {
+    return _promise_await_call(work)
+}
+
+/// Owner wait until a Promise settles (async main stay-alive). Throws on reject.
+export func waitSettled(p: any) -> any {
+    return _promise_wait_settled(p)
+}
+
+/// Language `await` lowering: Promise / task / plain → settled value (throws on reject).
+export func awaitValue(value: any) -> any {
+    return _promise_await_value(value)
+}
+
+/// Settle a pending Promise (host/test helper; not Node `Promise.resolve`).
+export func fulfill(p: any, value: any) -> bool {
+    return _promise_resolve(p, value)
+}
+
+/// Reject a pending Promise (host/test helper; not Node `Promise.reject`).
+export func rejectWith(p: any, reason: any) -> bool {
+    return _promise_reject(p, reason)
+}
+
+/// Node `Promise.resolve(value)` — identity for Promise handles.
+export func resolve(value: any) -> any {
+    if (isPromise(value)) {
+        return value
+    }
+    let p = _promise_new()
+    _promise_resolve(p, value)
+    return p
+}
+
+/// Node `Promise.reject(reason)`.
+export func reject(reason: any) -> any {
+    let p = _promise_new()
+    _promise_reject(p, reason)
+    return p
+}
+
+/// Node `Promise.all` — empty input fulfills with `[]`; first reject wins.
+export func all(items: [any]) -> any {
+    let n = array.len(items)
+    if (n == 0) {
+        return resolve(array.newArray())
+    }
+    return create((res: any, rej: any) => {
+        let mut remaining = n
+        let mut values: [any] = array.newArray()
+        let mut i = 0
+        while (i < n) {
+            values = array.push(values, null)
+            i = i + 1
+        }
+        i = 0
+        while (i < n) {
+            let index = i
+            let p = resolve(array.getAt(items, i))
+            then(
+                p,
+                (value: any) => {
+                    values = array.set(values, index, value)
+                    remaining = remaining - 1
+                    if (remaining == 0) {
+                        res(values)
+                    }
+                    return null
+                },
+                (reason: any) => {
+                    rej(reason)
+                    return null
+                }
+            )
+            i = i + 1
+        }
+    })
+}
+
+/// Node `Promise.race` — empty input stays pending forever.
+export func race(items: [any]) -> any {
+    return create((res: any, rej: any) => {
+        let n = array.len(items)
+        let mut i = 0
+        while (i < n) {
+            let p = resolve(array.getAt(items, i))
+            then(
+                p,
+                (value: any) => {
+                    res(value)
+                    return null
+                },
+                (reason: any) => {
+                    rej(reason)
+                    return null
+                }
+            )
+            i = i + 1
+        }
+    })
+}
+
+/// Node `Promise.allSettled` — never short-circuits on rejection.
+export func allSettled(items: [any]) -> any {
+    let n = array.len(items)
+    if (n == 0) {
+        return resolve(array.newArray())
+    }
+    return create((res: any, rej: any) => {
+        let _j = rej
+        let mut remaining = n
+        let mut results: [any] = array.newArray()
+        let mut i = 0
+        while (i < n) {
+            results = array.push(results, null)
+            i = i + 1
+        }
+        i = 0
+        while (i < n) {
+            let index = i
+            let p = resolve(array.getAt(items, i))
+            then(
+                p,
+                (value: any) => {
+                    results = array.set(
+                        results,
+                        index,
+                        PromiseSettledResult {
+                            status: "fulfilled",
+                            value: value,
+                            reason: null,
+                        }
+                    )
+                    remaining = remaining - 1
+                    if (remaining == 0) {
+                        res(results)
+                    }
+                    return null
+                },
+                (reason: any) => {
+                    results = array.set(
+                        results,
+                        index,
+                        PromiseSettledResult {
+                            status: "rejected",
+                            value: null,
+                            reason: reason,
+                        }
+                    )
+                    remaining = remaining - 1
+                    if (remaining == 0) {
+                        res(results)
+                    }
+                    return null
+                }
+            )
+            i = i + 1
+        }
+    })
+}
+
+/// Node `Promise.any` — first fulfill wins; all-reject → AggregateError-like.
+export func any(items: [any]) -> any {
+    let n = array.len(items)
+    if (n == 0) {
+        return reject(AggregateError {
+            name: "AggregateError",
+            errors: array.newArray(),
+        })
+    }
+    return create((res: any, rej: any) => {
+        let mut remaining = n
+        let mut errors: [any] = array.newArray()
+        let mut i = 0
+        while (i < n) {
+            errors = array.push(errors, null)
+            i = i + 1
+        }
+        i = 0
+        while (i < n) {
+            let index = i
+            let p = resolve(array.getAt(items, i))
+            then(
+                p,
+                (value: any) => {
+                    res(value)
+                    return null
+                },
+                (reason: any) => {
+                    errors = array.set(errors, index, reason)
+                    remaining = remaining - 1
+                    if (remaining == 0) {
+                        rej(AggregateError {
+                            name: "AggregateError",
+                            errors: errors,
+                        })
+                    }
+                    return null
+                }
+            )
+            i = i + 1
+        }
+    })
+}

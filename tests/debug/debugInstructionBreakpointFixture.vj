@@ -1,0 +1,10 @@
+fn helper(n: int) -> int {
+    return n + 1;
+}
+
+fn main() -> int {
+    mut x = 0;
+    x = helper(x);
+    x = helper(x);
+    return x;
+}

@@ -1,0 +1,6 @@
+func main() -> int {
+    defer missingDeferredValue;
+    return 0;
+}
+
+main();

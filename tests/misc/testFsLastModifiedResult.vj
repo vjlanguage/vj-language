@@ -1,0 +1,49 @@
+import fs from "std.fs"
+import { Result } from "std.result"
+import json from "std.json"
+
+func assertLastModifiedError(error: any) -> int {
+    assert(json.objectGetString(error, "domain") == "fs", "Result error domain must be stable")
+    assert(json.objectGetString(error, "operation") == "lastModified", "Result error operation must be stable")
+    assert(json.objectGetString(error, "code") == "notFound", "missing path must produce notFound Err")
+    return 1
+}
+
+func main() -> int {
+    let temp = fs.tempFileChecked("vj-last-modified-result-", ".tmp")
+    assert(fs.writeChecked(temp, "metadata"), "temporary file should be written")
+    let success: Result<int, object> = fs.lastModifiedResult(temp)
+    mut successObserved = false
+    match success {
+        Result::Ok(timestamp) => {
+            assert(timestamp > 0, "lastModified Result::Ok must carry a real timestamp")
+            successObserved = true
+        },
+        Result::Err(error) => {
+            assert(false, "existing file must not produce Result::Err")
+        },
+        _ => {
+            assert(false, "last modified must produce a Result variant")
+        }
+    }
+    assert(successObserved, "existing file must produce Result::Ok")
+    assert(fs.deleteChecked(temp), "temporary file should be deleted")
+
+    let failure: Result<int, object> = fs.lastModifiedResult("/vj/path/that/does/not/exist")
+    mut failureObserved = false
+    match failure {
+        Result::Ok(timestamp) => {
+            assert(false, "missing path must not produce Result::Ok")
+        },
+        Result::Err(error) => {
+            assert(assertLastModifiedError(error as any) == 1, "lastModified Err payload must be inspected")
+            failureObserved = true
+        },
+        _ => {
+            assert(false, "last modified must produce a Result variant")
+        }
+    }
+    assert(failureObserved, "missing path must produce Result::Err")
+    print("FS_LAST_MODIFIED_RESULT_OK")
+    return 0
+}

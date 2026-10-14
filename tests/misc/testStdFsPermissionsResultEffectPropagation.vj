@@ -1,0 +1,25 @@
+/// P3-04 public std.fs.permissionsResult effect propagation: Result-wrapped permission observation is blocking.
+
+import std.fs as fs
+import { Result } from "std.result"
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-std-fs-permissions-result-effect-", ".tmp")
+    let result: Result<int, object> = fs.permissionsResult(path)
+    mut successObserved = false
+    match result {
+        Result::Ok(mode) => {
+            assert(mode >= 0, "permissionsResult must report a non-negative permission mode")
+            successObserved = true
+        },
+        Result::Err(error) => {
+            assert(false, "permissionsResult must observe the real temporary file")
+        },
+        _ => {
+            assert(false, "permissionsResult must produce a Result variant")
+        }
+    }
+    assert(successObserved, "permissionsResult must produce Result::Ok")
+    assert(fs.deleteChecked(path), "the temporary file must be removed")
+    return 0
+}

@@ -1,0 +1,11 @@
+import array from "std.array";
+
+func main() -> int {
+    let values = ["first", "", "last"];
+    for i in 0..100 {
+        assert(array.getAt(values, 2) == "last", "array argument survives first compiled entry");
+    }
+    return 0;
+}
+
+main();

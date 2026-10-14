@@ -1,0 +1,25 @@
+struct Entry {
+    payload: object,
+}
+
+struct Envelope {
+    history: [Entry],
+}
+
+func makeFirst() -> Envelope {
+    return Envelope { history: [Entry { payload: {customer: {value: 41}} }] };
+}
+
+func makeSecond() -> Envelope {
+    return Envelope { history: [Entry { payload: {customer: {value: 41}} }] };
+}
+
+activity consume(value: bool) effect local {
+    println("workflow-equal=${value}");
+}
+
+func release() {
+    input position: int;
+    input field: string;
+    consume((makeFirst().history[position].payload[field] as any) == (makeSecond().history[position].payload[field] as any));
+}

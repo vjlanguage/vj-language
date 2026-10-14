@@ -1,0 +1,22 @@
+/// P3-04 negative contract fixture: a synchronous listener handler may not
+/// invoke a callable carrying the explicit BLOCKING effect.
+
+import express from "vj-express/mod";
+import process from "std.process";
+import { Request } from "vj-express/request";
+import { Response } from "vj-express/response";
+import { sendText } from "vj-express/response";
+
+func blockingWaitWrapper() -> any {
+    return process.waitFor(null, 0)
+}
+
+func blockingRoute(_req: Request, res: Response) -> void {
+    let _wait = blockingWaitWrapper()
+    let _ = sendText(res, "unreachable");
+}
+
+func main() -> void {
+    let app = express.createApp();
+    let _ = express.getRoute(app, "/blocking", blockingRoute);
+}

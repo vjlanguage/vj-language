@@ -1,0 +1,4 @@
+func release() {
+    input items: [object];
+    output selected from missing;
+}

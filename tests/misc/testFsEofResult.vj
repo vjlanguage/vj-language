@@ -1,0 +1,32 @@
+/// P3-01 filesystem resource boundary: eofResult preserves EOF state.
+import fs from "std.fs"
+import { Option, Result } from "std.result"
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-eof-result-", ".tmp")
+    let opened: Result<any, object> = fs.openResult(path, "w+")
+    match opened {
+        Result::Ok(handle) => {
+            assert(fs.writeChunk(handle, "payload") == 7, "file must accept payload")
+            assert(fs.seek(handle, 0, "set"), "file must seek to start")
+            let before: Result<bool, object> = fs.eofResult(handle)
+            assert(match before { Result::Ok(value) => !value, _ => false },
+                   "EOF must be false before consuming the stream")
+            let chunk: Option<string> = fs.readChunk(handle, 7)
+            assert(match chunk { Option::Some(value) => value == "payload", _ => false },
+                   "file payload must be readable")
+            let afterRead: Option<string> = fs.readChunk(handle, 1)
+            assert(match afterRead { Option::None => true, _ => false },
+                   "reading past payload must reach EOF")
+            let after: Result<bool, object> = fs.eofResult(handle)
+            assert(match after { Result::Ok(value) => value, _ => false },
+                   "EOF must be true after reading past the stream")
+            assert(fs.close(handle), "EOF file must close successfully")
+        },
+        Result::Err(error) => { assert(false, "temporary file must open") },
+        _ => { assert(false, "openResult must produce a Result variant") }
+    }
+    assert(fs.deleteChecked(path), "temporary file cleanup must succeed")
+    print("FS_EOF_RESULT_OK")
+    return 0
+}

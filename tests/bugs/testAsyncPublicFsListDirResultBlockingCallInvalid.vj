@@ -1,0 +1,10 @@
+import std.fs as fs
+
+async func invalidPublicBlockingCall() -> string {
+    let result = fs.listDirResult("/tmp/vj-async-list-dir-result-effect-invalid")
+    return "invalid"
+}
+
+func main() -> int {
+    return 0
+}

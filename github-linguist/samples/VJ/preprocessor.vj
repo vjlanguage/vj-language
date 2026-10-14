@@ -1,0 +1,51 @@
+// Preprocessor and conditional compilation in VJ
+
+#define VERSION "1.0.0"
+#define PI 3.14159
+#define MAX_SIZE 1024
+
+#if defined(VJ_MACOS)
+    #define PLATFORM "macOS"
+    #define PATH_SEPARATOR "/"
+#elif defined(VJ_LINUX)
+    #define PLATFORM "Linux"
+    #define PATH_SEPARATOR "/"
+#elif defined(VJ_WINDOWS)
+    #define PLATFORM "Windows"
+    #define PATH_SEPARATOR "\\"
+#else
+    #define PLATFORM "Unknown"
+    #define PATH_SEPARATOR "/"
+#endif
+
+#define DEBUG 1
+
+#if DEBUG
+    #define LOG(msg) println("[DEBUG] " + msg)
+#else
+    #define LOG(msg) // No-op in release
+#endif
+
+func getPlatform() -> string {
+    return PLATFORM;
+}
+
+func main() {
+    LOG("Starting application v" + VERSION)
+    println("Platform: " + getPlatform())
+
+    let mut sum = 0
+    for let mut i = 0; i < 10; i += 1 {
+        sum = sum + i
+    }
+    println(sum)
+
+    try {
+        let result = 100 / 0
+        println(result)
+    } catch (e) {
+        println("Error caught")
+    } finally {
+        println("Done")
+    }
+}

@@ -1,0 +1,15 @@
+struct Payload {
+    value: int,
+}
+
+func makePayload() -> Payload {
+    return Payload { value: 3 };
+}
+
+activity consume(value: bool) effect local {
+    println("workflow-integer-greater-equal=${value}");
+}
+
+func release() {
+    consume() with (makePayload().value >= 3);
+}

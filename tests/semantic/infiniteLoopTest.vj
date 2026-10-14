@@ -1,0 +1,162 @@
+// Infinite Loop Detection Test
+// This file should trigger various infinite loop warnings
+
+// ============================================================================
+// Constant True Conditions - Should Warn
+// ============================================================================
+
+// Warning: while (true) with no break or return
+while (true) {
+    println("This will run forever");
+}
+
+// Warning: while (1) with no break or return
+while (1) {
+    println("This will also run forever");
+}
+
+// ============================================================================
+// Empty For Loops - Should Warn
+// ============================================================================
+
+// Warning: for (;;) with no break or return
+for (;;) {
+    println("Classic infinite for loop");
+}
+
+// Warning: for (;true;) with no break or return
+for (; true;) {
+    println("Another infinite for loop");
+}
+
+// ============================================================================
+// Constant True With Break - Should NOT Warn
+// ============================================================================
+
+// OK: while (true) with break
+let mut condition = false;
+while (true) {
+    if (condition) {
+        break;
+    }
+    println("Loop with exit");
+}
+
+// OK: for (;;) with break
+for (;;) {
+    if (condition) {
+        break;
+    }
+    println("For loop with exit");
+}
+
+// ============================================================================
+// Constant True With Return - Should NOT Warn
+// ============================================================================
+
+// OK: while (true) with return
+func testWithReturn() -> int {
+    while (true) {
+        if (condition) {
+            return 42;
+        }
+        println("Loop with return");
+    }
+}
+
+// ============================================================================
+// Unmodified Condition Variable - Should Warn
+// ============================================================================
+
+// Warning: x is never modified
+let x = 5;
+while (x > 0) {
+    println(x);
+}
+
+// Warning: x is never modified (complex condition)
+let y = 10;
+while (x > 0 && y < 20) {
+    println("x and y never change");
+}
+
+// ============================================================================
+// Modified Condition Variable - Should NOT Warn
+// ============================================================================
+
+// OK: x is modified in loop
+let mut counter = 5;
+while (counter > 0) {
+    counter = counter - 1;
+    println(counter);
+}
+
+// OK: both variables are modified
+let mut a = 5;
+let mut b = 10;
+while (a > 0 && b < 20) {
+    a = a - 1;
+    b = b + 1;
+    println(a, b);
+}
+
+// ============================================================================
+// Normal For Loops - Should NOT Warn
+// ============================================================================
+
+// OK: standard for loop with increment
+for (let i = 0; i < 10; i = i + 1) {
+    println(i);
+}
+
+// OK: for loop with variable modification
+let mut j = 0;
+for (; j < 10;) {
+    j = j + 1;
+    println(j);
+}
+
+// ============================================================================
+// Nested Loops
+// ============================================================================
+
+// Warning: Both loops will warn (inner break doesn't exit outer loop)
+while (true) {
+    while (true) {
+        break;  // Only exits inner loop
+    }
+}
+
+// OK: Inner loop has break, outer has return
+func nestedOk() -> int {
+    while (true) {
+        while (true) {
+            if (condition) {
+                return 42;  // Exits both loops
+            }
+            break;  // Exits inner loop only
+        }
+    }
+}
+
+// ============================================================================
+// Complex Scenarios
+// ============================================================================
+
+// Warning: Variable modified in nested if, but not all paths
+let mut z = 5;
+while (z > 0) {
+    if (false) {
+        z = z - 1;  // Never executed
+    }
+}
+
+// OK: Variable modified in nested if
+let mut w = 5;
+while (w > 0) {
+    if (w > 3) {
+        w = w - 1;
+    } else {
+        w = w - 1;
+    }
+}

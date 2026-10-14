@@ -1,0 +1,8 @@
+/// Historical bug class: transitive-import / module-order once let parent entry compilation outrun shared-leaf imported support.
+import { diamondValue } from "./diamondEntry";
+
+func main() -> int {
+    let value = diamondValue();
+    assert(value == 23, "diamond import resolves the full dependency graph");
+    return 0;
+}

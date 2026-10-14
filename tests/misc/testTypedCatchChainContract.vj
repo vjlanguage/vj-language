@@ -1,0 +1,19 @@
+func main() -> int {
+    let mut observed = 0;
+    try {
+        throw "boom";
+    }
+    catch(err: int) {
+        observed = 10;
+    }
+    catch(err: string) {
+        assert(err == "boom", "typed catch chain receives the thrown string")
+        observed = 20;
+    }
+    finally {
+        observed = observed + 1;
+    }
+    assert(observed == 21,
+           "typed catch chain skips mismatched catches and runs finally")
+    return 0;
+}

@@ -1,0 +1,7 @@
+func makeValue(value: int) -> int {
+    return value;
+}
+
+func release() {
+    output result from makeValue("wrong");
+}

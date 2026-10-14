@@ -1,0 +1,29 @@
+import json from "std.json";
+import array from "std.array";
+
+func keysAcrossMutation(source: object) -> [string] {
+    let keys = json.objectKeys(source);
+    assert(json.objectRemove(source, "first"), "remove original key");
+    assert(json.objectSet(source, "third", 3), "insert replacement key");
+    // A deferred snapshot must represent the object before either mutation.
+    assert(array.len(keys) == 2, "snapshot length survives source mutation");
+    assert(array.getAt(keys, 0) == "first", "snapshot retains removed key");
+    assert(array.getAt(keys, 1) == "second", "snapshot preserves original order");
+    return keys;
+}
+
+func main() -> int {
+    for i in 0..4000 {
+        let source = json.parseObject("{\"first\":1,\"second\":2}");
+        mut oldKeys = keysAcrossMutation(source);
+        let currentKeys = json.objectKeys(source);
+        assert(array.getAt(currentKeys, 0) == "second", "new snapshot sees removal");
+        assert(array.getAt(currentKeys, 1) == "third", "new snapshot sees insertion");
+        oldKeys[0] = "changed";
+        assert(array.getAt(currentKeys, 0) == "second", "escaped arrays do not alias");
+        assert(json.objectGetInt(source, "second") == 2, "array mutation does not mutate object");
+    }
+    return 0;
+}
+
+main();

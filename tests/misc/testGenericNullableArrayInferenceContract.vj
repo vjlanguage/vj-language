@@ -1,0 +1,136 @@
+import json from "std.json"
+
+struct Box<T> {
+    value: T,
+
+    func operator+(self: Box<T>, other: Box<T>) -> Box<T> {
+        return other
+    }
+}
+
+type Scalar = int | string;
+
+func firstNullableBox<T>(values: [Box<T?>]) -> T? {
+    return values[0].value
+}
+
+func firstNestedNullableBox<T>(values: [[Box<T?>]]) -> T? {
+    return values[0][0].value
+}
+
+func matchNestedNullable<T>(values: [[Box<T?>]]) -> bool {
+    return match values[0][0].value {
+        null => false,
+        present if present != null => true,
+        _ => false,
+    }
+}
+
+func sameNullableBox<T: Equatable>(left: Box<T?>, right: Box<T?>) -> bool {
+    return left.value == right.value
+}
+
+func makeNullableReader<T>(box: Box<T?>) -> func() -> any {
+    return () => box.value
+}
+
+func makeNullableClosureBox<T>(box: Box<T?>) -> Box<func() -> any> {
+    return Box { value: () => box.value }
+}
+
+func main() -> int {
+    let boxes: [Box<int?>] = [Box { value: 11 }, Box { value: null }]
+    let value = firstNullableBox(boxes)
+    assert(value != null, "nullable generic array returns a present first value")
+    assert(value == 11, "nullable generic array preserves the first value")
+    let dynamic: any = boxes
+    assert(dynamic[0].value == 11 && dynamic[1].value == null,
+           "nullable generic array survives any boxing")
+    let unionBoxes: [Box<Scalar?>] = [Box { value: "vj" }, Box { value: null }]
+    let unionValue = firstNullableBox(unionBoxes)
+    assert(unionValue == "vj", "nullable generic union array preserves its value")
+    let operatorLeft: Box<Scalar> = Box { value: "left" }
+    let operatorRight: Box<Scalar> = Box { value: 7 }
+    let combinedUnion = operatorLeft + operatorRight
+    assert(combinedUnion.value == 7,
+           "generic operator dispatch preserves union array element values")
+    let boxedOperator: any = operatorLeft.value
+    let boxedCombined = operatorLeft + operatorRight
+    assert(boxedCombined.value == 7,
+           "generic operator dispatch remains valid after dynamic value boxing")
+    assert(boxedOperator == "left", "generic struct field survives dynamic boxing")
+    let nullableOperatorLeft: Box<Scalar?> = Box { value: "nullable" }
+    let nullableOperatorRight: Box<Scalar?> = Box { value: null }
+    let combinedNullable = nullableOperatorLeft + nullableOperatorRight
+    assert(combinedNullable.value == null,
+           "nullable generic operator dispatch preserves null values")
+    let boxedNullableOperator: any = nullableOperatorLeft.value
+    let boxedNullableCombined = nullableOperatorLeft + nullableOperatorRight
+    assert(boxedNullableCombined.value == null,
+           "nullable generic operator dispatch remains valid after dynamic value boxing")
+    assert(boxedNullableOperator == "nullable", "nullable generic field survives dynamic boxing")
+    assert(sameNullableBox<Scalar>(nullableOperatorLeft, nullableOperatorLeft),
+           "nullable generic equality accepts matching values")
+    assert(!sameNullableBox<Scalar>(nullableOperatorLeft, nullableOperatorRight),
+           "nullable generic equality rejects different values")
+    let nullableReader = makeNullableReader(nullableOperatorLeft)
+    let nullableRead: any = nullableReader()
+    assert(nullableRead == "nullable",
+           "nullable generic reader closure preserves its captured value")
+    let boxedNullableReader: any = nullableReader
+    let recoveredNullableReader: func() -> any = boxedNullableReader as func() -> any
+    let recoveredNullableRead: any = recoveredNullableReader()
+    assert(recoveredNullableRead == "nullable",
+           "nullable generic reader closure survives any boxing")
+    let closureBox = makeNullableClosureBox(nullableOperatorLeft)
+    let closureBoxDynamic: any = closureBox
+    let recoveredBoxClosure: func() -> any = closureBox.value
+    let recoveredBoxRead: any = recoveredBoxClosure()
+    assert(recoveredBoxRead == "nullable",
+           "nullable generic closure field survives aggregate boxing")
+    let nullClosureBox = makeNullableClosureBox(nullableOperatorRight)
+    let nullClosureBoxDynamic: any = nullClosureBox
+    let recoveredNullBoxClosure: func() -> any = nullClosureBox.value
+    let recoveredNullBoxRead: any = recoveredNullBoxClosure()
+    assert(recoveredNullBoxRead == null,
+           "nullable generic null closure preserves null through boxing")
+    let closureBoxes: [Box<func() -> any>] = [closureBox, nullClosureBox]
+    let closureBoxesDynamic: any = closureBoxes
+    let recoveredArrayClosure: func() -> any = closureBoxes[0].value
+    assert(recoveredArrayClosure() == "nullable",
+           "nullable generic closure array preserves present closures")
+    let recoveredArrayNullClosure: func() -> any = closureBoxes[1].value
+    assert(recoveredArrayNullClosure() == null,
+           "nullable generic closure array preserves null closures")
+    let nullReader = makeNullableReader(nullableOperatorRight)
+    let nullRead: any = nullReader()
+    assert(nullRead == null, "nullable generic reader preserves null values")
+    let unionDynamic: any = unionBoxes
+    assert(unionDynamic[0].value == "vj" && unionDynamic[1].value == null,
+           "nullable union array survives any boxing")
+    let emptyBoxes: [Box<Scalar?>] = []
+    let emptyDynamic: any = emptyBoxes
+    assert(len(emptyDynamic) == 0, "empty nullable generic array preserves its length")
+    let nestedBoxes: [[Box<Scalar?>]] = [[Box { value: "nested" }, Box { value: null }]]
+    let nestedValue = firstNestedNullableBox(nestedBoxes)
+    assert(nestedValue == "nested",
+           "nested nullable generic array inference preserves its value")
+    let matchedNestedValue = matchNestedNullable(nestedBoxes)
+    assert(matchedNestedValue,
+           "nested nullable generic match recognizes a present value")
+    let nestedNullBoxes: [[Box<Scalar?>]] = [[Box { value: null }]]
+    assert(!matchNestedNullable(nestedNullBoxes),
+           "nested nullable generic match rejects a null value")
+    let nestedDynamic: any = nestedBoxes
+    assert(nestedDynamic[0][0].value == "nested" && nestedDynamic[0][1].value == null,
+           "nested nullable generic array survives any boxing")
+    let encoded = json.stringifyValue(nestedDynamic)
+    assert(encoded == "[[{\"value\":\"nested\"},{\"value\":null}]]",
+           "nested nullable generic array has stable JSON encoding")
+    let decoded: any = json.parseValue(encoded)
+    assert(decoded[0][0].value == "nested" && decoded[0][1].value == null,
+           "nested nullable generic array survives JSON round-trip")
+    return 0
+}
+
+main()

@@ -1,0 +1,27 @@
+import { answer } from "./validModule";
+
+interface Renderable {
+    func render() -> string;
+}
+
+struct Widget {
+    value: int;
+}
+
+impl Renderable for Widget {
+    func render(self: Widget) -> string {
+        return "widget";
+    }
+}
+
+func useWidget() -> string {
+    let widget = Widget{value: 1};
+    let same = widget;
+    return same.render();
+}
+
+func repeated() {
+    let local = answer;
+    println(local);
+    println(local);
+}

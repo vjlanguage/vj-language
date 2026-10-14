@@ -1,0 +1,25 @@
+; Simple arithmetic operations example
+; Source: func add(a: i32, b: i32) -> i32 { return a + b }
+
+function i32 @add(i32 %a, i32 %b) {
+entry:
+    %result = add i32 %a, %b
+    ret i32 %result
+}
+
+; Source: func multiply_add(x: i32, y: i32, z: i32) -> i32 { return x * y + z }
+
+function i32 @multiply_add(i32 %x, i32 %y, i32 %z) {
+entry:
+    %temp = mul i32 %x, %y
+    %result = add i32 %temp, %z
+    ret i32 %result
+}
+
+; Source: func negate(x: i32) -> i32 { return -x }
+
+function i32 @negate(i32 %x) {
+entry:
+    %result = neg i32 %x
+    ret i32 %result
+}

@@ -1,0 +1,17 @@
+/// P4-03: a restored startup image promotes a portable native-tier input.
+
+func hotValue(value: int) -> int {
+    return value + 1;
+}
+
+func main() -> int {
+    let mut total = 0;
+    let mut index = 0;
+    while index < 2000 {
+        total = total + hotValue(index);
+        index = index + 1;
+    }
+    assert(total == 2001000, "portable startup hot function result");
+    println("PORTABLE_STARTUP_HOT_OK");
+    return 0;
+}

@@ -1,0 +1,25 @@
+import helper from "./genericObjectModuleHelper"
+
+func main() -> int {
+    let direct = helper.identity({ count: 7, nested: { label: "module" }, items: [1, 2] })
+    assert(direct.count == 7 && direct.nested.label == "module" && direct.items[1] == 2,
+           "cross-module generic object literal direct round-trip")
+
+    let mut wrapped: object = helper.wrap({ count: 9, nested: { label: "wrapped" } }) as object
+    let mut wrappedPayload: object = wrapped.payload as object
+    let mut wrappedNested: object = wrappedPayload.nested as object
+    assert((wrappedPayload.count as int) == 9 && wrappedNested.label == "wrapped",
+           "cross-module generic object literal wrapped value")
+    wrappedNested.label = "mutated"
+    wrappedPayload.nested = wrappedNested
+    wrapped.payload = wrappedPayload
+    assert((wrapped.payload as object).nested.label == "mutated",
+           "cross-module generic object literal nested mutation")
+
+    let roundTrip = helper.roundTrip(direct)
+    assert(roundTrip.count == 7 && roundTrip.nested.label == "module",
+           "cross-module generic object literal round-trip")
+    return 0
+}
+
+main()

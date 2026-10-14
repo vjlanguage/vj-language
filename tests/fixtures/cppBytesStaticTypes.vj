@@ -1,0 +1,9 @@
+struct BinaryRecord { body: Bytes; optionalBody: Bytes?; }
+
+func identity(value: Bytes) -> Bytes { return value; }
+async func asyncIdentity(value: Bytes) -> Bytes { return value; }
+async func awaitIdentity(value: Bytes) -> Bytes {
+    return await asyncIdentity(value);
+}
+
+func main() -> int { return 42; }

@@ -1,0 +1,101 @@
+/// Regression for aggregate string fields surviving a native async resume.
+
+import eventLoop from "std.eventLoop";
+import promise from "std.promise";
+import task from "std.task";
+import aggregateHelper from "tests/misc/nativeAggregateAwaitHelper";
+
+struct RuntimeConfig {
+    env: string,
+    rootDir: string,
+    contentDir: string,
+    mediaDir: string,
+    uploadsDir: string,
+    derivedDir: string,
+    dbUrl: string,
+    ready: bool,
+}
+
+func makeConfig() -> RuntimeConfig {
+    return RuntimeConfig {
+        env: "test",
+        rootDir: "/srv/vjblog",
+        contentDir: "/srv/vjblog/content",
+        mediaDir: "/srv/vjblog/media",
+        uploadsDir: "/srv/vjblog/uploads",
+        derivedDir: "/srv/vjblog/derived",
+        dbUrl: "sqlite:/private/tmp/vjblog-benchmark-uQYC5s/runtime/data/vjblog.db",
+        ready: true,
+    };
+}
+
+async func configAfterAwait() -> RuntimeConfig {
+    mut config = makeConfig();
+    let tick = await task.timer(0);
+    config.ready = config.ready && tick == 1;
+    return config;
+}
+
+async func dbUrlAfterAwait() -> string {
+    let config = aggregateHelper.makeConfig();
+    let _ = await task.timer(0);
+    return config.dbUrl;
+}
+
+async func crossModuleConfigAfterAwait() -> string {
+    let config = aggregateHelper.makeConfig();
+    let _ = await task.timer(0);
+    return config.dbUrl;
+}
+
+func main() -> int {
+    let result = configAfterAwait();
+    assert(promise.isPromise(result), "aggregate probe must return a Promise");
+    eventLoop.drainUntilIdle();
+    let config = promise.result(result) as RuntimeConfig;
+    assert(config.env == "test", "first string field must survive async resume");
+    assert(config.rootDir == "/srv/vjblog", "rootDir must survive async resume");
+    assert(config.dbUrl == "sqlite:/private/tmp/vjblog-benchmark-uQYC5s/runtime/data/vjblog.db", "last string field must survive async resume");
+    assert(config.ready, "boolean field must survive async resume");
+    let dbResult = dbUrlAfterAwait();
+    eventLoop.drainUntilIdle();
+    let observedDbUrl = promise.result(dbResult) as string;
+    println(string.concat("OBSERVED=", observedDbUrl));
+    assert(observedDbUrl == "sqlite:/private/tmp/vjblog-benchmark-uQYC5s/runtime/data/vjblog.db",
+        "aggregate string field passed after await must survive");
+    let crossModuleResult = crossModuleConfigAfterAwait();
+    eventLoop.drainUntilIdle();
+    assert((promise.result(crossModuleResult) as string) ==
+        "sqlite:/private/tmp/vjblog-benchmark-uQYC5s/runtime/data/vjblog.db",
+        "cross-module aggregate string field must survive async resume");
+    let returnedAggregate = aggregateHelper.makeConfigAfterAwait();
+    eventLoop.drainUntilIdle();
+    let returnedConfig = promise.result(returnedAggregate) as aggregateHelper.HelperConfig;
+    assert(returnedConfig.dbUrl ==
+        "sqlite:/private/tmp/vjblog-benchmark-uQYC5s/runtime/data/vjblog.db",
+        "async cross-module aggregate return must preserve fields");
+    let healthResult = aggregateHelper.makeLargeHealthAfterAwait();
+    eventLoop.drainUntilIdle();
+    let health = promise.result(healthResult) as aggregateHelper.LargeHealth;
+    assert(health.engine == "sqlite", "large async aggregate engine must survive");
+    assert(health.url == "sqlite:/private/tmp/vjblog-benchmark-uQYC5s/runtime/data/vjblog.db",
+        "large async aggregate URL must survive");
+    assert(health.status == "ok" && health.publishedPostCount == 3,
+        "large async aggregate tail fields must survive");
+    let concurrentOne = aggregateHelper.makeLargeHealthAfterAwait();
+    let concurrentTwo = aggregateHelper.makeLargeHealthAfterAwait();
+    let concurrentThree = aggregateHelper.makeLargeHealthAfterAwait();
+    let concurrentFour = aggregateHelper.makeLargeHealthAfterAwait();
+    eventLoop.drainUntilIdle();
+    assert((promise.result(concurrentOne) as aggregateHelper.LargeHealth).url ==
+        "sqlite:/private/tmp/vjblog-benchmark-uQYC5s/runtime/data/vjblog.db",
+        "first concurrent aggregate must survive");
+    assert((promise.result(concurrentTwo) as aggregateHelper.LargeHealth).status == "ok",
+        "second concurrent aggregate must survive");
+    assert((promise.result(concurrentThree) as aggregateHelper.LargeHealth).schemaVersion == 1,
+        "third concurrent aggregate must survive");
+    assert((promise.result(concurrentFour) as aggregateHelper.LargeHealth).publishedPostCount == 3,
+        "fourth concurrent aggregate must survive");
+    println("NATIVE_STACKLESS_AGGREGATE_STRING_FIELDS_OK");
+    return 0;
+}

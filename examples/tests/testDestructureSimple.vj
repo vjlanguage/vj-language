@@ -1,0 +1,36 @@
+// Simple test for pattern matching with array destructuring
+
+func main() {
+    println("=== Pattern Matching Destructuring Test ===");
+    println("");
+    
+    // Test 1: Simple array destructuring
+    println("Test 1: Array Destructuring");
+    let arr1 = [1, 2, 3];
+    match arr1 {
+        [a, b, c] => {
+            println("Matched array pattern!");
+            println("a =");
+            println(a);
+            println("b =");
+            println(b);
+            println("c =");
+            println(c);
+        }
+        _ => println("No match")
+    }
+    println("");
+    
+    // Test 2: Identifier binding fallback
+    println("Test 2: Array Identifier Binding");
+    let arr2 = [10, 20];
+    match arr2 {
+        x => {
+            println("Bound to x:");
+            println(x);
+        }
+    }
+    println("");
+    
+    println("=== Tests Complete ===");
+}

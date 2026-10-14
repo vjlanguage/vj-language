@@ -1,0 +1,123 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "VEJS",
+  "scopeName": "text.vejs",
+  "patterns": [
+    {
+      "include": "#vejs-comment"
+    },
+    {
+      "include": "#vejs-output-escaped"
+    },
+    {
+      "include": "#vejs-output-raw"
+    },
+    {
+      "include": "#vejs-scriptlet"
+    },
+    {
+      "include": "text.html.basic"
+    }
+  ],
+  "repository": {
+    "vejs-comment": {
+      "name": "comment.block.vejs",
+      "begin": "<%#",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.begin.vejs"
+        }
+      },
+      "end": "%>",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.end.vejs"
+        }
+      }
+    },
+    "vejs-output-escaped": {
+      "name": "meta.embedded.block.vejs.output.escaped",
+      "begin": "<%=",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.begin.vejs"
+        }
+      },
+      "end": "%>",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.end.vejs"
+        }
+      },
+      "contentName": "meta.embedded.inline.vj",
+      "patterns": [
+        {
+          "include": "#vejs-directives"
+        },
+        {
+          "include": "source.vj"
+        }
+      ]
+    },
+    "vejs-output-raw": {
+      "name": "meta.embedded.block.vejs.output.raw",
+      "begin": "<%-",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.begin.vejs"
+        }
+      },
+      "end": "%>",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.end.vejs"
+        }
+      },
+      "contentName": "meta.embedded.inline.vj",
+      "patterns": [
+        {
+          "include": "#vejs-directives"
+        },
+        {
+          "include": "source.vj"
+        }
+      ]
+    },
+    "vejs-scriptlet": {
+      "name": "meta.embedded.block.vejs.scriptlet",
+      "begin": "<%",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.begin.vejs"
+        }
+      },
+      "end": "%>",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.end.vejs"
+        }
+      },
+      "contentName": "meta.embedded.block.vj",
+      "patterns": [
+        {
+          "include": "#vejs-directives"
+        },
+        {
+          "include": "source.vj"
+        }
+      ]
+    },
+    "vejs-directives": {
+      "patterns": [
+        {
+          "match": "\\b(include|layout|slot|end|else|elif)\\b",
+          "name": "keyword.control.vejs"
+        },
+        {
+          "match": "\"[^\"]*\"|'[^']*'",
+          "name": "string.quoted.vejs"
+        }
+      ]
+    }
+  }
+}

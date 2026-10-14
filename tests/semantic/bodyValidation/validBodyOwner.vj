@@ -1,0 +1,14 @@
+import io from "std.io"
+enum Phase { Start, End }
+func score(value: Phase) -> int {
+    return match value { Phase::Start => 7, Phase::End => 7, }
+}
+func apply(callback: func(int) -> int) -> int { return callback(41) }
+func main() -> int {
+    let increment = 1
+    let actual = apply((value) => value + increment)
+    if actual != 42 { io.print("FAIL_CAPTURE"); return -1 }
+    if score(Phase::End) != 7 { io.print("FAIL_MATCH"); return -2 }
+    io.print("BODY_OWNER_PASS")
+    return 0
+}

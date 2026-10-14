@@ -1,0 +1,39 @@
+func returnFromNestedBlock(value: int) -> int {
+    {
+        if value > 0 {
+            return value + 1;
+        }
+    }
+    return -1;
+}
+
+func returnFromLoop(limit: int) -> int {
+    mut index = 0;
+    while index < limit {
+        if index == 2 {
+            return index + 10;
+        }
+        index = index + 1;
+    }
+    return -1;
+}
+
+func returnWithDefer() -> int {
+    mut cleanupCount = 0;
+    defer cleanupCount = cleanupCount + 1;
+    return 5;
+}
+
+func main() -> int {
+    assert(returnFromNestedBlock(3) == 4,
+           "return exits a nested block with its value")
+    assert(returnFromNestedBlock(0) == -1,
+           "nested block return falls through when the condition is false")
+    assert(returnFromLoop(5) == 12,
+           "return exits a loop with its value")
+    assert(returnFromLoop(2) == -1,
+           "loop return falls through when the condition is not reached")
+    assert(returnWithDefer() == 5,
+           "return preserves its value after defer cleanup")
+    return 0;
+}

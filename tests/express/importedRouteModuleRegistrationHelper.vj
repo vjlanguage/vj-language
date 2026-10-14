@@ -1,0 +1,7 @@
+import { App } from "vj-express/app";
+import { getRoute } from "vj-express/appRoutes";
+import { importedHandler } from "./directHandlersImportHelperLib";
+
+export func registerImportedRoute(app: App) -> App {
+    return getRoute(app, "/imported/:id", importedHandler);
+}

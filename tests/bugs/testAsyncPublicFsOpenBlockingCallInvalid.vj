@@ -1,0 +1,11 @@
+/// P3-04 public std.fs open must preserve the blocking diagnostic.
+
+import std.fs as fs
+
+async func invalidPublicBlockingCall() -> any {
+    return fs.open("/tmp/vj-async-open-effect-invalid", "r")
+}
+
+func main() -> int {
+    return 0
+}

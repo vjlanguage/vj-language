@@ -1,0 +1,63 @@
+import json from "std/json";
+import string from "std/string";
+import { Router, createRouter } from "vj-express/routerCore";
+import { addRouteFn } from "vj-express/router";
+import { Request, createRequest } from "vj-express/request";
+import { Response, createResponse, setStatus } from "vj-express/response";
+
+struct App {
+    router: Router,
+    serverId: int,
+    port: int,
+    running: bool,
+    enableLogging: bool,
+    enableCors: bool
+}
+
+func createApp() -> App {
+    return App {
+        router: createRouter(),
+        serverId: 0,
+        port: 0,
+        running: false,
+        enableLogging: false,
+        enableCors: false
+    };
+}
+
+func createUser(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func postRoute(app: App, path: string, handler: func(Request, Response) -> void) -> App {
+    return App {
+        router: addRouteFn(app.router, "POST", path, handler),
+        serverId: app.serverId,
+        port: app.port,
+        running: app.running,
+        enableLogging: app.enableLogging,
+        enableCors: app.enableCors
+    };
+}
+
+func main() -> int {
+    let app = createApp();
+    let routed = postRoute(app, "/api/users", createUser);
+    assert(routed.router.routeCount == 1, "route registration keeps one route");
+
+    let event = "{\"method\":\"POST\",\"uri\":\"/api/users\",\"body\":\"{\\\"name\\\":\\\"Alice\\\"}\",\"conn_id\":5,\"server_id\":0}";
+    let req = createRequest(json.parseObject(event));
+    assert(req.method == "POST", "request keeps method");
+    assert(req.path == "/api/users", "request keeps path");
+    assert(string.len(req.body) == 16, "request keeps body text");
+    assert(req.connId == 5, "request keeps conn_id");
+    assert(req.serverId == 0, "request keeps server_id");
+
+    let res = createResponse(req.serverId, req.connId);
+    let res2 = setStatus(res, 201);
+    assert(res.statusCode == 200, "original response stays unchanged");
+    assert(res2.statusCode == 201, "response status can be updated");
+    assert(res2.connId == 5, "response keeps conn_id");
+    return 0;
+}

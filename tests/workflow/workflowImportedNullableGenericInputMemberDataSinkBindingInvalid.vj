@@ -1,0 +1,12 @@
+import { ImportedEnvelope as Envelope } from "./importedGenericSchema"
+
+struct Order {
+    id: int?,
+}
+
+func release() {
+    input payload: Envelope<Order>;
+    output selected from payload.value.missing;
+    publish payload.value.missing as published;
+    artifact packaged from payload.value.missing;
+}

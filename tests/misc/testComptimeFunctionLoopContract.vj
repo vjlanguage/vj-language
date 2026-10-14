@@ -1,0 +1,15 @@
+func sumTo(limit: int) -> int {
+    mut index = 0;
+    mut total = 0;
+    while index < limit {
+        total += index;
+        index += 1;
+    }
+    return total;
+}
+
+func main() -> int {
+    let result = comptime sumTo(7);
+    assert(result == 21, "comptime while loops preserve mutable state across iterations");
+    return 0;
+}

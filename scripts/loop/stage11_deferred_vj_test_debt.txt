@@ -1,0 +1,19 @@
+# Stage 11 deferred VJ test debt buckets
+# bucket|kind|value
+# kind=file -> exact repository-relative .vj path
+# kind=glob -> repository-relative glob expanded by the checker
+
+historical-repros|glob|tests/bugs/*.vj
+historical-repros|glob|tests/parser/vj/*.vj
+historical-repros|glob|tests/variables/*.vj
+historical-repros|file|tests/module/importTest.vj
+historical-repros|file|tests/module/freshImportTest.vj
+historical-repros|file|tests/semantic/infiniteLoopTest.vj
+
+stress-fixtures|file|tests/express/testStress.vj
+stress-fixtures|file|tests/express/testNestedRouterStressLoop.vj
+
+synthetic-large-files|file|tests/misc/testEdgeLargeFile.vj
+
+scratch-temp|file|tests/express/tmpcheck3.vj
+scratch-temp|file|tests/tmpcheck3.vj

@@ -1,0 +1,10 @@
+import { ServerConfig, Request, serve } from "std.http"
+import { writeStdout } from "intrinsic.io"
+
+async func wrong(request: Request) -> int { return 42 }
+
+async func main() -> int {
+    writeStdout("UNEXPECTED_SIDE_EFFECT")
+    await serve(ServerConfig { host: "127.0.0.1", port: 19473, maxRequestBodyBytes: 1024 }, wrong)
+    return 42
+}

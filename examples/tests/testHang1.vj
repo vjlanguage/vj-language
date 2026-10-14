@@ -1,0 +1,12 @@
+// Test: Just interface and struct (known to work)
+interface Comparable {
+    compare: func(other: int) -> int;
+}
+
+struct Box<T: Comparable> {
+    value: T;
+}
+
+func main() {
+    println("Test 1: interface + struct works");
+}

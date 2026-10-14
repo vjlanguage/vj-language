@@ -1,0 +1,52 @@
+/// P3-05 evidence: HTTP response lifecycle is a closed public enum.
+
+import net from "std/net"
+import { HttpResponseState } from "std/net"
+
+func stateCode(state: HttpResponseState) -> int {
+    return match state {
+        HttpResponseState::Ready => 0,
+        HttpResponseState::Committing => 1,
+        HttpResponseState::Committed => 2,
+        HttpResponseState::Cancelled => 3,
+        HttpResponseState::Failed => 4,
+        HttpResponseState::Invalid => 5,
+    }
+}
+
+func main() -> int {
+    assert(stateCode(HttpResponseState::Ready) == 0,
+           "ready response state discriminant must remain stable")
+    assert(stateCode(HttpResponseState::Committing) == 1,
+           "committing response state discriminant must remain stable")
+    assert(stateCode(HttpResponseState::Committed) == 2,
+           "committed response state discriminant must remain stable")
+    assert(stateCode(HttpResponseState::Cancelled) == 3,
+           "cancelled response state discriminant must remain stable")
+    assert(stateCode(HttpResponseState::Failed) == 4,
+           "failed response state discriminant must remain stable")
+    assert(stateCode(HttpResponseState::Invalid) == 5,
+           "invalid response state discriminant must remain stable")
+
+    assert(net.responseState(91, 1) == HttpResponseState::Invalid,
+           "unknown response identity must be invalid")
+    assert(!net.serverReply(91, 2, 200, "Content-Length: 3\r\n", "ok"),
+           "invalid response content length must fail")
+    assert(net.responseState(91, 2) == HttpResponseState::Failed,
+           "failed response validation must remain observable")
+    assert(net.responseReset(91, 2), "response reset must clear failed state")
+    assert(net.responseState(91, 2) == HttpResponseState::Invalid,
+           "reset response identity must be invalid until a new response begins")
+
+    assert(net.serverReply(91, 3, 201, "Content-Length: 2\r\n", "ok"),
+           "valid response must commit")
+    assert(net.responseState(91, 3) == HttpResponseState::Committed,
+           "successful response must reach committed state")
+    assert(net.responseSent(91, 3),
+           "committed response must preserve responseSent compatibility")
+    assert(!net.serverReply(91, 3, 202, "Content-Length: 3\r\n", "no"),
+           "committed response must reject a second commit")
+    return 0
+}
+
+main()

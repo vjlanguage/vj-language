@@ -1,0 +1,13 @@
+/// P3-04 public std.fs existsResult effect propagation: checked filesystem existence is explicit.
+
+import { Result } from "std.result"
+import std.fs as fs
+
+func main() -> int {
+    let result: Result<bool, object> = fs.existsResult("stdlib/std/fs.vj")
+    return match result {
+        Result::Ok(value) => value ? 0 : 1,
+        Result::Err(_) => 2,
+        _ => 3,
+    }
+}

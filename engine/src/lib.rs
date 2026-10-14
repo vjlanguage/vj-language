@@ -1,0 +1,44 @@
+//! Greenfield VJ compiler and runtime.
+//!
+//! This crate is intentionally independent of the legacy C++/Zig implementation.
+
+pub mod body_analysis;
+pub mod cfg_artifact;
+pub mod cfg_ir;
+pub mod cfg_liveness;
+pub mod checked_program;
+pub mod compilation_identity;
+pub mod constant_analysis;
+pub mod database_runtime;
+pub mod diagnostics;
+pub mod driver;
+pub mod execution;
+pub(crate) mod execution_backend;
+pub mod host;
+pub mod host_event_queue;
+pub(crate) mod host_service_runtime;
+pub(crate) mod http_rate_limit;
+pub mod http_runtime;
+pub(crate) mod lexer;
+pub mod managed_heap;
+pub mod module_analysis;
+pub mod module_graph;
+pub mod module_initialization;
+pub mod multipart_runtime;
+#[cfg(any(feature = "solution-native-baseline", feature = "solution-tiered-jit"))]
+pub(crate) mod native_abi;
+#[cfg(any(feature = "solution-native-baseline", feature = "solution-tiered-jit"))]
+pub(crate) mod native_baseline;
+#[cfg(feature = "solution-native-baseline")]
+pub(crate) mod native_values;
+pub mod resolver;
+pub mod semantic;
+pub mod signatures;
+pub mod source_parser;
+pub mod syntax;
+pub mod type_definitions;
+pub mod type_layout;
+pub mod type_properties;
+pub mod type_resolver;
+pub mod typed_hir;
+pub mod types;

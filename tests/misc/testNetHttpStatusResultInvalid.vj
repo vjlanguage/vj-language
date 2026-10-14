@@ -1,0 +1,17 @@
+/// P3-01 network boundary: transport/URL failure is a typed Err payload,
+/// not the legacy status sentinel 0.
+import { Result } from "std.result"
+import std.net as net
+
+func main() -> int {
+    let result = net.httpStatusResult(":///")
+    return match result {
+        Result::Err(error) =>
+            error.domain == "net" &&
+            error.code == "transport" &&
+            error.operation == "httpStatus" &&
+            error.url == ":///" ? 0 : 1,
+        Result::Ok(_) => 2,
+        _ => 3,
+    }
+}

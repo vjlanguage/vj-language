@@ -1,0 +1,20 @@
+import json from "std.json"
+
+enum GenericPayload<T> {
+    Object(T),
+}
+
+func main() -> int {
+    let objectPayload = GenericPayload::Object({ count: 4, label: "literal" });
+    let parsedPayload = GenericPayload::Object(json.parseValue("{\"count\":6}"));
+
+    assert(match objectPayload {
+        GenericPayload::Object(object) => object.count == 4,
+        _ => false
+    }, "generic enum object literal payload mismatch");
+    assert(match parsedPayload {
+        GenericPayload::Object(object) => object.count == 6,
+        _ => false
+    }, "generic enum JSON payload mismatch");
+    return 0;
+}

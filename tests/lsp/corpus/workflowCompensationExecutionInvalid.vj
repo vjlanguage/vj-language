@@ -1,0 +1,8 @@
+activity undo() effect local {
+    println(2);
+}
+
+func release() {
+    compensate:
+        undo();
+}

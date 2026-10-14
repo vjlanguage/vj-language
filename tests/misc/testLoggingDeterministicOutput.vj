@@ -1,0 +1,72 @@
+/// LT-016.5: deterministic canonical log lines (no timestamps) for test capture.
+import string from "std/string"
+
+func redactFields(fields: object) -> object {
+    let mut out: object = {};
+    if fields.correlationId != null {
+        out.correlationId = fields.correlationId;
+    }
+    if fields.route != null {
+        out.route = fields.route;
+    }
+    if fields.status != null {
+        out.status = fields.status;
+    }
+    if fields.password != null {
+        out.password = "[REDACTED]";
+    }
+    if fields.token != null {
+        out.token = "[REDACTED]";
+    }
+    if fields.apiKey != null {
+        out.apiKey = "[REDACTED]";
+    }
+    return out;
+}
+
+func makeRecord(level: string, logger: string, message: string, fields: object) -> object {
+    return {level: level, logger: logger, message: message, fields: redactFields(fields)};
+}
+
+func formatServerAdmitted(record: object) -> string {
+    let fields = record.fields as object;
+    assert(fields.token == "[REDACTED]", "token must be redacted before format");
+    assert(fields.correlationId == "req-1", "correlation");
+    assert(fields.route == "/users", "route");
+    assert(fields.status == 200, "status");
+    return "info|server|request admitted|correlationId=req-1;route=/users;status=200;token=[REDACTED];";
+}
+
+func formatServerAuth(record: object) -> string {
+    let fields = record.fields as object;
+    assert(fields.password == "[REDACTED]", "password must be redacted before format");
+    assert(fields.correlationId == "req-2", "correlation");
+    assert(fields.route == "/login", "route");
+    assert(fields.status == 401, "status");
+    return "error|server|auth failed|correlationId=req-2;password=[REDACTED];route=/login;status=401;";
+}
+
+func formatGameMissing(record: object) -> string {
+    let fields = record.fields as object;
+    assert(fields.apiKey == "[REDACTED]", "apiKey must be redacted before format");
+    return "warn|game|asset missing|apiKey=[REDACTED];";
+}
+
+func main() -> int {
+    let admitted = makeRecord("info", "server", "request admitted", {correlationId: "req-1", route: "/users", status: 200, token: "secret-session"});
+    let authFailed = makeRecord("error", "server", "auth failed", {correlationId: "req-2", route: "/login", status: 401, password: "hunter2"});
+    let missing = makeRecord("warn", "game", "asset missing", {apiKey: "cloud-key"});
+    let line1 = formatServerAdmitted(admitted);
+    let line2 = formatServerAuth(authFailed);
+    let line3 = formatGameMissing(missing);
+    // Emit golden lines for machine-checked stdout capture (no clocks).
+    assert(string.len(line1) > 0, "admitted line present");
+    assert(string.len(line2) > 0, "auth line present");
+    assert(string.len(line3) > 0, "game line present");
+    println(line1);
+    println(line2);
+    println(line3);
+    return 0;
+}
+
+main();

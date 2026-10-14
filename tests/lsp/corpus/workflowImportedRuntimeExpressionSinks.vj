@@ -1,0 +1,7 @@
+import { makeValue } from "./workflowImportedScalarHelper"
+
+func release() {
+    output result from makeValue();
+    publish makeValue() as published;
+    artifact packaged from makeValue();
+}

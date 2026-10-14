@@ -1,0 +1,12 @@
+struct Item { value: int; }
+
+func items() -> [Item] {
+    mut result: [Item] = [];
+    result.append(Item { value: 42 });
+    return result;
+}
+
+func main() -> int {
+    let result = items();
+    return result[0].value;
+}

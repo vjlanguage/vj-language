@@ -1,0 +1,15 @@
+func identity<T>(value: T) -> T {
+    return value;
+}
+
+func selectPair<T, U>(callback: func(left: T, right: U) -> string, left: T, right: U) -> string {
+    return callback(left, right);
+}
+
+func main() -> int {
+    let render = (left: int, right: string) => identity<string>(right);
+    let result = selectPair<int, string>(render, 7, "heterogeneous");
+    assert(result == "heterogeneous",
+           "heterogeneous generic closure preserves the selected string value")
+    return 0;
+}

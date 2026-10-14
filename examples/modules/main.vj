@@ -1,0 +1,10 @@
+// Working module example
+import std.io
+import std.math.{ PI, E, sin }
+
+func main() {
+    println("=== Module System Demo ===")
+    println("PI = " + str(PI))
+    println("E = " + str(E))
+    println("sin(PI/2) = " + str(sin(PI / 2.0)))
+}

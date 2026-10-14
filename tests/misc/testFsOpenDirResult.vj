@@ -1,0 +1,27 @@
+/// P3-01 filesystem resource boundary: openDirResult returns a usable handle.
+import fs from "std.fs"
+import { Result } from "std.result"
+
+func main() -> int {
+    let path = fs.tempDirChecked("vj-open-dir-result-")
+    let success: Result<any, object> = fs.openDirResult(path)
+    let observed = false
+    match success {
+        Result::Ok(handle) => {
+            assert(fs.isDirHandle(handle), "openDirResult must return a directory handle")
+            assert(fs.isOpen(handle), "openDirResult handle must be open")
+            assert(fs.close(handle), "openDirResult handle must close")
+            observed = true
+        },
+        Result::Err(error) => {
+            assert(false, "existing temporary directory must open successfully")
+        },
+        _ => {
+            assert(false, "openDirResult must produce a Result variant")
+        }
+    }
+    assert(observed, "openDirResult success must be observed")
+    assert(fs.deleteChecked(path), "temporary directory cleanup must succeed")
+    print("FS_OPEN_DIR_RESULT_OK")
+    return 0
+}

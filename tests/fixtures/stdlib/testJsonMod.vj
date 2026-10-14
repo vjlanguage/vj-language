@@ -1,0 +1,29 @@
+/// NON-GA QUARANTINE: internal fixture module.
+/// Fixture-only exports in this file stay outside public stdlib entrypoints and the Stage 9 GA naming scope.
+export struct Container {
+    data: string
+}
+
+export func makeContainer(d: string) -> Container {
+    return Container { data: d };
+}
+
+export func getRoutes(c: Container) -> string {
+    let data = c.data;
+    let start_tag = "\"routes\":";
+    let end_tag = ",\"count\":";
+    let start_idx = string.indexOf(data, start_tag);
+    let end_idx = string.indexOf(data, end_tag);
+    if start_idx < 0 || end_idx <= start_idx {
+        return "[]";
+    }
+    let start_pos = start_idx + string.len(start_tag);
+    return string.substring(data, start_pos, end_idx);
+}
+
+export func matchItem(c: Container) -> bool {
+    let data = c.data;
+    let inner = Container { data: data };
+    let routes = getRoutes(inner);
+    return routes != "[]";
+}

@@ -1,0 +1,13 @@
+# Entry to be added to github-linguist's languages.yml
+# Submit as part of a PR to https://github.com/github-linguist/linguist
+#
+# Reference: https://github.com/github-linguist/linguist/blob/main/lib/linguist/languages.yml
+
+VJ:
+  type: programming
+  color: "#4B8BBE"
+  extensions:
+    - ".vj"
+  tm_scope: source.vj
+  ace_mode: text
+  language_id: 1234567890   # Will be assigned by linguist maintainers

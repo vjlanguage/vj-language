@@ -1,0 +1,153 @@
+import string from "std/string";
+import { App, appWithRouteRuntime, createApp } from "vj-express/app";
+import { dispatchRequest } from "vj-express/appServer";
+import { Request } from "vj-express/request";
+import { Response } from "vj-express/response";
+import { HttpError } from "vj-express/middlewareCore";
+import {
+    Router, createRouter, mountedRouterCount, mountedRouterNestedMountCountAt,
+    mountedRouterPrefixAt, mountedRouterRouteCountAt, mountedRouterRouteStartAt
+} from "vj-express/routerCore";
+import { addRouteFn, routerUseErrorMiddleware, routerUseMiddleware, useRouter } from "vj-express/router";
+import { middlewareMergePrefixedChildBeforeBase, middlewareMergeWithPrefix } from "vj-express/middlewareChainCore";
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected, label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func makeHttpEvent(method: string, path: string) -> string {
+    return "{\"type\":\"http\",\"method\":\"" + method + "\",\"uri\":\"" + path + "\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}";
+}
+
+mut usersListCalls = 0;
+mut usersGetCalls = 0;
+mut apiHealthCalls = 0;
+mut apiMiddlewareCalls = 0;
+mut apiFailCalls = 0;
+mut apiErrorCalls = 0;
+mut usersListBaseUrl = "__unset__";
+mut usersGetBaseUrl = "__unset__";
+mut apiHealthBaseUrl = "__unset__";
+mut apiErrorCode = "__unset__";
+
+func usersListHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    usersListCalls = usersListCalls + 1;
+    usersListBaseUrl = req.baseUrl;
+}
+
+func usersGetHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    usersGetCalls = usersGetCalls + 1;
+    usersGetBaseUrl = req.baseUrl;
+}
+
+func apiHealthHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    apiHealthCalls = apiHealthCalls + 1;
+    apiHealthBaseUrl = req.baseUrl;
+}
+
+func apiFailHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    apiFailCalls = apiFailCalls + 1;
+    throw "api rebuild failure";
+}
+
+func apiErrorHandler(err: HttpError, req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    apiErrorCalls = apiErrorCalls + 1;
+    apiErrorCode = err.code;
+}
+
+func apiMiddleware(req: Request, res: Response, next: func() -> void) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    apiMiddlewareCalls = apiMiddlewareCalls + 1;
+    next();
+}
+
+func createUsersRouter() -> Router {
+    mut router = createRouter();
+    let router2 = addRouteFn(router, "GET", "/list", usersListHandler);
+    let router3 = addRouteFn(router2, "GET", "/fail", apiFailHandler);
+    return addRouteFn(router3, "GET", "/:id", usersGetHandler);
+}
+
+func createApiRouter() -> Router {
+    mut router = createRouter();
+    let users = createUsersRouter();
+    router = useRouter(router, "/users", users);
+    router = routerUseMiddleware(router, "", apiMiddleware);
+    router = routerUseErrorMiddleware(router, "/users", apiErrorHandler);
+    return addRouteFn(router, "GET", "/health", apiHealthHandler);
+}
+
+func rebuildLikeMount(app: App, mergedRouter: Router, child: Router) -> App {
+    let mergedMiddleware = middlewareMergeWithPrefix(app.middleware, "/api", child.middleware);
+    let mergedErrorMiddleware = middlewareMergePrefixedChildBeforeBase(app.errorMiddleware, "/api", child.errorMiddleware);
+    return appWithRouteRuntime(app, mergedRouter, mergedMiddleware, mergedErrorMiddleware);
+}
+
+func main() -> int {
+    let app = createApp();
+    let api = createApiRouter();
+    let mergedRouter = useRouter(app.router, "/api", api);
+    let rebuilt = rebuildLikeMount(app, mergedRouter, api);
+    expectEqualInt("rebuilt app mount count", mountedRouterCount(rebuilt.router), 1);
+    expectEqual("rebuilt app mount prefix", mountedRouterPrefixAt(rebuilt.router, 0), "/api");
+    expectEqualInt("rebuilt app mount route start", mountedRouterRouteStartAt(rebuilt.router, 0), 0);
+    expectEqualInt("rebuilt app mount route count", mountedRouterRouteCountAt(rebuilt.router, 0), 4);
+    expectEqualInt("rebuilt app nested mount count", mountedRouterNestedMountCountAt(rebuilt.router, 0), 1);
+    expectEqualInt("rebuilt app route count", rebuilt.router.count, 4);
+
+    usersListCalls = 0;
+    usersGetCalls = 0;
+    apiHealthCalls = 0;
+    apiMiddlewareCalls = 0;
+    apiFailCalls = 0;
+    apiErrorCalls = 0;
+    usersListBaseUrl = "__unset__";
+    usersGetBaseUrl = "__unset__";
+    apiHealthBaseUrl = "__unset__";
+    apiErrorCode = "__unset__";
+
+    mut handled = dispatchRequest(rebuilt, makeHttpEvent("GET", "/api/users/list"));
+    expectTrue("rebuilt app list dispatch returns", handled);
+    expectEqualInt("rebuilt app imported middleware runs for list path", apiMiddlewareCalls, 1);
+    expectEqualInt("rebuilt app imported list handler runs once", usersListCalls, 1);
+    expectEqual("rebuilt app imported list keeps base_url", usersListBaseUrl, "/api/users");
+
+    handled = dispatchRequest(rebuilt, makeHttpEvent("GET", "/api/users/123"));
+    expectTrue("rebuilt app nested dispatch returns", handled);
+    expectEqualInt("rebuilt app imported middleware runs for nested path", apiMiddlewareCalls, 2);
+    expectEqualInt("rebuilt app nested handler runs once", usersGetCalls, 1);
+    expectEqual("rebuilt app nested route keeps base_url", usersGetBaseUrl, "/api/users");
+
+    handled = dispatchRequest(rebuilt, makeHttpEvent("GET", "/api/health"));
+    expectTrue("rebuilt app sibling dispatch returns", handled);
+    expectEqualInt("rebuilt app imported middleware runs for sibling path", apiMiddlewareCalls, 3);
+    expectEqualInt("rebuilt app sibling handler runs once", apiHealthCalls, 1);
+    expectEqual("rebuilt app sibling route keeps base_url", apiHealthBaseUrl, "/api");
+
+    handled = dispatchRequest(rebuilt, makeHttpEvent("GET", "/api/users/fail"));
+    expectTrue("rebuilt app imported error dispatch returns", handled);
+    expectEqualInt("rebuilt app imported middleware runs for fail path", apiMiddlewareCalls, 4);
+    expectEqualInt("rebuilt app imported fail handler runs once", apiFailCalls, 1);
+    expectEqualInt("rebuilt app imported error middleware runs once", apiErrorCalls, 1);
+    expectEqual("rebuilt app imported error middleware receives route failure code", apiErrorCode, "ROUTE_HANDLER_RUNTIME_ERROR");
+    return 0;
+}

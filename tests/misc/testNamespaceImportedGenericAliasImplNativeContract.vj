@@ -1,0 +1,10 @@
+import genericModule from "./genericImplModuleHelper"
+
+func main() -> int {
+    let box: genericModule.BoxAlias<int> = genericModule.buildBox(7)
+    assert(box.convert<int>(9) == 9, "namespace imported alias explicit method mismatch")
+    assert(box.convert() == 7, "namespace imported alias default method mismatch")
+    return 0
+}
+
+main()

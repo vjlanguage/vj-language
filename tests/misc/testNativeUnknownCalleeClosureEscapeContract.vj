@@ -1,0 +1,24 @@
+/// VJ - Closure escape through an unknown callable parameter
+
+type Callback = func(int) -> int;
+type Forwarder = func(Callback) -> Callback;
+
+func identity(callback: Callback) -> Callback {
+    return callback;
+}
+
+func forwardThroughUnknown(caller: Forwarder, callback: Callback) -> Callback {
+    return caller(callback);
+}
+
+func makeAdder(offset: int) -> Callback {
+    return (value: int) => value + offset;
+}
+
+func main() -> int {
+    let callback = makeAdder(7);
+    let escaped = forwardThroughUnknown(identity, callback);
+    assert(escaped(5) == 12,
+           "closure passed through unknown callable parameter must remain alive");
+    return 0;
+}

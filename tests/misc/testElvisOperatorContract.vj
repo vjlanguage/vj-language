@@ -1,0 +1,12 @@
+func main() -> int {
+    let fromNull = null ?: 2
+    assert(fromNull == 2, "null ?: value selects the right-hand side")
+
+    let fromValue = 11 ?: 0
+    assert(fromValue == 11, "non-null ?: value keeps the left-hand side")
+
+    let zero = 0 ?: 9
+    assert(zero == 0, "zero is not nullish under ?:")
+
+    return 0
+}

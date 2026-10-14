@@ -1,0 +1,15 @@
+export struct ImportedNullableUnionBox<T> {
+    value: T? | string,
+}
+
+export func makeImportedNullableUnionBoxInt() -> ImportedNullableUnionBox<int> {
+    return ImportedNullableUnionBox { value: 41 };
+}
+
+export func makeImportedNullableUnionBoxNull() -> ImportedNullableUnionBox<int> {
+    return ImportedNullableUnionBox { value: null };
+}
+
+export func makeImportedNullableUnionBoxString() -> ImportedNullableUnionBox<int> {
+    return ImportedNullableUnionBox { value: "ok" };
+}

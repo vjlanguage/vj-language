@@ -1,0 +1,7 @@
+func secretValue() -> int {
+    return 7
+}
+
+export func publicValue() -> int {
+    return secretValue()
+}

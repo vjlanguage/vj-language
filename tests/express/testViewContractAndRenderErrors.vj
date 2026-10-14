@@ -1,0 +1,115 @@
+/// Regression: app-level view contract and structured template render errors stay stable.
+
+import json from "std/json";
+import {
+    App,
+    createApp,
+    getViewExtension,
+    getViewsDir,
+    isViewCacheEnabled,
+    setAppLocal,
+    setViewCacheEnabled,
+    setViewExtension,
+    setViewsDir
+} from "vj-express/app";
+import {
+    Response,
+    createResponse,
+    setLocal
+} from "vj-express/response";
+import {
+    renderAppTemplateLayoutResult,
+    renderAppTemplateResult
+} from "vj-express/viewSupport";
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func baseApp() -> App {
+    let app0 = createApp();
+    let app1 = setViewsDir(app0, "tests/express/fixtures/views");
+    let app2 = setViewExtension(app1, ".tpl");
+    let app3 = setViewCacheEnabled(app2, false);
+    return setAppLocal(setAppLocal(app3, "brand", "VJ Express"), "theme", "linen");
+}
+
+func baseRes(serverId: int, connId: int) -> Response {
+    return setLocal(createResponse(serverId, connId), "title", "Commercial Ready");
+}
+
+func testViewContractHelpers() -> void {
+    let app = baseApp();
+    expectEqual("view contract exposes configured views dir", getViewsDir(app), "tests/express/fixtures/views");
+    expectEqual("view contract exposes configured extension", getViewExtension(app), ".tpl");
+    expectTrue("view contract exposes cache toggle", !isViewCacheEnabled(app));
+}
+
+func testAppTemplateResultUsesAppViewContract() -> void {
+    let app = baseApp();
+    let res = baseRes(6, 1);
+    let result = renderAppTemplateResult(app, res, "greeting", "{}");
+
+    expectTrue("appTemplateResult succeeds for configured view", result.ok);
+    expectEqual("appTemplateResult renders merged locals", result.body, "<h1>VJ Express</h1><p>Commercial Ready</p><span>linen</span>\n");
+    expectEqual("appTemplateResult resolves configured path", result.resolvedPath, "tests/express/fixtures/views/greeting.tpl");
+}
+
+func testAppTemplateResultAcceptsNativeObjectData() -> void {
+    let app = baseApp();
+    let res = baseRes(6, 5);
+    let data = json.object();
+    let _ = json.objectSet(data, "brand", "NativeBrand");
+    let result = renderAppTemplateResult(app, res, "greeting", data);
+
+    expectTrue("appTemplateResult accepts native object data", result.ok);
+    expectEqual("appTemplateResult keeps response/app locals with native object data", result.body, "<h1>NativeBrand</h1><p>Commercial Ready</p><span>linen</span>\n");
+}
+
+func testAppTemplateLayoutResultUsesAppViewContract() -> void {
+    let app = baseApp();
+    let res = baseRes(6, 2);
+    let result = renderAppTemplateLayoutResult(app, res, "layout", "content", "{}");
+
+    expectTrue("appTemplateLayoutResult succeeds for configured layout", result.ok);
+    expectEqual(
+        "appTemplateLayoutResult renders merged locals",
+        result.body,
+        "<html><body><header>VJ Express</header><main>Commercial Ready</main>\n<footer>linen</footer></body></html>\n"
+    );
+    expectEqual("appTemplateLayoutResult resolves content path", result.resolvedPath, "tests/express/fixtures/views/content.tpl");
+}
+
+func testAppTemplateResultReportsMissingView() -> void {
+    let app = baseApp();
+    let res = baseRes(6, 3);
+    let result = renderAppTemplateResult(app, res, "missing_view", "{}");
+
+    expectTrue("appTemplateResult fails for missing view", !result.ok);
+    expectEqual("missing view error code is stable", result.errorCode, "VIEW_NOT_FOUND");
+    expectEqual("missing view resolved path is reported", result.resolvedPath, "tests/express/fixtures/views/missing_view.tpl");
+}
+
+func testAppTemplateLayoutResultReportsMissingLayout() -> void {
+    let app = baseApp();
+    let res = baseRes(6, 4);
+    let result = renderAppTemplateLayoutResult(app, res, "missing_layout", "content", "{}");
+
+    expectTrue("appTemplateLayoutResult fails for missing layout", !result.ok);
+    expectEqual("missing layout error code is stable", result.errorCode, "LAYOUT_NOT_FOUND");
+    expectEqual("missing layout path is reported", result.resolvedPath, "tests/express/fixtures/views/missing_layout.tpl");
+}
+
+func main() -> int {
+    testViewContractHelpers();
+    testAppTemplateResultUsesAppViewContract();
+    testAppTemplateResultAcceptsNativeObjectData();
+    testAppTemplateLayoutResultUsesAppViewContract();
+    testAppTemplateResultReportsMissingView();
+    testAppTemplateLayoutResultReportsMissingLayout();
+    return 0;
+}

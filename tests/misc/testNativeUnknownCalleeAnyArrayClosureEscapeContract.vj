@@ -1,0 +1,36 @@
+/// VJ - Any callback-array aggregate escape through an unknown callable parameter
+
+type Callback = func(int) -> int;
+struct CallbackBatch {
+    callbacks: [Callback],
+}
+type DynamicForwarder = func(any) -> any;
+
+func identityDynamic(value: any) -> any {
+    return value;
+}
+
+func forwardDynamic(caller: DynamicForwarder, value: any) -> any {
+    return caller(value);
+}
+
+func makeBatch(offset: int) -> CallbackBatch {
+    return CallbackBatch {
+        callbacks: [
+            (value: int) => value + offset,
+            (value: int) => value + offset + 1,
+        ],
+    };
+}
+
+func main() -> int {
+    let batch = makeBatch(7);
+    let dynamic: any = batch;
+    let escapedDynamic = forwardDynamic(identityDynamic, dynamic);
+    let escaped: CallbackBatch = escapedDynamic as CallbackBatch;
+    assert(escaped.callbacks[0](5) == 12,
+           "any callback array must preserve its first closure after transport");
+    assert(escaped.callbacks[1](5) == 13,
+           "any callback array must preserve its second closure after transport");
+    return 0;
+}

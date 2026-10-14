@@ -1,0 +1,18 @@
+func makeOffset(value: int) -> int {
+    return value + 8
+}
+
+func main() -> int {
+    let scalarValue = comptime (6 * 7)
+    let functionValue = comptime makeOffset(34)
+    let nestedValues = comptime [1 + 1, comptime (3 * 4), 5]
+    let configValue = comptime ({ retries: 2 + 1, enabled: true })
+
+    assert(scalarValue == 42, "comptime scalar expression materializes before runtime")
+    assert(functionValue == 42, "comptime pure function result materializes before runtime")
+    assert(nestedValues[0] == 2 && nestedValues[1] == 12 && nestedValues[2] == 5,
+        "nested comptime expressions materialize inside aggregates")
+    assert(configValue.retries == 3 && configValue.enabled,
+        "comptime object aggregate materializes named fields")
+    return 0
+}

@@ -1,0 +1,17 @@
+import http from "std.http"
+import socket from "std.socket"
+
+func main() -> int {
+    let serverId: int = http.listen("http://127.0.0.1:0")
+    assert(serverId >= 0, "http.listen should return a library server id")
+
+    assert(!socket.isListener(serverId), "HTTP server id must not be a TcpListener")
+    assert(!socket.isConnection(serverId), "HTTP server id must not be a TcpConnection")
+    assert(!socket.isUdpSocket(serverId), "HTTP server id must not be a UdpSocket")
+    assert(!socket.close(serverId), "socket.close must reject HTTP server ids")
+    assert(socket.localPort(serverId) < 0, "localPort must reject HTTP server ids")
+    assert(socket.acceptTcp(serverId, 0) == null, "acceptTcp must reject HTTP server ids")
+
+    assert(http.stop(serverId), "http.stop owns HTTP server lifecycle")
+    return 0
+}

@@ -1,0 +1,81 @@
+/// VJ - Native nested closure capture type contract
+/// Covers scalar, string, array, dynamic object, and typed struct slot state.
+
+import string from "std.string"
+
+struct CounterState {
+    count: int,
+}
+
+func makeFloatCounter() -> func() -> int {
+    let mut total = 1.5
+    return () => {
+        total = total + 1.5
+        if total == 3.0 {
+            return 1
+        }
+        return 0
+    }
+}
+
+func makeStringCounter(prefix: string) -> func() -> func() -> int {
+    return () => {
+        let mut label = prefix
+        return () => {
+            label = string.concat(label, "x")
+            return string.len(label)
+        }
+    }
+}
+
+func makeArrayCounter(seed: int) -> func(int) -> func(int) -> int {
+    return (step: int) => {
+        let mut values = [seed + step]
+        return (value: int) => {
+            values[0] = values[0] + value
+            return values[0]
+        }
+    }
+}
+
+func makeObjectCounter(seed: int) -> func(int) -> func(int) -> int {
+    return (step: int) => {
+        let mut state = { count: seed + step }
+        return (value: int) => {
+            state.count = state.count + value
+            return state.count
+        }
+    }
+}
+
+func makeStructCounter(seed: int) -> func(int) -> func(int) -> int {
+    return (step: int) => {
+        let mut state = CounterState { count: seed + step }
+        return (value: int) => {
+            state.count = state.count + value
+            return state.count
+        }
+    }
+}
+
+func main() -> int {
+    let floatCounter = makeFloatCounter()
+    assert(floatCounter() == 1, "mutable float capture preserves first slot update")
+
+    let stringCounter = makeStringCounter("ab")()
+    assert(stringCounter() == 3, "mutable string capture preserves first slot update")
+    assert(stringCounter() == 4, "mutable string capture preserves slot state")
+
+    let arrayCounter = makeArrayCounter(10)(2)
+    assert(arrayCounter(3) == 15, "mutable array capture preserves first slot update")
+    assert(arrayCounter(4) == 19, "mutable array capture preserves slot state")
+
+    let objectCounter = makeObjectCounter(10)(2)
+    assert(objectCounter(3) == 15, "dynamic object capture preserves first field update")
+    assert(objectCounter(4) == 19, "dynamic object capture preserves field state")
+
+    let structCounter = makeStructCounter(10)(2)
+    assert(structCounter(3) == 15, "typed struct capture preserves first field update")
+    assert(structCounter(4) == 19, "typed struct capture preserves field state")
+    return 0
+}

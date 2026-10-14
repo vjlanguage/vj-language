@@ -1,0 +1,20 @@
+import reflect from "std.reflect";
+
+export func choose(value: int) -> string {
+    return "int"
+}
+
+export func choose(value: string) -> string {
+    return "string"
+}
+
+func main() {
+    assert(choose(1) == "int", "int overload must be selected")
+    assert(choose("x") == "string", "string overload must be selected")
+    let integerValue: int = 1
+    let stringValue: string = "x"
+    assert(choose(integerValue) == "int", "typed integer overload must be selected")
+    assert(choose(stringValue) == "string", "typed string overload must be selected")
+    assert(reflect.functionCandidateCount("choose") == 2,
+           "reflection must preserve both named overload candidates")
+}

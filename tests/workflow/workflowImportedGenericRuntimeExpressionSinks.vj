@@ -1,0 +1,8 @@
+import { identity } from "./importedGenericRuntimeSinkHelper"
+
+func release() {
+    output result from identity<int>(7);
+    publish identity<float>(2.5) as floatPublished;
+    artifact boolPackaged from identity<bool>(true);
+    output textResult from identity<string>("hello");
+}

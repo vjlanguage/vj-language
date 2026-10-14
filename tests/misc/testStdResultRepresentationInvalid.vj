@@ -1,0 +1,12 @@
+/// Negative P3-01 representation fixture: a constructor payload must match
+/// the applied canonical Result success type.
+
+import { Result } from "std.result"
+
+func invalidResult() -> Result<int, string> {
+    return Result::Ok("not-an-int")
+}
+
+func main() -> int {
+    return 0
+}

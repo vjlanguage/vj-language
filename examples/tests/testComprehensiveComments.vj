@@ -1,0 +1,25 @@
+/**
+ * Comprehensive comment test
+ */
+func test1() {
+    // Top-level line comment
+    // Inside comment 1
+    // Inside comment 2
+    let x = 10;
+    let y = 20;
+}
+
+/**
+ * Function with docstring
+ */
+func test2() {
+    // Mixed comments before function
+    let z = 30;
+}
+
+/** Block comment */
+func test3() {
+    // Line comment
+    // Inside line comment
+    println("test");
+}

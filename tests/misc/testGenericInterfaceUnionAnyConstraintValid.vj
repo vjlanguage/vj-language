@@ -1,0 +1,28 @@
+interface Comparable {
+    func compare(other: Comparable) -> int;
+}
+
+interface Hashable {
+    func hash() -> int;
+}
+
+interface Composite<T: (Comparable | Hashable | any) = int, U = string> {
+    func accept(value: T) -> U;
+}
+
+struct ConcreteComposite {}
+
+impl Composite<int, string> for ConcreteComposite {
+    func accept(value: int) -> string {
+        return "accepted"
+    }
+}
+
+func main() -> int {
+    let composite: Composite<int> = ConcreteComposite {}
+    assert(composite.accept(7) == "accepted",
+           "generic interface union-any constraint preserves default return type")
+    return 0;
+}
+
+main()

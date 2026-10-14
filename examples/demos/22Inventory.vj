@@ -1,0 +1,107 @@
+// Inventory Management System
+// Demonstrates item tracking and stock management
+
+struct Item {
+    id: int,
+    quantity: int,
+    reorderPoint: int
+}
+
+func createItem(id: int, quantity: int, reorderPoint: int) -> Item {
+    return Item {
+        id: id,
+        quantity: quantity,
+        reorderPoint: reorderPoint
+    }
+}
+
+func addStock(item: Item, amount: int) -> Item {
+    return Item {
+        id: item.id,
+        quantity: item.quantity + amount,
+        reorderPoint: item.reorderPoint
+    }
+}
+
+func removeStock(item: Item, amount: int) -> Item {
+    if amount > item.quantity {
+        println("Not enough stock")
+        return item
+    }
+    
+    return Item {
+        id: item.id,
+        quantity: item.quantity - amount,
+        reorderPoint: item.reorderPoint
+    }
+}
+
+func needsReorder(item: Item) -> bool {
+    return item.quantity <= item.reorderPoint
+}
+
+func isOutOfStock(item: Item) -> bool {
+    return item.quantity == 0
+}
+
+func getStockStatus(item: Item) -> string {
+    if isOutOfStock(item) {
+        return "Out of Stock"
+    } else if needsReorder(item) {
+        return "Low Stock"
+    } else {
+        return "In Stock"
+    }
+}
+
+func calculateTotalValue(item: Item, price: int) -> int {
+    return item.quantity * price
+}
+
+func main() {
+    println("Inventory Management Demo")
+    println("")
+    
+    // Create items
+    let mut item1 = createItem(101, 50, 10)
+    let mut item2 = createItem(102, 5, 10)
+    let mut item3 = createItem(103, 0, 5)
+    
+    // Item 1 - In stock
+    println(item1.id)
+    println(item1.quantity)
+    println(getStockStatus(item1))
+    println(needsReorder(item1))
+    println("")
+    
+    // Item 2 - Low stock
+    println(item2.id)
+    println(item2.quantity)
+    println(getStockStatus(item2))
+    println(needsReorder(item2))
+    println("")
+    
+    // Item 3 - Out of stock
+    println(item3.id)
+    println(item3.quantity)
+    println(getStockStatus(item3))
+    println(isOutOfStock(item3))
+    println("")
+    
+    // Add stock
+    item1 = addStock(item1, 20)
+    println(item1.quantity)
+    println("")
+    
+    // Remove stock
+    item1 = removeStock(item1, 30)
+    println(item1.quantity)
+    println("")
+    
+    // Calculate value
+    let value = calculateTotalValue(item1, 25)
+    println(value)
+    
+    println("")
+    println("Completed successfully")
+}

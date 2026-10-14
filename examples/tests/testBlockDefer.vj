@@ -1,0 +1,85 @@
+// Block-Level Defer Test - VJ Language Feature Demo
+func testSimpleBlock() {
+    print("=== Simple Block Defer ===\n");
+    print("Before block\n");
+    {
+        defer print("Block defer executed\n");
+        print("Inside block\n");
+    }
+    print("After block\n");
+    print("\n");
+}
+
+func testMultipleBlocks() {
+    print("=== Multiple Blocks ===\n");
+    {
+        defer print("First block cleanup\n");
+        print("First block\n");
+    }
+    {
+        defer print("Second block cleanup\n");
+        print("Second block\n");
+    }
+    print("\n");
+}
+
+func testDeeplyNested() {
+    print("=== Deeply Nested Blocks ===\n");
+    defer print("Function defer\n");
+    print("Level 0\n");
+    {
+        defer print("Level 1 defer\n");
+        print("Level 1\n");
+        {
+            defer print("Level 2 defer\n");
+            print("Level 2\n");
+            {
+                defer print("Level 3 defer\n");
+                print("Level 3\n");
+            }
+            print("Back to Level 2\n");
+        }
+        print("Back to Level 1\n");
+    }
+    print("Back to Level 0\n");
+    print("\n");
+}
+
+func testMultipleDefersPerBlock() {
+    print("=== Multiple Defers Per Block ===\n");
+    {
+        defer print("Block defer 1\n");
+        defer print("Block defer 2\n");
+        defer print("Block defer 3\n");
+        print("Inside block with 3 defers\n");
+    }
+    print("After block\n");
+    print("\n");
+}
+
+func testDeferWithControlFlow() {
+    print("=== Defer with Control Flow ===\n");
+    let x = 5;
+    if x > 3 {
+        defer print("If-block cleanup\n");
+        print("Inside if block\n");
+    }
+    print("After if\n");
+    print("\n");
+}
+
+func main() {
+    print("=======================================================\n");
+    print("    VJ Language: Block-Level Defer Demonstration\n");
+    print("=======================================================\n\n");
+    testSimpleBlock();
+    testMultipleBlocks();
+    testDeeplyNested();
+    testMultipleDefersPerBlock();
+    testDeferWithControlFlow();
+    print("=======================================================\n");
+    print("    All Block-Level Defer Tests Completed!\n");
+    print("=======================================================\n");
+}
+
+main();

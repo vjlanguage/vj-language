@@ -1,0 +1,280 @@
+/// Standard library Collections module
+/// Provides HashMap, HashSet, and Vector data structures
+/// Values are stored as strings; use json module for complex data
+
+// ============================================================================
+// Typed value collections
+// ============================================================================
+// These APIs preserve VJ values instead of converting them to strings. Handles
+// use the integer ABI for compatibility, but live typed-map handles are
+// recognized by runtime introspection as `map`. Generation tags ensure bare
+// small integers do not collide with live Map/Set slots.
+export func typedMapNew() -> int {
+    return _typed_map_new();
+}
+
+export func typedMapSet(id: int, key: any, value: any) -> bool {
+    return _typed_map_set(id, key, value);
+}
+
+export func typedMapGet(id: int, key: any) -> any {
+    return _typed_map_get(id, key);
+}
+
+/// Presence-aware lookup: `[found, value]`.
+/// `found == false` means the key is absent (value is then `null`).
+/// `found == true` means the key is present even when value is `null`.
+/// Product iteration:
+/// `for entry in typedMapEntries(id) { let pair = entry as [any]; ... }`
+/// (`Entries` is `[any]`, so narrow each pair before indexing).
+export func typedMapTryGet(id: int, key: any) -> [any] {
+    if (!_typed_map_has(id, key)) {
+        return [false, null];
+    }
+    return [true, _typed_map_get(id, key)];
+}
+
+/// Return the stored value when present; otherwise `defaultValue` (no insert).
+export func typedMapGetOr(id: int, key: any, defaultValue: any) -> any {
+    if (_typed_map_has(id, key)) {
+        return _typed_map_get(id, key);
+    }
+    return defaultValue;
+}
+
+export func typedMapHas(id: int, key: any) -> bool {
+    return _typed_map_has(id, key);
+}
+
+export func typedMapRemove(id: int, key: any) -> bool {
+    return _typed_map_remove(id, key);
+}
+
+/// Canonical length name (same as `typedMapSize`).
+export func typedMapLen(id: int) -> int {
+    return _typed_map_size(id);
+}
+
+export func typedMapSize(id: int) -> int {
+    return _typed_map_size(id);
+}
+
+export func typedMapKeys(id: int) -> [any] {
+    return _typed_map_keys(id);
+}
+
+export func typedMapValues(id: int) -> [any] {
+    return _typed_map_values(id);
+}
+
+export func typedMapEntries(id: int) -> [any] {
+    return _typed_map_entries(id);
+}
+
+export func typedMapClear(id: int) -> bool {
+    return _typed_map_clear(id);
+}
+
+export func typedMapFree(id: int) -> bool {
+    return _typed_map_free(id);
+}
+
+export func typedMapEqual(leftId: int, rightId: int) -> bool {
+    return _typed_map_equal(leftId, rightId);
+}
+
+export func typedSetNew() -> int {
+    return _typed_set_new();
+}
+
+export func typedSetAdd(id: int, value: any) -> bool {
+    return _typed_set_add(id, value);
+}
+
+export func typedSetHas(id: int, value: any) -> bool {
+    return _typed_set_has(id, value);
+}
+
+export func typedSetRemove(id: int, value: any) -> bool {
+    return _typed_set_remove(id, value);
+}
+
+/// Canonical length name (same as `typedSetSize`).
+/// Product iteration: `for value in typedSetValues(id) { ... }`.
+export func typedSetLen(id: int) -> int {
+    return _typed_set_size(id);
+}
+
+export func typedSetSize(id: int) -> int {
+    return _typed_set_size(id);
+}
+
+export func typedSetValues(id: int) -> [any] {
+    return _typed_set_values(id);
+}
+
+export func typedSetClear(id: int) -> bool {
+    return _typed_set_clear(id);
+}
+
+export func typedSetFree(id: int) -> bool {
+    return _typed_set_free(id);
+}
+
+export func typedSetEqual(leftId: int, rightId: int) -> bool {
+    return _typed_set_equal(leftId, rightId);
+}
+
+// ============================================================================
+// HashMap - Key/Value store (string keys, string values)
+// ============================================================================
+/// Create a new HashMap, returns handle ID
+export func mapNew() -> int {
+    return _map_new();
+}
+
+/// Set a key-value pair in the map
+export func mapSet(id: int, key: string, value: string) -> bool {
+    return _map_set(id, key, value);
+}
+
+/// Get value by key (returns "" if not found)
+export func mapGet(id: int, key: string) -> string {
+    return _map_get(id, key);
+}
+
+/// Check if key exists in the map
+export func mapHas(id: int, key: string) -> bool {
+    return _map_has(id, key);
+}
+
+/// Remove a key from the map
+export func mapRemove(id: int, key: string) -> bool {
+    return _map_remove(id, key);
+}
+
+/// Get number of entries in the map
+export func mapSize(id: int) -> int {
+    return _map_size(id);
+}
+
+/// Get all keys as JSON array string
+export func mapKeys(id: int) -> string {
+    return _map_keys(id);
+}
+
+/// Get all values as JSON array string
+export func mapValues(id: int) -> string {
+    return _map_values(id);
+}
+
+/// Remove all entries from the map
+export func mapClear(id: int) -> bool {
+    return _map_clear(id);
+}
+
+/// Free the map and release its handle
+export func mapFree(id: int) -> bool {
+    return _map_free(id);
+}
+
+// ============================================================================
+// HashSet - Unique string collection
+// ============================================================================
+/// Create a new HashSet, returns handle ID
+export func setNew() -> int {
+    return _set_new();
+}
+
+/// Add a value to the set (returns false if already present)
+export func setAdd(id: int, value: string) -> bool {
+    return _set_add(id, value);
+}
+
+/// Check if value exists in the set
+export func setHas(id: int, value: string) -> bool {
+    return _set_has(id, value);
+}
+
+/// Remove a value from the set
+export func setRemove(id: int, value: string) -> bool {
+    return _set_remove(id, value);
+}
+
+/// Get number of elements in the set
+export func setSize(id: int) -> int {
+    return _set_size(id);
+}
+
+/// Get all values as JSON array string
+export func setValues(id: int) -> string {
+    return _set_values(id);
+}
+
+/// Remove all elements from the set
+export func setClear(id: int) -> bool {
+    return _set_clear(id);
+}
+
+/// Free the set and release its handle
+export func setFree(id: int) -> bool {
+    return _set_free(id);
+}
+
+// ============================================================================
+// Vector - Dynamic array of strings
+// ============================================================================
+/// Create a new Vector, returns handle ID
+export func vecNew() -> int {
+    return _vec_new();
+}
+
+/// Push a value to the end of the vector
+export func vecPush(id: int, value: string) -> bool {
+    return _vec_push(id, value);
+}
+
+/// Pop the last value from the vector (returns "" if empty)
+export func vecPop(id: int) -> string {
+    return _vec_pop(id);
+}
+
+/// Get value at index (returns "" if out of bounds)
+export func vecGet(id: int, index: int) -> string {
+    return _vec_get(id, index);
+}
+
+/// Set value at index
+export func vecSet(id: int, index: int, value: string) -> bool {
+    return _vec_set(id, index, value);
+}
+
+/// Get number of elements in the vector
+export func vecSize(id: int) -> int {
+    return _vec_size(id);
+}
+
+/// Remove element at index (shifts remaining elements)
+export func vecRemove(id: int, index: int) -> bool {
+    return _vec_remove(id, index);
+}
+
+/// Remove all elements from the vector
+export func vecClear(id: int) -> bool {
+    return _vec_clear(id);
+}
+
+/// Check if vector contains a value
+export func vecContains(id: int, value: string) -> bool {
+    return _vec_contains(id, value);
+}
+
+/// Get current capacity of the vector
+export func vecCapacity(id: int) -> int {
+    return _vec_capacity(id);
+}
+
+/// Free the vector and release its handle
+export func vecFree(id: int) -> bool {
+    return _vec_free(id);
+}

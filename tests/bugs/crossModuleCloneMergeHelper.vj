@@ -1,0 +1,11 @@
+export func buildCloneSource() -> any {
+    return {nested: {count: 1}, items: [{value: "source"}]};
+}
+
+export func buildMergeBase() -> any {
+    return {name: "base", nested: {left: 1}, items: [{value: "base"}]};
+}
+
+export func buildMergeOverride() -> any {
+    return {name: "override", nested: {right: 2}};
+}

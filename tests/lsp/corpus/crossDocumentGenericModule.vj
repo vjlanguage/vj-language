@@ -1,0 +1,13 @@
+export struct RemoteBox<T> {
+    value: T,
+}
+
+impl<T> RemoteBox<T> {
+    func get() -> T {
+        return self.value;
+    }
+}
+
+export func makeRemoteBox() -> RemoteBox<int> {
+    return RemoteBox { value: 0 };
+}

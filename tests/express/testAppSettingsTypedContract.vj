@@ -1,0 +1,33 @@
+/// Regression: App.settings should keep a native-value contract.
+
+import json from "std/json";
+import { createApp, getSetting, getSettingValue, isViewCacheEnabled, setSetting, setViewCacheEnabled } from "vj-express/app";
+import { enableGzip } from "vj-express/appSupport";
+import string from "std/string";
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func main() -> int {
+    let app0 = createApp();
+    let app1 = setSetting(app0, "mode", "strict");
+    let app2 = setSetting(app1, "view_engine", json.parseObject("{\"ext\":\".tpl\",\"cache\":true}"));
+    let app3 = setViewCacheEnabled(app2, false);
+    let app4 = enableGzip(app3, 7);
+
+    expectEqual("getSetting reads string value", getSetting(app1, "mode"), "strict");
+    expectEqual("getSettingValue reads native object value", json.stringifyValue(getSettingValue(app2, "view_engine")), "{\"ext\":\".tpl\",\"cache\":true}");
+    expectTrue("setSetting keeps original immutable", json.stringifyValue(app0.settings) == "{}");
+    expectTrue("later setting keeps earlier key", getSetting(app2, "mode") == "strict");
+    expectTrue("view cache flag keeps native bool setting", json.nodeType(getSettingValue(app3, "view_cache")) == "boolean");
+    expectTrue("view cache helper reads native bool setting", !isViewCacheEnabled(app3));
+    expectTrue("gzip level keeps native number setting", json.nodeType(getSettingValue(app4, "gzip_level")) == "number");
+    expectEqual("gzip level helper stores the configured value", json.stringifyValue(getSettingValue(app4, "gzip_level")), string.str(7));
+    return 0;
+}
+

@@ -1,0 +1,15 @@
+func makeObject() -> object {
+    return {count: 10};
+}
+
+activity touch() effect local {
+    println("touch");
+}
+
+func release() {
+    let mut values = makeObject();
+    parallel:
+        values.count = 7;
+        touch;
+    output invalid from values;
+}

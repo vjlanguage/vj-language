@@ -1,0 +1,26 @@
+/// P3-01 filesystem resource boundary: closeResult preserves invalid handles.
+import fs from "std.fs"
+import { Result } from "std.result"
+import json from "std.json"
+
+func main() -> int {
+    let result: Result<bool, object> = fs.closeResult(42)
+    match result {
+        Result::Ok(value) => {
+            assert(false, "an integer must not produce Result::Ok")
+        },
+        Result::Err(error) => {
+            assert(json.objectGetString(error as any, "domain") == "fs",
+                   "error domain must be stable")
+            assert(json.objectGetString(error as any, "operation") == "close",
+                   "error operation must be stable")
+            assert(json.objectGetString(error as any, "code") == "invalidHandle",
+                   "error code must be stable")
+        },
+        _ => {
+            assert(false, "closeResult must produce a Result variant")
+        }
+    }
+    print("FS_CLOSE_RESULT_INVALID_OK")
+    return 0
+}

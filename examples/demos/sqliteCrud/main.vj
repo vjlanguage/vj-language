@@ -1,0 +1,196 @@
+// SQLite CRUD Demo — Article Database
+// Demonstrates Create / Read / Update / Delete using std.db (SQLite backend)
+//
+// Run:  vj run main.vj
+//       vj examples/demos/sqliteCrud/main.vj
+
+import db from "std.db"
+import fs from "std.fs"
+
+// ============================================================================
+// Helpers
+// ============================================================================
+
+func printRow(rows: int) {
+    let id      = db.getInt(rows, 0)
+    let title   = db.getStr(rows, 1)
+    let author  = db.getStr(rows, 2)
+    let published = db.getInt(rows, 4)
+    let views   = db.getInt(rows, 5)
+    mut status  = "draft"
+    if published == 1 {
+        status = "published"
+    }
+    println("  [" + str(id) + "] " + title + " | " + author + " | " + status + " | views=" + str(views))
+}
+
+func printAll(conn: int) {
+    let rows = db.query(conn, "SELECT id, title, author, content, published, views FROM articles ORDER BY id")
+    if rows == -1 {
+        println("  ERROR: " + db.error(conn))
+        return
+    }
+    mut count = 0
+    while db.next(rows) {
+        printRow(rows)
+        count = count + 1
+    }
+    db.resultFree(rows)
+    println("  (" + str(count) + " rows)")
+}
+
+// ============================================================================
+// Main
+// ============================================================================
+
+func main() {
+    println("========================================")
+    println("  VJ SQLite CRUD Demo — Article Database")
+    println("========================================")
+
+    // ------------------------------------------------------------------
+    // Connect (file-based — persists as articles.db next to this script)
+    // ------------------------------------------------------------------
+    let conn = db.connect("sqlite:" + fs.scriptDir() + "/articles.db")
+    if conn == -1 {
+        println("ERROR: could not connect to SQLite")
+        return
+    }
+    println("\n[0] Connected — SQLite " + db.version(conn))
+
+    // ------------------------------------------------------------------
+    // Schema
+    // ------------------------------------------------------------------
+    println("\n[1] Creating table 'articles'...")
+    db.exec(conn,
+        "CREATE TABLE IF NOT EXISTS articles (" +
+        "  id        INTEGER PRIMARY KEY AUTOINCREMENT," +
+        "  title     TEXT    NOT NULL," +
+        "  author    TEXT    NOT NULL," +
+        "  content   TEXT," +
+        "  published INTEGER NOT NULL DEFAULT 0," +
+        "  views     INTEGER NOT NULL DEFAULT 0" +
+        ")"
+    )
+    println("    Table ready.")
+
+    // ------------------------------------------------------------------
+    // CREATE
+    // ------------------------------------------------------------------
+    println("\n[2] CREATE — inserting articles...")
+
+    db.execParams(conn,
+        "INSERT INTO articles (title, author, content, published) VALUES (?, ?, ?, ?)",
+        ["Introduction to VJ Language", "Alice", "VJ is a high-performance script language.", 1]
+    )
+    println("    Inserted #" + str(db.lastInsertId(conn)) + ": Introduction to VJ Language")
+
+    db.execParams(conn,
+        "INSERT INTO articles (title, author, content, published) VALUES (?, ?, ?, ?)",
+        ["Building a Web Server in VJ", "Bob", "In this tutorial we build an HTTP server.", 1]
+    )
+    println("    Inserted #" + str(db.lastInsertId(conn)) + ": Building a Web Server in VJ")
+
+    db.execParams(conn,
+        "INSERT INTO articles (title, author, content, published) VALUES (?, ?, ?, ?)",
+        ["SQLite Integration Guide", "Alice", "How to use the VJ stdlib db module.", 1]
+    )
+    println("    Inserted #" + str(db.lastInsertId(conn)) + ": SQLite Integration Guide")
+
+    db.execParams(conn,
+        "INSERT INTO articles (title, author, content, published) VALUES (?, ?, ?, ?)",
+        ["Draft: JIT Compilation Deep Dive", "Charlie", "Work in progress.", 0]
+    )
+    println("    Inserted #" + str(db.lastInsertId(conn)) + ": Draft: JIT Compilation Deep Dive")
+
+    db.execParams(conn,
+        "INSERT INTO articles (title, author, content, published) VALUES (?, ?, ?, ?)",
+        ["VJ Performance Benchmarks", "Bob", "Comparing VJ to Lua, Python and JS.", 1]
+    )
+    println("    Inserted #" + str(db.lastInsertId(conn)) + ": VJ Performance Benchmarks")
+
+    // ------------------------------------------------------------------
+    // READ — all
+    // ------------------------------------------------------------------
+    println("\n[3] READ — all articles:")
+    printAll(conn)
+
+    // ------------------------------------------------------------------
+    // READ — filtered
+    // ------------------------------------------------------------------
+    println("\n[4] READ — published articles by Alice:")
+    let rowsAlice = db.queryParams(conn,
+        "SELECT id, title, author, content, published, views FROM articles WHERE author = ? AND published = 1 ORDER BY id",
+        ["Alice"]
+    )
+    if rowsAlice == -1 {
+        println("  ERROR: " + db.error(conn))
+    } else {
+        while db.next(rowsAlice) {
+            printRow(rowsAlice)
+        }
+        db.resultFree(rowsAlice)
+    }
+
+    // ------------------------------------------------------------------
+    // UPDATE
+    // ------------------------------------------------------------------
+    println("\n[5] UPDATE — increment views for article #1, publish draft #4...")
+
+    db.execParams(conn,
+        "UPDATE articles SET views = views + ? WHERE id = ?",
+        [42, 1]
+    )
+    println("    views += 42 for article #1")
+
+    db.execParams(conn,
+        "UPDATE articles SET published = 1, title = ? WHERE id = ?",
+        ["JIT Compilation Deep Dive", 4]
+    )
+    println("    Published article #4 with new title")
+
+    println("\n[5b] State after UPDATE:")
+    printAll(conn)
+
+    // ------------------------------------------------------------------
+    // DELETE
+    // ------------------------------------------------------------------
+    println("\n[6] DELETE — remove article #5...")
+    db.execParams(conn, "DELETE FROM articles WHERE id = ?", [5])
+    println("    Article #5 deleted.")
+
+    // ------------------------------------------------------------------
+    // TRANSACTION — rollback demo
+    // ------------------------------------------------------------------
+    println("\n[7] TRANSACTION — rollback demo...")
+    db.begin(conn)
+    db.execParams(conn,
+        "INSERT INTO articles (title, author, content, published) VALUES (?, ?, ?, ?)",
+        ["Tx: will be rolled back", "Dave", "Temporary.", 1]
+    )
+    println("    Inserted Dave's article inside transaction...")
+    db.rollback(conn)
+    println("    Rolled back — Dave's article was NOT committed.")
+
+    // Committed transaction
+    println("    Committing Eve's article...")
+    db.begin(conn)
+    db.execParams(conn,
+        "INSERT INTO articles (title, author, content, published) VALUES (?, ?, ?, ?)",
+        ["Committed: VJ Roadmap 2026", "Eve", "The official roadmap.", 1]
+    )
+    db.commit(conn)
+    println("    Committed successfully.")
+
+    // ------------------------------------------------------------------
+    // Final state
+    // ------------------------------------------------------------------
+    println("\n[8] READ — final state:")
+    printAll(conn)
+
+    // ------------------------------------------------------------------
+    // Cleanup
+    // ------------------------------------------------------------------
+    db.close(conn)
+    println("\n[Done] Connection closed.")
+}

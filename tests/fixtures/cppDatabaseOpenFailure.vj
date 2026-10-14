@@ -1,0 +1,7 @@
+import db from "std.db"
+import output from "std.io"
+async func main() -> int {
+    let database = await db.open("sqlite:/definitelyMissingVjDirectory/database.db")
+    output.print("unexpectedSideEffect")
+    return 42
+}

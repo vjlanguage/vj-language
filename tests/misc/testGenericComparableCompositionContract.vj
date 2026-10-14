@@ -1,0 +1,14 @@
+interface Comparable {
+    func compare(other: Comparable) -> int;
+}
+
+func less<T: Comparable>(left: T, right: T) -> bool {
+    return left < right;
+}
+
+func main() -> int {
+    assert(less<int>(2, 7), "generic comparable should order ascending integers");
+    assert(!less<int>(7, 2), "generic comparable should reject descending integers");
+    assert(less<float>(1.5, 2.5), "generic comparable should order ascending floats");
+    return 0;
+}

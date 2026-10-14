@@ -1,0 +1,7 @@
+func makeObject() -> object {
+    return {value: 7};
+}
+
+func release() {
+    output invalid from makeObject().value + true;
+}

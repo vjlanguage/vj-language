@@ -1,0 +1,9 @@
+interface InvalidNullableContract<T: int? = bool> {
+    func accept(value: T) -> int;
+}
+
+func main() -> int {
+    return 0;
+}
+
+main()

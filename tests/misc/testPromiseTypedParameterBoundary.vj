@@ -1,0 +1,37 @@
+import promise from "std.promise";
+import eventLoop from "std.eventLoop";
+
+mut reactionEntries = 0;
+
+func typedReaction(value: string) -> int {
+    reactionEntries = reactionEntries + 1;
+    return 42;
+}
+
+func main() -> int {
+    let rejected = promise.then(promise.resolve(7), typedReaction, null);
+    let recovered = promise.catchError(rejected, (reason: any) => {
+        assert(reason != null, "type rejection preserves an observable reason");
+        assert(reactionEntries == 0, "invalid reaction must reject before body entry");
+        return 17;
+    });
+    eventLoop.drainUntilIdle();
+    assert(promise.state(rejected) == "rejected", "argument mismatch rejects the derived promise");
+    assert(reactionEntries == 0, "type rejection has no reaction body effects");
+    assert(promise.state(recovered) == "fulfilled", "catch handler recovers from type rejection");
+    assert(promise.result(recovered) == 17, "catch handler supplies the recovery value");
+    let valid = promise.then(promise.resolve("valid"), typedReaction, null);
+    eventLoop.drainUntilIdle();
+    assert(promise.state(valid) == "fulfilled", "valid reaction still fulfills after rejection");
+    assert(promise.result(valid) == 42, "valid reaction returns its result");
+    assert(reactionEntries == 1, "only the valid reaction entered");
+    let created = promise.create((resolve: any, reject: any) => { resolve(29); });
+    let finalized = promise.finallyDo(created, () => { return null; });
+    eventLoop.drainUntilIdle();
+    assert(promise.isPromise(created), "constructor returns a Promise value, not an integer");
+    assert(promise.state(finalized) == "fulfilled", "finally preserves the Promise handle");
+    assert(promise.result(finalized) == 29, "finally preserves the fulfilled value");
+    return 0;
+}
+
+main();

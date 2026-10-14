@@ -1,0 +1,7 @@
+func addOne(value: int) -> int {
+    return value + 1;
+}
+
+func main() -> int {
+    return addOne(41);
+}

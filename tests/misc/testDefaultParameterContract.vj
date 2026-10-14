@@ -1,0 +1,24 @@
+import array from "std.array"
+
+func addWithDefault(base: int, extra: int = 7) -> int {
+    return base + extra;
+}
+
+func inspectDefaults(options: any = {retries: 3, tags: ["vj", "lang"]}) -> int {
+    return 5;
+}
+
+func countAfterDefault(offset: int = 10, values: any...) -> int {
+    return offset + array.len(values as [any]);
+}
+
+func main() -> int {
+    let lambdaDefault = (value: int = 9) => value;
+    assert(addWithDefault(5) == 12, "omitted scalar default should be materialized");
+    assert(addWithDefault(5, 2) == 7, "explicit argument should override the default");
+    assert(inspectDefaults() == 5, "nested object and array defaults should execute");
+    assert(countAfterDefault() == 10, "default before empty varargs should execute");
+    assert(countAfterDefault(4, "a", "b") == 6, "explicit fixed and variadic arguments should retain their positions");
+    assert(lambdaDefault() == 9, "lambda default should use the shared parameter contract");
+    return 0;
+}

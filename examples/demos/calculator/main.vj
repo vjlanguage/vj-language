@@ -1,0 +1,142 @@
+// main.vj — Multi-file calculator demo
+// Entry point that imports mathOps, formatHelpers, and standard library modules.
+//
+// Build and run (module imports are resolved automatically):
+//   vj build --run main.vj
+//
+// Or build to bytecode bundle:
+//   vj build -o calculator.vjbc main.vj
+//
+// Or build native executable:
+//   vj build -o calculator main.vj
+//   vj build --target linux-x64 -o calculator main.vj
+
+import { add, subtract, multiply, divide, modulo, abs, power } from "./mathOps"
+import { printSeparator, printHeader, printResult, printKv, printKvStr, printKvFloat } from "./formatHelpers"
+
+// Standard library imports
+import std.math as math
+import std.string as string
+import std.array as arr
+import std.io as stdio
+
+func main() {
+    printHeader("VJ Multi-File Calculator Demo");
+
+    // --- Basic arithmetic ---
+    printHeader("Basic Arithmetic");
+
+    let a = 42;
+    let b = 13;
+
+    printResult("42 + 13 =", add(a, b));
+    printResult("42 - 13 =", subtract(a, b));
+    printResult("42 * 13 =", multiply(a, b));
+    printResult("42 / 13 =", divide(a, b));
+    printResult("42 % 13 =", modulo(a, b));
+
+    // --- Powers ---
+    printHeader("Powers");
+
+    printResult("2 ^ 0 =", power(2, 0));
+    printResult("2 ^ 1 =", power(2, 1));
+    printResult("2 ^ 8 =", power(2, 8));
+    printResult("2 ^ 10 =", power(2, 10));
+    printResult("3 ^ 5 =", power(3, 5));
+
+    // --- Absolute value ---
+    printHeader("Absolute Value");
+
+    printResult("abs(42) =", abs(42));
+    printResult("abs(-42) =", abs(0 - 42));
+    printResult("abs(0) =", abs(0));
+
+    // --- Chained operations ---
+    printHeader("Chained Operations");
+
+    let x = add(multiply(3, 4), subtract(10, 3));
+    printResult("3*4 + (10-3) =", x);
+
+    let y = power(add(2, 3), 2);
+    printResult("(2+3)^2 =", y);
+
+    let z = divide(multiply(100, abs(0 - 7)), add(1, 6));
+    printResult("100*abs(-7) / (1+6) =", z);
+
+    // --- Edge cases ---
+    printHeader("Edge Cases");
+
+    printResult("0 / 0 =", divide(0, 0));
+    printResult("10 % 0 =", modulo(10, 0));
+    printResult("5 ^ 0 =", power(5, 0));
+
+    // --- std.math ---
+    printHeader("std.math: Constants & Functions");
+
+    printKvFloat("PI", math.PI);
+    printKvFloat("E", math.E);
+    printKvFloat("sqrt(2)", math.sqrt(2.0));
+    printKvFloat("sqrt(144)", math.sqrt(144.0));
+    printKvFloat("sin(PI/2)", math.sin(math.PI / 2.0));
+    printKvFloat("cos(0)", math.cos(0.0));
+    printKvFloat("floor(3.7)", math.floor(3.7));
+    printKvFloat("ceil(3.2)", math.ceil(3.2));
+    printKvFloat("ln(E)", math.ln(math.E));
+    printKvFloat("log10(1000)", math.log10(1000.0));
+
+    // --- std.string ---
+    printHeader("std.string: String Operations");
+
+    let greeting = "hello, calculator!";
+    printKvStr("original", greeting);
+    printKvStr("toUpper", string.toUpper(greeting));
+    printKv("len", string.len(greeting));
+    printKvStr("concat result", string.concat("result = ", string.str(add(21, 21))));
+
+    // --- std.array ---
+    printHeader("std.array: Array Operations");
+
+    // Build array: [5, 2, 8, 1, 9]
+    let nums = arr.push(arr.push(arr.push(arr.push(arr.push([], 5), 2), 8), 1), 9);
+
+    printKv("length", arr.len(nums));
+    printKv("  [0]", arr.getAt(nums, 0));
+    printKv("  [1]", arr.getAt(nums, 1));
+    printKv("  [2]", arr.getAt(nums, 2));
+    printKv("  [3]", arr.getAt(nums, 3));
+    printKv("  [4]", arr.getAt(nums, 4));
+
+    // Pop removes last element
+    arr.pop(nums);
+    printKv("after pop length", arr.len(nums));
+    printKv("  [0]", arr.getAt(nums, 0));
+    printKv("  [1]", arr.getAt(nums, 1));
+    printKv("  [2]", arr.getAt(nums, 2));
+    printKv("  [3]", arr.getAt(nums, 3));
+
+    // Sort ascending
+    arr.sort(nums);
+    printHeader("std.array: After Sort");
+    printKv("  [0]", arr.getAt(nums, 0));
+    printKv("  [1]", arr.getAt(nums, 1));
+    printKv("  [2]", arr.getAt(nums, 2));
+    printKv("  [3]", arr.getAt(nums, 3));
+
+    // Reverse
+    arr.reverse(nums);
+    printHeader("std.array: After Reverse");
+    printKv("  [0]", arr.getAt(nums, 0));
+    printKv("  [1]", arr.getAt(nums, 1));
+    printKv("  [2]", arr.getAt(nums, 2));
+    printKv("  [3]", arr.getAt(nums, 3));
+
+    // --- std.io ---
+    printHeader("std.io: I/O Functions");
+
+    stdio.println("  Direct stdio.println call works.");
+    stdio.flush();
+
+    printSeparator();
+    println("Demo complete.");
+    printSeparator();
+}

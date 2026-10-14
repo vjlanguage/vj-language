@@ -1,0 +1,11 @@
+/// P3-04 public std.net httpGet must preserve the blocking diagnostic.
+
+import std.net as net
+
+async func invalidPublicBlockingCall() -> string {
+    return net.httpGet("http://127.0.0.1:18127/body")
+}
+
+func main() -> int {
+    return 0
+}

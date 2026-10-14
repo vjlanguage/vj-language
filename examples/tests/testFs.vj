@@ -1,0 +1,111 @@
+import fs from "std.fs";
+
+// Test file system functions directly (native functions are global)
+
+func main() {
+    println("=== Testing File System Native Functions ===\n");
+    
+    // Test 1: Write and read file
+    println("Test 1: Write and read file");
+    let testFile = "testFs_output.txt";
+    let content = "Hello, VJ File System!";
+    
+    let writeOk = fs.write(testFile, content);
+    if (writeOk) {
+        println("  ✓ File written successfully");
+        
+        let readContent = fs.read(testFile);
+        println("  Read back: " + readContent);
+        println("  ✓ File read successfully");
+    } else {
+        println("  ✗ Failed to write file");
+    }
+    
+    // Test 2: Check file existence
+    println("\nTest 2: Check file existence");
+    let exists = fs.exists(testFile);
+    if (exists) {
+        println("  ✓ File exists: " + testFile);
+    } else {
+        println("  ✗ File should exist");
+    }
+    
+    // Test 3: Append to file
+    println("\nTest 3: Append to file");
+    let appendOk = fs.append(testFile, "\nAppended line.");
+    if (appendOk) {
+        println("  ✓ Appended to file");
+        let newContent = fs.read(testFile);
+        println("  New content: " + newContent);
+    }
+    
+    // Test 4: Get file size
+    println("\nTest 4: Get file size");
+    let size = fs.fileSize(testFile);
+    println("  File size: " + str(size) + " bytes");
+    
+    // Test 5: Check file type
+    println("\nTest 5: Check file type");
+    let isFile = fs.isFile(testFile);
+    if (isFile) {
+        println("  ✓ is_file() returns true");
+    }
+    
+    let isDir = fs.isDir(testFile);
+    if (!isDir) {
+        println("  ✓ is_dir() returns false for file");
+    }
+    
+    // Test 6: Create and test directory
+    println("\nTest 6: Directory operations");
+    let testDir = "test_directory";
+    
+    let mkdirOk = fs.mkdir(testDir);
+    if (mkdirOk) {
+        println("  ✓ Directory created: " + testDir);
+        
+        let dirExists = fs.exists(testDir);
+        let dirIsDir = fs.isDir(testDir);
+        if (dirExists && dirIsDir) {
+            println("  ✓ Directory exists and is recognized as directory");
+        }
+    }
+    
+    // Test 7: Copy file
+    println("\nTest 7: Copy file");
+    let copyFile = "testFs_copy.txt";
+    let copyOk = fs.copyFile(testFile, copyFile);
+    if (copyOk) {
+        println("  ✓ File copied to: " + copyFile);
+    }
+    
+    // Test 8: Get current directory
+    println("\nTest 8: Current directory");
+    let cwd = fs.cwd();
+    println("  Current directory: " + cwd);
+    
+    // Test 9: Read directory
+    println("\nTest 9: Read directory contents");
+    let files = fs.listDir(".");
+    println("  Files in current directory: " + str(len(files)));
+    if (len(files) > 0) {
+        println("  ✓ read_dir() works - found " + str(len(files)) + " items");
+    }
+    
+    // Test 10: Rename file
+    println("\nTest 10: Rename file");
+    let newName = "testFs_renamed.txt";
+    let renameOk = fs.rename(copyFile, newName);
+    if (renameOk) {
+        println("  ✓ File renamed to: " + newName);
+    }
+    
+    // Cleanup
+    println("\nCleaning up test files...");
+    fs.delete(testFile);
+    fs.delete(newName);
+    fs.delete(testDir);
+    println("  ✓ Cleanup complete");
+    
+    println("\n=== File System Tests Complete ===");
+}

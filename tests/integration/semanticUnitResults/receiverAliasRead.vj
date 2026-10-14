@@ -1,0 +1,13 @@
+import io from "std.io"
+import strings from "std.string"
+func main() -> int {
+    let counter = Counter { value: 41 }
+    io.print("RECEIVER_ALIAS_" + strings.fromInt(counter.readBoth()))
+    return 0
+}
+struct Counter {
+    value: int
+    func readBoth(self: Counter) -> int {
+        return self.value + this.value
+    }
+}

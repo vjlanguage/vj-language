@@ -1,0 +1,12 @@
+/// P3-04 public std.fs.readChecked effect propagation: checked host reads are blocking.
+
+import std.fs as fs
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-std-fs-read-checked-effect-", ".tmp")
+    assert(fs.writeChecked(path, "checked read"), "the temporary file must be written")
+    let content = fs.readChecked(path)
+    assert(content == "checked read", "readChecked must return the real file contents")
+    assert(fs.deleteChecked(path), "the temporary file must be removed")
+    return 0
+}

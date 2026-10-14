@@ -1,0 +1,90 @@
+import db from "std.db";
+import string from "std.string";
+import clock from "std.clock";
+import { BlogConfig } from "vjblog/config/app";
+import schema from "vjblog/src/db/schema";
+
+func execute(conn: int, sql: string) -> bool {
+    return db.exec(conn, sql) >= 0;
+}
+
+func fixtureAdminPasswordHash(conn: int) -> string {
+    let rows = db.query(conn, "SELECT value FROM vjblog_test_fixture_seed WHERE key = 'admin_password_hash'");
+    if rows == -1 {
+        return "";
+    }
+
+    mut passwordHash = "";
+    if db.next(rows) {
+        passwordHash = db.getStr(rows, 0);
+    }
+    db.resultFree(rows);
+    return passwordHash;
+}
+
+func ensureFixtureSeed(conn: int) -> bool {
+    let tableReady = execute(conn,
+        "CREATE TABLE IF NOT EXISTS vjblog_test_fixture_seed (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+    );
+    let seedReady = db.exec(conn,
+        "INSERT OR IGNORE INTO vjblog_test_fixture_seed (key, value) " +
+        "SELECT 'admin_password_hash', password_hash FROM users WHERE username = 'admin'"
+    ) >= 0;
+    return tableReady && seedReady && string.len(fixtureAdminPasswordHash(conn)) > 0;
+}
+
+func restoreFixtureAdmin(conn: int) -> bool {
+    let passwordHash = fixtureAdminPasswordHash(conn);
+    if string.len(passwordHash) == 0 {
+        return false;
+    }
+    return db.execParams(conn,
+        "INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)",
+        ["admin", passwordHash, "admin"]
+    ) >= 0;
+}
+
+export func resetDatabase(config: BlogConfig) -> bool {
+    let startedAt = clock.monotonicTimeMilliseconds();
+    let conn = db.connect(config.dbUrl);
+    if conn == -1 {
+        return false;
+    }
+
+    if !ensureFixtureSeed(conn) || !execute(conn, "BEGIN IMMEDIATE") {
+        db.close(conn);
+        return false;
+    }
+
+    let cleared =
+        execute(conn, "DELETE FROM post_preview_tokens") &&
+        execute(conn, "DELETE FROM page_revisions") &&
+        execute(conn, "DELETE FROM post_revisions") &&
+        execute(conn, "DELETE FROM comments") &&
+        execute(conn, "DELETE FROM contact_messages") &&
+        execute(conn, "DELETE FROM sessions") &&
+        execute(conn, "DELETE FROM post_categories") &&
+        execute(conn, "DELETE FROM post_tags") &&
+        execute(conn, "DELETE FROM media") &&
+        execute(conn, "DELETE FROM pages") &&
+        execute(conn, "DELETE FROM posts") &&
+        execute(conn, "DELETE FROM categories") &&
+        execute(conn, "DELETE FROM tags") &&
+        execute(conn, "DELETE FROM site_settings") &&
+        execute(conn, "DELETE FROM users") &&
+        restoreFixtureAdmin(conn) &&
+        execute(conn, "COMMIT");
+
+    if !cleared {
+        let _ = execute(conn, "ROLLBACK");
+    }
+    db.close(conn);
+
+    if !cleared {
+        return false;
+    }
+    let bootstrapped = schema.schemaBootstrap(config.dbUrl);
+    let elapsedMs = clock.monotonicTimeMilliseconds() - startedAt;
+    print(string.concat("[TIMING] reset_database elapsed_ms=", string.str(elapsedMs)));
+    return bootstrapped;
+}

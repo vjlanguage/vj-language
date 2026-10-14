@@ -1,0 +1,11 @@
+struct Payload {
+    value: int,
+}
+
+func makePayload() -> Payload {
+    return Payload { value: 42 };
+}
+
+func release() {
+    publish makePayload().value / 6 as published;
+}

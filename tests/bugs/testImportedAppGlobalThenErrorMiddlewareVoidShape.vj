@@ -1,0 +1,49 @@
+/// Regression: an imported App rebuilt inside a helper function must preserve
+/// typed middleware fields when global middleware is added before field access.
+
+import { createApp } from "vj-express/app";
+import { useErrorMiddleware, useGlobalMiddleware } from "vj-express/appRoutes";
+import {
+    middlewareEntryRecordAt,
+    middlewareIsError,
+    middlewareIsWithNext,
+    middlewareKindName
+} from "vj-express/middlewareChainCore";
+import { HttpError } from "vj-express/middlewareCore";
+import { Request } from "vj-express/request";
+import { Response } from "vj-express/response";
+
+func noopNext(req: Request, res: Response, next: func() -> void) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    next();
+}
+
+func typedError(err: HttpError, req: Request, res: Response) -> void {
+    let _ = err.code;
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func runCase() -> void {
+    let app0 = createApp();
+    let app1 = useGlobalMiddleware(app0, noopNext);
+    assert(app1.middleware.count == 1, "void-shape global middleware count stays typed before error rebuild");
+    assert(app1.errorMiddleware.count == 0, "void-shape sibling error chain survives first helper rebuild");
+
+    let app2 = useErrorMiddleware(app1, typedError);
+    let middlewareEntry = middlewareEntryRecordAt(app2.middleware, 0);
+    assert(middlewareEntry.handlerIndex == 0, "void-shape middleware index stays direct");
+    assert(middlewareIsWithNext(middlewareEntry), "void-shape middleware kind stays typed");
+    assert(middlewareKindName(middlewareEntry.kindTag) == "withNext", "void-shape middleware kind name stays stable");
+
+    let errorEntry = middlewareEntryRecordAt(app2.errorMiddleware, 0);
+    assert(errorEntry.handlerIndex == 0, "void-shape error middleware index stays direct");
+    assert(middlewareIsError(errorEntry), "void-shape error middleware kind stays typed");
+    assert(middlewareKindName(errorEntry.kindTag) == "error", "void-shape error middleware kind name stays stable");
+}
+
+func main() -> int {
+    runCase();
+    return 0;
+}

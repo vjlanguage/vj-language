@@ -1,0 +1,22 @@
+struct Payload<T> {
+    value: T,
+    items: [T],
+}
+
+enum GenericEnvelope<T> {
+    Struct(Payload<T>),
+}
+
+func score(value: GenericEnvelope<int>) -> int {
+    return match value {
+        GenericEnvelope::Struct(payload) => payload.value + payload.items[0] + len(payload.items),
+        _ => 0
+    };
+}
+
+func main() -> int {
+    let payload: Payload<int> = Payload { value: 5, items: [5, 6] };
+    let value: GenericEnvelope<int> = GenericEnvelope::Struct(payload);
+    assert(score(value) == 12, "implicit generic struct enum payload mismatch");
+    return 0;
+}

@@ -1,0 +1,8 @@
+activity consumeNullable(value: int?) effect local {
+    println("workflow-nullable-scalar-input");
+}
+
+func release() {
+    input value: int?;
+    consumeNullable(value);
+}

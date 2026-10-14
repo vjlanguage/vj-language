@@ -1,0 +1,6 @@
+func main() -> int {
+    comptime {
+        let silentlyDiscarded = 42
+    }
+    return 0
+}

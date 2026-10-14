@@ -1,0 +1,20 @@
+func makeInt() -> int {
+    return 7;
+}
+
+func makeFloat() -> float {
+    return 2.5;
+}
+
+func makeBool() -> bool {
+    return true;
+}
+
+func release() {
+    let intValue = makeInt();
+    output localResult from intValue;
+    let floatValue = makeFloat();
+    publish floatValue as localPublished;
+    let boolValue = makeBool();
+    artifact localPackaged from boolValue;
+}

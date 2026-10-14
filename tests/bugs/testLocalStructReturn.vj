@@ -1,0 +1,20 @@
+/// Regression: local structs returned from a helper keep readable fields.
+
+struct Point {
+    x: int
+    y: int
+}
+
+func main() -> int {
+    let direct = Point { x: 10, y: 20 };
+    let returned = makePoint();
+    assert(direct.x == 10);
+    assert(direct.y == 20);
+    assert(returned.x == 5);
+    assert(returned.y == 15);
+    return 0;
+}
+
+func makePoint() -> Point {
+    return Point { x: 5, y: 15 };
+}

@@ -1,0 +1,19 @@
+import json from "std/json";
+
+func expectEqual(label: string, actual: string, expected: string) -> int {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+    return 0;
+}
+
+func main() -> int {
+    let replaced = json.arraySet("[1,2,3]", 1, "99");
+    expectEqual("arraySet replaces existing slot", replaced, "[1,99,3]");
+
+    let appended = json.arraySet("[1,2]", 2, "3");
+    expectEqual("arraySet appends at array length", appended, "[1,2,3]");
+
+    let extended = json.arraySet("[1,2]", 4, "9");
+    expectEqual("arraySet fills gaps with null", extended, "[1,2,null,null,9]");
+    return 0;
+}
+

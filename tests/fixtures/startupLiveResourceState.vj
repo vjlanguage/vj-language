@@ -1,0 +1,16 @@
+import db from "std.db";
+
+mut livePool: int = -1;
+
+func __vj_prepare() {
+    livePool = db.poolCreate("sqlite::memory:", 1, 2);
+    assert(livePool >= 0, "preparation must create the live pool");
+}
+
+func main() {
+    println("source-main");
+}
+
+func __vj_deserialize_main() {
+    println("must-not-run");
+}

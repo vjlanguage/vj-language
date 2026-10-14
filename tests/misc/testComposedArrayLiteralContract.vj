@@ -1,0 +1,33 @@
+import json from "std.json"
+
+type Scalar = int | float | bool | string;
+
+func identity<T>(value: T) -> T {
+    return value
+}
+
+func preserveNullable<T>(value: T?) -> T? {
+    return value
+}
+
+func main() -> int {
+    let source = [7, "vj", true, 2.5, null]
+    let genericValues = identity(source)
+    let unionValue: [Scalar?] | int = genericValues
+    let nullableValues = preserveNullable(genericValues)
+    let dynamicValues: any = nullableValues
+
+    assert(genericValues[0] == 7, "generic transport preserves integer array elements")
+    assert(genericValues[1] == "vj", "generic transport preserves string array elements")
+    assert(genericValues[2] == true, "generic transport preserves boolean array elements")
+    assert(genericValues[3] == 2.5, "generic transport preserves float array elements")
+    assert(genericValues[4] == null, "generic transport preserves nullable array elements")
+    assert(unionValue == source, "union transport preserves the array representation")
+    assert(dynamicValues[0] == 7 && dynamicValues[1] == "vj",
+           "any transport preserves early mixed array elements")
+    assert(dynamicValues[2] == true && dynamicValues[3] == 2.5 && dynamicValues[4] == null,
+           "any transport preserves later mixed array elements")
+    assert(json.stringifyValue(dynamicValues) == "[7,\"vj\",true,2.5,null]",
+           "array serialization preserves every element representation")
+    return 0
+}

@@ -1,0 +1,40 @@
+// GAP-033-01.02: object literals are JSON-backed any values, but their
+// structure must survive generic, nullable, union, and any transport.
+import json from "std.json"
+
+type DynamicOrInt = any | int;
+
+func identity<T>(value: T) -> T {
+    return value
+}
+
+func preserveNullable<T>(value: T?) -> T? {
+    return value
+}
+
+func main() -> int {
+    let source = {
+        count: 7,
+        nested: { label: "vj" },
+        items: [1, 2],
+    }
+    let generic = identity(source)
+    let dynamic: any = generic
+    let unionValue: DynamicOrInt = dynamic
+    let nullable = preserveNullable(dynamic)
+
+    assert(generic.count == 7 && generic.nested.label == "vj",
+           "generic transport preserves object literal structure")
+    assert(dynamic.items[1] == 2,
+           "any transport preserves nested object literal arrays")
+    assert(unionValue.nested.label == "vj",
+           "union transport preserves object literal structure")
+    assert(nullable.count == 7,
+           "nullable generic transport preserves a present object literal")
+    assert(json.stringifyValue(nullable) ==
+               "{\"count\":7,\"nested\":{\"label\":\"vj\"},\"items\":[1,2]}",
+           "object literal representation remains stable after composed transport")
+    return 0
+}
+
+main()

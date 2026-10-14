@@ -1,0 +1,5 @@
+activity produce(value: int) effect external;
+
+func release() {
+    output invalid from produce(2) + 1;
+}

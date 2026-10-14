@@ -1,0 +1,91 @@
+import {
+    openDatabase,
+    queryDatabase,
+    queryDatabaseSync,
+    queryDatabaseOrNull,
+    executeDatabaseOrNull,
+    executeDatabaseTransactionOrNull,
+    executeDatabase,
+    closeDatabase,
+    beginDatabaseTransaction,
+    queryDatabaseTransaction,
+    queryDatabaseTransactionOrNull,
+    executeDatabaseTransaction,
+    commitDatabaseTransaction,
+    rollbackDatabaseTransaction
+} from "intrinsic.db"
+
+import { Database, Transaction, SqlValue } from "std.dbTypes"
+export { Database, Transaction, SqlValue } from "std.dbTypes"
+/// Open a SQLite database and create its bounded pool.
+export func open(url: string) -> Task<Database> {
+    return openDatabase(url)
+}
+
+/// Execute a parameterized query and return detached rows as dynamic values.
+export func query(database: Database, sql: string, parameters: [SqlValue]) -> Task<[[SqlValue]]> {
+    return queryDatabase(database, sql, parameters)
+}
+
+/// Execute a bounded read synchronously on the current execution owner.
+/// This contract never creates a Task; writes and transactions remain async.
+export func querySync(database: Database, sql: string, parameters: [SqlValue]) -> [[SqlValue]] {
+    return queryDatabaseSync(database, sql, parameters)
+}
+
+/// Execute a read where the caller explicitly handles database failure as null.
+/// Use query when the failure must reject the task and remain visible.
+export func queryOrNull(database: Database, sql: string, parameters: [SqlValue]) -> Task<[[SqlValue]]?> {
+    return queryDatabaseOrNull(database, sql, parameters)
+}
+
+/// Execute a parameterized statement and return its affected-row count.
+export func execute(database: Database, sql: string, parameters: [SqlValue]) -> Task<int> {
+    return executeDatabase(database, sql, parameters)
+}
+
+/// Execute a write whose caller explicitly maps a database failure.
+export func executeOrNull(database: Database, sql: string, parameters: [SqlValue]) -> Task<int?> {
+    return executeDatabaseOrNull(database, sql, parameters)
+}
+
+/// Close the pool and invalidate its capability after outstanding users finish.
+export func close(database: Database) -> Task<void> {
+    return closeDatabase(database)
+}
+
+/// Begin an isolated transaction that owns one pool connection until completion.
+export func begin(database: Database) -> Task<Transaction> {
+    return beginDatabaseTransaction(database)
+}
+
+/// Query on the connection reserved by a transaction.
+export func queryTransaction(transaction: Transaction, sql: string, parameters: [SqlValue]) -> Task<[[SqlValue]]> {
+    return queryDatabaseTransaction(transaction, sql, parameters)
+}
+
+/// Query while explicitly mapping SQL failure to null on the reserved connection.
+/// A null result keeps an active transaction available for explicit rollback.
+export func queryTransactionOrNull(transaction: Transaction, sql: string, parameters: [SqlValue]) -> Task<[[SqlValue]]?> {
+    return queryDatabaseTransactionOrNull(transaction, sql, parameters)
+}
+
+/// Execute on the connection reserved by a transaction.
+export func executeTransaction(transaction: Transaction, sql: string, parameters: [SqlValue]) -> Task<int> {
+    return executeDatabaseTransaction(transaction, sql, parameters)
+}
+
+/// Execute on a transaction while returning null for a failure the caller maps.
+export func executeTransactionOrNull(transaction: Transaction, sql: string, parameters: [SqlValue]) -> Task<int?> {
+    return executeDatabaseTransactionOrNull(transaction, sql, parameters)
+}
+
+/// Commit and consume a transaction capability.
+export func commit(transaction: Transaction) -> Task<void> {
+    return commitDatabaseTransaction(transaction)
+}
+
+/// Roll back and consume a transaction capability.
+export func rollback(transaction: Transaction) -> Task<void> {
+    return rollbackDatabaseTransaction(transaction)
+}

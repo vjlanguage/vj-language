@@ -1,0 +1,18 @@
+struct Envelope<T> {
+    value: T,
+    history: [T],
+}
+
+struct Order {
+    id: int,
+}
+
+activity mapNullableEnvelope(value: any) -> Envelope<Order>? effect external;
+
+activity consumeEnvelope(values: [Envelope<Order>]) effect external;
+
+func release() {
+    map item in records as envelopeValues:
+        mapNullableEnvelope(item);
+    consumeEnvelope(envelopeValues);
+}

@@ -1,0 +1,22 @@
+struct TypeBox<T> {
+    value: T
+}
+
+func acceptsPointer(box: TypeBox<*int>) -> int {
+    return 1
+}
+
+func acceptsReference(box: TypeBox<&int>) -> int {
+    return 2
+}
+
+func acceptsNullablePointer(box: TypeBox<(*int)?>) -> int {
+    return 3
+}
+
+func main() -> int {
+    assert(true, "generic pointer/reference type arguments compile")
+    return 0
+}
+
+main()

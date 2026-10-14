@@ -1,0 +1,24 @@
+struct Entry {
+    payload: object,
+}
+
+struct Envelope {
+    history: [Entry],
+}
+
+func makeFirst() -> Envelope {
+    return Envelope { history: [Entry { payload: {customer: {value: 41}} }] };
+}
+
+func makeSecond() -> Envelope {
+    return Envelope { history: [Entry { payload: {customer: {value: 42}} }] };
+}
+
+activity consume(value: any) effect external;
+
+func release() {
+    input enabled: bool;
+    input position: int;
+    input field: string;
+    consume() with (enabled ? makeFirst().history[position].payload[field] : makeSecond().history[position].payload[field]);
+}

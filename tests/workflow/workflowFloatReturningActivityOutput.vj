@@ -1,0 +1,5 @@
+activity produce(value: float) -> float effect external;
+
+func release() {
+    output result from produce(2.5);
+}

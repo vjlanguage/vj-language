@@ -1,0 +1,12 @@
+// GAP-033-01.01 negative contract: an array is not silently widened into a
+// scalar union when it appears in a nullable generic literal field.
+type Scalar = int | float | bool | string;
+
+struct MaybeBox<T> {
+    value: T?
+}
+
+func main() -> int {
+    let invalid: MaybeBox<Scalar> = MaybeBox { value: [1] }
+    return 0
+}

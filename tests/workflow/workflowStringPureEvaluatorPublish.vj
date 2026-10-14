@@ -1,0 +1,5 @@
+import { identity } from "./importedGenericRuntimeSinkHelper"
+
+func release() {
+    publish identity<string>("hello") as textPublished;
+}

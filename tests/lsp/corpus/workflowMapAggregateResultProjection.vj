@@ -1,0 +1,10 @@
+activity mapValue(value: any) -> int effect external;
+
+func release() {
+    input position: int;
+    map item in records as values:
+        mapValue(item);
+    output dynamicValue from values[position];
+    publish values[0] as firstValue;
+    artifact packaged from values[position];
+}

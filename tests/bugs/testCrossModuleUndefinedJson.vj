@@ -1,0 +1,20 @@
+import json from "std.json"
+
+import helper from "./crossModuleUndefinedJsonHelper.vj"
+
+func main() -> int {
+    let state: any = helper.makeUndefinedState();
+    assert(state.objectMissing == null, "undefined object fields read as null");
+    assert(state.items[0] == null, "undefined array elements read as null");
+    assert(state.items[1] == 1, "defined array elements remain unchanged");
+    assert(state.items[2] == null, "trailing undefined array elements read as null");
+    let encoded = helper.stringifyUndefinedState(state);
+    assert(encoded == "{\"objectMissing\":null,\"items\":[null,1,null]}",
+           "undefined values serialize as JSON null");
+    let restored: any = json.parseValue(encoded);
+    assert(restored.objectMissing == null, "parsed undefined object field remains null");
+    assert(restored.items[0] == null, "parsed undefined array element remains null");
+    assert(restored.items[1] == 1, "parsed defined array element remains unchanged");
+    assert(restored.items[2] == null, "parsed trailing undefined element remains null");
+    return 0;
+}

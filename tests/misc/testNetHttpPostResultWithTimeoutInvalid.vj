@@ -1,0 +1,15 @@
+/// B05: a negative POST timeout is rejected before transport starts.
+import { Result } from "std.result"
+import std.net as net
+
+func main() -> int {
+    let result = net.httpPostResultWithTimeout("http://127.0.0.1:18125/post", "payload", "text/plain", -1)
+    return match result {
+        Result::Err(error) =>
+            error.domain == "net" &&
+            error.code == "invalidArgument" &&
+            error.operation == "httpPost" ? 0 : 1,
+        Result::Ok(_) => 2,
+        _ => 3,
+    }
+}

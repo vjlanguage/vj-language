@@ -1,0 +1,71 @@
+/// Standard library time module
+/// Provides time and date functions
+/// Get current Unix timestamp (seconds since epoch)
+export func now() -> int {
+    return _time_now();
+}
+
+/// Get current Unix timestamp in milliseconds.
+export func nowMs() -> float {
+    return _time_nowMs();
+}
+
+/// Sleep for specified milliseconds
+export func sleep(ms: int) {
+    _time_sleep(ms);
+}
+
+/// Format timestamp as string using strftime format
+/// Common format specifiers:
+/// %Y - Year (4 digits), %m - Month (01-12), %d - Day (01-31)
+/// %H - Hour (00-23), %M - Minute (00-59), %S - Second (00-59)
+/// %F - ISO date (YYYY-MM-DD), %T - ISO time (HH:MM:SS)
+export func format(timestamp: int, format: string) -> string {
+    return _time_format(timestamp, format);
+}
+
+/// Format timestamp as UTC string using strftime format.
+export func formatUtc(timestamp: int, format: string) -> string {
+    return _time_format_utc(timestamp, format);
+}
+
+/// Parse time string using strptime format (Unix only)
+/// Returns Unix timestamp or -1 on error
+export func parse(time_str: string, format: string) -> int {
+    return _time_parse(time_str, format);
+}
+
+/// Parse UTC time string using strptime format and interpret it as UTC.
+export func parseUtc(time_str: string, format: string) -> int {
+    return _time_parse_utc(time_str, format);
+}
+
+/// Get current year
+export func year() -> int {
+    return _time_year();
+}
+
+/// Get current month (1-12)
+export func month() -> int {
+    return _time_month();
+}
+
+/// Get current day of month (1-31)
+export func day() -> int {
+    return _time_day();
+}
+
+/// Get current hour (0-23)
+export func hour() -> int {
+    return _time_hour();
+}
+
+/// Get current minute (0-59)
+export func minute() -> int {
+    return _time_minute();
+}
+
+/// Get current second (0-59)
+export func second() -> int {
+    return _time_second();
+}

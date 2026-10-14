@@ -1,0 +1,780 @@
+#include "vj/component_baseline_code.hpp"
+#include "vj/component_job_operations.hpp"
+#include "direct_code_memory.hpp"
+#include <asmjit/a64.h>
+#include <algorithm>
+#include <chrono>
+#include <limits>
+#include <mutex>
+
+namespace vj::engine::cpp {
+namespace {
+using namespace asmjit::a64;
+using Label = asmjit::Label;
+bool image_asm_error(asmjit::Error status, const char* phase, std::string& error) {
+    if (status == asmjit::Error::kOk) return false;
+    error = std::string("component native image ") + phase + ": " + asmjit::stringify_error(status);
+    return true;
+}
+
+// Fixed registers: x19 frame, x20 cursor, x21 control, x22 words,
+// x23 initialization flags, x24 remaining budget. x9-x17 are scratch.
+class ArmComponentEmitter final {
+    Assembler a_;
+    std::string& error_;
+    std::uint32_t function_id_ = 0;
+    std::vector<ComponentNativeImageRelocation> relocations_;
+    DirectFunctionRange range_{};
+    Label exit_, handoff_, yield_, activation_, continue_, return_, await_, uninitialized_, invalid_, rejected_;
+    void check(asmjit::Error status) {
+        if (error_.empty() && status != asmjit::Error::kOk)
+            error_ = std::string("component baseline encoding: ") + asmjit::stringify_error(status);
+    }
+    void bind(Label label) { check(a_.bind(label)); }
+    void jump(Label label) { check(a_.b(label)); }
+    void imm(Gp reg, std::uint64_t value) {
+        check(a_.movz(reg, value & 65535));
+        for (unsigned shift=16; shift<64; shift+=16)
+            if ((value >> shift) & 65535) check(a_.movk(reg, (value >> shift) & 65535, shift));
+    }
+    void imm_full(Gp reg, std::uint64_t value) {
+        check(a_.movz(reg, value & 65535));
+        for (unsigned shift=16; shift<64; shift+=16)
+            check(a_.movk(reg, (value >> shift) & 65535, shift));
+    }
+    void pointer(ComponentNativeImageRelocationKind kind, std::uint32_t index,
+                 std::uint32_t auxiliary, std::uintptr_t value) {
+        relocations_.push_back({static_cast<std::uint32_t>(a_.offset()), kind,
+                                function_id_, index, auxiliary});
+        imm_full(x1, value);
+    }
+    Mem address(Gp base, std::uint64_t offset, unsigned width) {
+        if (offset % width == 0 && offset / width <= 4095) return ptr(base, offset);
+        imm(x17, offset); return ptr(base, x17);
+    }
+    void load_word(Gp reg, std::uint64_t offset) { check(a_.ldr(reg,address(x22,offset*8,8))); }
+    void store_word(Gp reg, std::uint64_t offset) { check(a_.str(reg,address(x22,offset*8,8))); }
+    void require(std::uint32_t value) {
+        check(a_.ldrb(w11,address(x23,value,1))); check(a_.cbz(w11,uninitialized_));
+    }
+    void mark(std::uint32_t value) { imm(x11,1); check(a_.strb(w11,address(x23,value,1))); }
+    void cursor(std::size_t offset, std::uint32_t value) {
+        imm(x11,value); check(a_.str(w11,ptr(x20,offset)));
+    }
+    void budget() { check(a_.cbz(x24,yield_)); check(a_.sub(x24,x24,1)); }
+    void handoff_reason(ComponentNativeHandoffReason reason) {
+        imm(x9,static_cast<std::uint32_t>(reason));
+        check(a_.str(w9,ptr(x21,offsetof(ComponentNativeControl,reserved))));
+    }
+    void cfi(DirectCfiKind kind,unsigned reg,int offset) {
+        range_.cfi.push_back({static_cast<std::uint32_t>(a_.offset()-range_.offset),kind,reg,offset});
+    }
+    void prologue() {
+        check(a_.stp(x29,x30,ptr_pre(sp,-64)));
+        cfi(DirectCfiKind::DefineCfa,31,64);
+        cfi(DirectCfiKind::RegisterOffset,29,-64); cfi(DirectCfiKind::RegisterOffset,30,-56);
+        check(a_.mov(x29,sp)); cfi(DirectCfiKind::DefineCfa,29,64);
+        check(a_.stp(x19,x20,ptr(sp,16)));
+        cfi(DirectCfiKind::RegisterOffset,19,-48); cfi(DirectCfiKind::RegisterOffset,20,-40);
+        check(a_.stp(x21,x22,ptr(sp,32)));
+        cfi(DirectCfiKind::RegisterOffset,21,-32); cfi(DirectCfiKind::RegisterOffset,22,-24);
+        check(a_.stp(x23,x24,ptr(sp,48)));
+        cfi(DirectCfiKind::RegisterOffset,23,-16); cfi(DirectCfiKind::RegisterOffset,24,-8);
+        check(a_.mov(x19,x0)); check(a_.mov(x20,x1)); check(a_.mov(x21,x2));
+        check(a_.ldr(x22,ptr(x19,offsetof(ComponentNativeFrame,words))));
+        check(a_.ldr(x23,ptr(x19,offsetof(ComponentNativeFrame,initialized))));
+        check(a_.ldr(x24,ptr(x21,offsetof(ComponentNativeControl,remaining))));
+        check(a_.str(wzr,ptr(x21,offsetof(ComponentNativeControl,reserved))));
+    }
+    void epilogue() {
+        check(a_.str(x24,ptr(x21,offsetof(ComponentNativeControl,remaining))));
+        check(a_.ldp(x19,x20,ptr(sp,16)));
+        cfi(DirectCfiKind::RestoreRegister,19,0); cfi(DirectCfiKind::RestoreRegister,20,0);
+        check(a_.ldp(x21,x22,ptr(sp,32)));
+        cfi(DirectCfiKind::RestoreRegister,21,0); cfi(DirectCfiKind::RestoreRegister,22,0);
+        check(a_.ldp(x23,x24,ptr(sp,48)));
+        cfi(DirectCfiKind::RestoreRegister,23,0); cfi(DirectCfiKind::RestoreRegister,24,0);
+        check(a_.ldp(x29,x30,ptr_post(sp,64)));
+        cfi(DirectCfiKind::DefineCfa,31,0);
+        cfi(DirectCfiKind::RestoreRegister,29,0); cfi(DirectCfiKind::RestoreRegister,30,0);
+        check(a_.ret(x30));
+    }
+    void finish(Label label,ComponentNativeExit reason) {
+        bind(label); imm(x9,static_cast<std::uint32_t>(reason));
+        check(a_.str(w9,ptr(x21,offsetof(ComponentNativeControl,exit)))); jump(exit_);
+    }
+    void table_jump(Label table,Gp index) {
+        check(a_.adr(x10,table)); check(a_.lsl(x11,index,2));
+        check(a_.ldrsw(x11,ptr(x10,x11))); check(a_.add(x10,x10,x11)); check(a_.br(x10));
+    }
+    bool copy(const CheckedComponentProgram::FunctionLayout& layout,std::uint32_t to,std::uint32_t from) {
+        const auto& values=layout.frame->ranges().values;
+        if(to>=values.size() || from>=values.size() || values[to].shape!=values[from].shape) {
+            error_="component baseline copy differs from admitted shape";return false;
+        }
+        require(from);
+        const auto count=layout.frame->owner()->layouts()[values[to].shape].words;
+        // Canonical ranges are either identical or disjoint. No boxed mirror.
+        if(to!=from) for(std::uint64_t i=0;i<count;++i){load_word(x9,values[from].offset+i);store_word(x9,values[to].offset+i);}
+        mark(to);return true;
+    }
+    void reference(std::uint32_t result,std::uint64_t word) {
+        check(a_.ldr(x0,ptr(x19,offsetof(ComponentNativeFrame,helper_context))));
+        imm(x1,result);imm(x2,word);
+        check(a_.ldr(x16,ptr(x19,offsetof(ComponentNativeFrame,publish_reference))));
+        check(a_.blr(x16));check(a_.cbnz(w0,rejected_));
+    }
+    void synchronous_batch(const std::vector<ComponentOperationPlan>& operations,std::uint32_t first,std::uint32_t count) {
+        // A batch is admitted only when the complete run fits the current
+        // quantum.  Otherwise the cursor is handed back without consuming
+        // budget and the checked C++ loop resumes at the same instruction.
+        check(a_.cbz(x24,yield_));
+        imm(x10,count);check(a_.cmp(x24,x10));handoff_reason(ComponentNativeHandoffReason::Budget);check(a_.b_lo(handoff_));
+        check(a_.ldr(x0,ptr(x19,offsetof(ComponentNativeFrame,helper_context))));
+        pointer(ComponentNativeImageRelocationKind::OperationBatch, first, count,
+                reinterpret_cast<std::uintptr_t>(operations.data()+first));
+        imm(x2,count);
+        check(a_.ldr(x16,ptr(x19,offsetof(ComponentNativeFrame,synchronous_operation_batch))));
+        check(a_.blr(x16));
+        const auto handed_off=a_.new_label();
+        imm(x9,static_cast<std::uint32_t>(ComponentNativeHelperStatus::Handoff));
+        check(a_.cmp(w0,w9));check(a_.b_eq(handed_off));check(a_.cbnz(w0,rejected_));
+        // The callback owns x9-x17 under the native ABI. Reload the constant
+        // after the call before debiting the caller's quantum.
+        imm(x10,count);
+        check(a_.sub(x24,x24,x10));
+            const auto completed=a_.new_label();jump(completed);bind(handed_off);handoff_reason(ComponentNativeHandoffReason::Operation);jump(handoff_);bind(completed);
+    }
+    void phi(const CheckedComponentProgram::BlockPlan& plan, std::uint32_t block_id) {
+        if(plan.incoming.empty())return;
+        // Block entry and its first instruction consume one combined unit.
+        budget();check(a_.ldr(w9,ptr(x20,offsetof(ComponentNativeCursor,predecessor))));
+        const auto done=a_.new_label();
+        for(const auto& [predecessor,transfers]:plan.incoming){
+            const auto next=a_.new_label();imm(x10,predecessor);check(a_.cmp(w9,w10));check(a_.b_ne(next));
+            check(a_.ldr(x0,ptr(x19,offsetof(ComponentNativeFrame,helper_context))));
+            pointer(ComponentNativeImageRelocationKind::Transfer, predecessor, block_id,
+                    reinterpret_cast<std::uintptr_t>(transfers.data()));
+            imm(x2,transfers.size());
+            check(a_.ldr(x16,ptr(x19,offsetof(ComponentNativeFrame,parallel_transfer))));
+            check(a_.blr(x16));check(a_.cbnz(w0,rejected_));jump(done);bind(next);
+        }
+        jump(invalid_);bind(done);
+        // The instruction or C++ handoff below owns the shared debit on success.
+        check(a_.add(x24,x24,1));
+    }
+    bool operation(const VjCppScalarCfgInstruction& op,const CheckedFunctionTables& body,
+        const CheckedComponentProgram::FunctionLayout& layout) {
+        const auto& values=layout.frame->ranges().values;
+        auto scalar=[&](std::uint32_t id,Gp reg){
+            if(id>=values.size() || layout.frame->owner()->layouts()[values[id].shape].words!=1){
+                error_="component baseline scalar differs from admitted shape";return;
+            }
+            require(id);load_word(reg,values[id].offset);
+        };
+        auto producer=[&](){
+            if(op.result>=values.size()) {error_="component baseline producer has no destination";return;}
+            const auto& shape=layout.frame->owner()->layouts()[values[op.result].shape];
+            if(shape.kind!=ValueLayoutKind::Scalar || shape.words!=1){error_="component baseline producer is not scalar";return;}
+            store_word(x9,values[op.result].offset);mark(op.result);
+        };
+        const auto operation_index = static_cast<std::uint32_t>(&op-body.instructions.data());
+        const auto& operation=layout.operations[operation_index];
+        const auto operation_plan_index = static_cast<std::uint32_t>(&operation-layout.operations.data());
+        if(operation.kind()==ComponentOperationPlan::Kind::RecordRead){
+            const auto operands=operation.operands();
+            if(operands.size()!=2){error_="native record projection lacks its admitted operands";return false;}
+            const auto source=operands[0].value,index=operands[1].value;
+            const auto& shapes=*layout.frame->owner();
+            const auto& type=shapes.graph().nodes()[operation.aggregate_shape()];
+            const auto& record=shapes.layouts()[operation.aggregate_shape()];
+            if(record.kind!=ValueLayoutKind::Record || index>=values.size() ||
+                shapes.layouts()[values[index].shape].words!=1){
+                error_="native record projection differs from its admitted layout";return false;
+            }
+            budget();require(source);require(index);load_word(x9,values[index].offset);
+            const auto deferred=a_.new_label(),done=a_.new_label(),table=a_.new_label();
+            imm(x10,type.children.size());check(a_.cmp(x9,x10));check(a_.b_hs(deferred));
+            std::vector<Label> children(type.children.size());for(auto& label:children)label=a_.new_label();
+            table_jump(table,x9);
+            for(std::size_t child=0;child<children.size();++child){
+                bind(children[child]);
+                if(shapes.graph().identity(type.children[child])!=shapes.graph().identity(values[operation.result()].shape)){
+                    jump(deferred);continue;
+                }
+                const auto from=values[source].offset+record.child_offsets[child];
+                const auto to=values[operation.result()].offset;
+                const auto words=shapes.layouts()[type.children[child]].words;
+                // The admitted initialized source is rooted throughout this
+                // noncollecting invocation. Commit is overlap-safe and complete.
+                for(std::uint64_t word=0;word<words;++word){
+                    const auto at=to>from && to<from+words?words-word-1:word;
+                    load_word(x9,from+at);store_word(x9,to+at);
+                }
+                mark(operation.result());jump(done);
+            }
+            bind(deferred);check(a_.add(x24,x24,1));handoff_reason(ComponentNativeHandoffReason::RecordProjection);jump(handoff_);
+            check(a_.align(asmjit::AlignMode::kData,4));bind(table);
+            for(auto child:children)check(a_.embed_label_delta(child,table,4));
+            bind(done);return true;
+        }
+        if (operation.kind() == ComponentOperationPlan::Kind::ArrayRead ||
+            operation.kind() == ComponentOperationPlan::Kind::ArrayLength) {
+            // Array projections and length are typed, noncollecting kernels.
+            // Keep them in the native tier through the same operation owner
+            // used by host kernels instead of manufacturing a checked frame
+            // for every element access.
+            budget();
+            check(a_.ldr(x0,ptr(x19,offsetof(ComponentNativeFrame,helper_context))));
+            pointer(ComponentNativeImageRelocationKind::Operation, operation_plan_index, 0,
+                    reinterpret_cast<std::uintptr_t>(&operation));
+            check(a_.ldr(x16,ptr(x19,offsetof(ComponentNativeFrame,synchronous_operation))));
+            check(a_.blr(x16));
+            const auto completed=a_.new_label();
+            check(a_.cbz(w0,completed));
+            imm(x9,static_cast<std::uint32_t>(ComponentNativeHelperStatus::Handoff));
+            check(a_.cmp(w0,w9));
+            check(a_.b_ne(rejected_));
+            check(a_.add(x24,x24,1));
+            handoff_reason(ComponentNativeHandoffReason::Operation);jump(handoff_);
+            bind(completed);return true;
+        }
+        if (op.opcode == VJ_CPP_OPCODE_CALL_DIRECT) {
+            // A statically admitted synchronous call is a native stack call.
+            // The callback may decline when the callee crosses an effect,
+            // suspension, or unsupported tier boundary; that falls back to
+            // the checked continuation without changing program semantics.
+            check(a_.ldr(x0,ptr(x19,offsetof(ComponentNativeFrame,helper_context))));
+            imm(x1,static_cast<std::uint32_t>(&op-body.instructions.data()));
+            imm(x2,op.target_function);
+            check(a_.ldr(x16,ptr(x19,offsetof(ComponentNativeFrame,direct_call))));
+            const auto handoff=a_.new_label(),completed=a_.new_label(),activation=a_.new_label(),call_activation=a_.new_label();
+            check(a_.cbz(x16,handoff));
+            check(a_.blr(x16));
+            imm(x10,static_cast<std::uint32_t>(ComponentNativeHelperStatus::Success));
+            check(a_.cmp(w0,w10));check(a_.b_eq(completed));
+            imm(x10,static_cast<std::uint32_t>(ComponentNativeHelperStatus::Handoff));
+            check(a_.cmp(w0,w10));check(a_.b_eq(handoff));
+            imm(x10,static_cast<std::uint32_t>(ComponentNativeHelperStatus::Activation));
+            check(a_.cmp(w0,w10));check(a_.b_eq(activation));
+            imm(x10,static_cast<std::uint32_t>(ComponentNativeHelperStatus::CallActivation));
+            check(a_.cmp(w0,w10));check(a_.b_eq(call_activation));
+            jump(rejected_);
+            bind(handoff);handoff_reason(ComponentNativeHandoffReason::DirectCall);jump(handoff_);
+            bind(activation);jump(activation_);
+            bind(call_activation);jump(continue_);
+            bind(completed);check(a_.ldr(x24,ptr(x21,offsetof(ComponentNativeControl,remaining))));
+            return true;
+        }
+        if (op.opcode == VJ_CPP_OPCODE_CALL_INDIRECT) {
+            // Resolve the authenticated callable through the current activation
+            // instead of unconditionally returning to the checked scheduler.
+            // The callback may still reject async or effectful targets; those
+            // remain genuine suspension boundaries.
+            budget();
+            check(a_.ldr(x0,ptr(x19,offsetof(ComponentNativeFrame,helper_context))));
+            imm(x1,static_cast<std::uint32_t>(&op-body.instructions.data()));
+            check(a_.ldr(x16,ptr(x19,offsetof(ComponentNativeFrame,indirect_call))));
+            const auto handoff=a_.new_label(),completed=a_.new_label(),activation=a_.new_label(),call_activation=a_.new_label();
+            check(a_.cbz(x16,handoff));
+            check(a_.blr(x16));
+            imm(x10,static_cast<std::uint32_t>(ComponentNativeHelperStatus::Success));
+            check(a_.cmp(w0,w10));check(a_.b_eq(completed));
+            imm(x10,static_cast<std::uint32_t>(ComponentNativeHelperStatus::Handoff));
+            check(a_.cmp(w0,w10));check(a_.b_eq(handoff));
+            imm(x10,static_cast<std::uint32_t>(ComponentNativeHelperStatus::Activation));
+            check(a_.cmp(w0,w10));check(a_.b_eq(activation));
+            imm(x10,static_cast<std::uint32_t>(ComponentNativeHelperStatus::CallActivation));
+            check(a_.cmp(w0,w10));check(a_.b_eq(call_activation));
+            jump(rejected_);
+            bind(handoff);handoff_reason(ComponentNativeHandoffReason::Operation);jump(handoff_);
+            bind(activation);jump(activation_);
+            bind(call_activation);jump(continue_);
+            bind(completed);return true;
+        }
+        if (op.opcode == VJ_CPP_OPCODE_MAKE_CLOSURE) {
+            // Closure publication stays in the current frame while its
+            // admitted roots are live. Closure invocation remains a managed
+            // frame boundary because it needs captured execution state.
+            budget();
+            check(a_.ldr(x0,ptr(x19,offsetof(ComponentNativeFrame,helper_context))));
+            imm(x1,operation_index);
+            check(a_.ldr(x16,ptr(x19,offsetof(ComponentNativeFrame,closure_operation))));
+            const auto handoff=a_.new_label(),completed=a_.new_label();
+            check(a_.cbz(x16,handoff));
+            check(a_.blr(x16));
+            imm(x10,static_cast<std::uint32_t>(ComponentNativeHelperStatus::Success));
+            check(a_.cmp(w0,w10));check(a_.b_eq(completed));
+            imm(x10,static_cast<std::uint32_t>(ComponentNativeHelperStatus::Handoff));
+            check(a_.cmp(w0,w10));check(a_.b_eq(handoff));
+            jump(rejected_);
+            bind(handoff);handoff_reason(ComponentNativeHandoffReason::Operation);jump(handoff_);
+            bind(completed);return true;
+        }
+        if (op.opcode == VJ_CPP_OPCODE_LOAD_GLOBAL || op.opcode == VJ_CPP_OPCODE_STORE_GLOBAL) {
+            // Module slots are persistent typed storage. Their access is
+            // synchronous and non-suspending, so keep it in the current
+            // native continuation instead of handing the whole segment back
+            // to the checked interpreter.
+            budget();
+            check(a_.ldr(x0,ptr(x19,offsetof(ComponentNativeFrame,helper_context))));
+            imm(x1,operation_index);
+            check(a_.ldr(x16,ptr(x19,offsetof(ComponentNativeFrame,global_operation))));
+            const auto handoff=a_.new_label(),completed=a_.new_label();
+            check(a_.cbz(x16,handoff));
+            check(a_.blr(x16));
+            imm(x10,static_cast<std::uint32_t>(ComponentNativeHelperStatus::Success));
+            check(a_.cmp(w0,w10));check(a_.b_eq(completed));
+            imm(x10,static_cast<std::uint32_t>(ComponentNativeHelperStatus::Handoff));
+            check(a_.cmp(w0,w10));check(a_.b_eq(handoff));
+            jump(rejected_);
+            bind(handoff);handoff_reason(ComponentNativeHandoffReason::Operation);jump(handoff_);
+            bind(completed);return true;
+        }
+        if(op.opcode==VJ_CPP_OPCODE_CALL_HOST &&
+            !(operation.kind()==ComponentOperationPlan::Kind::String &&
+              ComponentStringContract::baseline_safe(operation.string_identity()))){
+            // Synchronous, non-suspending host builtins can stay inside the
+            // native tier. The callback returns Handoff for async or
+            // unsupported effects, preserving the ordinary scheduler boundary.
+            budget();
+            check(a_.ldr(x0,ptr(x19,offsetof(ComponentNativeFrame,helper_context))));
+            pointer(ComponentNativeImageRelocationKind::Operation, operation_plan_index, 0,
+                    reinterpret_cast<std::uintptr_t>(&operation));
+            check(a_.ldr(x16,ptr(x19,offsetof(ComponentNativeFrame,host_operation))));
+            const auto handoff=a_.new_label(),completed=a_.new_label();
+            check(a_.cbz(x16,handoff));
+            check(a_.blr(x16));
+            imm(x10,static_cast<std::uint32_t>(ComponentNativeHelperStatus::Success));
+            check(a_.cmp(w0,w10));check(a_.b_eq(completed));
+            imm(x10,static_cast<std::uint32_t>(ComponentNativeHelperStatus::Handoff));
+            check(a_.cmp(w0,w10));check(a_.b_eq(handoff));
+            jump(rejected_);bind(handoff);handoff_reason(ComponentNativeHandoffReason::Operation);jump(handoff_);bind(completed);return true;
+        }
+        if(operation.nonallocating() || ComponentJobOperations::requires_allocation(operation) ||
+            (operation.kind()==ComponentOperationPlan::Kind::String &&
+             ComponentStringContract::baseline_safe(operation.string_identity()))){
+            budget();check(a_.ldr(x0,ptr(x19,offsetof(ComponentNativeFrame,helper_context))));
+            pointer(ComponentNativeImageRelocationKind::Operation, operation_plan_index, 0,
+                    reinterpret_cast<std::uintptr_t>(&operation));
+            check(a_.ldr(x16,ptr(x19,offsetof(ComponentNativeFrame,synchronous_operation))));
+            check(a_.blr(x16));
+            const auto completed=a_.new_label();check(a_.cbz(w0,completed));
+            imm(x9,static_cast<std::uint32_t>(ComponentNativeHelperStatus::Handoff));check(a_.cmp(w0,w9));
+            check(a_.b_ne(rejected_));check(a_.add(x24,x24,1));handoff_reason(ComponentNativeHandoffReason::Operation);jump(handoff_);bind(completed);return true;
+        }
+        switch(op.opcode){
+        case VJ_CPP_OPCODE_BOOL_CONSTANT:case VJ_CPP_OPCODE_INT_CONSTANT:case VJ_CPP_OPCODE_FLOAT_CONSTANT:
+            budget();imm(x9,std::bit_cast<std::uint64_t>(op.immediate));producer();return true;
+        case VJ_CPP_OPCODE_FUNCTION_ID:
+            budget();reference(op.result,std::bit_cast<std::uint64_t>(op.immediate));return true;
+        case VJ_CPP_OPCODE_LOAD_LOCAL:case VJ_CPP_OPCODE_STORE_LOCAL:
+            if(layout.shared_locals[op.local_slot])return false;
+            budget();return copy(layout,op.opcode==VJ_CPP_OPCODE_LOAD_LOCAL?op.result:layout.local_base+op.local_slot,
+                op.opcode==VJ_CPP_OPCODE_LOAD_LOCAL?layout.local_base+op.local_slot:op.left);
+        case VJ_CPP_OPCODE_RECORD_PRIMITIVE:case VJ_CPP_OPCODE_ARRAY_PRIMITIVE:
+            if(op.immediate!=4)return false;
+            budget();return copy(layout,op.result,body.call_arguments[op.first_call_argument].value);
+        case VJ_CPP_OPCODE_ADD_INT:case VJ_CPP_OPCODE_SUBTRACT_INT:case VJ_CPP_OPCODE_MULTIPLY_INT:
+        case VJ_CPP_OPCODE_LESS_THAN_INT:case VJ_CPP_OPCODE_EQUAL_INT:case VJ_CPP_OPCODE_EQUAL_BOOL:
+            budget();scalar(op.left,x9);scalar(op.right,x10);
+            if(op.opcode==VJ_CPP_OPCODE_ADD_INT)check(a_.add(x9,x9,x10));
+            else if(op.opcode==VJ_CPP_OPCODE_SUBTRACT_INT)check(a_.sub(x9,x9,x10));
+            else if(op.opcode==VJ_CPP_OPCODE_MULTIPLY_INT)check(a_.mul(x9,x9,x10));
+            else {check(a_.cmp(x9,x10));check(a_.cset(x9,static_cast<unsigned>(op.opcode==VJ_CPP_OPCODE_LESS_THAN_INT?asmjit::arm::CondCode::kLT:asmjit::arm::CondCode::kEQ)));}
+            producer();return true;
+        case VJ_CPP_OPCODE_NEGATE_INT:case VJ_CPP_OPCODE_NOT_BOOL:
+            budget();scalar(op.left,x9);
+            if(op.opcode==VJ_CPP_OPCODE_NEGATE_INT)check(a_.neg(x9,x9));
+            else {check(a_.cmp(x9,0));check(a_.cset(x9,static_cast<unsigned>(asmjit::arm::CondCode::kEQ)));}
+            producer();return true;
+        default:return false;
+        }
+    }
+public:
+    ArmComponentEmitter(asmjit::CodeHolder& code,std::string& error,std::uint32_t function_id)
+        :a_(&code),error_(error),function_id_(function_id){}
+    DirectFunctionRange emit(const CheckedFunctionTables& body,const CheckedComponentProgram::FunctionLayout& layout){
+        range_={a_.offset(),0,{}};
+        exit_=a_.new_label();handoff_=a_.new_label();yield_=a_.new_label();activation_=a_.new_label();continue_=a_.new_label();return_=a_.new_label();await_=a_.new_label();uninitialized_=a_.new_label();invalid_=a_.new_label();rejected_=a_.new_label();
+        std::vector<Label> entries(body.blocks.size()),resumes(body.blocks.size());
+        for(auto& label:entries)label=a_.new_label();for(auto& label:resumes)label=a_.new_label();
+        const auto block_table=a_.new_label();
+        prologue();check(a_.cbz(x24,yield_));
+        check(a_.ldr(w9,ptr(x20,offsetof(ComponentNativeCursor,block))));imm(x10,entries.size());check(a_.cmp(x9,x10));check(a_.b_hs(invalid_));
+        table_jump(block_table,x9);
+        for(std::size_t b=0;b<body.blocks.size();++b){
+            const auto& block=body.blocks[b];const auto& plan=layout.blocks[b];
+            std::vector<Label> instructions(block.instruction_count+1);for(auto& label:instructions)label=a_.new_label();
+            const auto table=a_.new_label();const auto entered=a_.new_label();
+            bind(resumes[block.id]);check(a_.ldr(w9,ptr(x20,offsetof(ComponentNativeCursor,entered))));check(a_.cbnz(w9,entered));
+            bind(entries[block.id]);check(a_.cbz(x24,yield_));phi(plan, block.id);
+            cursor(offsetof(ComponentNativeCursor,instruction),plan.first_non_phi);cursor(offsetof(ComponentNativeCursor,entered),1);
+            jump(instructions[plan.first_non_phi-block.first_instruction]);
+            bind(entered);check(a_.ldr(w9,ptr(x20,offsetof(ComponentNativeCursor,instruction))));
+            imm(x10,plan.first_non_phi);check(a_.cmp(x9,x10));check(a_.b_lo(invalid_));
+            imm(x10,block.first_instruction+block.instruction_count);check(a_.cmp(x9,x10));check(a_.b_hi(invalid_));
+            imm(x10,block.first_instruction);check(a_.sub(x9,x9,x10));table_jump(table,x9);
+            for(std::uint32_t relative=0;relative<block.instruction_count;++relative){
+                bind(instructions[relative]);const auto index=block.first_instruction+relative;
+                if(index<plan.first_non_phi){jump(invalid_);continue;}
+                std::uint32_t batch_count=0;
+                if(index<layout.operations.size() && layout.operations[index].nonallocating() &&
+                    layout.operations[index].kind()!=ComponentOperationPlan::Kind::RecordRead &&
+                    body.instructions[index].opcode!=VJ_CPP_OPCODE_CALL_DIRECT){
+                    while(index+batch_count<block.first_instruction+block.instruction_count &&
+                        layout.operations[index+batch_count].nonallocating() &&
+                        layout.operations[index+batch_count].kind()!=ComponentOperationPlan::Kind::RecordRead &&
+                        body.instructions[index+batch_count].opcode!=VJ_CPP_OPCODE_CALL_DIRECT)++batch_count;
+                }
+                if(batch_count>=2){
+                    synchronous_batch(layout.operations,index,batch_count);
+                    cursor(offsetof(ComponentNativeCursor,instruction),index+batch_count);
+                    jump(instructions[relative+batch_count]);continue;
+                }
+                if(!operation(body.instructions[index],body,layout)){
+                    handoff_reason(ComponentNativeHandoffReason::Operation);jump(handoff_);continue;
+                }
+                cursor(offsetof(ComponentNativeCursor,instruction),index+1);jump(instructions[relative+1]);
+            }
+            bind(instructions.back());const auto& term=block.terminator;
+            auto branch=[&](std::uint32_t target){
+                cursor(offsetof(ComponentNativeCursor,predecessor),block.id);cursor(offsetof(ComponentNativeCursor,block),target);
+                cursor(offsetof(ComponentNativeCursor,entered),0);jump(entries[target]);
+            };
+            if(term.kind==VJ_CPP_TERMINATOR_BRANCH){budget();branch(term.first_block);}
+            else if(term.kind==VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH){
+                budget();require(term.value);load_word(x9,layout.frame->ranges().values[term.value].offset);
+                const auto second=a_.new_label();check(a_.cbz(x9,second));branch(term.first_block);bind(second);branch(term.second_block);
+            }else if(term.kind==VJ_CPP_TERMINATOR_RETURN){budget();jump(return_);}
+            else if(term.kind==VJ_CPP_TERMINATOR_SUSPEND){budget();jump(await_);}
+            else {handoff_reason(ComponentNativeHandoffReason::Terminator);jump(handoff_);}
+            check(a_.align(asmjit::AlignMode::kData,4));bind(table);
+            for(auto label:instructions)check(a_.embed_label_delta(label,table,4));
+        }
+        finish(handoff_,ComponentNativeExit::Handoff);finish(yield_,ComponentNativeExit::Yield);
+        // Fused async/direct activation has already published the child frame
+        // in the same job. Continue in the current scheduler turn so the
+        // parent does not make a needless ready-queue round trip. A real
+        // suspension still exits through await_ and remains a host boundary.
+        finish(activation_,ComponentNativeExit::Continue);
+        finish(continue_,ComponentNativeExit::Continue);
+        finish(return_,ComponentNativeExit::Return);finish(await_,ComponentNativeExit::Await);
+        finish(uninitialized_,ComponentNativeExit::Uninitialized);finish(invalid_,ComponentNativeExit::InvalidCursor);finish(rejected_,ComponentNativeExit::HelperRejected);
+        bind(exit_);epilogue();range_.size=a_.offset()-range_.offset;
+        check(a_.align(asmjit::AlignMode::kData,4));bind(block_table);
+        for(std::size_t id=0;id<resumes.size();++id)check(a_.embed_label_delta(resumes[id],block_table,4));
+        return range_;
+    }
+    const auto& relocations() const noexcept { return relocations_; }
+};
+} // namespace
+
+struct ComponentBaselineCode::Storage {
+    std::unique_ptr<DirectCodeMemory> memory;
+    struct Function {
+        std::unique_ptr<DirectCodeAllocation> allocation;
+        std::uintptr_t entry = 0;
+    };
+    mutable std::mutex mutex;
+    std::vector<Function> functions;
+    // Authenticated native bytes remain immutable and are relocated per
+    // function on first execution. Keeping the image here avoids making
+    // ordinary artifact startup pay for unused native functions.
+    std::shared_ptr<const ComponentNativeImage> deferred_image;
+    VjCppStartupTraceEventFn trace = nullptr;
+    void* trace_context = nullptr;
+};
+ComponentBaselineCode::ComponentBaselineCode(std::shared_ptr<const CheckedComponentProgram> program)
+    :program_(std::move(program)),storage_(std::make_unique<Storage>()){}
+ComponentBaselineCode::~ComponentBaselineCode()=default;
+std::size_t ComponentBaselineCode::code_bytes() const noexcept {
+    std::lock_guard lock(storage_->mutex);
+    std::size_t total = 0;
+    for (const auto& function : storage_->functions)
+        if (function.allocation) total += function.allocation->size();
+    return total;
+}
+bool ComponentBaselineCode::ensure_compiled(std::uint32_t function, std::string& error) const {
+    error.clear();
+    if (function >= program_->functions().size()) {
+        error = "component baseline function is outside its generation"; return false;
+    }
+    // Baseline code generation consumes the checked body and operation plan;
+    // it does not need the mutable call-site catalog. Publish that catalog
+    // only when execution reaches an actual call, closure, or indirect-call
+    // boundary.
+    if (!program_->ensure_function_plan(function, error)) return false;
+    std::lock_guard lock(storage_->mutex);
+    auto& state = storage_->functions[function];
+    if (state.allocation) return true;
+    const auto started = storage_->trace ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    if (storage_->deferred_image) {
+        const auto& source = storage_->deferred_image->functions[function];
+        DirectFunctionRange range{0, source.code.size(), {}};
+        range.cfi.reserve(source.cfi.size());
+        for (const auto& step : source.cfi)
+            range.cfi.push_back({step.code_offset, static_cast<DirectCfiKind>(step.kind),
+                                 step.dwarf_register, step.offset});
+        std::vector<DirectPointerPatch> patches;
+        patches.reserve(source.relocations.size());
+        for (const auto& relocation : source.relocations) {
+            if (!program_->ensure_function_plan(relocation.function, error)) return false;
+            const auto& target = *program_->functions()[relocation.function].executable;
+            std::uintptr_t address = 0;
+            switch (relocation.kind) {
+                case ComponentNativeImageRelocationKind::Operation:
+                case ComponentNativeImageRelocationKind::OperationBatch:
+                    address = reinterpret_cast<std::uintptr_t>(&target.operations[relocation.index]);
+                    break;
+                case ComponentNativeImageRelocationKind::Transfer: {
+                    const auto& incoming = target.blocks[relocation.auxiliary].incoming;
+                    address = reinterpret_cast<std::uintptr_t>(incoming.find(relocation.index)->second.data());
+                    break;
+                }
+                default:
+                    error = "component native image contains an unknown relocation kind";
+                    return false;
+            }
+            patches.push_back({relocation.code_offset, address, 1});
+        }
+        auto allocation = storage_->memory->admit_serialized(
+            source.code, std::span<const DirectFunctionRange>(&range, 1), patches, error);
+        if (!allocation) return false;
+        const auto entries = allocation->entries();
+        if (entries.size() != 1) {
+            error = "component native image produced an invalid entry catalog";
+            return false;
+        }
+        state.entry = entries.front();
+        state.allocation = std::move(allocation);
+        if (storage_->trace) {
+            const auto phase = std::string("cpp.component-native-image.relocated.f") + std::to_string(function);
+            storage_->trace(storage_->trace_context, phase.c_str(),
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
+        }
+        return true;
+    }
+    asmjit::CodeHolder code;
+    if (code.init(storage_->memory->environment()) != asmjit::Error::kOk) {
+        error = "component baseline cannot initialize assembler storage"; return false;
+    }
+    ArmComponentEmitter emitter(code, error, function);
+    const auto body_owner=program_->executable_body(function);
+    if(!body_owner){error="component baseline has no executable body";return false;}
+    const auto range = emitter.emit(*body_owner, *program_->functions()[function].executable);
+    if (!error.empty()) return false;
+    auto allocation = storage_->memory->admit(code, std::span<const DirectFunctionRange>(&range, 1), error);
+    if (!allocation) return false;
+    const auto entries = allocation->entries();
+    if (entries.size() != 1) {
+        error = "component baseline emitted an invalid function catalog"; return false;
+    }
+    state.entry = entries.front();
+    state.allocation = std::move(allocation);
+    if (storage_->trace) {
+        const auto phase = std::string("cpp.component-baseline.compile.f") + std::to_string(function);
+        storage_->trace(storage_->trace_context, phase.c_str(),
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
+    }
+    return true;
+}
+bool ComponentBaselineCode::run(std::uint32_t function, ComponentNativeFrame& frame,
+    ComponentNativeCursor& cursor, ComponentNativeControl& control, std::string& error) const {
+    if (!ensure_compiled(function, error)) return false;
+    const auto& ranges=program_->functions()[function].executable->frame->ranges();
+    if(frame.word_count!=ranges.words || frame.value_count!=ranges.values.size() ||
+        (frame.word_count && !frame.words) || (frame.value_count && !frame.initialized) ||
+        !frame.helper_context || !frame.publish_reference || !frame.parallel_transfer ||
+        !frame.synchronous_operation || !frame.synchronous_operation_batch){
+        error="component baseline frame differs from its exact layout";return false;
+    }
+    using Entry=void(*)(ComponentNativeFrame*,ComponentNativeCursor*,ComponentNativeControl*) noexcept;
+    std::uintptr_t entry = 0;
+    {
+        std::lock_guard lock(storage_->mutex);
+        entry = storage_->functions[function].entry;
+    }
+    reinterpret_cast<Entry>(entry)(&frame,&cursor,&control);return true;
+}
+std::shared_ptr<const ComponentBaselineCode> ComponentBaselineCode::compile(std::shared_ptr<const CheckedComponentProgram> program,std::string& error,
+    VjCppStartupTraceEventFn trace, void* trace_context, bool eager){
+    error.clear();if(!program){error="component baseline requires an immutable checked program";return {};}
+    auto memory=DirectCodeMemory::create(error);if(!memory)return {};
+    if(memory->environment().arch()!=asmjit::Arch::kAArch64){error="component baseline has no qualified port for this architecture";return {};}
+    auto owner=std::shared_ptr<ComponentBaselineCode>(new ComponentBaselineCode(std::move(program)));
+    owner->storage_->memory=std::move(memory);
+    owner->storage_->trace=trace;
+    owner->storage_->trace_context=trace_context;
+    owner->storage_->functions.resize(owner->program_->functions().size());
+    if (owner->storage_->functions.empty()) {
+        error="component baseline requires at least one admitted function";return {};
+    }
+    // Keep the baseline owner allocation-only during startup.  Native code is
+    // emitted by run() after the product has completed its first typed-slot
+    // request, so code generation cannot extend artifact admission or the
+    // first-response critical path.
+    if (eager) {
+        for (std::uint32_t function = 0; function < owner->storage_->functions.size(); ++function) {
+            if (!owner->ensure_compiled(function, error)) return {};
+        }
+    }
+    return owner;
+}
+
+std::shared_ptr<const ComponentBaselineCode> ComponentBaselineCode::compile_jit(
+    std::shared_ptr<const CheckedComponentProgram> program, std::uint32_t function,
+    std::string& error, VjCppStartupTraceEventFn trace, void* trace_context) {
+    error.clear();
+    if (!program) {
+        error = "component JIT requires an immutable checked program";
+        return {};
+    }
+    auto owner = compile(std::move(program), error, trace, trace_context, false);
+    if (!owner) return {};
+    // The JIT owner is published only after the hot function has a complete
+    // executable entry. Other functions remain absent from this catalog and
+    // can be materialized lazily after their own feedback decision.
+    if (!owner->ensure_compiled(function, error)) return {};
+    return owner;
+}
+
+std::optional<ComponentNativeImage> ComponentBaselineCode::emit_image(
+    std::shared_ptr<const CheckedComponentProgram> program, std::string& error) {
+    error.clear();
+    if (!program) { error = "component native image requires an immutable checked program"; return std::nullopt; }
+    if (!program->ensure_all_function_plans(error) ||
+        !program->ensure_all_call_sites(error)) return std::nullopt;
+    auto memory = DirectCodeMemory::create(error);
+    if (!memory || memory->environment().arch() != asmjit::Arch::kAArch64) {
+        if (error.empty()) error = "component native image has no qualified AArch64 target";
+        return std::nullopt;
+    }
+    ComponentNativeImage image;
+    image.functions.reserve(program->functions().size());
+    for (std::uint32_t function = 0; function < program->functions().size(); ++function) {
+        asmjit::CodeHolder code;
+        if (code.init(memory->environment()) != asmjit::Error::kOk) {
+            error = "component native image cannot initialize assembler storage";
+            return std::nullopt;
+        }
+        ArmComponentEmitter emitter(code, error, function);
+        const auto body_owner=program->executable_body(function);
+        if(!body_owner){error="component native image has no executable body";return std::nullopt;}
+        const auto range = emitter.emit(*body_owner, *program->functions()[function].executable);
+        if (!error.empty()) return std::nullopt;
+        if (image_asm_error(code.flatten(), "image layout", error) ||
+            image_asm_error(code.resolve_cross_section_fixups(), "image fixup", error) ||
+            code.has_unresolved_fixups()) {
+            if (error.empty()) error = "component native image contains unresolved fixups";
+            return std::nullopt;
+        }
+        const auto size = code.code_size();
+        if (!size || size > UINT32_MAX) { error = "component native image function is empty or oversized"; return std::nullopt; }
+        ComponentNativeImageFunction function_image;
+        function_image.code.resize(size);
+        if (code.copy_flattened_data(function_image.code.data(), size,
+                asmjit::CopySectionFlags::kPadSectionBuffer) != asmjit::Error::kOk) {
+            error = "component native image cannot copy flattened code";
+            return std::nullopt;
+        }
+        function_image.cfi.reserve(range.cfi.size());
+        for (const auto& step : range.cfi)
+            function_image.cfi.push_back({static_cast<std::uint32_t>(step.code_offset),
+                static_cast<std::uint8_t>(step.kind), step.dwarf_register, step.offset});
+        function_image.relocations = emitter.relocations();
+        for (const auto& relocation : function_image.relocations) {
+            if (relocation.code_offset % 4 || relocation.code_offset > function_image.code.size() ||
+                16 > function_image.code.size() - relocation.code_offset) {
+                error = "component native image relocation is outside emitted code";
+                return std::nullopt;
+            }
+            std::fill_n(function_image.code.begin() + relocation.code_offset, 16, std::uint8_t{0});
+        }
+        image.functions.push_back(std::move(function_image));
+    }
+    return image;
+}
+
+std::shared_ptr<const ComponentBaselineCode> ComponentBaselineCode::load_image(
+    std::shared_ptr<const CheckedComponentProgram> program,
+    const ComponentNativeImage& image, std::string& error,
+    VjCppStartupTraceEventFn trace, void* trace_context) {
+    error.clear();
+    if (!program || image.emitter_version != 1 || image.functions.size() != program->functions().size()) {
+        error = "component native image does not match its checked program";
+        return {};
+    }
+    auto memory = DirectCodeMemory::create(error);
+    if (!memory || memory->environment().arch() != asmjit::Arch::kAArch64) {
+        if (error.empty()) error = "component native image has no qualified AArch64 loader";
+        return {};
+    }
+    auto owner = std::shared_ptr<ComponentBaselineCode>(new ComponentBaselineCode(std::move(program)));
+    // Relocation admission below dereferences target executable plans. Image
+    // hydration publishes those plans lazily, so complete the immutable plan
+    // catalog before validating any relocation target. Without this boundary,
+    // a valid AOT image can reach `target.operations.size()` through a null
+    // executable descriptor and crash during startup.
+    if (!owner->program_->ensure_all_function_plans(error)) return {};
+    owner->storage_->memory = std::move(memory);
+    owner->storage_->functions.resize(owner->program_->functions().size());
+    // Validate all semantic relocation indexes before publishing the image,
+    // but defer address formation and executable memory allocation until a
+    // function is actually entered.
+    for (std::uint32_t function = 0; function < image.functions.size(); ++function) {
+        const auto& source = image.functions[function];
+        if (!source.code.size() || source.code.size() > UINT32_MAX) {
+            error = "component native image function is empty or oversized";
+            return {};
+        }
+        for (const auto& step : source.cfi) {
+            if (step.kind > static_cast<std::uint8_t>(DirectCfiKind::RestoreRegister)) {
+                error = "component native image contains an unknown CFI operation";
+                return {};
+            }
+        }
+        for (const auto& relocation : source.relocations) {
+            if (relocation.code_offset % 4 || relocation.code_offset > source.code.size() ||
+                16 > source.code.size() - relocation.code_offset) {
+                error = "component native image relocation is outside emitted code";
+                return {};
+            }
+            if (relocation.function >= owner->program_->functions().size()) {
+                error = "component native image relocation targets a foreign function";
+                return {};
+            }
+            const auto& target = *owner->program_->functions()[relocation.function].executable;
+            switch (relocation.kind) {
+                case ComponentNativeImageRelocationKind::Operation:
+                case ComponentNativeImageRelocationKind::OperationBatch:
+                    if (relocation.index >= target.operations.size()) {
+                        error = "component native image operation relocation is outside its plan";
+                        return {};
+                    }
+                    break;
+                case ComponentNativeImageRelocationKind::Transfer: {
+                    if (relocation.auxiliary >= target.blocks.size()) {
+                        error = "component native image transfer relocation has an invalid block";
+                        return {};
+                    }
+                    const auto& incoming = target.blocks[relocation.auxiliary].incoming;
+                    const auto it = incoming.find(relocation.index);
+                    if (it == incoming.end() || it->second.empty()) {
+                        error = "component native image transfer relocation has no admitted edge";
+                        return {};
+                    }
+                    break;
+                }
+                default:
+                    error = "component native image contains an unknown relocation kind";
+                    return {};
+            }
+        }
+    }
+    owner->storage_->trace = trace;
+    owner->storage_->trace_context = trace_context;
+    owner->storage_->deferred_image = std::make_shared<const ComponentNativeImage>(image);
+    return owner;
+}
+} // namespace vj::engine::cpp

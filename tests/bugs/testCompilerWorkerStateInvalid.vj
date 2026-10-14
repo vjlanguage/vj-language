@@ -1,0 +1,8 @@
+/// P3-05 negative evidence: compiler worker source lane rejects a type error.
+
+func main() -> int {
+    let value: int = "not an integer"
+    return value
+}
+
+main()

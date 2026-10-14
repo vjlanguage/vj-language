@@ -1,0 +1,13 @@
+import json from "std/json";
+import { accepts, acceptsCharset, acceptsEncoding, acceptsLanguages, createRequest } from "vj-express/request";
+
+func main() -> int {
+    let negotiation = createRequest(json.parseObject("{\"method\":\"GET\",\"uri\":\"/format\",\"body\":\"\",\"headers\":{\"accept\":\"application/json;q=0, text/*;q=0.8, text/html;q=0.9\",\"accept-encoding\":\"br;q=0, *;q=0.5\",\"accept-charset\":\"utf-8;q=0, iso-8859-1;q=0.7\",\"accept-language\":\"en;q=0.2, zh-CN;q=0.9\"},\"conn_id\":44,\"server_id\":1}"));
+
+    assert(accepts(negotiation, "json,html,text") == "html", "accept negotiation respects q values and skips q=0");
+    assert(accepts(negotiation, "xml,text") == "text", "accept negotiation supports subtype wildcard");
+    assert(acceptsEncoding(negotiation, "br,gzip") == "gzip", "encoding negotiation skips q=0 and uses wildcard");
+    assert(acceptsCharset(negotiation, "utf-8,iso-8859-1") == "iso-8859-1", "charset negotiation respects q values");
+    assert(acceptsLanguages(negotiation, "en,zh-CN") == "zh-CN", "language negotiation respects q values");
+    return 0
+}

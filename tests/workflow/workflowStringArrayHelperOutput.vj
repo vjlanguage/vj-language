@@ -1,0 +1,7 @@
+func makeArray(value: string) -> [string] {
+    return [value, "done"];
+}
+
+func release() {
+    output selected from makeArray("ready");
+}

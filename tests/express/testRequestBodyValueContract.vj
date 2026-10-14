@@ -1,0 +1,76 @@
+/// Regression: request bodies keep raw transport text while exposing parsed native body values.
+
+import json from "std/json";
+import { createRequest, getBody, getBodyValue, getJsonBodyValue } from "vj-express/request";
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label);
+}
+
+func testJsonBodyValue() -> void {
+    let event = json.parseObject("{\"method\":\"POST\",\"uri\":\"/users\",\"body\":\"{\\\"name\\\":\\\"Alice\\\",\\\"role\\\":\\\"admin\\\"}\",\"headers\":{\"content-type\":\"application/json\"},\"conn_id\":1,\"server_id\":2}");
+    let req = createRequest(event);
+    let parsed = getJsonBodyValue(req);
+
+    expectEqual("request raw body remains text", getBody(req), "{\"name\":\"Alice\",\"role\":\"admin\"}");
+    expectEqual("request parsed body exposes native object string field", json.objectGetString(parsed, "name"), "Alice");
+    expectEqual("request body_value field matches getter", json.objectGetString(req.bodyValue, "role"), "admin");
+}
+
+func testJsonBodyValueWithoutHeader() -> void {
+    let event = json.parseObject("{\"method\":\"POST\",\"uri\":\"/users\",\"body\":\"{\\\"name\\\":\\\"Bob\\\"}\",\"headers\":{},\"conn_id\":3,\"server_id\":4}");
+    let req = createRequest(event);
+    expectEqual("json-looking body parses without content-type for direct event tests", json.objectGetString(getJsonBodyValue(req), "name"), "Bob");
+}
+
+func testNonJsonBodyValue() -> void {
+    let event = json.parseObject("{\"method\":\"POST\",\"uri\":\"/notes\",\"body\":\"plain text\",\"headers\":{\"content-type\":\"application/x-custom\"},\"conn_id\":5,\"server_id\":6}");
+    let req = createRequest(event);
+
+    expectEqual("unsupported raw body remains text", getBody(req), "plain text");
+    expectTrue("unsupported parsed body is null", json.isNullValue(getJsonBodyValue(req)));
+}
+
+func testUrlencodedBodyValue() -> void {
+    let event = json.parseObject("{\"method\":\"POST\",\"uri\":\"/login\",\"body\":\"username=Ada+Lovelace&city=New%20York&empty=\",\"headers\":{\"content-type\":\"application/x-www-form-urlencoded\"},\"conn_id\":7,\"server_id\":8}");
+    let req = createRequest(event);
+    let parsed = getBodyValue(req);
+
+    expectEqual("urlencoded raw body remains text", getBody(req), "username=Ada+Lovelace&city=New%20York&empty=");
+    expectEqual("urlencoded body parses plus as space", json.objectGetString(parsed, "username"), "Ada Lovelace");
+    expectEqual("urlencoded body parses percent escapes", json.objectGetString(parsed, "city"), "New York");
+    expectEqual("urlencoded body preserves empty value", json.objectGetString(parsed, "empty"), "");
+}
+
+func testTextBodyValue() -> void {
+    let event = json.parseObject("{\"method\":\"POST\",\"uri\":\"/notes\",\"body\":\"{not json}\",\"headers\":{\"content-type\":\"text/plain\"},\"conn_id\":9,\"server_id\":10}");
+    let req = createRequest(event);
+
+    expectEqual("text raw body remains text", getBody(req), "{not json}");
+    expectEqual("text body value is string", json.nodeType(getBodyValue(req)), "string");
+    expectEqual("text body value does not use json-looking fallback", json.text(getBodyValue(req)), "{not json}");
+}
+
+func testRawBodyValue() -> void {
+    let event = json.parseObject("{\"method\":\"POST\",\"uri\":\"/upload\",\"body\":\"raw-octets\",\"headers\":{\"content-type\":\"application/octet-stream\"},\"conn_id\":11,\"server_id\":12}");
+    let req = createRequest(event);
+
+    expectEqual("raw body remains transport text", getBody(req), "raw-octets");
+    expectEqual("raw body value is binary-safe string", json.nodeType(getBodyValue(req)), "string");
+    expectEqual("raw body value preserves payload", json.text(getBodyValue(req)), "raw-octets");
+}
+
+func main() -> int {
+    testJsonBodyValue();
+    testJsonBodyValueWithoutHeader();
+    testNonJsonBodyValue();
+    testUrlencodedBodyValue();
+    testTextBodyValue();
+    testRawBodyValue();
+    return 0;
+}
+

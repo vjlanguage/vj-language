@@ -1,0 +1,13 @@
+func makeInitialValue() -> int {
+    return 5;
+}
+
+func release() {
+    let mut value = makeInitialValue();
+    value += 2;
+    value -= 1;
+    value *= 3;
+    value /= 2;
+    value %= 3;
+    output result from value;
+}

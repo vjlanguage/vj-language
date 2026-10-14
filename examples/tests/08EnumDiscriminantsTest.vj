@@ -1,0 +1,61 @@
+/// @file 08EnumDiscriminantsTest.vj
+/// @brief Test enum discriminant values
+/// @category Basic Examples
+enum Color {
+    Red,
+    Yellow,
+    Green,
+    Blue
+}
+
+func main() {
+    println("=== Enum Discriminant Test ===\n");
+    // Test direct enum values
+    let red = Color::Red;
+    let yellow = Color::Yellow;
+    let green = Color::Green;
+    let blue = Color::Blue;
+    println("Red value: " + str(red));
+    println("Yellow value: " + str(yellow));
+    println("Green value: " + str(green));
+    println("Blue value: " + str(blue));
+    println("");
+    // Test pattern matching with each variant
+    println("Pattern match Red:");
+    let resultRed = match Color::Red {
+        Color::Red => "Matched Red (0)",
+        Color::Yellow => "Matched Yellow (1)",
+        Color::Green => "Matched Green (2)",
+        Color::Blue => "Matched Blue (3)",
+        _ => "No match"
+    };
+    println("  " + resultRed);
+    println("\nPattern match Yellow:");
+    let resultYellow = match Color::Yellow {
+        Color::Red => "Matched Red (0)",
+        Color::Yellow => "Matched Yellow (1)",
+        Color::Green => "Matched Green (2)",
+        Color::Blue => "Matched Blue (3)",
+        _ => "No match"
+    };
+    println("  " + resultYellow);
+    println("\nPattern match Green:");
+    let resultGreen = match Color::Green {
+        Color::Red => "Matched Red (0)",
+        Color::Yellow => "Matched Yellow (1)",
+        Color::Green => "Matched Green (2)",
+        Color::Blue => "Matched Blue (3)",
+        _ => "No match"
+    };
+    println("  " + resultGreen);
+    println("\nPattern match Blue:");
+    let resultBlue = match Color::Blue {
+        Color::Red => "Matched Red (0)",
+        Color::Yellow => "Matched Yellow (1)",
+        Color::Green => "Matched Green (2)",
+        Color::Blue => "Matched Blue (3)",
+        _ => "No match"
+    };
+    println("  " + resultBlue);
+    println("\n=== Test Complete ===");
+}

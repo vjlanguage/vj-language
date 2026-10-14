@@ -1,0 +1,9 @@
+mut state: int = seed()
+func seed() -> int { return 40 }
+func bump() -> void { state = state + 1 }
+bump()
+func main() -> int {
+    if state != 41 { return -1 }
+    bump()
+    return state
+}

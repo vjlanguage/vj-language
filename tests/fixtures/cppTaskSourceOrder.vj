@@ -1,0 +1,14 @@
+import io from "std.io";
+
+async func child() -> int {
+    io.print("VJ_TASK_CHILD");
+    return 41;
+}
+
+async func main() -> int {
+    let pending = child();
+    io.print("VJ_TASK_PARENT");
+    let result = await pending;
+    io.print("VJ_TASK_RESUMED");
+    return result + 1;
+}

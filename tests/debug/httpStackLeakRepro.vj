@@ -1,0 +1,33 @@
+import net from "std/net";
+import json from "std/json";
+import { Option } from "std.result"
+
+func main() {
+    let server = net.listen("http://0.0.0.0:39123");
+    if server < 0 {
+        print("listen failed");
+        return;
+    }
+
+    mut tick = 0;
+    while tick >= 0 {
+        let eventResult = net.serverPoll(server, 100);
+        if match eventResult {
+            Option::Some(_) => true,
+            _ => false,
+        } {
+            let event = match eventResult {
+                Option::Some(value) => value,
+                _ => "",
+            }
+            let parsedEvent = json.parseObject(event);
+            tick = tick + json.readObjectInt(parsedEvent, "never");
+            if json.readObjectString(parsedEvent, "type") == "http" {
+                let connId = json.readObjectInt(parsedEvent, "conn_id");
+                net.serverReply(server, connId, 200, "Content-Type: application/json\r\n", "{\"status\":\"ok\"}");
+            }
+        }
+    }
+}
+
+main();

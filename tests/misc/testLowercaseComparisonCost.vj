@@ -1,0 +1,65 @@
+import string from "std.string";
+import env from "std.env";
+
+mut comparisonEffects = 0;
+mut comparisonText = "A";
+
+func compareAcrossEffect() -> bool {
+    let lowered = string.toLower(comparisonText);
+    comparisonText = "B";
+    comparisonEffects = comparisonEffects + 1;
+    return lowered == string.toLower(comparisonText);
+}
+
+func sameLowercase(left: string, right: string) -> bool {
+    return string.toLower(left) == string.toLower(right);
+}
+
+func escapedLowercase(value: string) -> string {
+    return string.toLower(value);
+}
+
+func comparedAndEscaped(left: string, right: string) -> string {
+    let lowered = string.toLower(left);
+    assert(lowered == string.toLower(right), "comparison before escape");
+    return lowered;
+}
+
+func main() -> int {
+    let count = env.get("VJ_LOWER_COMPARE_ROUNDS");
+    mut rounds = 20000;
+    if count == "40000" { rounds = 40000; }
+    else { assert(count == "" || count == "20000", "supported repetition count"); }
+    mut matches = 0;
+    for i in 0..rounds {
+        if sameLowercase("Content-TYPE", "CONTENT-type") { matches = matches + 1; }
+        if sameLowercase("X-Request-ID", "X-Request-IX") { matches = matches + 1; }
+    }
+    assert(matches == rounds, "equal and unequal comparisons must remain distinct");
+    assert(sameLowercase("ÄΣ中文", "äσ中文"), "Unicode lowercase semantics");
+    assert(!sameLowercase("ÄΣ中文", "äσ中"), "Unicode length mismatch");
+    assert(sameLowercase("A\0B", "a\0b"), "compare bytes after embedded NUL");
+    assert(!sameLowercase("A\0B", "a\0c"), "NUL does not terminate comparison");
+    assert(sameLowercase("", ""), "empty strings");
+    let original = "Content-TYPE";
+    let escaped = escapedLowercase(original);
+    assert(escaped == "content-type", "escaping conversion remains materialized");
+    assert(comparedAndEscaped(original, "CONTENT-type") == "content-type",
+           "comparison must not discard a subsequently returned intermediate");
+    comparisonText = "A";
+    assert(!compareAcrossEffect(), "first conversion precedes the mutation");
+    assert(comparisonEffects == 1, "intervening effect executes exactly once");
+    if env.get("VJ_LOWER_COMPARE_ESCAPE_WARMUP") == "1" {
+        for i in 0..4000 {
+            assert(comparedAndEscaped(original, "CONTENT-type") == "content-type",
+                   "hot escaping intermediate remains observable");
+            comparisonText = "A";
+            assert(!compareAcrossEffect(), "hot comparison preserves effect ordering");
+        }
+        assert(comparisonEffects == 4001, "hot intervening effects are not dropped or replayed");
+    }
+    assert(original == "Content-TYPE", "input remains immutable");
+    return 0;
+}
+
+main();

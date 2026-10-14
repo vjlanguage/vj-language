@@ -1,0 +1,11 @@
+interface Comparable {
+    func compare(other: Comparable) -> int;
+}
+
+export func importedDefault<T = int>() -> any {
+    return 5;
+}
+
+export func importedConstrained<T: Comparable = int>() -> any {
+    return 6;
+}

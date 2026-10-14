@@ -1,0 +1,18 @@
+import json from "std.json";
+import string from "std.string";
+
+func main() {
+    let empty = json.parseArray("");
+    if len(empty) != 0 { print("FAIL empty"); return; }
+    let arr = json.parseArray("[1,2]");
+    if len(arr) != 2 { print("FAIL parse"); return; }
+    let strings = json.stringArray(arr);
+    if len(strings) != 2 { print("FAIL stringArray"); return; }
+    let obj = json.parseObject("{\"a\":[3,4]}");
+    let got = json.readObjectArray(obj, "a");
+    if len(got) != 2 { print("FAIL readObjectArray"); return; }
+    let narrowed = json.asArray(got);
+    if len(narrowed) != 2 { print("FAIL asArray"); return; }
+    print("PASS jsonAsArrayContract");
+}
+main();

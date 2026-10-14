@@ -1,0 +1,21 @@
+/// VJ - Cross-module callable parameter contract
+
+import { applyTyped, applyDynamic } from "./crossModuleCallableParameterHelper"
+
+func main() -> int {
+    let offset = 7
+    let callback = (value: int) => value + offset
+
+    if applyTyped(callback, 5) != 12 {
+        return 1
+    }
+
+    let dynamicCallback: any = callback
+    if applyDynamic(dynamicCallback, 6) != 13 {
+        return 2
+    }
+
+    return 0
+}
+
+assert(main() == 0, "cross-module callable parameters preserve closure calls")

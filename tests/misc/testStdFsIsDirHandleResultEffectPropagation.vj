@@ -1,0 +1,32 @@
+/// P3-04 public std.fs.isDirHandleResult effect propagation: registry kind observation is explicit.
+
+import std.fs as fs
+import { Result } from "std.result"
+
+func main() -> int {
+    let path = fs.tempDirChecked("vj-std-fs-is-dir-handle-result-effect-")
+    let opened: Result<any, object> = fs.openDirResult(path)
+    match opened {
+        Result::Ok(handle) => {
+            let directory_state: Result<bool, object> = fs.isDirHandleResult(handle)
+            assert(match directory_state {
+                Result::Ok(value) => value,
+                _ => false,
+            }, "isDirHandleResult must observe a directory handle")
+            assert(fs.close(handle), "isDirHandleResult fixture handle must close")
+            let closed_state: Result<bool, object> = fs.isDirHandleResult(handle)
+            assert(match closed_state {
+                Result::Ok(value) => value,
+                _ => false,
+            }, "isDirHandleResult must retain a closed directory handle kind")
+        },
+        Result::Err(error) => {
+            assert(false, "temporary directory must open before isDirHandleResult test")
+        },
+        _ => {
+            assert(false, "openDirResult must produce a Result variant")
+        }
+    }
+    assert(fs.deleteChecked(path), "the temporary directory must be removed")
+    return 0
+}

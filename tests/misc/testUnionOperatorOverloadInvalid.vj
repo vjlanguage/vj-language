@@ -1,0 +1,14 @@
+struct UnionValue {
+    value: int,
+
+    func operator+(self: UnionValue, other: UnionValue) -> UnionValue {
+        return other
+    }
+}
+
+func main() -> int {
+    let left: UnionValue | int = UnionValue { value: 1 }
+    let right = UnionValue { value: 2 }
+    let invalid = left + right
+    return invalid.value
+}

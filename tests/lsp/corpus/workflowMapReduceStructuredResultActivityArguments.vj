@@ -1,0 +1,80 @@
+struct Payload {
+    value: int,
+}
+
+struct Order {
+    id: int,
+}
+
+struct Envelope<T> {
+    value: T,
+    history: [T],
+}
+
+struct Tree<T> {
+    value: T,
+    children: [Tree<T>],
+}
+
+activity mapObject(value: any) -> object effect external;
+
+activity mapPayload(value: any) -> Payload effect external;
+
+activity mapEnvelope(value: any) -> Envelope<Order> effect external;
+
+activity mapTree(value: any) -> Tree<int> effect external;
+
+activity mergeObject(left: object, right: object) -> object effect local {
+    return left;
+}
+
+activity mergePayload(left: Payload, right: Payload) -> Payload effect local {
+    return left;
+}
+
+activity mergeEnvelope(left: Envelope<Order>, right: Envelope<Order>) -> Envelope<Order> effect local {
+    return left;
+}
+
+activity mergeTree(left: Tree<int>, right: Tree<int>) -> Tree<int> effect local {
+    return left;
+}
+
+activity consumeObject(value: object) effect external;
+
+activity consumeObjectWith(value: object) effect external;
+
+activity consumePayload(value: Payload) effect external;
+
+activity consumePayloadWith(value: Payload) effect external;
+
+activity consumeEnvelope(value: Envelope<Order>) effect external;
+
+activity consumeEnvelopeWith(value: Envelope<Order>) effect external;
+
+activity consumeTree(value: Tree<int>) effect external;
+
+activity consumeTreeWith(value: Tree<int>) effect external;
+
+func release() {
+    map item in records as objectValues:
+        mapObject(item);
+    reduce objectValues with mergeObject as totalObject
+    consumeObject(totalObject);
+    consumeObjectWith() with (totalObject);
+    map item in records as payloadValues:
+        mapPayload(item);
+    reduce payloadValues with mergePayload as totalPayload
+    consumePayload(totalPayload);
+    consumePayloadWith() with (totalPayload);
+    map item in records as envelopeValues:
+        mapEnvelope(item);
+    reduce envelopeValues with mergeEnvelope as totalEnvelope
+    consumeEnvelope(totalEnvelope);
+    consumeEnvelopeWith() with (totalEnvelope);
+    map item in records as treeValues:
+        mapTree(item);
+    reduce treeValues with mergeTree as totalTree
+    consumeTree(totalTree);
+    consumeTreeWith() with (totalTree);
+}

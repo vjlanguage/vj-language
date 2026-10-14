@@ -1,0 +1,32 @@
+import string from "std.string";
+import { isPreflightRequest, getStatusText, defaultCspPolicy, buildCspHeader,
+         defaultRateLimitConfig, checkRateLimit, isRateLimitExceeded, getRateLimitReset,
+         acceptsGzip, buildGzipEncodingHeader } from "vj-express/middlewareCore";
+
+func assertContains(haystack: string, needle: string, message: string) -> void {
+    assert(string.indexOf(haystack, needle) >= 0, message);
+}
+
+func main() -> int {
+    assert(isPreflightRequest("OPTIONS"), "OPTIONS preflight");
+    assert(!isPreflightRequest("GET"), "GET not preflight");
+
+    assert(getStatusText(200) == "OK", "200 status");
+    assert(getStatusText(404) == "Not Found", "404 status");
+    assert(getStatusText(429) == "Too Many Requests", "429 status");
+
+    let policy = defaultCspPolicy();
+    assertContains(policy, "default-src 'self'", "default CSP");
+    assertContains(buildCspHeader(policy), "Content-Security-Policy:", "CSP header");
+
+    let config = defaultRateLimitConfig();
+    let remaining = checkRateLimit("10.0.0.1", config);
+    assert(remaining >= 0, "rate limit first request");
+    assert(!isRateLimitExceeded("10.0.0.2", config), "fresh IP not limited");
+    assert(getRateLimitReset("10.0.0.1") >= 0, "rate limit reset");
+
+    assert(acceptsGzip("gzip, deflate, br"), "gzip accepted");
+    assert(!acceptsGzip("identity"), "identity rejected");
+    assertContains(buildGzipEncodingHeader(), "Content-Encoding: gzip", "gzip header");
+    return 0;
+}

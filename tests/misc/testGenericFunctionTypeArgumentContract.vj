@@ -1,0 +1,15 @@
+struct CallbackBox<T> {
+    value: T
+}
+
+func increment(value: int) -> int {
+    return value + 1
+}
+
+func main() -> int {
+    let box: CallbackBox<fn(int) -> int> = CallbackBox { value: increment }
+    assert(box.value(41) == 42, "generic function-type argument preserves callable field")
+    return 0
+}
+
+main()

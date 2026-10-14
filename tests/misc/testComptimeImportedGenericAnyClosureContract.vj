@@ -1,0 +1,17 @@
+import { ImportedAnyBox, makeImportedAnyBoxComptimeClosure } from "./namedTypePatternCrossModuleGenericAnyHelper"
+
+func invoke(value: ImportedAnyBox<int>, input: int) -> int {
+    let callback: any = value.value
+    return callback(input)
+}
+
+func main() -> int {
+    let box = comptime makeImportedAnyBoxComptimeClosure(7)
+    assert(invoke(box, 5) == 12,
+           "comptime imported generic any closure mismatch")
+    assert(invoke(box, 6) == 13,
+           "comptime imported generic any closure capture mismatch")
+    return 0
+}
+
+main()

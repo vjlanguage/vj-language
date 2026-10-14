@@ -1,0 +1,22 @@
+/// P3-04 public std.fs readChunk effect propagation: synchronous I/O is explicit.
+
+import std.fs as fs
+import { Option } from "std.result"
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-std-fs-read-chunk-effect-", ".tmp")
+    let output = fs.open(path, "w")
+    assert(fs.writeChunk(output, "chunk") == 5,
+           "readChunk fixture must seed the temporary file")
+    assert(fs.flush(output), "readChunk fixture must flush the temporary file")
+    assert(fs.close(output), "readChunk fixture output handle must close")
+    let handle = fs.open(path, "r")
+    let result: Option<string> = fs.readChunk(handle, 5)
+    assert(match result {
+        Option::Some(content) => content == "chunk",
+        _ => false,
+    }, "readChunk must read the real temporary file")
+    assert(fs.close(handle), "readChunk fixture handle must close")
+    assert(fs.deleteChecked(path), "the temporary file must be removed")
+    return 0
+}

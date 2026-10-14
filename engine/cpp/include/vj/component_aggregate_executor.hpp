@@ -1,0 +1,296 @@
+#pragma once
+
+#include "vj/component_literal_pool.hpp"
+#include <stdexcept>
+
+#include "vj/component_heap.hpp"
+#include "vj/variant_runtime.hpp"
+#include "vj/optional_runtime.hpp"
+#include <optional>
+
+namespace vj::engine::cpp {
+
+// Noncollecting session boundary owner. Sources remain rooted and immutable
+// until one complete result is published; no boxed conversion or user callback.
+class ComponentAggregateExecutor final {
+    friend class ComponentJobOperations;
+    std::shared_ptr<const CheckedComponentProgram> program_;
+    std::shared_ptr<ComponentHeap> heap_;
+    std::shared_ptr<const ComponentReferenceOwner> references_;
+    std::shared_ptr<ConstructionRoots> roots_;
+    const std::thread::id thread_ = std::this_thread::get_id();
+    bool busy_ = false;
+    std::unique_ptr<ComponentLiteralPool> literals_;
+    std::vector<std::uint64_t> output_;
+    std::vector<std::span<const std::uint64_t>> arguments_;
+    struct Busy { bool& flag; explicit Busy(bool& value) : flag(value) { flag = true; } ~Busy() { flag = false; } };
+    using Kind=ComponentOperationPlan::Kind;
+    bool tagged(const ComponentOperationPlan& op, std::uint32_t shape,
+        std::span<const std::span<const std::uint64_t>> arguments,
+        std::vector<std::uint64_t>& output, std::optional<std::uint32_t>& projection,
+        std::span<const std::uint64_t>& projected_words, std::string& error) const {
+        const auto& shapes = *program_->shapes();
+        const auto& type = shapes.graph().nodes()[shape];
+        const auto& layout = shapes.layouts()[shape];
+        const auto operation = op.kind();
+        if (operation>=Kind::VariantBuild && operation<=Kind::VariantIs) {
+            if (!type.is_variant || layout.kind != ValueLayoutKind::Variant) {
+                error = "component variant intrinsic requires its checked enum shape"; return false;
+            }
+            const bool construct = operation == Kind::VariantBuild;
+            const auto tag = arguments[0][0];
+            const auto active = component_alternative(type, tag, error); if (!active) return false;
+            if (construct) {
+                output.resize(layout.words); output[0] = tag;
+                if (arguments.size() == 2)
+                    std::copy(arguments[1].begin(), arguments[1].end(), output.begin() + layout.child_offsets[*active]);
+            } else if (operation == Kind::VariantCopy) {
+                projection=UINT32_MAX;projected_words=arguments[0];
+            }
+            else if (operation == Kind::VariantTag) output = {tag};
+            else if (operation == Kind::VariantIs) output = {static_cast<std::uint64_t>(tag == arguments[1][0])};
+            else if (operation == Kind::VariantPayload) {
+                if (tag != arguments[1][0]) { error = "component variant payload requires its active alternative"; return false; }
+                const auto count = shapes.layouts()[type.children[*active]].words, offset = layout.child_offsets[*active];
+                projection=*active;projected_words=arguments[0].subspan(offset,count);
+            } else { error = "component variant operation is unsupported"; return false; }
+            return true;
+        }
+        const bool none = operation == Kind::OptionalNone;
+        if (none && type.kind == IR_TYPE_NULL) { output.clear(); return true; }
+        const auto optional = component_optional_layout(shapes, shape, error);
+        if (!optional) return false;
+        const auto [absent, present, child, payload_offset] = *optional;
+        if (none || operation == Kind::OptionalWrap) {
+            output.resize(layout.words); output[0] = none ? absent : present;
+            if (!none) std::copy(arguments[0].begin(), arguments[0].end(), output.begin() + payload_offset);
+        } else {
+            const auto tag = arguments[0][0];
+            if (tag != absent && tag != present) { error = "component optional discriminator differs"; return false; }
+            if (operation == Kind::OptionalHas) output = {static_cast<std::uint64_t>(tag == present)};
+            else if (operation == Kind::OptionalUnwrap) {
+                if (tag == absent) { error = "component optional unwrap requires a present value"; return false; }
+                const auto count = shapes.layouts()[type.children[child]].words, offset = payload_offset;
+                projection=child;projected_words=arguments[0].subspan(offset,count);
+            } else { error = "component optional operation is unsupported"; return false; }
+        }
+        return true;
+    }
+public:
+    ComponentAggregateExecutor(std::shared_ptr<const CheckedComponentProgram> program,
+        std::shared_ptr<ComponentHeap> heap, std::shared_ptr<const ComponentReferenceOwner> references,
+        std::shared_ptr<ConstructionRoots> roots)
+        : program_(std::move(program)), heap_(std::move(heap)), references_(std::move(references)), roots_(std::move(roots)) {
+        // Scratch grows on first use. Artifact startup must not materialize
+        // every function's operation table merely to compute a capacity hint.
+        output_.reserve(8); arguments_.reserve(4);
+        if (program_ && heap_ && references_ && roots_ && heap_->belongs_to(*references_)) {
+            std::string error;
+            literals_ = ComponentLiteralPool::create(program_, heap_, references_, roots_, error);
+            if (!literals_) throw std::runtime_error(error);
+        }
+    }
+
+    ComponentAggregateExecutor(const ComponentAggregateExecutor&) = delete;
+    ComponentAggregateExecutor& operator=(const ComponentAggregateExecutor&) = delete;
+    ~ComponentAggregateExecutor() { if (thread_ != std::this_thread::get_id() || busy_) std::terminate(); }
+
+    bool execute(const ComponentOperationPlan& operation,ComponentValueAccess& frame,std::string& error){
+        return execute_kernel(operation,frame,false,nullptr,error);
+    }
+    bool execute_admitted(const ComponentOperationPlan& operation,ComponentValueAccess& frame,
+        const ComponentAdmittedExecutionKey& key,std::string& error){
+        // ComponentJobFrames authenticated the program, operation identity,
+        // frame layout, and reference owner at activation admission. Keep
+        // this path noncollecting and non-reentrant, so the aggregate kernel
+        // does not repeat those checks or construct a Busy guard per opcode.
+        return execute_kernel(operation,frame,false,&key,error,false,true);
+    }
+    bool execute_native_admitted(const ComponentOperationPlan& operation,ComponentValueAccess& frame,
+        const ComponentAdmittedExecutionKey& key,std::string& error){
+        return execute_kernel(operation,frame,false,&key,error,false,true);
+    }
+private:
+    bool execute_kernel(const ComponentOperationPlan& operation,ComponentValueAccess& frame,bool allocating,
+        const ComponentAdmittedExecutionKey* admitted_key,std::string& error,
+        bool acquire_busy=true,bool trusted_admitted=false){
+        const bool admitted=admitted_key!=nullptr;
+        error.clear();
+        if(!trusted_admitted && (thread_!=std::this_thread::get_id() || busy_ || !program_ || !literals_)){
+            error="synchronous aggregate execution requires its exact borrowed frame owner";return false;
+        }
+        if(!trusted_admitted && !admitted && (operation.function()>=program_->functions().size() ||
+            operation.instruction()>=program_->functions()[operation.function()].executable->operations.size() ||
+            &program_->functions()[operation.function()].executable->operations[operation.instruction()]!=&operation ||
+            frame.layout().get()!=operation.frame() || frame.references().get()!=references_.get())){
+            error="synchronous aggregate execution requires its exact borrowed frame owner";return false;
+        }
+        if(!trusted_admitted && admitted && (frame.layout().get()!=operation.frame() || frame.references().get()!=references_.get())){
+            error="admitted aggregate execution requires its exact checked frame owner";return false;
+        }
+        const bool allocating_array=operation.kind()==Kind::ArrayBuild || operation.kind()==Kind::ArrayUpdate || operation.kind()==Kind::ArrayAppend;
+        if(!trusted_admitted && ((!operation.nonallocating() && !(allocating && allocating_array)) || operation.kind()==Kind::String)){
+            error="borrowed aggregate operation is outside its nonallocating contract";return false;
+        }
+        std::optional<Busy> guard;
+        if(acquire_busy)guard.emplace(busy_);
+        if (operation.kind() == Kind::RecordBuild) {
+            return frame.publish_record_build(operation.result(), operation.operands(), error);
+        }
+        if (operation.kind() == Kind::RecordUpdate) {
+            if (operation.operands().size() != 3) {
+                error="canonical record update requires source, index and replacement operands";return false;
+            }
+            std::uint64_t index=0;
+            if (!frame.scalar(operation.operands()[1].value,index,error))
+                return false;
+            if (index>UINT32_MAX) {
+                error="canonical record update field index exceeds the supported range";
+                return false;
+            }
+            return frame.publish_record_update(operation.result(), operation.operands()[0].value,
+                static_cast<std::uint32_t>(index), operation.operands()[2].value, error);
+        }
+            return compute(operation,frame,admitted,admitted_key,[&](auto output,auto& detail){
+                if(admitted)return frame.publish_admitted(operation.result(),
+                    operation.frame()->ranges().values[operation.result()],output,*admitted_key,detail);
+                return frame.publish(operation.result(),output,detail);
+            },
+            [&](std::uint32_t source,std::uint32_t child,auto words,auto& detail){
+                // The checked aggregate plan has already selected the exact
+                // projection span.  On the capability-gated admitted path,
+                // publish that span directly instead of rebuilding a public
+                // CanonicalValue and repeating range, initialization, shape,
+                // and active-variant checks.  The defensive path below stays
+                // unchanged for ordinary callers.
+                if(admitted){
+                    const auto& graph=program_->shapes()->graph();
+                    const auto& aggregate=graph.nodes()[operation.aggregate_shape()];
+                    const auto expected=child==UINT32_MAX ? operation.aggregate_shape() :
+                        (child<aggregate.children.size() ? aggregate.children[child] : UINT32_MAX);
+                    if(expected==UINT32_MAX || !graph.equivalent(expected,operation.result_shape())){
+                        detail="component admitted projection differs from its checked destination shape";return false;
+                    }
+                    return frame.publish_admitted(operation.result(),
+                        operation.frame()->ranges().values[operation.result()],words,*admitted_key,detail);
+                }
+                return frame.with_value(source,[&](const auto& input){
+                    if(child==UINT32_MAX){
+                        return frame.publish(operation.result(),input,detail);
+                    }
+                    return frame.with_child(input,child,[&](const auto& projected){
+                        return frame.publish(operation.result(),projected,detail);
+                    },detail);
+                },detail);
+            },error);
+    }
+private:
+    template<class Frame,class Publish,class Project>
+    bool compute(const ComponentOperationPlan& operation,const Frame& frame,bool admitted,
+        const ComponentAdmittedExecutionKey* admitted_key,Publish publish,Project project,std::string& error){
+        const auto kind=operation.kind();
+        const auto& shapes = *program_->shapes();
+        const auto result_shape = operation.result_shape();
+        output_.clear(); arguments_.clear();
+        // Borrowed operand spans and unrooted scratch words end with this call.
+        struct ScratchScope {
+            std::vector<std::uint64_t>& output;
+            std::vector<std::span<const std::uint64_t>>& arguments;
+            ~ScratchScope(){arguments.clear();output.clear();}
+        } scratch{output_,arguments_};
+        auto& output = output_;
+        if (kind == Kind::Literal) {
+            const auto word = literals_->load(operation.function(), result_shape,
+                operation.literal(), error);
+            if (!word) return false;
+            output = {*word};
+        } else {
+            auto& arguments = arguments_;
+            for (const auto operand:operation.operands()) {
+                const auto id = operand.value;
+                arguments.push_back(admitted ? frame.read_admitted(id,
+                    operation.frame()->ranges().values[id],*admitted_key,error) : frame.read(id, error));
+                if (!error.empty()) return false;
+            }
+            if(kind>=Kind::VariantBuild && kind<=Kind::OptionalUnwrap){
+                std::optional<std::uint32_t> projection;std::span<const std::uint64_t> projected_words;
+                if(!tagged(operation,operation.aggregate_shape(),arguments,output,projection,projected_words,error))return false;
+                if(projection)return project(operation.operands()[0].value,*projection,projected_words,error);
+                return publish(std::span<const std::uint64_t>(output),error);
+            }
+            const auto aggregate_shape=operation.aggregate_shape();
+            const auto& type=shapes.graph().nodes()[aggregate_shape];
+            const auto& layout=shapes.layouts()[aggregate_shape];
+            const bool array=kind>=Kind::ArrayBuild && kind<=Kind::ArrayAppend;
+            if((array && type.kind!=IR_TYPE_ARRAY) || (!array && layout.kind!=ValueLayoutKind::Record)){
+                error="component aggregate instruction has a nonaggregate storage shape";return false;
+            }
+            if (!array) {
+                if (kind == Kind::RecordBuild) {
+                    output.resize(layout.words);
+                    for (std::size_t field = 0; field < arguments.size(); ++field)
+                        std::copy(arguments[field].begin(), arguments[field].end(), output.begin() + layout.child_offsets[field]);
+                } else if (kind == Kind::RecordCopy) { error="value copy belongs to canonical frame transfer"; return false; }
+                else {
+                    const auto index = arguments[1][0];
+                    if (index >= type.children.size()) { error = "component record index is out of bounds"; return false; }
+                    const auto offset = layout.child_offsets[index], count = shapes.layouts()[type.children[index]].words;
+                    if (kind == Kind::RecordRead)
+                        return project(operation.operands()[0].value,
+                            static_cast<std::uint32_t>(index),arguments[0].subspan(offset,count),error);
+                    else if (kind == Kind::RecordUpdate) {
+                        output.assign(arguments[0].begin(), arguments[0].end());
+                        std::copy(arguments[2].begin(), arguments[2].end(), output.begin() + offset);
+                    } else { error = "component record operation is unsupported"; return false; }
+                }
+            } else {
+                const auto aggregate_word = *shapes.graph().identity(aggregate_shape);
+                const auto stride = shapes.layouts()[type.children[0]].words;
+                const auto reference = [&](std::uint64_t payload) { return VjValue{VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), payload}; };
+                if (kind == Kind::ArrayBuild) {
+                    const auto components = heap_->array_component_count(aggregate_word, arguments.size(), error);
+                    if (!components) return false;
+                    std::vector<std::uint64_t> elements; elements.reserve(*components);
+                    for (const auto arg : arguments) elements.insert(elements.end(), arg.begin(), arg.end());
+                    const auto value = heap_->make_array(aggregate_word, arguments.size(), elements, error);
+                    if (!value) return false;
+                    output = {value->payload};
+                } else {
+                    const auto source = reference(arguments[0][0]);
+                    if (!heap_->validate(aggregate_shape, source, error)) return false;
+                    const auto count = heap_->array_count(source, error); if (!count) return false;
+                    if (kind == Kind::ArrayCopy) { error="value copy belongs to canonical frame transfer"; return false; }
+                    else if (kind == Kind::ArrayLength) {
+                        if (*count > INT64_MAX) { error = "component array length exceeds language integer range"; return false; }
+                        output = {static_cast<std::uint64_t>(*count)};
+                    } else {
+                        const bool append = kind == Kind::ArrayAppend;
+                        const auto index = append ? *count : arguments[1][0];
+                        if (!append && (index > INT64_MAX || index >= *count)) {
+                            error = "component array index requires a nonnegative in-bounds integer"; return false;
+                        }
+                        if (kind == Kind::ArrayRead) {
+                            const auto element = heap_->array_element(source, index, error); if (!element) return false;
+                            output.assign(element->begin(), element->end());
+                        } else if (kind == Kind::ArrayUpdate || append) {
+                            if (append && *count == SIZE_MAX) { error = "component array length overflow"; return false; }
+                            const auto new_count = *count + static_cast<std::size_t>(append);
+                            const auto total = heap_->array_component_count(aggregate_word, new_count, error); if (!total) return false;
+                            const auto words = heap_->array_words(source, error); if (!words) return false;
+                            std::vector<std::uint64_t> elements(words->begin(), words->end());
+                            elements.resize(*total);
+                            const auto replacement = arguments[append ? 1 : 2];
+                            std::copy(replacement.begin(), replacement.end(), elements.begin() + index * stride);
+                            const auto value = heap_->make_array(aggregate_word, new_count, elements, error); if (!value) return false;
+                            output = {value->payload};
+                        } else { error = "component array operation is unsupported"; return false; }
+                    }
+                }
+            }
+        }
+        return publish(std::span<const std::uint64_t>(output), error);
+    }
+
+};
+
+} // namespace vj::engine::cpp

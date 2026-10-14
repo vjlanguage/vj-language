@@ -1,0 +1,9 @@
+import json from "std.json"
+
+export func makeMixedState() -> any {
+    return {enabled: true, ratio: 2.5, missing: null, items: [1, "value", false], nested: {name: "inner", score: 4.25}};
+}
+
+export func roundTripMixedState(encoded: string) -> any {
+    return json.parseValue(encoded);
+}

@@ -1,0 +1,16 @@
+/// P3-01 filesystem boundary: an empty path remains a structured error.
+import { Result } from "std.result"
+import std.fs as fs
+import std.json as json
+
+func main() -> int {
+    let result: Result<bool, object> = fs.existsResult("")
+    return match result {
+        Result::Err(error) =>
+            json.objectGetString(error as any, "domain") == "fs" &&
+            json.objectGetString(error as any, "code") == "invalidPath" &&
+            json.objectGetString(error as any, "operation") == "exists" ? 0 : 1,
+        Result::Ok(_) => 2,
+        _ => 3,
+    }
+}

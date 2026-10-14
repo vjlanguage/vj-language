@@ -1,0 +1,580 @@
+import db from "std.db";
+import string from "std.string";
+
+func rowToPage(rows: int) -> object {
+    return {
+        id: string.str(db.getInt(rows, 0)),
+        title: db.getStr(rows, 1),
+        slug: db.getStr(rows, 2),
+        excerpt: db.getStr(rows, 3),
+        body_source: db.getStr(rows, 4),
+        body_html: db.getStr(rows, 5),
+        status: db.getStr(rows, 6),
+        show_in_nav: string.str(db.getInt(rows, 7)),
+        nav_order: string.str(db.getInt(rows, 8)),
+        nav_label: db.getStr(rows, 9),
+        cover_media_id: string.str(db.getInt(rows, 10)),
+        cover_storage_path: db.getStr(rows, 11),
+        cover_alt_text: db.getStr(rows, 12),
+        cover_original_name: db.getStr(rows, 13),
+        cover_mime_type: db.getStr(rows, 14),
+        seo_title: db.getStr(rows, 15),
+        seo_description: db.getStr(rows, 16),
+        created_at: db.getStr(rows, 17),
+        updated_at: db.getStr(rows, 18),
+    };
+}
+
+func pageSelectSql() -> string {
+    return "SELECT pages.id, pages.title, pages.slug, pages.excerpt, pages.body_source, pages.body_html, pages.status, pages.show_in_nav, pages.nav_order, pages.nav_label, " +
+        "COALESCE(pages.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), COALESCE(media.mime_type, ''), " +
+        "pages.seo_title, pages.seo_description, pages.created_at, pages.updated_at " +
+        "FROM pages LEFT JOIN media ON media.id = pages.cover_media_id";
+}
+
+func adminSearchPattern(searchQuery: string) -> string {
+    let term = string.trim(searchQuery);
+    if string.len(term) == 0 {
+        return "";
+    }
+    return string.concat("%", string.concat(term, "%"));
+}
+
+func adminSortValue(sortOrder: string) -> string {
+    let value = string.trim(sortOrder);
+    if value == "titleAsc" || value == "titleDesc" || value == "updatedDesc" || value == "updatedAsc" || value == "navOrderDesc" {
+        return value;
+    }
+    return "navOrderAsc";
+}
+
+func adminSortOrderSql(sortOrder: string) -> string {
+    let sortValue = adminSortValue(sortOrder);
+    if sortValue == "titleAsc" {
+        return " ORDER BY pages.title COLLATE NOCASE ASC, pages.updated_at DESC, pages.id DESC";
+    }
+    if sortValue == "titleDesc" {
+        return " ORDER BY pages.title COLLATE NOCASE DESC, pages.updated_at DESC, pages.id DESC";
+    }
+    if sortValue == "updatedDesc" {
+        return " ORDER BY pages.updated_at DESC, pages.id DESC";
+    }
+    if sortValue == "updatedAsc" {
+        return " ORDER BY pages.updated_at ASC, pages.id ASC";
+    }
+    if sortValue == "navOrderDesc" {
+        return " ORDER BY pages.nav_order DESC, pages.updated_at DESC, pages.id DESC";
+    }
+    return " ORDER BY pages.nav_order ASC, pages.updated_at DESC, pages.id DESC";
+}
+
+func buildAdminFilterWhere(statusFilter: string, searchQuery: string) -> string {
+    mut where = "";
+    let normalizedStatus = string.trim(statusFilter);
+    let searchPattern = adminSearchPattern(searchQuery);
+    if normalizedStatus == "draft" || normalizedStatus == "published" {
+        where = " WHERE pages.status = ?";
+    }
+    if string.len(searchPattern) > 0 {
+        if string.len(where) == 0 {
+            where = " WHERE (pages.title LIKE ? OR pages.slug LIKE ? OR pages.excerpt LIKE ? OR pages.body_source LIKE ? OR pages.nav_label LIKE ?)";
+        } else {
+            where = string.concat(where, " AND (pages.title LIKE ? OR pages.slug LIKE ? OR pages.excerpt LIKE ? OR pages.body_source LIKE ? OR pages.nav_label LIKE ?)");
+        }
+    }
+    return where;
+}
+
+func buildAdminFilterParams(statusFilter: string, searchQuery: string) -> [any] {
+    mut params = [];
+    let normalizedStatus = string.trim(statusFilter);
+    let searchPattern = adminSearchPattern(searchQuery);
+    if normalizedStatus == "draft" || normalizedStatus == "published" {
+        params.append(normalizedStatus);
+    }
+    if string.len(searchPattern) > 0 {
+        mut i = 0;
+        while i < 5 {
+            params.append(searchPattern);
+            i = i + 1;
+        }
+    }
+    return params;
+}
+
+func openConn(dbUrl: string) -> int {
+    return db.connect(dbUrl);
+}
+
+export func listAll(dbUrl: string) -> [object] {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return [];
+    }
+
+    let rows = db.query(conn,
+        string.concat(pageSelectSql(), " ORDER BY pages.nav_order ASC, pages.updated_at DESC, pages.id DESC")
+    );
+    if rows == -1 {
+        db.close(conn);
+        return [];
+    }
+
+    mut items: [object] = [];
+    while db.next(rows) {
+        items.append(rowToPage(rows));
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return items;
+}
+
+export func listFilteredPage(dbUrl: string, statusFilter: string, searchQuery: string, sortOrder: string, limit: int, offset: int) -> [object] {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return [];
+    }
+
+    let filteredSql = string.concat(pageSelectSql(), buildAdminFilterWhere(statusFilter, searchQuery));
+    let sortedSql = string.concat(filteredSql, adminSortOrderSql(sortOrder));
+    let finalSql = string.concat(sortedSql, " LIMIT ? OFFSET ?");
+    mut params = buildAdminFilterParams(statusFilter, searchQuery);
+    params.append(limit);
+    params.append(offset);
+    let rows = db.queryParams(conn, finalSql, params);
+    if rows == -1 {
+        db.close(conn);
+        return [];
+    }
+
+    mut items: [object] = [];
+    while db.next(rows) {
+        items.append(rowToPage(rows));
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return items;
+}
+
+export func countFiltered(dbUrl: string, statusFilter: string, searchQuery: string) -> int {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return 0;
+    }
+
+    let sql = "SELECT COUNT(*) FROM pages";
+    let finalSql = string.concat(sql, buildAdminFilterWhere(statusFilter, searchQuery));
+    let rows = db.queryParams(conn, finalSql, buildAdminFilterParams(statusFilter, searchQuery));
+    if rows == -1 {
+        db.close(conn);
+        return 0;
+    }
+
+    mut count = 0;
+    if db.next(rows) {
+        count = db.getInt(rows, 0);
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return count;
+}
+
+export func listPublished(dbUrl: string) -> [object] {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return [];
+    }
+
+    let rows = db.query(conn,
+        string.concat(pageSelectSql(), " WHERE pages.status = 'published' ORDER BY pages.nav_order ASC, pages.updated_at DESC, pages.id DESC")
+    );
+    if rows == -1 {
+        db.close(conn);
+        return [];
+    }
+
+    mut items: [object] = [];
+    while db.next(rows) {
+        items.append(rowToPage(rows));
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return items;
+}
+
+export func listPublishedForNav(dbUrl: string) -> [object] {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return [];
+    }
+
+    let rows = db.query(conn,
+        string.concat(pageSelectSql(), " WHERE pages.status = 'published' AND pages.show_in_nav = 1 ORDER BY pages.nav_order ASC, pages.updated_at DESC, pages.id DESC")
+    );
+    if rows == -1 {
+        db.close(conn);
+        return [];
+    }
+
+    mut items: [object] = [];
+    while db.next(rows) {
+        items.append(rowToPage(rows));
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return items;
+}
+
+export func findById(dbUrl: string, id: int) -> object? {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return null;
+    }
+
+    let rows = db.queryParams(conn,
+        string.concat(pageSelectSql(), " WHERE pages.id = ? LIMIT 1"),
+        [id]
+    );
+    if rows == -1 {
+        db.close(conn);
+        return null;
+    }
+
+    mut item: object? = null;
+    if db.next(rows) {
+        item = rowToPage(rows);
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return item;
+}
+
+export async func findByIdAsync(dbUrl: string, id: int) -> any {
+    let conn = openConn(dbUrl);
+    if conn == -1 { return null; }
+    let queryTask: any = db.queryParamsAsync(conn,
+        string.concat(pageSelectSql(), " WHERE pages.id = ? LIMIT 1"), [id]);
+    let rowsValue: any = await queryTask;
+    let rows = rowsValue as int;
+    if rows == -1 {
+        db.close(conn);
+        return null;
+    }
+    mut item: object? = null;
+    if db.next(rows) { item = rowToPage(rows); }
+    db.resultFree(rows);
+    db.close(conn);
+    return item;
+}
+
+export func findBySlug(dbUrl: string, slug: string) -> object? {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return null;
+    }
+
+    let rows = db.queryParams(conn,
+        string.concat(pageSelectSql(), " WHERE pages.slug = ? LIMIT 1"),
+        [slug]
+    );
+    if rows == -1 {
+        db.close(conn);
+        return null;
+    }
+
+    mut item: object? = null;
+    if db.next(rows) {
+        item = rowToPage(rows);
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return item;
+}
+
+export func findPublishedBySlug(dbUrl: string, slug: string) -> object? {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return null;
+    }
+
+    let rows = db.queryParams(conn,
+        string.concat(pageSelectSql(), " WHERE pages.slug = ? AND pages.status = 'published' LIMIT 1"),
+        [slug]
+    );
+    if rows == -1 {
+        db.close(conn);
+        return null;
+    }
+
+    mut item: object? = null;
+    if db.next(rows) {
+        item = rowToPage(rows);
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return item;
+}
+
+/// Resolve one published page without blocking the request owner. The row is
+/// projected before the connection is closed and no database handle escapes
+/// the resumed continuation.
+export async func findPublishedBySlugAsync(dbUrl: string, slug: string) -> any {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return null;
+    }
+
+    let queryTask: any = db.queryParamsAsync(conn,
+        string.concat(pageSelectSql(), " WHERE pages.slug = ? AND pages.status = 'published' LIMIT 1"),
+        [slug]
+    );
+    let rowsValue: any = await queryTask;
+    let rows = rowsValue as int;
+    if rows == -1 {
+        db.close(conn);
+        return null;
+    }
+
+    mut item: object? = null;
+    if db.next(rows) {
+        item = rowToPage(rows);
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return item;
+}
+
+export func slugExists(dbUrl: string, slug: string, excludeId: int) -> bool {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+
+    let rows = db.queryParams(conn,
+        "SELECT COUNT(*) FROM pages WHERE slug = ? AND id <> ?",
+        [slug, excludeId]
+    );
+    if rows == -1 {
+        db.close(conn);
+        return false;
+    }
+
+    mut exists = false;
+    if db.next(rows) {
+        exists = db.getInt(rows, 0) > 0;
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return exists;
+}
+
+export async func slugExistsAsync(dbUrl: string, slug: string, excludeId: int) -> bool {
+    let conn = openConn(dbUrl);
+    if conn == -1 { return false; }
+    let queryTask: any = db.queryParamsAsync(conn, "SELECT id FROM pages WHERE slug = ? LIMIT 1", [slug]);
+    let rows = (await queryTask) as int;
+    if rows == -1 { db.close(conn); return false; }
+    mut exists = false;
+    if db.next(rows) { exists = db.getInt(rows, 0) != excludeId; }
+    db.resultFree(rows);
+    db.close(conn);
+    return exists;
+}
+
+export func createPage(dbUrl: string, title: string, slug: string, excerpt: string, bodySource: string, bodyHtml: string, status: string, showInNav: int, navOrder: int, navLabel: string, coverMediaId: int, seoTitle: string, seoDescription: string) -> int {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return -1;
+    }
+
+    let ok = db.execParams(conn,
+        "INSERT INTO pages (title, slug, excerpt, body_source, body_html, status, show_in_nav, nav_order, nav_label, cover_media_id, seo_title, seo_description, updated_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)",
+        [title, slug, excerpt, bodySource, bodyHtml, status, showInNav, navOrder, navLabel, coverMediaId, seoTitle, seoDescription]
+    ) >= 0;
+    if !ok {
+        db.close(conn);
+        return -1;
+    }
+
+    let rowId = db.lastInsertId(conn);
+    db.close(conn);
+    return rowId;
+}
+
+export async func createPageAsync(dbUrl: string, title: string, slug: string, excerpt: string, bodySource: string, bodyHtml: string, status: string, showInNav: int, navOrder: int, navLabel: string, coverMediaId: int, seoTitle: string, seoDescription: string) -> int {
+    let conn = openConn(dbUrl);
+    if conn == -1 { return -1; }
+    let insertTask: any = db.queryParamsAsync(conn, "INSERT INTO pages (title, slug, excerpt, body_source, body_html, status, show_in_nav, nav_order, nav_label, cover_media_id, seo_title, seo_description, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP) RETURNING id", [title, slug, excerpt, bodySource, bodyHtml, status, showInNav, navOrder, navLabel, coverMediaId, seoTitle, seoDescription]);
+    let rowsValue: any = await insertTask;
+    let rows = rowsValue as int;
+    if rows < 0 || !db.next(rows) { db.resultFree(rows); db.close(conn); return -1; }
+    let rowId = db.getInt(rows, 0);
+    db.resultFree(rows);
+    db.close(conn);
+    return rowId;
+}
+
+export func updatePage(dbUrl: string, id: int, title: string, slug: string, excerpt: string, bodySource: string, bodyHtml: string, status: string, showInNav: int, navOrder: int, navLabel: string, coverMediaId: int, seoTitle: string, seoDescription: string) -> bool {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+
+    let ok = db.execParams(conn,
+        "UPDATE pages SET title = ?, slug = ?, excerpt = ?, body_source = ?, body_html = ?, status = ?, show_in_nav = ?, nav_order = ?, nav_label = ?, cover_media_id = ?, seo_title = ?, seo_description = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        [title, slug, excerpt, bodySource, bodyHtml, status, showInNav, navOrder, navLabel, coverMediaId, seoTitle, seoDescription, id]
+    ) >= 0;
+    db.close(conn);
+    return ok;
+}
+
+export async func updatePageAsync(dbUrl: string, id: int, title: string, slug: string, excerpt: string, bodySource: string, bodyHtml: string, status: string, showInNav: int, navOrder: int, navLabel: string, coverMediaId: int, seoTitle: string, seoDescription: string) -> bool {
+    let conn = openConn(dbUrl);
+    if conn == -1 { return false; }
+    let executeTask: any = db.execParamsAsync(conn, "UPDATE pages SET title = ?, slug = ?, excerpt = ?, body_source = ?, body_html = ?, status = ?, show_in_nav = ?, nav_order = ?, nav_label = ?, cover_media_id = ?, seo_title = ?, seo_description = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", [title, slug, excerpt, bodySource, bodyHtml, status, showInNav, navOrder, navLabel, coverMediaId, seoTitle, seoDescription, id]);
+    let result = (await executeTask) as int;
+    db.close(conn);
+    return result >= 0;
+}
+
+export func updateStatusById(dbUrl: string, id: int, status: string) -> bool {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+
+    let ok = db.execParams(
+        conn,
+        "UPDATE pages SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        [status, id]
+    ) >= 0;
+    db.close(conn);
+    return ok;
+}
+
+export func updateShowInNavById(dbUrl: string, id: int, showInNav: int) -> bool {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+
+    let ok = db.execParams(
+        conn,
+        "UPDATE pages SET show_in_nav = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        [showInNav, id]
+    ) >= 0;
+    db.close(conn);
+    return ok;
+}
+
+func rowToRevision(rows: int) -> object {
+    return {
+        id: string.str(db.getInt(rows, 0)),
+        page_id: string.str(db.getInt(rows, 1)),
+        title: db.getStr(rows, 2),
+        slug: db.getStr(rows, 3),
+        excerpt: db.getStr(rows, 4),
+        body_source: db.getStr(rows, 5),
+        body_html: db.getStr(rows, 6),
+        status: db.getStr(rows, 7),
+        show_in_nav: string.str(db.getInt(rows, 8)),
+        nav_order: string.str(db.getInt(rows, 9)),
+        nav_label: db.getStr(rows, 10),
+        cover_media_id: string.str(db.getInt(rows, 11)),
+        seo_title: db.getStr(rows, 12),
+        seo_description: db.getStr(rows, 13),
+        editor_user_id: string.str(db.getInt(rows, 14)),
+        editor_username: db.getStr(rows, 15),
+        editor_display_name: db.getStr(rows, 16),
+        created_at: db.getStr(rows, 17),
+    };
+}
+
+export func createRevision(dbUrl: string, pageId: int, title: string, slug: string, excerpt: string, bodySource: string, bodyHtml: string, status: string, showInNav: int, navOrder: int, navLabel: string, coverMediaId: int, seoTitle: string, seoDescription: string, editorUserId: int, editorUsername: string, editorDisplayName: string) -> bool {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+
+    let ok = db.execParams(conn,
+        "INSERT INTO page_revisions (page_id, title, slug, excerpt, body_source, body_html, status, show_in_nav, nav_order, nav_label, cover_media_id, seo_title, seo_description, editor_user_id, editor_username, editor_display_name) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [pageId, title, slug, excerpt, bodySource, bodyHtml, status, showInNav, navOrder, navLabel, coverMediaId, seoTitle, seoDescription, editorUserId, editorUsername, editorDisplayName]
+    ) >= 0;
+    db.close(conn);
+    return ok;
+}
+
+export func listRevisionsByPageId(dbUrl: string, pageId: int, limit: int) -> [object] {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return [];
+    }
+
+    let rows = db.queryParams(conn,
+        "SELECT id, page_id, title, slug, excerpt, body_source, body_html, status, show_in_nav, nav_order, nav_label, cover_media_id, seo_title, seo_description, COALESCE(editor_user_id, 0), COALESCE(editor_username, ''), COALESCE(editor_display_name, ''), created_at " +
+        "FROM page_revisions WHERE page_id = ? ORDER BY created_at DESC, id DESC LIMIT ?",
+        [pageId, limit]
+    );
+    if rows == -1 {
+        db.close(conn);
+        return [];
+    }
+
+    mut revisions: [object] = [];
+    while db.next(rows) {
+        revisions.append(rowToRevision(rows));
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return revisions;
+}
+
+export func findRevisionById(dbUrl: string, revisionId: int) -> object? {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return null;
+    }
+
+    let rows = db.queryParams(conn,
+        "SELECT id, page_id, title, slug, excerpt, body_source, body_html, status, show_in_nav, nav_order, nav_label, cover_media_id, seo_title, seo_description, COALESCE(editor_user_id, 0), COALESCE(editor_username, ''), COALESCE(editor_display_name, ''), created_at " +
+        "FROM page_revisions WHERE id = ? LIMIT 1",
+        [revisionId]
+    );
+    if rows == -1 {
+        db.close(conn);
+        return null;
+    }
+
+    mut revision: object? = null;
+    if db.next(rows) {
+        revision = rowToRevision(rows);
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return revision;
+}
+
+export func deletePage(dbUrl: string, id: int) -> bool {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+    let ok = db.execParams(conn, "DELETE FROM pages WHERE id = ?", [id]) >= 0;
+    db.close(conn);
+    return ok;
+}
+
+export async func deletePageAsync(dbUrl: string, id: int) -> any {
+    let conn = openConn(dbUrl);
+    if conn == -1 { return false; }
+    let deleteTask: any = db.execParamsAsync(conn,
+        "DELETE FROM pages WHERE id = ?", [id]);
+    let resultValue: any = await deleteTask;
+    let result = resultValue as int;
+    db.close(conn);
+    return result >= 0;
+}

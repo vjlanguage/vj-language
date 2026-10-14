@@ -1,0 +1,12 @@
+// Test generic with constraint - minimal version
+interface Comparable {
+    compare: func(other: int) -> int;
+}
+
+struct Box<T: Comparable> {
+    value: T;
+}
+
+func main() {
+    println("Testing generic with constraint");
+}

@@ -1,0 +1,29 @@
+/// Verify that a database query executes off the owner loop and publishes its
+/// result handle only after the owner-side continuation resumes.
+
+import db from "std.db"
+import task from "std.task"
+
+async func main() -> int {
+    let conn = db.connect("sqlite:/tmp/vj_db_query_async_test.sqlite")
+    assert(conn >= 0, "async query connection failed")
+    assert(db.exec(conn, "DROP TABLE IF EXISTS async_probe") >= 0,
+           "async query cleanup failed")
+    assert(db.exec(conn, "CREATE TABLE async_probe (answer INTEGER)") >= 0,
+           "async query table creation failed")
+    assert(db.exec(conn, "INSERT INTO async_probe (answer) VALUES (7)") >= 0,
+           "async query seed failed")
+    let abandonedTask = db.queryAsync(conn, "SELECT answer FROM async_probe")
+    assert(task.close(abandonedTask), "async query cancellation close failed")
+    assert(!task.close(abandonedTask), "async query cancellation close was not idempotent")
+    let queryTask = db.queryAsync(conn, "SELECT answer FROM async_probe")
+    let resultAny = await queryTask
+    let result = resultAny as int
+    assert(result >= 0, "async query did not publish a result handle")
+    assert(db.next(result), "async query returned no row")
+    assert(db.getInt(result, 0) == 7, "async query returned the wrong value")
+    assert(db.resultFree(result), "async query result was not released")
+    assert(db.close(conn), "async query connection was not closed")
+    println("DB_QUERY_ASYNC_OK")
+    return 0
+}

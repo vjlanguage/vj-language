@@ -1,0 +1,80 @@
+import db from "std.db"
+import { Option, Result } from "std.result"
+
+func main() -> int {
+    let conn = db.connect("sqlite::memory:")
+    assert(conn >= 0, "database connection should open")
+    match db.queryResult(conn, "SELECT 1 AS value UNION ALL SELECT 2 AS value") {
+        Result::Ok(result) => {
+            match db.nextResult(result) {
+                Option::Some(hasRow) => {
+                    assert(hasRow, "first iteration must return Some(true)")
+                }
+                Option::None => {
+                    assert(false, "valid first iteration must not return None")
+                }
+                _ => {
+                    assert(false, "first iteration must produce an Option variant")
+                }
+            }
+            assert(db.getInt(result, 0) == 1, "first row value is incorrect")
+            match db.nextResult(result) {
+                Option::Some(hasRow) => {
+                    assert(hasRow, "second iteration must return Some(true)")
+                }
+                Option::None => {
+                    assert(false, "valid second iteration must not return None")
+                }
+                _ => {
+                    assert(false, "second iteration must produce an Option variant")
+                }
+            }
+            assert(db.getInt(result, 0) == 2, "second row value is incorrect")
+            match db.nextResult(result) {
+                Option::Some(hasRow) => {
+                    assert(!hasRow, "EOF must return Some(false)")
+                }
+                Option::None => {
+                    assert(false, "EOF must remain a valid Some(false) state")
+                }
+                _ => {
+                    assert(false, "EOF must produce an Option variant")
+                }
+            }
+            assert(db.resultFree(result), "iteration result was not released")
+            match db.nextResult(result) {
+                Option::Some(hasRow) => {
+                    assert(false, "closed result handle must not return Some")
+                }
+                Option::None => {
+                    assert(true, "closed result handle must return None")
+                }
+                _ => {
+                    assert(false, "closed result handle must produce an Option variant")
+                }
+            }
+        }
+        Result::Err(error) => {
+            assert(false, "valid iteration query must not fail")
+        }
+        _ => {
+            assert(false, "iteration query must produce a Result variant")
+        }
+    }
+
+    match db.nextResult(-1) {
+        Option::Some(hasRow) => {
+            assert(false, "invalid result handle must not return Some")
+        }
+        Option::None => {
+            assert(true, "invalid result handle must return None")
+        }
+        _ => {
+            assert(false, "invalid result handle must produce an Option variant")
+        }
+    }
+
+    assert(db.close(conn), "iteration connection should be closed")
+    println("DB_NEXT_OPTION_OK")
+    return 0
+}

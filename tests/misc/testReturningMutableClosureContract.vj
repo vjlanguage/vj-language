@@ -1,0 +1,18 @@
+/// VJ - Function-returning mutable closure contract
+/// Verifies a direct returned closure preserves mutable state across calls.
+
+func counter() -> func() -> int {
+    mut count = 0
+    return () => {
+        count++
+        return count
+    }
+}
+
+func main() -> int {
+    let nextValue = counter()
+    assert(nextValue() == 1, "returned closure should initialize mutable state")
+    assert(nextValue() == 2, "returned closure should preserve mutable state")
+    assert(nextValue() == 3, "returned closure should preserve state across calls")
+    return 0
+}

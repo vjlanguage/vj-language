@@ -1,0 +1,18 @@
+struct Order {
+    id: int,
+}
+
+struct Envelope<T> {
+    value: T,
+    history: [T],
+}
+
+type EnvelopeAlias<T> = Envelope<T>;
+
+func makeEnvelope(value: int) -> EnvelopeAlias<Order> {
+    return Envelope { value: Order { id: value }, history: [Order { id: value }, Order { id: value + 1 }] };
+}
+
+func release() {
+    artifact packaged from makeEnvelope(41);
+}

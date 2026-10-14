@@ -1,0 +1,7 @@
+import output from "std.io"
+func divide(a: int, b: int) -> int { return a / b }
+func main() -> int {
+    let answer = divide(42, 0)
+    output.print("unexpectedSideEffect")
+    return answer
+}

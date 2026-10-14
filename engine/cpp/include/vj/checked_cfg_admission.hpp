@@ -1,0 +1,497 @@
+#ifndef VJ_CHECKED_CFG_ADMISSION_HPP
+#define VJ_CHECKED_CFG_ADMISSION_HPP
+
+#include "vj/aggregate_borrow_admission.hpp"
+#include "vj/checked_cfg_dominance.hpp"
+#include <algorithm>
+#include <limits>
+#include <chrono>
+#include <unordered_set>
+#include "vj/startup_trace_event.h"
+
+namespace vj::engine::cpp {
+
+[[nodiscard]] inline bool cfg_valid_slice(std::uint32_t start, std::uint32_t count,
+    std::uint32_t total) noexcept {
+    return start <= total && count <= total - start;
+}
+
+// Pure structural/scalar admission and owned copying. No heap binding, host
+// setup, code generation or execution occurs here. Reachable SSA dominance is
+// checked before returning. Program-wide signatures,
+// host authority and literal/layout relocation require their own
+// program admission checks; this function alone cannot authorize execution.
+[[nodiscard]] inline std::optional<Function> admit_cfg_function(
+    const VjCppScalarCfgFunctionView* view,
+    std::string& error,
+    std::vector<ScalarType>& value_types,
+    bool allow_strings = false,
+    const VjCppScalarCfgCapture* capture_table = nullptr,
+    std::uint32_t capture_count = 0,
+    bool allow_closures = false,
+    VjCppStartupTraceEventFn trace = nullptr, void* trace_context = nullptr) {
+    using Clock = std::chrono::steady_clock;
+    const auto emit = [&](const char* phase, const auto started) noexcept {
+        if (trace) trace(trace_context, phase, std::chrono::duration<double, std::milli>(
+            Clock::now() - started).count());
+    };
+    auto phase_started = trace ? Clock::now() : Clock::time_point{};
+    const bool lazy_declaration = view != nullptr &&
+        view->entry_block == VJ_CPP_LAZY_FUNCTION_ENTRY && view->block_count == 0 &&
+        view->instruction_count == 0 && view->phi_input_count == 0 &&
+        view->call_argument_count == 0 && view->blocks == nullptr &&
+        view->instructions == nullptr && view->phi_inputs == nullptr &&
+        view->call_arguments == nullptr;
+    if (view == nullptr || (!lazy_declaration &&
+        (view->block_count == 0 || view->blocks == nullptr)) ||
+        (lazy_declaration && view->entry_block != VJ_CPP_LAZY_FUNCTION_ENTRY) ||
+        view->asynchronous > 1 ||
+        (view->parameter_count != 0 && view->parameters == nullptr) ||
+        (view->instruction_count != 0 && view->instructions == nullptr) ||
+        (view->phi_input_count != 0 && view->phi_inputs == nullptr) ||
+        (view->call_argument_count != 0 && view->call_arguments == nullptr) ||
+        (capture_count != 0 && capture_table == nullptr)) {
+        error = "typed-slot CFG view is empty or contains a null table";
+        return std::nullopt;
+    }
+
+    Function function{
+        .value_count = view->value_count,
+        .local_count = view->local_count,
+        .entry_block = view->entry_block,
+        .result_type = static_cast<ScalarType>(view->result_type),
+        .asynchronous = view->asynchronous != 0,
+        .parameters = {}, .captures = {}, .blocks = {}, .value_types = {}, .local_types = {},
+    };
+    function.parameters.reserve(view->parameter_count);
+    value_types.resize(view->value_count);
+    std::vector<bool> defined(view->value_count, false);
+    for (std::uint32_t index = 0; index < view->parameter_count; ++index) {
+        const auto& parameter = view->parameters[index];
+        if ((allow_strings
+                ? parameter.scalar_type > VJ_CPP_SCALAR_NULLABLE_HANDLE
+                : parameter.scalar_type > VJ_CPP_SCALAR_INT &&
+                    parameter.scalar_type != VJ_CPP_SCALAR_FLOAT) ||
+            (parameter.value != std::numeric_limits<std::uint32_t>::max() &&
+             parameter.value >= view->value_count) ||
+            (parameter.value != std::numeric_limits<std::uint32_t>::max() &&
+             defined[parameter.value])) {
+            error = "typed-slot CFG parameter is invalid or duplicated";
+            return std::nullopt;
+        }
+        const auto type = static_cast<ScalarType>(parameter.scalar_type);
+        function.parameters.push_back({parameter.value, type, parameter.local_slot});
+        if (parameter.value != std::numeric_limits<std::uint32_t>::max()) {
+            value_types[parameter.value] = type;
+            defined[parameter.value] = true;
+        }
+    }
+
+    if (lazy_declaration) {
+        std::vector<std::optional<ScalarType>> local_types(view->local_count);
+        for (const auto& parameter : function.parameters) {
+            if (parameter.local_slot >= local_types.size() ||
+                (local_types[parameter.local_slot].has_value() &&
+                 local_types[parameter.local_slot] != parameter.type)) {
+                error = "typed-slot lazy function parameter local is invalid";
+                return std::nullopt;
+            }
+            local_types[parameter.local_slot] = parameter.type;
+        }
+        function.local_types = std::move(local_types);
+        function.body_materialized = false;
+        return function;
+    }
+
+    std::vector<std::size_t> block_indices(
+        view->block_count, std::numeric_limits<std::size_t>::max());
+    std::vector<std::unordered_set<std::uint32_t>> predecessors(view->block_count);
+    function.blocks.reserve(view->block_count);
+    for (std::uint32_t index = 0; index < view->block_count; ++index) {
+        const auto& block = view->blocks[index];
+        if (block.id >= view->block_count ||
+            block_indices[block.id] != std::numeric_limits<std::size_t>::max() ||
+            !cfg_valid_slice(block.first_instruction, block.instruction_count,
+                         view->instruction_count)) {
+            error = "typed-slot CFG block identity or instruction range is invalid";
+            return std::nullopt;
+        }
+        block_indices[block.id] = index;
+        CfgBlock copy{
+            .id = block.id,
+            .instructions = {},
+            .terminator = {
+                .kind = static_cast<TerminatorKind>(block.terminator.kind),
+                .value = block.terminator.value,
+                .first_block = block.terminator.first_block,
+                .second_block = block.terminator.second_block,
+                .result_type = static_cast<ScalarType>(block.terminator.result_type),
+                .result_type_index = block.terminator.result_type_index,
+            },
+        };
+        copy.instructions.reserve(block.instruction_count);
+        for (std::uint32_t offset = 0; offset < block.instruction_count; ++offset) {
+            const auto& instruction = view->instructions[block.first_instruction + offset];
+            const bool is_make_closure = instruction.opcode == VJ_CPP_OPCODE_MAKE_CLOSURE;
+            if ((instruction.opcode != VJ_CPP_OPCODE_NOT_BOOL && instruction.opcode != VJ_CPP_OPCODE_EQUAL_BOOL &&
+                instruction.opcode != VJ_CPP_OPCODE_FLOAT_CONSTANT &&
+                instruction.opcode != VJ_CPP_OPCODE_ADD_FLOAT &&
+                instruction.opcode != VJ_CPP_OPCODE_SUBTRACT_FLOAT &&
+                instruction.opcode != VJ_CPP_OPCODE_MULTIPLY_FLOAT &&
+                instruction.opcode != VJ_CPP_OPCODE_DIVIDE_FLOAT &&
+                instruction.opcode != VJ_CPP_OPCODE_NEGATE_FLOAT &&
+                instruction.opcode != VJ_CPP_OPCODE_LESS_THAN_FLOAT &&
+                instruction.opcode != VJ_CPP_OPCODE_EQUAL_FLOAT &&
+                !(allow_strings && (instruction.opcode == VJ_CPP_OPCODE_RECORD_PRIMITIVE ||
+                    instruction.opcode == VJ_CPP_OPCODE_ARRAY_PRIMITIVE)) && instruction.opcode > (allow_closures ? VJ_CPP_OPCODE_MAKE_CLOSURE :
+                allow_strings ? VJ_CPP_OPCODE_CALL_INDIRECT : VJ_CPP_OPCODE_HOST_FUNCTION_ID)) ||
+                (allow_strings
+                    ? instruction.result_type > VJ_CPP_SCALAR_NULLABLE_HANDLE
+                    : instruction.result_type > VJ_CPP_SCALAR_FUNCTION &&
+                        instruction.result_type != VJ_CPP_SCALAR_FLOAT) ||
+                (!is_make_closure &&
+                 (instruction.reserved != 0 || instruction.reserved2 != 0)) ||
+                (is_make_closure && !allow_closures) ||
+                (is_make_closure && !cfg_valid_slice(
+                    instruction.reserved, instruction.reserved2, capture_count)) ||
+                !cfg_valid_slice(instruction.first_phi_input, instruction.phi_input_count,
+                             view->phi_input_count) ||
+                !cfg_valid_slice(instruction.first_call_argument, instruction.call_argument_count,
+                             view->call_argument_count)) {
+                error = "typed-slot CFG instruction identity or operand range is invalid";
+                return std::nullopt;
+            }
+            const auto opcode = static_cast<Opcode>(instruction.opcode);
+            const bool is_store_local = opcode == Opcode::StoreLocal;
+            const bool is_store_global = opcode == Opcode::StoreGlobal;
+            const bool is_void_result =
+                (opcode == Opcode::CallDirect || opcode == Opcode::CallIndirect ||
+                 opcode == Opcode::CallHost || is_aggregate_primitive(opcode) || opcode == Opcode::ResumeValue) &&
+                instruction.result_type == VJ_CPP_SCALAR_VOID;
+            if (((is_store_local || is_store_global || is_void_result) &&
+                 instruction.result != std::numeric_limits<std::uint32_t>::max()) ||
+                (!(is_store_local || is_store_global || is_void_result) &&
+                 (instruction.result >= view->value_count || defined[instruction.result]))) {
+                error = "typed-slot CFG result identity is invalid or duplicated";
+                return std::nullopt;
+            }
+            Instruction item{
+                .opcode = opcode,
+                .result = instruction.result,
+                .result_type = static_cast<ScalarType>(instruction.result_type),
+                .left = instruction.left,
+                .right = instruction.right,
+                .local_slot = instruction.local_slot,
+                .immediate = instruction.immediate,
+                .target_function = instruction.target_function,
+                .host_module_index = instruction.host_module_index,
+                .host_function_ordinal = instruction.host_function_ordinal,
+                .host_result_type_index = instruction.host_result_type_index,
+                .source_module_index = instruction.source_module_index,
+                .source_start = instruction.source_start,
+                .source_end = instruction.source_end,
+                .call_arguments = {}, .captures = {}, .incoming = {},
+            };
+            item.call_arguments.reserve(instruction.call_argument_count);
+            item.incoming.reserve(instruction.phi_input_count);
+            if (is_make_closure) item.captures.reserve(instruction.reserved2);
+            if (opcode == Opcode::MakeClosure) {
+                if (item.result_type != ScalarType::Function ||
+                    item.target_function == std::numeric_limits<std::uint32_t>::max()) {
+                    error = "typed-slot closure constructor has an invalid result or code identity";
+                    return std::nullopt;
+                }
+                for (std::uint32_t capture = 0; capture < instruction.reserved2; ++capture) {
+                    const auto& source = capture_table[instruction.reserved + capture];
+                    if (source.scalar_type > VJ_CPP_SCALAR_NULLABLE_HANDLE ||
+                        source.scalar_type == VJ_CPP_SCALAR_VOID || source.mode >
+                            VJ_CPP_CAPTURE_SHARED_CELL) {
+                        error = "typed-slot closure capture has an invalid type or mode";
+                        return std::nullopt;
+                    }
+                    item.captures.push_back(CaptureSource{
+                        .source_local_slot = source.source_local_slot,
+                        .target_local_slot = source.target_local_slot,
+                        .type = static_cast<ScalarType>(source.scalar_type),
+                        .mode = static_cast<CaptureMode>(source.mode),
+                    });
+                }
+            }
+            if (opcode == Opcode::CallDirect || opcode == Opcode::CallIndirect ||
+                opcode == Opcode::CallHost || is_aggregate_primitive(opcode)) {
+                for (std::uint32_t argument = 0; argument < instruction.call_argument_count;
+                     ++argument) {
+                    item.call_arguments.push_back(
+                        view->call_arguments[instruction.first_call_argument + argument].value);
+                }
+            }
+            for (std::uint32_t phi = 0; phi < instruction.phi_input_count; ++phi) {
+                const auto& input = view->phi_inputs[instruction.first_phi_input + phi];
+                item.incoming.push_back({input.predecessor, input.value});
+            }
+            copy.instructions.push_back(std::move(item));
+            if (!(is_store_local || is_store_global || is_void_result)) {
+                value_types[instruction.result] = static_cast<ScalarType>(instruction.result_type);
+                defined[instruction.result] = true;
+            }
+        }
+        function.blocks.push_back(std::move(copy));
+    }
+    if (view->entry_block >= block_indices.size() ||
+        (allow_strings
+            ? view->result_type > VJ_CPP_SCALAR_NULLABLE_HANDLE
+            : view->result_type > VJ_CPP_SCALAR_INT &&
+                view->result_type != VJ_CPP_SCALAR_FLOAT)) {
+        error = "typed-slot CFG entry block or return type is invalid";
+        return std::nullopt;
+    }
+
+    std::vector<std::optional<ScalarType>> local_types(function.local_count);
+    for (const auto& parameter : function.parameters) {
+        if (parameter.local_slot >= local_types.size()) {
+            continue;
+        }
+        if (local_types[parameter.local_slot].has_value() &&
+            local_types[parameter.local_slot] != parameter.type) {
+            error = "typed-slot CFG parameter local slot has inconsistent type";
+            return std::nullopt;
+        }
+        local_types[parameter.local_slot] = parameter.type;
+    }
+    for (const auto& block : function.blocks) {
+        for (const auto& instruction : block.instructions) {
+            if (instruction.opcode != Opcode::LoadLocal &&
+                instruction.opcode != Opcode::StoreLocal) {
+                continue;
+            }
+            if (instruction.local_slot >= local_types.size() ||
+                (local_types[instruction.local_slot].has_value() &&
+                 local_types[instruction.local_slot] != instruction.result_type)) {
+                error = "typed-slot CFG local slot has inconsistent types";
+                return std::nullopt;
+            }
+            local_types[instruction.local_slot] = instruction.result_type;
+        }
+    }
+    for (const auto& block : function.blocks) {
+        const auto& term = block.terminator;
+        if (term.kind == TerminatorKind::Branch) {
+            if (term.first_block >= block_indices.size()) {
+                error = "typed-slot CFG branch target is missing";
+                return std::nullopt;
+            }
+            predecessors[term.first_block].insert(block.id);
+        } else if (term.kind == TerminatorKind::ConditionalBranch) {
+            if (term.first_block >= block_indices.size() ||
+                term.second_block >= block_indices.size()) {
+                error = "typed-slot CFG conditional branch target is missing";
+                return std::nullopt;
+            }
+            predecessors[term.first_block].insert(block.id);
+            predecessors[term.second_block].insert(block.id);
+        } else if (term.kind == TerminatorKind::Suspend) {
+            if (term.first_block >= block_indices.size()) {
+                error = "typed-slot CFG suspension resume block is missing";
+                return std::nullopt;
+            }
+            predecessors[term.first_block].insert(block.id);
+        } else if (term.kind != TerminatorKind::Return && term.kind != TerminatorKind::Failure) {
+            error = "typed-slot CFG terminator is unsupported";
+            return std::nullopt;
+        }
+    }
+    const auto undefined_slot = std::find(defined.begin(), defined.end(), false);
+    if (undefined_slot != defined.end()) {
+        error = "typed-slot CFG contains undefined value slot " +
+            std::to_string(static_cast<std::size_t>(undefined_slot - defined.begin())) +
+            " of " + std::to_string(defined.size());
+        return std::nullopt;
+    }
+
+    for (const auto& block : function.blocks) {
+        bool ordinary_instruction_seen = false;
+        for (const auto& instruction : block.instructions) {
+            if (instruction.opcode == Opcode::Phi) {
+                if (ordinary_instruction_seen) {
+                    error = "typed-slot CFG phi instructions must lead their block";
+                    return std::nullopt;
+                }
+                std::unordered_set<std::uint32_t> incoming_blocks;
+                for (const auto& incoming : instruction.incoming) {
+                    if (incoming.value >= view->value_count ||
+                        value_types[incoming.value] != instruction.result_type ||
+                        !incoming_blocks.insert(incoming.predecessor).second) {
+                        error = "typed-slot CFG phi input is invalid or duplicated";
+                        return std::nullopt;
+                    }
+                }
+                if (incoming_blocks != predecessors[block.id]) {
+                    error = "typed-slot CFG phi inputs do not match predecessors";
+                    return std::nullopt;
+                }
+            } else {
+                ordinary_instruction_seen = true;
+                const auto operand_is = [&](std::uint32_t value, ScalarType type) {
+                    return value < value_types.size() && value_types[value] == type;
+                };
+                const bool int_binary = instruction.opcode == Opcode::AddInt ||
+                    instruction.opcode == Opcode::SubtractInt ||
+                    instruction.opcode == Opcode::MultiplyInt ||
+                    instruction.opcode == Opcode::LessThanInt ||
+                    instruction.opcode == Opcode::EqualInt;
+                const bool int_unary = instruction.opcode == Opcode::NegateInt;
+                const bool float_binary = instruction.opcode == Opcode::AddFloat ||
+                    instruction.opcode == Opcode::SubtractFloat ||
+                    instruction.opcode == Opcode::MultiplyFloat ||
+                    instruction.opcode == Opcode::DivideFloat ||
+                    instruction.opcode == Opcode::LessThanFloat ||
+                    instruction.opcode == Opcode::EqualFloat;
+                const bool float_unary = instruction.opcode == Opcode::NegateFloat;
+                const bool int_to_float = instruction.opcode == Opcode::IntToFloat;
+                if ((instruction.opcode == Opcode::BoolConstant &&
+                     instruction.result_type != ScalarType::Bool) ||
+                    (instruction.opcode == Opcode::IntConstant &&
+                     instruction.result_type != ScalarType::Int) ||
+                    (instruction.opcode == Opcode::FloatConstant &&
+                     instruction.result_type != ScalarType::Float) ||
+                    (instruction.opcode == Opcode::StringConstant &&
+                     (!allow_strings || instruction.result_type != ScalarType::String)) ||
+                    (instruction.opcode == Opcode::ResumeValue &&
+                     static_cast<std::uint32_t>(instruction.result_type) > VJ_CPP_SCALAR_NULLABLE_HANDLE) ||
+                    (int_binary && (!operand_is(instruction.left, ScalarType::Int) ||
+                                    !operand_is(instruction.right, ScalarType::Int))) ||
+                    (int_unary && !operand_is(instruction.left, ScalarType::Int)) ||
+                    (float_binary && (!operand_is(instruction.left, ScalarType::Float) ||
+                                      !operand_is(instruction.right, ScalarType::Float))) ||
+                    (float_unary && !operand_is(instruction.left, ScalarType::Float)) ||
+                    (int_to_float && (!operand_is(instruction.left, ScalarType::Int) ||
+                                      instruction.result_type != ScalarType::Float)) ||
+                    (instruction.opcode == Opcode::EqualBool &&
+                     (!operand_is(instruction.left, ScalarType::Bool) ||
+                      !operand_is(instruction.right, ScalarType::Bool) || instruction.result_type != ScalarType::Bool)) ||
+                    (instruction.opcode == Opcode::NotBool &&
+                     (!operand_is(instruction.left, ScalarType::Bool) || instruction.result_type != ScalarType::Bool)) ||
+                    ((instruction.opcode == Opcode::LessThanInt ||
+                      instruction.opcode == Opcode::EqualInt) &&
+                     instruction.result_type != ScalarType::Bool) ||
+                    ((instruction.opcode == Opcode::AddInt ||
+                      instruction.opcode == Opcode::SubtractInt ||
+                      instruction.opcode == Opcode::MultiplyInt || int_unary) &&
+                     instruction.result_type != ScalarType::Int) ||
+                    ((instruction.opcode == Opcode::AddFloat ||
+                      instruction.opcode == Opcode::SubtractFloat ||
+                      instruction.opcode == Opcode::MultiplyFloat ||
+                      instruction.opcode == Opcode::DivideFloat || float_unary) &&
+                     instruction.result_type != ScalarType::Float) ||
+                    ((instruction.opcode == Opcode::LessThanFloat ||
+                      instruction.opcode == Opcode::EqualFloat) &&
+                     instruction.result_type != ScalarType::Bool)) {
+                    error = "typed-slot CFG instruction types do not match their operation";
+                    return std::nullopt;
+                }
+                if (instruction.opcode == Opcode::FunctionId &&
+                    (instruction.result_type != ScalarType::Function ||
+                     instruction.immediate < 0 || instruction.left != 0 || instruction.right != 0 ||
+                     static_cast<std::uint64_t>(instruction.immediate) !=
+                         instruction.target_function)) {
+                    error = "typed-slot CFG function identity is invalid";
+                    return std::nullopt;
+                }
+                if (instruction.opcode == Opcode::CallDirect &&
+                    (instruction.left >= value_types.size() ||
+                     value_types[instruction.left] != ScalarType::Function ||
+                     instruction.call_arguments.size() > std::numeric_limits<std::uint32_t>::max())) {
+                    error = "typed-slot CFG direct call shape is invalid";
+                    return std::nullopt;
+                }
+                if (instruction.opcode == Opcode::CallIndirect &&
+                    (instruction.left >= value_types.size() ||
+                     value_types[instruction.left] != ScalarType::Function ||
+                     instruction.call_arguments.size() >
+                         std::numeric_limits<std::uint32_t>::max())) {
+                    error = "typed-slot CFG indirect call shape is invalid";
+                    return std::nullopt;
+                }
+                if (is_aggregate_primitive(instruction.opcode) &&
+                    !validate_aggregate_primitive(instruction,
+                        [&](std::uint32_t value) -> std::optional<ScalarType> {
+                            return value < value_types.size()
+                                ? std::optional(value_types[value]) : std::nullopt;
+                        }, error)) return std::nullopt;
+                if (instruction.opcode == Opcode::CallHost &&
+                    (instruction.left != 0 ||
+                     instruction.call_arguments.size() >
+                         std::numeric_limits<std::uint32_t>::max())) {
+                    error = "typed-slot CFG host call shape is invalid";
+                    return std::nullopt;
+                }
+                if (instruction.opcode == Opcode::LoadLocal) {
+                    if (instruction.local_slot >= local_types.size() ||
+                        local_types[instruction.local_slot] != instruction.result_type ||
+                        !instruction.incoming.empty()) {
+                        error = "typed-slot CFG local load has an invalid slot or type";
+                        return std::nullopt;
+                    }
+                } else if (instruction.opcode == Opcode::StoreLocal) {
+                    if (instruction.local_slot >= local_types.size() ||
+                        !operand_is(instruction.left, instruction.result_type) ||
+                        local_types[instruction.local_slot] != instruction.result_type) {
+                        error = "typed-slot CFG local store has an invalid slot or type";
+                        return std::nullopt;
+                    }
+                }
+            }
+        }
+        const auto& term = block.terminator;
+        if ((term.kind == TerminatorKind::ConditionalBranch &&
+             (term.value >= value_types.size() || value_types[term.value] != ScalarType::Bool)) ||
+            (term.kind != TerminatorKind::Suspend && term.result_type_index != 0) ||
+            (term.kind == TerminatorKind::Suspend &&
+             (term.value >= value_types.size() || value_types[term.value] != ScalarType::Task ||
+              term.first_block >= function.blocks.size() ||
+              static_cast<std::uint32_t>(term.result_type) > VJ_CPP_SCALAR_NULLABLE_HANDLE)) ||
+            (term.kind == TerminatorKind::Return &&
+             (function.result_type == ScalarType::Void
+                  ? term.value != std::numeric_limits<std::uint32_t>::max()
+                  : term.value >= value_types.size() ||
+                        value_types[term.value] != function.result_type))) {
+            error = "typed-slot CFG terminator value has an invalid type";
+            return std::nullopt;
+        }
+        if (term.kind == TerminatorKind::Failure &&
+            (term.value >= value_types.size() ||
+             static_cast<std::uint32_t>(term.result_type) > VJ_CPP_SCALAR_NULLABLE_HANDLE ||
+             value_types[term.value] != term.result_type)) {
+            error = "typed-slot CFG failure value has an invalid type";
+            return std::nullopt;
+        }
+        if (term.kind == TerminatorKind::Suspend) {
+            const auto resume_index = block_indices[term.first_block];
+            if (resume_index >= function.blocks.size() ||
+                std::none_of(
+                    function.blocks[resume_index].instructions.begin(),
+                    function.blocks[resume_index].instructions.end(),
+                    [&](const Instruction& instruction) {
+                        return instruction.opcode == Opcode::ResumeValue &&
+                            instruction.result_type == term.result_type;
+                    })) {
+                error = "typed-slot CFG suspension has no matching resume-value instruction";
+                return std::nullopt;
+            }
+        }
+    }
+    emit("cpp.admission.cfg-copy-validate", phase_started);
+    phase_started = trace ? Clock::now() : Clock::time_point{};
+    if (!validate_cfg_dominance(function, error)) return std::nullopt;
+    if (!validate_aggregate_borrows(function, error)) return std::nullopt;
+    emit("cpp.admission.cfg-dominance-borrow", phase_started);
+    function.local_types = std::move(local_types);
+    // A non-lazy CFG has passed complete structural admission and owns its
+    // executable body.  Persist this fact in the certificate so artifact
+    // restore can distinguish a complete body from a deferred declaration.
+    function.body_materialized = true;
+    return function;
+}
+
+} // namespace vj::engine::cpp
+#endif

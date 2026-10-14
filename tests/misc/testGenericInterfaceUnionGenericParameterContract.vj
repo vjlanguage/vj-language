@@ -1,0 +1,30 @@
+interface Transform<T> {
+    func apply(value: T) -> T;
+}
+
+struct Counter<T> {
+    value: T
+}
+
+impl<T> Transform<T> for Counter<T> {
+    func apply(value: T) -> T {
+        return value;
+    }
+}
+
+type TransformOrArray = Transform<[int]> | int;
+
+func main() -> int {
+    let concrete: Counter<[int]> = Counter { value: [1, 2] };
+    let counter: Transform<[int]> = concrete;
+    let unionValue: TransformOrArray = counter;
+    let dynamic: any = unionValue;
+    let recovered: TransformOrArray = dynamic as TransformOrArray;
+    let result = match recovered {
+        Transform(value) => value.apply([7, 8])[1] == 8,
+        int(number) => false,
+        _ => false,
+    };
+    assert(result, "generic interface union array parameter should dispatch");
+    return 0;
+}

@@ -1,0 +1,25 @@
+import {
+    ImportedCounter,
+    makeImportedCounter,
+    makeEmptyImportedCounter,
+} from "./importedNullableInterfaceAnyModuleHelper"
+
+func main() -> int {
+    let maybe: ImportedCounter? = makeImportedCounter();
+    let dynamic: any = maybe;
+    let recovered: ImportedCounter? = dynamic as ImportedCounter?;
+    if recovered {
+        assert(recovered.value() == 42,
+               "imported nullable interface should preserve dispatch through any");
+    } else {
+        assert(false, "imported nullable interface value should survive any roundtrip");
+    }
+
+    let empty: ImportedCounter? = makeEmptyImportedCounter();
+    let emptyDynamic: any = empty;
+    let emptyRecovered: ImportedCounter? = emptyDynamic as ImportedCounter?;
+    if emptyRecovered {
+        assert(false, "imported null interface should remain null through any");
+    }
+    return 0;
+}

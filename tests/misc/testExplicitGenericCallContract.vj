@@ -1,0 +1,17 @@
+func identity<T>(value: T) -> T {
+    return value;
+}
+
+func selectFirst<T, U>(first: T, second: U) -> T {
+    return first;
+}
+
+func main() -> int {
+    let number: int = identity<int>(42);
+    let text: string = identity<string>("vj");
+    let selected: int = selectFirst<int, string>(7, "grammar");
+    assert(number == 42, "explicit generic identity should preserve integer values");
+    assert(text == "vj", "explicit generic identity should preserve string values");
+    assert(selected == 7, "explicit generic calls should preserve the selected result");
+    return 0;
+}

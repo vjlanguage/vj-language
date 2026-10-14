@@ -1,0 +1,7 @@
+/// Canonical filesystem metadata, independent of host operations.
+export struct FileMetadata {
+    isFile: bool,
+    isDirectory: bool,
+    length: int,
+    modifiedUnixSeconds: int?,
+}

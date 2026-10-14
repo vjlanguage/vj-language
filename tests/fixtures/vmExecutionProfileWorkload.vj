@@ -1,0 +1,33 @@
+import json from "std.json";
+import std.array as arrays;
+
+struct ProfileRecord {
+    name: string;
+    count: int;
+}
+
+func transform(record: ProfileRecord) -> string {
+    let payload = json.object();
+    let _ = json.objectSet(payload, "name", record.name);
+    let _ = json.objectSet(payload, "count", record.count);
+    let encoded = json.stringifyValue(payload);
+    let decoded = json.parseObject(encoded);
+    return json.objectGetString(decoded, "name") + ":" + string.str(json.objectGetInt(decoded, "count"));
+}
+
+func main() {
+    let records = [
+        ProfileRecord{name: "alpha", count: 1},
+        ProfileRecord{name: "beta", count: 2}
+    ];
+    let first = records[0];
+    let second = records[1];
+    print(transform(first));
+    print(transform(second));
+
+    let mut retained = arrays.newArray();
+    for i in 0..150000 {
+        retained = arrays.push(retained, i);
+    }
+    print(arrays.len(retained));
+}

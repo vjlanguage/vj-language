@@ -1,0 +1,19 @@
+/// Native regression: `any as int` used inline in arithmetic must unbox.
+/// Assigning to a local already worked via store unpack; binop did not.
+
+func main() -> int {
+    let pair: [any] = ["x", 2];
+    let mut total = 0;
+    total = total + (pair[1] as int);
+    assert(total == 2, "inline any-as-int add");
+
+    let routes: [any] = [["a", 2], ["b", 5], ["c", 1]];
+    total = 0;
+    for entry in routes {
+        let row = entry as [any];
+        total = total + (row[1] as int);
+    }
+    assert(total == 8, "for-in any-as-int sum");
+    println("ANY_AS_INT_BINOP_OK");
+    return 0;
+}

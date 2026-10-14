@@ -1,0 +1,45 @@
+// Simplified visibility test
+// (Advanced visibility modifiers require full syntax support)
+
+// Private function (default)
+func privateHelper() -> string {
+    return "private"
+}
+
+// Public function
+pub func publicAPI() -> string {
+    return "public"
+}
+
+// Private struct
+struct PrivateStruct {
+    value: int
+}
+
+// Public struct
+pub struct PublicStruct {
+    value: int
+}
+
+// Simple functions using visibility
+func getPrivate() -> string {
+    return privateHelper()
+}
+
+func getPublic() -> string {
+    return publicAPI()
+}
+
+// Main demo
+func main() {
+    let priv = getPrivate()
+    println(priv)
+    
+    let pubResult = getPublic()
+    println(pubResult)
+    
+    let ps = PublicStruct { value: 42 }
+    println(ps.value)
+    
+    println("Completed successfully")
+}

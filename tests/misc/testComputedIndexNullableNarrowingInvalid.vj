@@ -1,0 +1,19 @@
+// A guard for one computed index must not narrow a different index path.
+
+struct Box<T> {
+    value: T
+}
+
+func invalid(values: [Box<int?>], index: int) -> int {
+    if values[index + 1].value != null {
+        return values[index].value
+    }
+    return 0
+}
+
+func main() -> int {
+    let boxes: [Box<int?>] = [Box { value: 1 }, Box { value: 2 }]
+    return invalid(boxes, 0)
+}
+
+main()

@@ -1,0 +1,8 @@
+func consume(values: [int]) -> int {
+    return values[0]
+}
+
+func main() -> int {
+    let tail = [2, 3]
+    return consume([1, ...tail])
+}

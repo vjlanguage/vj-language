@@ -1,0 +1,168 @@
+/// Regression: express/mod keeps the mounted-router onboarding path on the
+/// canonical direct-function API only.
+
+import {
+    Request, Response, Router,
+    appUseRouter, createApp, createRouter,
+    getRoute, routerRoute, routerRouteGet
+} from "vj-express/mod";
+import { setAppParamHandler } from "vj-express/appRoutes";
+import { dispatchRequest } from "vj-express/appServer";
+import { getParam } from "vj-express/request";
+import { allowedMethodsList, matchRouteInfo, findMatchingRouteRecord,
+         matchResultRouteMethod, matchResultRoutePath,
+         matchResultBaseUrl } from "vj-express/router";
+import { routerRouteHead, setParamHandler } from "vj-express/router";
+
+let mut routeCalls = 0;
+let mut headRouteCalls = 0;
+let mut routeParamCalls = 0;
+let mut appParamCalls = 0;
+let mut lastId = "";
+let mut lastRootId = "";
+let mut lastRouteBaseUrl = "";
+let mut lastRootBaseUrl = "__unset__";
+let mut lastRoutePath = "__unset__";
+let mut lastRootRoutePath = "__unset__";
+let mut lastRouteMethod = "__unset__";
+let mut lastRootRouteMethod = "__unset__";
+let mut lastRouteDirect = false;
+let mut lastRootRouteDirect = false;
+
+func trackRouteParam(req: Request, res: Response, value: string, name: string) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    let _ = name;
+    routeParamCalls = routeParamCalls + 1;
+    lastId = value;
+}
+
+func trackRootParam(req: Request, res: Response, value: string, name: string) -> void {
+    let _ = req.originalUrl;
+    let _ = res.serverId;
+    let _ = name;
+    appParamCalls = appParamCalls + 1;
+    lastRootId = value;
+}
+
+func handleHealth(req: Request, res: Response) -> void {
+    let _ = req.path;
+    lastRootId = "health";
+    lastRootBaseUrl = req.baseUrl;
+    lastRootRoutePath = req.routePath;
+    lastRootRouteMethod = req.route.method;
+    lastRootRouteDirect = req.route.direct;
+}
+
+func handleUser(req: Request, res: Response) -> void {
+    let _ = res.serverId;
+    routeCalls = routeCalls + 1;
+    lastId = getParam(req, "id");
+    lastRouteBaseUrl = req.baseUrl;
+    lastRoutePath = req.routePath;
+    lastRouteMethod = req.route.method;
+    lastRouteDirect = req.route.direct;
+}
+
+func handleUserHead(req: Request, res: Response) -> void {
+    let _ = req.connId;
+    let _ = res.connId;
+    headRouteCalls = headRouteCalls + 1;
+    lastRouteMethod = req.route.method;
+    lastRoutePath = req.routePath;
+    lastRouteDirect = req.route.direct;
+}
+
+func makeHttpEvent(method: string, path: string) -> string {
+    return "{\"type\":\"http\",\"method\":\"" + method + "\",\"uri\":\"" + path + "\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}";
+}
+
+func buildUsersRouter() -> Router {
+    let router = createRouter();
+    let router2 = setParamHandler(router, "id", trackRouteParam);
+    let route = routerRoute(router2, "/users/:id");
+    let route2 = routerRouteGet(route, handleUser);
+    let headFallbackMatch = matchRouteInfo(route2.router, "HEAD", "/users/u42");
+    assert(headFallbackMatch.matched, "router HEAD falls back to GET before explicit HEAD");
+    assert(
+        headFallbackMatch.routeMethod == "GET",
+        "router HEAD fallback method before explicit HEAD"
+    );
+    return routerRouteHead(route2, handleUserHead).router;
+}
+
+func testCanonicalRouterExports() -> void {
+    routeCalls = 0;
+    headRouteCalls = 0;
+    routeParamCalls = 0;
+    appParamCalls = 0;
+    lastId = "";
+    lastRootId = "";
+    lastRouteBaseUrl = "";
+    lastRootBaseUrl = "__unset__";
+    lastRoutePath = "__unset__";
+    lastRootRoutePath = "__unset__";
+    lastRouteMethod = "__unset__";
+    lastRootRouteMethod = "__unset__";
+    lastRouteDirect = false;
+    lastRootRouteDirect = false;
+
+    let app0 = createApp();
+    let app1 = setAppParamHandler(app0, "rootId", trackRootParam);
+    let app2 = getRoute(app1, "/health", handleHealth);
+    let app3 = appUseRouter(app2, "/api", buildUsersRouter());
+
+    assert(
+        len(allowedMethodsList(app3.router, "/api/users/u42")) == 3,
+        "lower router module typed allowed methods length"
+    );
+    let matchResult = matchRouteInfo(app3.router, "GET", "/api/users/u42");
+    assert(matchResult.matched, "matchRouteInfo keeps GET route matched");
+    assert(matchResultRouteMethod(matchResult) == "GET", "matchRouteInfo keeps GET method");
+    assert(matchResultRoutePath(matchResult) == "/api/users/:id", "matchRouteInfo keeps GET route path");
+    assert(matchResultBaseUrl(matchResult) == "/api", "matchRouteInfo keeps mounted base_url");
+
+    let routeOk = dispatchRequest(app3, makeHttpEvent("GET", "/api/users/u42"));
+    assert(routeOk, "canonical mod route dispatch returns");
+    assert(routeParamCalls == 1, "canonical mod route param handler runs");
+    assert(routeCalls == 1, "canonical mod route handler runs");
+    assert(lastId == "u42", "canonical mod route sees param");
+    assert(lastRouteBaseUrl == "/api", "canonical mod route sees mounted base_url");
+    assert(lastRouteMethod == "GET", "canonical mod route sees matched route method");
+    assert(lastRoutePath == "/api/users/:id", "canonical mod route sees matched route path");
+    assert(lastRouteDirect, "canonical mod route records direct match on request");
+    assert(
+        findMatchingRouteRecord(app3.router, "GET", "/api/users/u42").directIndex >= 0,
+        "canonical mod route sees typed direct route flag"
+    );
+
+    let headOk = dispatchRequest(app3, makeHttpEvent("HEAD", "/api/users/u42"));
+    assert(headOk, "canonical mod router HEAD dispatch returns");
+    assert(headRouteCalls == 1, "canonical mod router HEAD handler runs");
+    assert(lastRouteMethod == "HEAD", "canonical mod router HEAD sees matched route method");
+    assert(lastRoutePath == "/api/users/:id", "canonical mod router HEAD sees matched route path");
+    assert(lastRouteDirect, "canonical mod router HEAD records direct match on request");
+    assert(
+        findMatchingRouteRecord(app3.router, "HEAD", "/api/users/u42").directIndex >= 0,
+        "canonical mod router HEAD sees typed direct route flag"
+    );
+
+    let healthOk = dispatchRequest(app3, makeHttpEvent("GET", "/health"));
+    assert(healthOk, "canonical mod app route dispatch returns");
+    assert(appParamCalls == 0, "canonical mod app-level param handler stays idle");
+    assert(lastRootId == "health", "canonical mod health handler runs");
+    assert(lastRootBaseUrl == "", "canonical mod root route keeps empty base_url");
+    assert(lastRootRouteMethod == "GET", "canonical mod root route keeps matched route method");
+    assert(lastRootRoutePath == "/health", "canonical mod root route keeps matched route path");
+    let healthMatchResult = matchRouteInfo(app3.router, "GET", "/health");
+    assert(healthMatchResult.matched, "canonical mod root route match still resolves");
+    assert(
+        findMatchingRouteRecord(app3.router, "GET", "/health").directIndex >= 0,
+        "canonical mod root route keeps typed direct route flag"
+    );
+}
+
+func main() -> int {
+    testCanonicalRouterExports();
+    return 0;
+}

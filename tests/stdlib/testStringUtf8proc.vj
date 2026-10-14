@@ -1,0 +1,29 @@
+/// UTF-8/utf8proc regression tests for std/string and Unicode identifiers.
+
+import str from "std/string";
+
+func main() -> int {
+    let upper = str.toUpper("héllo");
+    assert(upper == "HÉLLO", "toUpper should preserve Unicode case mapping");
+
+    let lower = str.toLower("ÄÖÜ");
+    assert(lower == "äöü", "toLower should preserve Unicode case mapping");
+
+    let composed = "é";
+    let decomposed = "é";
+
+    let nfc = str.normalize(decomposed, "NFC");
+    assert(nfc == composed, "normalize NFC should compose combining sequences");
+
+    let nfd = str.normalize(composed, "NFD");
+    assert(nfd == decomposed, "normalize NFD should decompose codepoints");
+
+    let fullwidth = "Ａ";
+    assert(str.normalize(fullwidth, "NFKC") == "A", "normalize NFKC should fold compatibility forms");
+    assert(str.normalize(composed, "NFKD") == decomposed, "normalize NFKD should compatibility-decompose");
+
+    let 让 = 1;
+    assert(让 == 1, "Unicode identifiers should tokenize and parse");
+
+    return 0;
+}

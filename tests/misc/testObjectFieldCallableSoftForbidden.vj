@@ -1,0 +1,12 @@
+/// TSGO-004: open-object field reads must not soft-assign to concrete func.
+func addOne(x: int) -> int {
+    return x + 1;
+}
+
+func main() {
+    let o: object = {"f": addOne};
+    let f: func(int) -> int = o.f;
+    print(f(1));
+}
+
+main();

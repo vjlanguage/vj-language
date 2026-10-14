@@ -1,0 +1,9 @@
+activity prepare() effect external;
+activity undo() effect external;
+
+func release() {
+    once with idempotencyKey "release:42":
+        prepare();
+        compensate:
+            undo();
+}

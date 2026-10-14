@@ -1,0 +1,10 @@
+import { Inner, build } from "./nestedGenericFunctionModuleHelper"
+
+func main() -> int {
+    let box = build()
+    let result = box.callback(Inner { value: 9 })
+    assert(result.value == 9, "cross-module nested generic function argument preserves ownership")
+    return 0
+}
+
+main()

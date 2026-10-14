@@ -1,0 +1,18 @@
+import collections from "std.collections";
+import { typedMapGet as collectionsGet, typedMapSet as collectionsSet } from "std.collections";
+
+func main() -> int {
+    let mapId = collections.typedMapNew();
+    let _ = collectionsSet(mapId, "name", "vj");
+    assert(collections.typedMapHas(mapId, "name"), "namespace collection observation works");
+    assert(collectionsGet(mapId, "name") == "vj", "named collection observation works");
+    assert(collections.typedMapSize(mapId) == 1, "collection size works");
+    assert(collections.typedMapEqual(mapId, mapId), "collection equality works");
+    let vectorId = collections.vecNew();
+    let _ = collections.vecPush(vectorId, "item");
+    assert(collections.vecSize(vectorId) == 1, "vector size works");
+    assert(collections.vecContains(vectorId, "item"), "vector membership works");
+    return 0;
+}
+
+main();

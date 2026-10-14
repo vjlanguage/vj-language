@@ -1,0 +1,16 @@
+/// NON-GA QUARANTINE: regression helper module.
+/// Historical snake_case exports in this file stay test-only and outside the Stage 9 product API scope.
+import json from "std/json";
+import { Response, getHeader } from "vj-express/response";
+
+export func headerValue(res: Response, name: string) -> string {
+    return getHeader(res, name);
+}
+
+export func headerFieldCount(res: Response) -> int {
+    return len(json.objectStringFields(res.headers));
+}
+
+export func headerNodeType(res: Response) -> string {
+    return json.nodeType(res.headers);
+}

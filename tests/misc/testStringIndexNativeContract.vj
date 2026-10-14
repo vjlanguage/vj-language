@@ -1,0 +1,8 @@
+func main() -> int {
+    let value = "VJ"
+    assert(value[0] == "V", "string index returns a one-character string")
+    assert(value[-1] == "J", "negative string index returns the trailing character")
+    return 0
+}
+
+main()

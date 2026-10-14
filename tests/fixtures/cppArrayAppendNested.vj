@@ -1,0 +1,11 @@
+struct Headers {
+    values: [int];
+}
+func main() -> int {
+    mut original = Headers { values: [1] };
+    mut copied = original;
+    copied.values.append(9);
+    mut nested = [[2]];
+    nested[0].append(7);
+    return original.values[0] + copied.values[1] * 10 + nested[0][1] * 100;
+}

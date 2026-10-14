@@ -1,0 +1,51 @@
+/// LT-015.3: unknown fields preserved; null/missing/wrong-type use defaults;
+/// required fields are explicit product checks.
+import json from "std/json"
+
+func requireIntField(obj: any, key: string) -> int {
+    if !json.hasObjectField(obj, key) {
+        throw "missing required field";
+    }
+    let field = json.objectGet(obj, key);
+    if json.nodeType(field) == "null" {
+        throw "null required field";
+    }
+    if json.nodeType(field) != "number" {
+        throw "wrong-type required field";
+    }
+    return json.objectGetInt(obj, key);
+}
+
+func main() -> int {
+    let obj = json.parseValue("{\"a\":1,\"extra\":true,\"n\":null,\"flag\":false}");
+    assert(json.hasObjectField(obj, "a"), "known field present");
+    assert(json.hasObjectField(obj, "extra"), "unknown-to-schema key preserved");
+    assert(!json.hasObjectField(obj, "missing"), "absent key");
+    assert(json.objectGetInt(obj, "a") == 1, "typed getter");
+    assert(json.objectGetInt(obj, "missing") == 0, "missing int fail-soft");
+    assert(json.objectGetIntDefault(obj, "missing", 9) == 9, "default missing");
+    assert(json.objectGetIntDefault(obj, "n", 3) == 3, "default on json null");
+    assert(json.objectGetIntDefault(obj, "extra", 4) == 4, "default on wrong type");
+    assert(json.objectGetStringDefault(obj, "missing", "x") == "x", "string default");
+    assert(json.nodeType(json.objectGet(obj, "n")) == "null", "null field kind");
+    assert(requireIntField(obj, "a") == 1, "required field ok");
+    let mut missingThrown = false;
+    try {
+        requireIntField(obj, "missing");
+    }
+    catch(e: string) {
+        missingThrown = e == "missing required field";
+    }
+    assert(missingThrown, "required missing throws");
+    let mut nullThrown = false;
+    try {
+        requireIntField(obj, "n");
+    }
+    catch(e: string) {
+        nullThrown = e == "null required field";
+    }
+    assert(nullThrown, "required null throws");
+    return 0;
+}
+
+main();

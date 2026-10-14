@@ -1,0 +1,22 @@
+/// Native stackless continuation regression for two sequential awaits.
+
+import eventLoop from "std.eventLoop";
+import promise from "std.promise";
+import task from "std.task";
+
+async func multiProbe() -> int {
+    let base = 40;
+    let _ = await task.timer(1);
+    let _ = await task.timer(1);
+    return base + 2;
+}
+
+
+func main() -> int {
+    let p = multiProbe();
+    eventLoop.drainUntilIdle();
+    assert(promise.state(p) == "fulfilled", "two stackless awaits must complete");
+    assert((promise.result(p) as int) == 42, "two stackless awaits result");
+    println("NATIVE_STACKLESS_MULTI_AWAIT_OK");
+    return 0;
+}

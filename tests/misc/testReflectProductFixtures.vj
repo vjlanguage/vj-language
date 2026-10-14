@@ -1,0 +1,95 @@
+// Product-shaped introspection fixtures for VJLANG-INTROSPECTION-001.
+// The same source is exercised by the VM and the native backend.
+
+import reflect from "std.reflect"
+
+export struct PluginRequest {
+    pub requestId: int
+    pub payload: string
+}
+
+export struct GameComponent {
+    pub health: int
+    pub active: bool
+    internalToken: string
+}
+
+export enum ResourceState {
+    Loading
+    Ready
+}
+
+export func pluginHandler(request: PluginRequest) -> int {
+    return request.requestId
+}
+
+func validatePluginBoundary() -> bool {
+    let handlerId = reflect.functionByName("pluginHandler")
+    assert(handlerId > 0, "server fixture must resolve the exported handler")
+    assert(reflect.functionParameterCount(handlerId) == 1,
+           "server fixture must inspect the handler signature")
+    assert(reflect.functionParameterTypeId(handlerId, 0) ==
+               reflect.typeByName("PluginRequest"),
+           "server fixture must validate the request type")
+    return reflect.call(pluginHandler, [PluginRequest { requestId: 7, payload: "ok" }]) == 7
+}
+
+func inspectGameComponent() -> bool {
+    let typeId = reflect.typeByName("GameComponent")
+    assert(typeId > 0, "game fixture must resolve the component type")
+    let component: any = GameComponent {
+        health: 100,
+        active: true,
+        internalToken: "native-only"
+    }
+    mut publicCount = 0
+    let mut index = 0
+    while index < reflect.fieldCount(typeId) {
+        if reflect.fieldVisibility(typeId, index) == 1 {
+            publicCount = publicCount + 1
+            assert(reflect.fieldGet(typeId, index, component).code == null,
+                   "game fixture must read only valid public component fields")
+        }
+        index = index + 1
+    }
+    assert(publicCount == 2,
+           "game fixture must enumerate public fields without exposing private state")
+    return true
+}
+
+func serializePublicFields(value: any, typeId: int) -> string {
+    let mut result = ""
+    let mut index = 0
+    while index < reflect.fieldCount(typeId) {
+        if reflect.fieldVisibility(typeId, index) == 1 {
+            if result != "" {
+                result = result + ","
+            }
+            let fieldValue: any = reflect.fieldGet(typeId, index, value)
+            assert(fieldValue.code == null,
+                   "compiler-tool fixture must read every public field")
+            result = result + reflect.fieldName(typeId, index)
+        }
+        index = index + 1
+    }
+    return result
+}
+
+func validateCompilerToolBoundary() -> bool {
+    let typeId = reflect.typeByName("PluginRequest")
+    let value: any = PluginRequest { requestId: 9, payload: "compile" }
+    let serialized = serializePublicFields(value, typeId)
+    assert(serialized == "requestId,payload",
+           "compiler-tool fixture must deterministically walk public fields")
+    let enumId = reflect.typeByName("ResourceState")
+    assert(reflect.variantCount(enumId) == 2,
+           "compiler-tool fixture must retain enum shape")
+    return true
+}
+
+func main() {
+    assert(validatePluginBoundary(), "server/plugin introspection fixture")
+    assert(inspectGameComponent(), "game/component introspection fixture")
+    assert(validateCompilerToolBoundary(), "compiler-tool introspection fixture")
+    println("INTROSPECTION_PRODUCT_FIXTURES vm-native-contract=pass")
+}

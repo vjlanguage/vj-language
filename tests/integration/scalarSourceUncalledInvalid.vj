@@ -1,0 +1,6 @@
+import io from "std.io"
+func invalidUncalled() -> int { return "invalid" }
+func main() -> int {
+    io.print("UNEXPECTED_USER_EFFECT")
+    return 0
+}

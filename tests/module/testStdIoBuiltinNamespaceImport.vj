@@ -1,0 +1,16 @@
+import std.io
+import std.io as io
+
+func pingIoNamespace() -> int {
+    io.print("")
+    io.println("")
+    io.flush()
+    return 1
+}
+
+func main() -> int {
+    assert(pingIoNamespace() == 1, "std.io alias import should dispatch through builtin I/O namespace")
+    println("")
+    flush()
+    return 0
+}

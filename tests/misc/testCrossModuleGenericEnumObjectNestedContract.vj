@@ -1,0 +1,48 @@
+import json from "std.json"
+import { ImportedEnvelope, ImportedLeaf } from "./genericEnumInlineMatchHelper"
+
+func main() -> int {
+    let directObject = ImportedEnvelope::Object({ count: 8, label: "direct" } as object);
+    let directObjectScore = match directObject {
+        ImportedEnvelope::Object(object) if ((object as object).count as int) == 8 =>
+            (object as object).count as int,
+        _ => 0,
+    };
+    assert(directObjectScore == 8, "cross-module direct object field mismatch");
+
+    let objectValue = ImportedEnvelope::Object({ count: 4, label: "literal" } as object);
+    let objectScore = match objectValue {
+        ImportedEnvelope::Object(object) if json.objectGetInt(object, "count") >= 4 &&
+            json.objectGetInt(object, "count") <= 4 =>
+            json.objectGetInt(object, "count"),
+        ImportedEnvelope::Object(_) => 0,
+        _ => -1,
+    };
+    assert(objectScore == 4, "cross-module object payload match mismatch");
+
+    let jsonValue = ImportedEnvelope::Object(json.parseValue("{\"count\":6}") as object);
+    let jsonScore = match jsonValue {
+        ImportedEnvelope::Object(object) => json.objectGetInt(object, "count"),
+        _ => 0,
+    };
+    assert(jsonScore == 6, "cross-module JSON payload match mismatch");
+
+    let objects = ImportedEnvelope::Objects([{ count: 2 }, { count: 3 }] as [object]);
+    let objectArrayScore = match objects {
+        ImportedEnvelope::Objects([first, ...rest]) if
+            json.objectGetInt(first, "count") == 2 && len(rest) == 1 =>
+            json.objectGetInt(first, "count") + json.objectGetInt(rest[0], "count"),
+        _ => 0,
+    };
+    assert(objectArrayScore == 5, "cross-module object array match mismatch");
+
+    let nested = ImportedEnvelope::Nested(ImportedLeaf::Value(5));
+    let nestedScore = match nested {
+        ImportedEnvelope::Nested(ImportedLeaf::Value(value)) if value >= 3 && value <= 5 =>
+            value,
+        ImportedEnvelope::Nested(ImportedLeaf::Value(_)) => 0,
+        _ => -1,
+    };
+    assert(nestedScore == 5, "cross-module nested generic match mismatch");
+    return 0;
+}

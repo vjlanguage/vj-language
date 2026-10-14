@@ -1,0 +1,69 @@
+import db from "std.db"
+import { Result } from "std.result"
+import json from "std.json"
+
+func assertDbExecParamsError(error: any, expectedCode: string) -> int {
+    assert(json.objectGetString(error, "domain") == "db", "Result error domain must be stable")
+    assert(json.objectGetString(error, "operation") == "execParams", "Result error operation must be stable")
+    assert(json.objectGetString(error, "code") == expectedCode, "parameter error code must be stable")
+    assert(json.objectGetString(error, "message") != "", "parameter error message must be present")
+    return 1
+}
+
+func main() -> int {
+    let conn = db.connect("sqlite::memory:")
+    assert(conn >= 0, "database connection should open")
+    match db.execResult(conn, "CREATE TABLE records (name TEXT)") {
+        Result::Ok(rows) => {
+            assert(rows == 0, "parameter fixture table should preserve Ok(0)")
+        }
+        Result::Err(error) => {
+            assert(false, "parameter fixture table should be created")
+        }
+        _ => {
+            assert(false, "table creation must produce a Result variant")
+        }
+    }
+
+    match db.execParamsResult(conn, "INSERT INTO records (name) VALUES (?)", ["Alice"]) {
+        Result::Ok(rows) => {
+            assert(rows == 1, "parameterized insert should affect one row")
+        }
+        Result::Err(error) => {
+            assert(false, "valid parameterized SQL must not fail")
+        }
+        _ => {
+            assert(false, "parameterized execution must produce a Result variant")
+        }
+    }
+
+    match db.execParamsResult(-1, "INSERT INTO records (name) VALUES (?)", ["Bob"]) {
+        Result::Ok(rows) => {
+            assert(false, "invalid connection must not succeed")
+        }
+        Result::Err(error) => {
+            assert(assertDbExecParamsError(error as any, "invalidConnection") == 1,
+                   "invalid connection must produce invalidConnection")
+        }
+        _ => {
+            assert(false, "invalid connection must produce a Result variant")
+        }
+    }
+
+    match db.execParamsResult(conn, "INSRT INTO records (name) VALUES (?)", ["Bob"]) {
+        Result::Ok(rows) => {
+            assert(false, "malformed parameterized SQL must not succeed")
+        }
+        Result::Err(error) => {
+            assert(assertDbExecParamsError(error as any, "executionFailed") == 1,
+                   "malformed parameterized SQL must produce executionFailed")
+        }
+        _ => {
+            assert(false, "failed parameterized execution must produce a Result variant")
+        }
+    }
+
+    assert(db.close(conn), "parameterized connection should be closed")
+    println("DB_EXEC_PARAMS_RESULT_OK")
+    return 0
+}

@@ -1,0 +1,29 @@
+/// Regression: the Response send path keeps HEAD transport semantics while
+/// allowing the owner-local request-method predicate to bypass req materialization.
+
+import net from "std/net";
+import { createApp } from "vj-express/app";
+import { getRoute } from "vj-express/appRoutes";
+import { dispatchRequest } from "vj-express/appServer";
+import { Request } from "vj-express/request";
+import { Response, sendText } from "vj-express/response";
+
+func headAwareHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    assert(sendText(res, "body suppressed for HEAD"), "HEAD handler sends successfully");
+}
+
+func makeEvent(method: string, path: string) -> string {
+    return "{\"type\":\"http\",\"method\":\"" + method +
+        "\",\"uri\":\"" + path +
+        "\",\"body\":\"\",\"headers\":{},\"conn_id\":91,\"server_id\":91}";
+}
+
+func main() -> int {
+    let app = getRoute(createApp(), "/head", headAwareHandler);
+    assert(dispatchRequest(app, makeEvent("HEAD", "/head")),
+           "HEAD response dispatch succeeds");
+    assert(net.responseStatus(91, 91) == 200, "HEAD response keeps status");
+    assert(net.responseBody(91, 91) == "", "HEAD response suppresses body");
+    return 0;
+}

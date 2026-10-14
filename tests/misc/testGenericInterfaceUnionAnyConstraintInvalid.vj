@@ -1,0 +1,17 @@
+interface Comparable {
+    func compare(other: Comparable) -> int;
+}
+
+interface Hashable {
+    func hash() -> int;
+}
+
+interface InvalidComposite<T: (Comparable | Hashable | any) = bool> {
+    func accept(value: T) -> int;
+}
+
+func main() -> int {
+    return 0;
+}
+
+main()

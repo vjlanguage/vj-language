@@ -1,0 +1,11 @@
+struct TypeBox<T> {
+    value: T
+}
+
+func invalidArity(value: TypeBox<int, string>) -> int {
+    return 1
+}
+
+func main() -> int {
+    return invalidArity(TypeBox { value: 1 })
+}

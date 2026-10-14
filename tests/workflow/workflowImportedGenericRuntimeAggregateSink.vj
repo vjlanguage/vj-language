@@ -1,0 +1,13 @@
+import { identity } from "./importedGenericWorkflowHelper"
+
+struct Payload {
+    value: int,
+}
+
+func release() {
+    output aggregateResult from identity<object>({value: 41});
+    publish identity<object>({value: 42}) as aggregatePublished;
+    artifact aggregatePackaged from identity<object>({value: 43});
+    output arrayResult from identity<[int]>([41, 42]);
+    output namedResult from identity<Payload>(Payload { value: 44 });
+}

@@ -1,0 +1,18 @@
+struct IndexedEnvelope<T> {
+    history: [T?],
+}
+
+func makeIndexedEnvelope() -> IndexedEnvelope<int> {
+    return IndexedEnvelope { history: [41, null] };
+}
+
+func identity<T>(value: T) -> T {
+    return value;
+}
+
+activity consume(value: int?) effect external;
+
+func release() {
+    input position: int;
+    consume() with (identity<IndexedEnvelope<int>>(makeIndexedEnvelope()).history[position]);
+}

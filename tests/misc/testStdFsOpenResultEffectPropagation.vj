@@ -1,0 +1,27 @@
+/// P3-04 public std.fs openResult effect propagation: checked handle acquisition is explicit.
+
+import { Result } from "std.result"
+import std.fs as fs
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-std-fs-open-result-effect-", ".tmp")
+    let result: Result<any, object> = fs.openResult(path, "r+")
+    mut opened = false
+    match result {
+        Result::Ok(handle) => {
+            assert(fs.isFileHandle(handle), "openResult must return a file handle")
+            assert(fs.isOpen(handle), "openResult handle must be open")
+            assert(fs.close(handle), "the checked opened file must close")
+            opened = true
+        },
+        Result::Err(_) => {
+            assert(false, "existing temporary file must open successfully")
+        },
+        _ => {
+            assert(false, "openResult must produce a Result variant")
+        }
+    }
+    assert(opened, "the checked open must return a usable Result::Ok handle")
+    assert(fs.deleteChecked(path), "the temporary file must be removed")
+    return 0
+}

@@ -1,0 +1,3 @@
+import { formatUtc } from "std.datetime"
+func unused() -> string { return formatUtc("invalid", "%Y"); }
+func main() -> int { return 0; }

@@ -1,0 +1,13 @@
+/// A non-2xx HTTP POST response is a successful Result carrying its body.
+import { Result } from "std.result"
+import std.net as net
+
+func main() -> int {
+    let result = net.httpPostResult(
+        "http://127.0.0.1:18127/error", "request-body", "text/plain")
+    return match result {
+        Result::Ok(body) => body == "post-non2xx-body" ? 0 : 1,
+        Result::Err(_) => 2,
+        _ => 3,
+    }
+}

@@ -1,0 +1,20 @@
+import { ImportedSignal, makeText, makeCount } from "./crossModuleVariantHelper"
+
+func score(signal: ImportedSignal) -> int {
+    return match signal {
+        ImportedSignal::Text(text) => match text {
+            "ok" => 2,
+            _ => 0
+        },
+        ImportedSignal::Count(value) => value + 1,
+        ImportedSignal::Ready => 3,
+        _ => 0
+    };
+}
+
+func main() -> int {
+    assert(score(makeText()) == 2, "cross-module imported text variant identity");
+    assert(score(makeCount()) == 9, "cross-module imported count variant identity");
+    assert(score(ImportedSignal::Ready) == 3, "cross-module imported unit variant identity");
+    return 0;
+}

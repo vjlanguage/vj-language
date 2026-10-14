@@ -1,0 +1,48 @@
+import arrayMod from "std/array";
+import string from "std/string";
+import json from "std/json";
+
+func expect(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label);
+}
+
+func main() -> int {
+    let arr0 = [];
+    let arr1 = arrayMod.push(arr0, "vj");
+    let arr2 = arrayMod.push(arr1, 7);
+    let arr3 = arrayMod.push(arr2, true);
+    let child = json.object();
+    json.objectSet(child, "kind", "child");
+    let arr4 = arrayMod.push(arr3, child);
+    let arr = arrayMod.push(arr4, ["x"]);
+
+    expect("arrayGetString returns string item", json.arrayGetString(arr, 0), "vj");
+    expect("arrayGetText string stays unquoted", json.arrayGetText(arr, 0), "vj");
+    expect("arrayGetInt returns numeric item", string.str(json.arrayGetInt(arr, 1)), "7");
+    expect("arrayGetText renders numeric item", json.arrayGetText(arr, 1), "7");
+    expect("arrayGetBool returns boolean item", json.arrayGetBool(arr, 2) ? "true" : "false", "true");
+    expect("arrayGetText renders boolean item", json.arrayGetText(arr, 2), "true");
+    expect("arrayGetObject keeps nested object readable", json.objectGetString(json.arrayGetObject(arr, 3), "kind"), "child");
+    expect("arrayGetText stringifies object item", json.arrayGetText(arr, 3), "{\"kind\":\"child\"}");
+    expect("arrayGetArray keeps nested array indexable", json.arrayGetArray(arr, 4)[0], "x");
+    expect("arrayGetValueDefault honors caller fallback", json.text(json.arrayGetValueDefault(arr, 99, "fallback-any")), "fallback-any");
+    expect("arrayGetString defaults for wrong type", json.arrayGetString(arr, 1), "");
+    expect("arrayGetText defaults missing item", json.arrayGetText(arr, 99), "");
+    expect("arrayGetTextDefault honors caller fallback", json.arrayGetTextDefault(arr, 99, "fallback-array"), "fallback-array");
+    expect("arrayGetInt defaults for wrong type", string.str(json.arrayGetInt(arr, 0)), "0");
+    expect("arrayGetBool defaults for wrong type", json.arrayGetBool(arr, 0) ? "true" : "false", "false");
+    expect("arrayGetObject defaults missing item to object", json.nodeType(json.arrayGetObject(arr, 99)), "object");
+    expect("arrayGetArray defaults wrong type to empty array", string.str(len(json.arrayGetArray(arr, 0))), "0");
+    let fallbackObj = json.object();
+    let _ = json.objectSet(fallbackObj, "kind", "fallback");
+    expect("arrayGetObjectDefault honors caller fallback",
+        json.objectGetString(json.arrayGetObjectDefault(arr, 99, fallbackObj), "kind"),
+        "fallback");
+    let fallbackArr = ["fallback"];
+    expect("arrayGetArrayDefault honors caller fallback",
+        json.arrayGetArrayDefault(arr, 99, fallbackArr)[0],
+        "fallback");
+    expect("arrayLength also accepts VJ arrays", string.str(json.arrayLength(arr)), "5");
+    expect("arrayLength returns array size", string.str(json.arrayLength(arr)), "5");
+    return 0;
+}

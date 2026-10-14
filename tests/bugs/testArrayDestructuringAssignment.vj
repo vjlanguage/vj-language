@@ -1,0 +1,13 @@
+func main() -> int {
+    mut first = 0;
+    mut skipped = 0;
+    mut rest: [int] = [];
+    let values = [10, 20, 30, 40];
+
+    [first, _, skipped, ...rest] = values;
+
+    assert(first == 10, "array destructuring assignment preserves the first binding")
+    assert(skipped == 30, "array destructuring assignment skips the wildcard binding")
+    assert(rest[0] == 40, "array destructuring assignment preserves the rest binding")
+    return 0;
+}

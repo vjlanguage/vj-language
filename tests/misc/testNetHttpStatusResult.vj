@@ -1,0 +1,13 @@
+/// P3-01 network boundary: an HTTP response status is a successful Result
+/// even when the protocol status is non-2xx.
+import { Result } from "std.result"
+import std.net as net
+
+func main() -> int {
+    let result = net.httpStatusResult("http://127.0.0.1:18124/status")
+    return match result {
+        Result::Ok(status) => status == 204 ? 0 : 1,
+        Result::Err(_) => 2,
+        _ => 3,
+    }
+}

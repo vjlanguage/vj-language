@@ -1,0 +1,68 @@
+/// @file 10ModulesFeatureTest.vj
+/// @brief Test basic features needed for module simulation
+/// @category Basic Examples
+
+// Test 1: Basic function definitions
+func mathAdd(a: int, b: int) -> int {
+    return a + b;
+}
+
+func mathMultiply(a: int, b: int) -> int {
+    return a * b;
+}
+
+// Test 2: Struct definition
+struct Config {
+    name: string,
+    value: int
+}
+
+func configNew(name: string, value: int) -> Config {
+    return Config {
+        name: name,
+        value: value
+    };
+}
+
+// Test 3: Nested structs
+struct Point {
+    x: float,
+    y: float
+}
+
+struct Circle {
+    center: Point,
+    radius: float
+}
+
+func circleArea(c: Circle) -> float {
+    return 3.14159 * c.radius * c.radius;
+}
+
+func main() {
+    println("=== Testing Basic Features for Module Simulation ===");
+    
+    // Test math functions
+    println("\n1. Math Functions:");
+    let sum = mathAdd(5, 3);
+    println("  5 + 3 = " + str(sum));
+    
+    let product = mathMultiply(4, 6);
+    println("  4 * 6 = " + str(product));
+    
+    // Test struct creation
+    println("\n2. Config Struct:");
+    let cfg = configNew("test", 42);
+    println("  name: " + cfg.name);
+    println("  value: " + str(cfg.value));
+    
+    // Test nested structs
+    println("\n3. Nested Structs:");
+    let pt = Point { x: 0.0, y: 0.0 };
+    let circ = Circle { center: pt, radius: 5.0 };
+    let area = circleArea(circ);
+    println("  Circle with radius 5.0");
+    println("  Area: " + str(area));
+    
+    println("\n=== All Tests Passed ===");
+}

@@ -1,0 +1,7 @@
+func release() {
+    input payload: object;
+    let localPayload = payload;
+    output inputObject from localPayload;
+    publish localPayload as inputPublished;
+    artifact inputPackaged from localPayload;
+}

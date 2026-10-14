@@ -1,0 +1,23 @@
+/// Regression: native objectKeys must return boxed strings, not raw pointers.
+/// Empty headers worked; non-empty headers crashed headerValue/objectStringFields.
+
+import json from "std/json";
+import string from "std/string";
+import { createApp } from "vj-express/app";
+import { getRoute } from "vj-express/appRoutes";
+import { dispatchRequest } from "vj-express/appServer";
+import { Request } from "vj-express/request";
+import { Response, sendText } from "vj-express/response";
+
+func hello(req: Request, res: Response) -> void {
+    let _ = sendText(res, "ok");
+}
+
+func main() -> int {
+    let app = getRoute(createApp(), "/health", hello);
+    let event =
+        "{\"type\":\"http\",\"ev_type\":1,\"server_id\":0,\"conn\":1,\"conn_id\":1,\"method\":\"GET\",\"uri\":\"/health\",\"query\":\"\",\"body\":\"\",\"headers\":{\"User-Agent\":\"curl/8.7.1\",\"Host\":\"127.0.0.1:39293\",\"Accept\":\"*/*\"}}";
+    let handled = dispatchRequest(app, event);
+    assert(handled, "dispatchRequest handles poll-shaped events with headers");
+    return 0;
+}

@@ -1,0 +1,11 @@
+/// P3-04 public std.fs.permissions effect propagation: host permission observation is blocking.
+
+import std.fs as fs
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-std-fs-permissions-effect-", ".tmp")
+    let mode = fs.permissions(path)
+    assert(mode >= 0, "permissions must observe a real temporary file")
+    assert(fs.deleteChecked(path), "the temporary file must be removed")
+    return 0
+}

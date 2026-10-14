@@ -1,0 +1,17 @@
+export func validateMixed(first: int, ratio: float, label: string, enabled: bool) -> int {
+    if ratio != 2.5 {
+        return -1;
+    }
+    if label != "mix" {
+        return -2;
+    }
+    if !enabled {
+        return -3;
+    }
+    return first + 40;
+}
+
+export func makeMixed(offset: int) -> any {
+    return (first: int, ratio: float, label: string, enabled: bool) =>
+        ratio == 2.5 && label == "mix" && enabled ? offset + first : -1;
+}

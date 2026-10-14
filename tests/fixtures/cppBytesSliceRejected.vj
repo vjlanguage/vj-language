@@ -1,0 +1,9 @@
+import * as bytes from "std.bytes"
+import * as io from "std.io"
+
+func main() -> int {
+    let payload = bytes.fromString("abc")
+    let invalid = bytes.slice(payload, 2, 1)
+    io.print("MUST_NOT_EXECUTE")
+    return bytes.len(invalid)
+}

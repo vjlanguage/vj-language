@@ -1,0 +1,7 @@
+import { RemoteBox, makeRemoteBox } from "./crossDocumentGenericModule";
+
+func readRemote() -> int {
+    let box = makeRemoteBox();
+    let result = box.get();
+    return result;
+}

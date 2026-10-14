@@ -1,0 +1,17 @@
+struct GlobalItem { value: int; }
+mut title: string = "ready"
+mut values: [int] = [20]
+mut item: GlobalItem = GlobalItem { value: 22 }
+func bump() -> void {
+    title = title + "!"
+    values[0] = values[0] + 1
+    item.value = item.value - 1
+}
+async func pause() -> int { return 0 }
+async func main() -> int {
+    bump()
+    await pause()
+    if title != "ready!" { return -1 }
+    if item.value != 21 { return -2 }
+    return values[0] + item.value
+}

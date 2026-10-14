@@ -1,0 +1,38 @@
+/// VJ - Typed aggregate return escaping directly into storage
+
+import json from "std.json"
+
+type Callback = func(int) -> int;
+
+struct NestedValues {
+    values: [int],
+}
+
+struct MixedBox {
+    callback: Callback,
+    marker: int,
+    nested: NestedValues,
+}
+
+func makeBox(offset: int) -> MixedBox {
+    return MixedBox {
+        callback: (value: int) => value + offset,
+        marker: 41,
+        nested: NestedValues { values: [offset, offset + 1] },
+    };
+}
+
+func main() -> int {
+    let holder: any = { value: null };
+    assert(json.objectSet(holder, "value", makeBox(13)),
+           "direct aggregate return should reach the storage API");
+    let storedDynamic: any = json.objectGet(holder, "value");
+    let stored: MixedBox = storedDynamic as MixedBox;
+    assert(stored.callback(5) == 18,
+           "direct aggregate return escape must retain its callback");
+    assert(stored.marker == 41,
+           "direct aggregate return escape must preserve scalar payload");
+    assert(stored.nested.values[0] == 13 && stored.nested.values[1] == 14,
+           "direct aggregate return escape must preserve nested payload");
+    return 0;
+}

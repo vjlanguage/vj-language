@@ -1,0 +1,120 @@
+/// Regression: error-next middleware uses one shared callback without losing
+/// the response owner or the typed HttpError payload.
+
+import string from "std/string";
+import { App, createApp } from "vj-express/app";
+import { appUseRouter, getRoute, useErrorMiddleware, useMiddlewareWithErrorNext } from "vj-express/appRoutes";
+import { dispatchRequest } from "vj-express/appServer";
+import { HttpError, createHttpError } from "vj-express/middlewareCore";
+import { Request } from "vj-express/request";
+import { Response } from "vj-express/response";
+import { Router, createRouter } from "vj-express/routerCore";
+import { addRouteFn, routerUseErrorMiddleware, routerUseMiddlewareWithErrorNext } from "vj-express/router";
+
+mut appMiddlewareCalls = 0;
+mut appErrorCalls = 0;
+mut appRouteCalls = 0;
+mut appErrorCode = "";
+mut routerMiddlewareCalls = 0;
+mut routerErrorCalls = 0;
+mut routerRouteCalls = 0;
+mut routerErrorCode = "";
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected,
+           label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func appErrorHandler(err: HttpError, req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.serverId;
+    appErrorCalls = appErrorCalls + 1;
+    appErrorCode = err.code;
+}
+
+func appFailure(req: Request, res: Response, next: func(HttpError) -> void) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    appMiddlewareCalls = appMiddlewareCalls + 1;
+    mut err = createHttpError(422, "app middleware rejected request");
+    err.code = "APP_ERROR_NEXT_OWNER";
+    next(err);
+}
+
+func appRoute(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    appRouteCalls = appRouteCalls + 1;
+}
+
+func routerErrorHandler(err: HttpError, req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.serverId;
+    routerErrorCalls = routerErrorCalls + 1;
+    routerErrorCode = err.code;
+}
+
+func routerFailure(req: Request, res: Response, next: func(HttpError) -> void) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    routerMiddlewareCalls = routerMiddlewareCalls + 1;
+    mut err = createHttpError(423, "router middleware rejected request");
+    err.code = "ROUTER_ERROR_NEXT_OWNER";
+    next(err);
+}
+
+func routerRoute(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    routerRouteCalls = routerRouteCalls + 1;
+}
+
+func makeHttpEvent(path: string) -> string {
+    return "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"" + path +
+        "\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}";
+}
+
+func buildAppCase() -> App {
+    let app = createApp();
+    let app2 = useErrorMiddleware(app, appErrorHandler);
+    let app3 = useMiddlewareWithErrorNext(app2, "/app", appFailure);
+    return getRoute(app3, "/app/:id", appRoute);
+}
+
+func buildRouterCase() -> App {
+    let router = createRouter();
+    let router2 = routerUseMiddlewareWithErrorNext(router, "/posts", routerFailure);
+    let router3 = routerUseErrorMiddleware(router2, "/posts", routerErrorHandler);
+    let router4 = addRouteFn(router3, "GET", "/posts/:id", routerRoute);
+    let app = createApp();
+    let app2 = useErrorMiddleware(app, appErrorHandler);
+    return appUseRouter(app2, "/api", router4);
+}
+
+func testAppErrorNext() -> void {
+    let handled = dispatchRequest(buildAppCase(), makeHttpEvent("/app/1"));
+    assert(handled, "app error-next dispatch returns");
+    expectEqualInt("app error-next middleware calls", appMiddlewareCalls, 1);
+    expectEqualInt("app error-next error calls", appErrorCalls, 1);
+    expectEqual("app error-next code", appErrorCode, "APP_ERROR_NEXT_OWNER");
+    expectEqualInt("app error-next skips route", appRouteCalls, 0);
+}
+
+func testRouterErrorNext() -> void {
+    let handled = dispatchRequest(buildRouterCase(), makeHttpEvent("/api/posts/1"));
+    assert(handled, "router error-next dispatch returns");
+    expectEqualInt("router error-next middleware calls", routerMiddlewareCalls, 1);
+    expectEqualInt("router error-next error calls", routerErrorCalls, 1);
+    expectEqual("router error-next code", routerErrorCode, "ROUTER_ERROR_NEXT_OWNER");
+    expectEqualInt("router error-next skips route", routerRouteCalls, 0);
+}
+
+func main() -> int {
+    testAppErrorNext();
+    testRouterErrorNext();
+    return 0;
+}

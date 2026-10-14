@@ -1,0 +1,10 @@
+/// P3-04 public std.fs.tempPath effect propagation: host temporary-directory lookup is blocking.
+
+import std.fs as fs
+
+func main() -> int {
+    let path = fs.tempPath()
+    assert(path != "", "tempPath must return the host temporary directory")
+    assert(fs.isDir(path), "tempPath must identify a real directory")
+    return 0
+}

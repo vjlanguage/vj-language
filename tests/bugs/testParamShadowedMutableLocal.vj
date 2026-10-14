@@ -1,0 +1,19 @@
+func check(value: int) -> int {
+    let outer = () => {
+        return value;
+    };
+
+    if true {
+        let mut value = 2;
+        value = value + 3;
+        assert(value == 5, "inner mutable local shadow keeps its own slot");
+    }
+
+    assert(outer() == 1, "outer closure still sees parameter slot");
+    return value;
+}
+
+func main() -> int {
+    assert(check(1) == 1, "parameter slot stays unchanged after inner shadow mutation");
+    return 0;
+}

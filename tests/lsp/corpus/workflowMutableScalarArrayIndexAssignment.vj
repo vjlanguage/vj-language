@@ -1,0 +1,13 @@
+func makeValues() -> [any] {
+    return [1, 2.5, false, "old", null];
+}
+
+func release() {
+    let mut values = makeValues();
+    values[0] = 7;
+    values[1] = 2.5;
+    values[2] = true;
+    values[3] = "ready";
+    values[4] = null;
+    output arrayResult from values;
+}

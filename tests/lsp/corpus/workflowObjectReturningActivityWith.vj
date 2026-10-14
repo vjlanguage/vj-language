@@ -1,0 +1,7 @@
+activity produce(value: int) -> object effect external;
+
+activity consume(value: object) effect external;
+
+func release() {
+    consume() with produce(41);
+}

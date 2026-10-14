@@ -1,0 +1,25 @@
+struct Leaf<T> {
+    value: T,
+}
+
+struct Middle<T> {
+    leaf: T,
+}
+
+struct Outer<T> {
+    middle: T,
+}
+
+impl<T> Leaf<T> {
+    func convert<U>(value: U) -> U {
+        return value;
+    }
+}
+
+func readValue(value: Outer<Middle<Leaf<int>>>) -> int {
+    return value.middle.leaf.value;
+}
+
+func readConverted(value: Outer<Middle<Leaf<int>>>) -> string {
+    return value.middle.leaf.convert<string>("ok");
+}

@@ -1,0 +1,7 @@
+func makeArray(value: int) -> [int] {
+    return [value, 42, 43];
+}
+
+func release() {
+    output selected from makeArray(41);
+}

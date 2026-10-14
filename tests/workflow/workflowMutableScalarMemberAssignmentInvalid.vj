@@ -1,0 +1,13 @@
+func makeObject() -> object {
+    return {count: 1};
+}
+
+func makeValue() -> int {
+    return 7;
+}
+
+func release() {
+    let mut objectValue = makeObject();
+    objectValue.count = makeValue();
+    output objectResult from objectValue;
+}

@@ -1,0 +1,23 @@
+func combineValues(leftValue: int, rightValue: int) -> int {
+    let combinedValue = leftValue + rightValue
+    return combinedValue
+}
+
+func main() -> int {
+    let firstValue = 4
+    let secondValue = 5
+    let mut totalValue = firstValue
+    totalValue = combineValues(totalValue, secondValue)
+
+    let shadowedValue = 7
+    {
+        let shadowedValue = 11
+        assert(shadowedValue == 11, "inner identifier resolves to the shadowed binding")
+    }
+
+    assert(firstValue == 4, "local identifier resolves its initializer binding")
+    assert(secondValue == 5, "parameter and local identifiers remain independent")
+    assert(totalValue == 9, "assignment resolves the mutable identifier")
+    assert(shadowedValue == 7, "outer identifier survives inner scope shadowing")
+    return 0
+}

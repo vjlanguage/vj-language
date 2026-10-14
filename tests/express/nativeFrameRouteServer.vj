@@ -1,0 +1,48 @@
+/// Real-listener fixture for the raw HTTP frame/sink route ABI.
+import express from "vj-express/mod";
+import net from "std/net";
+import env from "std/env";
+import string from "std/string";
+import { routeDirectIndexAt } from "vj-express/routerCore";
+import { run } from "vj-express/appServer";
+
+func nativeHello(frame: *any, sink: *any) -> void {
+    let method = net.httpFrameMethod(frame);
+    let path = net.httpFramePath(frame);
+    let host = net.httpFrameHeader(frame, "Host");
+    let body = net.httpFrameBody(frame);
+    let _ = net.httpResponseText(sink, 200, "Content-Type: text/plain\r\n",
+                                 method + " " + path + " host=" + host + " body=" + body);
+}
+
+func benchmarkPort() -> int {
+    let raw = string.trim(env.get("BENCHMARK_PORT"));
+    if string.len(raw) == 0 {
+        return 39199;
+    }
+    mut value = 0;
+    let digits = "0123456789";
+    mut index = 0;
+    while index < string.len(raw) {
+        let ch = string.substring(raw, index, index + 1);
+        let digit = string.indexOf(digits, ch);
+        if digit < 0 {
+            return 39199;
+        }
+        value = value * 10 + digit;
+        index = index + 1;
+    }
+    if value > 0 {
+        return value;
+    }
+    return 39199;
+}
+
+func main() {
+    mut app = express.createApp();
+    app = express.getNativeRoute(app, "/native", nativeHello);
+    app = express.postNativeRoute(app, "/native", nativeHello);
+    assert(routeDirectIndexAt(app.router, 0) == -2,
+           "native route must retain its negative native handler marker");
+    run(app, benchmarkPort());
+}

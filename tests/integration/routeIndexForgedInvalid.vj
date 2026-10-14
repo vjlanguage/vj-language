@@ -1,0 +1,9 @@
+import io from "std.io"
+import { RouteIndex } from "std.httpRouterTypes"
+import { matchRoute } from "intrinsic.httpRouter"
+func main() -> int {
+    let forged = RouteIndex { routeCount: 1 }
+    let selected = matchRoute(forged, "GET", "/a")
+    io.print("UNEXPECTED_USER_EFFECT")
+    return selected
+}

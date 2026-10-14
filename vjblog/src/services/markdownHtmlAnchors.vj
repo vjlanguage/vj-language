@@ -1,0 +1,61 @@
+import string from "std.string";
+import { MarkdownRenderResult } from "vjblog/src/services/markdownTemplateSupport";
+import markdownTemplateSupport from "vjblog/src/services/markdownTemplateSupport";
+import attributeSupport from "vjblog/src/services/markdownHtmlAttributeSupport";
+import sliceSupport from "vjblog/src/services/markdownHtmlSliceSupport";
+
+func isHttpUrl(url: string) -> bool {
+    return string.startsWith(url, "http://") || string.startsWith(url, "https://");
+}
+
+func lowerMediaPath(url: string) -> string {
+    mut path = url;
+    let queryStart = string.indexOf(path, "?");
+    if queryStart >= 0 {
+        path = string.substring(path, 0, queryStart);
+    }
+    let hashStart = string.indexOf(path, "#");
+    if hashStart >= 0 {
+        path = string.substring(path, 0, hashStart);
+    }
+    return string.toLower(path);
+}
+
+func internalUploadedMediaKind(url: string) -> string {
+    let lower = lowerMediaPath(url);
+    if string.endsWith(lower, ".mp3") || string.endsWith(lower, ".wav") || string.endsWith(lower, ".ogg") {
+        return "audio";
+    }
+    if string.endsWith(lower, ".mp4") || string.endsWith(lower, ".webm") || string.endsWith(lower, ".mov") {
+        return "video";
+    }
+    return "";
+}
+
+func renderInlineUploadedMediaLinkResult(url: string, label: string) -> MarkdownRenderResult {
+    let kind = internalUploadedMediaKind(url);
+    if kind != "audio" && kind != "video" {
+        return markdownTemplateSupport.emptyResult("markdownInlineUploadedMedia");
+    }
+    return markdownTemplateSupport.renderMarkdownInlineUploadedMediaResult(kind, url, label);
+}
+
+func rewriteAnchorSlice(anchor: object) -> MarkdownRenderResult {
+    let openingTag = sliceSupport.sliceOpeningTag(anchor);
+    let href = attributeSupport.openingTagAttributeValue(openingTag, "href");
+    if string.len(href) == 0 {
+        return markdownTemplateSupport.emptyResult("markdownExternalLink");
+    }
+    if string.startsWith(href, "/media/uploads/") {
+        return renderInlineUploadedMediaLinkResult(href, sliceSupport.sliceInnerHtml(anchor));
+    }
+    if isHttpUrl(href) && !attributeSupport.openingTagHasAttribute(openingTag, "target=") {
+        let titleAttr = attributeSupport.openingTagAttributeValue(openingTag, "title");
+        return markdownTemplateSupport.renderMarkdownExternalLinkResult(href, titleAttr, sliceSupport.sliceInnerHtml(anchor));
+    }
+    return markdownTemplateSupport.emptyResult("markdownExternalLink");
+}
+
+export func rewriteAnchors(html: string) -> string {
+    return sliceSupport.rewriteWrappedTagSlices(html, "a", rewriteAnchorSlice);
+}

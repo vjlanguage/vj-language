@@ -1,0 +1,22 @@
+import io from "std.io"
+import { BoxAlias, Choice, buildBox, buildNestedBox } from "./nominalDefinitions.vj"
+func readBox(box: BoxAlias<int>) -> int { return box.value }
+func main() -> int {
+    let box = buildBox(42)
+    let nested = buildNestedBox(21)
+    if readBox(box) != 42 { io.print("NOMINAL_IMPORT_FAIL"); return -1 }
+    if nested.value.value != 21 { io.print("NOMINAL_IMPORT_FAIL"); return -2 }
+    let pair = Choice::Pair(7, 8)
+    let pairScore = match pair { Choice::Pair(left, right) => left + right, _ => 0 }
+    let record = Choice::Record(3, 9)
+    let recordScore = match record { Choice::Record { code, amount } => code + amount, _ => 0 }
+    let single = Choice::Single(11)
+    let singleScore = match single { Choice::Single(value) => value, _ => 0 }
+    let unit = Choice::Unit
+    let unitScore = match unit { Choice::Unit => 1, _ => 0 }
+    if pairScore != 15 || recordScore != 12 || singleScore != 11 || unitScore != 1 {
+        io.print("NOMINAL_IMPORT_FAIL"); return -3
+    }
+    io.print("NOMINAL_IMPORT_PASS")
+    return 0
+}

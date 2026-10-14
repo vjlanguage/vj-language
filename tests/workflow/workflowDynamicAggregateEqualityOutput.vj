@@ -1,0 +1,21 @@
+struct Entry {
+    payload: object,
+}
+
+struct Envelope {
+    history: [Entry],
+}
+
+func makeFirst() -> Envelope {
+    return Envelope { history: [Entry { payload: {customer: {value: 41}} }] };
+}
+
+func makeSecond() -> Envelope {
+    return Envelope { history: [Entry { payload: {customer: {value: 41}} }] };
+}
+
+func release() {
+    input position: int;
+    input field: string;
+    output equal from (makeFirst().history[position].payload[field] as any) == (makeSecond().history[position].payload[field] as any);
+}

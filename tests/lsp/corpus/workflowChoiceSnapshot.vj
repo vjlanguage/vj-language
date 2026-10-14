@@ -1,0 +1,11 @@
+func isApproved() -> bool {
+    return true;
+}
+
+func release() {
+    choose:
+        when isApproved():
+            wait for "approval";
+        else:
+            wait for "fallback";
+}

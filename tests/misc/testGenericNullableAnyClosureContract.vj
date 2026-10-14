@@ -1,0 +1,21 @@
+type Scalar = int | string;
+
+func makeReader<T>(value: T?) -> func() -> any {
+    return () => value;
+}
+
+func main() -> int {
+    let intReader = makeReader(7);
+    let intValue: any = intReader();
+    assert(intValue == 7, "generic nullable closure preserves integer value")
+
+    let nullReader: func() -> any = () => null;
+    let nullValue: any = nullReader();
+    assert(nullValue == null, "nullable closure preserves null value")
+
+    let unionReader = makeReader("closure");
+    let unionValue: any = unionReader();
+    assert(unionValue == "closure", "generic closure preserves union value")
+
+    return 0;
+}

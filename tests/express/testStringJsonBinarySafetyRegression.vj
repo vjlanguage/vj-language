@@ -1,0 +1,59 @@
+/// Regression: VJ strings must preserve byte length across JSON, string stdlib, and array sort.
+
+import arrayMod from "std/array";
+import json from "std/json";
+import string from "std/string";
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected, label);
+}
+
+func main() -> int {
+    let raw = "{\"text\":\"a\\u0000b\",\"left\":\"a\\u0000x\",\"right\":\"a\\u0000y\"}";
+    let text = json.get(raw, "text");
+
+    expectEqualInt("json.get preserves embedded-null string length", string.len(text), 3);
+    expectEqualInt("builtin len preserves embedded-null string length", len(text), 3);
+    expectEqualInt("string.indexOf scans past embedded null", string.indexOf(text, "b"), 2);
+
+    let replaced = string.replace(text, "b", "Z");
+    expectEqualInt("string.replace keeps total byte length", string.len(replaced), 3);
+    expectEqual("string.replace keeps embedded null bytes",
+        json.stringifyValue(replaced),
+        "\"a\\u0000Z\"");
+
+    let objectWithPlainValue = json.set("{}", "text", text);
+    expectEqual("json.set keeps plain VJ string bytes when value is not pre-serialized JSON",
+        objectWithPlainValue,
+        "{\"text\":\"a\\u0000b\"}");
+
+    let pushedPlainValue = json.arrayPush("[]", text);
+    expectEqual("json.arrayPush keeps plain VJ string bytes",
+        pushedPlainValue,
+        "[\"a\\u0000b\"]");
+
+    let sparsePlainValue = json.arraySet("[]", 2, text);
+    expectEqual("json.arraySet keeps plain VJ string bytes through gap fill",
+        sparsePlainValue,
+        "[null,null,\"a\\u0000b\"]");
+
+    let parsed = json.parseValue(raw);
+    let parsedText = json.objectGetString(parsed, "text");
+    expectEqualInt("json.parseValue/objectGet preserves embedded-null length", string.len(parsedText), 3);
+    expectEqual("json.stringifyValue escapes embedded null instead of truncating",
+        json.stringifyValue(parsedText),
+        "\"a\\u0000b\"");
+
+    let left = json.objectGetString(parsed, "left");
+    let right = json.objectGetString(parsed, "right");
+    let arr = [right, left];
+    arrayMod.sort(arr);
+    expectEqual("array.sort compares full VJ string bytes",
+        json.stringifyValue(arr),
+        "[\"a\\u0000x\",\"a\\u0000y\"]");
+    return 0;
+}

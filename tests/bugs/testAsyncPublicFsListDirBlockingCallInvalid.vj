@@ -1,0 +1,10 @@
+import std.fs as fs
+
+async func invalidPublicBlockingCall() -> bool {
+    let entries = fs.listDir("/tmp")
+    return len(entries) >= 0
+}
+
+func main() -> int {
+    return 0
+}

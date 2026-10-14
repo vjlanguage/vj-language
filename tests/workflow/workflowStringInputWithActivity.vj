@@ -1,0 +1,6 @@
+activity consume(value: string) effect external;
+
+func release() {
+    input message: string;
+    consume() with message;
+}

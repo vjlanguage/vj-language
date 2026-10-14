@@ -1,0 +1,79 @@
+{
+  "name": "Memory Usage Benchmarks",
+  "command": "zig build -Dmimalloc=true bench-memory",
+  "host_class": "darwin-arm64",
+  "collected_at": "2026-07-01",
+  "allocator": "mimalloc",
+  "benchmarks": [
+    {
+      "name": "small(32B)",
+      "category": "allocator/small",
+      "iterations": 2000000,
+      "elapsed_ms": 7.970,
+      "ops_per_sec": 250941029.0,
+      "rss_before_bytes": 1556480,
+      "rss_after_bytes": 1572864,
+      "rss_delta_bytes": 16384
+    },
+    {
+      "name": "medium(1KB)",
+      "category": "allocator/medium",
+      "iterations": 500000,
+      "elapsed_ms": 2.687,
+      "ops_per_sec": 186081131.0,
+      "rss_before_bytes": 1572864,
+      "rss_after_bytes": 1589248,
+      "rss_delta_bytes": 16384
+    },
+    {
+      "name": "large(64KB)",
+      "category": "allocator/large",
+      "iterations": 20000,
+      "elapsed_ms": 0.171,
+      "ops_per_sec": 116959064.0,
+      "rss_before_bytes": 1589248,
+      "rss_after_bytes": 1720320,
+      "rss_delta_bytes": 131072
+    },
+    {
+      "name": "mixed(8B-64KB)",
+      "category": "allocator/mixed",
+      "iterations": 500000,
+      "elapsed_ms": 6.508,
+      "ops_per_sec": 76828519.0,
+      "rss_before_bytes": 1720320,
+      "rss_after_bytes": 1867776,
+      "rss_delta_bytes": 147456
+    },
+    {
+      "name": "calloc(64B)",
+      "category": "allocator/calloc",
+      "iterations": 500000,
+      "elapsed_ms": 2.982,
+      "ops_per_sec": 167672703.0,
+      "rss_before_bytes": 1867776,
+      "rss_after_bytes": 1867776,
+      "rss_delta_bytes": 0
+    },
+    {
+      "name": "realloc(grow-32B->256B)",
+      "category": "allocator/realloc",
+      "iterations": 500000,
+      "elapsed_ms": 5.750,
+      "ops_per_sec": 86956522.0,
+      "rss_before_bytes": 1867776,
+      "rss_after_bytes": 1867776,
+      "rss_delta_bytes": 0
+    },
+    {
+      "name": "frag(interleaved-32B)",
+      "category": "allocator/fragmentation",
+      "iterations": 200000,
+      "elapsed_ms": 0.897,
+      "ops_per_sec": 445930881.0,
+      "rss_before_bytes": 1884160,
+      "rss_after_bytes": 5570560,
+      "rss_delta_bytes": 3686400
+    }
+  ]
+}

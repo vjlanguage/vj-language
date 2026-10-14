@@ -1,0 +1,6 @@
+import { leftValue } from "./diamondLeft";
+import { rightValue } from "./diamondRight";
+
+export func diamondValue() -> int {
+    return leftValue() + rightValue();
+}

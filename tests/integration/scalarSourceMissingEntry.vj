@@ -1,0 +1,1 @@
+func entry() -> int { return 42 }

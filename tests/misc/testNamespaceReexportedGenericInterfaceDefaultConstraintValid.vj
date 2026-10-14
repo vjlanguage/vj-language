@@ -1,0 +1,16 @@
+import contracts from "./genericInterfaceNamespaceReexportModule"
+
+struct ConcreteContract {}
+
+impl contracts.ImportedContract<int, string> for ConcreteContract {
+    func accept(value: int) -> string {
+        return "accepted"
+    }
+}
+
+func main() -> int {
+    let contract: contracts.ImportedContract<int> = ConcreteContract {}
+    assert(contract.accept(7) == "accepted",
+           "namespace re-exported generic interface applies its default return type")
+    return 0
+}

@@ -1,0 +1,13 @@
+// Week 20 Day 94 — deep recursion (compile + bounded runtime)
+func countdown(n: int) -> int {
+  if n <= 0 {
+    return 0;
+  }
+  return countdown(n - 1) + 1;
+}
+
+func main() -> int {
+  let r = countdown(200);
+  assert(r == 200, "deep recursion should preserve the full countdown depth");
+  return 0;
+}

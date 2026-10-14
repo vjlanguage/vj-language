@@ -1,0 +1,76 @@
+/// Regression: wide aggregate modules must not miscompile inline app-aware
+/// template rendering.
+
+import json from "std/json";
+import {
+    App,
+    Response,
+    createApp,
+    setViewsDir,
+    setViewExtension,
+    setViewCacheEnabled,
+    setAppLocal,
+    createResponse,
+    setLocal,
+    appTemplateResultInline,
+    composeAppTemplateDataWide,
+    appTemplateResultLiteralConfig,
+    appTemplateResultAppConfig
+} from "./modWideInlineViewRegressionFixture";
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func buildApp() -> App {
+    let app = createApp();
+    let withViews = setViewsDir(app, "tests/express/fixtures/views");
+    let withExtension = setViewExtension(withViews, ".tpl");
+    let withCache = setViewCacheEnabled(withExtension, false);
+    return setAppLocal(withCache, "brand", "VJ");
+}
+
+func buildResponse() -> Response {
+    let res = createResponse(1, 1);
+    return setLocal(res, "title", "Hello");
+}
+
+func main() -> int {
+    let merged = composeAppTemplateDataWide(buildApp(), buildResponse(), "{\"theme\":\"Ocean\"}");
+    expectEqual("wide aggregate compose data keeps app local", json.objectGetString(merged, "brand"), "VJ");
+    expectEqual("wide aggregate compose data keeps response local", json.objectGetString(merged, "title"), "Hello");
+    expectEqual("wide aggregate compose data keeps render data", json.objectGetString(merged, "theme"), "Ocean");
+
+    let literalResult = appTemplateResultLiteralConfig(
+        "greeting",
+        "{\"brand\":\"VJ\",\"title\":\"Hello\",\"theme\":\"Ocean\"}"
+    );
+    expectTrue("wide aggregate literal config render succeeds", literalResult.ok);
+    expectEqual("wide aggregate literal config resolves configured path", literalResult.resolvedPath, "tests/express/fixtures/views/greeting.tpl");
+    expectEqual("wide aggregate literal config renders body", literalResult.body, "<h1>VJ</h1><p>Hello</p><span>Ocean</span>\n");
+
+    let appConfigResult = appTemplateResultAppConfig(
+        buildApp(),
+        "greeting",
+        "{\"brand\":\"VJ\",\"title\":\"Hello\",\"theme\":\"Ocean\"}"
+    );
+    expectTrue("wide aggregate app config render succeeds", appConfigResult.ok);
+    expectEqual("wide aggregate app config resolves configured path", appConfigResult.resolvedPath, "tests/express/fixtures/views/greeting.tpl");
+    expectEqual("wide aggregate app config renders body", appConfigResult.body, "<h1>VJ</h1><p>Hello</p><span>Ocean</span>\n");
+
+    let result = appTemplateResultInline(
+        buildApp(),
+        buildResponse(),
+        "greeting",
+        "{\"theme\":\"Ocean\"}"
+    );
+
+    expectTrue("wide aggregate inline render succeeds", result.ok);
+    expectEqual("wide aggregate inline render resolves configured path", result.resolvedPath, "tests/express/fixtures/views/greeting.tpl");
+    expectEqual("wide aggregate inline render keeps merged locals", result.body, "<h1>VJ</h1><p>Hello</p><span>Ocean</span>\n");
+    return 0;
+}

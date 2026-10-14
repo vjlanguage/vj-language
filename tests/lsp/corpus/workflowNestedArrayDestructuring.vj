@@ -1,0 +1,11 @@
+func makeValues() -> [[int]] {
+    return [[7, 8], [9, 10]];
+}
+
+func release() {
+    let [[first, second], [third, fourth]] = makeValues();
+    output firstResult from first;
+    output secondResult from second;
+    output thirdResult from third;
+    output fourthResult from fourth;
+}

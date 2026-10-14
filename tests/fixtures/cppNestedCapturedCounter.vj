@@ -1,0 +1,15 @@
+type Counter = func() -> int
+type Factory = func() -> Counter
+
+func makeFactory(start: int) -> Factory {
+    mut value = start
+    return () => { return () => { value += 1; return value } }
+}
+
+func main() -> int {
+    let factory = makeFactory(40)
+    let first = factory()
+    let second = factory()
+    if first() != 41 { return 0 }
+    return second()
+}

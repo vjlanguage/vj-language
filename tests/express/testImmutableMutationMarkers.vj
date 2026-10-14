@@ -1,0 +1,18 @@
+/// Contract: mutation requires an explicit mut binding marker.
+
+struct Counter {
+    value: int,
+    readonly label: string,
+}
+
+func main() -> int {
+    let mut counter = Counter { value: 0, label: "requests" };
+    counter.value = counter.value + 1;
+    assert(counter.value == 1, "explicit mut binding permits member mutation");
+
+    let stable = Counter { value: 7, label: "stable" };
+    assert(stable.value == 7, "immutable aggregate keeps its initialized value");
+    return 0;
+}
+
+main();

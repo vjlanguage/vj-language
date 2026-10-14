@@ -1,0 +1,7 @@
+import { makeImportedEnvelope } from "./importedSchemaResultHelper"
+
+activity consume(value: int) effect external;
+
+func release() {
+    consume(makeImportedEnvelope().value)
+}

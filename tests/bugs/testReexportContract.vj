@@ -1,0 +1,46 @@
+import {
+    publicValue,
+    ReexportPayload,
+    makePayload,
+    extraValue,
+    sourceNamespace,
+    publicLocalValue,
+    ReexportLimit,
+    ReexportCount,
+    ReexportState,
+    identity
+} from "./reexportContractBarrel"
+import barrel from "./reexportContractBarrel"
+import barrelNamespace from "./reexportContractBarrel"
+
+func main() -> int {
+    let payload: ReexportPayload = makePayload(publicValue())
+    assert(payload.value == 7, "named re-export should preserve function and struct types")
+    assert(extraValue() == 9, "export-all should forward public functions")
+    assert(barrel.extraValue() == 9, "module alias should expose export-all functions")
+    assert(sourceNamespace.sourceValue() == 7,
+           "namespace re-export should expose its origin module")
+    assert(publicLocalValue() == 11,
+           "local named export should preserve declaration linkage")
+    assert(barrel.publicLocalValue() == 11,
+           "module alias should expose a local named export")
+    let namespacePayload: barrelNamespace.ReexportPayload =
+        barrelNamespace.makePayload(13)
+    assert(namespacePayload.value == 13,
+           "namespace imports should expose re-exported values and types")
+    assert(ReexportLimit == 17,
+           "exported const bindings should preserve their value")
+    let count: ReexportCount = identity(21)
+    assert(count == 21,
+           "generic functions and type aliases should survive named re-export")
+    let state: ReexportState = ReexportState::Ready
+    assert(state == ReexportState::Ready,
+           "enums should survive named re-export")
+    assert(barrelNamespace.identity(34) == 34,
+           "namespace imports should expose re-exported generic functions")
+    let namespaceState: barrelNamespace.ReexportState =
+        barrelNamespace::ReexportState::Waiting
+    assert(namespaceState == barrelNamespace::ReexportState::Waiting,
+           "namespace imports should expose re-exported enum types and variants")
+    return 0
+}

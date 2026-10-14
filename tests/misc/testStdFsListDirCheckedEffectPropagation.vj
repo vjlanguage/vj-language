@@ -1,0 +1,19 @@
+/// P3-04 public std.fs.listDirChecked effect propagation: checked listing is blocking.
+
+import std.fs as fs
+
+func main() -> int {
+    let path = fs.tempDirChecked("vj-std-fs-list-dir-checked-effect-")
+    let firstPath = path + "/first.txt"
+    let secondPath = path + "/second.txt"
+    assert(fs.writeChecked(firstPath, "first"), "the first checked entry must be created")
+    assert(fs.writeChecked(secondPath, "second"), "the second checked entry must be created")
+
+    let entries = fs.listDirChecked(path)
+    assert(len(entries) == 2, "listDirChecked must observe both real directory entries")
+
+    assert(fs.deleteChecked(firstPath), "the first directory entry must be removed")
+    assert(fs.deleteChecked(secondPath), "the second directory entry must be removed")
+    assert(fs.deleteChecked(path), "the temporary directory must be removed")
+    return 0
+}

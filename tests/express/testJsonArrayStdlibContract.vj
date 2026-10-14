@@ -1,0 +1,36 @@
+import arrayMod from "std/array";
+import json from "std/json";
+import string from "std/string";
+
+func main() -> int {
+    let built = arrayMod.newArray();
+    let built2 = arrayMod.push(built, "seed");
+    assert(arrayMod.getAt(built2, 0) == "seed",
+        "std/array.newArray returns typed array facade");
+
+    let arr = json.objectGetArray(
+        json.parseValue("{\"items\":[\"first\",2,true]}"),
+        "items");
+
+    assert(string.str(arrayMod.len(arr)) == "3",
+        "std/array.len accepts json objectGetArray result");
+    assert(arrayMod.getAt(arr, 0) == "first",
+        "std/array.getAt reads string item from [any]");
+    assert(string.str(arrayMod.getAt(arr, 1)) == "2",
+        "std/array.getAt reads numeric item from [any]");
+    assert(arrayMod.contains(arr, true),
+        "std/array.contains accepts [any] payloads");
+
+    let rootArray = json.getValueAtArray(
+        json.parseValue("{\"items\":[\"x\",\"y\"]}"),
+        "items");
+    arrayMod.push(rootArray, "z");
+    assert(arrayMod.getAt(rootArray, 2) == "z",
+        "std/array.push accepts json getValueAtArray result");
+    assert(arrayMod.pop(rootArray) == "z",
+        "std/array.pop returns last element");
+    assert(string.str(arrayMod.len(rootArray)) == "2",
+        "std/array.pop shrinks array");
+
+    return 0;
+}

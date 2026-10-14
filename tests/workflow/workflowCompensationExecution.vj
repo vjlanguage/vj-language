@@ -1,0 +1,12 @@
+activity prepare() effect external;
+
+activity undo() effect external;
+
+activity explode() effect external;
+
+func release() {
+    prepare();
+    compensate:
+        undo();
+    explode();
+}

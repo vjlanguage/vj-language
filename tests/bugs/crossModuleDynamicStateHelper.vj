@@ -1,0 +1,14 @@
+struct DynamicState {
+    payload: any,
+    values: [any],
+    matrix: [[any]],
+}
+
+export func buildState(seed: int) -> DynamicState {
+    let payload = {meta: {count: seed}, label: "module"};
+    return DynamicState { payload: payload, values: [{name: "initial"}, seed], matrix: [[{name: "matrix-initial"}, seed]] };
+}
+
+export func echoState(state: DynamicState) -> DynamicState {
+    return state;
+}

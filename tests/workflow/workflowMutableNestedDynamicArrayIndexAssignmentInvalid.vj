@@ -1,0 +1,10 @@
+func makeValues() -> [object] {
+    return [{count: 10}, {count: 20}];
+}
+
+func release() {
+    input position: int;
+    let values = makeValues();
+    values[position].count = 7;
+    output invalid from values;
+}

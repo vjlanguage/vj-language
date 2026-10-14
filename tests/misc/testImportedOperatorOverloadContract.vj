@@ -1,0 +1,18 @@
+import { ImportedBox } from "../fixtures/operatorModules/importedBox"
+
+func main() -> int {
+    let left = ImportedBox { value: 19 }
+    let right = ImportedBox { value: 23 }
+    let combined = left + right
+    assert(combined.value == 42,
+           "imported operator plus preserves the combined struct value")
+    let negated = -left
+    assert(negated.value == -19,
+           "imported unary operator preserves the negated struct value")
+    assert(left[4] == 23,
+           "imported index operator dispatches with its argument")
+    let expected = ImportedBox { value: 42 }
+    assert(combined == expected,
+           "imported equality operator compares struct values")
+    return 0
+}

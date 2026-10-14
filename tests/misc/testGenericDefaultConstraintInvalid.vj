@@ -1,0 +1,13 @@
+interface NonPrimitive {
+    func check() -> int;
+}
+
+struct InvalidBox<T: NonPrimitive = int> {
+    value: T
+}
+
+func main() -> int {
+    return 0;
+}
+
+main();

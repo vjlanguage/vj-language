@@ -1,0 +1,20 @@
+import bytes from "std.bytes";
+import { len as bytesLength, get as bytesGet, set as bytesSet } from "std.bytes";
+
+func main() -> int {
+    let value = bytes.fromString("abc");
+    assert(bytes.isBytes(value), "bytes.fromString should create bytes");
+    assert(bytes.len(value) == 3, "namespace bytes length works");
+    assert(bytesLength(value) == 3, "named bytes length works");
+    assert(bytesGet(value, 1) == 98, "named bytes get works");
+    assert(bytes.toString(bytes.slice(value, 0, 2)) == "ab", "bytes slice works");
+    assert(bytes.toString(bytes.concat(value, bytes.fromString("d"))) == "abcd",
+           "bytes concat works");
+    assert(bytes.equals(value, bytes.fromString("abc")), "bytes equality works");
+    assert(bytes.toString(bytes.fromBase64("aGk=")) == "hi", "base64 decode works");
+    assert(bytes.toString(bytes.fromHex("6869")) == "hi", "hex decode works");
+    let _ = bytesSet(value, 0, 122);
+    return 0;
+}
+
+main();

@@ -1,0 +1,10 @@
+/// Cross-module function-in-struct test
+import { createHandler, callHandler } from "../fixtures/stdlib/testMod";
+
+func main() -> int {
+    let myFn = (x: int) => x * 2;
+    let h = createHandler(myFn);
+    let result = callHandler(h, 5);
+    assert(result == 10, "cross-module handler struct callback stays callable");
+    return 0;
+}

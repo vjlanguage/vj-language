@@ -1,0 +1,123 @@
+/// VJLANG-LT-030: Stage Four server concurrency, resource cleanup, GC observe,
+/// and process restart / partial-failure validation.
+import db from "std.db"
+import env from "std.env"
+import gc from "std.gc"
+import process from "std.process"
+import socket from "std.socket"
+import string from "std.string"
+import task from "std.task"
+import { usersRoute, formatOk } from "./stageFourServerRoutes"
+
+func handleUsers(conn: int) -> int {
+    let rows = db.query(conn, "SELECT COUNT(*) FROM users")
+    assert(rows >= 0, "query opens")
+    assert(db.next(rows), "query returns a row")
+    let count = db.getInt(rows, 0)
+    db.resultFree(rows)
+    return 200 + count
+}
+
+func allocatePressure(n: int) -> int {
+    mut total = 0
+    for i in 0..n {
+        let blob = "pressure-" + string.str(i)
+        total = total + len(blob)
+    }
+    return total
+}
+
+func main() -> int {
+    let heapBefore = gc.heapBytes()
+    let liveBefore = gc.liveObjects()
+
+    let dbConn = db.connect("sqlite::memory:")
+    assert(dbConn >= 0, "database opens")
+    assert(db.exec(dbConn, "CREATE TABLE users (id INTEGER)") >= 0, "schema")
+    assert(db.exec(dbConn, "INSERT INTO users VALUES (1)") >= 0, "seed")
+
+    let listener: any = socket.listenTcp("127.0.0.1", 0)
+    assert(socket.isListener(listener), "listener opens")
+    let port = socket.localPort(listener)
+    assert(port > 0, "ephemeral port")
+
+    // 030.1 concurrent request admission + cancellation.
+    let r1: any = task.spawn(() => handleUsers(dbConn))
+    let r2: any = task.spawn(() => handleUsers(dbConn))
+    let r3: any = task.spawn(() => handleUsers(dbConn))
+    let cancelled: any = task.spawn(() => handleUsers(dbConn))
+    assert(task.cancel(cancelled), "030.1 cancel pending request")
+    assert(task.isCancelled(cancelled), "030.1 cancelled is observable")
+    assert(task.waitFor(r1, 100) == 201, "030.1 concurrent r1")
+    assert(task.waitFor(r2, 100) == 201, "030.1 concurrent r2")
+    assert(task.waitFor(r3, 100) == 201, "030.1 concurrent r3")
+    assert(task.isCancelled(cancelled), "030.1 cancel survives pump")
+    assert(formatOk(201) == "OK 201" && usersRoute() == "/users", "module helper still wired")
+
+    // 030.2 database + socket cleanup while another accept is idle.
+    let timed: any = socket.acceptTcp(listener, 0)
+    assert(timed == null, "030.2 idle accept timeout")
+    let client: any = socket.connectTcp("127.0.0.1", port, 2000)
+    let serverConn: any = socket.acceptTcp(listener, 2000)
+    assert(socket.isConnection(client) && socket.isConnection(serverConn), "030.2 exchange opens")
+    assert(socket.writeTcp(client, usersRoute()) > 0, "030.2 client write")
+    let req: any = socket.readTcp(serverConn, 64, 2000)
+    assert((req as string) == usersRoute(), "030.2 server read")
+    assert(socket.close(serverConn), "030.2 close accepted connection")
+    assert(socket.close(client), "030.2 close client connection")
+    assert(socket.acceptTcp(serverConn, 0) == null, "030.2 use-after-close connection")
+
+    // 030.3 GC pressure + latency observation (not an SLA).
+    let bytes = allocatePressure(64)
+    assert(bytes > 0, "030.3 pressure allocated")
+    let heapAfter = gc.heapBytes()
+    let liveAfter = gc.liveObjects()
+    let lastGc = gc.lastGcTimeUs()
+    let report = gc.exportReport()
+    assert(len(report) > 0, "030.3 exportReport non-empty")
+    assert(heapAfter >= 0 && liveAfter >= 0 && lastGc >= 0, "030.3 metrics non-negative")
+    assert(heapBefore >= 0 && liveBefore >= 0, "030.3 baseline metrics readable")
+
+    // 030.4 process restart shape: argv-only child run, then parent continues.
+    // The harness supplies the target/configuration-owned binary explicitly.
+    let vjBinary = env.get("VJ_VJ_BINARY")
+    assert(len(vjBinary) > 0, "030.4 VJ_VJ_BINARY is required")
+    // after observing a completed child exit (restart boundary without claiming HA).
+    let childStatus: any = process.run(vjBinary, ["--version"])
+    let childPayload = childStatus as object
+    assert((childPayload.kind as string) == "exited", "030.4 child exited")
+    assert((childPayload.code as int) == 0, "030.4 child exit 0")
+    assert((childPayload.success as bool) == true, "030.4 child success")
+
+    // Second generation: spawn+wait+close mirrors a restart handoff.
+    let child2: any = process.spawn(vjBinary, ["--version"])
+    assert(process.isProcess(child2), "030.4 restart spawn handle")
+    let waited2: any = process.waitFor(child2, 5000)
+    assert(((waited2 as object).kind as string) == "exited", "030.4 restart wait")
+    assert(process.close(child2), "030.4 restart close")
+
+    // Partial failure: leave a failed task, then close everything.
+    let boom: any = task.spawn(() => {
+        throw "partial failure"
+    })
+    mut sawFail = false
+    try {
+        let ignored: any = task.waitFor(boom, 100)
+        assert(false, "030.4 failed task must throw")
+    } catch (error) {
+        assert(error == "partial failure", "030.4 partial failure observed")
+        sawFail = true
+    }
+    assert(sawFail, "030.4 partial failure path taken")
+
+    assert(task.close(r1) && task.close(r2) && task.close(r3), "030.2 close request tasks")
+    assert(task.close(cancelled), "030.2 close cancelled task")
+    assert(task.close(boom), "030.4 close failed task")
+    assert(socket.close(listener), "030.2 close listener")
+    assert(db.close(dbConn), "030.2 close database")
+
+    println("STAGE4_SERVER_030 concurrent=3 cancelled=1 gcObserve=1 processRestart=1 partialFail=1 exit=0")
+    return 0
+}
+
+main()

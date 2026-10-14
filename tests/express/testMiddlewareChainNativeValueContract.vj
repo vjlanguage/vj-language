@@ -1,0 +1,40 @@
+/// Regression: middleware chain internal state should keep native value truth.
+
+import json from "std/json";
+import {
+    MiddlewareChain,
+    middlewareAddWithNextFn,
+    middlewareChainNew,
+    middlewareEntriesValue
+} from "vj-express/middlewareChainCore";
+import { Request } from "vj-express/request";
+import { Response } from "vj-express/response";
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func passthrough(req: Request, res: Response, next: func() -> void) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    next();
+}
+
+func testMiddlewareChainNativeValueContract() -> void {
+    let chain0: MiddlewareChain = middlewareChainNew();
+    expectTrue("new middleware chain stores typed entry state", len(chain0.entryRecords) == 0);
+
+    let chain1 = middlewareAddWithNextFn(chain0, "passthrough", "/api", passthrough);
+    expectTrue("middleware chain keeps typed entry array after add", len(chain1.entryRecords) == 1);
+    expectTrue("typed middleware entry keeps handler name",
+        chain1.entryRecords[0].handlerName == "passthrough");
+    let entries = middlewareEntriesValue(chain1);
+    let entry0 = json.arrayGetObject(entries, 0);
+    expectTrue("inspection value remains native derived view",
+        json.readObjectString(entry0, "handler") == "passthrough");
+}
+
+func main() -> int {
+    testMiddlewareChainNativeValueContract();
+    return 0;
+}

@@ -1,0 +1,19 @@
+import json from "std/json";
+
+func main() -> int {
+    let obj = json.object();
+    json.objectSet(obj, "items", ["a", "b"]);
+    json.objectSet(obj, "title", "hello");
+
+    let items = json.objectGetArray(obj, "items");
+    let missing = json.objectGetArray(obj, "missing");
+    let wrongType = json.objectGetArray(obj, "title");
+
+    assert(len(items) == 2);
+    assert(items[0] == "a");
+    assert(len(missing) == 0);
+    assert(len(wrongType) == 0);
+    assert(items[1] == "b");
+
+    return 0;
+}

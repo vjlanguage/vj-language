@@ -1,0 +1,6 @@
+import { ImportedCustomer as Customer } from "./importedCustomerSchema"
+
+func release() {
+    input customer: Customer;
+    artifact packaged from customer.missing;
+}

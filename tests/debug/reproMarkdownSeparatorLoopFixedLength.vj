@@ -1,0 +1,45 @@
+import markdownTemplateSupport from "vjblog/src/services/markdownTemplateSupport";
+import string from "std/string";
+import array from "std/array";
+
+func localMakePatterns() -> [string] {
+    return markdownTemplateSupport.markdownMoreSeparatorSourcePatterns();
+}
+
+func separatorLengthAt(value: string, start: int) -> int {
+    if start < 0 || start >= string.len(value) { return 0; }
+    let patterns = localMakePatterns();
+    mut i = 0;
+    while i < 2 {
+        let pattern = array.at(patterns, i);
+        if start + string.len(pattern) <= string.len(value) &&
+            string.substring(value, start, start + string.len(pattern)) == pattern {
+            return string.len(pattern);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+func stripSeparators(value: string) -> string {
+    mut out = "";
+    mut i = 0;
+    while i < string.len(value) {
+        let markerLen = separatorLengthAt(value, i);
+        if markerLen > 0 { i = i + markerLen; continue; }
+        out = string.concat(out, string.substring(value, i, i + 1));
+        i = i + 1;
+    }
+    return out;
+}
+
+func main() -> int {
+    mut i = 0;
+    while i < 300 {
+        if stripSeparators("# test <!--more-->\n\nbody") != "# test \n\nbody" { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+main();

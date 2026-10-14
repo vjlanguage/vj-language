@@ -1,0 +1,10 @@
+/// Negative contract fixture: an owner-local frame cannot enter global storage.
+
+mut savedFrame: *any;
+
+func invalidNative(frame: *any, sink: *any) -> void {
+    savedFrame = frame;
+    let _ = sink;
+}
+
+func main() -> void {}

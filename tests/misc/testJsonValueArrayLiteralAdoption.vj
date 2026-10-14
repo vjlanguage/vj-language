@@ -1,0 +1,14 @@
+/// JV-004: array literals adopt `[JsonValue]` under a `JsonValue` expected context.
+import jsonValue from "std/jsonValue";
+
+func main() {
+    let values: jsonValue.JsonValue = [1, "x", {}];
+    let nested: jsonValue.JsonValue = [1, [2, "y"], {"k": true}];
+    let empty: [jsonValue.JsonValue] = [];
+    let _ = values;
+    let __ = nested;
+    let ___ = empty;
+    print("PASS JsonValue array literal adoption");
+}
+
+main();

@@ -1,0 +1,7 @@
+activity process(value: any) effect local {
+}
+
+func release() {
+    parallelFor item in records:
+        process(item)
+}

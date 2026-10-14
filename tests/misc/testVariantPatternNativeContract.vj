@@ -1,0 +1,56 @@
+enum InnerSignal {
+    Ready,
+    Number(int),
+}
+
+enum VariantSignal<T> {
+    Empty,
+    Value(T),
+    Pair(int, string),
+    Record { code: int, label: string },
+    Nested(InnerSignal),
+}
+
+func main() -> int {
+    let empty = VariantSignal::Empty
+    let value = VariantSignal::Value(7)
+    let pair = VariantSignal::Pair(8, "pair")
+    let record = VariantSignal::Record(9, "record")
+    let nested = VariantSignal::Nested(InnerSignal::Number(11))
+
+    let emptyScore = match empty {
+        VariantSignal::Empty => 1,
+        _ => 0,
+    }
+    let valueScore = match value {
+        VariantSignal::Value(number) => number + 1,
+        _ => 0,
+    }
+    let pairScore = match pair {
+        VariantSignal::Pair(8, label) => len(label),
+        _ => 0,
+    }
+    let recordScore = match record {
+        VariantSignal::Record { code: expectedCode, label: "record" } => expectedCode,
+        _ => 0,
+    }
+    let nestedScore = match nested {
+        VariantSignal::Nested(InnerSignal::Number(number)) => number,
+        VariantSignal::Nested(InnerSignal::Ready) => 0,
+        _ => -1,
+    }
+    let mismatchScore = match value {
+        VariantSignal::Empty => -1,
+        VariantSignal::Pair(_, _) => -2,
+        VariantSignal::Value(7) => 17,
+        _ => 0,
+    }
+
+    assert(emptyScore == 1, "unit variant pattern preserves discriminant identity")
+    assert(valueScore == 8, "generic tuple payload pattern binds applied value")
+    assert(pairScore == 4, "tuple variant pattern compares and binds payloads")
+    assert(recordScore == 9, "struct variant pattern compares literal and binds alias")
+    assert(nestedScore == 11, "nested variant pattern preserves inner discriminant")
+    assert(mismatchScore == 17, "variant pattern fallback preserves matching order")
+    return 0
+}

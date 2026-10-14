@@ -1,0 +1,14 @@
+/// P3-04 public std.fs.mkdirAllChecked effect propagation: checked directory creation is mutating and blocking.
+
+import std.fs as fs
+
+func main() -> int {
+    let root = fs.tempDirChecked("vj-std-fs-mkdir-all-checked-effect-")
+    let nested = root + "/one/two"
+    assert(fs.mkdirAllChecked(nested), "mkdirAllChecked must create the real directory tree")
+    assert(fs.isDir(nested), "mkdirAllChecked must leave a real directory at the nested path")
+    assert(fs.deleteChecked(nested), "the nested directory must be removed")
+    assert(fs.deleteChecked(root + "/one"), "the intermediate directory must be removed")
+    assert(fs.deleteChecked(root), "the temporary root directory must be removed")
+    return 0
+}

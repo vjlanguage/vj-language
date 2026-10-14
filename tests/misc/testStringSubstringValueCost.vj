@@ -1,0 +1,13 @@
+import string from "std.string";
+
+func main() -> int {
+    for i in 0..2000 {
+        assert(string.substring("prefix/alpha", 7, 12) == "alpha", "alpha slice");
+        assert(string.substring("prefix/beta", 7, 11) == "beta", "beta slice");
+        assert(string.substring("prefix/gamma", 7, 12) == "gamma", "gamma slice");
+        assert(string.substring("prefix/alpha", 0, 12) == "prefix/alpha", "full slice");
+    }
+    return 0;
+}
+
+main();

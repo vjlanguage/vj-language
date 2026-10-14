@@ -1,0 +1,30 @@
+/// VJ Express - Minimal App Template
+///
+/// Copy this file when starting a new Express app with the GA surface.
+///
+/// Usage:
+///   vj run examples/express/minimalAppTemplate.vj
+
+import { App, Request, Response, createApp, getRoute } from "vj-express/mod";
+import { run } from "vj-express/appServer";
+import { sendText } from "vj-express/response";
+
+// Keep the starter as small as possible: one app, one route, one handler.
+func handleHealth(req: Request, res: Response) -> void {
+    sendText(res, "ok");
+}
+
+func buildApp() -> App {
+    let app = createApp();
+    return getRoute(app, "/health", handleHealth);
+}
+
+func main() -> void {
+    print("=== VJ Express Minimal App Template ===\n");
+    print("GET /health -> handle_health");
+    print("Server listening at http://localhost:3000");
+    print("Press Ctrl+C to stop\n");
+    run(buildApp(), 3000);
+}
+
+main();

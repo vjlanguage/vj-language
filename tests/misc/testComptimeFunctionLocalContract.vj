@@ -1,0 +1,19 @@
+func compute(seed: int) -> int {
+    let next = seed + 1;
+    let doubled = next * 2;
+    return doubled;
+}
+
+func makeValues(seed: int) -> [int] {
+    let next = seed + 1;
+    return [seed, next, next + 1];
+}
+
+func main() -> int {
+    let result = comptime compute(20);
+    let values = comptime makeValues(40);
+    assert(result == 42, "comptime local declarations feed the final return");
+    assert(values[1] == 41,
+           "comptime local declarations feed aggregate element expressions");
+    return 0;
+}

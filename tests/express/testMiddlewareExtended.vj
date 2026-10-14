@@ -1,0 +1,104 @@
+/// VJ Express - middleware.vj extended smoke tests
+
+import string from "std/string";
+import json from "std/json";
+import middlewareCore from "vj-express/middlewareCore";
+import cookieSupport from "vj-express/cookieSupport";
+import basicAuthSupport from "vj-express/basicAuthSupport";
+import responseModelCore from "vj-express/responseModelCore";
+import { createRequest } from "vj-express/request";
+import { etagMatches } from "vj-express/responseCore";
+
+func assertTrue(condition: bool, message: string) -> void {
+    assert(condition, message);
+}
+
+func assertEq(actual: string, expected: string, message: string) -> void {
+    assert(actual == expected, message);
+}
+
+func assertContains(haystack: string, needle: string, message: string) -> void {
+    assertTrue(string.indexOf(haystack, needle) >= 0, message);
+}
+
+func main() -> int {
+    assertTrue(string.isEmptyOrNullLiteral(""), "std/string empty-or-null helper handles empty");
+    assertTrue(string.isEmptyOrNullLiteral("null"), "std/string empty-or-null helper handles null");
+    assertTrue(!string.isEmptyOrNullLiteral("vj"), "std/string empty-or-null helper keeps real text");
+    assertTrue(string.isNullLiteral("null"), "std/string null-literal helper handles null");
+    assertTrue(!string.isNullLiteral(""), "std/string null-literal helper rejects empty");
+    assertTrue(string.hasText("vj"), "std/string hasText handles non-empty text");
+    assertTrue(!string.hasText(""), "std/string hasText rejects empty text");
+    assertEq(string.nullLiteral(), "null", "std/string canonical null literal text");
+
+    let cookieHeader = "sid=abc123; theme=dark";
+    assertEq(cookieSupport.lookupCookieValue(cookieHeader, "sid"), "abc123", "cookie lookup by name");
+    assertTrue(cookieSupport.hasCookieValue(cookieHeader, "theme"), "cookie existence check");
+    assertTrue(!cookieSupport.hasCookieValue(cookieHeader, "missing"), "missing cookie is absent");
+
+    let basic = basicAuthSupport.decodeBasicBase64("VGVzdERhdGE=");
+    assertEq(basic, "TestData", "basic base64 decode");
+    let credentials = basicAuthSupport.parseBasicAuthHeader("Basic YWRtaW46c2VjcmV0");
+    assertTrue(credentials.valid, "basic auth parser marks valid credentials");
+    assertEq(credentials.username, "admin", "basic auth parser username");
+    assertEq(credentials.password, "secret", "basic auth parser password");
+    assertTrue(basicAuthSupport.basicAuthMatches("Basic YWRtaW46c2VjcmV0", "admin", "secret"), "basic auth match helper accepts expected credentials");
+    assertTrue(!basicAuthSupport.basicAuthMatches("Bearer token", "admin", "secret"), "basic auth match helper rejects non-basic scheme");
+
+    let cors = middlewareCore.defaultCorsConfig();
+    let corsHeaders = middlewareCore.buildCorsHeaders(cors);
+    assertContains(corsHeaders, "Access-Control-Allow-Origin", "cors headers");
+
+    assertTrue(middlewareCore.isPreflightRequest("OPTIONS"), "preflight detection");
+    assertEq(middlewareCore.getStatusText(404), "Not Found", "status text");
+
+    let policy = middlewareCore.defaultCspPolicy();
+    assertContains(policy, "default-src 'self'", "csp policy default");
+    assertContains(middlewareCore.buildCspHeader(policy), "Content-Security-Policy:", "csp header built");
+
+    let security = middlewareCore.defaultSecurityConfig();
+    let secHeaders = middlewareCore.buildSecurityHeaders(security);
+    assertContains(secHeaders, "X-Content-Type-Options", "security headers");
+
+    let rl = middlewareCore.defaultRateLimitConfig();
+    assertTrue(rl.windowMs == middlewareCore.defaultRateLimitWindowMs(), "default rate-limit window stays shared");
+    assertTrue(rl.maxRequests == middlewareCore.defaultRateLimitMaxRequests(), "default rate-limit capacity stays shared");
+    assertEq(middlewareCore.defaultRateLimitMessageValue, middlewareCore.defaultRateLimitMessage(), "default rate-limit message constant stays shared");
+    assertTrue(middlewareCore.defaultRateLimitStatusCodeValue == middlewareCore.defaultRateLimitStatusCode(), "default rate-limit status constant stays shared");
+    assertEq(rl.message, middlewareCore.defaultRateLimitMessage(), "default rate-limit message stays shared");
+    assertTrue(rl.statusCode == middlewareCore.defaultRateLimitStatusCode(), "default rate-limit status stays shared");
+    let remaining = middlewareCore.checkRateLimit("127.0.0.1", rl);
+    assertTrue(remaining >= 0, "rate limit decrements");
+    assertTrue(!middlewareCore.isRateLimitExceeded("127.0.0.1", rl), "not rate-limited yet");
+    assertTrue(middlewareCore.checkDefaultRateLimit("127.0.0.2") >= 0, "default rate-limit scalar path decrements");
+    assertTrue(!middlewareCore.isDefaultRateLimitExceeded("127.0.0.3"), "default rate-limit scalar path is not limited");
+    assertTrue(middlewareCore.getRateLimitReset("127.0.0.1") >= 0, "rate limit reset");
+
+    let requestEvent = json.parseObject(
+        "{\"method\":\"GET\",\"uri\":\"/health\",\"body\":\"\",\"headers\":{\"x-forwarded-for\":\"198.51.100.10\"},\"conn_id\":7,\"server_id\":1}");
+    let request = createRequest(requestEvent);
+    assertTrue(middlewareCore.checkDefaultRateLimitRequest(request) >= 0,
+               "request-owned rate-limit path decrements");
+    assertTrue(!middlewareCore.isDefaultRateLimitExceededRequest(request),
+               "request-owned rate-limit path is not limited");
+    assertTrue(middlewareCore.getRateLimitResetRequest(request) >= 0,
+               "request-owned rate-limit reset");
+
+    assertTrue(middlewareCore.acceptsGzip("gzip, deflate"), "gzip accept");
+    assertContains(middlewareCore.buildGzipEncodingHeader(), "Content-Encoding: gzip", "gzip encoding header");
+
+    let err = middlewareCore.createHttpError(404, "not found");
+    assertEq(string.str(err.status), "404", "http error status");
+    let notFound = middlewareCore.createNotFoundError("missing");
+    assertEq(string.str(notFound.status), "404", "not found status");
+
+    let res = responseModelCore.createResponse(1, 2);
+    let etag = "\"abc\"";
+    let updated = responseModelCore.setEtag(res, etag);
+    assertTrue(etagMatches(updated, etag, etag), "etag match");
+    let cookieHeaderOut = responseModelCore.setCookie(updated, "sid", "abc123");
+    let setCookieHeader = responseModelCore.getHeader(cookieHeaderOut, "Set-Cookie");
+    assertContains(setCookieHeader, "sid=abc123", "cookie header set");
+
+    return 0;
+}

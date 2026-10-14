@@ -1,0 +1,17 @@
+// Design fixture for VJLANG-INTROSPECTION-001.
+// The inspector must enumerate public component fields without exposing raw
+// native pointers or private implementation state.
+
+import reflect from "std.reflect"
+
+func inspectComponent(component: any) -> void {
+    let typeInfo = reflect.typeOf(component)
+    println("component=" + typeInfo.name())
+    println("typeId=" + typeInfo.id())
+
+    for field in typeInfo.fields() {
+        if (field.isReadable()) {
+            println(field.name() + ": " + field.type().name())
+        }
+    }
+}

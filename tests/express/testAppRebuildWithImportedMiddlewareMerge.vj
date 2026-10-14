@@ -1,0 +1,70 @@
+import string from "std/string";
+import { App, appWithCoreState, createApp } from "vj-express/app";
+import { dispatchRequest } from "vj-express/appServer";
+import { Request } from "vj-express/request";
+import { Response } from "vj-express/response";
+import { Router, createRouter } from "vj-express/routerCore";
+import { addRouteFn, routerUseMiddleware, useRouter } from "vj-express/router";
+import { middlewareMergeWithPrefix } from "vj-express/middlewareChainCore";
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected,
+        label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected,
+        label + " expected=" + expected + " actual=" + actual);
+}
+
+let mut middlewareCalls = 0;
+let mut handlerCalls = 0;
+let mut handlerBaseUrl = "__unset__";
+
+func mw(req: Request, res: Response, next: func() -> void) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    middlewareCalls = middlewareCalls + 1;
+    next();
+}
+
+func handle(req: Request, res: Response) -> void {
+    let _ = res.serverId;
+    handlerCalls = handlerCalls + 1;
+    handlerBaseUrl = req.baseUrl;
+}
+
+func rebuildWithImportedMerge(app: App, mergedRouter: Router, child: Router) -> App {
+    let mergedMiddleware = middlewareMergeWithPrefix(app.middleware, "/api", child.middleware);
+    return appWithCoreState(app, mergedRouter, mergedMiddleware, app.errorMiddleware,
+        app.enableLogging, app.enableCors, app.env,
+        app.settings, app.locals);
+}
+
+func makeHttpEvent(method: string, path: string) -> string {
+    return "{\"type\":\"http\",\"method\":\"" + method + "\",\"uri\":\"" + path + "\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}";
+}
+
+func main() -> int {
+    middlewareCalls = 0;
+    handlerCalls = 0;
+    handlerBaseUrl = "__unset__";
+
+    let child0 = createRouter();
+    let child1 = routerUseMiddleware(child0, "", mw);
+    let child = addRouteFn(child1, "GET", "/ping", handle);
+
+    let mut app = createApp();
+    let merged = useRouter(app.router, "/api", child);
+    let rebuilt = rebuildWithImportedMerge(app, merged, child);
+
+    expectEqualInt("rebuilt app middleware count", rebuilt.middleware.count, 1);
+    expectEqualInt("rebuilt app middleware handlers", len(rebuilt.middleware.middlewareHandlers), 1);
+
+    let handled = dispatchRequest(rebuilt, makeHttpEvent("GET", "/api/ping"));
+    expectEqualInt("rebuilt imported middleware dispatch returns", handled ? 1 : 0, 1);
+    expectEqualInt("rebuilt imported middleware runs once", middlewareCalls, 1);
+    expectEqualInt("rebuilt imported handler runs once", handlerCalls, 1);
+    expectEqual("rebuilt imported handler keeps base_url", handlerBaseUrl, "/api");
+    return 0;
+}

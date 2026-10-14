@@ -1,0 +1,39 @@
+/// Regression: response links helper should build a standard Link header from
+/// a rel -> URL map on the canonical response surface.
+
+import json from "std/json";
+import string from "std.string";
+import { createResponse, getHeader, links } from "vj-express/response";
+
+func assertBool(actual: bool, expected: bool, message: string) -> void {
+    assert(actual == expected, message);
+}
+
+func main() -> int {
+    let rels = json.object();
+    let _ = json.objectSet(rels, "next", "https://api.example.com/items?page=2");
+    let _ = json.objectSet(rels, "last", "https://api.example.com/items?page=5");
+    let versions = json.array();
+    let _ = json.arrayPushValue(versions, "https://api.example.com/items?page=1");
+    let _ = json.arrayPushValue(versions, "https://api.example.com/items?page=3");
+    let _ = json.objectSet(rels, "alternate", versions);
+
+    let res = createResponse(5, 2);
+    let linked = links(res, rels);
+    let header = getHeader(linked, "Link");
+
+    assertBool(string.indexOf(header, "<https://api.example.com/items?page=2>; rel=\"next\"") >= 0, true,
+        "links includes next relation");
+    assertBool(string.indexOf(header, "<https://api.example.com/items?page=5>; rel=\"last\"") >= 0, true,
+        "links includes last relation");
+    assertBool(string.indexOf(header, "<https://api.example.com/items?page=1>; rel=\"alternate\"") >= 0, true,
+        "links includes first alternate relation from array value");
+    assertBool(string.indexOf(header, "<https://api.example.com/items?page=3>; rel=\"alternate\"") >= 0, true,
+        "links includes second alternate relation from array value");
+    assertBool(string.indexOf(header, ", ") >= 0, true,
+        "links joins multiple relations with comma separator");
+    assertBool(getHeader(res, "Link") == "", true,
+        "links keeps original response immutable");
+
+    return 0;
+}

@@ -1,0 +1,43 @@
+import eventLoop from "std.eventLoop";
+import promise from "std.promise";
+import task from "std.task";
+import { HttpError } from "vj-express/middlewareCore";
+
+func consume(err: HttpError) -> int {
+    return err.status;
+}
+
+func consume6(_a: int, _b: int, _c: string, err: HttpError, _d: string) -> int {
+    return err.status;
+}
+
+async func fail() -> any {
+    let timer = task.timer(1);
+    let _ = await timer;
+    task.close(timer);
+    throw "failed";
+}
+
+func main() -> int {
+    let source = fail();
+    let _mapped = promise.then(source, (value: any) => {
+        let _ = value;
+        return null;
+    }, (reason: any) => {
+        let _ = reason;
+        let err = HttpError {
+            status: 500,
+            message: "Route handler execution failed",
+            code: "ROUTE_HANDLER_RUNTIME_ERROR",
+            details: null
+        };
+        assert(consume(err) == 500, "async rejection struct argument must stay typed");
+        assert(consume6(0, 1, "GET", err, "") == 500, "async rejection struct after scalar arguments must stay typed");
+        print("ASYNC_ERROR_STRUCT_OK");
+        return null;
+    });
+    eventLoop.drainUntilIdle();
+    return 0;
+}
+
+main();

@@ -1,0 +1,76 @@
+import array from "std.array"
+import json from "std.json"
+
+struct Box {
+    value: int,
+}
+
+func firstInt(values: [int]) -> int {
+    return values[0]
+}
+
+func singleton<T>(value: T) -> [T] {
+    return [value]
+}
+
+func main() -> int {
+    let empty: [int] = []
+    let nested: [[int]] = [[1, 2], [3, 4]]
+    let nestedMixed = [[1, 2], [3.5, 4.5]]
+    let mixed: [any] = [1, "vj", true]
+    let fixed: [int; 3] = [5, 6, 7]
+    let boxValues: [Box] = [Box { value: 9 }]
+    let addOne = (value: int) => value + 1
+    let functions: [func(int) -> int] = [addOne]
+    let genericValues = singleton(11)
+    let mut values = [10, 20, 30]
+
+    values[1] = 21
+    assert(array.len(empty) == 0, "empty array literals preserve zero length")
+    assert(nested[1][0] == 3, "nested array literals preserve shape")
+    assert(nestedMixed[0][0] == 1, "nested heterogeneous arrays remain indexable")
+    assert(nestedMixed[1][0] == 3.5, "nested heterogeneous arrays preserve float values")
+    assert(mixed[0] == 1, "heterogeneous arrays preserve the first value")
+    assert(fixed[2] == 7, "fixed-size array literals preserve their length")
+    assert(boxValues[0].value == 9, "arrays preserve struct elements")
+    assert(functions[0](4) == 5, "arrays preserve callable elements")
+    assert(genericValues[0] == 11, "generic functions return array literals")
+    assert(firstInt(values) == 10, "array parameters preserve element typing")
+    assert(values[1] == 21, "array index assignment mutates the target array")
+
+    let mut dynamicValues: any = [{ count: 1 }, 2]
+    let mut extracted = json.arrayGetValue(dynamicValues, 0)
+    let mut extractedObject: object = extracted as object
+    extractedObject.count = 3
+    let dynamicArray: [any] = json.asArray(dynamicValues)
+    assert((json.arrayGetValue(dynamicArray, 0) as object).count as int == 3,
+        "arrayGetValue preserves native array element aliasing")
+    let mut cloned = json.clone(dynamicValues)
+    let mut clonedArray: [any] = json.asArray(cloned)
+    let mut clonedObject: object = clonedArray[0] as object
+    clonedObject.count = 4
+    assert((json.arrayGetValue(dynamicArray, 0) as object).count as int == 3,
+        "array clone is isolated from its source")
+    assert((json.arrayGetValue(clonedArray, 0) as object).count as int == 4,
+        "array clone preserves nested object mutation")
+    let replacement = { count: 6 }
+    assert(json.arraySetValue(dynamicValues, 0, replacement),
+        "arraySetValue publishes a replacement")
+    assert((json.arrayGetValue(dynamicArray, 0) as object).count as int == 6,
+        "arraySetValue publishes the replacement value")
+    assert(json.arrayPushValue(dynamicValues, { count: 5 }),
+        "arrayPushValue accepts an object literal")
+    assert((json.arrayGetValue(dynamicArray, 2) as object).count as int == 5,
+        "arrayPushValue preserves object literal values")
+
+    let equalLeft = [1, [2, 3], { count: 4 }]
+    let equalRight = [1, [2, 3], { count: 4 }]
+    let different = [1, [2, 9], { count: 4 }]
+    assert(equalLeft == equalRight, "arrays compare by nested value equality")
+    assert(equalLeft != different, "different nested array values compare unequal")
+    assert(equalLeft == equalLeft, "an array compares equal to itself")
+
+    print(values[1])
+    print(fixed[2])
+    return 0
+}

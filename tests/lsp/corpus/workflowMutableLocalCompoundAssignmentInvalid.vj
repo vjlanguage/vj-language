@@ -1,0 +1,9 @@
+func makeInitialValue() -> int {
+    return 5;
+}
+
+func release() {
+    let value = makeInitialValue();
+    value += 2;
+    output result from value;
+}

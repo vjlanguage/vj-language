@@ -1,0 +1,28 @@
+/// Verify that fs.writeAsync performs blocking file work on libuv workers and
+/// publishes completion on the owner loop in both VM and native execution.
+
+import fs from "std.fs"
+import task from "std.task"
+import array from "std.array"
+
+async func main() -> int {
+    let path: string = "/tmp/vj-fs-write-async-test.txt"
+    let writeTask: any = fs.writeAsync(path, "FS_WRITE_ASYNC_OK")
+    assert(task.isTask(writeTask), "fs.writeAsync must return a task")
+    let written: any = await writeTask
+    assert(written as bool, "fs.writeAsync must resolve true after a complete write")
+    let readTask: any = fs.readAsync(path)
+    let content: any = await readTask
+    assert(content as string == "FS_WRITE_ASYNC_OK",
+           "fs.writeAsync must persist the complete content")
+    assert(task.close(writeTask), "fs.writeAsync task must close once")
+    assert(!task.close(writeTask), "fs.writeAsync task close must be idempotent")
+    assert(task.close(readTask), "fs.readAsync verification task must close once")
+    let listTask: any = fs.listDirAsync("stdlib/std")
+    let names: any = await listTask
+    assert(array.len(names as [string]) > 0,
+           "fs.listDirAsync must resolve directory entries")
+    assert(task.close(listTask), "fs.listDirAsync task must close once")
+    println("FS_WRITE_ASYNC_OK")
+    return 0
+}

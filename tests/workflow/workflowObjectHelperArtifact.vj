@@ -1,0 +1,7 @@
+func makeObject(value: int) -> object {
+    return {value: value, tags: [true, null]};
+}
+
+func release() {
+    artifact packaged from makeObject(42);
+}

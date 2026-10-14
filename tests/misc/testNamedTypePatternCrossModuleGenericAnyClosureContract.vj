@@ -1,0 +1,27 @@
+import json from "std.json"
+
+import {
+    ImportedAnyBox,
+    makeImportedAnyBoxClosure,
+} from "./namedTypePatternCrossModuleGenericAnyHelper"
+
+func invokeImportedClosure(value: ImportedAnyBox<int>, input: int) -> int {
+    let callback: any = value.value
+    return callback(input)
+}
+
+func main() -> int {
+    let box = makeImportedAnyBoxClosure(7)
+    assert(invokeImportedClosure(box, 5) == 12,
+           "cross-module generic any closure transport mismatch")
+    assert(json.stringifyValue(box.value) == "",
+           "generic any closure JSON serialization must be rejected")
+    let cloned: any = json.clone(box.value)
+    assert(cloned == null,
+           "generic any closure clone must be rejected")
+    assert(invokeImportedClosure(box, 6) == 13,
+           "generic any closure identity was lost after rejection")
+    return 0
+}
+
+main()

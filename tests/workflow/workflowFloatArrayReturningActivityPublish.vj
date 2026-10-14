@@ -1,0 +1,5 @@
+activity produce(value: int) -> [float] effect external;
+
+func release() {
+    publish produce(1) as published;
+}

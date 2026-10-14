@@ -1,0 +1,2 @@
+import { originalValue } from "./barrel";
+func main() -> int { return originalValue(); }

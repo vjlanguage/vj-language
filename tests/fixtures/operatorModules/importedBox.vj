@@ -1,0 +1,19 @@
+export struct ImportedBox {
+    value: int,
+
+    func operator+(self: ImportedBox, other: ImportedBox) -> ImportedBox {
+        return ImportedBox { value: self.value + other.value }
+    }
+
+    func operator-(self: ImportedBox) -> ImportedBox {
+        return ImportedBox { value: -self.value }
+    }
+
+    func operator[](self: ImportedBox, index: int) -> int {
+        return self.value + index
+    }
+
+    func operator==(self: ImportedBox, other: ImportedBox) -> bool {
+        return self.value == other.value
+    }
+}

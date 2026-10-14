@@ -1,0 +1,15 @@
+/// Minimal test for function field access - no imports
+
+// Simple struct with function field
+struct Wrapper {
+    f: func(int) -> int
+}
+
+func main() -> int {
+    let double = (x: int) => x * 2;
+    let w = Wrapper { f: double };
+    let fRef = w.f;
+    let result = fRef(5);
+    assert(result == 10, "same-module function field stays callable");
+    return 0;
+}

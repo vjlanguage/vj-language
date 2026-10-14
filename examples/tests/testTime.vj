@@ -1,0 +1,121 @@
+import time from "std.time";
+
+// Test time module functions directly (native functions are global)
+
+func main() {
+    println("=== Testing Time Module Functions ===\n");
+    
+    // Test 1: Get current timestamp
+    println("Test 1: Current timestamp");
+    let ts = time.now();
+    println("  Current Unix timestamp: " + str(ts));
+    if (ts > 0) {
+        println("  ✓ Timestamp is valid (> 0)");
+    }
+    
+    // Test 2: Epoch (should be same as now)
+    println("\nTest 2: Epoch timestamp");
+    let epoch = time.now();
+    println("  Epoch timestamp: " + str(epoch));
+    if (epoch > 0) {
+        println("  ✓ Epoch is valid");
+    }
+    
+    // Test 3: Get current date components
+    println("\nTest 3: Current date/time components");
+    let year = time.year();
+    let month = time.month();
+    let day = time.day();
+    let hour = time.hour();
+    let minute = time.minute();
+    let second = time.second();
+    
+    println("  Year:   " + str(year));
+    println("  Month:  " + str(month));
+    println("  Day:    " + str(day));
+    println("  Hour:   " + str(hour));
+    println("  Minute: " + str(minute));
+    println("  Second: " + str(second));
+    
+    if (year >= 2024 && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+        println("  ✓ Date components are valid");
+    }
+    
+    if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59 && second >= 0 && second <= 59) {
+        println("  ✓ Time components are valid");
+    }
+    
+    // Test 4: Format timestamp
+    println("\nTest 4: Format timestamp");
+    let formatted = time.format(ts, "%Y-%m-%d %H:%M:%S");
+    println("  Formatted: " + formatted);
+    if (len(formatted) > 0) {
+        println("  ✓ Format works");
+    }
+    
+    let isoDate = time.format(ts, "%F");
+    println("  ISO Date: " + isoDate);
+    
+    let isoTime = time.format(ts, "%T");
+    println("  ISO Time: " + isoTime);
+    
+    // Test 5: Custom formats
+    println("\nTest 5: Custom date formats");
+    let custom1 = time.format(ts, "%B %d, %Y");
+    println("  Long format: " + custom1);
+    
+    let custom2 = time.format(ts, "%m/%d/%Y");
+    println("  US format:   " + custom2);
+    
+    let custom3 = time.format(ts, "%d/%m/%Y");
+    println("  EU format:   " + custom3);
+    
+    // Test 6: Sleep function (short sleep)
+    println("\nTest 6: Sleep function");
+    println("  Sleeping for 100ms...");
+    let before = time.second();
+    time.sleep(100);
+    let after = time.second();
+    println("  ✓ Sleep completed");
+    
+    // Test 7: Longer sleep to observe time change
+    println("\nTest 7: Observable time change");
+    let startSec = time.second();
+    println("  Start second: " + str(startSec));
+    println("  Sleeping for 1500ms...");
+    time.sleep(1500);
+    let endSec = time.second();
+    println("  End second:   " + str(endSec));
+    println("  ✓ Sleep duration test complete");
+    
+    // Test 8: Multiple timestamp calls
+    println("\nTest 8: Multiple timestamp calls");
+    let ts1 = time.now();
+    time.sleep(10);
+    let ts2 = time.now();
+    
+    if (ts2 >= ts1) {
+        println("  ✓ Timestamps are monotonic (ts2 >= ts1)");
+    }
+    
+    // Test 9: Format with different timestamps
+    println("\nTest 9: Format various timestamps");
+    
+    // Some known historical timestamps for testing
+    let unixEpoch = 0;
+    let millennium = 946684800;  // 2000-01-01 00:00:00
+    
+    let formattedEpoch = time.format(unixEpoch, "%Y-%m-%d");
+    let formatted2000 = time.format(millennium, "%Y-%m-%d");
+    
+    println("  Unix epoch (0):         " + formattedEpoch);
+    println("  Millennium (946684800): " + formatted2000);
+    
+    // Test 10: All time components at once
+    println("\nTest 10: Complete timestamp");
+    println("  Current time: " + time.format(time.now(), "%Y-%m-%d %H:%M:%S %Z"));
+    println("  Day of week:  " + time.format(time.now(), "%A"));
+    println("  Month name:   " + time.format(time.now(), "%B"));
+    
+    println("\n=== Time Module Tests Complete ===");
+}

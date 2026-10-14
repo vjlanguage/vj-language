@@ -1,0 +1,173 @@
+// Test file for pattern matching with array and struct destructuring
+
+// Test 1: Simple array destructuring
+func testArrayDestructuring() {
+    let arr = [1, 2, 3];
+    
+    match arr {
+        [a, b, c] => {
+            println("Array destructuring:");
+            println(a);  // Should print 1
+            println(b);  // Should print 2
+            println(c);  // Should print 3
+        }
+        _ => println("No match")
+    }
+}
+
+// Test 2: Array destructuring with rest pattern
+func testArrayRest() {
+    let arr = [10, 20, 30, 40];
+    
+    match arr {
+        [first, ...rest] => {
+            println("First element:");
+            println(first);  // Should print 10
+            println("Rest:");
+            println(rest);   // Should print [20, 30, 40] (or similar)
+        }
+        _ => println("No match")
+    }
+}
+
+// Test 3: Nested array destructuring
+func testNestedArrays() {
+    let nested = [[1, 2], [3, 4]];
+    
+    match nested {
+        [[a, b], [c, d]] => {
+            println("Nested array destructuring:");
+            println(a);  // Should print 1
+            println(b);  // Should print 2
+            println(c);  // Should print 3
+            println(d);  // Should print 4
+        }
+        _ => println("No match")
+    }
+}
+
+// Test 4: Struct destructuring (shorthand)
+struct Point {
+    x: int,
+    y: int
+}
+
+func testStructDestructuring() {
+    let p = Point { x: 10, y: 20 };
+    
+    match p {
+        Point { x, y } => {
+            println("Struct destructuring (shorthand):");
+            println(x);  // Should print 10
+            println(y);  // Should print 20
+        }
+        _ => println("No match")
+    }
+}
+
+// Test 5: Struct destructuring with patterns
+func testStructPatterns() {
+    let p = Point { x: 5, y: 15 };
+    
+    match p {
+        Point { x: a, y: b } => {
+            println("Struct destructuring (with bindings):");
+            println(a);  // Should print 5
+            println(b);  // Should print 15
+        }
+        _ => println("No match")
+    }
+}
+
+// Test 6: Mixed array and struct destructuring
+struct Pair {
+    first: int,
+    second: int
+}
+
+func testMixedDestructuring() {
+    let arr = [Pair { first: 1, second: 2 }, Pair { first: 3, second: 4 }];
+    
+    match arr {
+        [Pair { first: a, second: b }, Pair { first: c, second: d }] => {
+            println("Mixed destructuring:");
+            println(a);  // Should print 1
+            println(b);  // Should print 2
+            println(c);  // Should print 3
+            println(d);  // Should print 4
+        }
+        _ => println("No match")
+    }
+}
+
+// Test 7: Array destructuring with guards
+func testArrayGuard() {
+    let arr = [5, 10, 15];
+    
+    match arr {
+        [a, b, c] if a < b && b < c => {
+            println("Array with guard matched:");
+            println(a);
+            println(b);
+            println(c);
+        }
+        _ => println("No match or guard failed")
+    }
+}
+
+// Test 8: Struct destructuring with guards
+func testStructGuard() {
+    let p = Point { x: 3, y: 7 };
+    
+    match p {
+        Point { x, y } if x < y => {
+            println("Struct with guard matched:");
+            println(x);
+            println(y);
+        }
+        Point { x, y } => {
+            println("Struct matched without guard:");
+            println(x);
+            println(y);
+        }
+    }
+}
+
+func main() {
+    println("=== Pattern Matching Destructuring Tests ===");
+    println("");
+    
+    println("Test 1: Array Destructuring");
+    testArrayDestructuring();
+    println("");
+    
+    println("Test 2: Array with Rest Pattern");
+    testArrayRest();
+    println("");
+    
+    println("Test 3: Nested Arrays");
+    testNestedArrays();
+    println("");
+    
+    println("Test 4: Struct Destructuring (Shorthand)");
+    testStructDestructuring();
+    println("");
+    
+    println("Test 5: Struct Destructuring (with Bindings)");
+    testStructPatterns();
+    println("");
+    
+    println("Test 6: Mixed Array and Struct");
+    testMixedDestructuring();
+    println("");
+    
+    println("Test 7: Array with Guard");
+    testArrayGuard();
+    println("");
+    
+    println("Test 8: Struct with Guard");
+    testStructGuard();
+    println("");
+    
+    println("=== All Tests Complete ===");
+}

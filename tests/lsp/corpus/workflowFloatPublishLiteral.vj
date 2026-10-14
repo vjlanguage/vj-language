@@ -1,0 +1,3 @@
+func release() {
+    publish 2.5 as published;
+}

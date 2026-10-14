@@ -1,0 +1,6 @@
+func main() -> int {
+    let mut object: any = { value: 1 }
+    let invalidKey = true
+    object[invalidKey] = 2
+    return 0
+}

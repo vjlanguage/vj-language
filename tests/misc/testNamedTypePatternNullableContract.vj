@@ -1,0 +1,15 @@
+type MaybeInt = int?;
+
+func classify(value: MaybeInt) -> int {
+    return match value {
+        int(number) => number + 1,
+        null => 0,
+        _ => -1,
+    };
+}
+
+func main() -> int {
+    assert(classify(41) == 42, "nullable named-pattern non-null branch failed");
+    assert(classify(null) == 0, "nullable named-pattern null branch failed");
+    return 0;
+}

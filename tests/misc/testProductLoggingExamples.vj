@@ -1,0 +1,94 @@
+/// LT-016.4: server/game/tool logging examples over public std.log.
+import log from "std/log"
+
+func serverLoggingExample() -> object {
+    let admitted = {
+        level: "info",
+        logger: "server",
+        message: "request admitted",
+        fields: log.redactFields({correlationId: "req-1", route: "/users", status: 200, token: "secret-session"}),
+        line: log.formatCanonical("info", "server", "request admitted", {correlationId: "req-1", route: "/users", status: 200, token: "secret-session"})
+    }
+    let failed = {
+        level: "error",
+        logger: "server",
+        message: "auth failed",
+        fields: log.redactFields({correlationId: "req-2", route: "/login", status: 401, password: "hunter2", passwordHash: "abc"}),
+        line: log.formatCanonical("error", "server", "auth failed", {correlationId: "req-2", route: "/login", status: 401, password: "hunter2", passwordHash: "abc"})
+    }
+    return {admitted: admitted, failed: failed}
+}
+
+func gameLoggingExample() -> object {
+    let tick = {
+        level: "debug",
+        logger: "game",
+        message: "tick",
+        fields: log.redactFields({tick: 42, asset: "level.txt"}),
+        line: log.formatCanonical("debug", "game", "tick", {tick: 42, asset: "level.txt"})
+    }
+    let missing = {
+        level: "warn",
+        logger: "game",
+        message: "asset missing",
+        fields: log.redactFields({tick: 43, asset: "missing.sprite", apiKey: "cloud-key"}),
+        line: log.formatCanonical("warn", "game", "asset missing", {tick: 43, asset: "missing.sprite", apiKey: "cloud-key"})
+    }
+    return {tick: tick, missing: missing}
+}
+
+func toolLoggingExample() -> object {
+    let start = {
+        level: "info",
+        logger: "tool",
+        message: "scan start",
+        fields: log.redactFields({file: "build.zig", exitCode: 0}),
+        line: log.formatCanonical("info", "tool", "scan start", {file: "build.zig", exitCode: 0})
+    }
+    let failed = {
+        level: "error",
+        logger: "tool",
+        message: "scan failed",
+        fields: log.redactFields({file: ".vj-missing", exitCode: 1, token: "ci-token"}),
+        line: log.formatCanonical("error", "tool", "scan failed", {file: ".vj-missing", exitCode: 1, token: "ci-token"})
+    }
+    return {start: start, failed: failed}
+}
+
+func main() -> int {
+    assert(log.isSecretLeaf("password"), "password leaf")
+    assert(log.isSecretLeaf("APIKEY"), "apiKey case-insensitive")
+    assert(!log.isSecretLeaf("passwordHash"), "passwordHash not auto-secret")
+    let server = serverLoggingExample()
+    let admitted = server.admitted as object
+    let authFailed = server.failed as object
+    assert(admitted.level == "info", "server info level")
+    assert(admitted.logger == "server", "server logger name")
+    assert((admitted.fields as object).correlationId == "req-1", "server correlation")
+    assert((admitted.fields as object).token == "[REDACTED]", "server token redacted")
+    assert((authFailed.fields as object).password == "[REDACTED]", "server password redacted")
+    assert((authFailed.fields as object).passwordHash == "abc", "digest preserved")
+    let game = gameLoggingExample()
+    let tick = game.tick as object
+    let missing = game.missing as object
+    assert(tick.logger == "game", "game logger")
+    assert((tick.fields as object).tick == 42, "game tick field")
+    assert((missing.fields as object).apiKey == "[REDACTED]", "game apiKey redacted")
+    let tool = toolLoggingExample()
+    let start = tool.start as object
+    let scanFailed = tool.failed as object
+    assert(start.logger == "tool", "tool logger")
+    assert((start.fields as object).file == "build.zig", "tool file field")
+    assert((scanFailed.fields as object).token == "[REDACTED]", "tool token redacted")
+    assert((scanFailed.fields as object).exitCode == 1, "tool exit code")
+
+    assert(log.useCapture(1), "capture on")
+    assert(log.captureClear(), "clear")
+    assert(log.emit("info", "server", "request admitted", {correlationId: "req-1", route: "/users", status: 200, token: "secret-session"}), "emit admitted")
+    assert(log.captureCount() == 1, "one capture")
+    assert(log.captureAt(0) == admitted.line, "capture matches canonical")
+    assert(log.useCapture(0), "capture off")
+    return 0
+}
+
+main()

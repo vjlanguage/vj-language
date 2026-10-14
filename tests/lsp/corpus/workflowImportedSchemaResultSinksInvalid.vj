@@ -1,0 +1,7 @@
+import { makeImportedEnvelope } from "./importedSchemaResultHelper"
+
+func release() {
+    output selected from makeImportedEnvelope().value + "invalid";
+    publish makeImportedEnvelope().value as published;
+    artifact packaged from makeImportedEnvelope().value;
+}

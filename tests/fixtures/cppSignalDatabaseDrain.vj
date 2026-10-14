@@ -1,0 +1,28 @@
+import db from "std.db"
+import { Database } from "std.db"
+import fs from "std.fs"
+import env from "std.env"
+import { ServerConfig, Request, Response, serve } from "std.http"
+
+async func respond(request: Request, database: Database, root: string) -> Response {
+    if request.path == "/health" {
+        return Response { status: 200, headers: [], body: "ready" }
+    }
+    let admitted = await fs.createDirectoryAsync(root + "/admitted")
+    if !admitted { return Response { status: 500, headers: [], body: "admission-marker-failed" } }
+    let rows = await db.query(database,
+        "WITH RECURSIVE numbers(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM numbers WHERE n<5000000) SELECT 'checked' FROM (SELECT sum(n) AS total FROM numbers) WHERE total=12500002500000", [])
+    if rows.length != 1 { return Response { status: 500, headers: [], body: "query-result-failed" } }
+    return Response { status: 200, headers: [], body: "query-complete" }
+}
+
+async func main() -> int {
+    let root = env.get("VJ_SIGNAL_TEST_ROOT")
+    let database = await db.open("sqlite:" + root + "/test.sqlite")
+    await serve(ServerConfig { host: "127.0.0.1", port: 19475, maxRequestBodyBytes: 1024 },
+        (request: Request) => respond(request, database, root))
+    await db.close(database)
+    let closed = await fs.createDirectoryAsync(root + "/closed")
+    if !closed { return 79 }
+    return 0
+}

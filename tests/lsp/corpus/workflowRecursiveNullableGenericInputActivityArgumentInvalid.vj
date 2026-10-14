@@ -1,0 +1,8 @@
+import { ImportedTree as Tree } from "./importedRecursiveGenericSchema"
+
+activity consume(payload: Tree<string>?) effect external;
+
+func release() {
+    input payload: Tree<int>?;
+    consume(payload);
+}

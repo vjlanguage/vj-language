@@ -1,0 +1,22 @@
+/// P3-01 filesystem boundary: exists distinguishes present and absent paths.
+import { Result } from "std.result"
+import std.fs as fs
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-exists-result-", ".tmp")
+    let present: Result<bool, object> = fs.existsResult(path)
+    let presentOk = match present {
+        Result::Ok(value) => value,
+        Result::Err(_) => false,
+        _ => false,
+    }
+    if !presentOk { return 1 }
+    if !fs.deleteChecked(path) { return 2 }
+
+    let absent: Result<bool, object> = fs.existsResult(path)
+    return match absent {
+        Result::Ok(value) => value ? 3 : 0,
+        Result::Err(_) => 4,
+        _ => 5,
+    }
+}

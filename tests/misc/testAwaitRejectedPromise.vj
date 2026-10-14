@@ -1,0 +1,19 @@
+/// F-A3-01: await rejected Promise throws into try/catch.
+
+import promise from "std.promise";
+
+async func main() -> int {
+    mut caught = false;
+    try {
+        let ignored: any = await promise.reject("BOOM");
+        assert(false, "await reject must not return");
+        assert(ignored == null, "unreachable");
+    } catch (error) {
+        assert(error == "BOOM", "reject reason");
+        caught = true;
+        println("CATCH");
+    }
+    assert(caught, "try/catch around await reject");
+    println("AWAIT_REJECTED_PROMISE_OK");
+    return 0;
+}

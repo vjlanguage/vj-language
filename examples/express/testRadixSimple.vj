@@ -1,0 +1,160 @@
+/// Test: Radix Tree Router - Simple Tests
+/// Verify correctness of radix tree implementation
+
+import string from "std/string";
+import json from "std/json";
+import { radixTreeNew, radixInsert, radixSearch } from "stdlib/express/radixRouter";
+
+/// Test 1: Simple static route
+func testStaticRoute() {
+    println("");
+    println("Test 1: Static routes");
+    println("---------------------");
+
+    let tree = radixTreeNew();
+    tree = radixInsert(tree, "GET", "/users", "get_users");
+    tree = radixInsert(tree, "POST", "/users", "create_user");
+
+    let result1 = radixSearch(tree, "GET", "/users");
+    let matched1 = json.objectGetBool(result1, "matched");
+    let handler1 = json.objectGetString(result1, "handler");
+
+    if matched1 {
+        println("✓ GET /users matches");
+    } else {
+        println("✗ FAILED: GET /users should match");
+    }
+
+    if handler1 == "get_users" {
+        println("✓ GET /users returns correct handler");
+    } else {
+        println("✗ FAILED: GET /users should return 'get_users'");
+    }
+
+    let result2 = radixSearch(tree, "POST", "/users");
+    let matched2 = json.objectGetBool(result2, "matched");
+    let handler2 = json.objectGetString(result2, "handler");
+
+    if matched2 {
+        println("✓ POST /users matches");
+    } else {
+        println("✗ FAILED: POST /users should match");
+    }
+
+    if handler2 == "create_user" {
+        println("✓ POST /users returns correct handler");
+    } else {
+        println("✗ FAILED: POST /users should return 'create_user'");
+    }
+}
+
+/// Test 2: Parametric routes
+func testParametricRoutes() {
+    println("");
+    println("Test 2: Parametric routes");
+    println("-------------------------");
+
+    let tree = radixTreeNew();
+    tree = radixInsert(tree, "GET", "/users/:id", "get_user");
+    tree = radixInsert(tree, "GET", "/users/:id/posts", "get_user_posts");
+
+    let result1 = radixSearch(tree, "GET", "/users/123");
+    let matched1 = json.objectGetBool(result1, "matched");
+    let handler1 = json.objectGetString(result1, "handler");
+    let params1 = json.objectGetObject(result1, "params");
+    let id1 = json.objectGetString(params1, "id");
+
+    if matched1 {
+        println("✓ GET /users/:id matches");
+    } else {
+        println("✗ FAILED: GET /users/:id should match");
+    }
+
+    if handler1 == "get_user" {
+        println("✓ Returns correct handler");
+    } else {
+        println("✗ FAILED: Should return 'get_user'");
+    }
+
+    if id1 == "123" {
+        println("✓ Extracts :id parameter");
+    } else {
+        let msg = string.concat("✗ FAILED: :id should be '123', got '", string.concat(id1, "'"));
+        println(msg);
+    }
+
+    let result2 = radixSearch(tree, "GET", "/users/456/posts");
+    let matched2 = json.objectGetBool(result2, "matched");
+    let handler2 = json.objectGetString(result2, "handler");
+
+    if matched2 {
+        println("✓ GET /users/:id/posts matches");
+    } else {
+        println("✗ FAILED: GET /users/:id/posts should match");
+    }
+
+    if handler2 == "get_user_posts" {
+        println("✓ Returns correct handler");
+    } else {
+        println("✗ FAILED: Should return 'get_user_posts'");
+    }
+}
+
+/// Test 3: Complex nested routes
+func testComplexRoutes() {
+    println("");
+    println("Test 3: Complex nested routes");
+    println("-----------------------------");
+
+    let tree = radixTreeNew();
+    tree = radixInsert(tree, "GET", "/api/v1/users", "list_users");
+    tree = radixInsert(tree, "GET", "/api/v1/users/:id", "get_user");
+    tree = radixInsert(tree, "GET", "/api/v1/posts", "list_posts");
+    tree = radixInsert(tree, "GET", "/api/v2/users", "list_users_v2");
+
+    let result1 = radixSearch(tree, "GET", "/api/v1/users");
+    let matched1 = json.objectGetBool(result1, "matched");
+    let handler1 = json.objectGetString(result1, "handler");
+
+    if matched1 && handler1 == "list_users" {
+        println("✓ /api/v1/users matches correctly");
+    } else {
+        println("✗ FAILED: /api/v1/users should return list_users");
+    }
+
+    let result2 = radixSearch(tree, "GET", "/api/v1/users/123");
+    let matched2 = json.objectGetBool(result2, "matched");
+    let handler2 = json.objectGetString(result2, "handler");
+
+    if matched2 && handler2 == "get_user" {
+        println("✓ /api/v1/users/:id matches correctly");
+    } else {
+        println("✗ FAILED: /api/v1/users/:id should return get_user");
+    }
+
+    let result3 = radixSearch(tree, "GET", "/api/v2/users");
+    let matched3 = json.objectGetBool(result3, "matched");
+    let handler3 = json.objectGetString(result3, "handler");
+
+    if matched3 && handler3 == "list_users_v2" {
+        println("✓ /api/v2/users matches correctly");
+    } else {
+        println("✗ FAILED: /api/v2/users should return list_users_v2");
+    }
+}
+
+/// Main entry point
+func main() {
+    println("Radix Tree Router - Correctness Tests");
+    println("=====================================");
+
+    testStaticRoute();
+    testParametricRoutes();
+    testComplexRoutes();
+
+    println("");
+    println("Tests complete!");
+    println("");
+}
+
+main();

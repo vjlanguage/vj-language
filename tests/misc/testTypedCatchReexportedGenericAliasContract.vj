@@ -1,0 +1,24 @@
+import { BoxAlias, buildBox } from "./genericAliasReexportModule"
+
+func main() -> int {
+    let mut observed = 0;
+    try {
+        throw buildBox(9);
+    }
+    catch(other: BoxAlias<string>) {
+        assert(false, "typed catch selected the mismatched re-exported generic payload")
+        observed = 10;
+    }
+    catch(caught: BoxAlias<int>) {
+        assert(caught.value == 9,
+               "typed catch preserves the re-exported generic payload value")
+        observed = 20;
+    }
+    catch(fallback) {
+        assert(false, "typed catch fell through to the fallback payload")
+        observed = 30;
+    }
+    assert(observed == 20,
+           "typed catch selects the matching re-exported generic alias branch")
+    return 0;
+}

@@ -1,0 +1,8 @@
+activity consume(value: bool) effect local {
+    println("workflow-boolean-not-with=${value}");
+}
+
+func release() {
+    input enabled: bool;
+    consume() with (!enabled || true);
+}

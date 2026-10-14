@@ -1,0 +1,24 @@
+/// @file 10VariableUsageTest.vj
+/// @brief Test different ways to use extracted variable
+/// @category Basic Examples
+
+struct Point {
+    x: float,
+    y: float
+}
+
+func main() {
+    let p = Point { x: 3.0, y: 4.0 };
+    let val = p.x;
+    
+    // This works (confirmed above)
+    println(str(val));
+    
+    // What about assigning it to another variable?
+    let val2 = val;
+    println(str(val2));
+    
+    // Can we add a float to it?
+    let result = 1.0 + val;
+    println(str(result));
+}

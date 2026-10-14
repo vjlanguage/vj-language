@@ -1,0 +1,14 @@
+// Test to clarify expected behavior
+func main() {
+    println("=== Stdout test ===")
+    print("Line 1 part A, ")
+    println("Line 1 part B")
+    
+    println("")
+    println("=== Stderr test ===")
+    eprint("Line 2 part A, ")
+    eprintln("Line 2 part B")
+    
+    println("")
+    println("=== Expected: Both should be on same line, then newline ===")
+}

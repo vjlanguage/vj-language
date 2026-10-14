@@ -1,0 +1,12 @@
+/// P3-04 public std.fs append effect propagation: synchronous file appends are explicit.
+
+import std.fs as fs
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-std-fs-append-effect-", ".tmp")
+    assert(fs.write(path, "append-effect"), "the temporary file must accept the initial write")
+    assert(fs.append(path, "-body"), "the temporary file must accept an append")
+    assert(fs.read(path) == "append-effect-body", "the append must persist through the real filesystem")
+    assert(fs.deleteChecked(path), "the temporary file must be removed")
+    return 0
+}

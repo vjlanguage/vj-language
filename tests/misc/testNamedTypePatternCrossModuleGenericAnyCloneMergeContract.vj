@@ -1,0 +1,56 @@
+import json from "std.json"
+
+import {
+    ImportedAnyBox,
+    makeImportedAnyBoxObject,
+} from "./namedTypePatternCrossModuleGenericAnyHelper"
+
+func verifyClone(value: ImportedAnyBox<int>) -> int {
+    let mut cloned: any = json.clone(value.value)
+    cloned.nested.count = 9
+    cloned.label = "clone"
+    if value.value.nested.count != 6 {
+        return -1
+    }
+    if value.value.label != "object" {
+        return -2
+    }
+    if cloned.nested.count != 9 {
+        return -3
+    }
+    if cloned.label != "clone" {
+        return -4
+    }
+    return 1
+}
+
+func verifyMerge(value: ImportedAnyBox<int>) -> int {
+    let overrideValue: any = { nested: { count: 8 }, label: "override" }
+    let mut merged: any = json.mergeValue(value.value, overrideValue)
+    if value.value.nested.count != 6 || value.value.label != "object" {
+        return -1
+    }
+    if overrideValue.nested.count != 8 || overrideValue.label != "override" {
+        return -1
+    }
+    merged.nested.count = 10
+    merged.label = "merged"
+    if value.value.nested.count != 6 || overrideValue.nested.count != 8 {
+        return -1
+    }
+    if merged.nested.count != 10 || merged.label != "merged" {
+        return -1
+    }
+    return 1
+}
+
+func main() -> int {
+    let value = makeImportedAnyBoxObject()
+    assert(verifyClone(value) == 1,
+           "cross-module generic any clone ownership mismatch")
+    assert(verifyMerge(value) == 1,
+           "cross-module generic any merge ownership mismatch")
+    return 0
+}
+
+main()

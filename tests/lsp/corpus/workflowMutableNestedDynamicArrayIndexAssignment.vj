@@ -1,0 +1,15 @@
+func makeValues() -> [object] {
+    return [{count: 10}, {count: 20}];
+}
+
+func release() {
+    input position: int;
+    let mut values = makeValues();
+    values[position].count = 7;
+    values[position].count += 2;
+    values[position].count -= 1;
+    values[position].count *= 3;
+    values[position].count /= 3;
+    values[position].count %= 4;
+    output result from values;
+}

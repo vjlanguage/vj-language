@@ -1,0 +1,13 @@
+type Scalar = int | string;
+
+func identity<T>(value: T) -> T {
+    return value;
+}
+
+func main() -> int {
+    let direct: Scalar = "direct";
+    let generic: Scalar = identity<Scalar>("generic");
+    assert(direct == "direct" && generic == "generic",
+           "explicit union type arguments preserve generic identity")
+    return 0;
+}

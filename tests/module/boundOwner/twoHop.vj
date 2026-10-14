@@ -1,0 +1,2 @@
+import { middleValue } from "../workstream2/twoHopMiddle";
+func main() -> int { return middleValue(); }

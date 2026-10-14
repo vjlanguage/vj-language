@@ -1,0 +1,11 @@
+import json from "std/json";
+import string from "std/string";
+
+func main() -> int {
+    let obj = json.parseObject("{\"Host\":\"127.0.0.1\"}");
+    let fields = json.objectStringFields(obj);
+    let field = fields[0];
+    let value = field.value;
+    assert(string.len(value) > 0, "native JSON string field access preserves field text");
+    return 0;
+}

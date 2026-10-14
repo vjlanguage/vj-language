@@ -1,0 +1,7 @@
+import io from "std.io"
+import strings from "std.string"
+func phantom<T>() -> int { return 41 }
+func main() -> int {
+    io.print("GENERIC_PHANTOM_" + strings.fromInt(phantom<int>() + phantom<string>()))
+    return 0
+}

@@ -1,0 +1,114 @@
+/// @file 05Functions.vj
+/// @brief Functions
+/// @category Basic Examples
+///
+/// This example demonstrates function definitions, parameters,
+/// and return values.
+/// Simple function with no parameters
+func greet() {
+    println("Hello!");
+}
+
+/// Function with parameters
+func greetPerson(name: string) {
+    println("Hello, " + name + "!");
+}
+
+/// Function with return value
+func add(a: int, b: int) -> int {
+    return a + b;
+}
+
+/// Function with multiple parameters
+func multiply(a: int, b: int) -> int {
+    return a * b;
+}
+
+/// Function that performs division
+func divide(a: int, b: int) -> int {
+    return a / b;
+}
+
+/// Function that uses a loop
+func sumToN(n: int) -> int {
+    let mut total = 0;
+    for i in 1..n {
+        total += i;
+    }
+    return total;
+}
+
+/// Function with boolean parameter
+func isEven(n: int) -> bool {
+    return n % 2 == 0;
+}
+
+/// Function that returns a string
+func getGrade(score: int) -> string {
+    if score >= 90 {
+        return "A";
+    } elif score >= 80 {
+        return "B";
+    } elif score >= 70 {
+        return "C";
+    } elif score >= 60 {
+        return "D";
+    } else {
+        return "F";
+    }
+}
+
+func main() {
+    // === Calling Functions ===
+    println("=== Basic Function Calls ===");
+    greet();
+    greetPerson("Alice");
+    greetPerson("Bob");
+    // === Return Values ===
+    println("");
+    println("=== Return Values ===");
+    let sum = add(5, 3);
+    println("5 + 3 = " + str(sum));
+    let product = multiply(4, 7);
+    println("4 * 7 = " + str(product));
+    let quotient = divide(20, 4);
+    println("20 / 4 = " + str(quotient));
+    // === Boolean Returns ===
+    println("");
+    println("=== Boolean Returns ===");
+    let num = 10;
+    if isEven(num) {
+        println(str(num) + " is even");
+    } else {
+        println(str(num) + " is odd");
+    }
+    let num2 = 7;
+    if isEven(num2) {
+        println(str(num2) + " is even");
+    } else {
+        println(str(num2) + " is odd");
+    }
+    // === String Returns ===
+    println("");
+    println("=== String Returns ===");
+    let score1 = 85;
+    println("Score " + str(score1) + " = Grade " + getGrade(score1));
+    let score2 = 72;
+    println("Score " + str(score2) + " = Grade " + getGrade(score2));
+    let score3 = 55;
+    println("Score " + str(score3) + " = Grade " + getGrade(score3));
+    // === Functions with Loops ===
+    println("");
+    println("=== Functions with Loops ===");
+    println("sumToN(10) = " + str(sumToN(10)));
+    println("sumToN(100) = " + str(sumToN(100)));
+    // === Multiple Function Calls ===
+    println("");
+    println("=== Combining Functions ===");
+    let x = 5;
+    let y = 3;
+    let z = add(multiply(x, y), x);
+    println(str(x) + " * " + str(y) + " + " + str(x) + " = " + str(z));
+    println("");
+    println("Functions example complete!");
+}

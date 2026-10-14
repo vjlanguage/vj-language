@@ -1,0 +1,33 @@
+import json from "std.json";
+import string from "std.string";
+import time from "std.time";
+
+func measureKeys(count: int) -> float {
+    let object = json.object();
+    for i in 0..count {
+        assert(json.objectSet(object, string.str(i), i), "field insertion succeeds");
+    }
+    let last = string.str(count - 1);
+    let begin = time.nowMs();
+    for round in 0..200 {
+        let keys = json.objectKeys(object);
+        assert(len(keys) == count, "snapshot contains every key");
+        assert(keys[0] == "0", "first key keeps insertion order");
+        assert(keys[count - 1] == last, "last key keeps insertion order");
+    }
+    return time.nowMs() - begin;
+}
+
+func main() -> int {
+    let small = measureKeys(256);
+    let large = measureKeys(4096);
+    println("KEYS_SMALL_MS");
+    println(small);
+    println("KEYS_LARGE_MS");
+    println(large);
+    assert(small > 0, "timing interval must be measurable");
+    assert(large / small < 128, "16x more keys must stay below 8x cost per key");
+    return 0;
+}
+
+main();

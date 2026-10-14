@@ -1,0 +1,13 @@
+type UserId = int;
+
+func bump(value: UserId) -> UserId {
+    return value + 1
+}
+
+func main() -> int {
+    let id: UserId = 41
+    assert(bump(id) == 42, "primitive type alias preserves parameter and return lowering")
+    return 0
+}
+
+main()

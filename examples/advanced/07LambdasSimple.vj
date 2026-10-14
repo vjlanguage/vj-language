@@ -1,0 +1,17 @@
+/**
+ * @file lambdas_simple.vj
+ * @brief Simple lambda expression examples that work
+ */
+
+func main() {
+    // 1. Simple lambda assignment and direct use
+    let f = (x) => x + 1;
+    
+    // 2. Lambda in function parameter
+    let result = applyOp((n) => n * 2, 5);
+    println("apply_op result: " + str(result));
+}
+
+func applyOp(f: func(int) -> int, x: int) -> int {
+    return f(x);
+}

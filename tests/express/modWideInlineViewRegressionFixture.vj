@@ -1,0 +1,259 @@
+/// Wide aggregate regression fixture: closely mirrors express/mod import breadth
+/// while keeping app-aware inline render logic local to this module.
+
+import {
+    App as _App,
+    RouteHandler as _RouteHandler,
+    createApp as _createApp,
+    createAppWithEnv as _createAppWithEnv,
+    setEnv as _setEnv,
+    setProduction as _setProduction,
+    setDevelopment as _setDevelopment,
+    setTest as _setTest,
+    setSetting as _setSetting,
+    getSetting as _getSetting,
+    setViewsDir as _setViewsDir,
+    getViewsDir as _getViewsDir,
+    setViewExtension as _setViewExtension,
+    getViewExtension as _getViewExtension,
+    setViewCacheEnabled as _setViewCacheEnabled,
+    isViewCacheEnabled as _isViewCacheEnabled,
+    setAppLocal as _setAppLocal,
+    getAppLocal as _getAppLocal,
+    hasAppLocal as _hasAppLocal,
+    clearAppLocal as _clearAppLocal,
+    getEnv as _getEnv,
+    isDevelopment as _isDevelopment,
+    isProduction as _isProduction,
+    isTest as _isTest,
+    getEnvFromSystem as _getEnvFromSystem,
+    mountedRouterAt as _appMountedRouterAt,
+    mountedRouterCount as _appMountedRouterCount,
+    mountedRouterPrefixAt as _appMountedRouterPrefixAt,
+    mountedRouterRouteStartAt as _appMountedRouterRouteStartAt,
+    mountedRouterRouteCountAt as _appMountedRouterRouteCountAt,
+    mountedRouterParamHandlerCountAt as _appMountedRouterParamHandlerCountAt,
+    mountedRouterParamHandlerStartAt as _appMountedRouterParamHandlerStartAt,
+    mountedRouters as _appMountedRouters
+} from "vj-express/app";
+
+import {
+    Request as _Request,
+    createRequest as _createRequest,
+    getParam as _getParam,
+    getQuery as _getQuery,
+    getHeader as _getHeader,
+    getCookie as _getCookie,
+    getBody as _getBody,
+    getJsonBodyValue as _getJsonBodyValue,
+    isContentType as _isContentType,
+    accepts as _accepts,
+    acceptsEncoding as _acceptsEncoding,
+    acceptsCharset as _acceptsCharset,
+    acceptsLanguages as _acceptsLanguages
+} from "vj-express/request";
+
+import {
+    Response as _Response,
+    createResponse as _createResponse,
+    appendHeader as _appendHeader,
+    setStatus as _setStatus,
+    setHeader as _setHeader,
+    setType as _setType,
+    getHeader as _getResponseHeader,
+    setLocal as _setLocal,
+    getLocal as _getLocal,
+    hasLocal as _hasLocal,
+    clearLocal as _clearLocal,
+    headersSent as _headersSent,
+    sendText as _sendText,
+    sendJson as _sendJson,
+    sendHtml as _sendHtml,
+    sendStatus as _sendStatus,
+    redirect as _redirect,
+    sendFile as _sendFile,
+    endResponse as _endResponse,
+    setLocation as _setLocation,
+    setVary as _setVary,
+    sendJsonp as _sendJsonp,
+    downloadFile as _downloadFile,
+    setCookie as _setCookie,
+    clearCookie as _clearCookie,
+    setEtag as _setEtag,
+    setCacheControl as _setCacheControl,
+    matchesEtag as _matchesEtag,
+    formatResponseHandlers as _formatResponseHandlers,
+    clientAcceptsGzip as _clientAcceptsGzip,
+} from "vj-express/response";
+
+import {
+    createHttpError as _createHttpError,
+    createDetailedHttpError as _createDetailedHttpError,
+    createBadRequestError as _createBadRequestError,
+    createNotFoundError as _createNotFoundError,
+    HttpError as _HttpError,
+    buildCorsHeaders as _buildCorsHeaders,
+    defaultCorsConfig as _defaultCorsConfig,
+    isPreflightRequest as _isPreflightRequest
+} from "vj-express/middlewareCore";
+
+import {
+    CorsConfig as _CorsConfig
+} from "vj-express/middlewareCore";
+
+import {
+    StaticConfig as _StaticConfig,
+    StaticFileResult as _StaticFileResult,
+    defaultStaticConfig as _defaultStaticConfig,
+    getMimeType as _getMimeType,
+    serveStaticFile as _serveStaticFile
+} from "vj-express/middleware";
+
+import {
+    TemplateConfig as _TemplateConfig,
+    TemplateRenderResult as _TemplateRenderResult,
+    templateComposeDataValue as _templateComposeDataValue,
+    templateRenderFileResult as _templateRenderFileResult
+} from "vj-express/template";
+
+import {
+    ParamHandler as _ParamHandler,
+    Router as _Router,
+    MountedRouterInfo as _MountedRouterInfo,
+    createRouter as _createRouter,
+    mountedRouterAt as _mountedRouterAt,
+    mountedRouterCount as _mountedRouterCount,
+    mountedRouterPrefixAt as _mountedRouterPrefixAt,
+    mountedRouterRouteStartAt as _mountedRouterRouteStartAt,
+    mountedRouterRouteCountAt as _mountedRouterRouteCountAt,
+    mountedRouterParamHandlerStartAt as _mountedRouterParamHandlerStartAt,
+    mountedRouterParamHandlerCountAt as _mountedRouterParamHandlerCountAt
+} from "vj-express/routerCore";
+
+import {
+    addRouteFn as _routerAddRouteFn,
+    RouteMatchResult as _RouteMatchResult,
+    useRouter as _useRouter,
+    setParamHandler as _setParamHandler,
+    routerUseMiddleware as _routerUseMiddleware,
+    routerUseMiddlewareWithErrorNext as _routerUseMiddlewareWithErrorNext,
+    routerUseErrorMiddleware as _routerUseErrorMiddleware,
+    matchRouteInfo as _matchRouteInfo,
+    allowedMethodsList as _allowedMethodsList
+} from "vj-express/router";
+
+import {
+    getRoute as _getRoute,
+    postRoute as _postRoute,
+    putRoute as _putRoute,
+    deleteRoute as _deleteRoute,
+    patchRoute as _patchRoute,
+    getRouteWithMiddleware as _getRouteWithMiddleware,
+    getRouteWithNextMiddleware as _getRouteWithNextMiddleware,
+    postRouteWithMiddleware as _postRouteWithMiddleware,
+    postRouteWithNextMiddleware as _postRouteWithNextMiddleware,
+    putRouteWithMiddleware as _putRouteWithMiddleware,
+    putRouteWithNextMiddleware as _putRouteWithNextMiddleware,
+    deleteRouteWithMiddleware as _deleteRouteWithMiddleware,
+    deleteRouteWithNextMiddleware as _deleteRouteWithNextMiddleware,
+    patchRouteWithMiddleware as _patchRouteWithMiddleware,
+    patchRouteWithNextMiddleware as _patchRouteWithNextMiddleware,
+    useMiddleware as _useMiddleware,
+    useGlobalMiddlewareWithErrorNext as _useGlobalMiddlewareWithErrorNext
+} from "vj-express/appRoutes";
+
+export type App = _App;
+export type Response = _Response;
+export type TemplateConfig = _TemplateConfig;
+export type TemplateRenderResult = _TemplateRenderResult;
+
+export func createApp() -> App {
+    return _createApp();
+}
+
+export func setViewsDir(app: App, dir: string) -> App {
+    return _setViewsDir(app, dir);
+}
+
+export func setViewExtension(app: App, extension: string) -> App {
+    return _setViewExtension(app, extension);
+}
+
+export func setViewCacheEnabled(app: App, enabled: bool) -> App {
+    return _setViewCacheEnabled(app, enabled);
+}
+
+export func setAppLocal(app: App, key: string, value: string) -> App {
+    return _setAppLocal(app, key, value);
+}
+
+export func createResponse(connId: int, serverId: int) -> Response {
+    return _createResponse(connId, serverId);
+}
+
+export func setLocal(res: Response, key: string, value: string) -> Response {
+    return _setLocal(res, key, value);
+}
+
+func appTemplateConfig(app: App) -> TemplateConfig {
+    return TemplateConfig {
+        cacheEnabled: _isViewCacheEnabled(app),
+        templatesDir: _getViewsDir(app),
+        extension: _getViewExtension(app)
+    };
+}
+
+func responseAlreadySentResult() -> TemplateRenderResult {
+    return TemplateRenderResult {
+        ok: false,
+        body: "",
+        errorCode: "RESPONSE_ALREADY_SENT",
+        errorMessage: "response already sent",
+        resolvedPath: ""
+    };
+}
+
+func responseSendFailedResult(message: string, resolvedPath: string) -> TemplateRenderResult {
+    return TemplateRenderResult {
+        ok: false,
+        body: "",
+        errorCode: "RESPONSE_SEND_FAILED",
+        errorMessage: message,
+        resolvedPath: resolvedPath
+    };
+}
+
+export func appTemplateResultInline(app: App, res: Response, templateName: string, data: string) -> TemplateRenderResult {
+    if _headersSent(res) {
+        return responseAlreadySentResult();
+    }
+
+    let mergedData = _templateComposeDataValue(app.locals, res.locals, data);
+    let result = _templateRenderFileResult(appTemplateConfig(app), templateName, mergedData);
+    if !result.ok {
+        return result;
+    }
+
+    if !_sendHtml(res, result.body) {
+        return responseSendFailedResult("failed to send rendered template response", result.resolvedPath);
+    }
+
+    return result;
+}
+
+export func composeAppTemplateDataWide(app: App, res: Response, data: any) -> any {
+    return _templateComposeDataValue(app.locals, res.locals, data);
+}
+
+export func appTemplateResultLiteralConfig(templateName: string, data: string) -> TemplateRenderResult {
+    let config = TemplateConfig {
+        cacheEnabled: false,
+        templatesDir: "tests/express/fixtures/views",
+        extension: ".tpl"
+    };
+    return _templateRenderFileResult(config, templateName, data);
+}
+
+export func appTemplateResultAppConfig(app: App, templateName: string, data: string) -> TemplateRenderResult {
+    return _templateRenderFileResult(appTemplateConfig(app), templateName, data);
+}

@@ -1,0 +1,10 @@
+func main() -> int {
+    let value: int = 4
+    let result = match value {
+        Missing() => 1,
+        _ => 0,
+    }
+    return result
+}
+
+main()

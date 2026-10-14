@@ -1,0 +1,24 @@
+/// @file 10FloatArithmeticTest.vj
+/// @brief Test float arithmetic operations
+/// @category Basic Examples
+
+func main() {
+    println("Testing float arithmetic");
+    
+    // Test 1: Simple floats
+    let a = 3.0;
+    let b = 4.0;
+    println("a = 3.0, b = 4.0");
+    
+    // Test 2: Subtraction
+    let diff = a - b;
+    print("a - b = ");
+    println(str(diff));
+    
+    // Test 3: Multiplication
+    let prod = diff * diff;
+    print("(a - b) * (a - b) = ");
+    println(str(prod));
+    
+    println("Done!");
+}

@@ -1,0 +1,23 @@
+import string from "std.string";
+
+func collectEdges(a: string, b: string, c: string, d: string,
+                  e: string, f: string, g: string) -> string {
+    return a + b + c + d + e + f + g;
+}
+
+func reverseEdges(a: string, b: string, c: string, d: string,
+                  e: string, f: string, g: string) -> string {
+    return collectEdges(g, f, e, d, c, b, a);
+}
+
+func main() -> int {
+    for i in 0..1000 {
+        let prefix = "value" + string.str(i);
+        let result = reverseEdges(prefix, "b", "c", "d", "e", "f", "尾");
+        assert(result == "尾fedcb" + prefix, "wide nested heap-valued arguments retain order");
+        assert(prefix == "value" + string.str(i), "caller value remains unchanged");
+    }
+    return 0;
+}
+
+main();

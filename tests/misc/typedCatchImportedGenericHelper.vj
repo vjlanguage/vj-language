@@ -1,0 +1,8 @@
+export struct ImportedBox<T> {
+    value: T,
+}
+
+export func raiseImportedGeneric() -> void {
+    let box = ImportedBox { value: 9 };
+    throw box;
+}

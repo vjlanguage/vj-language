@@ -1,0 +1,4 @@
+func main() -> int {
+    let values: [int] = [1, "not an int"]
+    return values[0]
+}

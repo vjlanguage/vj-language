@@ -1,0 +1,22 @@
+import { ImportedEnvelope, ImportedPayload } from "./genericEnumInlineMatchHelper"
+
+func main() -> int {
+    let payload: ImportedPayload<int> = ImportedPayload { value: 5, items: [5, 6] };
+    let structValue: ImportedEnvelope<int> = ImportedEnvelope::Struct(
+        payload
+    );
+    let structScore = match structValue {
+        ImportedEnvelope::Struct(payload) if payload.value >= 5 =>
+            payload.value + len(payload.items),
+        _ => 0,
+    };
+    assert(structScore == 7, "cross-module inferred generic struct match mismatch");
+
+    let arrayValue: ImportedEnvelope<int> = ImportedEnvelope::Items([2, 3, 4] as [int]);
+    let arrayScore = match arrayValue {
+        ImportedEnvelope::Items([first, ...rest]) => first + len(rest),
+        _ => 0,
+    };
+    assert(arrayScore == 4, "cross-module inferred generic array match mismatch");
+    return 0;
+}

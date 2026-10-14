@@ -1,0 +1,18 @@
+type IntCallback = func(int) -> int;
+
+func apply(callback: IntCallback, value: int) -> int {
+    return callback(value)
+}
+
+func doubleValue(value: int) -> int {
+    return value * 2
+}
+
+func main() -> int {
+    let callback: IntCallback = doubleValue
+    let result = apply(callback, 21)
+    assert(result == 42, "function type callback preserves call target")
+    return 0
+}
+
+main()

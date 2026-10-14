@@ -1,0 +1,34 @@
+import json from "std.json";
+import string from "std.string";
+import { createRequest, getHeader } from "vj-express/request";
+
+func makeEvent(headers: string, connId: int) -> object {
+    mut event = "{\"method\":\"GET\",\"uri\":\"/api/posts\",\"body\":\"\",\"headers\":";
+    event = string.concat(event, headers);
+    event = string.concat(event, ",\"conn_id\":");
+    event = string.concat(event, string.str(connId));
+    event = string.concat(event, ",\"server_id\":1}");
+    return json.parseObject(event);
+}
+
+func checkRequest(headers: string, expectedHost: string, expectedIp: string, connId: int) -> int {
+    let request = createRequest(makeEvent(headers, connId));
+    assert(getHeader(request, "host") == expectedHost, "host survives header shape change");
+    assert(request.ip == expectedIp, "forwarded address survives header shape change");
+    return request.connId;
+}
+
+func main() -> int {
+    let baseHeaders = "{\"host\":\"api.example.test\",\"connection\":\"keep-alive\"}";
+    let forwardedHeaders = "{\"host\":\"api.example.test\",\"connection\":\"keep-alive\",\"x-forwarded-for\":\"198.51.100.8\",\"x-real-ip\":\"203.0.113.9\",\"accept\":\"application/json\"}";
+    for i in 0..4000 {
+        checkRequest(baseHeaders, "api.example.test", "", i);
+    }
+    for i in 0..2000 {
+        checkRequest(forwardedHeaders, "api.example.test", "198.51.100.8", i);
+        checkRequest(baseHeaders, "api.example.test", "", i);
+    }
+    return 0;
+}
+
+main();

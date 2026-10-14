@@ -1,0 +1,72 @@
+import db from "std.db"
+import env from "std.env"
+import fs from "std.fs"
+import io from "std.io"
+import string from "std.string"
+import schema from "vjblog/src/db/schemaTyped"
+
+async func main() -> int {
+    mut root = string.trim(env.get("VJBLOG_ROOT"));
+    if string.len(root) == 0 { root = fs.entryDirectory(); }
+    root = fs.absolutePath(root);
+    let _ = fs.createDirectory(root);
+    let dataDir = string.concat(root, "/data");
+    let _data = fs.createDirectory(dataDir);
+    let schemaPath = string.concat(dataDir, "/schema-lifecycle.db");
+    let schemaUrl = string.concat("sqlite:", schemaPath);
+
+    if !(await schema.schemaBootstrap(schemaUrl)) { return 1; }
+    let first = await db.open(schemaUrl);
+    if !(await schema.schemaReady(first)) { await db.close(first); return 2; }
+    await db.close(first);
+
+    if !(await schema.schemaBootstrap(schemaUrl)) { return 3; }
+    let reopened = await db.open(schemaUrl);
+    if !(await schema.schemaReady(reopened)) { await db.close(reopened); return 4; }
+    let seeded = await db.queryOrNull(reopened,
+        "SELECT username FROM users WHERE username = 'admin'", []);
+    if (seeded ?? []).length != 1 { await db.close(reopened); return 5; }
+    await db.close(reopened);
+
+    let transactionDb = await db.open("sqlite::memory:");
+    if await db.execute(transactionDb, "CREATE TABLE lifecycle_probe(value TEXT)", []) != 0 {
+        await db.close(transactionDb); return 6;
+    }
+    let rolledBack = await db.begin(transactionDb);
+    if await db.executeTransaction(rolledBack,
+        "INSERT INTO lifecycle_probe VALUES ('discarded')", []) != 1 {
+        await db.rollback(rolledBack); await db.close(transactionDb); return 7;
+    }
+    let rejected = await db.executeTransactionOrNull(rolledBack,
+        "INSERT INTO missing_lifecycle_table VALUES ('failure')", []);
+    if (rejected ?? 0) != -1 {
+        await db.rollback(rolledBack); await db.close(transactionDb); return 8;
+    }
+    await db.rollback(rolledBack);
+    let afterRollback = await db.query(transactionDb, "SELECT value FROM lifecycle_probe", []);
+    if afterRollback.length != 0 { await db.close(transactionDb); return 9; }
+
+    let committed = await db.begin(transactionDb);
+    if await db.executeTransaction(committed,
+        "INSERT INTO lifecycle_probe VALUES ('committed')", []) != 1 {
+        await db.rollback(committed); await db.close(transactionDb); return 10;
+    }
+    await db.commit(committed);
+    let afterCommit = await db.query(transactionDb, "SELECT value FROM lifecycle_probe", []);
+    if afterCommit.length != 1 { await db.close(transactionDb); return 11; }
+    let invalidRead = await db.queryOrNull(transactionDb,
+        "SELECT missing FROM lifecycle_probe", []);
+    if (invalidRead ?? []).length != 0 { await db.close(transactionDb); return 12; }
+    let recovered = await db.begin(transactionDb);
+    if await db.executeTransaction(recovered,
+        "INSERT INTO lifecycle_probe VALUES ('recovered')", []) != 1 {
+        await db.rollback(recovered); await db.close(transactionDb); return 13;
+    }
+    await db.rollback(recovered);
+    let finalRows = await db.query(transactionDb, "SELECT value FROM lifecycle_probe", []);
+    await db.close(transactionDb);
+    if finalRows.length != 1 { return 14; }
+
+    io.print("VJBLOG_SCHEMA_LIFECYCLE_PASS");
+    return 0;
+}

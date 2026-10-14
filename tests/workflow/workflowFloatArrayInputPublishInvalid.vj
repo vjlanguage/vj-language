@@ -1,0 +1,4 @@
+func release() {
+    input values: [float];
+    publish missing as published;
+}

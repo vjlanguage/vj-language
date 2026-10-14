@@ -1,0 +1,29 @@
+/// Minimal test for struct with function field
+
+// Struct with a function field
+struct Handler {
+    callback: func(int) -> int,
+    name: string
+}
+
+// Create handler with function
+func makeHandler(name: string, f: func(int) -> int) -> Handler {
+    return Handler {
+        callback: f,
+        name: name
+    };
+}
+
+// Call the handler's function
+func callHandler(h: Handler, x: int) -> int {
+    return h.callback(x);
+}
+
+func main() -> int {
+    let double = (x: int) => x * 2;
+    let h = makeHandler("doubler", double);
+    assert(h.name == "doubler", "struct preserves sibling string field next to callback");
+    let result = callHandler(h, 5);
+    assert(result == 10, "function field stays callable through struct access");
+    return 0;
+}

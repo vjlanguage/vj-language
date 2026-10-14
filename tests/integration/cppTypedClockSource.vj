@@ -1,0 +1,15 @@
+import clock from "std.clock"
+
+async func main() -> int {
+    let seconds = clock.now()
+    let milliseconds = clock.unixTimeMilliseconds()
+    let before = clock.monotonicTimeMilliseconds()
+    await clock.sleep(3)
+    let wait = clock.sleep
+    await wait(3)
+    let after = clock.monotonicTimeMilliseconds()
+    if seconds > 0 && milliseconds >= seconds * 1000 && after >= before + 6 {
+        return 42
+    }
+    return 0
+}

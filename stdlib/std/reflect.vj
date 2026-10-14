@@ -1,0 +1,638 @@
+/// Read-only runtime introspection.
+///
+/// TypeInfo is represented by its stable registry ID in this first L0/L1
+/// surface. Structural queries return declaration-ordered names and stable
+/// type IDs; callers must not use type names as persistent identity.
+
+export struct ReflectError {
+    code: string
+    message: string
+    cause: any
+    functionId: int
+    argumentIndex: int
+    expectedTypeId: int
+    actualTypeId: int
+}
+
+/// Read-only structural summary for a runtime type. The stable `id` remains
+/// the identity key; the other fields are diagnostic or indexed graph counts.
+export struct TypeInfo {
+    id: int
+    name: string
+    kind: string
+    moduleId: int
+    fieldCount: int
+    methodCount: int
+    genericArgumentCount: int
+    parameterCount: int
+    variantCount: int
+    elementTypeId: int
+    keyTypeId: int
+    valueTypeId: int
+    parentTypeId: int
+    parentCount: int
+}
+
+export func typeOf(value: any) -> int {
+    return _reflect_type_id(value)
+}
+
+export func typeId(value: any) -> int {
+    return _reflect_type_id(value)
+}
+
+/// Return the defining module of the current non-reflection caller.
+export func definitionModule() -> string {
+    return _reflect_definition_module()
+}
+
+/// Resolve a private type only when the current caller is its defining module.
+export func typeIdWithDefinitionAuthority(value: any) -> int {
+    return _reflect_type_id_authorized(value)
+}
+
+/// Resolve a private type name only from its defining module.
+export func typeByNameWithDefinitionAuthority(name: string) -> int {
+    return _reflect_type_by_name_authorized(name)
+}
+
+/// Read private field metadata only from the defining module.
+export func authorizedFieldCount(typeId: int) -> int {
+    return _reflect_authorized_field_count(typeId)
+}
+
+export func typeInfo(value: any) -> TypeInfo {
+    let id = _reflect_type_id(value)
+    return typeInfoById(id)
+}
+
+/// Resolve the same structural summary from a canonical public type ID.
+export func typeInfoById(typeId: int) -> TypeInfo {
+    return TypeInfo {
+        id: typeId,
+        name: _reflect_type_name_by_id(typeId),
+        kind: _reflect_kind_by_type_id(typeId),
+        moduleId: _reflect_module_of_type(typeId),
+        fieldCount: _reflect_field_count(typeId),
+        methodCount: _reflect_method_count(typeId),
+        genericArgumentCount: _reflect_argument_count(typeId),
+        parameterCount: _reflect_parameter_count(typeId),
+        variantCount: _reflect_variant_count(typeId),
+        elementTypeId: _reflect_type_element_id(typeId),
+        keyTypeId: _reflect_type_key_id(typeId),
+        valueTypeId: _reflect_type_value_id(typeId),
+        parentTypeId: _reflect_type_parent_id(typeId),
+        parentCount: _reflect_type_parent_count(typeId)
+    }
+}
+
+export func typeByName(name: string) -> int {
+    return _reflect_type_by_name(name)
+}
+
+/// Resolve a public type name to the same structural TypeInfo summary used by
+/// runtime-value and canonical-ID discovery. Unknown names return an empty
+/// summary with id 0.
+export func typeInfoByName(name: string) -> TypeInfo {
+    return typeInfoById(typeByName(name))
+}
+
+export func typeElementId(typeId: int) -> int {
+    return _reflect_type_element_id(typeId)
+}
+
+export func typeKeyId(typeId: int) -> int {
+    return _reflect_type_key_id(typeId)
+}
+
+export func typeValueId(typeId: int) -> int {
+    return _reflect_type_value_id(typeId)
+}
+
+export func typeParentId(typeId: int) -> int {
+    return _reflect_type_parent_id(typeId)
+}
+
+export func typeParentCount(typeId: int) -> int {
+    return _reflect_type_parent_count(typeId)
+}
+
+export func typeParentIdAt(typeId: int, index: int) -> int {
+    return _reflect_type_parent_id_at(typeId, index)
+}
+
+/// Return the number of unique public types reachable from a type graph root.
+export func typeReachableCount(typeId: int) -> int {
+    return _reflect_type_reachable_count(typeId)
+}
+
+/// Return a deterministic, cycle-safe reachable type ID. Index zero is root.
+export func typeReachableIdAt(typeId: int, index: int) -> int {
+    return _reflect_type_reachable_id_at(typeId, index)
+}
+
+/// Return the declaration-local ID within the compiled artifact.
+export func typeArtifactId(typeId: int) -> int {
+    return _reflect_type_artifact_id(typeId)
+}
+
+/// Return the stable digest of the compiled artifact owning the type.
+export func typeArtifactIdentity(typeId: int) -> int {
+    return _reflect_type_artifact_identity(typeId)
+}
+
+export func typeName(value: any) -> string {
+    return _reflect_type_name(value)
+}
+
+/// Return full-profile documentation for a public type ID, or an empty string.
+export func typeDocumentation(typeId: int) -> string {
+    return _reflect_type_documentation(typeId)
+}
+
+/// Return the start byte offset of a full-profile type declaration span.
+export func typeSourceStartOffset(typeId: int) -> int {
+    return _reflect_type_source_start_offset(typeId)
+}
+
+/// Return the exclusive end byte offset of a full-profile type declaration span.
+export func typeSourceEndOffset(typeId: int) -> int {
+    return _reflect_type_source_end_offset(typeId)
+}
+
+export func kindOf(value: any) -> string {
+    return _reflect_kind_of(value)
+}
+
+/// Return the concrete runtime representation category, including opaque
+/// substrate values such as json, file, task, socket, bytes, and promises.
+export func valueCategory(value: any) -> string {
+    return _reflect_value_category(value)
+}
+
+export func is(value: any, typeId: int) -> bool {
+    return _reflect_is(value, typeId)
+}
+
+export func isAssignable(value: any, targetTypeId: int) -> bool {
+    return _reflect_is_assignable(value, targetTypeId)
+}
+
+export func fieldCount(typeId: int) -> int {
+    return _reflect_field_count(typeId)
+}
+
+export func fieldName(typeId: int, index: int) -> string {
+    return _reflect_field_name(typeId, index)
+}
+
+/// Return full-profile leading documentation for a field.
+export func fieldDocumentation(typeId: int, index: int) -> string {
+    return _reflect_field_documentation(typeId, index)
+}
+
+/// Return the full-profile safe-literal default kind for a field.
+export func fieldDefaultKind(typeId: int, index: int) -> int {
+    return _reflect_field_default_kind(typeId, index)
+}
+
+/// Return the source line of a retained full-profile field default.
+export func fieldDefaultSourceLine(typeId: int, index: int) -> int {
+    return _reflect_field_default_source_line(typeId, index)
+}
+
+/// Return the source column of a retained full-profile field default.
+export func fieldDefaultSourceColumn(typeId: int, index: int) -> int {
+    return _reflect_field_default_source_column(typeId, index)
+}
+
+/// Return the source offset of a retained full-profile field default.
+export func fieldDefaultSourceOffset(typeId: int, index: int) -> int {
+    return _reflect_field_default_source_offset(typeId, index)
+}
+
+/// Return the exclusive source offset of a retained full-profile field default.
+export func fieldDefaultSourceEndOffset(typeId: int, index: int) -> int {
+    return _reflect_field_default_source_end_offset(typeId, index)
+}
+
+export func fieldTypeId(typeId: int, index: int) -> int {
+    return _reflect_field_type_id(typeId, index)
+}
+
+export func fieldVisibility(typeId: int, index: int) -> int {
+    return _reflect_field_visibility(typeId, index)
+}
+
+/// Read one public readable field from a matching runtime value. Invalid
+/// receivers and inaccessible fields return ReflectError as an any value.
+export func fieldGet(typeId: int, index: int, receiver: any) -> any {
+    return _reflect_field_get(typeId, index, receiver)
+}
+
+/// Read a private or public readable field only from its defining module.
+/// The runtime derives the authority from the current definition frame.
+export func authorizedFieldGet(typeId: int, index: int, receiver: any) -> any {
+    return _reflect_authorized_field_get(typeId, index, receiver)
+}
+
+/// Write a public writable field after validating receiver, visibility, and type.
+export func fieldSet(typeId: int, index: int, receiver: any, value: any) -> any {
+    return _reflect_field_set(typeId, index, receiver, value)
+}
+
+/// Write a writable field from its defining module authority.
+export func authorizedFieldSet(typeId: int, index: int, receiver: any, value: any) -> any {
+    return _reflect_authorized_field_set(typeId, index, receiver, value)
+}
+
+/// Construct a public struct from a field-value object. Construction is
+/// deliberately strict: every declared field must be public and supplied.
+export func construct(typeId: int, values: any) -> any {
+    return _reflect_construct(typeId, values)
+}
+
+export func methodCount(typeId: int) -> int {
+    return _reflect_method_count(typeId)
+}
+
+export func methodName(typeId: int, index: int) -> string {
+    return _reflect_method_name(typeId, index)
+}
+
+/// Return full-profile leading documentation for a method.
+export func methodDocumentation(typeId: int, index: int) -> string {
+    return _reflect_method_documentation(typeId, index)
+}
+
+export func methodFunctionId(typeId: int, index: int) -> int {
+    return _reflect_method_function_id(typeId, index)
+}
+
+export func parameterCount(typeId: int) -> int {
+    return _reflect_parameter_count(typeId)
+}
+
+export func parameterName(typeId: int, index: int) -> string {
+    return _reflect_parameter_name(typeId, index)
+}
+
+export func parameterConstraintTypeId(typeId: int, index: int) -> int {
+    return _reflect_parameter_constraint_type_id(typeId, index)
+}
+
+export func parameterDefaultTypeId(typeId: int, index: int) -> int {
+    return _reflect_parameter_default_type_id(typeId, index)
+}
+
+export func argumentCount(typeId: int) -> int {
+    return _reflect_argument_count(typeId)
+}
+
+export func argumentTypeId(typeId: int, index: int) -> int {
+    return _reflect_argument_type_id(typeId, index)
+}
+
+
+export func variantCount(typeId: int) -> int {
+    return _reflect_variant_count(typeId)
+}
+
+export func variantName(typeId: int, index: int) -> string {
+    return _reflect_variant_name(typeId, index)
+}
+
+export func variantPayloadTypeId(typeId: int, index: int) -> int {
+    return _reflect_variant_payload_type_id(typeId, index)
+}
+
+export func variantPayloadCount(typeId: int, index: int) -> int {
+    return _reflect_variant_payload_count(typeId, index)
+}
+
+export func variantPayloadTypeIdAt(typeId: int, index: int, payloadIndex: int) -> int {
+    return _reflect_variant_payload_type_id_at(typeId, index, payloadIndex)
+}
+
+export func functionByName(name: string) -> int {
+    return _reflect_function_by_name(name)
+}
+
+/// Return the public overload candidates for an export spelling in stable
+/// registry/export order. A single descriptor re-exported through aliases is
+/// returned once; distinct descriptors remain distinct candidates.
+export func functionCandidateCount(name: string) -> int {
+    return _reflect_function_candidate_count(name)
+}
+
+export func functionCandidateId(name: string, index: int) -> int {
+    return _reflect_function_candidate_id(name, index)
+}
+
+/// Select one public candidate using runtime argument types. Returns a
+/// function ID on success or ReflectError for no-match/ambiguous selection.
+export func functionSelect(name: string, values: any) -> any {
+    return _reflect_function_select(name, values)
+}
+
+/// Select and invoke a public candidate using runtime argument types.
+export func callByName(name: string, values: any) -> any {
+    return _reflect_call_by_name(name, values)
+}
+
+export func functionName(functionId: int) -> string {
+    return _reflect_function_name(functionId)
+}
+
+export func functionReturnTypeId(functionId: int) -> int {
+    return _reflect_function_return_type_id(functionId)
+}
+
+export func functionFlags(functionId: int) -> int {
+    return _reflect_function_flags(functionId)
+}
+
+/// Return the retained full-profile source file for a function.
+export func functionSourceFile(functionId: int) -> string {
+    return _reflect_function_source_file(functionId)
+}
+
+/// Return the start byte offset of a full-profile function declaration span.
+export func functionSourceStartOffset(functionId: int) -> int {
+    return _reflect_function_source_start_offset(functionId)
+}
+
+/// Return the exclusive end byte offset of a full-profile function declaration span.
+export func functionSourceEndOffset(functionId: int) -> int {
+    return _reflect_function_source_end_offset(functionId)
+}
+
+/// Return full-profile documentation for a public function ID, or an empty string.
+export func functionDocumentation(functionId: int) -> string {
+    return _reflect_function_documentation(functionId)
+}
+
+/// Return the number of retained full-profile PC-to-line entries.
+export func functionDebugLineCount(functionId: int) -> int {
+    return _reflect_function_debug_line_count(functionId)
+}
+
+export func functionDebugPc(functionId: int, index: int) -> int {
+    return _reflect_function_debug_pc(functionId, index)
+}
+
+export func functionDebugLine(functionId: int, index: int) -> int {
+    return _reflect_function_debug_line(functionId, index)
+}
+
+export func functionDebugLocalCount(functionId: int) -> int {
+    return _reflect_function_debug_local_count(functionId)
+}
+
+export func functionDebugLocalName(functionId: int, index: int) -> string {
+    return _reflect_function_debug_local_name(functionId, index)
+}
+
+/// This is a bytecode-local type-table index, not a stable TypeId.
+export func functionDebugLocalTypeIndex(functionId: int, index: int) -> int {
+    return _reflect_function_debug_local_type_index(functionId, index)
+}
+
+/// Return the canonical cross-artifact TypeId for a retained debug local.
+export func functionDebugLocalTypeId(functionId: int, index: int) -> int {
+    return _reflect_function_debug_local_type_id(functionId, index)
+}
+
+export func functionDebugLocalSlot(functionId: int, index: int) -> int {
+    return _reflect_function_debug_local_slot(functionId, index)
+}
+
+export func functionDebugLocalStartPc(functionId: int, index: int) -> int {
+    return _reflect_function_debug_local_start_pc(functionId, index)
+}
+
+export func functionDebugLocalEndPc(functionId: int, index: int) -> int {
+    return _reflect_function_debug_local_end_pc(functionId, index)
+}
+
+/// Return the retained full-profile capture descriptors for a closure function.
+export func functionCaptureCount(functionId: int) -> int {
+    return _reflect_function_capture_count(functionId)
+}
+
+export func functionCaptureName(functionId: int, index: int) -> string {
+    return _reflect_function_capture_name(functionId, index)
+}
+
+export func functionCaptureTypeId(functionId: int, index: int) -> int {
+    return _reflect_function_capture_type_id(functionId, index)
+}
+
+export func functionArtifactId(functionId: int) -> int {
+    return _reflect_function_artifact_id(functionId)
+}
+
+export func functionArtifactIdentity(functionId: int) -> int {
+    return _reflect_function_artifact_identity(functionId)
+}
+
+export func functionIsCallable(functionId: int) -> bool {
+    return _reflect_function_is_callable(functionId)
+}
+
+/// Return the full-profile canonical call count for a function.
+export func functionCallCount(functionId: int) -> int {
+    return _reflect_function_call_count(functionId)
+}
+
+/// Return the full-profile canonical inclusive time in nanoseconds.
+export func functionTotalTimeNs(functionId: int) -> int {
+    return _reflect_function_total_time_ns(functionId)
+}
+
+/// Invoke a public exported callable with zero arguments. Validation and
+/// authorization failures return ReflectError as an any value.
+export func call0(callable: any) -> any {
+    return _reflect_call0(callable)
+}
+
+/// Invoke a public exported callable with one argument.
+export func call1(callable: any, value: any) -> any {
+    return _reflect_call1(callable, value)
+}
+
+/// Invoke a public exported callable with an explicit argument array. This is
+/// the general L3 path and preserves variadic argument packaging.
+export func call(callable: any, values: any) -> any {
+    return _reflect_call(callable, values)
+}
+
+/// Invoke a public method by owning type and declaration-ordered index.
+export func methodCall(typeId: int, index: int, receiver: any, values: any) -> any {
+    return _reflect_method_call(typeId, index, receiver, values)
+}
+
+export func functionVisibility(functionId: int) -> int {
+    return _reflect_function_visibility(functionId)
+}
+
+export func functionParameterCount(functionId: int) -> int {
+    return _reflect_function_parameter_count(functionId)
+}
+
+export func functionParameterName(functionId: int, index: int) -> string {
+    return _reflect_function_parameter_name(functionId, index)
+}
+
+export func functionParameterTypeId(functionId: int, index: int) -> int {
+    return _reflect_function_parameter_type_id(functionId, index)
+}
+
+export func functionParameterFlags(functionId: int, index: int) -> int {
+    return _reflect_function_parameter_flags(functionId, index)
+}
+
+/// Return the safe-literal default kind. 0 means no default; 1..5 are null,
+/// bool, int, float, and string respectively; 6 means unavailable.
+export func functionParameterDefaultKind(functionId: int, index: int) -> int {
+    return _reflect_function_parameter_default_kind(functionId, index)
+}
+
+/// Return the source line of a retained full-profile default expression.
+export func functionParameterDefaultSourceLine(functionId: int, index: int) -> int {
+    return _reflect_function_parameter_default_source_line(functionId, index)
+}
+
+/// Return the source column of a retained full-profile default expression.
+export func functionParameterDefaultSourceColumn(functionId: int, index: int) -> int {
+    return _reflect_function_parameter_default_source_column(functionId, index)
+}
+
+/// Return the source offset of a retained full-profile default expression.
+export func functionParameterDefaultSourceOffset(functionId: int, index: int) -> int {
+    return _reflect_function_parameter_default_source_offset(functionId, index)
+}
+
+/// Return the exclusive source offset of a retained full-profile default expression.
+export func functionParameterDefaultSourceEndOffset(functionId: int, index: int) -> int {
+    return _reflect_function_parameter_default_source_end_offset(functionId, index)
+}
+
+/// Return the active full-profile VJ frame count. Depth zero is the current frame.
+export func frameCount() -> int {
+    return _reflect_frame_count()
+}
+
+/// Return the canonical public FunctionId at a frame depth, or zero when unavailable.
+export func frameFunctionId(depth: int) -> int {
+    return _reflect_frame_function_id(depth)
+}
+
+/// Return the runtime function name at a frame depth, or an empty string when unavailable.
+export func frameName(depth: int) -> string {
+    return _reflect_frame_name(depth)
+}
+
+/// Return the retained source file for a frame depth, or an empty string when unavailable.
+export func frameSourceFile(depth: int) -> string {
+    return _reflect_frame_source_file(depth)
+}
+
+/// Return the active debug locals visible at a full-profile frame depth.
+export func frameLocalCount(depth: int) -> int {
+    return _reflect_frame_local_count(depth)
+}
+
+export func frameLocalName(depth: int, index: int) -> string {
+    return _reflect_frame_local_name(depth, index)
+}
+
+export func frameLocalValue(depth: int, index: int) -> any {
+    return _reflect_frame_local_value(depth, index)
+}
+
+/// Return the active closure captures for a full-profile frame depth.
+export func frameCaptureCount(depth: int) -> int {
+    return _reflect_frame_capture_count(depth)
+}
+
+export func frameCaptureName(depth: int, index: int) -> string {
+    return _reflect_frame_capture_name(depth, index)
+}
+
+export func frameCaptureValue(depth: int, index: int) -> any {
+    return _reflect_frame_capture_value(depth, index)
+}
+
+export func moduleByName(name: string) -> int {
+    return _reflect_module_by_name(name)
+}
+
+export func moduleOfType(typeId: int) -> int {
+    return _reflect_module_of_type(typeId)
+}
+
+export func moduleName(moduleId: int) -> string {
+    return _reflect_module_name(moduleId)
+}
+
+/// Return the compiler-owned source path when retained by the full profile.
+export func modulePath(moduleId: int) -> string {
+    return _reflect_module_path(moduleId)
+}
+
+/// Return leading `//!` or `/*! ... */` documentation retained by a full artifact.
+export func moduleDocumentation(moduleId: int) -> string {
+    return _reflect_module_documentation(moduleId)
+}
+
+/// Return the byte length of the embedded full-profile source snapshot.
+export func moduleSourceLength(moduleId: int) -> int {
+    return _reflect_module_source_length(moduleId)
+}
+
+/// Return the digest of the embedded full-profile source snapshot.
+export func moduleSourceIdentity(moduleId: int) -> int {
+    return _reflect_module_source_identity(moduleId)
+}
+
+/// Return a bounded half-open source slice; invalid ranges return an empty string.
+export func moduleSourceSlice(moduleId: int, start: int, end: int) -> string {
+    return _reflect_module_source_slice(moduleId, start, end)
+}
+
+export func moduleArtifactId(moduleId: int) -> int {
+    return _reflect_module_artifact_id(moduleId)
+}
+
+export func moduleArtifactIdentity(moduleId: int) -> int {
+    return _reflect_module_artifact_identity(moduleId)
+}
+
+export func moduleExportCount(moduleId: int) -> int {
+    return _reflect_module_export_count(moduleId)
+}
+
+export func moduleExportName(moduleId: int, index: int) -> string {
+    return _reflect_module_export_name(moduleId, index)
+}
+
+export func moduleExportOriginModule(moduleId: int, index: int) -> string {
+    return _reflect_module_export_origin_module(moduleId, index)
+}
+
+export func moduleExportOriginName(moduleId: int, index: int) -> string {
+    return _reflect_module_export_origin_name(moduleId, index)
+}
+
+export func moduleExportKind(moduleId: int, index: int) -> int {
+    return _reflect_module_export_kind(moduleId, index)
+}
+
+export func moduleExportTypeId(moduleId: int, index: int) -> int {
+    return _reflect_module_export_type_id(moduleId, index)
+}
+
+export func moduleExportFunctionId(moduleId: int, index: int) -> int {
+    return _reflect_module_export_function_id(moduleId, index)
+}

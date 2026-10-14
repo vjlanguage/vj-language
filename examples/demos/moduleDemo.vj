@@ -1,0 +1,63 @@
+/// Comprehensive Module Imports Demo
+/// Demonstrates the working module system functionality
+
+import std.math.{ PI, E, sqrt }
+import std.string.{ len }
+
+func main() {
+    println("=== VJ Module System Demo ===")
+    println("")
+    
+    // Test 1: Imported functions
+    println("Test 1: Imported Functions")
+    println("Calling println from std.io: Success!")
+    println("")
+    
+    // Test 2: Imported mathematical constants
+    println("Test 2: Mathematical Constants")
+    println("PI = " + str(PI))
+    println("E = " + str(E))
+    println("")
+    
+    // Test 3: Arithmetic with constants
+    println("Test 3: Arithmetic with Constants")
+    let piOverTwo = PI / 2.0
+    let sum = PI + E
+    let ratio = PI / E
+    
+    println("PI / 2 = " + str(piOverTwo))
+    println("PI + E = " + str(sum))
+    println("PI / E = " + str(ratio))
+    println("")
+    
+    // Test 4: Using imported functions with imported constants
+    println("Test 4: Using Functions with Constants")
+    let piSquared = PI * PI
+    let sqrtE = sqrt(E)
+    
+    println("PI * PI = " + str(piSquared))
+    println("sqrt(E) = " + str(sqrtE))
+    println("")
+    
+    // Test 5: String imports
+    println("Test 5: String Operations")
+    let message = "Hello, Module System!"
+    let msgLen = len(message)
+    
+    println("Message: " + message)
+    println("Length: " + str(msgLen))
+    println("")
+    
+    // Test 6: Variable assignment with imported constants
+    println("Test 6: Variable Assignment")
+    let x = PI
+    let y = E
+    let z = PI * E
+    
+    println("x = " + str(x))
+    println("y = " + str(y))
+    println("z = " + str(z))
+    println("")
+    
+    println("=== All Module Import Tests Passed ===")
+}

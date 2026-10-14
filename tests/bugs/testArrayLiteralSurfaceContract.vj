@@ -1,0 +1,18 @@
+func first(values: [int]) -> int {
+    return values[0];
+}
+
+func main() -> int {
+    let empty = [];
+    let singleton = [7];
+    let nested = [[1, 2], [], [3, 4]];
+    let callResult = first([11, 12]);
+    let tupleAdjacent = [(1,), (2,)];
+    assert(len(empty) == 0, "multiline empty array stays empty");
+    assert(len(singleton) == 1 && singleton[0] == 7, "multiline singleton keeps trailing comma");
+    assert(len(nested) == 3 && len(nested[1]) == 0, "nested arrays preserve empty child shape");
+    assert(nested[2][1] == 4, "nested trailing commas preserve values");
+    assert(callResult == 11, "multiline array is valid call argument");
+    assert(len(tupleAdjacent) == 2, "tuple literals remain distinct array elements");
+    return 0;
+}

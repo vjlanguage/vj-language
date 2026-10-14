@@ -1,0 +1,11 @@
+import io from "std.io"
+func main() -> int {
+    io.print("FORBIDDEN_UNIT_EFFECT")
+    return Counter::read(1)
+}
+struct Counter {
+    value: int
+    func read(self: Counter) -> int {
+        return self.value
+    }
+}

@@ -1,0 +1,15 @@
+import * as sourceNamespace from "./importedNamespaceWorkflowHelper"
+
+activity prepare() effect local {
+}
+
+activity publish() effect local {
+}
+
+func release() {
+    choose:
+        when sourceNamespace::isApproved():
+            prepare;
+        else:
+            publish;
+}

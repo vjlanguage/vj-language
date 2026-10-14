@@ -1,0 +1,13 @@
+type Getter = func() -> int
+
+async func seed() -> int { return 42 }
+
+async func makeGetter() -> Getter {
+    let value = await seed()
+    return () => value
+}
+
+async func main() -> int {
+    let getter = await makeGetter()
+    return getter()
+}

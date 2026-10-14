@@ -1,0 +1,69 @@
+import string from "std.string";
+
+export func postsListPath() -> string {
+    return "/api/posts";
+}
+
+export func postRoutePattern() -> string {
+    return "/api/posts/:slug";
+}
+
+export func pageRoutePattern() -> string {
+    return "/api/pages/:slug";
+}
+
+export func categoriesListPath() -> string {
+    return "/api/categories";
+}
+
+export func tagsListPath() -> string {
+    return "/api/tags";
+}
+
+export func searchPath() -> string {
+    return "/api/search";
+}
+
+export func archivePath() -> string {
+    return "/api/archive";
+}
+
+export func archiveYearRoutePattern() -> string {
+    return "/api/archive/:year";
+}
+
+export func archiveMonthRoutePattern() -> string {
+    return "/api/archive/:year/:month";
+}
+
+export func feedPath() -> string {
+    return "/api/feed";
+}
+
+export func metadataPath() -> string {
+    return "/api/metadata";
+}
+
+export func registeredGetRoutes() -> string {
+    mut routes = postsListPath();
+    routes = string.concat(routes, ", ");
+    routes = string.concat(routes, postRoutePattern());
+    routes = string.concat(routes, ", ");
+    routes = string.concat(routes, pageRoutePattern());
+    routes = string.concat(routes, ", ");
+    routes = string.concat(routes, categoriesListPath());
+    routes = string.concat(routes, ", ");
+    routes = string.concat(routes, tagsListPath());
+    routes = string.concat(routes, ", ");
+    routes = string.concat(routes, searchPath());
+    routes = string.concat(routes, ", ");
+    routes = string.concat(routes, archivePath());
+    routes = string.concat(routes, ", ");
+    routes = string.concat(routes, archiveYearRoutePattern());
+    routes = string.concat(routes, ", ");
+    routes = string.concat(routes, archiveMonthRoutePattern());
+    routes = string.concat(routes, ", ");
+    routes = string.concat(routes, feedPath());
+    routes = string.concat(routes, ", ");
+    return string.concat(routes, metadataPath());
+}

@@ -1,0 +1,30 @@
+import json from "std.json";
+
+struct Summary {
+    id: int,
+    title: string,
+}
+
+func main() -> int {
+    let items: [Summary] = [
+        Summary { id: 1, title: "Alpha" },
+        Summary { id: 2, title: "Beta" },
+    ];
+    let payload = {
+        items: items,
+        page: 1,
+        total: 2,
+    };
+    let encoded = json.stringifyValue(payload);
+    assert(encoded == "{\"items\":[{\"id\":1,\"title\":\"Alpha\"},{\"id\":2,\"title\":\"Beta\"}],\"page\":1,\"total\":2}",
+           "static JSON object defers aggregate value slots without changing wire bytes");
+
+    let decoded = json.parseValue(encoded);
+    assert(json.objectGetInt(decoded, "page") == 1,
+           "deferred aggregate payload keeps scalar fields readable");
+    assert(json.arrayLength(json.objectGetArray(decoded, "items")) == 2,
+           "deferred aggregate payload keeps array fields readable");
+    return 0;
+}
+
+main();

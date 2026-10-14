@@ -1,0 +1,116 @@
+/// Regression: VEJS parsing should produce a JSON-backed AST for text,
+/// output tags, includes, and nested control blocks.
+
+import json from "std/json";
+import string from "std/string";
+import template from "vj-express/template";
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    mut message = string.concat(label, " expected=");
+    message = string.concat(message, expected);
+    message = string.concat(message, " actual=");
+    message = string.concat(message, actual);
+    assert(actual == expected, message);
+}
+
+func expectIntEqual(label: string, actual: int, expected: int) -> void {
+    mut message = string.concat(label, " expected=");
+    message = string.concat(message, string.str(expected));
+    message = string.concat(message, " actual=");
+    message = string.concat(message, string.str(actual));
+    assert(actual == expected, message);
+}
+
+func testParserBuildsAstForTextAndOutput() -> void {
+    let result = template.templateParseString("<h1><%= title %></h1><div><%- bodyHtml %></div>");
+    expectTrue("text/output parse succeeds", result.ok);
+    expectIntEqual("text/output node count", len(result.nodes), 5);
+
+    let text0 = result.nodes[0];
+    expectEqual("first node kind", json.objectGetString(text0, "kind"), "text");
+    expectEqual("first node value", json.objectGetString(text0, "value"), "<h1>");
+
+    let escaped = result.nodes[1];
+    expectEqual("escaped node kind", json.objectGetString(escaped, "kind"), "output_escaped");
+    expectEqual("escaped node expression", json.objectGetString(escaped, "expression"), "title");
+
+    let raw = result.nodes[3];
+    expectEqual("raw node kind", json.objectGetString(raw, "kind"), "output_raw");
+    expectEqual("raw node expression", json.objectGetString(raw, "expression"), "bodyHtml");
+}
+
+func testParserBuildsNestedIfAndIncludeAst() -> void {
+    let templateText = "<% if hasPosts %><article><% include \"partials/postCard\" %></article><% end %>";
+    let result = template.templateParseString(templateText);
+    expectTrue("if/include parse succeeds", result.ok);
+    expectIntEqual("if/include top-level node count", len(result.nodes), 1);
+
+    let ifNode = result.nodes[0];
+    expectEqual("if node kind", json.objectGetString(ifNode, "kind"), "if");
+    expectEqual("if node condition", json.objectGetString(ifNode, "condition"), "hasPosts");
+
+    let children = json.objectGetArray(ifNode, "children");
+    expectIntEqual("if node child count", len(children), 3);
+
+    let includeNode = children[1];
+    expectEqual("include child kind", json.objectGetString(includeNode, "kind"), "include");
+    expectEqual("include child path", json.objectGetString(includeNode, "path"), "\"partials/postCard\"");
+}
+
+func testParserBuildsNestedForAndIfAst() -> void {
+    let templateText = "<% for post in posts %><% if post.isPublished %><%= post.title %><% end %><% end %>";
+    let result = template.templateParseString(templateText);
+    expectTrue("for/if parse succeeds", result.ok);
+    expectIntEqual("for/if top-level node count", len(result.nodes), 1);
+
+    let forNode = result.nodes[0];
+    expectEqual("for node kind", json.objectGetString(forNode, "kind"), "for");
+    expectEqual("for node item", json.objectGetString(forNode, "itemName"), "post");
+    expectEqual("for node iterable", json.objectGetString(forNode, "iterable"), "posts");
+
+    let forChildren = json.objectGetArray(forNode, "children");
+    expectIntEqual("for node child count", len(forChildren), 1);
+    let ifNode = forChildren[0];
+    expectEqual("nested if kind", json.objectGetString(ifNode, "kind"), "if");
+    expectEqual("nested if condition", json.objectGetString(ifNode, "condition"), "post.isPublished");
+}
+
+func testParserBuildsIncludeChainsInsideControlBlocks() -> void {
+    let templateText = "<% if hasPosts %><% include \"partials/header\" %><% include \"partials/postCard\" %><% end %>";
+    let result = template.templateParseString(templateText);
+    expectTrue("include chain parse succeeds", result.ok);
+    expectIntEqual("include chain top-level count", len(result.nodes), 1);
+
+    let ifNode = result.nodes[0];
+    let children = json.objectGetArray(ifNode, "children");
+    expectIntEqual("include chain child count", len(children), 2);
+    expectEqual("first include child path", json.objectGetString(children[0], "path"), "\"partials/header\"");
+    expectEqual("second include child path", json.objectGetString(children[1], "path"), "\"partials/postCard\"");
+}
+
+func testParserReportsUnexpectedEnd() -> void {
+    let result = template.templateParseString("<div><% end %></div>");
+    expectTrue("unexpected end parse fails", !result.ok);
+    expectEqual("unexpected end error code", result.errorCode, "UNEXPECTED_END");
+    expectIntEqual("unexpected end line", result.errorLine, 1);
+}
+
+func testParserReportsMissingEndForOpenBlocks() -> void {
+    let result = template.templateParseString("<% if hasPosts %><article>");
+    expectTrue("missing end parse fails", !result.ok);
+    expectEqual("missing end error code", result.errorCode, "MISSING_END");
+}
+
+func main() -> int {
+    testParserBuildsAstForTextAndOutput();
+    testParserBuildsNestedIfAndIncludeAst();
+    testParserBuildsNestedForAndIfAst();
+    testParserBuildsIncludeChainsInsideControlBlocks();
+    testParserReportsUnexpectedEnd();
+    testParserReportsMissingEndForOpenBlocks();
+    return 0;
+}

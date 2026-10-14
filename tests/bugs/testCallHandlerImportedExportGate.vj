@@ -1,0 +1,17 @@
+/// Regression: named dispatch should resolve exported handlers from imported modules
+/// without any module-scan compatibility fallback.
+
+import dispatch from "std.dispatch";
+import { importedPing } from "./call_handler_imported_export_helper_lib";
+
+func main() -> int {
+    let exists = dispatch.handlerExists("importedPing");
+    assert(exists, "imported exported handler is discoverable by name");
+
+    let ok = dispatch.tryNamedCall1("importedPing", 7);
+    assert(ok, "imported exported handler is callable by name");
+
+    let value = importedPing(7);
+    assert(value == 8, "imported exported handler keeps direct behavior");
+    return 0;
+}

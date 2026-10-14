@@ -1,0 +1,14 @@
+func increment(value: int) -> int {
+    return value + 1;
+}
+
+func doubleValue(value: int) -> int {
+    return value * 2;
+}
+
+activity consume(value: int) effect external;
+
+func release() {
+    input orderId: int;
+    consume(doubleValue(increment(orderId)));
+}

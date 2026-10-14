@@ -1,0 +1,13 @@
+import io from "std.io";
+import { rightValue } from "./orderRight.vj";
+import { leftValue } from "./orderLeft.vj";
+import { order } from "./orderShared.vj";
+
+func main() -> int {
+    if (order != 21) {
+        io.print("FAIL_GRAPH_INITIALIZATION");
+        return 1;
+    }
+    io.print("GRAPH_OWNER_PASS");
+    return 0;
+}

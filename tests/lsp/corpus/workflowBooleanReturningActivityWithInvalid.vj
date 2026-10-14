@@ -1,0 +1,7 @@
+activity produceBool(value: int) -> string effect external;
+
+activity consume(value: bool) effect external;
+
+func release() {
+    consume() with produceBool(2);
+}

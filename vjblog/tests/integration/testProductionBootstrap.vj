@@ -1,0 +1,61 @@
+import fs from "std.fs";
+import db from "std.db";
+import string from "std.string";
+import { BlogConfig } from "vjblog/config/app";
+import usersRepo from "vjblog/src/db/repositories/users";
+import schema from "vjblog/src/db/schema";
+
+export func runWithApplication(_app: any, config: BlogConfig) -> void {
+    let _ = config;
+    let dbPath = "/tmp/vjblog-production-bootstrap-contract.db";
+    let dbUrl = "sqlite:/tmp/vjblog-production-bootstrap-contract.db";
+    let _ = fs.delete(dbPath);
+
+    assert(
+        !schema.schemaBootstrapForEnvironment(dbUrl, "production", "", ""),
+        "production bootstrap rejects missing administrator credentials"
+    );
+    assert(
+        schema.schemaBootstrapForEnvironment(
+            dbUrl,
+            "production",
+            "release-admin",
+            "release-bootstrap-secret"
+        ),
+        "production bootstrap accepts explicit administrator credentials"
+    );
+
+    let releaseAdmin = usersRepo.findByUsername(dbUrl, "release-admin");
+    let passwordHash = releaseAdmin.password_hash;
+    assert(releaseAdmin.username == "release-admin", "configured administrator is created");
+    assert(usersRepo.verifyPassword(passwordHash, "release-bootstrap-secret"), "configured password uses bcrypt verification");
+    assert(usersRepo.findByUsername(dbUrl, "admin") == null, "production bootstrap does not create the default admin account");
+    assert(
+        !schema.schemaBootstrapForEnvironment(dbUrl, "production", "release-admin", "short"),
+        "production bootstrap rejects short administrator passwords"
+    );
+
+    let legacyDbPath = "/tmp/vjblog-password-migration-contract.db";
+    let legacyDbUrl = "sqlite:/tmp/vjblog-password-migration-contract.db";
+    let _ = fs.delete(legacyDbPath);
+    assert(
+        schema.schemaBootstrapForEnvironment(legacyDbUrl, "development", "", ""),
+        "legacy password migration fixture bootstraps"
+    );
+    let legacyConn = db.connect(legacyDbUrl);
+    assert(legacyConn >= 0, "legacy password migration fixture opens");
+    assert(
+        db.exec(legacyConn, "INSERT INTO users (username, password_hash, role) VALUES ('legacy-user', 'dev:legacy-password', 'editor')") >= 0,
+        "legacy password marker fixture is created"
+    );
+    let _ = db.close(legacyConn);
+    assert(
+        schema.schemaBootstrapForEnvironment(legacyDbUrl, "development", "", ""),
+        "schema bootstrap migrates legacy password markers"
+    );
+    let legacyUser = usersRepo.findByUsername(legacyDbUrl, "legacy-user");
+    let legacyHash = legacyUser.password_hash;
+    assert(string.startsWith(legacyHash, "$2"), "legacy password marker is replaced with bcrypt");
+    assert(usersRepo.verifyPassword(legacyHash, "legacy-password"), "migrated legacy password authenticates through bcrypt");
+    assert(!usersRepo.verifyPassword("dev:legacy-password", "legacy-password"), "regular authentication rejects legacy password markers");
+}

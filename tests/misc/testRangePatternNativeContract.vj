@@ -1,0 +1,42 @@
+enum RangeSignal {
+    Number(int),
+    Text(string),
+}
+
+func main() -> int {
+    let exclusiveInside = match 5 {
+        1..10 => 1,
+        _ => 0,
+    }
+    let exclusiveUpper = match 10 {
+        1..10 => -1,
+        _ => 2,
+    }
+    let inclusiveUpper = match 10 {
+        1..=10 => 3,
+        _ => 0,
+    }
+    let inclusiveLower = match 1 {
+        1..=10 => 4,
+        _ => 0,
+    }
+
+    let nested = RangeSignal::Number(6)
+    let nestedScore = match nested {
+        RangeSignal::Number(3..=6) => 6,
+        RangeSignal::Number(_) => 0,
+        _ => -1,
+    }
+    let guarded = match 6 {
+        3..=8 if true => 7,
+        _ => 0,
+    }
+
+    assert(exclusiveInside == 1, "exclusive range accepts interior values")
+    assert(exclusiveUpper == 2, "exclusive range rejects its upper endpoint")
+    assert(inclusiveUpper == 3, "inclusive range accepts its upper endpoint")
+    assert(inclusiveLower == 4, "inclusive range accepts its lower endpoint")
+    assert(nestedScore == 6, "variant payload preserves range matching")
+    assert(guarded == 7, "range pattern composes with a guard")
+    return 0
+}

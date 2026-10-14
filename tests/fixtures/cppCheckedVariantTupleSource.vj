@@ -1,0 +1,19 @@
+enum Value {
+    Empty,
+    Pair(bool, int, string),
+    Wrap(Record),
+}
+struct Record { number: int; }
+func number(value: Value) -> int {
+    match value {
+        Value::Pair(flag, number, text) => { return number; }
+        Value::Wrap(record) => { return record.number; }
+        Value::Empty => { return 0; }
+    }
+    return -1
+}
+func main() -> int {
+    let pair = Value::Pair(true, 20, "pair")
+    let record = Value::Wrap(Record { number: 22 })
+    return number(pair) + number(record) + number(Value::Empty)
+}

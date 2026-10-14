@@ -1,0 +1,9 @@
+activity normalizeFloats(value: any, extra: [float]) -> float effect local {
+    return extra[0];
+}
+
+func release() {
+    input measurements: [float];
+    map item in records as normalized:
+        normalizeFloats(item, measurements);
+}

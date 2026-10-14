@@ -1,0 +1,8 @@
+struct Tree {
+    value: int?,
+    children: [Tree?]?,
+}
+
+func release() {
+    publish Tree { value: 41, children: [null] } as published;
+}

@@ -1,0 +1,5 @@
+func main() -> int {
+    // Hard shutoff: bare any member access is forbidden (Phase 4 gate).
+    let a: any = { x: 1 }
+    return a.x
+}

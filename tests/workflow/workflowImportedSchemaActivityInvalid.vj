@@ -1,0 +1,8 @@
+import { ImportedCustomer as Customer } from "./importedCustomerSchema"
+
+activity normalizeCustomer(customer: Customer) -> Customer effect external;
+
+func release() {
+    input customer: int;
+    normalizeCustomer(customer);
+}

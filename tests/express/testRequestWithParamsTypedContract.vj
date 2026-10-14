@@ -1,0 +1,43 @@
+/// Regression: request param rebuilding should stay on native object or typed
+/// RequestParam[] state, not raw string JSON field walks.
+
+import json from "std/json";
+import jsonValue from "std/jsonValue";
+import { RequestParam, createRequest, getParam, withParamPairs, withParamsValue } from "vj-express/request";
+
+func assertTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func makeHttpEvent(path: string) -> string {
+    return "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"" + path + "\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}";
+}
+
+func main() -> int {
+    let req0 = createRequest(json.parseObject(makeHttpEvent("/users/u42")));
+
+    let nativeParams = json.object();
+    let _ = json.objectSet(nativeParams, "userId", "u42");
+    let _ = json.objectSet(nativeParams, "orgId", "acme");
+    let _ = json.objectSet(nativeParams, "teamId", "core");
+    let req1 = withParamsValue(req0, nativeParams);
+    assertTrue("withParamsValue accepts native JSON object params", getParam(req1, "userId") == "u42");
+    assertTrue("withParamsValue maps second param through typed getter path", getParam(req1, "orgId") == "acme");
+    assertTrue("withParamsValue keeps later native param", getParam(req1, "teamId") == "core");
+
+    let typedPairs = [
+        RequestParam { name: "first", value: "one" },
+        RequestParam { name: "second", value: "two" }
+    ];
+    let req2 = withParamPairs(req0, typedPairs);
+    assertTrue("withParamPairs accepts typed RequestParam array", getParam(req2, "second") == "two");
+
+    let eventValue = json.parseValue(makeHttpEvent("/users/u42"));
+    let req3 = createRequest(jsonValue.fromAny(eventValue));
+    assertTrue("createRequest reuses parsed native event object", req3.path == "/users/u42");
+
+    let req4 = createRequest([]);
+    assertTrue("createRequest safe-read path tolerates non-object event", req4.path == "");
+    assertTrue("createRequest safe-read path defaults missing ids", req4.connId == 0 && req4.serverId == 0);
+    return 0;
+}

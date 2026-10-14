@@ -1,0 +1,78 @@
+/// Verify that a URL-owned database pool supports the asynchronous integer-pair query.
+
+import db from "std.db"
+import task from "std.task"
+import { Option } from "std.result"
+
+async func main() -> int {
+    let url = "sqlite:/tmp/vj-db-url-pair-async-test.sqlite"
+    let conn: int = db.connect(url)
+    assert(conn >= 0, "file-backed SQLite connection must open")
+    let setupTask: any = db.execAsync(
+        conn, "CREATE TABLE IF NOT EXISTS url_pair_items (value TEXT)")
+    assert(task.isTask(setupTask), "async setup must return a task")
+    let setupResult: any = await setupTask
+    assert(setupResult as int >= 0, "async setup must complete")
+    let insertTask: any = db.execAsync(
+        conn, "INSERT INTO url_pair_items (value) VALUES ('URL_PAIR_ASYNC_OK')")
+    let insertResult: any = await insertTask
+    assert(insertResult as int >= 0, "async insert must complete")
+
+    let queryTask: any = db.queryUrlParamsI64PairAsync(
+        url,
+        "SELECT value FROM url_pair_items WHERE rowid > ? AND rowid <= ? ORDER BY rowid DESC LIMIT 1",
+        0,
+        100)
+    assert(task.isTask(queryTask), "URL pair query must return a task")
+    let result: any = await queryTask
+    assert(result as int >= 0, "URL pair query must resolve a result handle")
+    assert(db.next(result as int), "URL pair query must return a row")
+    assert(db.getStr(result as int, 0) == "URL_PAIR_ASYNC_OK",
+           "URL pair query must observe the async write")
+    assert(db.resultFree(result as int), "URL pair result must be released")
+
+    let directQueryTask: any = db.queryUrlAsync(
+        url,
+        "SELECT value FROM url_pair_items ORDER BY rowid DESC LIMIT 1")
+    assert(task.isTask(directQueryTask), "URL query must return a task")
+    let directResult: any = await directQueryTask
+    assert(directResult as int >= 0, "URL query must resolve a result handle")
+    assert(db.next(directResult as int), "URL query must return a row")
+    assert(db.getStr(directResult as int, 0) == "URL_PAIR_ASYNC_OK",
+           "URL query must observe the async write")
+    match db.getStrResult(directResult as int, 0) {
+        Option::Some(value) => {
+            assert(value == "URL_PAIR_ASYNC_OK",
+                   "checked URL query result must observe the async write")
+        }
+        _ => {
+            assert(false, "checked URL query result must preserve detached text")
+        }
+    }
+    assert(db.resultFree(directResult as int), "URL query result must be released")
+
+    let paramsTask: any = db.queryUrlParamsAsync(
+        url,
+        "SELECT value FROM url_pair_items WHERE rowid > ? ORDER BY rowid DESC LIMIT 1",
+        [0])
+    assert(task.isTask(paramsTask), "URL parameterized query must return a task")
+    let paramsResult: any = await paramsTask
+    assert(paramsResult as int >= 0,
+           "URL parameterized query must resolve a result handle")
+    assert(db.next(paramsResult as int),
+           "URL parameterized query must return a row")
+    assert(db.getStr(paramsResult as int, 0) == "URL_PAIR_ASYNC_OK",
+           "URL parameterized query must preserve detached text")
+    assert(db.resultFree(paramsResult as int),
+           "URL parameterized result must be released")
+    assert(task.close(setupTask), "setup task must close")
+    assert(task.close(insertTask), "insert task must close")
+    assert(task.close(queryTask), "query task must close")
+    assert(task.close(directQueryTask), "URL query task must close")
+    assert(task.close(paramsTask), "URL parameterized query task must close")
+    assert(db.close(conn), "connection must close")
+    println("DB_URL_PAIR_ASYNC_OK")
+    return 0
+}
+
+main()

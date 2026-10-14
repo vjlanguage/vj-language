@@ -1,0 +1,7 @@
+export struct Item { value: int; }
+
+export func items() -> [Item] {
+    mut result: [Item] = [];
+    result.append(Item { value: 42 });
+    return result;
+}

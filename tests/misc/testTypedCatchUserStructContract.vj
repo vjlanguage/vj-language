@@ -1,0 +1,26 @@
+struct CustomError {
+    code: int,
+}
+
+struct OtherError {
+    code: int,
+}
+
+func main() -> int {
+    let mut observed = 0;
+    let error = CustomError { code: 7 };
+    try {
+        throw error;
+    }
+    catch(other: OtherError) {
+        observed = 10;
+    }
+    catch(caught: CustomError) {
+        if caught.code == 7 {
+            observed = 20;
+        }
+    }
+    assert(observed == 20,
+           "typed catch selects the matching user struct and preserves its fields")
+    return 0;
+}

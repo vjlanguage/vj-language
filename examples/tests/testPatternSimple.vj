@@ -1,0 +1,31 @@
+// Simple test for pattern variable binding
+fn test1() {
+    let x = match 42 {
+        y => y * 2
+    };
+    print(x);  // Should print 84
+}
+
+fn test2() {
+    let x = match 100 {
+        50 => 1,
+        z => z + 10
+    };
+    print(x);  // Should print 110
+}
+
+fn test3() {
+    let result = match 5 {
+        n => n
+    };
+    print(result);  // Should print 5
+}
+
+fn main() {
+    print("Test 1:");
+    test1();
+    print("Test 2:");
+    test2();
+    print("Test 3:");
+    test3();
+}

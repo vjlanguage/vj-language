@@ -1,0 +1,20 @@
+/// P4-03: a linear native async body resumes from a heap continuation.
+
+import eventLoop from "std.eventLoop";
+import promise from "std.promise";
+import task from "std.task";
+
+async func stacklessProbe() -> int {
+    let base = 5;
+    let _ = await task.timer(0);
+    return base + 2;
+}
+
+func main() -> int {
+    let p = stacklessProbe();
+    assert(promise.isPromise(p), "stackless async must return a Promise");
+    eventLoop.drainUntilIdle();
+    assert(promise.result(p) == 7, "stackless async result");
+    println("NATIVE_STACKLESS_ASYNC_OK");
+    return 0;
+}

@@ -1,0 +1,28 @@
+import { createRequest, getHeader } from "express/request";
+import json from "std.json";
+import env from "std.env";
+
+func lookupRepeatedly() -> int {
+    let req = createRequest(json.parseObject("{\"method\":\"GET\",\"uri\":\"/\",\"headers\":{\"host\":\"example.test\",\"content-type\":\"application/json\",\"X-Custom\":\"mixed\",\"x-empty\":\"\"}}"));
+    let mode = env.get("VJ_HEADER_LOOKUP_CASE");
+    mut name = "host";
+    mut expected = "example.test";
+    if mode == "mixed" { name = "x-custom"; expected = "mixed"; }
+    else if mode == "missing" { name = "x-absent"; expected = ""; }
+    else if mode == "empty" { name = "x-empty"; expected = ""; }
+    else { assert(mode == "direct", "known lookup case"); }
+    let count = env.get("VJ_HEADER_LOOKUP_ROUNDS");
+    mut rounds = 2000;
+    if count == "4000" { rounds = 4000; }
+    else { assert(count == "2000", "known repetition count"); }
+    for i in 0..rounds {
+        assert(getHeader(req, name) == expected, "header lookup preserves result");
+    }
+    return 0;
+}
+
+func main() -> int {
+    return lookupRepeatedly();
+}
+
+main();

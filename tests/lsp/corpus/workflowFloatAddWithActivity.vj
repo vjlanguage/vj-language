@@ -1,0 +1,6 @@
+activity consume(value: float) effect external;
+
+func release() {
+    input ratio: float;
+    consume() with (ratio + 1.5);
+}

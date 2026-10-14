@@ -1,0 +1,2 @@
+func unused() -> string { return _vjCryptoSha256Hex("secret"); }
+func main() -> int { return 0; }

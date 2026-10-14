@@ -1,0 +1,48 @@
+import { Holder, Outer, makeHolder, makeIntHolder, makeNestedIntHolder, makeNestedNullableHolder } from "./importedGenericInterfaceFieldModuleHelper"
+
+type OuterOrInt = Outer<int> | int;
+type NullableOuterOrInt = Outer<int?> | int;
+
+func main() -> int {
+    let holder: Holder<int?> = makeHolder();
+    let dynamic: any = holder;
+    let recovered: Holder<int?> = dynamic as Holder<int?>;
+    assert(recovered.counter.apply(null) == null,
+           "imported generic interface field should preserve dispatch across any");
+    let intHolder: Holder<int> = makeIntHolder();
+    let intDynamic: any = intHolder;
+    let intRecovered: Holder<int> = intDynamic as Holder<int>;
+    assert(intRecovered.counter.apply(8) == 8,
+           "imported non-null generic interface field should preserve dispatch across any");
+    let outer: Outer<int> = makeNestedIntHolder();
+    let outerDynamic: any = outer;
+    let outerRecovered: Outer<int> = outerDynamic as Outer<int>;
+    assert(outerRecovered.holder.counter.apply(13) == 13,
+           "nested imported generic interface field should preserve dispatch across any");
+    let outerUnion: OuterOrInt = outer;
+    let unionDynamic: any = outerUnion;
+    let unionRecovered: OuterOrInt = unionDynamic as OuterOrInt;
+    let unionResult = match unionRecovered {
+        Outer(value) => value.holder.counter.apply(21) == 21,
+        int(number) => false,
+        _ => false,
+    };
+    assert(unionResult,
+           "nested imported generic interface union recovery should preserve dispatch");
+    let nullableOuter: Outer<int?> = makeNestedNullableHolder();
+    let nullableOuterDynamic: any = nullableOuter;
+    let nullableOuterRecovered: Outer<int?> = nullableOuterDynamic as Outer<int?>;
+    assert(nullableOuterRecovered.holder.counter.apply(null) == null,
+           "nested imported nullable generic interface field should preserve null dispatch");
+    let nullableUnion: NullableOuterOrInt = nullableOuter;
+    let nullableUnionDynamic: any = nullableUnion;
+    let nullableUnionRecovered: NullableOuterOrInt = nullableUnionDynamic as NullableOuterOrInt;
+    let nullableUnionResult = match nullableUnionRecovered {
+        Outer(value) => value.holder.counter.apply(null) == null,
+        int(number) => false,
+        _ => false,
+    };
+    assert(nullableUnionResult,
+           "nested imported nullable generic interface union recovery should preserve dispatch");
+    return 0;
+}

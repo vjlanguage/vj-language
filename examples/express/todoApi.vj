@@ -1,0 +1,276 @@
+/// VJ Express - Complete TODO API Example
+///
+/// A complete TODO API demonstrating:
+/// - CRUD operations with JSON
+/// - Query filtering
+/// - Route params
+/// - In-memory data storage
+///
+/// Usage:
+///   vj run examples/express/todoApi.vj
+///
+/// API Endpoints:
+///   GET    /                 - API info
+///   GET    /api/todos        - List all todos
+///   GET    /api/todos?status=pending   - Filter pending todos
+///   GET    /api/todos?status=completed - Filter completed todos
+///   GET    /api/todos/:id    - Get todo by ID
+///   POST   /api/todos        - Create new todo
+///   PUT    /api/todos/:id    - Update todo
+///   PUT    /api/todos/:id/toggle - Toggle completion
+///   DELETE /api/todos/:id    - Delete todo
+
+import string from "std/string";
+import json from "std/json";
+import {
+    App,
+    createApp,
+    deleteRoute,
+    getRoute,
+    postRoute,
+    putRoute,
+} from "vj-express/mod";
+import { getBodyValue, getParam, getQuery, Request } from "vj-express/request";
+import { Response, sendJson, setStatus } from "vj-express/response";
+import { run } from "vj-express/appServer";
+
+mut todos: any = json.array();
+mut nextId = 1;
+
+func errorBody(message: string) -> any {
+    let body = json.object();
+    let _ = json.objectSet(body, "error", message);
+    return body;
+}
+
+func buildTodo(id: int, title: string, completed: bool) -> any {
+    let todo = json.object();
+    let _ = json.objectSet(todo, "id", id);
+    let _ = json.objectSet(todo, "title", title);
+    let _ = json.objectSet(todo, "completed", completed);
+    return todo;
+}
+
+func seedTodos() -> void {
+    todos = json.array();
+    let _ = json.arrayPushValue(todos, buildTodo(1, "Learn VJ programming", false));
+    let _ = json.arrayPushValue(todos, buildTodo(2, "Build a web server", false));
+    let _ = json.arrayPushValue(todos, buildTodo(3, "Create REST API", false));
+    nextId = 4;
+}
+
+func todoCount() -> int {
+    return json.arrayLength(todos);
+}
+
+func todoAt(index: int) -> any {
+    return json.arrayGetValue(todos, index);
+}
+
+func todoTitle(todo: any) -> string {
+    return json.objectGetString(todo, "title");
+}
+
+func todoCompleted(todo: any) -> bool {
+    return json.objectGetBool(todo, "completed");
+}
+
+func findTodoIndex(idText: string) -> int {
+    mut i = 0;
+    while i < todoCount() {
+        let todo = todoAt(i);
+        if string.str(json.objectGetInt(todo, "id")) == idText {
+            return i;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+func rebuildWithoutIndex(skipIndex: int) -> any {
+    let rebuilt = json.array();
+    mut i = 0;
+    while i < todoCount() {
+        if i != skipIndex {
+            let todo = todoAt(i);
+            let _ = json.arrayPushValue(rebuilt, todo);
+        }
+        i = i + 1;
+    }
+    return rebuilt;
+}
+
+func rebuildWithReplacement(targetIndex: int, replacement: any) -> any {
+    let rebuilt = json.array();
+    mut i = 0;
+    while i < todoCount() {
+        if i == targetIndex {
+            let _ = json.arrayPushValue(rebuilt, replacement);
+        } else {
+            let todo = todoAt(i);
+            let _ = json.arrayPushValue(rebuilt, todo);
+        }
+        i = i + 1;
+    }
+    return rebuilt;
+}
+
+func filteredTodos(status: string) -> any {
+    if string.len(status) == 0 {
+        return todos;
+    }
+
+    let rebuilt = json.array();
+    mut i = 0;
+    while i < todoCount() {
+        let todo = todoAt(i);
+        let completed = todoCompleted(todo);
+        if status == "completed" && completed {
+            let _ = json.arrayPushValue(rebuilt, todo);
+        } else if status == "pending" && !completed {
+            let _ = json.arrayPushValue(rebuilt, todo);
+        }
+        i = i + 1;
+    }
+    return rebuilt;
+}
+
+func handleRoot(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let body = json.object();
+    let _ = json.objectSet(body, "name", "VJ TODO API");
+    let _ = json.objectSet(body, "version", "1.0.0");
+    let _ = json.objectSet(body, "status", "ready");
+    sendJson(res, body);
+}
+
+func handleListTodos(req: Request, res: Response) -> void {
+    let status = getQuery(req, "status");
+    sendJson(res, filteredTodos(status));
+}
+
+func handleGetTodo(req: Request, res: Response) -> void {
+    let idText = getParam(req, "id");
+    let index = findTodoIndex(idText);
+    if index < 0 {
+        let missing = setStatus(res, 404);
+        sendJson(missing, errorBody("Todo not found"));
+        return;
+    }
+
+    sendJson(res, todoAt(index));
+}
+
+func handleCreateTodo(req: Request, res: Response) -> void {
+    let bodyValue = getBodyValue(req);
+    mut title = json.objectGetString(bodyValue, "title");
+
+    if string.len(title) == 0 {
+        let invalid = setStatus(res, 400);
+        sendJson(invalid, errorBody("Title is required"));
+        return;
+    }
+
+    let todo = buildTodo(nextId, title, false);
+    let _ = json.arrayPushValue(todos, todo);
+    nextId = nextId + 1;
+
+    let created = setStatus(res, 201);
+    sendJson(created, todo);
+}
+
+func handleUpdateTodo(req: Request, res: Response) -> void {
+    let idText = getParam(req, "id");
+    let index = findTodoIndex(idText);
+    if index < 0 {
+        let missing = setStatus(res, 404);
+        sendJson(missing, errorBody("Todo not found"));
+        return;
+    }
+
+    let existing = todoAt(index);
+    let bodyValue = getBodyValue(req);
+    mut title = json.objectGetString(bodyValue, "title");
+    let hasCompleted = json.objectHas(bodyValue, "completed");
+
+    if string.len(title) == 0 {
+        title = todoTitle(existing);
+    }
+
+    mut completed = todoCompleted(existing);
+    if hasCompleted {
+        completed = json.objectGetBool(bodyValue, "completed");
+    }
+
+    let updated = buildTodo(json.objectGetInt(existing, "id"), title, completed);
+    todos = rebuildWithReplacement(index, updated);
+    sendJson(res, updated);
+}
+
+func handleToggleTodo(req: Request, res: Response) -> void {
+    let idText = getParam(req, "id");
+    let index = findTodoIndex(idText);
+    if index < 0 {
+        let missing = setStatus(res, 404);
+        sendJson(missing, errorBody("Todo not found"));
+        return;
+    }
+
+    let existing = todoAt(index);
+    let toggled = buildTodo(json.objectGetInt(existing, "id"), todoTitle(existing), !todoCompleted(existing));
+    todos = rebuildWithReplacement(index, toggled);
+    sendJson(res, toggled);
+}
+
+func handleDeleteTodo(req: Request, res: Response) -> void {
+    let idText = getParam(req, "id");
+    let index = findTodoIndex(idText);
+    if index < 0 {
+        let missing = setStatus(res, 404);
+        sendJson(missing, errorBody("Todo not found"));
+        return;
+    }
+
+    let deleted = todoAt(index);
+    todos = rebuildWithoutIndex(index);
+    sendJson(res, deleted);
+}
+
+func buildApp() -> App {
+    let app = createApp();
+    let app2 = getRoute(app, "/", handleRoot);
+    let app3 = getRoute(app2, "/api/todos", handleListTodos);
+    let app4 = getRoute(app3, "/api/todos/:id", handleGetTodo);
+    let app5 = postRoute(app4, "/api/todos", handleCreateTodo);
+    let app6 = putRoute(app5, "/api/todos/:id", handleUpdateTodo);
+    let app7 = putRoute(app6, "/api/todos/:id/toggle", handleToggleTodo);
+    return deleteRoute(app7, "/api/todos/:id", handleDeleteTodo);
+}
+
+func main() -> void {
+    print("=== VJ TODO API ===");
+    print("");
+
+    seedTodos();
+
+    print("Loaded 3 sample todos");
+    print("");
+    print("Endpoints:");
+    print("  GET    /                     -> API info");
+    print("  GET    /api/todos            -> List all todos");
+    print("  GET    /api/todos?status=pending   -> Filter pending todos");
+    print("  GET    /api/todos?status=completed -> Filter completed todos");
+    print("  GET    /api/todos/:id        -> Get todo by ID");
+    print("  POST   /api/todos            -> Create new todo");
+    print("  PUT    /api/todos/:id        -> Update todo");
+    print("  PUT    /api/todos/:id/toggle -> Toggle completion");
+    print("  DELETE /api/todos/:id        -> Delete todo");
+    print("");
+    print("Server listening at http://localhost:3000");
+    print("Press Ctrl+C to stop");
+    print("");
+
+    run(buildApp(), 3000);
+}
+
+main();

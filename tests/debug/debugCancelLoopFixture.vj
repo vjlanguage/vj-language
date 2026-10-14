@@ -1,0 +1,9 @@
+func main() -> int {
+    mut i = 0;
+    // Break before the long loop so cancel can interrupt a running continue.
+    let ready = i;
+    while (i < 2000000000) {
+        i = i + 1;
+    }
+    return i + ready;
+}

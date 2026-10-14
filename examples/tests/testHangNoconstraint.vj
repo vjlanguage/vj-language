@@ -1,0 +1,12 @@
+// Test - struct referencing interface that exists
+interface Comparable {
+    compare: func(other: int) -> int;
+}
+
+struct Box<T> {
+    value: T;
+}
+
+func main() {
+    println("OK");
+}

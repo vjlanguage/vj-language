@@ -1,0 +1,48 @@
+/// Minimal aggregate fixture for mod-route crash isolation.
+
+import { App as _App, createApp as _createApp } from "vj-express/app";
+import { getRoute as _getRoute } from "vj-express/appRoutes";
+import { dispatchRequest as _dispatchRequest } from "vj-express/appServer";
+import { sendJson as _sendJson } from "vj-express/response";
+
+export type App = _App;
+
+export struct Request {
+    method: string,
+    path: string,
+    query: string,
+    body: string,
+    headers: string,
+    connId: int,
+    serverId: int,
+    params: string,
+    ip: string,
+    hostname: string,
+    protocol: string,
+    secure: bool,
+    originalUrl: string
+}
+
+export struct Response {
+    serverId: int,
+    connId: int,
+    statusCode: int,
+    headers: string,
+    sent: bool
+}
+
+export func createApp() -> App {
+    return _createApp();
+}
+
+export func getRoute(app: App, path: string, handler: func(Request, Response) -> void) -> App {
+    return _getRoute(app, path, handler);
+}
+
+export func dispatchRequest(app: App, eventJson: string) -> bool {
+    return _dispatchRequest(app, eventJson);
+}
+
+export func sendJson(res: Response, data: any) -> bool {
+    return _sendJson(res, data);
+}

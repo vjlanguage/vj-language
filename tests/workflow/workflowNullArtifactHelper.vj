@@ -1,0 +1,7 @@
+func makeNull(value: int) -> null {
+    return null;
+}
+
+func release() {
+    artifact packaged from makeNull(41);
+}

@@ -1,0 +1,220 @@
+/// Real-listener fixture for automatic native lowering of an ordinary RouteHandler.
+import express from "vj-express/mod";
+import json from "std/json";
+import env from "std/env";
+import string from "std/string";
+import { Request, getBody, getBodyValue, getCookie, getHeader, getParam, getQuery, getQueryPositiveInt, getRequestId } from "vj-express/request";
+import { Response, sendJson, sendText, setHeader, setStatus } from "vj-express/response";
+import { run } from "vj-express/appServer";
+import { addRouteFn } from "vj-express/router";
+import { withApiTransportHeaders } from "vjblog/src/api/transport";
+
+func staticText(req: Request, res: Response) -> void {
+    let _ = sendText(res, "automatic native route");
+}
+
+func staticJson(req: Request, res: Response) -> void {
+    let payload = json.object();
+    let _ = json.objectSet(payload, "status", "ok");
+    let _ = json.objectSet(payload, "source", "automatic native route");
+    let _ = sendJson(res, payload);
+}
+
+func staticJsonWithPathRead(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let payload = json.object();
+    let _ = json.objectSet(payload, "status", "ok");
+    let _ = sendJson(res, payload);
+}
+
+func staticJsonCreated(req: Request, res: Response) -> void {
+    let payload = json.object();
+    let _ = json.objectSet(payload, "status", "created");
+    let created = setHeader(setStatus(res, 201), "X-Shape-Plan", "status-and-header");
+    let _ = sendJson(created, payload);
+}
+
+func staticJsonLiteral(req: Request, res: Response) -> void {
+    let _ = sendJson(res, { status: "literal", path: req.path });
+}
+
+func requestPath(req: Request, res: Response) -> void {
+    let _ = res.connId;
+    let _ = sendText(res, req.path);
+}
+
+func requestHeader(req: Request, res: Response) -> void {
+    let _ = sendText(res, getHeader(req, "X-Trace-Id"));
+}
+
+func aggregateFallback(req: Request, res: Response) -> void {
+    let message = "aggregate fallback";
+    let _ = sendText(res, message);
+}
+
+func mountedRouteContext(req: Request, res: Response) -> void {
+    let _ = sendJson(res, { baseUrl: req.baseUrl, routePath: req.routePath });
+}
+
+func tailParam(req: Request, res: Response) -> void {
+    let payload = json.object();
+    let _ = json.objectSet(payload, "id", getParam(req, "id"));
+    let _ = json.objectSet(payload, "status", "ok");
+    let _ = sendJson(res, payload);
+}
+
+func mismatchedTailParam(req: Request, res: Response) -> void {
+    let payload = json.object();
+    let _ = json.objectSet(payload, "value", getParam(req, "other"));
+    let _ = sendJson(res, payload);
+}
+
+func combinedJsonShape(req: Request, res: Response) -> void {
+    let payload = json.object();
+    let _ = json.objectSet(payload, "status", "ok");
+    let _ = json.objectSet(payload, "name", json.objectGetString(getBodyValue(req), "name"));
+    let _ = json.objectSet(payload, "id", getParam(req, "id"));
+    let _ = json.objectSet(payload, "path", req.path);
+    let _ = json.objectSet(payload, "trace", getHeader(req, "X-Trace-Id"));
+    let _ = sendJson(res, payload);
+}
+
+func bodyJsonCreated(req: Request, res: Response) -> void {
+    let payload = json.object();
+    let _ = json.objectSet(payload, "name", json.objectGetString(getBodyValue(req), "name"));
+    let _ = sendJson(setStatus(res, 202), payload);
+}
+
+func tailJsonCreated(req: Request, res: Response) -> void {
+    let payload = json.object();
+    let _ = json.objectSet(payload, "id", getParam(req, "id"));
+    let _ = sendJson(setStatus(res, 203), payload);
+}
+
+func queryJson(req: Request, res: Response) -> void {
+    let _ = sendJson(res, {
+        query: getQuery(req, "q"),
+        directQuery: json.objectGetString(req.queryParams, "q"),
+        genericQuery: json.text(json.objectGet(req.queryParams, "q")),
+        queryParamsType: json.nodeType(req.queryParams),
+        rawQuery: req.query,
+        limit: getQueryPositiveInt(req, "limit", 10)
+    });
+}
+
+func testPort() -> int {
+    let raw = string.trim(env.get("VJ_TEST_HTTP_PORT"));
+    if string.len(raw) == 0 {
+        return 39226;
+    }
+    mut value = 0;
+    let digits = "0123456789";
+    mut index = 0;
+    while index < string.len(raw) {
+        let digit = string.indexOf(digits, string.substring(raw, index, index + 1));
+        if digit < 0 {
+            return 39226;
+        }
+        value = value * 10 + digit;
+        index = index + 1;
+    }
+    if value <= 0 || value > 65535 {
+        return 39226;
+    }
+    return value;
+}
+
+func requestIdJson(req: Request, res: Response) -> void {
+    let _ = sendJson(res, { requestId: getRequestId(req) });
+}
+
+func bodyJson(req: Request, res: Response) -> void {
+    let _ = sendJson(res, { body: getBody(req) });
+}
+
+func cookieJson(req: Request, res: Response) -> void {
+    let _ = sendJson(res, { session: getCookie(req, "session") });
+}
+
+func methodJson(req: Request, res: Response) -> void {
+    let _ = sendJson(res, { method: req.method });
+}
+
+func scalarJson(req: Request, res: Response) -> void {
+    let _ = sendJson(res, { count: 42, enabled: true, disabled: false });
+}
+
+func typedBodyJson(req: Request, res: Response) -> void {
+    let payload = json.object();
+    let bodyValue = getBodyValue(req);
+    let _ = json.objectSet(payload, "count", json.objectGetInt(bodyValue, "count"));
+    let _ = json.objectSet(payload, "enabled", json.objectGetBool(bodyValue, "enabled"));
+    sendJson(res, payload);
+}
+
+func apiHeadersJson(req: Request, res: Response) -> void {
+    let _ = sendJson(withApiTransportHeaders(res), {
+        status: "api-headers",
+        path: req.path,
+    });
+}
+
+func forwardedJsonTarget(req: Request, res: Response) -> void {
+    let _ = sendJson(res, { status: "forwarded", path: req.path });
+}
+
+func forwardedJson(req: Request, res: Response) -> void {
+    forwardedJsonTarget(req, res);
+}
+
+func forwardedJsonOuter(req: Request, res: Response) -> void {
+    forwardedJson(req, res);
+}
+
+func forwardedJsonTargetWithExtra(req: Request, res: Response, extra: string) -> void {
+    let _ = extra;
+    let _ = sendJson(res, { status: "forwarded", path: req.path });
+}
+
+func forwardedJsonExtra(req: Request, res: Response) -> void {
+    forwardedJsonTargetWithExtra(req, res, "unexpected");
+}
+
+func forwardedJsonAliases(req: Request, res: Response) -> void {
+    let requestAlias = req;
+    let responseAlias = res;
+    forwardedJsonTarget(requestAlias, responseAlias);
+}
+
+func main() {
+    mut app = express.createApp();
+    let mountedRouter = addRouteFn(express.createRouter(), "GET", "/mounted", mountedRouteContext);
+    app = express.appUseRouter(app, "/api", mountedRouter);
+    app = express.postRoute(app, "/automatic", staticText);
+    app = express.postRoute(app, "/automatic-json", staticJson);
+    app = express.postRoute(app, "/request-path", requestPath);
+    app = express.postRoute(app, "/request-header", requestHeader);
+    app = express.getRoute(app, "/automatic-get", staticText);
+    app = express.getRoute(app, "/automatic-json-get", staticJsonWithPathRead);
+    app = express.postRoute(app, "/automatic-json-created", staticJsonCreated);
+    app = express.getRoute(app, "/automatic-json-literal", staticJsonLiteral);
+    app = express.getRoute(app, "/fallback", aggregateFallback);
+    app = express.getRoute(app, "/items/:id", tailParam);
+    app = express.getRoute(app, "/mismatch/:id", mismatchedTailParam);
+    app = express.postRoute(app, "/combined/:id", combinedJsonShape);
+    app = express.postRoute(app, "/body-created", bodyJsonCreated);
+    app = express.getRoute(app, "/tail-created/:id", tailJsonCreated);
+    app = express.getRoute(app, "/query-json", queryJson);
+    app = express.getRoute(app, "/request-id-json", requestIdJson);
+    app = express.postRoute(app, "/body-json", bodyJson);
+    app = express.getRoute(app, "/cookie-json", cookieJson);
+    app = express.getRoute(app, "/method-json", methodJson);
+    app = express.getRoute(app, "/scalar-json", scalarJson);
+    app = express.postRoute(app, "/typed-body-json", typedBodyJson);
+    app = express.getRoute(app, "/api-headers-json", apiHeadersJson);
+    app = express.getRoute(app, "/forwarded-json", forwardedJson);
+    app = express.getRoute(app, "/forwarded-json-deep", forwardedJsonOuter);
+    app = express.getRoute(app, "/forwarded-json-extra", forwardedJsonExtra);
+    app = express.getRoute(app, "/forwarded-json-aliases", forwardedJsonAliases);
+    run(app, testPort());
+}

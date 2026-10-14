@@ -1,0 +1,7 @@
+func maybeValue(value: int) -> int? {
+    return null;
+}
+
+func release() {
+    artifact packaged from maybeValue(41);
+}

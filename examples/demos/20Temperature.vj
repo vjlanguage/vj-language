@@ -1,0 +1,93 @@
+// Temperature Conversion Example
+// Demonstrates mathematical conversions and formatting
+
+func celsiusToFahrenheit(celsius: int) -> int {
+    return (celsius * 9 / 5) + 32
+}
+
+func fahrenheitToCelsius(fahrenheit: int) -> int {
+    return (fahrenheit - 32) * 5 / 9
+}
+
+func isFreezingCelsius(temp: int) -> bool {
+    return temp <= 0
+}
+
+func isFreezingFahrenheit(temp: int) -> bool {
+    return temp <= 32
+}
+
+func isBoilingCelsius(temp: int) -> bool {
+    return temp >= 100
+}
+
+func isBoilingFahrenheit(temp: int) -> bool {
+    return temp >= 212
+}
+
+func getTempCategoryCelsius(temp: int) -> string {
+    if temp < 0 {
+        return "Freezing"
+    } elif temp < 10 {
+        return "Cold"
+    } elif temp < 20 {
+        return "Cool"
+    } elif temp < 30 {
+        return "Warm"
+    } else {
+        return "Hot"
+    }
+}
+
+func getTempCategoryFahrenheit(temp: int) -> string {
+    if temp < 32 {
+        return "Freezing"
+    } elif temp < 50 {
+        return "Cold"
+    } elif temp < 68 {
+        return "Cool"
+    } elif temp < 86 {
+        return "Warm"
+    } else {
+        return "Hot"
+    }
+}
+
+func main() {
+    println("Temperature Conversion Demo")
+    println("")
+    
+    // Test conversions
+    let celsius1 = 0
+    let fahrenheit1 = celsiusToFahrenheit(celsius1)
+    println(celsius1)
+    println(fahrenheit1)
+    println(isFreezingCelsius(celsius1))
+    println("")
+    
+    let celsius2 = 25
+    let fahrenheit2 = celsiusToFahrenheit(celsius2)
+    println(celsius2)
+    println(fahrenheit2)
+    println(getTempCategoryCelsius(celsius2))
+    println("")
+    
+    let celsius3 = 100
+    let fahrenheit3 = celsiusToFahrenheit(celsius3)
+    println(celsius3)
+    println(fahrenheit3)
+    println(isBoilingCelsius(celsius3))
+    println("")
+    
+    // Reverse conversion
+    let fahrenheit4 = 77
+    let celsius4 = fahrenheitToCelsius(fahrenheit4)
+    println(fahrenheit4)
+    println(celsius4)
+    println(getTempCategoryFahrenheit(fahrenheit4))
+    println(isFreezingFahrenheit(fahrenheit1))
+    println(isBoilingFahrenheit(fahrenheit3))
+    
+    println("")
+    println("Completed successfully")
+}

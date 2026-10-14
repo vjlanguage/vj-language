@@ -1,0 +1,10 @@
+import io from "std.io"
+import strings from "std.string"
+async func main() -> int {
+    let number = await value()
+    io.print("FORWARD_ASYNC_VALUE_" + strings.fromInt(number))
+    return 0
+}
+async func value() {
+    return 41
+}

@@ -1,0 +1,43 @@
+/// Standard library WebSocket module
+/// Unified WebSocket server interface.
+/// Backend: uWebSockets over the vendored libuv eventing path on shipped targets.
+/// HTTP server and TCP: use std.net or std.http.
+
+import net from "std.net";
+import { Option } from "std.result"
+
+// ============================================================================
+// WebSocket Server
+// ============================================================================
+
+/// Start a plaintext WebSocket server on a `ws://` URL.
+/// TLS (`wss://`) is intentionally not provided by this backend; terminate TLS in a proxy.
+/// Returns a server ID (>= 0) on success, -1 on failure.
+/// Use ws.poll() to receive WebSocket lifecycle events.
+/// Example: let srv = ws.listen("ws://0.0.0.0:9001")
+export func listen(url: string) -> int {
+    return net.listen(url);
+}
+
+/// Poll the server for incoming WebSocket events.
+/// Returns a JSON event, or Option::None when no event is ready within timeout_ms.
+/// Event shapes:
+///   {"type":"ws_open","conn":N}
+///   {"type":"ws_msg","conn":N,"data":"hello","opcode":1}
+///   {"type":"close","conn":N}
+/// Example: let event = ws.poll(srv, 100)
+export func poll(server_id: int, timeout_ms: int) -> Option<string> {
+    return net.serverPoll(server_id, timeout_ms);
+}
+
+/// Send a WebSocket text message to a connection.
+/// Example: ws.send(srv, conn, "pong")
+export func send(server_id: int, conn_id: int, data: string) -> bool {
+    return net.wsSend(server_id, conn_id, data);
+}
+
+/// Stop a running WebSocket server.
+/// Example: ws.stop(srv)
+export func stop(server_id: int) -> bool {
+    return net.serverStop(server_id);
+}

@@ -1,0 +1,17 @@
+// Simple test to verify all global I/O functions work
+func main() {
+    // Test print and println
+    print("Hello")
+    print(" ")
+    print("World")
+    println("!")
+    
+    // Test stderr functions
+    eprint("Warning: ")
+    eprintln("This is a test warning")
+    
+    // Test flush (no visible output but shouldn't error)
+    flush()
+    
+    println("\n✅ All global I/O functions work correctly!")
+}

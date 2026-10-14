@@ -1,0 +1,21 @@
+func makeValue() -> int {
+    return 1;
+}
+
+func isApproved(value: int) -> bool {
+    return value > 0;
+}
+
+activity approve() effect local {
+}
+
+activity reject() effect local {
+}
+
+func release() {
+    choose:
+        when isApproved(makeValue()):
+            approve;
+        else:
+            reject;
+}

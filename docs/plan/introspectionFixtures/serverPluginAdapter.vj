@@ -1,0 +1,20 @@
+// Design fixture for VJLANG-INTROSPECTION-001.
+// std.reflect is intentionally not implemented yet; this fixture records the
+// server/plugin boundary that the future contract must make executable.
+
+import reflect from "std.reflect"
+
+func validateHandler(handler: any, request: any) -> bool {
+    let handlerType = reflect.typeOf(handler)
+    if (handlerType.kind() != "function") {
+        return false
+    }
+
+    let parameters = handlerType.parameters()
+    if (parameters.length() != 1) {
+        return false
+    }
+
+    let requestType = reflect.typeOf(request)
+    return reflect.isAssignable(parameters[0].type(), requestType)
+}

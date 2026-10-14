@@ -1,0 +1,19 @@
+import net from "std/net";
+
+func main() -> int {
+    assert(!net.serverReply(52, 1, 200, "Content-Length: 5\r\n", "ok"),
+        "response send rejects mismatched Content-Length without a live server");
+    assert(net.lastError() == "HTTP server reply failed: Content-Length does not match body length",
+        "mismatched Content-Length reports the transport validation error");
+    assert(net.responseStatus(52, 1) == 0,
+        "failed mismatched reply does not record a transport status");
+    assert(net.responseBody(52, 1) == "",
+        "failed mismatched reply does not record a transport body");
+
+    assert(!net.serverReply(52, 2, 200, "Content-Length: nope\r\n", "ok"),
+        "response send rejects malformed Content-Length without a live server");
+    assert(net.lastError() == "HTTP server reply failed: invalid Content-Length header",
+        "malformed Content-Length reports the transport validation error");
+
+    return 0;
+}

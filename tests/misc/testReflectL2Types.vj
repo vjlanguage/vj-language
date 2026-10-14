@@ -1,0 +1,432 @@
+// L2 structural metadata fixture: generic parameters, interface members, and
+// declaration-ordered enum variants (metadata projection fixture).
+
+import reflect from "std.reflect";
+import promise from "std.promise";
+
+export interface Readable<T> {
+    label: string;
+    func read(value: T) -> T;
+}
+
+export interface TaggedReadable<T> : Readable<T> {
+    tag: string;
+}
+
+export struct Box<T = int> {
+    value: T
+}
+
+export struct ExportedBox {
+    value: int
+}
+
+export struct Nested {
+    box: Box<int>
+    values: [int]
+}
+
+export struct InterfaceHolder {
+    readable: Readable<int>
+}
+
+export struct MapHolder {
+    entries: Map<int, string>
+}
+
+export struct VisibilityProbe {
+    pub visible: int
+    hidden: int
+}
+
+export struct ReadonlyProbe {
+    pub readonly value: int
+}
+
+export struct ConstructibleBox {
+    pub value: int
+}
+
+export struct WrongConstructibleBox {
+    pub value: string
+}
+
+export struct MissingConstructibleBox {
+    pub other: int
+}
+
+export struct RecursiveNode {
+    value: int
+    next: *RecursiveNode
+}
+
+export enum Color {
+    Red
+    Green
+    Some(int, string)
+    Blue
+}
+
+export func exportedReflectProbe() -> int {
+    return 7
+}
+
+export func reflectSignatureProbe(first: int, label: string) -> string {
+    let _ = first
+    return label
+}
+
+export func reflectCallZero() -> int {
+    return 42
+}
+
+export func reflectCallOne(value: int) -> int {
+    return value + 1
+}
+
+export func reflectCallTwo(first: int, second: int) -> int {
+    return first + second
+}
+
+export func reflectVariadic(first: int, rest: int...) -> int {
+    return first
+}
+
+export func reflectFloat(value: float) -> float {
+    return value + 0.5
+}
+
+export func reflectDefault(value: int = 5) -> int {
+    return value + 1
+}
+
+export func reflectDefaultString(label: string = "default") -> string {
+    return label
+}
+
+export async func reflectAsync(value: int) -> int {
+    return value + 1
+}
+
+export func reflectThrow() -> int {
+    throw "reflect boom"
+    return 0
+}
+
+
+func privateReflectCall() -> int {
+    return 99
+}
+
+export const exportedReflectValue: int = 9
+
+func main() {
+    assert(reflect.valueCategory(null) == "null",
+           "runtime value categories must preserve null")
+    assert(reflect.valueCategory(1) == "int",
+           "runtime value categories must preserve primitives")
+    assert(reflect.valueCategory([1, 2]) == "array",
+           "runtime value categories must preserve arrays")
+    assert(reflect.valueCategory(promise.resolve(1)) == "task" ||
+               reflect.valueCategory(promise.resolve(1)) == "promise",
+           "runtime value categories must expose promise substrate")
+    let boxId = reflect.typeByName("Box")
+    assert(boxId > 0, "generic struct descriptor must be registered")
+    assert(reflect.parameterCount(boxId) == 1,
+           "generic struct parameter count must be preserved")
+    assert(reflect.parameterName(boxId, 0) == "T",
+           "generic struct parameter name must be preserved")
+    assert(reflect.parameterDefaultTypeId(boxId, 0) > 0,
+           "generic struct default type edge must be preserved")
+
+    let nestedId = reflect.typeByName("Nested")
+    assert(nestedId > 0, "nested struct descriptor must be registered")
+    assert(reflect.fieldTypeId(nestedId, 0) > 0,
+           "nested generic application type edge must be preserved")
+    let nestedBoxTypeId = reflect.fieldTypeId(nestedId, 0)
+    assert(reflect.argumentCount(nestedBoxTypeId) == 1,
+           "applied generic argument count must be preserved")
+    assert(reflect.argumentTypeId(nestedBoxTypeId, 0) == reflect.typeByName("int"),
+           "applied generic argument type must be preserved")
+    assert(reflect.fieldTypeId(nestedId, 1) > 0,
+           "nested array type edge must be preserved")
+
+    let holderId = reflect.typeByName("InterfaceHolder")
+    let readableTypeId = reflect.fieldTypeId(holderId, 0)
+    assert(reflect.argumentCount(readableTypeId) == 1,
+           "applied generic interface argument count must be preserved")
+    assert(reflect.argumentTypeId(readableTypeId, 0) == reflect.typeByName("int"),
+           "applied generic interface argument type must be preserved")
+
+    let visibilityId = reflect.typeByName("VisibilityProbe")
+    assert(visibilityId > 0, "field visibility fixture must be registered")
+    assert(reflect.fieldVisibility(visibilityId, 0) == 1,
+           "public field visibility must be preserved")
+    assert(reflect.fieldVisibility(visibilityId, 1) == 2,
+           "default field visibility must be preserved as internal")
+
+    let recursiveId = reflect.typeByName("RecursiveNode")
+    assert(recursiveId > 0, "recursive struct descriptor must be registered")
+    assert(reflect.fieldCount(recursiveId) == 2,
+           "recursive struct fields must remain declaration ordered")
+    assert(reflect.fieldTypeId(recursiveId, 1) > 0,
+           "recursive pointer field must retain a metadata edge")
+    let reachableCount = reflect.typeReachableCount(recursiveId)
+    assert(reachableCount >= 2 &&
+               reflect.typeReachableIdAt(recursiveId, 0) == recursiveId,
+           "recursive type traversal must include its root and terminate")
+    let mut reachableIndex = 0
+    while reachableIndex < reachableCount {
+        let reachableId = reflect.typeReachableIdAt(recursiveId, reachableIndex)
+        assert(reachableId > 0, "recursive traversal must return valid type IDs")
+        let mut duplicateIndex = 0
+        while duplicateIndex < reachableIndex {
+            assert(reflect.typeReachableIdAt(recursiveId, duplicateIndex) != reachableId,
+                   "recursive traversal must not repeat a type ID")
+            duplicateIndex = duplicateIndex + 1
+        }
+        reachableIndex = reachableIndex + 1
+    }
+    assert(reflect.typeReachableIdAt(recursiveId, reachableCount) == 0,
+           "recursive traversal must reject indexes beyond its finite result")
+
+    let moduleId = reflect.moduleOfType(boxId)
+    assert(moduleId > 0, "a reflected type must resolve its owning module")
+    assert(reflect.typeArtifactId(boxId) > 0,
+           "reflected types must expose an artifact-local declaration ID")
+    assert(reflect.typeArtifactIdentity(boxId) != 0,
+           "reflected types must expose a stable artifact identity")
+    assert(reflect.moduleArtifactId(moduleId) > 0,
+           "reflected modules must expose an artifact-local declaration ID")
+    assert(reflect.moduleArtifactIdentity(moduleId) == reflect.typeArtifactIdentity(boxId),
+           "type and owning module must share the artifact identity")
+    assert(reflect.moduleName(moduleId) != "",
+           "module descriptor must preserve its display name")
+    assert(reflect.moduleExportCount(moduleId) >= 1,
+           "module export metadata must preserve public functions")
+    let mut functionExportIndex = 0
+    while functionExportIndex < reflect.moduleExportCount(moduleId) &&
+          reflect.moduleExportName(moduleId, functionExportIndex) != "exportedReflectProbe" {
+        functionExportIndex = functionExportIndex + 1
+    }
+    assert(functionExportIndex < reflect.moduleExportCount(moduleId),
+           "public function export must be discoverable by name")
+    assert(reflect.moduleExportKind(moduleId, functionExportIndex) == 0,
+           "function exports must report the function export kind")
+    assert(reflect.moduleExportFunctionId(moduleId, functionExportIndex) > 0,
+           "function exports must retain their function edge")
+    assert(reflect.moduleExportOriginModule(moduleId, functionExportIndex) != "",
+           "direct exports must retain their origin module")
+    assert(reflect.moduleByName(reflect.moduleExportOriginModule(moduleId, functionExportIndex)) > 0,
+           "direct export origin module must be addressable")
+    assert(reflect.moduleExportOriginName(moduleId, functionExportIndex) == "exportedReflectProbe",
+           "direct exports must retain their origin declaration name")
+    let signatureId = reflect.functionByName("reflectSignatureProbe")
+    assert(signatureId > 0, "public function descriptor must be discoverable")
+    assert(reflect.functionName(signatureId) == "reflectSignatureProbe",
+           "function descriptor must preserve its public name")
+    assert(reflect.functionVisibility(signatureId) == 1,
+           "public function visibility must be preserved")
+    assert((reflect.functionFlags(signatureId) & 1) == 1,
+           "public functions must be explicitly reflectable")
+    assert(reflect.functionArtifactId(signatureId) > 0,
+           "reflected functions must expose an artifact-local declaration ID")
+    assert(reflect.functionArtifactIdentity(signatureId) != 0,
+           "reflected functions must expose a stable artifact identity")
+    assert(reflect.functionIsCallable(signatureId),
+           "public reflectable functions must pass the L3 callable gate")
+    assert(!reflect.functionIsCallable(0),
+           "unknown function IDs must fail the L3 callable gate")
+    assert(reflect.functionParameterCount(signatureId) == 2,
+           "function parameter count must be preserved")
+    assert(reflect.functionParameterName(signatureId, 0) == "first",
+           "function parameter names must preserve declaration order")
+    assert(reflect.functionParameterName(signatureId, 1) == "label",
+           "function parameter names must preserve declaration order")
+    assert(reflect.functionParameterTypeId(signatureId, 0) > 0,
+           "function parameter type edge must be preserved")
+    assert(reflect.functionParameterTypeId(signatureId, 1) > 0,
+           "function parameter type edge must be preserved")
+    assert(reflect.functionReturnTypeId(signatureId) > 0,
+           "function return type edge must be preserved")
+    let defaultId = reflect.functionByName("reflectDefault")
+    assert(reflect.functionParameterDefaultKind(defaultId, 0) == 3,
+           "integer literal defaults must expose their canonical default kind")
+    let defaultStringId = reflect.functionByName("reflectDefaultString")
+    assert(reflect.functionParameterDefaultKind(defaultStringId, 0) == 5,
+           "string literal defaults must expose their canonical default kind")
+    assert(reflect.call0(reflectCallZero) == 42,
+           "authorized zero-argument reflection call must reuse VM call semantics")
+    assert(reflect.call1(reflectCallOne, 6) == 7,
+           "authorized one-argument reflection call must preserve values")
+    let generalResult: any = reflect.call(reflectCallTwo, [3, 4])
+    assert(generalResult == 7,
+           "general reflection call must marshal an explicit argument array")
+    let variadicResult: any = reflect.call(reflectVariadic, [1, 2, 3])
+    assert(variadicResult == 1,
+           "general reflection call must preserve variadic argument packaging")
+    assert(reflect.call(reflectFloat, [2]) == 2.5,
+           "reflection calls must apply widening int-to-float conversion")
+    let selectedFloat = reflect.functionSelect("reflectFloat", [2])
+    assert(selectedFloat > 0,
+           "reflection must select the unique best candidate by argument type")
+    assert(reflect.callByName("reflectFloat", [2]) == 2.5,
+           "reflection must invoke the selected candidate with VM/native parity")
+    let noSelectedFloat = reflect.functionSelect("reflectFloat", ["wrong"])
+    assert(noSelectedFloat.code == "noMatchingOverload",
+           "reflection must report no matching overload when candidate types reject the arguments")
+    let conversionError = reflect.call(reflectFloat, ["wrong"])
+    assert(conversionError.code == "argumentTypeMismatch",
+           "unsupported reflection conversions must remain structured errors")
+    let reflectFloatId = reflect.functionByName("reflectFloat")
+    assert(conversionError.functionId == reflectFloatId &&
+           conversionError.argumentIndex == 0 &&
+           conversionError.expectedTypeId == reflect.typeByName("float") &&
+           conversionError.actualTypeId == reflect.typeByName("string"),
+           "argument mismatch diagnostics must identify function, position, and types")
+    assert(reflect.call(reflectDefault, []) == 6,
+           "reflection calls must materialize safe literal default arguments")
+    assert(reflect.call(reflectDefaultString, []) == "default",
+           "reflection calls must materialize string default arguments")
+    let asyncFunctionId = reflect.functionByName("reflectAsync")
+    assert((reflect.functionFlags(asyncFunctionId) & 8) != 0,
+           "async source declarations must retain async metadata")
+    let asyncResult: any = reflect.call(reflectAsync, [4])
+    assert(promise.isPromise(asyncResult),
+           "reflect.call must preserve async Promise semantics")
+    assert(promise.waitSettled(asyncResult) == 5,
+           "reflected async call must settle with the normal result")
+    let invocationError = reflect.call0(reflectThrow)
+    assert(invocationError.code == "invocationFailed",
+           "reflected thrown values must become invocation failures")
+    assert(invocationError.cause == "reflect boom",
+           "reflected invocation failures must preserve the thrown value")
+    assert(invocationError.functionId == reflect.functionByName("reflectThrow"),
+           "invocation failures must identify the reflected function")
+    let privateError = reflect.call0(privateReflectCall)
+    assert(privateError.code == "notReflectable",
+           "private functions must return a structured reflection error")
+    let arityError = reflect.call0(reflectCallOne)
+    assert(arityError.code == "invalidArity",
+           "wrong argument count must return a structured reflection error")
+    let typeError = reflect.call1(reflectCallOne, "wrong")
+    assert(typeError.code == "argumentTypeMismatch",
+           "wrong argument type must return a structured reflection error")
+    let visibilityId = reflect.typeByName("VisibilityProbe")
+    let visibilityValue: any = VisibilityProbe { visible: 8, hidden: 9 }
+    assert(reflect.typeId(visibilityValue) == visibilityId,
+           "field read fixture must retain the canonical runtime type ID")
+    assert(reflect.fieldVisibility(visibilityId, 0) == 1,
+           "public field metadata must retain public visibility")
+    assert(reflect.fieldGet(visibilityId, 0, visibilityValue) == 8,
+           "public readable fields must support authorized reflective reads")
+    assert(reflect.fieldSet(visibilityId, 0, visibilityValue, 10) == true,
+           "public writable fields must support validated reflective writes")
+    assert(reflect.fieldGet(visibilityId, 0, visibilityValue) == 10,
+           "reflective writes must update the original receiver")
+    let hiddenFieldError = reflect.fieldGet(visibilityId, 1, visibilityValue)
+    assert(hiddenFieldError.code == "inaccessibleField",
+           "private fields must be rejected by reflective reads")
+    let receiverError = reflect.fieldGet(visibilityId, 0, 7)
+    assert(receiverError.code == "invalidReceiver",
+           "field reads must validate the receiver type")
+    let hiddenSetError = reflect.fieldSet(visibilityId, 1, visibilityValue, 11)
+    assert(hiddenSetError.code == "inaccessibleField",
+           "private fields must be rejected by reflective writes")
+    let readonlyId = reflect.typeByName("ReadonlyProbe")
+    let readonlyValue: any = ReadonlyProbe { value: 3 }
+    let readonlySetError = reflect.fieldSet(readonlyId, 0, readonlyValue, 4)
+    assert(readonlySetError.code == "inaccessibleField",
+           "readonly fields must be rejected by reflective writes")
+    let constructibleId = reflect.typeByName("ConstructibleBox")
+    let constructionInput: any = ConstructibleBox { value: 11 }
+    let constructed: any = reflect.construct(constructibleId, constructionInput)
+    assert(constructed.value == 11,
+           "public structs must support strict reflective construction")
+    let literalConstructed: any = reflect.construct(constructibleId, { value: 12 })
+    assert(literalConstructed.value == 12,
+           "construction must accept an explicit dynamic field-value object")
+    let missingConstructionInput: any = MissingConstructibleBox { other: 3 }
+    let missingFieldError = reflect.construct(constructibleId, missingConstructionInput)
+    assert(missingFieldError.code == "missingField",
+           "construction must reject missing declared fields")
+    let wrongConstructionInput: any = WrongConstructibleBox { value: "wrong" }
+    let constructionTypeError = reflect.construct(constructibleId, wrongConstructionInput)
+    assert(constructionTypeError.code == "argumentTypeMismatch",
+           "construction must validate field types")
+    let exportedBoxId = reflect.typeByName("ExportedBox")
+    assert(exportedBoxId > 0, "exported type descriptor must be registered")
+    assert(reflect.moduleExportCount(moduleId) >= 2,
+           "module export metadata must preserve public types")
+    let mut typeExportIndex = 0
+    while typeExportIndex < reflect.moduleExportCount(moduleId) &&
+          reflect.moduleExportName(moduleId, typeExportIndex) != "ExportedBox" {
+        typeExportIndex = typeExportIndex + 1
+    }
+    assert(typeExportIndex < reflect.moduleExportCount(moduleId),
+           "public type export must be discoverable by name")
+    assert(reflect.moduleExportKind(moduleId, typeExportIndex) == 1,
+           "type exports must report the type export kind")
+    assert(reflect.moduleExportTypeId(moduleId, typeExportIndex) == exportedBoxId,
+           "type exports must retain their type edge")
+    assert(reflect.moduleExportOriginModule(moduleId, typeExportIndex) != "",
+           "direct type exports must retain their origin module")
+    assert(reflect.moduleByName(reflect.moduleExportOriginModule(moduleId, typeExportIndex)) > 0,
+           "direct type origin module must be addressable")
+    assert(reflect.moduleExportOriginName(moduleId, typeExportIndex) == "ExportedBox",
+           "direct type exports must retain their origin declaration name")
+    let mut variableExportIndex = 0
+    while variableExportIndex < reflect.moduleExportCount(moduleId) &&
+          reflect.moduleExportName(moduleId, variableExportIndex) != "exportedReflectValue" {
+        variableExportIndex = variableExportIndex + 1
+    }
+    assert(variableExportIndex < reflect.moduleExportCount(moduleId),
+           "public variable export must be discoverable by name")
+    assert(reflect.moduleExportKind(moduleId, variableExportIndex) == 2,
+           "variable exports must report the variable export kind")
+    assert(reflect.moduleExportTypeId(moduleId, variableExportIndex) > 0,
+           "variable exports must retain their declared type edge")
+
+    let readableId = reflect.typeByName("Readable")
+    assert(readableId > 0, "interface descriptor must be registered")
+    assert(reflect.fieldCount(readableId) == 1,
+           "interface field count must be preserved")
+    assert(reflect.fieldName(readableId, 0) == "label",
+           "interface field order must be preserved")
+    assert(reflect.methodCount(readableId) == 1,
+           "interface method count must be preserved")
+    assert(reflect.methodName(readableId, 0) == "read",
+           "interface method order must be preserved")
+    assert(reflect.parameterCount(readableId) == 1,
+           "generic interface parameter count must be preserved")
+    assert(reflect.parameterName(readableId, 0) == "T",
+           "generic interface parameter name must be preserved")
+    let taggedReadableId = reflect.typeByName("TaggedReadable")
+    assert(taggedReadableId > 0 && reflect.typeParentCount(taggedReadableId) == 1 &&
+           reflect.typeParentIdAt(taggedReadableId, 0) == readableId,
+           "interface parent edges must preserve declaration order and canonical IDs")
+    let taggedInfo = reflect.typeInfoById(taggedReadableId)
+    assert(taggedInfo.parentTypeId == readableId && taggedInfo.parentCount == 1 &&
+           taggedInfo.parameterCount == 1,
+           "TypeInfo must expose canonical interface graph edges")
+    let mapHolderId = reflect.typeByName("MapHolder")
+    let mapId = reflect.fieldTypeId(mapHolderId, 0)
+    assert(reflect.typeInfoById(mapId).kind == "map" &&
+           reflect.typeKeyId(mapId) == reflect.typeByName("int") &&
+           reflect.typeValueId(mapId) == reflect.typeByName("string"),
+           "generic Map descriptors must preserve canonical key and value edges")
+
+    let colorId = reflect.typeByName("Color")
+    assert(colorId > 0, "enum descriptor must be registered")
+    assert(reflect.kindOf(1) == "int", "fixture keeps primitive reflection live")
+    assert(reflect.variantCount(colorId) == 4,
+           "enum variant count must be preserved")
+    assert(reflect.variantName(colorId, 0) == "Red",
+           "enum variant declaration order must be preserved")
+    assert(reflect.variantName(colorId, 3) == "Blue",
+           "enum variant names must be exposed")
+    assert(reflect.variantPayloadTypeId(colorId, 2) > 0,
+           "enum variant payload type edge must be preserved")
+    assert(reflect.variantPayloadCount(colorId, 2) == 2,
+           "tuple variant payload arity must be preserved")
+}

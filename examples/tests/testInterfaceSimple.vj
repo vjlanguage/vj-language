@@ -1,0 +1,8 @@
+// Test interface syntax
+interface Printable {
+    print_value: func() -> void;
+}
+
+func main() {
+    println("Testing interface declaration");
+}

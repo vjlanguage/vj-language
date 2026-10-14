@@ -1,0 +1,23 @@
+func release() {
+    input payload: object;
+    input position: int;
+    input field: string;
+    input nestedField: string;
+    input containerField: string;
+    input deepContainerField: string;
+    input layer: int;
+    input column: int;
+    input page: int;
+    input tier: int;
+    input rank: int;
+    input level: int;
+    input band: int;
+    input strand: int;
+    output selected from payload.history[position].payload[field].value;
+    output selectedIndexedTriple from payload.deepHistory[position].items[layer].rows[column].payload[field].value;
+    output selectedIndexedNona from payload.deepHistory[position].items[layer].rows[column].pages[page].tiers[tier].ranks[rank].levels[level].bands[band].strands[strand].payload[field].value;
+    output selectedKeyFirst from payload[field][position];
+    output selectedKeyFirstNested from payload[nestedField][position][layer][column].value;
+    output selectedKeyFirstContainer from payload[containerField].items[position].value;
+    output selectedKeyFirstContainerNested from payload[deepContainerField].items[position][layer][column].value;
+}

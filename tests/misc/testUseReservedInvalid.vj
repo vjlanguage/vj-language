@@ -1,0 +1,8 @@
+// `use` is reserved and must not become a second import syntax.
+use core::item
+
+func main() -> int {
+    return 0
+}
+
+main()

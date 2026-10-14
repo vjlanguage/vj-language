@@ -1,0 +1,9 @@
+func normalize(value: string) -> string {
+    return value;
+}
+
+activity consume(value: string) effect external;
+
+func release() {
+    consume() with normalize("ready");
+}

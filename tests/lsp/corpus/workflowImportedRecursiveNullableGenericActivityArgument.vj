@@ -1,0 +1,16 @@
+import { ImportedTree as Tree } from "./importedRecursiveGenericSchema"
+
+func makeChild() -> Tree<int> {
+    return Tree { value: 42, children: null };
+}
+
+func makeTree() -> Tree<int> {
+    return Tree { value: 41, children: [makeChild(), null] };
+}
+
+activity consume(payload: Tree<int>?) effect external;
+
+func release() {
+    input position: int;
+    consume() with (makeTree().children[position]);
+}

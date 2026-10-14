@@ -1,0 +1,6 @@
+import { renderHtml as renderMarkdownHtml } from "intrinsic.markdown"
+
+/// Render the VJ Markdown profile to HTML with raw HTML and unsafe schemes removed.
+export func renderHtml(source: string) -> string {
+    return renderMarkdownHtml(source)
+}

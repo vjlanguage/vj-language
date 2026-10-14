@@ -1,0 +1,19 @@
+export struct ImportedErrorBox {
+    code: int,
+}
+
+export struct ImportedGenericBox<T> {
+    value: T,
+}
+
+export func raiseImportedAnyStruct() -> void {
+    let error = ImportedErrorBox { code: 11 };
+    let dynamic: any = error;
+    throw dynamic;
+}
+
+export func raiseImportedAnyGeneric() -> void {
+    let box = ImportedGenericBox { value: 13 };
+    let dynamic: any = box;
+    throw dynamic;
+}

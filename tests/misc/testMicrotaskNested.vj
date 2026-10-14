@@ -1,0 +1,17 @@
+/// F-Q1-02: nested queueMicrotask drains in the same turn before exit.
+
+import eventLoop from "std.eventLoop";
+
+func main() -> int {
+    println("SYNC");
+    let ok = eventLoop.queueMicrotask(() => {
+        println("OUTER");
+        let nested = eventLoop.queueMicrotask(() => {
+            println("INNER");
+            println("MICROTASK_NESTED_OK");
+        });
+        assert(nested, "nested queueMicrotask must succeed");
+    });
+    assert(ok, "outer queueMicrotask must succeed");
+    return 0;
+}

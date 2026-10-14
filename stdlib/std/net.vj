@@ -1,0 +1,506 @@
+/// Standard library Network module
+/// Provides HTTP client/server, WebSocket, URL encoding, and rate limiting.
+/// Protocol helpers only — not the language transport identity.
+/// Opaque TCP/UDP transport handles live in std.socket.
+/// HTTP uses the project-owned protocol/transport backend. WebSocket uses the
+/// platform WebSocket backend.
+
+import { Option, Result } from "std.result"
+
+// ============================================================================
+// HTTP Client
+// ============================================================================
+/// Perform an HTTP GET request and return the response body
+/// Example: net.httpGet("http://example.com/api") -> "..."
+export func httpGet(url: string) -> string {
+    return _net_http_get(url);
+}
+
+/// Perform an HTTP GET and preserve transport failures as a structured Result.
+export func httpGetResult(url: string) -> Result<string, object> {
+    try {
+        return Result::Ok(_net_http_get_checked(url))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Perform an HTTP GET with one whole-request deadline in milliseconds.
+/// Zero disables the deadline; a positive value covers connect, write, and
+/// response body completion. Negative values are invalid arguments.
+export func httpGetResultWithTimeout(url: string, timeoutMs: int) -> Result<string, object> {
+    try {
+        return Result::Ok(_net_http_get_checked_with_timeout(url, timeoutMs))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Perform an HTTP GET with an explicit cooperative cancellation token.
+/// Cancellation is reported as Result::Err(code="cancelled"); it does not
+/// alter the lifecycle contract of std.task.cancel for running tasks.
+export func httpGetResultWithCancellation(url: string, cancellationToken: any) -> Result<string, object> {
+    try {
+        return Result::Ok(_net_http_get_checked_with_cancellation(url, cancellationToken))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Perform an HTTP POST request
+/// Example: net.httpPost("http://localhost/api", '{"key":"val"}', "application/json")
+export func httpPost(url: string, body: string, content_type: string) -> string {
+    return _net_http_post(url, body, content_type);
+}
+
+/// Perform an HTTP POST and preserve transport failures as a structured Result.
+export func httpPostResult(url: string, body: string, content_type: string) -> Result<string, object> {
+    try {
+        return Result::Ok(_net_http_post_checked(url, body, content_type))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Perform an HTTP POST with one whole-request deadline in milliseconds.
+/// Zero disables the deadline; a positive value covers connect, write, and
+/// response body completion. Negative values are invalid arguments.
+export func httpPostResultWithTimeout(url: string, body: string, content_type: string, timeoutMs: int) -> Result<string, object> {
+    try {
+        return Result::Ok(_net_http_post_checked_with_timeout(url, body, content_type, timeoutMs))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Perform an HTTP POST with an explicit cooperative cancellation token.
+/// Cancellation is reported as Result::Err(code="cancelled") after the
+/// owner-loop cancellation checkpoint.
+export func httpPostResultWithCancellation(url: string, body: string, content_type: string, cancellationToken: any) -> Result<string, object> {
+    try {
+        return Result::Ok(_net_http_post_checked_with_cancellation(url, body, content_type, cancellationToken))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Perform a generic HTTP request (GET, POST, PUT, DELETE, PATCH, etc.)
+/// Returns the response body. The headers string is a CRLF-delimited request
+/// header block; framing headers remain backend-owned.
+/// Example: net.httpRequest("PUT", "http://localhost/api", "Content-Type: application/json\r\n", '{"x":1}')
+export func httpRequest(method: string, url: string, headers: string, body: string) -> string {
+    return _net_http_request(method, url, headers, body);
+}
+
+/// Perform a generic HTTP request and preserve failures as a structured Result.
+export func httpRequestResult(method: string, url: string, headers: string, body: string) -> Result<string, object> {
+    try {
+        return Result::Ok(_net_http_request_checked(method, url, headers, body))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Perform a generic HTTP request with one whole-request deadline in milliseconds.
+/// Zero disables the deadline; a positive value covers connect, write, and
+/// response body completion. Negative values are invalid arguments.
+export func httpRequestResultWithTimeout(method: string, url: string, headers: string, body: string, timeoutMs: int) -> Result<string, object> {
+    try {
+        return Result::Ok(_net_http_request_checked_with_timeout(method, url, headers, body, timeoutMs))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Perform a generic HTTP request with an explicit cooperative cancellation token.
+export func httpRequestResultWithCancellation(method: string, url: string, headers: string, body: string, cancellationToken: any) -> Result<string, object> {
+    try {
+        return Result::Ok(_net_http_request_checked_with_cancellation(method, url, headers, body, cancellationToken))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Get the HTTP status code for a URL
+/// Example: net.httpStatus("http://example.com") -> 200
+export func httpStatus(url: string) -> int {
+    return _net_http_status(url);
+}
+
+/// Return the HTTP response status, or a structured network error in Result::Err.
+export func httpStatusChecked(url: string) -> int {
+    return _net_http_status_checked(url);
+}
+
+/// Query an HTTP response status without folding transport failures into 0.
+export func httpStatusResult(url: string) -> Result<int, object> {
+    try {
+        return Result::Ok(_net_http_status_checked(url))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Query an HTTP response status with one whole-request deadline in milliseconds.
+/// Zero disables the deadline; negative values are invalid arguments.
+export func httpStatusResultWithTimeout(url: string, timeoutMs: int) -> Result<int, object> {
+    try {
+        return Result::Ok(_net_http_status_checked_with_timeout(url, timeoutMs))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+/// Query an HTTP response status with an explicit cancellation source.
+export func httpStatusResultWithCancellation(url: string, cancellationToken: any) -> Result<int, object> {
+    try {
+        return Result::Ok(_net_http_status_checked_with_cancellation(url, cancellationToken))
+    } catch (error) {
+        return Result::Err(error as object)
+    }
+}
+
+// ============================================================================
+// HTTP Server
+// ============================================================================
+/// Start an HTTP server (`http://`) or plaintext WebSocket server (`ws://`).
+/// `wss://` is not supported by the bundled backend; terminate TLS in a proxy.
+/// Returns a server ID (>= 0) or -1 on failure
+/// Example: let srv = net.listen("http://0.0.0.0:8080")
+export func listen(url: string) -> int {
+    return _net_listen(url);
+}
+
+/// Poll the server for incoming events, or Option::None when no event is ready.
+/// Event types:
+///   {"type":"http","conn":N,"method":"GET","uri":"/path","query":"","body":""}
+///   {"type":"ws_open","conn":N}
+///   {"type":"ws_msg","conn":N,"data":"hello","opcode":1}
+///   {"type":"close","conn":N}
+/// Example: let event = net.serverPoll(srv, 100)
+export func serverPoll(server_id: int, timeout_ms: int) -> Option<string> {
+    let event: string = _net_server_poll(server_id, timeout_ms)
+    if event == "" {
+        return Option::None
+    }
+    return Option::Some(event)
+}
+
+/// Poll the server and return a GC-managed structured event object.
+/// This is the preferred path for framework dispatch; serverPoll remains the
+/// serialized compatibility API for callers that consume event JSON text.
+export func serverPollValue(server_id: int, timeout_ms: int) -> any {
+    return _net_server_poll_value(server_id, timeout_ms);
+}
+
+/// Poll the server into the framework's typed request frame.  This avoids
+/// converting a transport event through a JSON tree on the native path.
+export func serverPollRequest(server_id: int, timeout_ms: int) -> any {
+    return _net_server_poll_request(server_id, timeout_ms);
+}
+
+/// Promote a borrowed VM HTTP request capability to its lazy managed Request
+/// projection before an asynchronous or escaping continuation owns it.
+export func promoteHttpRequest(req: any) -> any {
+    return _net_promote_http_request(req);
+}
+
+/// Transfer an HTTP Response across an async continuation boundary while its
+/// borrowed transport capability is still live. A successful result owns its
+/// response state and preserves the current status and effective headers.
+export func promoteHttpResponse(res: any, req: any) -> any {
+    return _net_promote_http_response(res, req);
+}
+
+/// Create the owner-local lazy Response frame bound to an already parsed Request.
+/// The frame retains the public Response field contract but defers field values
+/// until a handler actually reads them.
+export func responseFrameForRequest(server_id: int, conn_id: int, req: any) -> any {
+    return _net_response_frame_for_request(server_id, conn_id, req);
+}
+
+/// Create an owner-local lazy Response frame with canonical application
+/// headers kept outside the public managed Response aggregate.
+export func responseFrameForRequestWithHeaders(server_id: int, conn_id: int,
+                                                req: any, header_lines: string) -> any {
+    return _net_response_frame_for_request_with_headers(
+        server_id, conn_id, req, header_lines);
+}
+
+/// Create a typed Request view for one global middleware route context.
+/// Transport-backed fields remain shared and lazy; only middleware route
+/// metadata is replaced. Unsupported or escaped Requests return null so the
+/// framework can preserve the public aggregate semantics.
+export func requestFrameWithMiddlewareContext(req: any, method: string,
+                                              middlewarePath: string) -> any {
+    return _net_request_frame_with_middleware_context(req, method, middlewarePath);
+}
+
+/// Rebind an owner-local lazy Request frame to matched route metadata without
+/// materializing baseUrl, routePath, or route.
+export func requestFrameWithRouteContext(req: any, method: string,
+                                         baseUrl: string, routePath: string,
+                                         direct: bool) -> any {
+    return _net_request_frame_with_route_context(
+        req, method, baseUrl, routePath, direct);
+}
+
+/// Try to clone an owner-local lazy Response with a new status code without
+/// materializing its public headers, locals, or request aggregate. Escaped
+/// responses return null so the immutable public model remains authoritative.
+export func responseFrameCloneWithStatus(res: any, code: int) -> any {
+    return _net_response_frame_clone_with_status(res, code);
+}
+
+/// Update a transport-owned Response header without losing its response sink.
+/// Ordinary Response values return null for the public immutable transition.
+export func responseFrameCloneWithHeader(res: any, name: string, value: string) -> any {
+    return _net_response_frame_clone_with_header(res, name, value);
+}
+
+/// Try to add API transport headers without materializing a lazy Response.
+/// The fallback remains the public immutable response transition when the
+/// owner frame has escaped or has already materialized its headers.
+export func responseFrameCloneWithApiHeaders(res: any, requestId: string) -> any {
+    return _net_response_frame_clone_with_api_headers(res, requestId);
+}
+
+/// Try to rebind a lazy Response frame to a derived Request without
+/// materializing its public headers or rebuilding the Response aggregate.
+export func responseFrameWithRequestContext(res: any, req: any) -> any {
+    return _net_response_frame_with_request_context(res, req);
+}
+
+/// Try the owner-local Response frame JSON terminal.  The result is tri-state:
+/// 1 means the response was committed, 0 means the value is not a supported
+/// Response frame and the public semantic path must be used, and -1 means the
+/// terminal owned the attempt but transport or serialization failed.
+export func responseFrameReplyJson(res: any, body: any, suppressBody: bool) -> int {
+    return _net_response_frame_reply_json(res, body, suppressBody);
+}
+
+/// Try the owner-local Response JSON terminal with the API transport policy.
+/// The terminal derives request identity and HEAD handling from the frame;
+/// escaped public aggregates return 0 so the caller can use normal semantics.
+export func responseFrameReplyJsonWithApiHeaders(res: any, body: any) -> int {
+    return _net_response_frame_reply_json_with_api_headers(res, body);
+}
+
+/// Run the request owner loop with a fixed number of workers.
+/// VM/source services keep callback execution on the VM owner thread; native
+/// services use the native callback owner. The transport remains shared.
+export func runNativeWorkers(serverId: int, app: any, handler: any, workerCount: int) -> bool {
+    return _net_server_run_native_workers(serverId, app, handler, workerCount);
+}
+
+/// Native HTTP frame accessors. The pointers are valid only during a native
+/// frame handler invocation; the VM implementation rejects them.
+export func httpFrameMethod(frame: *any) -> string {
+    return _net_http_frame_method(frame);
+}
+
+export func httpFramePath(frame: *any) -> string {
+    return _net_http_frame_path(frame);
+}
+
+export func httpFrameHeader(frame: *any, name: string) -> string {
+    return _net_http_frame_header(frame, name);
+}
+
+export func httpFrameBody(frame: *any) -> string {
+    return _net_http_frame_body(frame);
+}
+
+/// Read one route parameter from a borrowed HTTP request frame without
+/// materializing the public Request.params array. Non-frame requests return
+/// an empty string so callers can retain the ordinary managed fallback.
+export func httpRequestParam(req: any, name: string) -> string {
+    return _net_http_request_param(req, name);
+}
+
+/// Commit a text response directly through the native response sink.
+export func httpResponseText(sink: *any, status: int, headers: string, body: string) -> bool {
+    return _net_http_response_text(sink, status, headers, body);
+}
+
+/// Take the native HTTP request body stashed by serverPoll for large/binary uploads.
+export func takePollBody(server_id: int, conn_id: int) -> string {
+    return _net_take_poll_body(server_id, conn_id);
+}
+
+/// Send an HTTP response to a client connection
+/// Example: net.serverReply(srv, conn, 200, "Content-Type: text/html\r\n", "<h1>Hello</h1>")
+export func serverReply(server_id: int, conn_id: int, status: int, headers: string, body: string) -> bool {
+    return _net_server_reply(server_id, conn_id, status, headers, body);
+}
+
+/// Send an HTTP HEAD response. The payload supplies Content-Length but is not sent or mirrored as a body.
+export func serverReplyHead(server_id: int, conn_id: int, status: int, headers: string, body: string) -> bool {
+    return _net_server_reply_head(server_id, conn_id, status, headers, body);
+}
+
+/// Send a JSON-compatible value directly through the response transport.
+/// Serialization stays at the native response boundary instead of creating a
+/// temporary managed body string.
+export func serverReplyJson(server_id: int, conn_id: int, status: int, headers: string, body: any) -> bool {
+    return _net_server_reply_json(server_id, conn_id, status, headers, body);
+}
+
+/// Send a JSON-compatible HEAD response without materializing a managed body string.
+export func serverReplyJsonHead(server_id: int, conn_id: int, status: int, headers: string, body: any) -> bool {
+    return _net_server_reply_json_head(server_id, conn_id, status, headers, body);
+}
+
+/// Send a gzip-encoded HTTP response body.
+/// The backend owns Content-Length for the compressed byte payload.
+export func serverReplyGzip(server_id: int, conn_id: int, status: int, headers: string, body: string, gzip_level: int) -> bool {
+    return _net_server_reply_gzip(server_id, conn_id, status, headers, body, gzip_level);
+}
+
+/// Send a gzip-encoded HTTP HEAD response without sending or mirroring a body.
+export func serverReplyGzipHead(server_id: int, conn_id: int, status: int, headers: string, body: string, gzip_level: int) -> bool {
+    return _net_server_reply_gzip_head(server_id, conn_id, status, headers, body, gzip_level);
+}
+
+/// Return the raw headers from the latest reply sent for a server connection.
+/// Primarily useful for framework tests and response lifecycle diagnostics.
+export func responseHeaders(server_id: int, conn_id: int) -> string {
+    return _net_response_headers(server_id, conn_id);
+}
+
+/// Return the raw body from the latest reply sent for a server connection.
+/// Primarily useful for framework tests and response lifecycle diagnostics.
+export func responseBody(server_id: int, conn_id: int) -> string {
+    return _net_response_body(server_id, conn_id);
+}
+
+/// Return the status code from the latest reply sent for a server connection.
+/// Primarily useful for framework tests and response lifecycle diagnostics.
+export func responseStatus(server_id: int, conn_id: int) -> int {
+    return _net_response_status(server_id, conn_id);
+}
+
+/// Stable lifecycle states for a server response identified by server/connection.
+/// Variant order is the native response-state ABI. New states must be appended.
+export enum HttpResponseState {
+    Ready,
+    Committing,
+    Committed,
+    Cancelled,
+    Failed,
+    Invalid,
+}
+
+/// Return the lifecycle state of the response for a server connection.
+/// Unknown or reset connections return Invalid.
+export func responseState(server_id: int, conn_id: int) -> HttpResponseState {
+    let rawState = _net_response_state(server_id, conn_id)
+    if rawState == 0 {
+        return HttpResponseState::Ready
+    }
+    if rawState == 1 {
+        return HttpResponseState::Committing
+    }
+    if rawState == 2 {
+        return HttpResponseState::Committed
+    }
+    if rawState == 3 {
+        return HttpResponseState::Cancelled
+    }
+    if rawState == 4 {
+        return HttpResponseState::Failed
+    }
+    return HttpResponseState::Invalid
+}
+
+/// Return whether a response has already been sent for a connection.
+export func responseSent(server_id: int, conn_id: int) -> bool {
+    return _net_response_sent(server_id, conn_id);
+}
+
+/// Reset the response lifecycle state for a reused connection.
+export func responseReset(server_id: int, conn_id: int) -> bool {
+    return _net_response_reset(server_id, conn_id);
+}
+
+/// Mark a response as sent when framework code owns the transport write.
+/// Returns false when the response is already sent or no lifecycle state exists.
+export func responseMarkSent(server_id: int, conn_id: int) -> bool {
+    return _net_response_mark_sent(server_id, conn_id);
+}
+
+/// Extract a header value from an event JSON payload.
+/// Header lookup is case-insensitive.
+/// Example: net.getHeader(event, "Content-Type")
+export func getHeader(event_json: string, name: string) -> string {
+    return _net_get_header(event_json, name);
+}
+
+/// Send a WebSocket text message to a connection created by `listen("ws://...")`.
+/// Example: net.wsSend(srv, conn, "hello")
+export func wsSend(server_id: int, conn_id: int, data: string) -> bool {
+    return _net_ws_send(server_id, conn_id, data);
+}
+
+/// Stop a running server
+/// Example: net.serverStop(srv)
+export func serverStop(server_id: int) -> bool {
+    return _net_server_stop(server_id);
+}
+
+/// Return whether the host process has requested graceful shutdown.
+export func shutdownRequested() -> bool {
+    return _net_shutdown_requested();
+}
+
+/// Get the last server/network backend error message captured by std/net.
+/// Example: let err = net.lastError()
+export func lastError() -> string {
+    return _net_last_error();
+}
+
+// ============================================================================
+// URL Utilities
+// ============================================================================
+/// URL-encode a string
+/// Example: net.encodeUrl("hello world") -> "hello%20world"
+export func encodeUrl(str: string) -> string {
+    return _net_encode_url(str);
+}
+
+/// URL-decode a string
+/// Example: net.decodeUrl("hello%20world") -> "hello world"
+export func decodeUrl(str: string) -> string {
+    return _net_decode_url(str);
+}
+
+/// Record a request and return the current count in the rate-limit window.
+export func rateLimitCheck(ip: string, window_ms: int, max_requests: int) -> int {
+    return _net_rate_limit_check(ip, window_ms, max_requests);
+}
+
+/// Return whether the current rate-limit window has exceeded its maximum.
+export func rateLimitExceeded(ip: string, window_ms: int, max_requests: int) -> bool {
+    return _net_rate_limit_exceeded(ip, window_ms, max_requests);
+}
+
+/// Clear rate-limit state for an address.
+export func rateLimitReset(ip: string) -> int {
+    return _net_rate_limit_reset(ip);
+}
+
+/// Record a request using its owner-local HTTP frame without materializing
+/// Request.ip as a managed VJ string.
+export func rateLimitCheckRequest(request: any, windowMs: int, maxRequests: int) -> int {
+    return _net_rate_limit_check_request(request, windowMs, maxRequests);
+}
+
+/// Return whether an owner-local HTTP request has exceeded its rate limit.
+export func rateLimitExceededRequest(request: any, windowMs: int, maxRequests: int) -> bool {
+    return _net_rate_limit_exceeded_request(request, windowMs, maxRequests);
+}
+
+/// Return the remaining rate-limit window for an owner-local HTTP request.
+export func rateLimitResetRequest(request: any) -> int {
+    return _net_rate_limit_reset_request(request);
+}

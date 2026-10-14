@@ -1,0 +1,7 @@
+/// NON-GA QUARANTINE: regression helper module.
+/// Historical snake_case exports in this file stay test-only and outside the Stage 9 product API scope.
+/// Helper module for imported-export named dispatch regression.
+
+export func importedPing(x: int) -> int {
+    return x + 1;
+}

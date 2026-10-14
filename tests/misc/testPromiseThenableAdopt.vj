@@ -1,0 +1,37 @@
+/// F-P2-02: resolve(promise) adopts the inner Promise.
+
+import promise from "std.promise";
+import eventLoop from "std.eventLoop";
+
+func main() -> int {
+    let inner = promise.create((resolve: any, reject: any) => {
+        resolve(42);
+        let _j = reject;
+    });
+
+    let outer = promise.create((resolve: any, reject: any) => {
+        resolve(inner);
+        let _j = reject;
+    });
+
+    eventLoop.drainOnce();
+    assert(promise.state(outer) == "fulfilled", "outer must adopt inner fulfill");
+    assert(promise.result(outer) == 42, "outer must expose inner value");
+
+    let pendingInner = promise.create((resolve: any, reject: any) => {
+        let _r = resolve;
+        let _j = reject;
+    });
+    let pendingOuter = promise.create((resolve: any, reject: any) => {
+        resolve(pendingInner);
+        let _j = reject;
+    });
+    assert(promise.state(pendingOuter) == "pending", "adopt of pending stays pending");
+    promise.fulfill(pendingInner, 7);
+    eventLoop.drainOnce();
+    assert(promise.state(pendingOuter) == "fulfilled", "outer fulfills when inner does");
+    assert(promise.result(pendingOuter) == 7, "outer gets inner value after adopt");
+
+    println("PROMISE_THENABLE_ADOPT_OK");
+    return 0;
+}

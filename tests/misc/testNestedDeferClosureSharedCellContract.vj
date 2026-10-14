@@ -1,0 +1,22 @@
+/// VJ - Nested defer closure shared-cell contract
+/// Verifies a mutable source crosses an intermediate closure before a deferred sibling updates it.
+
+func makeNestedDeferredReader() -> func() -> int {
+    let mut observed = 0
+    let makeReader = () => {
+        let callback = () => {
+            observed = observed + 1
+            return observed
+        }
+        defer callback()
+        return () => observed
+    }
+    return makeReader()
+}
+
+func main() -> int {
+    let reader = makeNestedDeferredReader()
+    assert(reader() == 1,
+           "nested deferred closure observes the shared mutable cell")
+    return 0
+}

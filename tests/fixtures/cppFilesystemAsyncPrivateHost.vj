@@ -1,0 +1,2 @@
+func unused() -> Task<bool> { return _vjFsExistsAsync("missing") }
+func main() -> int { return 42 }

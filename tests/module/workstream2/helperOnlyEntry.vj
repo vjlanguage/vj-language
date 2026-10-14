@@ -1,0 +1,9 @@
+import { helperSuffix } from "./helperOnlySupport";
+
+func buildValue() -> int {
+    return 35 + helperSuffix();
+}
+
+export func helperOnlyResult() -> int {
+    return buildValue();
+}

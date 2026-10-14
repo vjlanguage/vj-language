@@ -1,0 +1,25 @@
+func makeObjectFive() -> object {
+    return {value: 5, label: "five"};
+}
+
+func makeObjectSeven() -> object {
+    return {value: 7, label: "seven"};
+}
+
+func makeArrayFive() -> [int] {
+    return [5, 6];
+}
+
+func makeArraySeven() -> [int] {
+    return [7, 8];
+}
+
+func release() {
+    let mut objectValue = makeObjectFive();
+    objectValue = makeObjectSeven();
+    output objectResult from objectValue;
+    let mut arrayValue = makeArrayFive();
+    arrayValue = makeArraySeven();
+    publish arrayValue as arrayResult;
+    artifact aggregateResult from objectValue;
+}

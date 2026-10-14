@@ -1,0 +1,14 @@
+import * as bytes from "std.bytes"
+
+func main() -> int {
+    let payload = bytes.fromString("AbC")
+    let part = bytes.slice(payload, 0, 2)
+    if (!bytes.startsWith(payload, part)) { return -1 }
+    if (!bytes.contains(payload, bytes.fromString("b"))) { return -2 }
+    if (!bytes.containsAsciiIgnoreCase(payload, "abc")) { return -3 }
+    if (bytes.len(payload) != 3) { return -4 }
+    if (let value = bytes.at(payload, 0)) {
+        return value - 23
+    }
+    return -5
+}

@@ -1,0 +1,47 @@
+// Test file for export statement parsing
+// Tests the three main export syntaxes
+
+// Test 1: Named exports - export { a, b }
+let x = 10
+let y = 20
+func myFunc() -> int {
+    return 42
+}
+
+export { x, y, myFunc }
+
+// Test 2: Named exports with aliases
+let internalValue = 100
+export { internalValue as publicValue }
+
+// Test 3: Export declaration directly
+export func publicFunction() {
+    return "Hello from exported function"
+}
+
+export let publicVar = 42
+
+export const PI = 3.14159
+
+// Test 4: Export struct
+export struct Point {
+    x: int,
+    y: int,
+}
+
+// Test 5: Export enum
+export enum Color {
+    Red,
+    Green,
+    Blue,
+}
+
+// Test 6: Export default expression
+let defaultValue = "Default Export"
+export { defaultValue }
+
+// Test 7: Re-export all from module
+// export * from "other_module"
+
+// Test 8: Re-export all as namespace
+// export * as helpers from "helpers_module"

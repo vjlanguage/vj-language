@@ -1,0 +1,22 @@
+import string from "std.string";
+import markdownTagScanner from "vjblog/src/services/markdownTagScanner";
+import markdownTemplateSupport from "vjblog/src/services/markdownTemplateSupport";
+import sliceSupport from "vjblog/src/services/markdownHtmlSliceSupport";
+
+export func normalizeTaskListInputs(html: string) -> string {
+    let out = html;
+    mut normalized = "";
+    mut i = 0;
+    while i < string.len(out) {
+        mut input = markdownTagScanner.nextOpeningTagSlice(out, i, "input");
+        if !sliceSupport.sliceFound(input) {
+            normalized = sliceSupport.appendRemainder(normalized, out, i);
+            break;
+        }
+        normalized = sliceSupport.appendPrefixBeforeSlice(normalized, out, i, input);
+        mut normalizedInput = markdownTemplateSupport.renderNormalizedTaskListInputOpeningTagResult(sliceSupport.sliceOpeningTag(input));
+        normalized = sliceSupport.appendTemplateResultOrOpeningTag(normalized, normalizedInput, input);
+        i = sliceSupport.advancePastOpeningTag(input);
+    }
+    return markdownTemplateSupport.stripTaskListClassesFromOpeningTag(normalized);
+}

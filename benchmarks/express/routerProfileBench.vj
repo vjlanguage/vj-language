@@ -1,0 +1,209 @@
+import * as string from "std/string";
+import { App, createApp } from "vj-express/app";
+import { appUseRouter, postRouteWithNextMiddleware, useMiddleware } from "vj-express/appRoutes";
+import { dispatchRequest } from "vj-express/appServer";
+import { Request, getBody } from "vj-express/request";
+import { Response, sendText } from "vj-express/response";
+import { Router, createRouter } from "vj-express/routerCore";
+import { addRouteFn, matchRouteInfo, useRouter } from "vj-express/router";
+import { textBodyParser } from "vj-express/middleware";
+
+let mut routeCountInputs = [1, 10, 50, 100];
+let mut paramRouteInputs = [1, 5, 20];
+let mut nestedRouterDepthInputs = [1, 3, 6, 10];
+let mut middlewareDepthInputs = [0, 2, 5, 10];
+let mut requestBodySizes = [128, 1024, 4096, 8192];
+
+func noopHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func noopMiddleware(req: Request, res: Response, next: func() -> void) -> void {
+    let _ = req.path;
+    let _ = res.serverId;
+    next();
+}
+
+func repeatText(size: int) -> string {
+    let mut text = "";
+    let mut i = 0;
+    while i < size {
+        text = text + "x";
+        i = i + 1;
+    }
+    return text;
+}
+
+func prefixToDepth(level: int) -> string {
+    let mut i = 1;
+    let mut prefix = "";
+    while i <= level {
+        prefix = string.concat(prefix, "/n");
+        prefix = string.concat(prefix, string.str(i));
+        i = i + 1;
+    }
+    return prefix;
+}
+
+func makeEvent(method: string, path: string, body: string, contentType: string, connId: int) -> string {
+    let mut headers = "{\"content-type\":\"" + contentType + "\"}";
+    return "{\"type\":\"http\",\"method\":\"" + method + "\",\"uri\":\"" + path + "\",\"body\":\"" + body + "\",\"headers\":" + headers + ",\"conn_id\":" + string.str(connId) + ",\"server_id\":1}";
+}
+
+func buildStaticRouter(routeCount: int) -> Router {
+    let mut router = createRouter();
+    let mut i = 0;
+    while i < routeCount {
+        let mut path = string.concat("/route", string.str(i));
+        router = addRouteFn(router, "GET", path, noopHandler);
+        i = i + 1;
+    }
+    return router;
+}
+
+func profileRouteCount(routeCount: int) -> void {
+    let mut router = buildStaticRouter(routeCount);
+    let mut target = string.concat("/route", string.str(routeCount - 1));
+    let mut initial = matchRouteInfo(router, "GET", target);
+    assert(initial.matched, "route count profile keeps match");
+
+    let mut i = 0;
+    while i < 250 {
+        let _ = matchRouteInfo(router, "GET", target);
+        i = i + 1;
+    }
+}
+
+func buildParamRouter(routeCount: int) -> Router {
+    let mut router = createRouter();
+    let mut i = 0;
+    while i < routeCount {
+        let mut path = string.concat("/users/", string.str(i));
+        path = string.concat(path, "/:id");
+        router = addRouteFn(router, "GET", path, noopHandler);
+        i = i + 1;
+    }
+    return router;
+}
+
+func profileParamRoutes(routeCount: int) -> void {
+    let mut router = buildParamRouter(routeCount);
+    let mut target = string.concat("/users/", string.str(routeCount - 1));
+    target = string.concat(target, "/123");
+    let mut initial = matchRouteInfo(router, "GET", target);
+    assert(initial.matched, "param route profile keeps match");
+
+    let mut i = 0;
+    while i < 250 {
+        let _ = matchRouteInfo(router, "GET", target);
+        i = i + 1;
+    }
+}
+
+func buildNestedRouter(depth: int) -> App {
+    let mut router = createRouter();
+    router = addRouteFn(router, "GET", "/leaf", noopHandler);
+
+    let mut i = depth;
+    while i > 0 {
+        let mut parent = createRouter();
+        parent = addRouteFn(parent, "GET", "/marker", noopHandler);
+        let mut prefix = prefixToDepth(i);
+        parent = useRouter(parent, prefix, router);
+        router = parent;
+        i = i - 1;
+    }
+
+    let mut app = createApp();
+    return appUseRouter(app, "/api", router);
+}
+
+func profileNestedRouterDepth(depth: int) -> void {
+    let mut app = buildNestedRouter(depth);
+    let mut path = string.concat("/api", prefixToDepth(depth));
+    path = string.concat(path, "/leaf");
+    let mut event = makeEvent("GET", path, "", "text/plain", 500 + depth);
+    assert(dispatchRequest(app, event), "nested router profile handles request");
+
+    let mut i = 0;
+    while i < 100 {
+        let _ = dispatchRequest(app, event);
+        i = i + 1;
+    }
+}
+
+func handleBody(req: Request, res: Response) -> void {
+    let mut body = getBody(req);
+    let _ = string.len(body);
+    let _ = sendText(res, "ok");
+}
+
+func buildMiddlewareApp(depth: int) -> App {
+    let mut app = createApp();
+    let mut i = 0;
+    while i < depth {
+        app = useMiddleware(app, "", noopMiddleware);
+        i = i + 1;
+    }
+    return postRouteWithNextMiddleware(app, "/body", handleBody, textBodyParser);
+}
+
+func profileMiddlewareDepth(depth: int) -> void {
+    let mut app = buildMiddlewareApp(depth);
+    let mut event = makeEvent("POST", "/body", repeatText(128), "text/plain", 800 + depth);
+    assert(dispatchRequest(app, event), "middleware depth profile handles request");
+
+    let mut i = 0;
+    while i < 100 {
+        let _ = dispatchRequest(app, event);
+        i = i + 1;
+    }
+}
+
+func profileRequestBodySize(size: int) -> void {
+    let mut app = buildMiddlewareApp(1);
+    let mut body = repeatText(size);
+    let mut event = makeEvent("POST", "/body", body, "text/plain", 1200 + size);
+    assert(dispatchRequest(app, event), "request body profile handles request");
+
+    let mut i = 0;
+    while i < 100 {
+        let _ = dispatchRequest(app, event);
+        i = i + 1;
+    }
+}
+
+func main() -> int {
+    let mut i0 = 0;
+    while i0 < array.len(routeCountInputs) {
+        profileRouteCount(routeCountInputs[i0]);
+        i0 = i0 + 1;
+    }
+
+    let mut i1 = 0;
+    while i1 < array.len(paramRouteInputs) {
+        profileParamRoutes(paramRouteInputs[i1]);
+        i1 = i1 + 1;
+    }
+
+    let mut i2 = 0;
+    while i2 < array.len(nestedRouterDepthInputs) {
+        profileNestedRouterDepth(nestedRouterDepthInputs[i2]);
+        i2 = i2 + 1;
+    }
+
+    let mut i3 = 0;
+    while i3 < array.len(middlewareDepthInputs) {
+        profileMiddlewareDepth(middlewareDepthInputs[i3]);
+        i3 = i3 + 1;
+    }
+
+    let mut i4 = 0;
+    while i4 < array.len(requestBodySizes) {
+        profileRequestBodySize(requestBodySizes[i4]);
+        i4 = i4 + 1;
+    }
+
+    return 0;
+}

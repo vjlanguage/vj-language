@@ -1,0 +1,32 @@
+/// Regression: express/middleware public chain helpers should delegate to the
+/// typed middleware chain core instead of maintaining a second chain model.
+
+import string from "std/string";
+import json from "std/json";
+import { addMiddleware, createMiddlewareChain, middlewareEntriesValue } from "vj-express/middleware";
+import { Request } from "vj-express/request";
+import { Response } from "vj-express/response";
+
+func authHandler(req: Request, res: Response, next: func() -> void) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    next();
+}
+
+func main() -> int {
+    let chain0 = createMiddlewareChain();
+    let chain1 = addMiddleware(chain0, "auth", "/api", authHandler);
+    let entries = middlewareEntriesValue(chain1);
+    let entry0 = json.arrayGetObject(entries, 0);
+
+    assert(chain1.count == 1,
+        "public middleware chain count tracks typed core expected=1 actual="
+            + string.str(chain1.count));
+    assert(json.readObjectString(entry0, "handler") == "authHandler",
+        "public middleware inspection keeps native entry object");
+    assert(json.readObjectString(entry0, "path") == "/api",
+        "public middleware inspection keeps path as native field");
+
+    return 0;
+}
+

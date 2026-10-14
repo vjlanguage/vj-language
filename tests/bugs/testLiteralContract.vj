@@ -1,0 +1,13 @@
+func main() -> int {
+    assert(undefined == null, "undefined literal preserves the null runtime value")
+    assert(1_000 == 1000, "decimal numeric separators preserve the value")
+    assert(0xff == 255, "hexadecimal literals preserve the value")
+    assert(0b1010 == 10, "binary literals preserve the value")
+    assert(0o17 == 15, "octal literals preserve the value")
+    assert(1.5e2 == 150, "exponent literals preserve the value")
+    assert(-1_000 == -1000, "negative numeric separators preserve the value")
+    assert("unicode: \u4e2d" == "unicode: \u4e2d", "unicode escapes decode consistently")
+    assert("line\nnext" == "line\nnext", "newline escapes decode consistently")
+    assert('a' == 'a', "character literals preserve the value")
+    return 0
+}

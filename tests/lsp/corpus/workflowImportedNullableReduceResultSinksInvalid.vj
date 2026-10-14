@@ -1,0 +1,18 @@
+import { ImportedEnvelope as Envelope } from "./importedGenericSchema"
+
+struct Order {
+    id: int,
+}
+
+activity mapEnvelope(value: any) -> Envelope<Order>? effect external;
+
+activity reduceEnvelope(left: Envelope<Order>?, right: Envelope<Order>?) -> Envelope<Order>? effect local {
+    return left;
+}
+
+func release() {
+    map item in records as envelopeValues:
+        mapEnvelope(item);
+    reduce envelopeValues with reduceEnvelope as totalEnvelope
+    output invalidOutput from totalEnvelope.missing;
+}

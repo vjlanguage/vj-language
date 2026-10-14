@@ -1,0 +1,29 @@
+import json from "std.json"
+
+struct ObjectState {
+    payload: any,
+    entries: [any],
+}
+
+func buildState() -> ObjectState {
+    return ObjectState {
+        payload: { meta: { count: 1 }, label: "literal" },
+        entries: [{ count: 2 }],
+    }
+}
+
+func main() -> int {
+    let mut state = buildState()
+    assert(state.payload.meta.count == 1 && state.entries[0].count == 2,
+        "object literal values must preserve nested struct and array fields")
+
+    state.payload.meta.count = 3
+    state.entries[0].count = 4
+    assert(state.payload.meta.count == 3 && state.entries[0].count == 4,
+        "nested object and array mutations must write back through struct fields")
+
+    let encoded = json.stringifyValue(state.payload)
+    assert(encoded == "{\"meta\":{\"count\":3},\"label\":\"literal\"}",
+        "mutated object literal must retain its JSON shape")
+    return 0
+}

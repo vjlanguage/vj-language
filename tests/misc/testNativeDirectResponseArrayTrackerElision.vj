@@ -1,0 +1,23 @@
+/// A response-only empty array returned through a small local function must not
+/// retain an aggregate root after direct response fusion.
+
+import net from "std/net";
+import { createResponse, sendJson } from "vj-express/response";
+
+func buildItems() -> [int] {
+    return [];
+}
+
+func main() -> int {
+    let _ = net.responseReset(81, 1);
+    let payload = { items: buildItems() };
+    let response = createResponse(81, 1);
+
+    assert(sendJson(response, payload),
+           "a response-only empty array returned by a local function should send");
+    assert(net.responseBody(81, 1) == "{\"items\":[]}",
+           "tracker elision must preserve empty-array wire bytes");
+    return 0;
+}
+
+main();

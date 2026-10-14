@@ -1,0 +1,6 @@
+import { Router } from "vj-express/routerCore";
+import { useRouter } from "vj-express/router";
+
+export func mergeRouters(parent: Router, prefix: string, child: Router) -> Router {
+    return useRouter(parent, prefix, child);
+}

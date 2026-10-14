@@ -1,0 +1,22 @@
+enum GenericSignal<T> {
+    Empty,
+    Value(T)
+}
+
+func makeValue() -> GenericSignal<int> {
+    return GenericSignal::Value(7);
+}
+
+func score(signal: GenericSignal<int>) -> int {
+    return match signal {
+        GenericSignal::Value(value) => value + 1,
+        GenericSignal::Empty => 0,
+        _ => 0
+    };
+}
+
+func main() -> int {
+    assert(score(makeValue()) == 8, "generic enum payload preserves applied type");
+    assert(score(GenericSignal::Empty) == 0, "generic enum unit variant identity");
+    return 0;
+}

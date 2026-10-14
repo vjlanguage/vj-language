@@ -1,0 +1,9 @@
+func makeObject() -> object {
+    return {value: 5, label: "five"};
+}
+
+func release() {
+    let mut objectValue = makeObject();
+    objectValue.value = {value: 7};
+    output objectResult from objectValue;
+}

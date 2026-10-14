@@ -1,0 +1,12 @@
+import json from "std.json"
+
+activity consume(value: any) effect local {
+    println("workflow-tuple-aggregate=${json.stringifyValue(value)}");
+}
+
+func release() {
+    consume() with ((42, "ready", [true]));
+    output tupleResult from (42, "ready", [true]);
+    publish (42, "ready", [true]) as tuplePublished;
+    artifact tuplePackaged from (42, "ready", [true]);
+}

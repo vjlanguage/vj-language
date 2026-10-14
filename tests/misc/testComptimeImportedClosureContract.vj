@@ -1,0 +1,25 @@
+import {
+    makeImportedClosure,
+    makeImportedTypedClosure,
+    makeImportedBlockClosure,
+    makeImportedClosurePayload
+} from "./comptimeImportedClosureHelper"
+
+func main() -> int {
+    let dynamicClosure = comptime makeImportedClosure(2)
+    assert(dynamicClosure(7) == 9, "imported comptime closure captures dynamic factory state")
+
+    let typedClosure = comptime makeImportedTypedClosure(3)
+    assert(typedClosure(7) == 10, "imported typed comptime closure remains callable")
+
+    let blockClosure = comptime makeImportedBlockClosure(4)
+    assert(blockClosure(7) == 11, "imported block comptime closure materializes its capture")
+
+    let payload = comptime makeImportedClosurePayload(5)
+    assert(payload.callback(2) == 7, "materialized closure object field remains callable")
+    assert(payload.callbacks[0](3) == 8, "materialized closure array field remains callable")
+    assert(payload.nested.callback(4) == 9,
+           "materialized nested closure object field remains callable")
+
+    return 0
+}

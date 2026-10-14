@@ -1,0 +1,13 @@
+import { ImportedEnvelopeAlias as EnvelopeAlias } from "./workflowImportedGenericAliasSchema"
+
+struct Order {
+    id: int,
+}
+
+activity normalizeEnvelope(value: EnvelopeAlias<Order>) -> EnvelopeAlias<Order> effect external;
+
+func release() {
+    input payload: EnvelopeAlias<Order>;
+    map item in records as normalized:
+        normalizeEnvelope(payload);
+}

@@ -1,0 +1,26 @@
+interface Mapper<T> {
+    func map(value: T) -> T;
+}
+
+struct Box<T> {
+    value: T
+}
+
+impl<T> Mapper<T> for Box<T> {
+    func map(value: T) -> T {
+        return value;
+    }
+
+    func convert<U: Comparable = int>(value: U = 7) -> U {
+        return value;
+    }
+}
+
+func main() -> int {
+    let box: Box<int> = Box { value: 7 };
+    let convertInt = (value: int) => box.convert<int>(value);
+    let invalid = comptime convertInt(7);
+    return invalid;
+}
+
+main();

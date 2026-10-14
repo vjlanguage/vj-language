@@ -1,0 +1,14 @@
+func remainder(value: int, divisor: int) -> int {
+    return value % divisor
+}
+
+func main() -> int {
+    assert(remainder(8, 3) == 2, "positive remainder")
+    assert(remainder(-8, 3) == -2, "negative dividend remainder")
+    assert(remainder(8, -3) == 2, "negative divisor remainder")
+    assert(remainder(-8, -3) == -2, "negative operands remainder")
+    assert(remainder(0, 3) == 0, "zero dividend remainder")
+    assert(remainder(9, 3) == 0, "exact division remainder")
+    assert(remainder(-8, -1) == 0, "minus one divisor remainder")
+    return 0
+}

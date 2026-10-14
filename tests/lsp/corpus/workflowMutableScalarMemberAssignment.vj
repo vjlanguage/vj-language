@@ -1,0 +1,13 @@
+func makeObject() -> object {
+    return {count: 1, ratio: 1.5, enabled: false, text: "old", empty: "present"};
+}
+
+func release() {
+    let mut objectValue = makeObject();
+    objectValue.count = 7;
+    objectValue.ratio = 2.5;
+    objectValue.enabled = true;
+    objectValue.text = "ready";
+    objectValue.empty = null;
+    output objectResult from objectValue;
+}

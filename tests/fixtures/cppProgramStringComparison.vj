@@ -1,0 +1,19 @@
+func compareText(left: string, right: string) -> bool {
+    return left == right
+}
+
+func main() -> int {
+    if compareText("a\0b", "a\0b") {
+        if "a\0b" != "a\0c" {
+            if "a\0b" != "a" {
+                if "" == "" {
+                    if "same" != "same" {
+                        return 0
+                    }
+                    return 42
+                }
+            }
+        }
+    }
+    return 0
+}

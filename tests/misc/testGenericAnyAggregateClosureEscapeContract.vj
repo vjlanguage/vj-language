@@ -1,0 +1,38 @@
+/// VJ - Generic aggregate closure escape through unknown transport and any recovery
+
+type Callback = func(int) -> int;
+
+struct CallbackBox<T> {
+    value: T,
+    callback: Callback,
+}
+
+type BoxForwarder<T> = func(CallbackBox<T>) -> CallbackBox<T>;
+
+func identityBox<T>(box: CallbackBox<T>) -> CallbackBox<T> {
+    return box;
+}
+
+func forwardBox<T>(caller: BoxForwarder<T>, box: CallbackBox<T>) -> CallbackBox<T> {
+    return caller(box);
+}
+
+func makeBox(seed: int) -> CallbackBox<int> {
+    let callback = (value: int) => value + seed;
+    return CallbackBox {
+        value: seed,
+        callback: callback,
+    };
+}
+
+func main() -> int {
+    let box = makeBox(7);
+    let escaped = forwardBox(identityBox, box);
+    let dynamic: any = escaped;
+    let recovered: CallbackBox<int> = dynamic as CallbackBox<int>;
+    assert(recovered.value == 7,
+           "generic aggregate value must survive unknown transport and any recovery");
+    assert(recovered.callback(5) == 12,
+           "generic aggregate closure must survive unknown transport and any recovery");
+    return 0;
+}

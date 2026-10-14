@@ -1,0 +1,9 @@
+activity mapFloat(value: any) -> float effect external;
+
+activity consume(values: [int]) effect external;
+
+func release() {
+    map item in records as floatValues:
+        mapFloat(item);
+    consume(floatValues);
+}

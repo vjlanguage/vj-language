@@ -1,0 +1,9 @@
+import fs from "std.fs"
+import env from "std.env"
+import { writeStdout } from "intrinsic.io"
+
+func main() -> int {
+    let metadata = fs.metadata(env.get("VJ_FS_TEST_ROOT") + "/missing")
+    writeStdout("UNEXPECTED_SIDE_EFFECT")
+    return metadata.length
+}

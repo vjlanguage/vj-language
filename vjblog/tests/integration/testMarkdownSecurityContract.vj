@@ -1,0 +1,48 @@
+import env from "std.env";
+import fs from "std.fs";
+import string from "std.string";
+import markdown from "vjblog/src/services/markdown";
+import { configFromRootAt } from "vjblog/config/app";
+
+func assertContains(value: string, needle: string, message: string) -> bool {
+    if string.indexOf(value, needle) < 0 {
+        print(string.concat("[FAIL] ", message));
+        return false;
+    } else {
+        print(string.concat("[PASS] ", message));
+        return true;
+    }
+}
+
+func assertNotContains(value: string, needle: string, message: string) -> bool {
+    if string.indexOf(value, needle) >= 0 {
+        print(string.concat("[FAIL] ", message));
+        return false;
+    } else {
+        print(string.concat("[PASS] ", message));
+        return true;
+    }
+}
+
+func main() -> int {
+    let packageDir = fs.absolutePath(string.concat(fs.entryDirectory(), "/../.."));
+    let _ = env.set("VJBLOG_PACKAGE_ROOT", packageDir);
+    let _ = configFromRootAt(string.concat(packageDir, "/.tmp/markdown-security"), packageDir);
+    let unsafeSource = "<script>alert(1)</script>\n\n<img src=\"javascript:alert(1)\" onerror=\"alert(1)\">\n\n[unsafe](javascript:alert(1))\n\n[docs](https://example.com/docs)";
+    let html = markdown.renderBodyHtml(unsafeSource);
+    let trailingOrderedListHtml = markdown.renderBodyHtml("# Heading\n\n1. first item\n\n");
+    mut ok = true;
+    ok = assertNotContains(html, "<script", "markdown contract omits raw script tags") && ok;
+    ok = assertNotContains(html, "onerror", "markdown contract omits inline event handlers") && ok;
+    ok = assertNotContains(html, "javascript:", "markdown contract rejects executable URL schemes") && ok;
+    ok = assertContains(html, "https://example.com/docs", "markdown contract preserves safe external links") && ok;
+    ok = assertContains(html, "target=\"_blank\"", "markdown contract marks external links for a new context") && ok;
+    ok = assertContains(html, "rel=\"noreferrer\"", "markdown contract protects external link referrers") && ok;
+    ok = assertContains(trailingOrderedListHtml, "first item", "markdown ordered list accepts trailing blank lines") && ok;
+    if !ok {
+        assert(false, "markdown security contract failed");
+    }
+    return 0;
+}
+
+main();

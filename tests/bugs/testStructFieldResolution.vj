@@ -1,0 +1,31 @@
+// Test: Cross-module struct field access
+// This tests the fix for the bug where structs returned from imported
+// functions had field_count=0 after semantic analysis
+
+import { Router, createRouter } from "vj-express/routerCore";
+
+struct LocalApp {
+    router: Router,
+    port: int
+}
+
+func localCreate() -> LocalApp {
+    return LocalApp {
+        router: createRouter(),
+        port: 3000
+    };
+}
+
+func main() -> int {
+    // Local struct field reads should stay valid when the struct embeds an imported type.
+    let localApp = localCreate();
+    let localPort = localApp.port;
+    assert(localPort == 3000, "local struct field read keeps scalar value");
+    assert(localApp.router.routeCount == 0, "embedded imported router keeps route_count field");
+
+    // Imported struct values should also keep direct field access intact.
+    let router = createRouter();
+    assert(router.routeCount == 0, "imported router direct field read stays valid");
+    assert(router.count == 0, "imported router count field stays valid");
+    return 0;
+}

@@ -1,0 +1,25 @@
+import { makeAliasPayload } from "./crossModuleDynamicCallableAliasOwnershipHelper"
+
+func consumeAliasPayload() -> int {
+    let payload: object = makeAliasPayload(10)
+    let primary: any = payload.primary
+    let mirror: any = payload.mirror
+    let nested: any = payload.nested.callback
+    let first: any = payload.callbacks[0]
+    let second: any = payload.callbacks[1]
+    assert(primary(1) == 11,
+        "cross-module primary callable alias preserves its captured environment")
+    assert(mirror(2) == 12,
+        "cross-module mirror callable alias preserves its captured environment")
+    assert(nested(3) == 13,
+        "cross-module nested callable alias preserves its captured environment")
+    assert(first(4) == 14,
+        "cross-module first array callable alias preserves its captured environment")
+    assert(second(5) == 15,
+        "cross-module second array callable alias preserves its captured environment")
+    return 0
+}
+
+func main() -> int {
+    return consumeAliasPayload()
+}

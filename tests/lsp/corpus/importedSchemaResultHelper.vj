@@ -1,0 +1,7 @@
+export struct ImportedEnvelope {
+    value: int,
+}
+
+export func makeImportedEnvelope() -> ImportedEnvelope {
+    return ImportedEnvelope {value: 41}
+}

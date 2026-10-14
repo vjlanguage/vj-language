@@ -1,0 +1,62 @@
+activity mapFloat(value: any) -> float effect external;
+
+activity mapBool(value: any) -> bool effect external;
+
+activity mapString(value: any) -> string effect external;
+
+activity mapNull(value: any) -> null effect external;
+
+activity mergeFloat(left: float, right: float) -> float effect local {
+    return left;
+}
+
+activity mergeBool(left: bool, right: bool) -> bool effect local {
+    return left;
+}
+
+activity mergeString(left: string, right: string) -> string effect local {
+    return left;
+}
+
+activity mergeNull(left: null, right: null) -> null effect local {
+    return left;
+}
+
+activity consumeFloat(value: float) effect external;
+
+activity consumeFloatWith(value: float) effect external;
+
+activity consumeBool(value: bool) effect external;
+
+activity consumeBoolWith(value: bool) effect external;
+
+activity consumeString(value: string) effect external;
+
+activity consumeStringWith(value: string) effect external;
+
+activity consumeNull(value: null) effect external;
+
+activity consumeNullWith(value: null) effect external;
+
+func release() {
+    map item in records as floatValues:
+        mapFloat(item);
+    reduce floatValues with mergeFloat as totalFloat
+    consumeFloat(totalFloat);
+    consumeFloatWith() with (totalFloat);
+    map item in records as boolValues:
+        mapBool(item);
+    reduce boolValues with mergeBool as totalBool
+    consumeBool(totalBool);
+    consumeBoolWith() with (totalBool);
+    map item in records as stringValues:
+        mapString(item);
+    reduce stringValues with mergeString as totalString
+    consumeString(totalString);
+    consumeStringWith() with (totalString);
+    map item in records as nullValues:
+        mapNull(item);
+    reduce nullValues with mergeNull as totalNull
+    consumeNull(totalNull);
+    consumeNullWith() with (totalNull);
+}

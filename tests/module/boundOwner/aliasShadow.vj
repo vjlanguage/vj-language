@@ -1,0 +1,3 @@
+import aliasSupport from "../workstream2/moduleAliasSupport";
+func aliasSupportValue() -> int { return -1; }
+func main() -> int { let callback = aliasSupport.aliasSupportValue; return callback(); }

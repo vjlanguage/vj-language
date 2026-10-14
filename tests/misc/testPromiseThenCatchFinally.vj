@@ -1,0 +1,44 @@
+/// F-P2-01: then / catchError / finallyDo chain + pass-through.
+
+import promise from "std.promise";
+import eventLoop from "std.eventLoop";
+
+func main() -> int {
+    let base = promise.create((resolve: any, reject: any) => {
+        resolve(10);
+        let _j = reject;
+    });
+
+    let mapped = promise.then(base, (value: any) => {
+        return (value as int) + 1;
+    }, null);
+
+    let caught = promise.catchError(
+        promise.create((resolve: any, reject: any) => {
+            reject(3);
+            let _r = resolve;
+        }),
+        (reason: any) => {
+            return (reason as int) + 4;
+        }
+    );
+
+    let mut finallyRan = 0;
+    let passed = promise.finallyDo(base, () => {
+        finallyRan = finallyRan + 1;
+    });
+
+    println("SYNC");
+    eventLoop.drainOnce();
+
+    assert(promise.state(mapped) == "fulfilled", "then must fulfill derived");
+    assert(promise.result(mapped) == 11, "then must map value");
+    assert(promise.state(caught) == "fulfilled", "catchError must fulfill from handler");
+    assert(promise.result(caught) == 7, "catchError must recover");
+    assert(promise.state(passed) == "fulfilled", "finallyDo must pass through fulfill");
+    assert(promise.result(passed) == 10, "finallyDo must keep original value");
+    assert(finallyRan == 1, "finallyDo handler must run once");
+
+    println("PROMISE_THEN_CATCH_FINALLY_OK");
+    return 0;
+}

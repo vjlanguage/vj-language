@@ -1,0 +1,9 @@
+import { ImportedCustomer as Customer } from "./importedCustomerSchema"
+
+import { ImportedAddress as Address } from "./importedAddressSchema"
+
+activity normalize(customer: Customer) effect external;
+
+func release() {
+    normalize(Customer { id: 41, active: true, address: Address { city: "Singapore" }, tags: ["priority", "retail"] });
+}

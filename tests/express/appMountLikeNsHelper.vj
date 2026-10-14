@@ -1,0 +1,11 @@
+import { App, appWithRouteRuntime } from "vj-express/app";
+import { Router } from "vj-express/routerCore";
+import routerLib from "vj-express/router";
+import { middlewareMergeWithPrefix, middlewareMergePrefixedChildBeforeBase } from "vj-express/middlewareChainCore";
+
+export func mountLikeNs(app: App, prefix: string, child: Router) -> App {
+    let mergedRouter = routerLib.useRouter(app.router, prefix, child);
+    let mergedMiddleware = middlewareMergeWithPrefix(app.middleware, prefix, child.middleware);
+    let mergedErrorMiddleware = middlewareMergePrefixedChildBeforeBase(app.errorMiddleware, prefix, child.errorMiddleware);
+    return appWithRouteRuntime(app, mergedRouter, mergedMiddleware, mergedErrorMiddleware);
+}

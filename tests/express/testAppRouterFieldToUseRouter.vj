@@ -1,0 +1,26 @@
+/// Regression: using `app.router` as the parent router for `useRouter(...)`
+/// must preserve Router struct semantics across the App->Router field path.
+
+import { createApp } from "vj-express/app";
+import { Request } from "vj-express/request";
+import { Response } from "vj-express/response";
+import { createRouter, mountedRouterCount } from "vj-express/routerCore";
+import { addRouteFn, useRouter } from "vj-express/router";
+
+func hx(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func main() -> int {
+    let child0 = createRouter();
+    let child = addRouteFn(child0, "GET", "/x", hx);
+
+    let app = createApp();
+    let merged = useRouter(app.router, "/api", child);
+
+    assert(merged.count == 1, "merged route count from app.router parent");
+    assert(mountedRouterCount(merged) == 1, "merged mount count from app.router parent");
+
+    return 0;
+}

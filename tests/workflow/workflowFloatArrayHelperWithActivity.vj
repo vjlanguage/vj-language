@@ -1,0 +1,9 @@
+func makeArray(value: float) -> [float] {
+    return [value, 4.0];
+}
+
+activity consume(value: [float]) effect external;
+
+func release() {
+    consume() with makeArray(2.5);
+}

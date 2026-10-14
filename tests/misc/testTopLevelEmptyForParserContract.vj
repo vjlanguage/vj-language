@@ -1,0 +1,7 @@
+for (;;) {
+    println("empty initializer, condition, and increment")
+}
+
+for (; true;) {
+    break
+}

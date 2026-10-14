@@ -1,0 +1,10 @@
+// Test if any function call from imported module works
+
+import std.io
+import math from "std.math"
+
+func main() {
+    println("Testing math.sqrt from imported module...")
+    let result = math.sqrt(16.0)
+    println("Result: " + str(result))
+}

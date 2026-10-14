@@ -1,0 +1,19 @@
+/// @file 10ExtractedFieldArithmeticTest.vj
+/// @brief Test arithmetic on extracted struct field
+/// @category Basic Examples
+
+struct Point {
+    x: float,
+    y: float
+}
+
+func test(p: Point) {
+    let val = p.x;
+    let result = val - 1.0;
+    println("Done");
+}
+
+func main() {
+    let p = Point { x: 3.0, y: 4.0 };
+    test(p);
+}

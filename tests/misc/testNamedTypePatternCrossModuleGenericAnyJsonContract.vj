@@ -1,0 +1,31 @@
+import json from "std.json"
+
+import {
+    ImportedAnyBox,
+    makeImportedAnyBoxInt,
+    makeImportedAnyBoxString,
+    makeImportedAnyBoxNull,
+} from "./namedTypePatternCrossModuleGenericAnyHelper"
+
+func classifyJson(value: ImportedAnyBox<int>) -> int {
+    let encoded = json.stringifyValue(value.value);
+    let decoded: any = json.parseValue(encoded);
+    return match decoded {
+        null => 0,
+        int(number) => number + 1,
+        string(text) => text == "ok" ? 1 : -1,
+        _ => -1,
+    }
+}
+
+func main() -> int {
+    assert(classifyJson(makeImportedAnyBoxInt()) == 42,
+           "cross-module generic any JSON int mismatch")
+    assert(classifyJson(makeImportedAnyBoxString()) == 1,
+           "cross-module generic any JSON string mismatch")
+    assert(classifyJson(makeImportedAnyBoxNull()) == 0,
+           "cross-module generic any JSON null mismatch")
+    return 0
+}
+
+main()

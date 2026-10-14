@@ -1,0 +1,4 @@
+func release() {
+    input values: [float];
+    artifact packaged from missing;
+}

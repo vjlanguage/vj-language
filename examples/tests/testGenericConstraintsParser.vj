@@ -1,0 +1,35 @@
+// Generic Constraints - Parser Syntax Test
+// This file demonstrates that the parser correctly handles constraint syntax
+// Test 1: Single constraint
+struct Box<T: Comparable> {
+    value: T;
+}
+
+// Test 2: Multiple constraints (intersection)
+struct Cache<T: Hashable + Serializable> {
+    data: T;
+}
+
+// Test 3: Default type with constraint
+struct Map<V, K: Hashable = int> {
+    size: int;
+}
+
+// Test 4: Function with generic constraint
+func sort<T: Comparable>(arr: [T]) -> [T] {
+    return arr;
+}
+
+// Test 5: Nested constraints
+struct List<T: Comparable> {
+    items: [Box<T>];
+}
+
+func main() {
+    // These examples demonstrate parser support for:
+    // ✓ <T: Constraint> syntax
+    // ✓ <T: A + B> multiple constraints
+    // ✓ <T: Constraint = Default> default types
+    // ✓ Constraint propagation in nested generics
+    println("Parser successfully handles generic constraint syntax!");
+}

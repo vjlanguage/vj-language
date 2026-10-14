@@ -1,0 +1,37 @@
+/// Regression: async aggregate returns and typed array elements keep their
+/// managed representation across an await continuation.
+
+import eventLoop from "std.eventLoop";
+import promise from "std.promise";
+import task from "std.task";
+
+struct Row {
+    id: int,
+    label: string,
+}
+
+async func makeRows() -> [Row] {
+    let timer = task.timer(1);
+    let _ = await timer;
+    task.close(timer);
+    return [Row { id: 7, label: "async-row" }];
+}
+
+func main() -> int {
+    let rowsTask: any = makeRows();
+    promise.then(rowsTask, (rowsValue: any) => {
+        let rows = rowsValue as [Row];
+        assert(len(rows) == 1, "async aggregate must retain typed array length");
+        assert(rows[0].id == 7, "async aggregate must retain typed integer field");
+        assert(rows[0].label == "async-row",
+               "async aggregate must retain typed string field");
+        return null;
+    }, null);
+    eventLoop.drainUntilIdle();
+    task.close(rowsTask);
+    println("ASYNC_TYPED_STRUCT_ARRAY_OK");
+    return 0;
+}
+
+main();
+eventLoop.drainUntilIdle();

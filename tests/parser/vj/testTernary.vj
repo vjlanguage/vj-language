@@ -1,0 +1,46 @@
+func main() -> int {
+    let numbers = [
+        1,
+        2,
+        3,
+        4,
+        5,
+    ];
+    let primes = [
+        2,
+        3,
+        5,
+        7,
+        11,
+    ];
+    let pair = [10, 20];
+
+    assert(numbers[0] == 1, "array literal preserves first integer");
+    assert(numbers[4] == 5, "array literal preserves last integer");
+    assert(primes[2] == 5, "array literal preserves middle integer");
+    assert(pair[0] == 10, "pair literal preserves first element");
+    assert(pair[1] == 20, "pair literal preserves second element");
+
+    let greeting = "Hello, World!";
+    let name = "Alice";
+    let message = "Hello, " + name + "!";
+    let first = "Hello";
+    let second = "World";
+    let combined = first + " " + second;
+    let word1 = "VJ";
+    let word2 = "is";
+    let word3 = "awesome";
+    let sentence = word1 + " " + word2 + " " + word3 + "!";
+    let language = "VJ";
+    let status = language == "VJ" ? "Correct language!" : "Wrong language";
+    let wrongStatus = language == "Other" ? "Correct language!" : "Wrong language";
+
+    assert(greeting == "Hello, World!", "string literal preserves punctuation");
+    assert(message == "Hello, Alice!", "string concatenation preserves variable insertion");
+    assert(combined == "Hello World", "string concatenation joins two words");
+    assert(sentence == "VJ is awesome!", "chained concatenation preserves order");
+    assert(status == "Correct language!", "ternary true branch returns expected string");
+    assert(wrongStatus == "Wrong language", "ternary false branch returns expected string");
+
+    return 0;
+}

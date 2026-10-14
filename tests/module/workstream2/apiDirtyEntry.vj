@@ -1,0 +1,6 @@
+import { leftValue } from "./apiDirtyLeft";
+import { rightValue } from "./apiDirtyRight";
+
+export func apiDirtyValue() -> int {
+    return leftValue() + rightValue();
+}

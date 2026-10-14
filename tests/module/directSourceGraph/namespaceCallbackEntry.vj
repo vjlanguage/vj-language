@@ -1,0 +1,6 @@
+import * as middle from "./middle.vj";
+
+func main(value: int) -> int {
+    let callback = middle.apply;
+    return callback(value);
+}

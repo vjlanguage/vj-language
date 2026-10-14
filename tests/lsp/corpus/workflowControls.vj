@@ -1,0 +1,13 @@
+activity prepare(value: int) effect local {
+    println(value);
+}
+
+activity publish() effect local {
+    println("published");
+}
+
+func release() {
+    parallel:
+        prepare(7);
+        publish;
+}

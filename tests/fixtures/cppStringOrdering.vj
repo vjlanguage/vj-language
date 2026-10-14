@@ -1,0 +1,19 @@
+func check(left: string, right: string, ordering: int) -> bool {
+    if (left < right) != (ordering < 0) { return false; }
+    if (left <= right) != (ordering <= 0) { return false; }
+    if (left > right) != (ordering > 0) { return false; }
+    if (left >= right) != (ordering >= 0) { return false; }
+    return true
+}
+func main() -> int {
+    if !check("", "", 0) { return -1; }
+    if !check("", "a", -1) { return -2; }
+    if !check("a", "", 1) { return -3; }
+    if !check("ab", "abc", -1) { return -4; }
+    if !check("abc", "ab", 1) { return -5; }
+    if !check("a\0b", "a\0c", -1) { return -6; }
+    if !check("é", "z", 1) { return -7; }
+    if !check("9", "0", 1) { return -8; }
+    if !check("same", "same", 0) { return -9; }
+    return 42
+}

@@ -1,0 +1,28 @@
+import { ImportedEnvelope, ImportedLeaf } from "./genericEnumInlineMatchHelper"
+import json from "std.json"
+
+func main() -> int {
+    let nestedJson = ImportedEnvelope::Nested(
+        ImportedLeaf::Value(json.parseValue("{\"count\":6}"))
+    );
+    let jsonScore = match nestedJson {
+        ImportedEnvelope::Nested(ImportedLeaf::Value(value))
+            if json.objectGetInt(value, "count") >= 6 =>
+            json.objectGetInt(value, "count"),
+        _ => 0,
+    };
+    assert(jsonScore == 6, "nested generic enum JSON payload mismatch");
+
+    let nestedObjects = ImportedEnvelope::Nested(
+        ImportedLeaf::Value([{ count: 2 }, { count: 3 }])
+    );
+    let arrayScore = match nestedObjects {
+        ImportedEnvelope::Nested(
+            ImportedLeaf::Value([first, ...rest])
+        ) if json.objectGetInt(first, "count") == 2 && len(rest) == 1 =>
+            json.objectGetInt(first, "count") + len(rest),
+        _ => 0,
+    };
+    assert(arrayScore == 3, "nested generic enum JSON array payload mismatch");
+    return 0;
+}

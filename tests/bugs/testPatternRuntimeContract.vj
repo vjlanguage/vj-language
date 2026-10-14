@@ -1,0 +1,121 @@
+// Product-path contract for match pattern parsing, binding, comparison, and lowering.
+enum Status {
+    Ready,
+    Waiting
+}
+
+enum Payload {
+    Single(int),
+    Pair(int, int),
+    Record { code: int, amount: int },
+    Empty
+}
+
+struct Point {
+    x: int,
+    y: int
+}
+
+func main() -> int {
+    let exclusiveRange = match 10 {
+        1..10 => 1,
+        _ => 0
+    };
+    let inclusiveRange = match 10 {
+        1..=10 => 2,
+        _ => 0
+    };
+    assert(exclusiveRange == 0, "exclusive range excludes its upper endpoint");
+    assert(inclusiveRange == 2, "inclusive range includes its upper endpoint");
+
+    let orResult = match 2 {
+        1 | 2 | 3 => 7,
+        _ => 0
+    };
+    assert(orResult == 7, "OR pattern evaluates every alternative");
+
+    let guardResult = match 5 {
+        value if value > 3 => value,
+        _ => 0
+    };
+    assert(guardResult == 5, "guard can read its pattern binding");
+
+    let exactArray = match [1, 2, 3] {
+        [a, b] => -1,
+        [a, b, c] => a + b + c,
+        _ => 0
+    };
+    let emptyArray = match [1] {
+        [] => -1,
+        _ => 1
+    };
+    let restArray = match [4, 5, 6] {
+        [head, ...tail] => head + tail[0] + tail[1],
+        _ => 0
+    };
+    assert(exactArray == 6, "fixed array pattern checks exact length");
+    assert(emptyArray == 1, "empty array pattern rejects non-empty arrays");
+    assert(restArray == 15, "array rest pattern preserves the remaining values");
+
+    let tupleResult = match [7, 8] {
+        (left, right) => left + right,
+        _ => 0
+    };
+    assert(tupleResult == 15, "tuple pattern binds both sequence elements");
+
+    let point = Point { x: 3, y: 9 };
+    let structLiteralResult = match point {
+        Point { x: 3, y } => y,
+        _ => 0
+    };
+    let structBindingResult = match point {
+        Point { x: horizontal, y: vertical } => horizontal + vertical,
+        _ => 0
+    };
+    assert(structLiteralResult == 9, "struct field pattern compares and binds fields");
+    assert(structBindingResult == 12, "struct field aliases bind extracted values");
+
+    let status = Status::Waiting;
+    let enumResult = match status {
+        Status::Ready => 1,
+        Status::Waiting => 2
+    };
+    assert(enumResult == 2, "enum variant pattern compares its discriminant");
+
+    let singlePayload = Payload::Single(41);
+    let singleResult = match singlePayload {
+        Payload::Single(value) => value + 1,
+        _ => 0
+    };
+    assert(singleResult == 42, "single enum payload is constructed and bound");
+
+    let pairPayload = Payload::Pair(7, 8);
+    let pairResult = match pairPayload {
+        Payload::Pair(7, 9) => -1,
+        Payload::Pair(left, right) => left + right,
+        _ => 0
+    };
+    assert(pairResult == 15, "tuple enum payload compares and binds every field");
+
+    let recordPayload = Payload::Record(3, 9);
+    let recordResult = match recordPayload {
+        Payload::Record { code, amount: 8 } => -1,
+        Payload::Record { code, amount } => code + amount,
+        _ => 0
+    };
+    assert(recordResult == 12, "struct enum payload compares and binds named fields");
+
+    let orBinding = match [42, 2] {
+        [same, 1] | [same, 2] => same,
+        _ => 0
+    };
+    assert(orBinding == 42, "OR pattern exposes one consistent binding scope");
+
+    let branchSpecificBinding = match [1, 77] {
+        [same, 99] | [1, same] => same,
+        _ => 0
+    };
+    assert(branchSpecificBinding == 77,
+        "OR binding value comes from the alternative that matched");
+    return 0;
+}

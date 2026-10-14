@@ -1,0 +1,11 @@
+import json from "std/json";
+import string from "std/string";
+
+func main() -> int {
+    let obj = json.parseObject("{\"Host\":\"x\"}");
+    let keys = json.objectKeys(obj);
+    let key = keys[0];
+    let len = string.len(key);
+    assert(len > 0, "native JSON object keys preserve the first key name");
+    return 0;
+}

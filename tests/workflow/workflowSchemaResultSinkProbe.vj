@@ -1,0 +1,32 @@
+struct Payload {
+    value: int,
+}
+
+struct Envelope<T> {
+    value: T,
+}
+
+struct IndexedEnvelope<T> {
+    history: [T],
+}
+
+func makePayload() -> Payload {
+    return Payload { value: 41 };
+}
+
+func makeEnvelope() -> Envelope<int> {
+    return Envelope { value: 41 };
+}
+
+func makeIndexedEnvelope() -> IndexedEnvelope<int> {
+    return IndexedEnvelope { history: [41, 42] };
+}
+
+func identity<T>(value: T) -> T {
+    return value;
+}
+
+func release() {
+    output result from makePayload();
+    output memberResult from identity<IndexedEnvelope<int>>(makeIndexedEnvelope()).history[0];
+}

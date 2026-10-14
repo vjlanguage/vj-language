@@ -1,0 +1,23 @@
+/// P3-01 filesystem resource boundary: isFileHandleResult rejects non-handles.
+import fs from "std.fs"
+import { Result } from "std.result"
+import json from "std.json"
+
+func assertInvalidHandle(result: Result<bool, object>) {
+    match result {
+        Result::Ok(value) => { assert(false, "non-handle must not succeed") },
+        Result::Err(error) => {
+            assert(json.objectGetString(error as any, "domain") == "fs", "domain must be fs")
+            assert(json.objectGetString(error as any, "operation") == "isFileHandle", "operation must be isFileHandle")
+            assert(json.objectGetString(error as any, "code") == "invalidHandle", "code must be invalidHandle")
+        },
+        _ => { assert(false, "isFileHandleResult must produce a Result variant") }
+    }
+}
+
+func main() -> int {
+    assertInvalidHandle(fs.isFileHandleResult(42))
+    assertInvalidHandle(fs.isFileHandleResult("not-a-handle"))
+    print("FS_IS_FILE_HANDLE_RESULT_INVALID_OK")
+    return 0
+}

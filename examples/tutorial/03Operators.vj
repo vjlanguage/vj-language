@@ -1,0 +1,120 @@
+/// @file 03Operators.vj
+/// @brief Operators and expressions
+/// @category Basic Examples
+///
+/// This example covers all operators available in VJ:
+/// arithmetic, comparison, logical, bitwise, and assignment.
+func main() {
+    // === Arithmetic Operators ===
+    let a = 10;
+    let b = 3;
+    println("=== Arithmetic Operators ===");
+    println("a = " + str(a) + ", b = " + str(b));
+    println("a + b = " + str(a + b));
+    // Addition: 13
+    println("a - b = " + str(a - b));
+    // Subtraction: 7
+    println("a * b = " + str(a * b));
+    // Multiplication: 30
+    println("a / b = " + str(a / b));
+    // Division: 3
+    println("a % b = " + str(a % b));
+    // Modulo: 1
+    println("-a = " + str(-a));
+    // Negation: -10
+    // Float arithmetic
+    let x = 10.0;
+    let y = 3.0;
+    println("x / y = " + str(x / y));
+    // 3.333...
+    // === Comparison Operators ===
+    println("\n=== Comparison Operators ===");
+    println("a == b: " + str(a == b));
+    // Equal: false
+    println("a != b: " + str(a != b));
+    // Not equal: true
+    println("a > b: " + str(a > b));
+    // Greater than: true
+    println("a < b: " + str(a < b));
+    // Less than: false
+    println("a >= b: " + str(a >= b));
+    // Greater or equal: true
+    println("a <= b: " + str(a <= b));
+    // Less or equal: false
+    // === Logical Operators ===
+    println("\n=== Logical Operators ===");
+    let t = true;
+    let f = false;
+    println("t && f: " + str(t && f));
+    // AND: false
+    println("t || f: " + str(t || f));
+    // OR: true
+    println("!t: " + str(!t));
+    // NOT: false
+    println("!f: " + str(!f));
+    // NOT: true
+    // Short-circuit evaluation
+    println("false && expensive(): " + str(false && expensive()));
+    // Doesn't call expensive()
+    println("true || expensive(): " + str(true || expensive()));
+    // Doesn't call expensive()
+    // === Bitwise Operators ===
+    println("\n=== Bitwise Operators ===");
+    let p = 0b1100;
+    // 12
+    let q = 0b1010;
+    // 10
+    println("p = " + str(p) + " (0b1100)");
+    println("q = " + str(q) + " (0b1010)");
+    println("p & q = " + str(p & q));
+    // AND: 8 (0b1000)
+    println("p | q = " + str(p | q));
+    // OR: 14 (0b1110)
+    println("p ^ q = " + str(p ^ q));
+    // XOR: 6 (0b0110)
+    println("~p = " + str(~p));
+    // NOT: -13
+    println("p << 2 = " + str(p << 2));
+    // Left shift: 48
+    println("p >> 1 = " + str(p >> 1));
+    // Right shift: 6
+    // === Assignment Operators ===
+    println("\n=== Assignment Operators ===");
+    let mut n = 10;
+    println("Initial n = " + str(n));
+    n += 5;
+    // n = n + 5
+    println("n += 5: " + str(n));
+    n -= 3;
+    // n = n - 3
+    println("n -= 3: " + str(n));
+    n *= 2;
+    // n = n * 2
+    println("n *= 2: " + str(n));
+    n /= 4;
+    // n = n / 4
+    println("n /= 4: " + str(n));
+    n %= 5;
+    // n = n % 5
+    println("n %= 5: " + str(n));
+    // === Ternary Operator ===
+    println("\n=== Ternary Operator ===");
+    let age = 20;
+    let status = age >= 18 ? "adult" : "minor";
+    println("Age " + str(age) + " is " + status);
+    // === String Operators ===
+    println("\n=== String Operators ===");
+    let first = "Hello";
+    let second = "World";
+    println(first + ", " + second + "!");
+    // Concatenation
+    // String comparison
+    println("'abc' == 'abc': " + str("abc" == "abc"));
+    println("'abc' < 'abd': " + str("abc" < "abd"));
+}
+
+/// Helper function to demonstrate short-circuit evaluation
+func expensive() -> bool {
+    println("expensive() was called!");
+    return true;
+}

@@ -1,0 +1,12 @@
+activity consumeAny(value: any) effect local {
+}
+
+func release() {
+    input payload: object;
+    input containerField: string;
+    input position: int;
+    consumeAny(payload[containerField].items[position].value);
+    output selected from payload[containerField].items[position].value;
+    publish payload[containerField].items[position].value as published;
+    artifact packaged from payload[containerField].items[position].value;
+}

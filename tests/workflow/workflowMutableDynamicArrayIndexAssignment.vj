@@ -1,0 +1,15 @@
+func makeValues() -> [int] {
+    return [10, 20, 30];
+}
+
+func release() {
+    input position: int;
+    let mut values = makeValues();
+    values[position] = 7;
+    values[position] += 2;
+    values[position] -= 1;
+    values[position] *= 3;
+    values[position] /= 3;
+    values[position] %= 4;
+    output result from values;
+}

@@ -1,0 +1,3 @@
+# Auto-generated launch-scope camelCase baseline.
+# Existing entries are frozen debt; new entries should fail the gate.
+

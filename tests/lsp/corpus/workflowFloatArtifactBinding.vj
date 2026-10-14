@@ -1,0 +1,4 @@
+func release() {
+    input ratio: float;
+    artifact packaged from ratio;
+}

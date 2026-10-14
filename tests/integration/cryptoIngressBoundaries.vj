@@ -1,0 +1,14 @@
+import io from "std.io"
+import crypto from "std.crypto"
+async func main() -> int {
+    if crypto.sha256Hex("abc") != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" { return -1 }
+    if !await crypto.bcryptVerify("password", "$2b$04$abcdefghijklmnopqrstuughE8Ev8uGFaUgY2cNEySvxngrb/Jzdm") { return -2 }
+    if await crypto.bcryptVerify("wrong", "$2b$04$abcdefghijklmnopqrstuughE8Ev8uGFaUgY2cNEySvxngrb/Jzdm") { return -3 }
+    if await crypto.bcryptVerify("password", "malformed") { return -4 }
+    if crypto.randomToken(0) != "" { return -5 }
+    if crypto.base64UrlEncode("foo") != "Zm9v" { return -6 }
+    if (crypto.base64UrlDecode("Zm9v") ?? "") != "foo" { return -7 }
+    if (crypto.base64UrlDecode("!") ?? "invalid") != "invalid" { return -8 }
+    io.print("CRYPTO_INGRESS_PASS")
+    return 0
+}

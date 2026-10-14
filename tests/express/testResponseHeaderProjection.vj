@@ -1,0 +1,31 @@
+import json from "std.json";
+import { createResponse, getHeader, setHeader } from "vj-express/responseModelCore";
+
+func main() -> int {
+    let original = createResponse(8, 3);
+    assert(json.objectSet(original.headers, "X-Test", "first"), "first case variant");
+    assert(json.objectSet(original.headers, "x-test", ""), "last empty variant");
+    assert(json.objectSet(original.headers, "Count", 42), "numeric header fixture");
+    assert(json.objectSet(original.headers, "Flag", true), "boolean header fixture");
+    assert(json.objectSet(original.headers, "Items", json.parseValue("[1,2]")), "array fixture");
+    assert(json.objectSet(original.headers, "Meta", json.parseValue("{\"a\":1}")), "object fixture");
+    assert(json.objectSet(original.headers, "Null", null), "null fixture");
+    assert(getHeader(original, "X-TEST") == "", "last case-insensitive match wins even when empty");
+    assert(getHeader(original, "missing") == "", "missing header stays empty");
+    assert(getHeader(original, "count") == "42", "number coercion");
+    assert(getHeader(original, "FLAG") == "true", "boolean coercion");
+    assert(getHeader(original, "items") == "[1,2]", "array coercion");
+    assert(getHeader(original, "meta") == "{\"a\":1}", "object coercion");
+    assert(getHeader(original, "null") == "null", "null coercion");
+    for i in 0..100 {
+        let changed = setHeader(original, "X-tEsT", "updated");
+        assert(getHeader(changed, "x-test") == "updated", "replacement header lookup");
+        assert(json.objectKeyCount(changed.headers) == 6, "all old case variants removed");
+        assert(!json.objectHas(changed.headers, "X-Test"), "first variant removed");
+        assert(!json.objectHas(changed.headers, "x-test"), "last variant removed");
+        assert(getHeader(changed, "COUNT") == "42", "unrelated value preserved");
+        assert(getHeader(original, "x-test") == "", "original response remains unchanged");
+        assert(json.objectKeyCount(original.headers) == 7, "original retains both variants");
+    }
+    return 0;
+}

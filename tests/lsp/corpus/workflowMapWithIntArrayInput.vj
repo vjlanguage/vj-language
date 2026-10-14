@@ -1,0 +1,9 @@
+activity normalizeInts(value: any, extra: [int]) -> int effect local {
+    return extra[0];
+}
+
+func release() {
+    input numbers: [int];
+    map item in records as normalized:
+        normalizeInts(item, numbers);
+}

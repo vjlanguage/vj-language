@@ -1,0 +1,8 @@
+activity prepare() effect local {
+    println("prepared");
+}
+
+func release() {
+    parallel:
+        prepare;
+}

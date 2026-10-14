@@ -1,0 +1,20 @@
+import string from "std.string";
+import markdownTagScanner from "vjblog/src/services/markdownTagScanner";
+
+export func openingTagHasAttribute(tagSlice: string, attribute: string) -> bool {
+    return string.indexOf(tagSlice, attribute) >= 0;
+}
+
+export func openingTagAttributeValue(tagSlice: string, attribute: string) -> string {
+    let marker = string.concat(attribute, "=\"");
+    let start = string.indexOf(tagSlice, marker);
+    if start < 0 {
+        return "";
+    }
+    let valueStart = start + string.len(marker);
+    let valueEnd = markdownTagScanner.findSubstringFrom(tagSlice, "\"", valueStart);
+    if valueEnd < 0 {
+        return "";
+    }
+    return string.substring(tagSlice, valueStart, valueEnd);
+}

@@ -1,0 +1,1 @@
+activity erp.orders.publish(value: int) -> int effect external;

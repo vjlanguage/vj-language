@@ -1,0 +1,5 @@
+func release() {
+    try {
+        wait for "approval";
+    }
+}

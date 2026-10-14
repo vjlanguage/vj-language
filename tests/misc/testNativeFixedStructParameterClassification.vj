@@ -1,0 +1,24 @@
+/// Native fixed-struct parameter classification must not mutate rejected candidates.
+
+struct RuntimeConfig {
+    name: string,
+    limit: int,
+}
+
+func readLimit(config: RuntimeConfig) -> int {
+    return config.limit
+}
+
+func dynamicConfig() -> any {
+    let value: any = { name: "runtime", limit: 42 }
+    return value
+}
+
+func main() -> int {
+    let config: RuntimeConfig = dynamicConfig() as RuntimeConfig
+    assert(readLimit(config) == 42,
+           "rejected fixed-struct parameter candidates must keep managed storage")
+    return 0
+}
+
+main()

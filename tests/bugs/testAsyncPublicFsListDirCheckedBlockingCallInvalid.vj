@@ -1,0 +1,10 @@
+import std.fs as fs
+
+async func invalidPublicBlockingCall() -> string {
+    let entries = fs.listDirChecked("/tmp/vj-async-list-dir-checked-effect-invalid")
+    return "invalid"
+}
+
+func main() -> int {
+    return 0
+}

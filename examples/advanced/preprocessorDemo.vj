@@ -1,0 +1,191 @@
+// VJ Language Preprocessor Examples
+// This file demonstrates the preprocessor features implemented in Stage 8
+
+// ============================================
+// 1. Simple Macro Definitions
+// ============================================
+
+#define VERSION "1.0.0"
+#define PI 3.14159
+#define MAX_SIZE 1024
+
+fn printInfo() {
+    println("VJ Language Version: " + VERSION);
+    println("Pi constant: " + PI);
+    println("Max buffer size: " + MAX_SIZE);
+}
+
+// ============================================
+// 2. Conditional Compilation - Platform Detection
+// ============================================
+
+#if defined(VJ_MACOS)
+    #define PLATFORM "macOS"
+    #define PATH_SEPARATOR "/"
+#elif defined(VJ_LINUX)
+    #define PLATFORM "Linux"
+    #define PATH_SEPARATOR "/"
+#elif defined(VJ_WINDOWS)
+    #define PLATFORM "Windows"
+    #define PATH_SEPARATOR "\\"
+#else
+    #define PLATFORM "Unknown"
+    #define PATH_SEPARATOR "/"
+#endif
+
+fn getPlatform() -> string {
+    return PLATFORM;
+}
+
+fn getPathSeparator() -> string {
+    return PATH_SEPARATOR;
+}
+
+// ============================================
+// 3. Architecture Detection
+// ============================================
+
+#if defined(VJ_X86_64)
+    #define ARCH "x86_64"
+    #define POINTER_SIZE 8
+#elif defined(VJ_AARCH64)
+    #define ARCH "ARM64"
+    #define POINTER_SIZE 8
+#else
+    #define ARCH "Unknown"
+    #define POINTER_SIZE 4
+#endif
+
+fn getArchitecture() -> string {
+    return ARCH;
+}
+
+// ============================================
+// 4. Debug vs Release Builds
+// ============================================
+
+#define DEBUG 1
+
+#if DEBUG
+    #define LOG(msg) println("[DEBUG] " + msg)
+    #define ENABLE_ASSERTIONS 1
+    #define assert(condition, message) if (!(condition)) { println("[ASSERT FAILED] " + message); }
+#else
+    #define LOG(msg) // No-op in release
+    #define ENABLE_ASSERTIONS 0
+    #define assert(condition, message) // No-op in release
+#endif
+
+fn debugExample() {
+    LOG("Starting debug_example()");
+    
+    #if ENABLE_ASSERTIONS
+        assert(1 + 1 == 2, "Math is broken!");
+    #endif
+    
+    LOG("Finished debug_example()");
+}
+
+// ============================================
+// 5. Feature Flags
+// ============================================
+
+#define FEATURE_NETWORKING 1
+#define FEATURE_DATABASE 0
+#define FEATURE_GRAPHICS 1
+
+fn main() {
+    println("=== VJ Preprocessor Demo ===");
+    
+    // Print system info
+    printInfo();
+    println("Platform: " + getPlatform());
+    println("Architecture: " + getArchitecture());
+    
+    // Compile-time feature detection
+    #if FEATURE_NETWORKING
+        println("✓ Networking enabled");
+    #else
+        println("✗ Networking disabled");
+    #endif
+    
+    #if FEATURE_DATABASE
+        println("✓ Database support enabled");
+    #else
+        println("✗ Database support disabled");
+    #endif
+    
+    #if FEATURE_GRAPHICS
+        println("✓ Graphics support enabled");
+    #else
+        println("✗ Graphics support disabled");
+    #endif
+    
+    // Run debug example
+    debugExample();
+    
+    // Predefined macros
+    println("Compiled file: " + __FILE__);
+    println("Current line: " + __LINE__);
+    println("Compilation date: " + __DATE__);
+    println("Compilation time: " + __TIME__);
+}
+
+// ============================================
+// 6. Nested Conditionals
+// ============================================
+
+#if defined(VJ_LINUX)
+    #if defined(VJ_X86_64)
+        #define TARGET "Linux x86_64"
+    #elif defined(VJ_AARCH64)
+        #define TARGET "Linux ARM64"
+    #else
+        #define TARGET "Linux (unknown arch)"
+    #endif
+#elif defined(VJ_MACOS)
+    #if defined(VJ_X86_64)
+        #define TARGET "macOS Intel"
+    #elif defined(VJ_AARCH64)
+        #define TARGET "macOS Apple Silicon"
+    #else
+        #define TARGET "macOS (unknown arch)"
+    #endif
+#else
+    #define TARGET "Unknown platform"
+#endif
+
+fn getTarget() -> string {
+    return TARGET;
+}
+
+// ============================================
+// 7. Macro Undefinition
+// ============================================
+
+#define TEMP_VALUE 42
+// Use TEMP_VALUE...
+#undef TEMP_VALUE
+// TEMP_VALUE no longer defined
+
+// ============================================
+// 8. Configuration Example
+// ============================================
+
+#define BUFFER_SIZE 8192
+#define MAX_CONNECTIONS 100
+#define TIMEOUT_MS 5000
+
+struct Config {
+    bufferSize: int = BUFFER_SIZE,
+    maxConnections: int = MAX_CONNECTIONS,
+    timeoutMs: int = TIMEOUT_MS,
+}
+
+fn createConfig() -> Config {
+    return Config {
+        bufferSize: BUFFER_SIZE,
+        maxConnections: MAX_CONNECTIONS,
+        timeoutMs: TIMEOUT_MS,
+    };
+}

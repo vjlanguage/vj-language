@@ -1,0 +1,6 @@
+import arrays from "./cppNominalArrayModule.vj";
+
+func main() -> int {
+    let result = arrays.items();
+    return result[0].value;
+}

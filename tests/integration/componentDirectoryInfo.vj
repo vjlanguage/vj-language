@@ -1,0 +1,8 @@
+import * as fs from "std.fs"
+import * as io from "std.io"
+
+func main() -> int {
+    io.print("entry=" + fs.entryDirectory())
+    io.print("cwd=" + fs.currentDirectory())
+    return 0
+}

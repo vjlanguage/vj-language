@@ -1,0 +1,11 @@
+import json from "std/json";
+import string from "std/string";
+import { createRequest } from "vj-express/request";
+
+func main() -> int {
+    let event = "{\"type\":\"http\",\"server_id\":0,\"conn_id\":1,\"method\":\"GET\",\"uri\":\"/health\",\"body\":\"\",\"headers\":{}}";
+    let parsed = json.parseObject(event);
+    let req = createRequest(parsed);
+    assert(string.len(req.path) > 0, "native request creation preserves the request path");
+    return 0;
+}

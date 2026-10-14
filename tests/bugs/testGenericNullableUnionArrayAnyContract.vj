@@ -1,0 +1,24 @@
+import { UnionArrayBox, buildUnionArrayBox, updateUnionArrayBox } from "./genericNullableUnionArrayModuleHelper"
+
+import json from "std.json"
+
+type Scalar = int | string;
+
+func main() -> int {
+    let mut dynamic = buildUnionArrayBox()
+    assert(dynamic.values[0] == 7 && dynamic.values[1] == "vj",
+           "nullable union array survives any transport")
+
+    let returned = updateUnionArrayBox(dynamic)
+    let returnedValues: [Scalar] = returned.values
+    assert(returnedValues[0] == "seven" && returnedValues[1] == 9,
+           "nullable union array mutation preserves heterogeneous values")
+
+    let encoded = json.stringifyValue(returned)
+    assert(encoded == "{\"values\":[\"seven\",9]}",
+           "nullable union array has stable JSON encoding")
+    let roundTrip: object = json.parseValue(encoded) as object
+    assert((roundTrip.values as [Scalar])[0] == "seven" && (roundTrip.values as [Scalar])[1] == 9,
+           "nullable union array survives JSON round-trip")
+    return 0
+}

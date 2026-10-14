@@ -1,0 +1,47 @@
+/// Regression: Express access logs keep the default development/production shape explicit.
+
+import { formatAccessLogLine } from "vj-express/middlewareCore";
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label);
+}
+
+func testDevelopmentAccessLogFormat() -> void {
+    let line = formatAccessLogLine(
+        "GET",
+        "/health",
+        "req-42",
+        "development",
+        200,
+        12.5,
+        "2026-06-29 08:15:00"
+    );
+    expectEqual(
+        "development access log format",
+        line,
+        "[2026-06-29 08:15:00] GET /health 200 req=req-42 12.5ms"
+    );
+}
+
+func testProductionAccessLogFormat() -> void {
+    let line = formatAccessLogLine(
+        "POST",
+        "/ready",
+        "",
+        "production",
+        503,
+        3.75,
+        "2026-06-29 08:16:00"
+    );
+    expectEqual(
+        "production access log format",
+        line,
+        "[2026-06-29 08:16:00] POST /ready 503 req=- latency=3.75ms"
+    );
+}
+
+func main() -> int {
+    testDevelopmentAccessLogFormat();
+    testProductionAccessLogFormat();
+    return 0;
+}

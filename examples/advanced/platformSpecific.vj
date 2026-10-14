@@ -1,0 +1,138 @@
+// VJ Language - Preprocessor Platform-Specific Code Example
+// Demonstrates platform-specific implementations using conditional compilation
+
+// Platform-specific configuration
+#if defined(VJ_MACOS)
+    #define PATH_SEPARATOR "/"
+    #define LINE_ENDING "\n"
+    #define TEMP_DIR "/tmp"
+    #define NULL_DEVICE "/dev/null"
+#elif defined(VJ_LINUX) 
+    #define PATH_SEPARATOR "/"
+    #define LINE_ENDING "\n"
+    #define TEMP_DIR "/tmp"
+    #define NULL_DEVICE "/dev/null"
+#elif defined(VJ_WINDOWS)
+    #define PATH_SEPARATOR "\\"
+    #define LINE_ENDING "\r\n"
+    #define TEMP_DIR "C:\\Temp"
+    #define NULL_DEVICE "NUL"
+#else
+    // Default Unix-like values
+    #define PATH_SEPARATOR "/"
+    #define LINE_ENDING "\n"
+    #define TEMP_DIR "/tmp"
+    #define NULL_DEVICE "/dev/null"
+#endif
+
+// Architecture-specific optimizations
+#if defined(VJ_X86_64)
+    #define CACHE_LINE_SIZE 64
+    #define USE_SSE2 1
+#elif defined(VJ_AARCH64)
+    #define CACHE_LINE_SIZE 64
+    #define USE_NEON 1
+#else
+    #define CACHE_LINE_SIZE 32
+#endif
+
+// Platform-specific file operations
+struct FileSystem {
+    fn joinPath(base: string, filename: string) -> string {
+        return base + PATH_SEPARATOR + filename;
+    }
+    
+    fn getTempDir() -> string {
+        return TEMP_DIR;
+    }
+    
+    fn getNullDevice() -> string {
+        return NULL_DEVICE;
+    }
+    
+    fn normalizeLineEndings(text: string) -> string {
+        // Platform-specific line ending conversion
+        return text.replace("\n", LINE_ENDING);
+    }
+}
+
+// Platform-specific system calls
+#if defined(VJ_WINDOWS)
+    fn getProcessId() -> int {
+        // Windows: GetCurrentProcessId()
+        return 1234; // Placeholder process ID
+    }
+    
+    fn sleepMs(milliseconds: int) {
+        // Windows: Sleep()
+        // Placeholder implementation
+    }
+#elif defined(VJ_LINUX) || defined(VJ_MACOS)
+    fn getProcessId() -> int {
+        // Unix: getpid()
+        return 5678; // Placeholder process ID
+    }
+    
+    fn sleepMs(milliseconds: int) {
+        // Unix: usleep()
+        // Placeholder implementation
+    }
+#endif
+
+// Architecture-specific optimizations
+#if defined(USE_SSE2)
+    fn fastMemcpy(dest: int, src: int, size: int) -> int {
+        // Use SSE2 instructions for fast memory copy
+        // Note: In real implementation, this would be native code
+        return size; // Placeholder return
+    }
+#elif defined(USE_NEON)
+    fn fastMemcpy(dest: int, src: int, size: int) -> int {
+        // Use ARM NEON instructions
+        // Note: In real implementation, this would be native code
+        return size; // Placeholder return
+    }
+#else
+    fn fastMemcpy(dest: int, src: int, size: int) -> int {
+        // Fallback to standard memcpy
+        // Note: In real implementation, this would be native code
+        return size; // Placeholder return
+    }
+#endif
+
+fn main() {
+    println("=== Platform-Specific Code Demo ===");
+    
+    // File system operations
+    let fs = FileSystem {};
+    let tempFile = fs.joinPath(fs.getTempDir(), "test.txt");
+    println("Temp file path: " + tempFile);
+    println("Path separator: " + PATH_SEPARATOR);
+    println("Null device: " + fs.getNullDevice());
+    
+    // System information
+    println("Process ID: " + getProcessId());
+    println("Cache line size: " + CACHE_LINE_SIZE + " bytes");
+    
+    // Platform detection
+    #if defined(VJ_WINDOWS)
+        println("Running on Windows");
+    #elif defined(VJ_MACOS)
+        println("Running on macOS");
+    #elif defined(VJ_LINUX)
+        println("Running on Linux");
+    #endif
+    
+    // Architecture detection
+    #if defined(VJ_X86_64)
+        println("Architecture: x86_64 (Intel/AMD 64-bit)");
+        #if defined(USE_SSE2)
+            println("Optimizations: SSE2 enabled");
+        #endif
+    #elif defined(VJ_AARCH64)
+        println("Architecture: ARM64 (Apple Silicon, etc.)");
+        #if defined(USE_NEON)
+            println("Optimizations: NEON enabled");
+        #endif
+    #endif
+}

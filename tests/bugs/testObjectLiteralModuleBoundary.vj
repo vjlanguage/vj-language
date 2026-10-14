@@ -1,0 +1,21 @@
+import { buildPayload, mutatePayload } from "./objectLiteralModuleBoundaryHelper"
+import json from "std.json"
+
+func main() -> int {
+    let payload = buildPayload(7)
+    assert(payload.meta.count == 7, "imported object literal preserves nested scalar fields")
+    assert(payload.meta.tags[1] == "stable",
+           "imported object literal preserves nested array fields")
+
+    let changed = mutatePayload(payload)
+    assert(changed.meta.count == 8, "cross-module object mutation updates scalar fields")
+    assert(changed.meta.tags[0] == "changed",
+           "cross-module object mutation updates nested array fields")
+    assert(payload.meta.count == 8, "cross-module mutation remains visible to the caller")
+
+    let roundTrip = json.parseValue(json.stringifyValue(changed))
+    assert(roundTrip.meta.count == 8, "object literal JSON round-trip preserves scalar fields")
+    assert(roundTrip.meta.tags[0] == "changed",
+           "object literal JSON round-trip preserves nested array fields")
+    return 0
+}

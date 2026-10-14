@@ -1,0 +1,2 @@
+import { loadSigningKey, loadVerificationKey, signEd25519, verifyEd25519, sha256Hex, randomToken, uuid, base64UrlEncode, base64UrlDecode, bcryptVerify, ed25519KeypairHex, SigningKey, VerificationKey } from "std.crypto"
+func main() -> int { return 42; }

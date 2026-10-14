@@ -1,0 +1,16 @@
+import json from "std/json";
+
+func hotJson() -> string {
+    return json.nodeType(json.parseObject("{\"status\":\"ok\"}"));
+}
+
+func main() -> int {
+    mut result = "";
+    for i in 0..2500 {
+        result = hotJson();
+    }
+    if result == "object" {
+        return 0;
+    }
+    return 1;
+}

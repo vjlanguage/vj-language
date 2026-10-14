@@ -1,0 +1,21 @@
+import markdownTemplateSupport from "vjblog/src/services/markdownTemplateSupport";
+import array from "std/array";
+import string from "std/string";
+
+func localMakePatterns() -> [string] {
+    return markdownTemplateSupport.markdownMoreSeparatorSourcePatterns();
+}
+
+func main() -> int {
+    mut i = 0;
+    while i < 300 {
+        let patterns = localMakePatterns();
+        let pattern = array.at(patterns, 0);
+        if string.len(pattern) != 11 { return 1; }
+        if string.substring("# test <!--more-->\n\nbody", 7, 18) != pattern { return 2; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+main();

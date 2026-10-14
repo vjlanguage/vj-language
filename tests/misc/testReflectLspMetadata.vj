@@ -1,0 +1,10 @@
+import reflect from "std.reflect";
+
+export struct ReflectWidget {
+    value: int
+}
+
+func main() {
+    assert(reflect.typeByName("ReflectWidget") > 0,
+           "LSP metadata fixture must register its canonical type")
+}

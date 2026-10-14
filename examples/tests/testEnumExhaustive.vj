@@ -1,0 +1,47 @@
+// Test: enum variant exhaustiveness detection in match expressions
+
+enum Color {
+    Red,
+    Green,
+    Blue,
+}
+
+enum Status {
+    Running,
+    Stopped,
+    Error,
+    Paused,
+}
+
+fn main() {
+    // Test 1: Exhaustive match — all variants covered (should be no warning)
+    let c: Color = Color::Red;
+    let result1 = match c {
+        Color::Red => "red",
+        Color::Green => "green",
+        Color::Blue => "blue",
+    };
+    print(result1);
+
+    // Test 2: Non-exhaustive match — missing Blue (should warn specifically)
+    let result2 = match c {
+        Color::Red => "red",
+        Color::Green => "green",
+    };
+    print(result2);
+
+    // Test 3: Match with wildcard — exhaustive (no warning)
+    let result3 = match c {
+        Color::Red => "red",
+        _ => "other",
+    };
+    print(result3);
+
+    // Test 4: Non-exhaustive with multiple missing (should list Stopped, Paused)
+    let s: Status = Status::Running;
+    let result4 = match s {
+        Status::Running => "running",
+        Status::Error => "error",
+    };
+    print(result4);
+}

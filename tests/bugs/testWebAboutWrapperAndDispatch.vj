@@ -1,0 +1,41 @@
+import net from "std/net";
+import string from "std/string";
+import json from "std/json";
+import { App, createApp } from "vj-express/app";
+import { dispatchRequest } from "vj-express/appServer";
+import { Request, createRequest } from "vj-express/request";
+import { createResponse } from "vj-express/response";
+import { withRequestContext } from "vj-express/responseModelCore";
+import { configFromRoot } from "vjblog/config/app";
+import { registerRoutes } from "vjblog/config/routes";
+import webHandlers from "vjblog/src/web/handlers";
+
+func requestFor(path: string, serverId: int, connId: int) -> Request {
+    return createRequest(json.parseObject(
+        "{\"method\":\"GET\",\"uri\":\"" + path + "\",\"body\":\"\",\"headers\":{},\"conn_id\":" + string.str(connId) + ",\"server_id\":" + string.str(serverId) + "}"
+    ));
+}
+
+func assertContains(body: string, needle: string, label: string) -> void {
+    assert(string.indexOf(body, needle) >= 0, label);
+}
+
+func main() -> int {
+    let _ = configFromRoot("/Users/linkworld01/lab/vj/vjblog");
+
+    let req = requestFor("/about", 921, 921);
+    let res = withRequestContext(createResponse(921, 921), req);
+    webHandlers.blogAbout(req, res);
+    let wrapperHeaders = net.responseHeaders(921, 921);
+    let wrapperBody = net.responseBody(921, 921);
+    assertContains(wrapperHeaders, "text/html; charset=utf-8", "web wrapper blogAbout keeps html content type");
+    assertContains(wrapperBody, "About | VJ Blog", "web wrapper blogAbout keeps about title");
+
+    let app = registerRoutes(createApp());
+    assert(dispatchRequest(app, "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"/about\",\"body\":\"\",\"headers\":{},\"conn_id\":922,\"server_id\":922}"), "dispatch /about succeeds");
+    let dispatchHeaders = net.responseHeaders(922, 922);
+    let dispatchBody = net.responseBody(922, 922);
+    assertContains(dispatchHeaders, "text/html; charset=utf-8", "dispatch /about keeps html content type");
+    assertContains(dispatchBody, "About | VJ Blog", "dispatch /about keeps about title");
+    return 0;
+}

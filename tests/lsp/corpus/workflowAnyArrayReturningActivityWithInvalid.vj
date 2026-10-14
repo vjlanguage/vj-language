@@ -1,0 +1,7 @@
+activity produce(value: int) -> [any] effect external;
+
+activity consume(value: [any]) effect external;
+
+func release() {
+    consume() with produce("wrong");
+}

@@ -1,0 +1,10 @@
+// Test file for go-to-definition
+
+func greet(name) {
+    return "Hello, " + name;
+}
+
+func main() {
+    let message = greet("World");
+    return message;
+}

@@ -1,0 +1,5 @@
+macro identity(value) { value }
+
+func main() -> int {
+    return @identity(1, 2)
+}

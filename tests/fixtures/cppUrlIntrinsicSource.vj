@@ -1,0 +1,13 @@
+import { parseQueryPairs } from "intrinsic.url";
+
+func main() -> int {
+    let pairs = parseQueryPairs("?a=one&a=two&space=x+y&utf=%C3%A9&bad=%E0%A4&literal=%ZZ&eq=x=y&&empty");
+    if pairs.length != 8 { return 1; }
+    if pairs[0][0] != "a" || pairs[0][1] != "one" || pairs[1][1] != "two" { return 2; }
+    if pairs[2][1] != "x y" { return 3; }
+    if pairs[3][1] != "é" { return 4; }
+    if pairs[4][1] != "�" { return 5; }
+    if pairs[5][1] != "%ZZ" { return 6; }
+    if pairs[6][1] != "x=y" || pairs[7][1] != "" { return 7; }
+    return 42;
+}

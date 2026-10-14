@@ -1,0 +1,35 @@
+import {
+    ImportedMaybeBox,
+    makeImportedMaybeBox,
+    makeImportedEmptyMaybeBox,
+} from "./namedTypePatternCrossModuleGenericNullableHelper"
+
+func classify(value: ImportedMaybeBox<int>) -> int {
+    return match value {
+        ImportedMaybeBox(box) => match box.value {
+            null => 0,
+            int(number) => number + 1,
+            _ => -1,
+        },
+        _ => -1,
+    }
+}
+
+func classifyDirect(value: ImportedMaybeBox<int>) -> int {
+    if value.value == null {
+        return 0;
+    }
+    return 1;
+}
+
+func main() -> int {
+    assert(classifyDirect(makeImportedEmptyMaybeBox()) == 0,
+           "cross-module generic nullable direct null mismatch")
+    assert(classify(makeImportedMaybeBox()) == 42,
+           "cross-module generic nullable named-pattern value mismatch")
+    assert(classify(makeImportedEmptyMaybeBox()) == 0,
+           "cross-module generic nullable named-pattern null mismatch")
+    return 0
+}
+
+main()

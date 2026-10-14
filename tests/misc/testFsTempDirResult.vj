@@ -1,0 +1,50 @@
+import fs from "std.fs"
+import { Result } from "std.result"
+import json from "std.json"
+
+func assertTempDirError(error: any) -> int {
+    assert(json.objectGetString(error, "domain") == "fs", "Result error domain must be stable")
+    assert(json.objectGetString(error, "operation") == "tempDir", "Result error operation must be stable")
+    assert(json.objectGetString(error, "code") != "", "temporary-directory Err must carry an error code")
+    return 1
+}
+
+func main() -> int {
+    let success: Result<string, object> = fs.tempDirResult("vj-temp-dir-result-")
+    mut successObserved = false
+    mut temp = ""
+    match success {
+        Result::Ok(path) => {
+            assert(path != "", "temporary directory Result::Ok must carry a path")
+            assert(fs.isDir(path), "temporary directory Result::Ok path must exist")
+            temp = path
+            successObserved = true
+        },
+        Result::Err(error) => {
+            assert(false, "valid temporary directory request must not produce Result::Err")
+        },
+        _ => {
+            assert(false, "temporary directory creation must produce a Result variant")
+        }
+    }
+    assert(successObserved, "valid temporary directory request must produce Result::Ok")
+    assert(fs.deleteChecked(temp), "temporary directory should be deleted")
+
+    let failure: Result<string, object> = fs.tempDirResult("invalid/prefix")
+    mut failureObserved = false
+    match failure {
+        Result::Ok(path) => {
+            assert(false, "invalid component must not produce Result::Ok")
+        },
+        Result::Err(error) => {
+            assert(assertTempDirError(error as any) == 1, "tempDir Err payload must be inspected")
+            failureObserved = true
+        },
+        _ => {
+            assert(false, "temporary directory creation must produce a Result variant")
+        }
+    }
+    assert(failureObserved, "invalid component must produce Result::Err")
+    print("FS_TEMP_DIR_RESULT_OK")
+    return 0
+}

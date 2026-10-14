@@ -1,0 +1,26 @@
+/// NON-GA QUARANTINE: internal fixture module.
+/// Fixture-only exports in this file stay outside public stdlib entrypoints and the Stage 9 GA naming scope.
+/// Minimal cross-module function test
+/// stdlib/testHandlerLib.vj
+
+export struct Req {
+    path: string
+}
+
+export struct Res {
+    body: string
+}
+
+export struct Route {
+    path: string,
+    handler: func(Req, Res) -> Res
+}
+
+export func createRoute(path: string, handler: func(Req, Res) -> Res) -> Route {
+    return Route { path: path, handler: handler };
+}
+
+export func dispatch(route: Route, req: Req) -> Res {
+    let res = Res { body: "" };
+    return route.handler(req, res);
+}

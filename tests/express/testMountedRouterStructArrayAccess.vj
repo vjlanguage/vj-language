@@ -1,0 +1,41 @@
+/// Regression: mounted router struct arrays support stable field reads.
+
+import string from "std/string";
+import arrays from "std.array";
+import { createApp, mountedRouters } from "vj-express/app";
+import { appUseRouter } from "vj-express/appRoutes";
+import { createRouter } from "vj-express/router";
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected, label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func main() -> int {
+    let app = createApp();
+    let api = createRouter();
+    let mounted = appUseRouter(app, "/api", api);
+
+    let infos = mountedRouters(mounted);
+    expectEqualInt("mounted router array count", len(infos), 1);
+
+    let first = infos[0];
+    expectEqual("struct array local element field access keeps prefix", first.prefix, "/api");
+    expectEqualInt("struct array local element field access keeps route count", first.routeCount, 0);
+
+    expectEqual("struct array direct element field access keeps prefix", infos[0].prefix, "/api");
+    expectEqualInt("struct array direct element field access keeps route count", infos[0].routeCount, 0);
+
+    expectEqual("indexed struct array field access keeps prefix", infos[0].prefix, "/api");
+    expectEqualInt("indexed struct array field access keeps route count", infos[0].routeCount, 0);
+
+    let infos2 = arrays.push(infos, first);
+    expectEqualInt("struct array push keeps typed array count", len(infos2), 2);
+    expectEqual("struct array push keeps second prefix", infos2[1].prefix, "/api");
+    expectEqualInt("struct array push keeps second route count", infos2[1].routeCount, 0);
+
+    return 0;
+}

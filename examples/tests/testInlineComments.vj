@@ -1,0 +1,47 @@
+/// HTTP status codes
+enum HttpStatus {
+    Success,
+    NotFound,
+    Unauthorized,
+    ServerError
+}
+
+// 200
+// 404
+// 401
+// 500
+/// User structure
+struct User {
+    id: int
+    name: string
+    email: string
+}
+
+// User ID
+// Full name
+// Email address
+/// Result type
+enum Result {
+    Ok(int),
+    Err(string)
+}
+
+// Success with value
+// Error with message
+/// Test array with inline comments
+let numbers = [
+    1,
+    2,
+    3,
+    4,
+];
+// First
+// Second
+// Third
+// Fourth
+/// Object with inline comments
+let config = {
+    port: 8080,
+    host: "localhost",
+    debug: true,
+};

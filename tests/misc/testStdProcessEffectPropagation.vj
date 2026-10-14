@@ -1,0 +1,13 @@
+/// P3-04 public process effect propagation: safe observation remains runnable.
+
+import process from "std.process";
+
+async func safeProbe() -> bool {
+    return process.isProcess(null)
+}
+
+async func main() -> int {
+    let value = await safeProbe()
+    assert(!value, "null must not be classified as a process")
+    return 0
+}

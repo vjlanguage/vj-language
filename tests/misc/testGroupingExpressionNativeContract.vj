@@ -1,0 +1,12 @@
+func calculate() -> int {
+    let grouped = (1 + 2) * 4
+    let nested = ((10 - 3) + 1)
+    return grouped + nested
+}
+
+func main() -> int {
+    assert(calculate() == 20, "grouping preserves explicit expression precedence")
+    return 0
+}
+
+assert(main() == 0, "grouping expression contract completes successfully")

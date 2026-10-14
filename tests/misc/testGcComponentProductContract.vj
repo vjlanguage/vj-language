@@ -1,0 +1,24 @@
+import gc from "std.gc"
+import io from "std.io"
+import string from "std.string"
+
+func main() -> int {
+    if gc.metric(-1) != -1 || gc.metric(0) != -1 || gc.metric(99) != -1 {
+        return 1
+    }
+    if gc.heapBytes() < 0 || gc.liveObjects() < 0 || gc.rootCount() < 0 ||
+       gc.finalizersInvoked() < 0 || gc.isCollecting() {
+        return 1
+    }
+    let report = gc.exportReport()
+    if !string.contains(report, "\"schema\":\"vj.gc.diagnostic.v1\"") ||
+       !string.contains(report, "\"heapBytes\":") ||
+       !string.contains(report, "\"rootCount\":") {
+        return 1
+    }
+    io.print("GC_METRIC_INVALID=" + string.fromInt(gc.metric(-1)))
+    io.print("GC_METRIC_HEAP=" + string.fromInt(gc.heapBytes()))
+    io.print("GC_REPORT_SIZE=" + string.fromInt(string.len(report)))
+    io.print("GC_COMPONENT_PRODUCT_OK")
+    return 0
+}

@@ -1,0 +1,11 @@
+/// VJLANG-PROP-2026-07-31-async-await — negative fixture.
+/// `await` outside an `async` function must fail closed.
+
+func helper() -> int {
+    return 1;
+}
+
+func main() -> int {
+    let value = await helper();
+    return value;
+}

@@ -1,0 +1,55 @@
+/// HTTP protocol values shared by the public API and transport host.
+/// This module owns their nominal declarations and has no host dependency.
+
+/// An IPv4 or IPv6 literal and TCP port for an HTTP listener.
+export struct ServerConfig {
+    host: string,
+    port: int,
+    maxRequestBodyBytes: int,
+}
+
+/// Atomic result of consuming one request from a fixed-window limit.
+export struct RateLimitDecision {
+    allowed: bool,
+    remaining: int,
+    retryAfterMilliseconds: int,
+}
+
+/// One HTTP header field.
+export struct Header {
+    name: string,
+    value: string,
+}
+
+/// A fully buffered HTTP request with path and raw query kept separate.
+export struct Request {
+    method: string,
+    path: string,
+    query: string,
+    headers: [Header],
+    body: string,
+    bodyBytes: Bytes,
+    multipartParts: [MultipartPart],
+    multipartError: string?,
+    remoteAddress: string,
+    isSecure: bool,
+}
+
+/// One parsed multipart field. File data remains binary.
+export struct MultipartPart {
+    fieldName: string,
+    fileName: string?,
+    contentType: string?,
+    text: string?,
+    bytes: Bytes,
+}
+
+/// A fully buffered HTTP response.
+export struct Response {
+    status: int,
+    headers: [Header],
+    body: string,
+}
+
+/// A request handler that may suspend before returning a response.
+export type Handler = func(Request) -> Task<Response>

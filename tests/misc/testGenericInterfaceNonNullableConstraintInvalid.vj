@@ -1,0 +1,9 @@
+interface InvalidNonNullableContract<T: int = int?> {
+    func accept(value: T) -> int;
+}
+
+func main() -> int {
+    return 0;
+}
+
+main()

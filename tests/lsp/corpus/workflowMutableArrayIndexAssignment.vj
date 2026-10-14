@@ -1,0 +1,9 @@
+func makeMatrix() -> [[int]] {
+    return [[1, 2], [3, 4]];
+}
+
+func release() {
+    let mut matrix = makeMatrix();
+    matrix[0] = [7, 8];
+    output arrayResult from matrix;
+}

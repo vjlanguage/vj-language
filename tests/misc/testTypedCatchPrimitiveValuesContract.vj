@@ -1,0 +1,33 @@
+func main() -> int {
+    let mut observed = 0;
+    try {
+        throw 42;
+    }
+    catch(err: int) {
+        assert(err == 42, "typed catch preserves the thrown integer value")
+        observed = observed + 1;
+    }
+    try {
+        throw true;
+    }
+    catch(err: bool) {
+        assert(err == true, "typed catch preserves the thrown boolean value")
+        observed = observed + 1;
+    }
+    try {
+        throw 1.5;
+    }
+    catch(err: float) {
+        assert(err == 1.5, "typed catch preserves the thrown float value")
+        observed = observed + 1;
+    }
+    try {
+        throw [1];
+    }
+    catch(err: array) {
+        assert(err[0] == 1, "typed catch preserves the thrown array value")
+        observed = observed + 1;
+    }
+    assert(observed == 4, "typed catches cover all primitive thrown values")
+    return 0;
+}

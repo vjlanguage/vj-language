@@ -1,0 +1,29 @@
+/// Verifies the combined inline-module, nested-module, receiver, and visibility contract.
+mod outer {
+    pub struct Counter {
+        value: int,
+
+        func read(self: Counter) -> int {
+            return this.value
+        }
+    }
+
+    pub func make() -> Counter {
+        return Counter { value: 42 }
+    }
+
+    mod nested {
+        pub(super) func makeNested() -> int {
+            return 8
+        }
+    }
+}
+
+func main() -> int {
+    let counter = outer::make()
+    assert(counter.read() == 42,
+           "nested module receiver dispatch preserves the counter value")
+    assert(outer::nested::makeNested() == 8,
+           "nested module visibility preserves the nested result")
+    return 0
+}

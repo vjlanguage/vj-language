@@ -1,0 +1,85 @@
+import db from "std.db"
+import { Database, SqlValue } from "std.db"
+import { Header, Request, Response } from "std.http"
+import { JsonField, JsonValue } from "std.jsonValue"
+import json from "std.json"
+import { PathParameter, Route } from "std.httpRouter"
+import strings from "std.string"
+
+enum TaxonomyKind {
+    Category,
+    Tag,
+}
+
+func sqlText(value: SqlValue) -> string {
+    match value {
+        SqlValue::String(text) => { return text; }
+        SqlValue::Integer(number) => { return strings.fromInt(number); }
+        SqlValue::Bool(flag) => {
+            if flag { return "true"; }
+            return "false";
+        }
+        SqlValue::Float(number) => { return json.stringifyValue(JsonValue::Float(number)); }
+        SqlValue::Null => { return ""; }
+    }
+}
+
+func taxonomyQuery(kind: TaxonomyKind) -> string {
+    match kind {
+        TaxonomyKind::Category => {
+            return "SELECT categories.id, categories.name, categories.slug, categories.description, COUNT(DISTINCT posts.id) AS public_post_count FROM categories JOIN post_categories ON post_categories.category_id = categories.id JOIN posts ON posts.id = post_categories.post_id WHERE (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) GROUP BY categories.id, categories.name, categories.slug, categories.description ORDER BY categories.name COLLATE NOCASE"
+        }
+        TaxonomyKind::Tag => {
+            return "SELECT tags.id, tags.name, tags.slug, '' AS description, COUNT(DISTINCT posts.id) AS public_post_count FROM tags JOIN post_tags ON post_tags.tag_id = tags.id JOIN posts ON posts.id = post_tags.post_id WHERE (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) GROUP BY tags.id, tags.name, tags.slug ORDER BY tags.name COLLATE NOCASE"
+        }
+    }
+}
+
+async func handleTaxonomy(database: Database, kind: TaxonomyKind, request: Request) -> Response {
+    let sql = taxonomyQuery(kind)
+    let rows = await db.query(database, sql, [])
+
+    mut items: [JsonValue] = []
+    for row in rows {
+        let item = JsonValue::Object([
+            JsonField { key: "id", value: JsonValue::String(sqlText(row[0])) },
+            JsonField { key: "name", value: JsonValue::String(sqlText(row[1])) },
+            JsonField { key: "slug", value: JsonValue::String(sqlText(row[2])) },
+            JsonField { key: "description", value: JsonValue::String(sqlText(row[3])) },
+            JsonField { key: "public_post_count", value: JsonValue::String(sqlText(row[4])) },
+        ])
+        items.append(item)
+    }
+
+    let payload = JsonValue::Object([
+        JsonField { key: "items", value: JsonValue::Array(items) },
+    ])
+    return Response {
+        status: 200,
+        headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
+        body: json.stringifyValue(payload),
+    }
+}
+
+/// Build the public category-list route around a process-owned database pool.
+export func publicCategoryRoute(database: Database) -> Route {
+    return Route {
+        method: "GET",
+        pattern: "/api/categories",
+        handler: (request: Request, _parameters: [PathParameter]) => handleTaxonomy(database, TaxonomyKind::Category, request),
+    }
+}
+
+/// Build the public tag-list route around a process-owned database pool.
+export func publicTagRoute(database: Database) -> Route {
+    return Route {
+        method: "GET",
+        pattern: "/api/tags",
+        handler: (request: Request, _parameters: [PathParameter]) => handleTaxonomy(database, TaxonomyKind::Tag, request),
+    }
+}
+
+/// Build the complete public taxonomy route group for one application owner.
+export func publicTaxonomyRoutes(database: Database) -> [Route] {
+    return [publicCategoryRoute(database), publicTagRoute(database)]
+}

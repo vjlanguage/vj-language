@@ -1,0 +1,26 @@
+struct Box<T> {
+    value: T,
+}
+
+func main() -> int {
+    try {
+        throw 7;
+    }
+    catch (caught: Box<int>?) {
+        assert(false, "typed catch selected nullable generic branch unexpectedly")
+        return 10;
+    }
+    catch (caught: [Box<int>]) {
+        assert(false, "typed catch selected generic array branch unexpectedly")
+        return 11;
+    }
+    catch (caught: int | string) {
+        assert(true, "typed catch selected the composed union branch")
+        return 12;
+    }
+    catch (caught) {
+        assert(false, "typed catch fell through to the untyped branch unexpectedly")
+        return 0;
+    }
+    return 1;
+}

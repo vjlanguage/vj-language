@@ -1,0 +1,369 @@
+import db from "std.db";
+import string from "std.string";
+import json from "std.json";
+import crypto from "std.crypto";
+import env from "std.env";
+import refreshTokens from "vjblog/src/db/repositories/refreshTokens";
+
+func parsePositiveInt(value: string) -> int {
+    let trimmed = string.trim(value);
+    if string.len(trimmed) == 0 {
+        return -1;
+    }
+    let digits = "0123456789";
+    mut parsed = 0;
+    mut i = 0;
+    while i < string.len(trimmed) {
+        let ch = string.substring(trimmed, i, i + 1);
+        let digit = string.indexOf(digits, ch);
+        if digit < 0 {
+            return -1;
+        }
+        parsed = parsed * 10 + digit;
+        i = i + 1;
+    }
+    return parsed;
+}
+
+func rowToUser(rows: int, includePasswordHash: bool) -> object {
+    let user = {
+        id: string.str(db.getInt(rows, 0)),
+        username: db.getStr(rows, 1),
+    };
+    if includePasswordHash {
+        return {
+            id: user.id,
+            username: user.username,
+            password_hash: db.getStr(rows, 2),
+            role: db.getStr(rows, 3),
+            display_name: db.getStr(rows, 4),
+            bio: db.getStr(rows, 5),
+            website_url: db.getStr(rows, 6),
+            github_url: db.getStr(rows, 7),
+            x_url: db.getStr(rows, 8),
+            avatar_media_id: string.str(db.getInt(rows, 9)),
+            avatar_storage_path: db.getStr(rows, 10),
+            is_active: string.str(db.getInt(rows, 11)),
+            auth_version: string.str(db.getInt(rows, 12)),
+        };
+    }
+    return {
+        id: user.id,
+        username: user.username,
+        role: db.getStr(rows, 2),
+        display_name: db.getStr(rows, 3),
+        bio: db.getStr(rows, 4),
+        website_url: db.getStr(rows, 5),
+        github_url: db.getStr(rows, 6),
+        x_url: db.getStr(rows, 7),
+        avatar_media_id: string.str(db.getInt(rows, 8)),
+        avatar_storage_path: db.getStr(rows, 9),
+        is_active: string.str(db.getInt(rows, 10)),
+        auth_version: string.str(db.getInt(rows, 11)),
+    };
+}
+
+/// Find a user by username or return null when no row matches.
+export func findByUsername(dbUrl: string, username: string) -> object? {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return null;
+    }
+
+    let rows = db.queryParams(conn,
+        "SELECT users.id, users.username, users.password_hash, users.role, COALESCE(users.display_name, ''), COALESCE(users.bio, ''), COALESCE(users.website_url, ''), COALESCE(users.github_url, ''), COALESCE(users.x_url, ''), COALESCE(users.avatar_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(users.is_active, 1), COALESCE(users.auth_version, 0) " +
+        "FROM users LEFT JOIN media ON media.id = users.avatar_media_id WHERE users.username = ? LIMIT 1",
+        [username]);
+    if rows == -1 {
+        db.close(conn);
+        return null;
+    }
+
+    mut user: object? = null;
+    if db.next(rows) {
+        user = rowToUser(rows, true);
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return user;
+}
+
+/// Find a user by id or return null when missing.
+export func findById(dbUrl: string, userId: int) -> object? {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return null;
+    }
+
+    let rows = db.queryParams(conn,
+        "SELECT users.id, users.username, users.role, COALESCE(users.display_name, ''), COALESCE(users.bio, ''), COALESCE(users.website_url, ''), COALESCE(users.github_url, ''), COALESCE(users.x_url, ''), COALESCE(users.avatar_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(users.is_active, 1), COALESCE(users.auth_version, 0) " +
+        "FROM users LEFT JOIN media ON media.id = users.avatar_media_id WHERE users.id = ? LIMIT 1",
+        [userId]);
+    if rows == -1 {
+        db.close(conn);
+        return null;
+    }
+
+    mut user: object? = null;
+    if db.next(rows) {
+        user = rowToUser(rows, false);
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return user;
+}
+
+export async func findByIdAsync(dbUrl: string, userId: int) -> any {
+    let sql = "SELECT users.id, users.username, users.role, COALESCE(users.display_name, ''), COALESCE(users.bio, ''), COALESCE(users.website_url, ''), COALESCE(users.github_url, ''), COALESCE(users.x_url, ''), COALESCE(users.avatar_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(users.is_active, 1), COALESCE(users.auth_version, 0) FROM users LEFT JOIN media ON media.id = users.avatar_media_id WHERE users.id = ? LIMIT 1";
+    // URL-backed async queries acquire the pooled connection on the worker;
+    // an async API must not perform synchronous pool acquisition first.
+    let queryTask: any = db.queryUrlParamsAsync(dbUrl, sql, [userId]);
+    let rowsValue: any = await queryTask;
+    let rows = rowsValue as int;
+    if rows == -1 {
+        return null;
+    }
+    mut user: object? = null;
+    if db.next(rows) { user = rowToUser(rows, false); }
+    db.resultFree(rows);
+    return user;
+}
+
+/// Find a public-safe user record by username or return null when missing.
+export func findPublicByUsername(dbUrl: string, username: string) -> object? {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return null;
+    }
+
+    let rows = db.queryParams(conn,
+        "SELECT users.id, users.username, users.role, COALESCE(users.display_name, ''), COALESCE(users.bio, ''), COALESCE(users.website_url, ''), COALESCE(users.github_url, ''), COALESCE(users.x_url, ''), COALESCE(users.avatar_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(users.is_active, 1), COALESCE(users.auth_version, 0) " +
+        "FROM users LEFT JOIN media ON media.id = users.avatar_media_id WHERE users.username = ? LIMIT 1",
+        [username]);
+    if rows == -1 {
+        db.close(conn);
+        return null;
+    }
+
+    mut user: object? = null;
+    if db.next(rows) {
+        user = rowToUser(rows, false);
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return user;
+}
+
+export func updateProfileById(dbUrl: string, userId: int, displayName: string, bio: string, websiteUrl: string, githubUrl: string, xUrl: string, avatarMediaId: int) -> bool {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+
+    let rc = db.execParams(conn,
+        "UPDATE users SET display_name = ?, bio = ?, website_url = ?, github_url = ?, x_url = ?, avatar_media_id = ? WHERE id = ?",
+        [displayName, bio, websiteUrl, githubUrl, xUrl, avatarMediaId, userId]
+    );
+    db.close(conn);
+    return rc >= 0;
+}
+
+func rowToAdminUser(rows: int) -> object {
+    return rowToUser(rows, false);
+}
+
+export func listAll(dbUrl: string) -> [object] {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return [];
+    }
+
+    let rows = db.query(conn,
+        "SELECT users.id, users.username, users.role, COALESCE(users.display_name, ''), COALESCE(users.bio, ''), COALESCE(users.website_url, ''), COALESCE(users.github_url, ''), COALESCE(users.x_url, ''), COALESCE(users.avatar_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(users.is_active, 1), COALESCE(users.auth_version, 0) " +
+        "FROM users LEFT JOIN media ON media.id = users.avatar_media_id " +
+        "ORDER BY COALESCE(users.is_active, 1) DESC, CASE users.role WHEN 'admin' THEN 0 ELSE 1 END, users.username ASC"
+    );
+    if rows == -1 {
+        db.close(conn);
+        return [];
+    }
+
+    mut out: [object] = [];
+    while db.next(rows) {
+        out.append(rowToAdminUser(rows));
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return out;
+}
+
+export func createUser(dbUrl: string, username: string, passwordHash: string, role: string, displayName: string, bio: string, websiteUrl: string, githubUrl: string, xUrl: string, avatarMediaId: int, isActive: bool) -> int {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return -1;
+    }
+
+    mut activeFlag = 0;
+    if isActive {
+        activeFlag = 1;
+    }
+
+    let rc = db.execParams(conn,
+        "INSERT INTO users (username, password_hash, role, display_name, bio, website_url, github_url, x_url, avatar_media_id, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [username, passwordHash, role, displayName, bio, websiteUrl, githubUrl, xUrl, avatarMediaId, activeFlag]
+    );
+    if rc < 0 {
+        db.close(conn);
+        return -1;
+    }
+
+    let userId = db.lastInsertId(conn);
+    db.close(conn);
+    return userId;
+}
+
+export func updateUserById(dbUrl: string, userId: int, username: string, role: string, displayName: string, bio: string, websiteUrl: string, githubUrl: string, xUrl: string, avatarMediaId: int, isActive: bool) -> bool {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+
+    mut activeFlag = 0;
+    if isActive {
+        activeFlag = 1;
+    }
+
+    let rc = db.execParams(conn,
+        "UPDATE users SET username = ?, role = ?, display_name = ?, bio = ?, website_url = ?, github_url = ?, x_url = ?, avatar_media_id = ?, is_active = ?, auth_version = auth_version + 1 WHERE id = ?",
+        [username, role, displayName, bio, websiteUrl, githubUrl, xUrl, avatarMediaId, activeFlag, userId]
+    );
+    db.close(conn);
+    if rc >= 0 && !isActive {
+        let _ = refreshTokens.revokeUser(dbUrl, userId);
+    }
+    return rc >= 0;
+}
+
+export func deleteById(dbUrl: string, userId: int) -> bool {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+
+    let rc = db.execParams(conn,
+        "DELETE FROM users WHERE id = ?",
+        [userId]
+    );
+    db.close(conn);
+    if rc >= 0 {
+        let _ = refreshTokens.revokeUser(dbUrl, userId);
+    }
+    return rc >= 0;
+}
+
+func isLegacyDevHash(storedHash: string) -> bool {
+    return string.startsWith(storedHash, "dev:");
+}
+
+func legacyDevPlaintext(storedHash: string) -> string {
+    return string.substring(storedHash, 4, string.len(storedHash));
+}
+
+func isBcryptHash(storedHash: string) -> bool {
+    return string.startsWith(storedHash, "$2a$") || string.startsWith(storedHash, "$2b$") || string.startsWith(storedHash, "$2y$");
+}
+
+export func encodePassword(password: string) -> string {
+    return crypto.bcryptHash(password, passwordHashWorkFactor());
+}
+
+export func passwordHashWorkFactor() -> int {
+    let environment = string.toLower(string.trim(env.get("VJ_ENV")));
+    if environment == "test" {
+        return 4;
+    }
+    return 12;
+}
+
+export func migrateLegacyDevPasswords(dbUrl: string) -> bool {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+
+    let rows = db.query(conn, "SELECT id, password_hash FROM users WHERE password_hash LIKE 'dev:%'");
+    if rows == -1 {
+        db.close(conn);
+        return false;
+    }
+
+    mut pending = [];
+    while db.next(rows) {
+        pending.append({
+            id: string.str(db.getInt(rows, 0)),
+            password_hash: db.getStr(rows, 1),
+        });
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+
+    mut ok = true;
+    let total = (pending).length;
+    mut i = 0;
+    while i < total {
+        let row = pending[i];
+        let userId = parsePositiveInt(json.objectGetString(row, "id"));
+        let storedHash = row.password_hash ?? "";
+        if !isLegacyDevHash(storedHash) {
+            ok = false;
+            i = i + 1;
+            continue;
+        }
+        let plain = legacyDevPlaintext(storedHash);
+        if string.len(plain) > 0 {
+            let newHash = encodePassword(plain);
+            if isBcryptHash(newHash) {
+                if !updatePasswordById(dbUrl, userId, newHash) {
+                    ok = false;
+                }
+            } else {
+                ok = false;
+            }
+        } else {
+            ok = false;
+        }
+        i = i + 1;
+    }
+
+    return ok;
+}
+
+export func updatePasswordById(dbUrl: string, userId: int, passwordHash: string) -> bool {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+
+    let rc = db.execParams(conn,
+        "UPDATE users SET password_hash = ?, auth_version = auth_version + 1 WHERE id = ?",
+        [passwordHash, userId]
+    );
+    db.close(conn);
+    if rc >= 0 {
+        let _ = refreshTokens.revokeUser(dbUrl, userId);
+    }
+    return rc >= 0;
+}
+
+/// Verify a password attempt against a production password hash.
+export func verifyPassword(storedHash: string, candidate: string) -> bool {
+    if isBcryptHash(storedHash) {
+        return crypto.bcryptVerify(candidate, storedHash);
+    }
+    return false;
+}

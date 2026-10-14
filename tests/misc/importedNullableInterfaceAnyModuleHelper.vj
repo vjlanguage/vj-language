@@ -1,0 +1,22 @@
+export interface ImportedCounter {
+    func value() -> int;
+}
+
+export struct ImportedCounterBox {
+    value: int
+}
+
+impl ImportedCounter for ImportedCounterBox {
+    func value(self: ImportedCounterBox) -> int {
+        return self.value;
+    }
+}
+
+export func makeImportedCounter() -> ImportedCounter? {
+    let counter: ImportedCounter = ImportedCounterBox { value: 42 };
+    return counter;
+}
+
+export func makeEmptyImportedCounter() -> ImportedCounter? {
+    return null;
+}

@@ -1,0 +1,40 @@
+/// HOST-004: product fixture exercising HostWindow/Gfx + HostInput + HostAudio.
+/// Hidden window + silent audio so CI does not require a display surface or
+/// audible output. No FPS / hard-real-time claim.
+/// Backend: raysan5/raylib submodule (`third_party/vendor/raylib`).
+
+import host from "std.host"
+
+func main() {
+    let window = host.createWindow(320, 240, "vj-host-004", 1)
+    assert(host.isWindow(window), "window live")
+
+    let audio = host.openAudio()
+    assert(host.isAudio(audio), "audio live")
+
+    assert(host.pollEvents(window), "pollEvents")
+    assert(host.pollInput(window), "pollInput")
+    assert(!host.keyDown(window, 65), "KEY_A up in automation")
+    assert(host.mouseX(window) >= 0, "mouseX live")
+    assert(host.mouseY(window) >= 0, "mouseY live")
+
+    assert(host.beginFrame(window), "beginFrame")
+    assert(host.clear(window, 20, 24, 32, 255), "clear")
+    assert(host.endFrame(window), "endFrame")
+
+    assert(host.queueTone(audio, 440, 40), "queueTone")
+
+    assert(host.closeAudio(audio), "closeAudio once")
+    assert(!host.closeAudio(audio), "audio double-close fails closed")
+    assert(!host.isAudio(audio), "audio not live after close")
+    assert(!host.queueTone(audio, 440, 40), "queueTone fails closed")
+
+    assert(host.close(window), "close window once")
+    assert(!host.close(window), "window double-close fails closed")
+    assert(!host.isWindow(window), "window not live after close")
+    assert(!host.pollEvents(window), "pollEvents fails closed")
+    assert(!host.pollInput(window), "pollInput fails closed")
+    assert(!host.beginFrame(window), "beginFrame fails closed")
+
+    print("HOST-004 raylib host product ok")
+}

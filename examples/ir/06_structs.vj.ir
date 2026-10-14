@@ -1,0 +1,43 @@
+; Struct operations
+; Source: struct Point { x: i32, y: i32 }
+;         func point_distance_squared(p: Point) -> i32 {
+;           return p.x * p.x + p.y * p.y
+;         }
+
+function i32 @point_distance_squared({i32, i32} %p) {
+entry:
+    %x = struct.get {i32, i32} %p, i32 0
+    %y = struct.get {i32, i32} %p, i32 1
+    %x_squared = mul i32 %x, %x
+    %y_squared = mul i32 %y, %y
+    %result = add i32 %x_squared, %y_squared
+    ret i32 %result
+}
+
+; Source: struct Rectangle { width: i32, height: i32 }
+;         func rect_area(r: Rectangle) -> i32 {
+;           return r.width * r.height
+;         }
+
+function i32 @rect_area({i32, i32} %r) {
+entry:
+    %width = struct.get {i32, i32} %r, i32 0
+    %height = struct.get {i32, i32} %r, i32 1
+    %area = mul i32 %width, %height
+    ret i32 %area
+}
+
+; Source: struct Person { age: i32, score: i32 }
+;         func is_adult_with_high_score(p: Person) -> i1 {
+;           return p.age >= 18 && p.score >= 80
+;         }
+
+function i1 @is_adult_with_high_score({i32, i32} %p) {
+entry:
+    %age = struct.get {i32, i32} %p, i32 0
+    %score = struct.get {i32, i32} %p, i32 1
+    %is_adult = ge i32 %age, 18
+    %has_high_score = ge i32 %score, 80
+    %result = land i1 %is_adult, %has_high_score
+    ret i1 %result
+}

@@ -1,0 +1,19 @@
+/// Test cross-module handler passing
+
+import string from "std.string";
+import { Req, Res, Route, createRoute, dispatch } from "../fixtures/stdlib/testHandlerLib";
+
+func main() -> int {
+    let myHandler = (req: Req, res: Res) => {
+        return Res { body: string.concat("Path: ", req.path) };
+    };
+
+    let route = createRoute("/users", myHandler);
+    assert(route.path == "/users", "route keeps imported path");
+
+    let req = Req { path: "/users" };
+    let res = dispatch(route, req);
+
+    assert(res.body == "Path: /users", "cross-module handler keeps callback result");
+    return 0;
+}

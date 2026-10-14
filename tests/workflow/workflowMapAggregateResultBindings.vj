@@ -1,0 +1,12 @@
+activity mapValue(value: any) -> int effect external;
+
+activity consume(values: [int]) effect external;
+
+func release() {
+    map item in records as values:
+        mapValue(item);
+    consume(values);
+    output mapped from values;
+    publish values as published;
+    artifact packaged from values;
+}

@@ -1,0 +1,15 @@
+func makeObject() -> object {
+    return {count: 10, other: 20};
+}
+
+func release() {
+    input field: string;
+    let mut values = makeObject();
+    values[field] = 7;
+    values[field] += 2;
+    values[field] -= 1;
+    values[field] *= 3;
+    values[field] /= 3;
+    values[field] %= 4;
+    output result from values;
+}

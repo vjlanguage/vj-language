@@ -1,0 +1,10 @@
+export func enabled(app: int, key: string) -> bool {
+    return app > 0 && key == "feature";
+}
+
+export func setFlag(app: int, enabled: bool) -> int {
+    if enabled {
+        return app + 1;
+    }
+    return app;
+}

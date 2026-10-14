@@ -1,0 +1,5 @@
+activity produceBool(value: int) -> bool effect external;
+
+func release() {
+    output result from produceBool(2);
+}

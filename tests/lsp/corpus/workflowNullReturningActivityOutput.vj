@@ -1,0 +1,5 @@
+activity produceNull(value: int) -> null effect external;
+
+func release() {
+    output result from produceNull(2);
+}

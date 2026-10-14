@@ -1,0 +1,69 @@
+/// P3-01 evidence: Result outcomes stay distinct from fatal rejection and cancellation.
+
+import { Option, Result } from "std.result"
+import promise from "std.promise"
+import task from "std.task"
+import { TaskState } from "std.task"
+
+async func successfulResult() -> Result<int, string> {
+    return Result::Ok(7)
+}
+
+async func retryableResult() -> Result<int, string> {
+    return Result::Err("retry")
+}
+
+async func fatalOperation() -> int {
+    throw "fatal"
+    return 0
+}
+
+func work() -> int {
+    return 7
+}
+
+async func main() -> int {
+    let success = await successfulResult()
+    let successCheck = match success {
+        Result::Ok(value) => value == 7 ? 0 : 1,
+        _ => 1,
+    }
+    assert(successCheck == 0, "success Result payload was lost")
+
+    let absent: Option<int> = Option::None
+    let absentCheck = match absent {
+        Option::None => 0,
+        _ => 1,
+    }
+    assert(absentCheck == 0, "absent Option must remain None")
+
+    let retry = await retryableResult()
+    let retryCheck = match retry {
+        Result::Err(message) => message == "retry" ? 0 : 1,
+        _ => 1,
+    }
+    assert(retryCheck == 0, "retryable Result was lost")
+
+    let rejected = fatalOperation()
+    assert(promise.isPromise(rejected), "fatal operation must expose a Promise")
+    mut fatalCaught = false
+    try {
+        let ignored: any = await rejected
+        assert(ignored == null, "fatal rejection must not produce a value")
+    } catch (error) {
+        assert((error as string) == "fatal", "fatal rejection reason was changed")
+        fatalCaught = true
+    }
+    assert(fatalCaught, "fatal operation must reject its Promise")
+
+    let cancelled: any = task.spawn(work)
+    assert(task.cancel(cancelled), "pending task cancellation must win")
+    assert(task.isCancelled(cancelled), "cancelled task must remain cancelled")
+    assert(task.state(cancelled) == TaskState::Cancelled, "cancellation must be terminal")
+    assert(task.pump(1) == 1, "cancelled task transport was not drained")
+    assert(task.isCancelled(cancelled), "draining cannot overwrite cancellation")
+    task.close(cancelled)
+
+    println("STD_RESULT_CANCELLATION_FATAL_OK")
+    return 0
+}

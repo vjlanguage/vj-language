@@ -1,0 +1,11 @@
+struct Envelope<T> {
+    value: T?,
+}
+
+func makeEnvelope() -> Envelope<int> {
+    return Envelope { value: "not an integer" };
+}
+
+func release() {
+    output value from makeEnvelope().value;
+}

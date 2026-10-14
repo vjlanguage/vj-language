@@ -1,0 +1,59 @@
+import array from "std.array";
+import { addAsyncRouteBatchFn, addRouteBatchFn, replaceAsyncRouteBatchFn } from "vj-express/routerRegisterCore";
+import { Router, createRouter } from "vj-express/routerCore";
+import { Request } from "vj-express/request";
+import { Response } from "vj-express/response";
+
+func syncHandler(_req: Request, _res: Response) -> void {
+}
+
+async func existingAsync(_req: Request, _res: Response) -> any {
+    return 1;
+}
+
+async func newAsync(_req: Request, _res: Response) -> any {
+    return 2;
+}
+
+func main() -> void {
+    let base = addRouteBatchFn(createRouter(),
+        ["GET", "GET"], ["/existing", "/new"], [syncHandler, syncHandler]);
+    let result = replaceAsyncRouteBatchFn(base,
+        ["GET", "GET"], ["/existing", "/new"], [existingAsync, newAsync]);
+    let router: Router = result as Router;
+    assert(array.len(router.routeRecords) == 2,
+        "mixed async batch must retain both replaced and appended routes");
+    let existing = array.getAt(router.routeRecords, 0);
+    let appended = array.getAt(router.routeRecords, 1);
+    assert(existing.directIndex == -1 && existing.asyncIndex == 0,
+        "mixed async batch must replace the existing route in place");
+    assert(appended.directIndex == -1 && appended.asyncIndex == 1,
+        "mixed async batch must append a missing route");
+    assert(array.len(router.asyncHandlers) == 2,
+        "mixed async batch must publish every async handler");
+
+    let asyncOnly = addAsyncRouteBatchFn(createRouter(),
+        ["GET", "GET"], ["/async/first", "/async/:id"],
+        [existingAsync, newAsync]);
+    assert(array.len(asyncOnly.routeRecords) == 2,
+        "async batch must publish all routes");
+    assert(array.len(asyncOnly.directHandlers) == 0,
+        "async batch must not retain synchronous placeholder handlers");
+    assert(array.len(asyncOnly.asyncHandlers) == 2,
+        "async batch must publish only the requested async handlers");
+    assert(array.len(asyncOnly.routePatterns) == 2,
+        "async batch must build one route pattern per published route");
+    let firstAsync = array.getAt(asyncOnly.routeRecords, 0);
+    let secondAsync = array.getAt(asyncOnly.routeRecords, 1);
+    assert(firstAsync.path == "/async/first" && firstAsync.directIndex == -1 && firstAsync.asyncIndex == 0,
+        "async batch must preserve declaration order and async ownership");
+    assert(secondAsync.path == "/async/:id" && secondAsync.directIndex == -1 && secondAsync.asyncIndex == 1,
+        "async batch must preserve dynamic route order and async ownership");
+
+    let rejectedAsyncBatch = addAsyncRouteBatchFn(createRouter(),
+        ["GET"], ["/async/mismatch", "/async/extra"], [existingAsync]);
+    assert(array.len(rejectedAsyncBatch.routeRecords) == 0,
+        "async batch with mismatched columns must publish no partial routes");
+}
+
+main();

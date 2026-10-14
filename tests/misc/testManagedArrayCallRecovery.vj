@@ -1,0 +1,74 @@
+import array from "std.array";
+
+// Region recovery must resume the failing call, not replay earlier effects.
+func readItem(values: [string], index: int) -> string {
+    return array.getAt(values, index);
+}
+
+func main() -> int {
+    let values = ["first", "second"];
+    mut entered = 0;
+    mut completed = 0;
+    let reader = (index: int) => {
+        entered = entered + 1;
+        let value = readItem(values, index);
+        completed = completed + 1;
+        return value;
+    };
+    mut invoke: any = reader;
+    for i in 0..2000 {
+        assert(invoke(1) == "second", "managed result survives nested calls");
+    }
+    assert(entered == 2000, "warm calls execute once");
+    assert(completed == 2000, "warm calls return once");
+
+    mut caught = false;
+    try {
+        invoke(-1);
+    } catch (error) {
+        caught = true;
+        assert(error == "Array index out of bounds", "preserve source throw value");
+    }
+    assert(caught, "negative-index branch remains catchable");
+    assert(entered == 2001, "recovery must not replay the pre-call effect");
+    assert(completed == 2000, "failed array read cannot execute its successor");
+    assert(invoke(0) == "first", "a guard exit must not poison later calls");
+    assert(entered == 2002 && completed == 2001, "recovery executes once");
+
+    invoke = (index: int) => { return "replacement"; };
+    assert(invoke(1) == "replacement", "dynamic target rebinding invalidates old region");
+    assert(entered == 2002 && completed == 2001, "old target has no rebinding effects");
+    invoke = reader;
+    assert(invoke(1) == "second", "original target remains callable after rebinding");
+    assert(entered == 2003 && completed == 2002, "restored target executes once");
+
+    mut cleanupCount = 0;
+    mut rethrowCount = 0;
+    mut outerCaught = false;
+    try {
+        try {
+            try {
+                invoke(-1);
+                assert(false, "throw skips the normal successor");
+            } finally {
+                cleanupCount = cleanupCount + 1;
+            }
+        } catch (error) {
+            assert(cleanupCount == 1, "finally runs before catch");
+            assert(error == "Array index out of bounds", "finally preserves payload");
+            rethrowCount = rethrowCount + 1;
+            throw error;
+        }
+    } catch (error) {
+        outerCaught = true;
+        assert(error == "Array index out of bounds", "rethrow preserves payload");
+    }
+    assert(outerCaught && cleanupCount == 1 && rethrowCount == 1,
+           "nested cleanup and rethrow execute exactly once");
+    assert(entered == 2004 && completed == 2002, "unwind does not replay the call");
+    assert(invoke(0) == "first", "calls recover after nested finally and rethrow");
+    assert(entered == 2005 && completed == 2003, "post-finally recovery executes once");
+    return 0;
+}
+
+main();

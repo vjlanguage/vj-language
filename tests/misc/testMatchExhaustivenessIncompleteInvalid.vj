@@ -1,0 +1,15 @@
+/// TSGO-005: incomplete match on a finite enum is a semantic error.
+enum Phase {
+    Start,
+    End,
+}
+
+func currentPhase() -> Phase {
+    return Phase::Start;
+}
+
+func main() -> int {
+    return match currentPhase() {
+        Phase::Start => 5,
+    };
+}

@@ -1,0 +1,60 @@
+/// Transport socket foundation library.
+///
+/// Opaque TCP listener/connection and UDP endpoints. HTTP remains a separate
+/// library layer and must not be treated as these handle types.
+
+export func listenTcp(host: string, port: int) -> any {
+    return _socket_listen_tcp(host, port)
+}
+
+export func localPort(listener: any) -> int {
+    return _socket_local_port(listener)
+}
+
+export func acceptTcp(listener: any, timeoutMs: int) -> any {
+    return _socket_accept_tcp(listener, timeoutMs)
+}
+
+export func connectTcp(host: string, port: int, timeoutMs: int) -> any {
+    return _socket_connect_tcp(host, port, timeoutMs)
+}
+
+export func readTcp(connection: any, maxBytes: int, timeoutMs: int) -> any {
+    return _socket_read_tcp(connection, maxBytes, timeoutMs)
+}
+
+export func writeTcp(connection: any, data: string) -> int {
+    return _socket_write_tcp(connection, data)
+}
+
+export func shutdownWrite(connection: any) -> bool {
+    return _socket_shutdown_write(connection)
+}
+
+export func close(handle: any) -> bool {
+    return _socket_close(handle)
+}
+
+export func isListener(value: any) -> bool {
+    return _socket_is_listener(value)
+}
+
+export func isConnection(value: any) -> bool {
+    return _socket_is_connection(value)
+}
+
+export func isUdpSocket(value: any) -> bool {
+    return _socket_is_udp(value)
+}
+
+export func bindUdp(host: string, port: int) -> any {
+    return _socket_bind_udp(host, port)
+}
+
+export func sendTo(socket: any, data: string, host: string, port: int) -> int {
+    return _socket_send_to(socket, data, host, port)
+}
+
+export func recvFrom(socket: any, maxBytes: int, timeoutMs: int) -> any {
+    return _socket_recv_from(socket, maxBytes, timeoutMs)
+}

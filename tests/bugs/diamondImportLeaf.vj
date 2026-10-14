@@ -1,0 +1,3 @@
+export func sharedValue() -> int {
+    return 10;
+}

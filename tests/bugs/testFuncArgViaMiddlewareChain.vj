@@ -1,0 +1,58 @@
+/// Regression: function-valued middleware handlers remain callable when stored in the middleware chain.
+
+import { middlewareChainNew, middlewareAddWithNextFn } from "vj-express/middlewareChainCore";
+import { createResponse, Response } from "vj-express/response";
+import { Request, RequestRoute } from "vj-express/request";
+
+mut calls = 0;
+
+func nextFn() -> void {
+    calls = calls + 1;
+    print("nextFn");
+}
+
+func tracked(req: Request, res: Response, next: func() -> void) -> void {
+    print("tracked");
+    next();
+}
+
+func main() -> int {
+    let chain = middlewareChainNew();
+    let chain2 = middlewareAddWithNextFn(chain, "tracked", "/", tracked);
+
+    assert(chain2.count == 1, "middleware chain records one handler");
+
+    let req = Request {
+        method: "GET",
+        path: "/",
+        query: "",
+        queryParams: "{}",
+        body: "",
+        bodyValue: null,
+        headers: "{}",
+        connId: 1,
+        serverId: 1,
+        params: [],
+        cookies: "{}",
+        ip: "",
+        hostname: "",
+        protocol: "http",
+        secure: false,
+        baseUrl: "",
+        routePath: "",
+        route: RequestRoute {
+            method: "",
+            path: "",
+            direct: false
+        },
+        originalUrl: "/"
+    };
+
+    let res = createResponse(1, 1);
+
+    let handler = chain2.middlewareHandlers[0];
+    handler(req, res, nextFn);
+
+    assert(calls == 1, "middleware chain handler remains callable");
+    return 0;
+}

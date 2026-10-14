@@ -1,0 +1,49 @@
+struct ClosureBox {
+    callback: func(int) -> int,
+    callbacks: [func(int) -> int],
+}
+
+func apply(seed: int) -> int {
+    let offset = 2;
+    let add = (value: int) => value + offset;
+    return add(seed);
+}
+
+func applyNested(seed: int) -> int {
+    let offset = 2;
+    let add = (value: int) => value + offset;
+    let wrapper = (value: int) => add(value + 1);
+    return wrapper(seed);
+}
+
+func applyTypedContainer(seed: int) -> int {
+    let offset = 2;
+    let add = (value: int) => value + offset;
+    let payload = ClosureBox {
+        callback: add,
+        callbacks: [add],
+    };
+    return payload.callback(seed) + payload.callbacks[0](seed + 1);
+}
+
+func applyObjectContainer(seed: int) -> int {
+    let offset = 2;
+    let add = (value: int) => value + offset;
+    let payload = {
+        callback: add,
+        callbacks: [add],
+    };
+    return payload.callback(seed) + payload.callbacks[0](seed + 1);
+}
+
+func main() -> int {
+    let result = comptime apply(7);
+    let nestedResult = comptime applyNested(7);
+    let containerResult = comptime applyTypedContainer(7);
+    let objectContainerResult = comptime applyObjectContainer(7);
+    assert(result == 9, "comptime local closure value remains callable");
+    assert(nestedResult == 10, "nested comptime closure captures a function value");
+    assert(containerResult == 19, "comptime closures remain callable through typed member and index paths");
+    assert(objectContainerResult == 19, "comptime closures retain callable result types in object literals");
+    return 0;
+}

@@ -1,0 +1,14 @@
+/// P3-05 negative evidence: HTTP lifecycle state is not a string sentinel.
+
+import net from "std/net"
+
+func invalidStateAssignment() -> string {
+    let state: string = net.responseState(92, 1)
+    return state
+}
+
+func main() -> int {
+    return string.len(invalidStateAssignment())
+}
+
+main()

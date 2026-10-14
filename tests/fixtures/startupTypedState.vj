@@ -1,0 +1,17 @@
+struct PreparedRecord {
+    value: int
+}
+
+mut preparedState = PreparedRecord { value: 0 };
+
+func __vj_prepare() {
+    preparedState = PreparedRecord { value: 43 };
+}
+
+func main() {
+    println("source-main");
+}
+
+func __vj_deserialize_main() {
+    println(preparedState.value);
+}

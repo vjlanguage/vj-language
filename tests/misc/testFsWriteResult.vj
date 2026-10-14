@@ -1,0 +1,49 @@
+import fs from "std.fs"
+import { Result } from "std.result"
+import json from "std.json"
+
+func assertWriteError(error: any) -> int {
+    assert(json.objectGetString(error, "domain") == "fs", "Result error domain must be stable")
+    assert(json.objectGetString(error, "operation") == "write", "Result error operation must be stable")
+    assert(json.objectGetString(error, "code") == "notFound", "missing parent must produce notFound Err")
+    return 1
+}
+
+func main() -> int {
+    let temp = fs.tempFileChecked("vj-write-result-", ".tmp")
+    let success: Result<bool, object> = fs.writeResult(temp, "write-result")
+    mut successObserved = false
+    match success {
+        Result::Ok(written) => {
+            assert(written, "existing file write must produce Result::Ok(true)")
+            successObserved = true
+        },
+        Result::Err(error) => {
+            assert(false, "existing file must not produce Result::Err")
+        },
+        _ => {
+            assert(false, "filesystem write must produce a Result variant")
+        }
+    }
+    assert(successObserved, "existing file must produce Result::Ok")
+    assert(fs.read(temp) == "write-result", "Result::Ok write must persist content")
+    assert(fs.deleteChecked(temp), "checked delete should return true")
+
+    let failure: Result<bool, object> = fs.writeResult("/vj/path/that/does/not/exist/write.txt", "x")
+    mut failureObserved = false
+    match failure {
+        Result::Ok(written) => {
+            assert(false, "missing parent must not produce Result::Ok")
+        },
+        Result::Err(error) => {
+            assert(assertWriteError(error as any) == 1, "write Err payload must be inspected")
+            failureObserved = true
+        },
+        _ => {
+            assert(false, "filesystem write must produce a Result variant")
+        }
+    }
+    assert(failureObserved, "missing parent must produce Result::Err")
+    print("FS_WRITE_RESULT_OK")
+    return 0
+}

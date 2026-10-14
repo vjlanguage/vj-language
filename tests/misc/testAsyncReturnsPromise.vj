@@ -1,0 +1,31 @@
+/// F-P4-01: calling async f() returns a Promise; caller continues before post-await body.
+/// Uses task.timer for the suspend point until A1 lowers await onto Promise.
+
+import eventLoop from "std.eventLoop";
+import promise from "std.promise";
+import task from "std.task";
+
+async func work() -> int {
+    println("IN");
+    let timer = task.timer(0);
+    let _ = await timer;
+    task.close(timer);
+    println("AFTER");
+    return 42;
+}
+
+func main() -> int {
+    println("START");
+    let p = work();
+    assert(promise.isPromise(p), "async call must return a Promise");
+    println("GOT");
+    promise.then(p, (value: any) => {
+        println("THEN");
+        assert((value as int) == 42, "async result");
+        return null;
+    }, null);
+    println("MID");
+    eventLoop.drainUntilIdle();
+    println("ASYNC_RETURNS_PROMISE_OK");
+    return 0;
+}

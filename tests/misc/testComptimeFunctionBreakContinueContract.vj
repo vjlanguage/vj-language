@@ -1,0 +1,21 @@
+func sumWithControl(limit: int) -> int {
+    mut index = 0;
+    mut total = 0;
+    while index < limit {
+        index += 1;
+        if index == 2 {
+            continue;
+        }
+        if index == 5 {
+            break;
+        }
+        total += index;
+    }
+    return total;
+}
+
+func main() -> int {
+    let result = comptime sumWithControl(10);
+    assert(result == 8, "comptime break and continue control loop execution");
+    return 0;
+}

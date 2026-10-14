@@ -1,0 +1,12 @@
+// Test: Generic function WITH constraint (expected to hang)
+interface Comparable {
+    compare: func(other: int) -> int;
+}
+
+func findMax<T: Comparable>(a: T, b: T) -> T {
+    return a;
+}
+
+func main() {
+    println("Test 4: generic function WITH constraint");
+}

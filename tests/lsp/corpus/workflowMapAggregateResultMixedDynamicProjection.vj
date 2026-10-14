@@ -1,0 +1,33 @@
+struct Order {
+    id: int,
+}
+
+struct Envelope<T> {
+    value: T,
+    history: [T],
+}
+
+struct Tree<T> {
+    value: T,
+    children: [Tree<T>],
+}
+
+activity mapEnvelopeMixedDynamicProjection(value: any) -> Envelope<Order> effect external;
+
+activity mapTreeMixedDynamicProjection(value: any) -> Tree<int> effect external;
+
+func release() {
+    input position: int;
+    input historyPosition: int;
+    input childPosition: int;
+    map item in records as envelopeValues:
+        mapEnvelopeMixedDynamicProjection(item);
+    output mappedEnvelopeMixedId from envelopeValues[position].history[historyPosition].id;
+    publish envelopeValues[position].history[historyPosition].id as publishedMappedEnvelopeMixedId;
+    artifact packagedMappedEnvelopeMixedId from envelopeValues[position].history[historyPosition].id;
+    map item in records as treeValues:
+        mapTreeMixedDynamicProjection(item);
+    output mappedTreeMixedChild from treeValues[position].children[childPosition];
+    publish treeValues[position].children[childPosition] as publishedMappedTreeMixedChild;
+    artifact packagedMappedTreeMixedChild from treeValues[position].children[childPosition];
+}

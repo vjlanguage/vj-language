@@ -1,0 +1,76 @@
+/// Game host surface (Phase A: raysan5/raylib).
+///
+/// Implements HostWindow + HostGfx (HOST-001), HostInput (HOST-002), and
+/// HostAudio (HOST-003). Owner-selected library queue remains
+/// raylib → libuv → CAF; see
+/// docs/plan/vj-language-star-max-library-selection-2026-07-30.md.
+///
+/// Handles are caller-owned. close succeeds once; use-after-close and
+/// double-close fail closed. No FPS or hard-real-time guarantee is claimed.
+
+export func createWindow(width: int, height: int, title: string, hidden: int) -> any {
+    return _host_create_window(width, height, title, hidden)
+}
+
+export func pollEvents(window: any) -> bool {
+    return _host_poll_events(window)
+}
+
+export func beginFrame(window: any) -> bool {
+    return _host_begin_frame(window)
+}
+
+export func clear(window: any, r: int, g: int, b: int, a: int) -> bool {
+    return _host_clear(window, r, g, b, a)
+}
+
+export func endFrame(window: any) -> bool {
+    return _host_end_frame(window)
+}
+
+export func close(window: any) -> bool {
+    return _host_close(window)
+}
+
+export func isWindow(value: any) -> bool {
+    return _host_is_window(value)
+}
+
+/// HostInput: refresh input snapshot for the live window.
+export func pollInput(window: any) -> bool {
+    return _host_poll_input(window)
+}
+
+/// HostInput: keyboard snapshot. `key` uses raylib key codes (e.g. 65 = A).
+export func keyDown(window: any, key: int) -> bool {
+    return _host_key_down(window, key)
+}
+
+/// HostInput: mouse X; returns -1 after close / on invalid handle.
+export func mouseX(window: any) -> int {
+    return _host_mouse_x(window)
+}
+
+/// HostInput: mouse Y; returns -1 after close / on invalid handle.
+export func mouseY(window: any) -> int {
+    return _host_mouse_y(window)
+}
+
+/// HostAudio: open the process audio device (one live device).
+export func openAudio() -> any {
+    return _host_open_audio()
+}
+
+/// HostAudio: queue a short tone on the live device (master volume may be 0).
+export func queueTone(audio: any, frequencyHz: int, durationMs: int) -> bool {
+    return _host_queue_tone(audio, frequencyHz, durationMs)
+}
+
+/// HostAudio: close once; second close fails closed.
+export func closeAudio(audio: any) -> bool {
+    return _host_close_audio(audio)
+}
+
+export func isAudio(value: any) -> bool {
+    return _host_is_audio(value)
+}

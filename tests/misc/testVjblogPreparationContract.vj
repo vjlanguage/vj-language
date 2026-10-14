@@ -1,0 +1,46 @@
+import env from "std.env";
+import fs from "std.fs";
+import string from "std.string";
+import { BlogConfig, HealthConfig, configForRuntime, configFromRootAt, configEnsureDirs, configPackageAssetsReady, healthConfigForRuntime } from "vjblog/config/app";
+import { jwtConfigIsReady } from "vjblog/config/auth";
+
+func runtimeRoot() -> string {
+    let configured = string.trim(env.get("VJBLOG_TEST_ROOT"));
+    if string.len(configured) > 0 {
+        return configured;
+    }
+    return string.concat(fs.scriptDir(), "/../../.tmp/preparation-contract");
+}
+
+func main() -> int {
+    let packageDir = fs.absPath(string.concat(fs.scriptDir(), "/../../vjblog"));
+    let config: BlogConfig = configFromRootAt(runtimeRoot(), packageDir);
+    let generationBeforeRepeat = env.generation();
+    let repeatedConfig: BlogConfig = configFromRootAt(config.rootDir, config.packageDir);
+    assert(repeatedConfig.rootDir == config.rootDir, "repeated VJBlog config keeps the runtime root");
+    assert(env.generation() == generationBeforeRepeat,
+           "repeated VJBlog config does not mutate an unchanged environment");
+    let cachedConfig: BlogConfig = configForRuntime(runtimeRoot());
+    let generationBeforeCachedRepeat = env.generation();
+    let repeatedCachedConfig: BlogConfig = configForRuntime(runtimeRoot());
+    assert(repeatedCachedConfig.rootDir == cachedConfig.rootDir,
+           "cached VJBlog runtime config keeps the runtime root");
+    assert(env.generation() == generationBeforeCachedRepeat,
+           "cached VJBlog runtime config does not reread or mutate unchanged environment");
+    let healthConfig: HealthConfig = healthConfigForRuntime(runtimeRoot());
+    assert(healthConfig.env == cachedConfig.env, "health config keeps the runtime environment");
+    assert(healthConfig.rootDir == cachedConfig.rootDir, "health config keeps the runtime root");
+    assert(healthConfig.contentDir == cachedConfig.contentDir, "health config keeps the content directory");
+    assert(healthConfig.mediaDir == cachedConfig.mediaDir, "health config keeps the media directory");
+    assert(healthConfig.uploadsDir == cachedConfig.uploadsDir, "health config keeps the uploads directory");
+    assert(healthConfig.derivedDir == cachedConfig.derivedDir, "health config keeps the derived directory");
+    assert(healthConfig.dbUrl == cachedConfig.dbUrl, "health config keeps the database URL");
+    assert(configPackageAssetsReady(config), "VJBlog package assets are ready");
+    assert(configEnsureDirs(config), "VJBlog runtime directories are ready");
+    assert(jwtConfigIsReady(config.jwt, config.env), "VJBlog development JWT configuration is ready");
+    let missingPackage = configFromRootAt(config.rootDir, string.concat(config.packageDir, "/missing"));
+    assert(!configPackageAssetsReady(missingPackage), "missing VJBlog package assets are rejected");
+    return 0;
+}
+
+main();

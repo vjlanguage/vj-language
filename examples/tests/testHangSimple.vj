@@ -1,0 +1,8 @@
+// Minimal test - just struct with generic, no constraint
+struct Box<T> {
+    value: T;
+}
+
+func main() {
+    println("OK");
+}

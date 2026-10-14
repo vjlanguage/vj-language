@@ -1,0 +1,16 @@
+func intDiv(a: int, b: int) -> int {
+    let remainder = a % b;
+    return (a - remainder) / b;
+}
+
+export func pageCount(totalItems: int, pageSize: int) -> int {
+    if totalItems <= 0 || pageSize <= 0 {
+        return 1;
+    }
+
+    let pages = intDiv(totalItems, pageSize);
+    if totalItems % pageSize == 0 {
+        return pages;
+    }
+    return pages + 1;
+}

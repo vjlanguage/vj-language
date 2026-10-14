@@ -1,0 +1,13 @@
+struct Envelope {
+    values: [int],
+}
+
+func makeEnvelope() -> Envelope {
+    return Envelope { values: [41, 42] };
+}
+
+func release() {
+    output result from makeEnvelope().values;
+    publish makeEnvelope().values as published;
+    artifact packaged from makeEnvelope().values;
+}

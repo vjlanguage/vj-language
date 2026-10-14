@@ -1,0 +1,15 @@
+/// F-Q5-02: drainUntilIdle stays alive until a pending timer fires.
+
+import eventLoop from "std.eventLoop";
+
+func main() -> int {
+    println("SYNC");
+    eventLoop.setTimeout(() => {
+        println("TIMER");
+    }, 20);
+    println("SCHEDULED");
+
+    eventLoop.drainUntilIdle();
+    println("EVENT_LOOP_DRAIN_ALIVE_OK");
+    return 0;
+}

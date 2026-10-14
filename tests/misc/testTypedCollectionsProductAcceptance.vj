@@ -1,0 +1,50 @@
+import collections from "std.collections"
+import json from "std.json"
+
+func serverWorkload() -> bool {
+    let requestCounts = collections.typedMapNew()
+    collections.typedMapSet(requestCounts, "health", 2)
+    collections.typedMapSet(requestCounts, "orders", 3)
+    collections.typedMapSet(requestCounts, "health", 3)
+    let passed = collections.typedMapGet(requestCounts, "health") == 3 &&
+                 collections.typedMapGet(requestCounts, "orders") == 3 &&
+                 json.stringifyValue(collections.typedMapEntries(requestCounts)) ==
+                     "[[\"health\",3],[\"orders\",3]]"
+    collections.typedMapFree(requestCounts)
+    return passed
+}
+
+func gameUpdateWorkload() -> bool {
+    let inventory = collections.typedSetNew()
+    collections.typedSetAdd(inventory, "sword")
+    collections.typedSetAdd(inventory, "potion")
+    collections.typedSetAdd(inventory, "potion")
+    let state = collections.typedMapNew()
+    collections.typedMapSet(state, "x", 12)
+    collections.typedMapSet(state, "y", 8)
+    let passed = collections.typedSetSize(inventory) == 2 &&
+                 collections.typedSetHas(inventory, "sword") &&
+                 collections.typedMapGet(state, "x") == 12 &&
+                 collections.typedMapGet(state, "y") == 8
+    collections.typedSetFree(inventory)
+    collections.typedMapFree(state)
+    return passed
+}
+
+func compilerToolWorkload() -> bool {
+    let symbols = collections.typedMapNew()
+    collections.typedMapSet(symbols, "main", "function")
+    collections.typedMapSet(symbols, "counter", "variable")
+    let passed = collections.typedMapHas(symbols, "main") &&
+                 collections.typedMapGet(symbols, "counter") == "variable" &&
+                 collections.typedMapSize(symbols) == 2
+    collections.typedMapFree(symbols)
+    return passed
+}
+
+func main() -> int {
+    assert(serverWorkload(), "server aggregation workload failed")
+    assert(gameUpdateWorkload(), "game update workload failed")
+    assert(compilerToolWorkload(), "compiler tool workload failed")
+    return 0
+}

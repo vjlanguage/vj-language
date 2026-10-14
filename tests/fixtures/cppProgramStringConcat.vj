@@ -1,0 +1,10 @@
+func join(left: string, right: string) -> string {
+    return left + right;
+}
+
+func main() -> bool {
+    let empty = join("", "");
+    let prefix = join("route:", "articles");
+    let combined = join(prefix, join("/", "42"));
+    return combined == "route:articles/42" && empty == "";
+}

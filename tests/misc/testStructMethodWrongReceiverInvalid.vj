@@ -1,0 +1,10 @@
+struct Other {
+    value: int,
+}
+
+struct Box {
+    value: int,
+    func read(self: Other) -> int {
+        return self.value;
+    }
+}

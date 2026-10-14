@@ -1,0 +1,17 @@
+struct Entry {
+    payload: object,
+}
+
+struct Envelope<T> {
+    history: [T],
+}
+
+func makeEnvelope() -> Envelope<Entry> {
+    return Envelope { history: [Entry { payload: {ready: {id: 42}} }] };
+}
+
+func release() {
+    input position: int;
+    input field: int;
+    output selected from makeEnvelope().history[position].payload[field].id;
+}

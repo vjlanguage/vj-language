@@ -1,0 +1,6 @@
+func release() {
+    if true {
+        input orderId: int;
+    }
+    consume(orderId);
+}

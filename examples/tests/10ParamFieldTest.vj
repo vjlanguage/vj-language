@@ -1,0 +1,29 @@
+/// @file 10ParamFieldTest.vj
+/// @brief Test arithmetic with parameter struct field
+/// @category Basic Examples
+struct Point {
+    x: float
+    y: float
+}
+
+func testDirect(p: Point) {
+    // Direct arithmetic works
+    let r1 = p.x - 1;
+    println(str(r1));
+}
+
+func testExtracted(p: Point) {
+    // Extract and then arithmetic
+    let val = p.x;
+    let r2 = val - 1;
+    println(str(r2));
+}
+
+func main() {
+    let p = Point {
+        x: 3.0,
+        y: 4.0
+    };
+    testDirect(p);
+    testExtracted(p);
+}

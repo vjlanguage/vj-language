@@ -1,0 +1,6 @@
+struct Box {
+    value: int,
+    func read() -> int {
+        return 1;
+    }
+}

@@ -1,0 +1,28 @@
+/// VM/native parity fixture for framed child-process IPC.
+import process from "std.process"
+import { Option } from "std.result"
+
+func main() -> int {
+    let child: any = process.spawnChannel("/bin/cat", [])
+    assert(process.isProcess(child), "spawnChannel should return a process")
+    assert(process.hasChannel(child), "spawnChannel should expose its channel")
+    assert(process.sendFrame(child, "hello-vj-worker"),
+           "sendFrame should send a complete message")
+
+    let received = process.receiveFrame(child, 1000, 1024)
+    assert(match received {
+        Option::Some(payload) => payload == "hello-vj-worker",
+        _ => false,
+    }, "receiveFrame should preserve message boundaries and payload")
+    assert(process.close(child), "close should reap the channel child")
+
+    let idle = process.spawnChannel("/bin/sleep", ["1"])
+    let absent = process.receiveFrame(idle, 0, 1024)
+    assert(match absent {
+        Option::None => true,
+        _ => false,
+    }, "receiveFrame timeout should produce Option::None")
+    assert(process.close(idle), "close should release the idle channel child")
+    assert(!process.hasChannel(child), "close should release the channel")
+    return 0
+}

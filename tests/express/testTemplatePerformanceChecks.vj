@@ -1,0 +1,159 @@
+/// Regression/perf check: VEJS rendering should keep measurable cold, warm,
+/// and include-heavy performance lanes in the repository.
+
+import fs from "std/fs";
+import array from "std/array";
+import json from "std/json";
+import string from "std/string";
+import time from "std/time";
+import template from "vj-express/template";
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func perfTemplateConfig() -> template.TemplateConfig {
+    let _ = fs.mkdir("tests/tmp");
+    let _ = fs.mkdir("tests/tmp/vejs-perf");
+    let _ = fs.mkdir("tests/tmp/vejs-perf/pages");
+    let _ = fs.mkdir("tests/tmp/vejs-perf/partials");
+
+    let mut config = template.templateDefault();
+    config.templatesDir = "tests/tmp/vejs-perf";
+    config.extension = ".vejs";
+    config.cacheEnabled = true;
+    return config;
+}
+
+func renderData() -> any {
+    let data = json.object();
+    let _ = json.objectSet(data, "title", "VEJS Performance");
+    let _ = json.objectSet(data, "bodyHtml", "<strong>Stable</strong>");
+    let _ = json.objectSet(data, "summary", "Server-rendered performance check");
+    let mut rows = [];
+    let mut i = 0;
+    while i < 12 {
+        let row = json.object();
+        let _ = json.objectSet(row, "title", string.concat("Row ", string.str(i)));
+        rows = array.push(rows, row);
+        i = i + 1;
+    }
+    let _ = json.objectSet(data, "rows", rows);
+    return data;
+}
+
+func writePerfTemplates() -> void {
+    let _ = perfTemplateConfig();
+    let _ = fs.write(
+        "tests/tmp/vejs-perf/pages/simple.vejs",
+        "<section><h1><%= title %></h1><p><%= summary %></p><div><%- bodyHtml %></div><ul><% for row in rows %><li><%= row.title %></li><% end %></ul></section>"
+    );
+    let _ = fs.write(
+        "tests/tmp/vejs-perf/partials/card.vejs",
+        "<article class='card'><h2><%= title %></h2><p><%= summary %></p></article>"
+    );
+    let _ = fs.write(
+        "tests/tmp/vejs-perf/pages/includeHeavy.vejs",
+        "<section><% include \"../partials/card\" %><% include \"../partials/card\" %><% include \"../partials/card\" %><% include \"../partials/card\" %><% include \"../partials/card\" %><% include \"../partials/card\" %><% include \"../partials/card\" %><% include \"../partials/card\" %></section>"
+    );
+}
+
+func elapsedMs(startMs: float, finishMs: float) -> float {
+    return finishMs - startMs;
+}
+
+func renderSimple(config: template.TemplateConfig, data: any) -> template.TemplateRenderResult {
+    return template.templateRenderFileResult(config, "pages/simple", data);
+}
+
+func renderIncludeHeavy(config: template.TemplateConfig, data: any) -> template.TemplateRenderResult {
+    return template.templateRenderFileResult(config, "pages/includeHeavy", data);
+}
+
+func testColdAndWarmTemplateRenderChecks() -> void {
+    let config = perfTemplateConfig();
+    let data = renderData();
+
+    let coldIterations = 50;
+    let coldStart = time.nowMs();
+    let mut coldBody = "";
+    let mut i = 0;
+    while i < coldIterations {
+        let _ = template.templateRuntimeCacheClear();
+        let coldResult = renderSimple(config, data);
+        expectTrue("cold VEJS render succeeds", coldResult.ok);
+        coldBody = coldResult.body;
+        i = i + 1;
+    }
+    let coldFinish = time.nowMs();
+    expectTrue("cold VEJS render emits visible body", string.indexOf(coldBody, "VEJS Performance") >= 0);
+    let coldAvgMs = elapsedMs(coldStart, coldFinish) / coldIterations;
+
+    let _ = template.templateRuntimeCacheClear();
+    let seeded = renderSimple(config, data);
+    expectTrue("warm VEJS seed render succeeds", seeded.ok);
+
+    let warmIterations = 80;
+    let warmStart = time.nowMs();
+    i = 0;
+    let mut warmBody = "";
+    while i < warmIterations {
+        let warmResult = renderSimple(config, data);
+        expectTrue("warm VEJS render succeeds", warmResult.ok);
+        warmBody = warmResult.body;
+        i = i + 1;
+    }
+    let warmFinish = time.nowMs();
+    expectTrue("warm VEJS render keeps stable output", string.indexOf(warmBody, "Row 11") >= 0);
+    let warmAvgMs = elapsedMs(warmStart, warmFinish) / warmIterations;
+
+    print(string.concat("PERF cold_render_avg_ms=", string.strFloat(coldAvgMs)));
+    print(string.concat("PERF warm_cached_avg_ms=", string.strFloat(warmAvgMs)));
+    expectTrue("warm cached render should not be catastrophically slower than cold render", warmAvgMs <= (coldAvgMs * 3.0) + 1.0);
+}
+
+func testIncludeHeavyTemplateRenderCheck() -> void {
+    let config = perfTemplateConfig();
+    let data = renderData();
+
+    let coldIterations = 30;
+    let includeStart = time.nowMs();
+    let mut includeBody = "";
+    let mut i = 0;
+    while i < coldIterations {
+        let _ = template.templateRuntimeCacheClear();
+        let includeResult = renderIncludeHeavy(config, data);
+        expectTrue("include-heavy VEJS render succeeds", includeResult.ok);
+        includeBody = includeResult.body;
+        i = i + 1;
+    }
+    let includeFinish = time.nowMs();
+    expectTrue("include-heavy VEJS render keeps repeated partial output", string.indexOf(includeBody, "class='card'") >= 0);
+    let includeColdAvgMs = elapsedMs(includeStart, includeFinish) / coldIterations;
+
+    let _ = template.templateRuntimeCacheClear();
+    let seeded = renderIncludeHeavy(config, data);
+    expectTrue("include-heavy warm seed render succeeds", seeded.ok);
+
+    let warmIterations = 48;
+    let warmStart = time.nowMs();
+    i = 0;
+    while i < warmIterations {
+        let warmResult = renderIncludeHeavy(config, data);
+        expectTrue("include-heavy cached rerender succeeds", warmResult.ok);
+        i = i + 1;
+    }
+    let warmFinish = time.nowMs();
+    let includeWarmAvgMs = elapsedMs(warmStart, warmFinish) / warmIterations;
+
+    print(string.concat("PERF include_heavy_cold_avg_ms=", string.strFloat(includeColdAvgMs)));
+    print(string.concat("PERF include_heavy_warm_avg_ms=", string.strFloat(includeWarmAvgMs)));
+    expectTrue("include-heavy warm render should not be catastrophically slower than the cold lane", includeWarmAvgMs <= (includeColdAvgMs * 3.0) + 1.0);
+}
+
+func main() -> int {
+    writePerfTemplates();
+    testColdAndWarmTemplateRenderChecks();
+    testIncludeHeavyTemplateRenderCheck();
+    return 0;
+}

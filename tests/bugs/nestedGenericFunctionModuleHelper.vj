@@ -1,0 +1,15 @@
+export struct Inner<T> {
+    value: T
+}
+
+export struct CallbackBox<T> {
+    callback: T
+}
+
+export func identity(value: Inner<int>) -> Inner<int> {
+    return value
+}
+
+export func build() -> CallbackBox<fn(value: Inner<int>) -> Inner<int>> {
+    return CallbackBox { callback: identity }
+}

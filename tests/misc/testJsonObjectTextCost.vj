@@ -1,0 +1,25 @@
+import json from "std.json";
+
+func main() -> int {
+    let payload = json.parseObject("{\"name\":\"VJ\",\"count\":42,\"enabled\":true,\"items\":[1,2],\"meta\":{\"kind\":\"test\"},\"empty\":null}");
+    mut checksum = 0;
+    for i in 0..2000 {
+        assert(json.readObjectText(payload, "name") == "VJ",
+               "present string field keeps display text");
+        assert(json.readObjectText(payload, "count") == "42",
+               "number field keeps display text");
+        assert(json.readObjectText(payload, "enabled") == "true",
+               "boolean field keeps display text");
+        assert(json.readObjectText(payload, "items") == "[1,2]",
+               "array field keeps display text");
+        assert(json.readObjectText(payload, "meta") == "{\"kind\":\"test\"}",
+               "object field keeps display text");
+        assert(json.readObjectText(payload, "empty") == "null",
+               "null field keeps display text");
+        assert(json.readObjectText(payload, "missing") == "",
+               "missing field stays empty");
+        checksum = checksum + i;
+    }
+    assert(checksum == 1999000, "repeated display reads preserve loop semantics");
+    return 0;
+}

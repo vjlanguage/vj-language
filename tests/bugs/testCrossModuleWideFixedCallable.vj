@@ -1,0 +1,12 @@
+import { sumSeven, makeWideAdder } from "./crossModuleWideFixedCallableHelper"
+
+func main() -> int {
+    let direct: any = sumSeven;
+    assert(direct(1, 2, 3, 4, 5, 6, 7) == 28,
+           "cross-module wide fixed callable preserves direct dispatch")
+
+    let captured: any = makeWideAdder(10);
+    assert(captured(1, 2, 3, 4, 5, 6, 7) == 38,
+           "cross-module wide fixed closure preserves captured offset")
+    return 0;
+}

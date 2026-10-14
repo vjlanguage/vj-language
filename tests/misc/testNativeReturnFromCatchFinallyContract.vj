@@ -1,0 +1,107 @@
+struct ReturnBox {
+    value: int,
+}
+
+func makeReturnBox() -> ReturnBox {
+    let mut result = ReturnBox { value: 0 };
+    try {
+        throw "first";
+    }
+    catch(err: string) {
+        return result;
+    }
+    finally {
+        result.value = 7;
+    }
+}
+
+func throwFromFinally() -> int {
+    try {
+        throw "first";
+    }
+    catch(err: string) {
+        return 7;
+    }
+    finally {
+        throw "second";
+    }
+}
+
+func makeReturnBoxFromTry() -> ReturnBox {
+    let mut result = ReturnBox { value: 0 };
+    try {
+        return result;
+    }
+    finally {
+        result.value = 9;
+    }
+}
+
+func makeNestedReturnBox() -> ReturnBox {
+    let mut result = ReturnBox { value: 0 };
+    try {
+        try {
+            return result;
+        }
+        finally {
+            result.value = result.value + 1;
+        }
+    }
+    finally {
+        result.value = result.value + 2;
+    }
+}
+
+func returnFromTryWithThrowingFinally() -> int {
+    try {
+        return 6;
+    }
+    finally {
+        throw "active-finally";
+    }
+}
+
+func returnFromFinallyBody() -> int {
+    try {
+        try {
+            return 1;
+        }
+        finally {
+            return 2;
+        }
+    }
+    finally {
+        return 3;
+    }
+}
+
+func main() -> int {
+    let result = makeReturnBox();
+    assert(result.value == 7,
+           "catch return runs finally before returning the updated struct")
+    let fromTry = makeReturnBoxFromTry();
+    assert(fromTry.value == 9,
+           "try return runs finally before returning the updated struct")
+    let nested = makeNestedReturnBox();
+    assert(nested.value == 3,
+           "nested finally blocks run in inner-to-outer order")
+    try {
+        let ignoredActive = returnFromTryWithThrowingFinally();
+        assert(false, "throwing finally replaces the pending return")
+    }
+    catch(err: string) {
+        assert(err == "active-finally",
+               "throwing finally replaces the pending try return")
+    }
+    assert(returnFromFinallyBody() == 3,
+           "return from the outer finally body wins over inner returns")
+    try {
+        let ignored = throwFromFinally();
+        assert(false, "throwing finally replaces the pending catch return")
+    }
+    catch(err: string) {
+        assert(err == "second",
+               "throwing finally replaces the pending catch return")
+    }
+    return 0;
+}

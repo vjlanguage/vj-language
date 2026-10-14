@@ -1,0 +1,21 @@
+import socket from "std.socket"
+
+func main() -> int {
+    let missing: any = socket.connectTcp("127.0.0.1", 1, 50)
+    assert(missing == null, "connect to a closed port must fail closed")
+
+    let listener: any = socket.listenTcp("127.0.0.1", 0)
+    assert(socket.isListener(listener), "listener required for timeout accept")
+    let timed: any = socket.acceptTcp(listener, 0)
+    assert(timed == null, "zero-timeout accept with no client must stay non-terminal null")
+
+    assert(!socket.isListener(null), "null is not a listener")
+    assert(!socket.isConnection(123), "integers are not connections")
+    assert(!socket.close(null), "close must reject non-socket values")
+    assert(socket.localPort(null) < 0, "localPort must reject non-socket values")
+
+    assert(socket.close(listener), "listener close should succeed")
+    assert(socket.acceptTcp(listener, 0) == null, "accept after close must fail")
+    assert(socket.connectTcp("not-an-ip", 80, 0) == null, "invalid host must fail closed")
+    return 0
+}

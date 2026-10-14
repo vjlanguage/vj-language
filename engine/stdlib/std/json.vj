@@ -1,0 +1,171 @@
+import { isValidJson, parseJson, stringifyJson } from "intrinsic.json"
+import { parseJsonValue, stringifyJsonValue } from "intrinsic.json"
+import { JsonValue, JsonField } from "std.jsonValue"
+
+/// Parse JSON into dynamic VJ values. Invalid input is a runtime error.
+export func parse(text: string) -> any {
+    return parseJson(text)
+}
+
+/// Serialize JSON-compatible VJ values, preserving object insertion order.
+export func stringify(value: any) -> string {
+    return stringifyJson(value)
+}
+
+/// Return whether the complete input is one valid JSON document.
+export func isValid(text: string) -> bool {
+    return isValidJson(text)
+}
+
+/// Parse JSON into the recursive, statically checked JSON value type.
+export func parseValue(text: string) -> JsonValue {
+    return parseJsonValue(text)
+}
+
+/// Serialize a recursively typed JSON value.
+export func stringifyValue(value: JsonValue) -> string {
+    return stringifyJsonValue(value)
+}
+
+/// Construct an empty typed JSON object.
+export func object() -> JsonValue {
+    return JsonValue::Object([])
+}
+
+/// Read a typed JSON object field.
+export func objectGet(value: JsonValue, key: string) -> JsonValue {
+    match value {
+        JsonValue::Object(fields) => {
+            mut index = 0
+            while index < fields.length {
+                let field = fields[index]
+                if field.key == key { return field.value }
+                index = index + 1
+            }
+            return JsonValue::Null
+        },
+        _ => { return JsonValue::Null }
+    }
+}
+
+/// Test a typed JSON object field.
+export func objectHas(value: JsonValue, key: string) -> bool {
+    match value {
+        JsonValue::Object(fields) => {
+            mut index = 0
+            while index < fields.length {
+                if fields[index].key == key { return true }
+                index = index + 1
+            }
+            return false
+        },
+        _ => { return false }
+    }
+}
+
+/// Return typed JSON object keys.
+export func objectKeys(value: JsonValue) -> [string] {
+    mut result: [string] = []
+    match value {
+        JsonValue::Object(fields) => {
+            mut index = 0
+            while index < fields.length {
+                result.append(fields[index].key)
+                index = index + 1
+            }
+        },
+        _ => {}
+    }
+    return result
+}
+
+/// Set a typed JSON object field and return the updated object.
+export func objectSet(value: JsonValue, key: string, replacement: JsonValue) -> JsonValue {
+    mut result: [JsonField] = []
+    mut fields: [JsonField] = []
+    match value {
+        JsonValue::Object(existing) => { fields = existing },
+        _ => {}
+    }
+    mut replaced = false
+    mut index = 0
+    while index < fields.length {
+        let field = fields[index]
+        if field.key == key {
+            result.append(JsonField { key: key, value: replacement })
+            replaced = true
+        } else {
+            result.append(field)
+        }
+        index = index + 1
+    }
+    if !replaced {
+        result.append(JsonField { key: key, value: replacement })
+    }
+    return JsonValue::Object(result)
+}
+
+/// Remove a typed JSON object field and return the updated object.
+export func objectRemove(value: JsonValue, key: string) -> JsonValue {
+    mut result: [JsonField] = []
+    match value {
+        JsonValue::Object(fields) => {
+            mut index = 0
+            while index < fields.length {
+                let field = fields[index]
+                if field.key != key { result.append(field) }
+                index = index + 1
+            }
+        },
+        _ => {}
+    }
+    return JsonValue::Object(result)
+}
+
+/// Read a string field from a JSON object, returning an empty string when the
+/// field is absent or has another JSON type.
+export func objectGetString(value: JsonValue, key: string) -> string {
+    match objectGet(value, key) {
+        JsonValue::String(text) => { return text },
+        _ => { return "" },
+    }
+}
+
+/// Read an integer field from a JSON object, returning zero when absent or
+/// when the field has another JSON type.
+export func objectGetInteger(value: JsonValue, key: string) -> int {
+    match objectGet(value, key) {
+        JsonValue::Integer(number) => { return number },
+        _ => { return 0 },
+    }
+}
+
+/// Read a boolean field from a JSON object, returning false when absent or
+/// when the field has another JSON type.
+export func objectGetBool(value: JsonValue, key: string) -> bool {
+    match objectGet(value, key) {
+        JsonValue::Bool(result) => { return result },
+        _ => { return false },
+    }
+}
+
+/// Read a nested object field. Non-object values map to an empty object.
+export func objectGetObject(value: JsonValue, key: string) -> JsonValue {
+    match objectGet(value, key) {
+        JsonValue::Object(fields) => { return JsonValue::Object(fields) },
+        _ => { return JsonValue::Object([]) },
+    }
+}
+
+/// Return the stable JSON node kind used by diagnostics and framework code.
+export func nodeType(value: JsonValue) -> string {
+    match value {
+        JsonValue::Null => { return "null" },
+        JsonValue::Bool(_) => { return "bool" },
+        JsonValue::Integer(_) => { return "integer" },
+        JsonValue::Float(_) => { return "float" },
+        JsonValue::String(_) => { return "string" },
+        JsonValue::Array(_) => { return "array" },
+        JsonValue::Object(_) => { return "object" },
+    }
+}

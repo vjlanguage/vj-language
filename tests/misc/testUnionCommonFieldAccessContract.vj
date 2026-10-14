@@ -1,0 +1,14 @@
+// Language contract: common fields on union receivers type-check.
+struct TaggedLeft { tag: string, left: int, }
+struct TaggedRight { tag: string, right: string, }
+
+struct HeteroLeft { value: int, }
+struct HeteroRight { value: string, }
+
+func readTag(value: TaggedLeft | TaggedRight) -> string {
+    return value.tag;
+}
+
+func readHetero(value: HeteroLeft | HeteroRight) -> int | string {
+    return value.value;
+}

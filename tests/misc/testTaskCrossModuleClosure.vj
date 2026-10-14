@@ -1,0 +1,15 @@
+import task from "std.task"
+import { importedWork, makeImportedTask } from "./taskCrossModuleHelper"
+
+func main() -> int {
+    let importedHandle: any = task.spawn(importedWork)
+    assert(task.waitFor(importedHandle, 100) == 5,
+           "task must invoke an imported function")
+
+    let capturedHandle: any = task.spawn(makeImportedTask(41))
+    assert(task.waitFor(capturedHandle, 100) == 42,
+           "task must retain captures from an imported closure")
+    return 0
+}
+
+main()

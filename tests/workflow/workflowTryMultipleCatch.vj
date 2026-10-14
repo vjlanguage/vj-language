@@ -1,0 +1,22 @@
+activity explode() effect external;
+
+activity recoverType() effect external;
+
+activity recoverRuntime() effect external;
+
+activity recoverGeneric() effect external;
+
+func release() {
+    try {
+        explode();
+    }
+    catch(error: TypeError) {
+        recoverType();
+    }
+    catch(error: RuntimeError) {
+        recoverRuntime();
+    }
+    catch(error) {
+        recoverGeneric();
+    }
+}

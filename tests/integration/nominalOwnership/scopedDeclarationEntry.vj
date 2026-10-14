@@ -1,0 +1,26 @@
+import io from "std.io"
+mod utilities {
+    pub enum Choice { Unit, Pair(int, int) }
+    pub struct Counter {
+        value: int
+        pub func seed(self: Counter) -> int { return self.value }
+    }
+    pub func makeCounter() -> Counter { return Counter { value: 42 } }
+    pub func later() -> int { return forward() }
+    pub func forward() -> int { return 17 }
+    pub mod child {
+        pub func forward() -> int { return 9 }
+        pub func value() -> int { return forward() }
+    }
+}
+func main() -> int {
+    let pair = utilities::Choice::Pair(3, 4)
+    let sum = match pair { utilities::Choice::Pair(left, right) => left + right, _ => 0 }
+    if sum != 7 { io.print("SCOPED_DECLARATION_FAIL"); return -1 }
+    let counter = utilities::makeCounter()
+    if utilities::Counter::seed(counter) != 42 { io.print("SCOPED_DECLARATION_FAIL"); return -1 }
+    if utilities::later() != 17 { io.print("SCOPED_DECLARATION_FAIL"); return -1 }
+    if utilities::child::value() != 9 { io.print("SCOPED_DECLARATION_FAIL"); return -1 }
+    io.print("SCOPED_DECLARATION_PASS")
+    return 0
+}

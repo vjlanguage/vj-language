@@ -1,0 +1,21 @@
+import json from "std/json";
+import { createRequest, getQueryPositiveInt } from "vj-express/request";
+
+func main() -> int {
+    let request = createRequest(json.parseObject(
+        "{\"method\":\"GET\",\"uri\":\"/search?limit=2&limit=%20%37%20&page=0&empty=&bad=12x&huge=9223372036854775808\",\"body\":\"\",\"headers\":{},\"conn_id\":46,\"server_id\":1}"
+    ));
+    assert(getQueryPositiveInt(request, "limit", 10) == 7,
+           "positive query integer keeps the last decoded value");
+    assert(getQueryPositiveInt(request, "page", 1) == 1,
+           "positive query integer rejects zero");
+    assert(getQueryPositiveInt(request, "empty", 10) == 10,
+           "positive query integer rejects empty values");
+    assert(getQueryPositiveInt(request, "bad", 10) == 10,
+           "positive query integer rejects non-digits");
+    assert(getQueryPositiveInt(request, "huge", 10) == 10,
+           "positive query integer rejects overflow");
+    return 0;
+}
+
+main()

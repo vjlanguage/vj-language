@@ -1,0 +1,3 @@
+import { mark } from "./orderShared.vj";
+
+export let leftValue: int = mark(1);

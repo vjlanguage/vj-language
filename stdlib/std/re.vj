@@ -1,0 +1,61 @@
+/// Standard library regexp module
+/// Provides regex compile/test/match/find/replace/split APIs.
+///
+/// Flags (bitmask):
+/// 1 = IGNORE_CASE
+/// 2 = MULTILINE
+/// 4 = DOTALL
+/// 8 = GLOBAL
+
+/// Compile a regex pattern.
+export func compile(pattern: string, flags: int) -> int {
+    return _regex_new(pattern, flags)
+}
+
+/// Compile with default flags (0).
+export func create(pattern: string) -> int {
+    return _regex_new(pattern, 0)
+}
+
+/// Test if pattern matches input.
+export func test(regex: int, input: string) -> bool {
+    return _regex_test(regex, input)
+}
+
+/// Free a compiled regex handle.
+export func free(regex: int) -> bool {
+    return _regex_free(regex)
+}
+
+/// Return first match string or null.
+export func firstMatch(regex: int, input: string) -> string {
+    return _regex_match(regex, input)
+}
+
+/// Return all matches.
+export func findAll(regex: int, input: string) -> [string] {
+    return _regex_find_all(regex, input)
+}
+
+/// Replace first match.
+export func replace(regex: int, input: string, replacement: string) -> string {
+    return _regex_replace(regex, input, replacement)
+}
+
+/// Replace all matches.
+export func replaceAll(regex: int, input: string, replacement: string) -> string {
+    return _regex_replace_all(regex, input, replacement)
+}
+
+/// Split by regex.
+export func split(regex: int, input: string) -> [string] {
+    return _regex_split(regex, input)
+}
+
+/// Convenience one-shot helper.
+export func isMatch(pattern: string, input: string) -> bool {
+    let r = _regex_new(pattern, 0)
+    let matched = _regex_test(r, input)
+    _regex_free(r)
+    return matched
+}

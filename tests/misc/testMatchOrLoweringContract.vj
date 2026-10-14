@@ -1,0 +1,25 @@
+func main() -> int {
+    let firstAlternative = match 1 {
+        1 | 2 => 10,
+        _ => 0
+    };
+    let secondAlternative = match 3 {
+        1 | 2 => 10,
+        3 | 4 => 20,
+        _ => 0
+    };
+    let nestedBinding = match [2, 9] {
+        [1, value] | [2, value] => value,
+        _ => 0
+    };
+    let fallback = match 8 {
+        1 | 2 => 10,
+        3 | 4 => 20,
+        _ => 30
+    };
+    assert(firstAlternative == 10, "OR first alternative lowering");
+    assert(secondAlternative == 20, "OR second alternative lowering");
+    assert(nestedBinding == 9, "nested OR pattern binding lowering");
+    assert(fallback == 30, "OR fallback lowering");
+    return 0;
+}

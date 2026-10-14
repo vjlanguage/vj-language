@@ -1,0 +1,32 @@
+import string from "std.string";
+
+mut collectionEntries = 0;
+
+func collectText(value: string) -> string {
+    collectionEntries = collectionEntries + 1;
+    mut result = "";
+    for i in 0..4 {
+        result = string.concat(result, value);
+        result = string.concat(result, "!");
+    }
+    return result;
+}
+
+func main() -> int {
+    let invoke: any = collectText;
+    assert(invoke("x") == "x!x!x!x!", "valid dynamic call");
+    assert(collectionEntries == 1, "valid accumulation enters once");
+    mut caught = false;
+    try {
+        invoke(7);
+    } catch (error) {
+        caught = true;
+    }
+    assert(collectionEntries == 1, "invalid operand is rejected before accumulation begins");
+    assert(caught, "invalid dynamic argument raises a catchable error");
+    assert(invoke("y") == "y!y!y!y!", "accumulation recovers after rejection");
+    assert(collectionEntries == 2, "recovery enters once");
+    return 0;
+}
+
+main();

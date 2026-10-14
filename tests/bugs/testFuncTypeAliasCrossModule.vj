@@ -1,0 +1,41 @@
+/// Test: function type alias behavior across module boundary
+
+import {
+    HandlerRoute,
+    createRoute,
+    callHandler,
+    callFromRoute,
+    callDefault
+} from "./type_alias_cross_module_lib";
+
+func localHandler(method: string, path: string) -> string {
+    return "local:" + method + ":" + path;
+}
+
+func main() -> int {
+    // Baseline: in-module exported function using local handler
+    assert(localHandler("GET", "/local") == "local:GET:/local",
+        "local call in this module");
+
+    // Baseline: library default handler through exported wrapper
+    assert(callDefault() == "lib:GET:/default",
+        "library default handler");
+
+    // Critical: pass a local lambda handler into library through alias-typed parameter
+    let crossCall = callHandler(localHandler, "GET", "/fromMain");
+    assert(crossCall == "local:GET:/fromMain",
+        "library callback via alias");
+
+    // Critical: pass alias-typed handler through exported struct created in this module
+    let localRoute = createRoute("GET", "/route", localHandler, "local");
+    let localResult = callFromRoute(localRoute, "GET", "/route");
+    assert(localResult == "local:GET:/route",
+        "library route via alias in struct");
+
+    // Critical: keep library route function + local handler and verify output path.
+    let libDefaultRoute = createRoute("GET", "/library", localHandler, "lib");
+    let libraryRouteResult = callFromRoute(libDefaultRoute, "GET", "/library");
+    assert(libraryRouteResult == "local:GET:/library",
+        "library struct roundtrip");
+    return 0;
+}

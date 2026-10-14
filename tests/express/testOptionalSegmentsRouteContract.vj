@@ -1,0 +1,41 @@
+/// VJ Express - Optional Segment Route Tests
+/// Validates brace-based optional route segments and param extraction.
+
+import string from "std.string";
+import { pathExtractParams, pathMatch } from "vj-express/router";
+import { RequestParam } from "vj-express/request";
+
+func assertTrue(label: string, condition: bool) -> void {
+    assert(condition, label);
+}
+
+func assertEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func assertParam(label: string, params: [RequestParam], index: int, name: string, value: string) -> void {
+    assert(len(params) > index, label + " missing param at index " + string.str(index));
+    let param = params[index];
+    assert(param.name == name, label + " expected name=" + name + " actual=" + param.name);
+    assert(param.value == value, label + " expected value=" + value + " actual=" + param.value);
+}
+
+func main() -> int {
+    assertTrue("optional file suffix matches with extension", pathMatch("/files/:file{.:ext}", "/files/readme.md"));
+    assertTrue("optional file suffix matches without extension", pathMatch("/files/:file{.:ext}", "/files/readme"));
+
+    let suffixParams = pathExtractParams("/files/:file{.:ext}", "/files/readme.md");
+    assertParam("extracts file param from optional suffix route", suffixParams, 0, "file", "readme");
+    assertParam("extracts ext param from optional suffix route", suffixParams, 1, "ext", "md");
+
+    let suffixParamsNoExt = pathExtractParams("/files/:file{.:ext}", "/files/readme");
+    assertParam("extracts file param when optional suffix omitted", suffixParamsNoExt, 0, "file", "readme");
+    assertEqual("optional suffix omits ext param when absent", string.str(len(suffixParamsNoExt)), "1");
+
+    assertTrue("optional path segment matches with mounted id", pathMatch("/users{/:id}", "/users/42"));
+    assertTrue("optional path segment matches without mounted id", pathMatch("/users{/:id}", "/users"));
+
+    let maybeId = pathExtractParams("/users{/:id}", "/users/42");
+    assertParam("extracts id from optional mounted segment", maybeId, 0, "id", "42");
+    return 0;
+}

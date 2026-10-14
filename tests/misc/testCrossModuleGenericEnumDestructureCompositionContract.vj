@@ -1,0 +1,25 @@
+import { ImportedEnvelope, ImportedPayload } from "./genericEnumInlineMatchHelper"
+
+func main() -> int {
+    let payload: ImportedPayload<int> = ImportedPayload { value: 3, items: [4, 5, 6] };
+    let structValue: ImportedEnvelope<int> = ImportedEnvelope::Struct(
+        payload
+    );
+    let structScore = match structValue {
+        ImportedEnvelope::Struct({ value, items: [first, ...rest] })
+            if value >= 3 && first == 4 =>
+            value + first + len(rest),
+        _ => 0,
+    };
+    assert(structScore == 9, "imported struct destructuring composition mismatch");
+
+    let arrayValue: ImportedEnvelope<int> = ImportedEnvelope::Items([8, 9, 10] as [int]);
+    let arrayScore = match arrayValue {
+        ImportedEnvelope::Items([7 | 8, ...rest])
+            if len(rest) == 2 =>
+            8 + len(rest),
+        _ => 0,
+    };
+    assert(arrayScore == 10, "imported array OR destructuring mismatch");
+    return 0;
+}

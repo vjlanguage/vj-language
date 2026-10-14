@@ -1,0 +1,359 @@
+import string from "std.string";
+import cmark from "std.markdown";
+import markdownHtmlContract from "vjblog/src/services/markdownHtmlContract";
+import markdownTagScanner from "vjblog/src/services/markdownTagScanner";
+import markdownTemplateSupport from "vjblog/src/services/markdownTemplateSupport";
+
+func markdownMoreSeparatorSourcePatterns() -> [string] {
+    return markdownTemplateSupport.markdownMoreSeparatorSourcePatterns();
+}
+
+func moreSeparatorLengthAt(value: string, start: int) -> int {
+    if start < 0 || start >= string.len(value) {
+        return 0;
+    }
+    let patterns = markdownMoreSeparatorSourcePatterns();
+    mut i = 0;
+    while i < (patterns).length {
+        let pattern = (patterns)[i];
+        if start + string.len(pattern) <= string.len(value) && string.substring(value, start, start + string.len(pattern)) == pattern {
+            return string.len(pattern);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+func findMoreSeparator(value: string) -> int {
+    mut i = 0;
+    while i < string.len(value) {
+        if moreSeparatorLengthAt(value, i) > 0 {
+            return i;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+func stripMoreSeparators(value: string) -> string {
+    mut out = "";
+    mut i = 0;
+    while i < string.len(value) {
+        let markerLen = moreSeparatorLengthAt(value, i);
+        if markerLen > 0 {
+            i = i + markerLen;
+            continue;
+        }
+        out = string.concat(out, string.substring(value, i, i + 1));
+        i = i + 1;
+    }
+    return out;
+}
+
+func normalizeNewlines(value: string) -> string {
+    let normalized = string.replace(value, "\r\n", "\n");
+    return string.replace(normalized, "\r", "\n");
+}
+
+func isBlockquoteLine(line: string) -> bool {
+    return string.startsWith(string.trim(line), "> ");
+}
+
+func leadingWhitespaceWidth(line: string) -> int {
+    mut width = 0;
+    mut i = 0;
+    while i < string.len(line) {
+        let ch = string.substring(line, i, i + 1);
+        if ch == " " {
+            width = width + 1;
+        } else if ch == "\t" {
+            width = width + 4;
+        } else {
+            break;
+        }
+        i = i + 1;
+    }
+    return width;
+}
+
+func listLineTail(line: string) -> string {
+    mut indent = leadingWhitespaceWidth(line);
+    return string.substring(line, indent, string.len(line));
+}
+
+func orderedListItemText(line: string) -> string {
+    let tail = listLineTail(line);
+    let digits = "0123456789";
+    mut i = 0;
+    while i < string.len(tail) {
+        let ch = string.substring(tail, i, i + 1);
+        if string.indexOf(digits, ch) < 0 {
+            break;
+        }
+        i = i + 1;
+    }
+    if i <= 0 || i + 1 >= string.len(tail) {
+        return "";
+    }
+    if string.substring(tail, i, i + 1) != "." || string.substring(tail, i + 1, i + 2) != " " {
+        return "";
+    }
+    return string.substring(tail, i + 2, string.len(tail));
+}
+
+func orderedListStart(line: string) -> int {
+    let tail = listLineTail(line);
+    let digits = "0123456789";
+    mut value = 0;
+    mut i = 0;
+    while i < string.len(tail) {
+        let ch = string.substring(tail, i, i + 1);
+        let digit = string.indexOf(digits, ch);
+        if digit < 0 {
+            break;
+        }
+        value = value * 10 + digit;
+        i = i + 1;
+    }
+    if value <= 0 {
+        return 1;
+    }
+    return value;
+}
+
+func isOrderedListLine(line: string) -> bool {
+    return string.len(orderedListItemText(line)) > 0;
+}
+
+func nextNonEmptyLineIndex(lines: [string], start: int) -> int {
+    mut index = start;
+    while index < (lines).length {
+        if string.len(string.trim((lines)[index])) > 0 {
+            return index;
+        }
+        index = index + 1;
+    }
+    return -1;
+}
+
+func previousNonEmptyLineIndex(lines: [string], start: int) -> int {
+    mut index = start;
+    while index >= 0 {
+        if string.len(string.trim((lines)[index])) > 0 {
+            return index;
+        }
+        index = index - 1;
+    }
+    return -1;
+}
+
+func appendJoinedLine(out: string, line: string, hasFollowingLine: bool) -> string {
+    mut nextOut = string.concat(out, line);
+    if hasFollowingLine {
+        nextOut = string.concat(nextOut, "\n");
+    }
+    return nextOut;
+}
+
+func prepareOrderedListBoundaries(value: string) -> string {
+    let lines = string.split(value, "\n");
+    mut out = "";
+    mut i = 0;
+    while i < (lines).length {
+        let line = (lines)[i];
+        if string.len(string.trim(line)) == 0 {
+            let nextIndex = nextNonEmptyLineIndex(lines, i + 1);
+            if nextIndex >= 0 && nextIndex < (lines).length {
+                mut nextLine = (lines)[nextIndex];
+                let nextStart = orderedListStart(nextLine);
+                if nextStart > 1 {
+                    let prevIndex = previousNonEmptyLineIndex(lines, i - 1);
+                    if prevIndex >= 0 && isOrderedListLine((lines)[prevIndex]) {
+                        out = appendJoinedLine(out, line, i + 1 < (lines).length);
+                        let splitMarkerResult = markdownTemplateSupport.orderedListSplitMarkerResult();
+                        out = markdownTemplateSupport.appendTemplateResultWithSuffix(out, splitMarkerResult, "\n");
+                        i = i + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        out = appendJoinedLine(out, line, i + 1 < (lines).length);
+        i = i + 1;
+    }
+    return out;
+}
+
+func prepareBlockquoteHardBreaks(value: string) -> string {
+    let lines = string.split(value, "\n");
+    mut out = "";
+    mut i = 0;
+    while i < (lines).length {
+        let line = (lines)[i];
+        mut nextLine = "";
+        if i + 1 < (lines).length {
+            nextLine = (lines)[i + 1];
+        }
+        mut nextOutLine = line;
+        if isBlockquoteLine(line) && isBlockquoteLine(nextLine) {
+            if !string.endsWith(line, "  ") {
+                nextOutLine = string.concat(nextOutLine, "  ");
+            }
+        }
+        out = appendJoinedLine(out, nextOutLine, i + 1 < (lines).length);
+        i = i + 1;
+    }
+    return out;
+}
+
+func normalizeHeadingText(block: string) -> string {
+    let trimmed = string.trim(block);
+    if string.startsWith(trimmed, "###### ") {
+        return string.trim(string.substring(trimmed, 7, string.len(trimmed)));
+    }
+    if string.startsWith(trimmed, "##### ") {
+        return string.trim(string.substring(trimmed, 6, string.len(trimmed)));
+    }
+    if string.startsWith(trimmed, "#### ") {
+        return string.trim(string.substring(trimmed, 5, string.len(trimmed)));
+    }
+    if string.startsWith(trimmed, "### ") {
+        return string.trim(string.substring(trimmed, 4, string.len(trimmed)));
+    }
+    if string.startsWith(trimmed, "## ") {
+        return string.trim(string.substring(trimmed, 3, string.len(trimmed)));
+    }
+    if string.startsWith(trimmed, "# ") {
+        return string.trim(string.substring(trimmed, 2, string.len(trimmed)));
+    }
+    return trimmed;
+}
+
+func plainTextInlineMarkdown(value: string) -> string {
+    mut text = "";
+    mut i = 0;
+    while i < string.len(value) {
+        if i + 1 < string.len(value) && string.substring(value, i, i + 2) == "![" {
+            let altEnd = markdownTagScanner.findSubstringFrom(value, "]", i + 2);
+            if altEnd > i + 1 && altEnd + 1 < string.len(value) && string.substring(value, altEnd + 1, altEnd + 2) == "(" {
+                let urlEnd = markdownTagScanner.findSubstringFrom(value, ")", altEnd + 2);
+                if urlEnd > altEnd + 2 {
+                    text = string.concat(text, string.substring(value, i + 2, altEnd));
+                    i = urlEnd + 1;
+                    continue;
+                }
+            }
+        }
+        if string.substring(value, i, i + 1) == "[" {
+            let labelEnd = markdownTagScanner.findSubstringFrom(value, "]", i + 1);
+            if labelEnd > i && labelEnd + 1 < string.len(value) && string.substring(value, labelEnd + 1, labelEnd + 2) == "(" {
+                let urlEnd = markdownTagScanner.findSubstringFrom(value, ")", labelEnd + 2);
+                if urlEnd > labelEnd + 2 {
+                    text = string.concat(text, string.substring(value, i + 1, labelEnd));
+                    i = urlEnd + 1;
+                    continue;
+                }
+            }
+        }
+        if string.substring(value, i, i + 1) == "`" {
+            let codeEnd = markdownTagScanner.findSubstringFrom(value, "`", i + 1);
+            if codeEnd > i + 1 {
+                text = string.concat(text, string.substring(value, i + 1, codeEnd));
+                i = codeEnd + 1;
+                continue;
+            }
+        }
+        if i + 1 < string.len(value) && string.substring(value, i, i + 2) == "~~" {
+            let strikeEnd = markdownTagScanner.findSubstringFrom(value, "~~", i + 2);
+            if strikeEnd > i + 2 {
+                text = string.concat(text, string.substring(value, i + 2, strikeEnd));
+                i = strikeEnd + 2;
+                continue;
+            }
+        }
+        if i + 1 < string.len(value) && string.substring(value, i, i + 2) == "**" {
+            let strongEnd = markdownTagScanner.findSubstringFrom(value, "**", i + 2);
+            if strongEnd > i + 2 {
+                text = string.concat(text, string.substring(value, i + 2, strongEnd));
+                i = strongEnd + 2;
+                continue;
+            }
+        }
+        if string.substring(value, i, i + 1) == "*" {
+            let emEnd = markdownTagScanner.findSubstringFrom(value, "*", i + 1);
+            if emEnd > i + 1 {
+                text = string.concat(text, string.substring(value, i + 1, emEnd));
+                i = emEnd + 1;
+                continue;
+            }
+        }
+        let ch = string.substring(value, i, i + 1);
+        if ch == "\n" {
+            text = string.concat(text, " ");
+        } else {
+            text = string.concat(text, ch);
+        }
+        i = i + 1;
+    }
+    return text;
+}
+
+func collapseWhitespace(value: string) -> string {
+    mut out = "";
+    mut prevSpace = false;
+    mut i = 0;
+    while i < string.len(value) {
+        let ch = string.substring(value, i, i + 1);
+        mut isSpace = ch == " " || ch == "\n" || ch == "\t" || ch == "\r";
+        if isSpace {
+            if !prevSpace {
+                out = string.concat(out, " ");
+            }
+        } else {
+            out = string.concat(out, ch);
+        }
+        prevSpace = isSpace;
+        i = i + 1;
+    }
+    return string.trim(out);
+}
+
+export func renderBodyHtml(bodySource: string) -> string {
+    let normalized = normalizeNewlines(bodySource);
+    let stripped = stripMoreSeparators(normalized);
+    let preparedQuotes = prepareBlockquoteHardBreaks(stripped);
+    let preparedLists = prepareOrderedListBoundaries(preparedQuotes);
+    let raw = cmark.renderHtml(preparedLists);
+    return markdownHtmlContract.applyBlogHtmlContract(raw);
+}
+
+export func excerptFromBodySource(bodySource: string) -> string {
+    let normalized = normalizeNewlines(bodySource);
+    let markerIndex = findMoreSeparator(normalized);
+    if markerIndex < 0 {
+        return "";
+    }
+
+    mut excerptSource = string.trim(string.substring(normalized, 0, markerIndex));
+    if string.len(excerptSource) == 0 {
+        return "";
+    }
+
+    let blocks = string.split(excerptSource, "\n\n");
+    mut excerpt = "";
+    mut i = 0;
+    while i < (blocks).length {
+        let block = string.trim((blocks)[i]);
+        if string.len(block) > 0 {
+            let plain = collapseWhitespace(plainTextInlineMarkdown(normalizeHeadingText(block)));
+            if string.len(plain) > 0 {
+                if string.len(excerpt) > 0 {
+                    excerpt = string.concat(excerpt, " ");
+                }
+                excerpt = string.concat(excerpt, plain);
+            }
+        }
+        i = i + 1;
+    }
+    return excerpt;
+}

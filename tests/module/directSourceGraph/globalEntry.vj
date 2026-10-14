@@ -1,0 +1,3 @@
+import { apply, offset } from "./globalMiddle.vj";
+mut counter: int = offset + 5;
+func main(value: int) -> int { counter = counter + value; return apply(counter); }

@@ -1,0 +1,29 @@
+func identity(value: any) -> any {
+    return value;
+}
+
+func checkDynamic(invoke: any) -> void {
+    assert(invoke(41) == 41, "dynamic integer argument retains its tag");
+    assert(invoke(true) == true, "dynamic boolean argument retains its tag");
+    assert(invoke(false) == false, "dynamic false argument retains its tag");
+    let expectedFloat: any = 1.5;
+    assert(invoke(1.5) == expectedFloat, "dynamic float argument retains its bits");
+    assert(invoke("text") == "text", "dynamic string argument is a boxed value");
+    let text: any = "already boxed";
+    assert(invoke(text) == text, "already boxed argument is not boxed twice");
+    let integer: any = 73;
+    assert(invoke(integer) == integer, "already boxed integer is unchanged");
+}
+
+func main() -> int {
+    checkDynamic(identity);
+    let captured = "keep capture";
+    let callback = (value: any) => {
+        assert(captured == "keep capture", "hidden capture remains independent");
+        return value;
+    };
+    checkDynamic(callback);
+    return 0;
+}
+
+main();

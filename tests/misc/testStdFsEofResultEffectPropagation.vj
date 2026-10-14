@@ -1,0 +1,40 @@
+/// P3-04 public std.fs.eofResult effect propagation: checked EOF observation is explicit.
+
+import std.fs as fs
+import { Result } from "std.result"
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-std-fs-eof-result-effect-", ".tmp")
+    let opened: Result<any, object> = fs.openResult(path, "w+")
+    match opened {
+        Result::Ok(handle) => {
+            assert(fs.writeChunk(handle, "chunk") == 5,
+                   "eofResult fixture must seed the temporary file")
+            assert(fs.seek(handle, 0, "set"), "eofResult fixture must reset the offset")
+            let before: Result<bool, object> = fs.eofResult(handle)
+            assert(match before {
+                Result::Ok(value) => !value,
+                _ => false,
+            }, "eofResult must observe a non-EOF open file")
+            let consumed = fs.readChunk(handle, 5)
+            let afterRead = fs.readChunk(handle, 5)
+            let after: Result<bool, object> = fs.eofResult(handle)
+            assert(match afterRead {
+                _ => true,
+            }, "eofResult fixture must perform the EOF read")
+            assert(match after {
+                Result::Ok(value) => value,
+                _ => false,
+            }, "eofResult must observe the host EOF state")
+            assert(fs.close(handle), "eofResult fixture handle must close")
+        },
+        Result::Err(error) => {
+            assert(false, "temporary file must open before eofResult test")
+        },
+        _ => {
+            assert(false, "openResult must produce a Result variant")
+        }
+    }
+    assert(fs.deleteChecked(path), "the temporary file must be removed")
+    return 0
+}

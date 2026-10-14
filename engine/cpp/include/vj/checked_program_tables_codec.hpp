@@ -1,0 +1,290 @@
+#ifndef VJ_CHECKED_PROGRAM_TABLES_CODEC_HPP
+#define VJ_CHECKED_PROGRAM_TABLES_CODEC_HPP
+
+#include "vj/checked_program_cfg_admission.hpp"
+#include "vj/checked_type_graph_codec.hpp"
+#include "vj/startup_trace_event.h"
+#include <algorithm>
+#include <bit>
+#include <chrono>
+#include <cstring>
+#include <type_traits>
+
+namespace vj::engine::cpp {
+
+// VPT1 is owned table transport, not the complete artifact envelope or an
+// execution permit. Compatibility, source provenance and exact nominal flow
+// must be established before a decoded construction owner can be published.
+class CheckedProgramTablesCodec final {
+public:
+    struct Limits {
+        std::size_t bytes = 128 * 1024 * 1024;
+        std::size_t string_bytes = 32 * 1024 * 1024;
+        std::uint32_t functions = 65536;
+        std::uint32_t rows = 4 * 1024 * 1024;
+        std::uint32_t values = 4 * 1024 * 1024;
+        std::uint32_t locals = 4 * 1024 * 1024;
+        CheckedTypeGraphCodec::Limits types;
+    };
+private:
+    // Enumerate wire fields explicitly. Never serialize ABI padding or views.
+    template<class F> static bool fields(std::uint32_t& x, F&& f) { return f(x); }
+    template<class F> static bool fields(VjCppScalarCfgParameter& x, F&& f) {
+        return f(x.value) && f(x.scalar_type) && f(x.local_slot);
+    }
+    template<class F> static bool fields(VjCppScalarCfgPhiInput& x, F&& f) {
+        return f(x.predecessor) && f(x.value);
+    }
+    template<class F> static bool fields(VjCppScalarCfgCallArgument& x, F&& f) { return f(x.value); }
+    template<class F> static bool fields(VjCppScalarCfgCapture& x, F&& f) {
+        return f(x.source_local_slot) && f(x.target_local_slot) && f(x.scalar_type) && f(x.mode);
+    }
+    template<class F> static bool fields(VjCppScalarCfgGlobal& x, F&& f) {
+        // Runtime initialization and heap values have no transport representation.
+        return f(x.scalar_type);
+    }
+    template<class F> static bool fields(VjCppScalarCfgTerminator& x, F&& f) {
+        return f(x.kind) && f(x.value) && f(x.first_block) && f(x.second_block) &&
+            f(x.result_type) && f(x.result_type_index);
+    }
+    template<class F> static bool fields(VjCppScalarCfgBlock& x, F&& f) {
+        return f(x.id) && f(x.first_instruction) && f(x.instruction_count) && fields(x.terminator, f);
+    }
+    template<class F> static bool fields(VjCppScalarCfgFunctionView& x, F&& f) {
+        return f(x.value_count) && f(x.local_count) && f(x.entry_block) &&
+            f(x.result_type) && f(x.asynchronous);
+    }
+    template<class F> static bool fields(VjCppScalarCfgInstruction& x, F&& f) {
+        return f(x.opcode) && f(x.result) && f(x.result_type) && f(x.left) && f(x.right) &&
+            f(x.local_slot) && f(x.reserved) && f(x.immediate) && f(x.first_phi_input) &&
+            f(x.phi_input_count) && f(x.target_function) && f(x.host_module_index) &&
+            f(x.host_function_ordinal) && f(x.host_result_type_index) && f(x.source_module_index) &&
+            f(x.source_start) && f(x.source_end) && f(x.first_call_argument) &&
+            f(x.call_argument_count) && f(x.reserved2);
+    }
+    struct Reader {
+        std::span<const std::uint8_t> data;
+        const Limits& limits;
+        std::size_t offset = 0, string_bytes = 0;
+        std::uint32_t rows = 0, values = 0, locals = 0;
+        template<class T> bool number(T& out) {
+            constexpr unsigned width = sizeof(T);
+            static_assert(width == 4 || width == 8);
+            if (width > data.size() - offset) return false;
+            if constexpr (std::endian::native == std::endian::little) {
+                std::make_unsigned_t<T> raw{};
+                std::memcpy(&raw, data.data() + offset, width);
+                offset += width;
+                if constexpr (std::is_signed_v<T>) out = std::bit_cast<T>(raw);
+                else out = static_cast<T>(raw);
+                return true;
+            }
+            std::uint64_t value = 0;
+            for (unsigned i = 0; i < width; ++i) value |= std::uint64_t(data[offset++]) << (8 * i);
+            if constexpr (std::is_signed_v<T>) out = std::bit_cast<T>(static_cast<std::make_unsigned_t<T>>(value));
+            else out = static_cast<T>(value);
+            return true;
+        }
+        bool count(std::uint32_t& count) {
+            if (!number(count) || count > limits.rows - rows || count > (data.size() - offset) / 4)
+                return false;
+            rows += count; return true;
+        }
+        bool string(std::string* out) {
+            std::uint32_t length;
+            if (!number(length) || length > data.size() - offset || length > limits.string_bytes - string_bytes)
+                return false;
+            string_bytes += length;
+            if (out) out->assign(reinterpret_cast<const char*>(data.data() + offset), length);
+            offset += length; return true;
+        }
+        template<class T> bool vector(std::vector<T>* out) {
+            std::uint32_t length;
+            if (!count(length)) return false;
+            if (out) out->reserve(length);
+            for (std::uint32_t i = 0; i < length; ++i) {
+                T value{};
+                if (!fields(value, [&](auto& field) { return number(field); })) return false;
+                if (out) out->push_back(value);
+            }
+            return true;
+        }
+        bool map(std::unordered_map<std::uint32_t, std::uint32_t>* out) {
+            std::uint32_t length, previous = 0;
+            if (!count(length)) return false;
+            for (std::uint32_t i = 0; i < length; ++i) {
+                std::uint32_t key, value;
+                if (!number(key) || !number(value) || (i && key <= previous)) return false;
+                previous = key;
+                if (out) out->emplace(key, value);
+            }
+            return true;
+        }
+    };
+    static bool parse(std::span<const std::uint8_t> data, const Limits& limits,
+        CheckedProgramTables* out, std::string& error) {
+        const auto reject = [&] { error = "invalid or oversized checked program tables"; return false; };
+        if (data.size() > limits.bytes) return reject();
+        Reader r{data, limits};
+        std::uint32_t magic, version, type_bytes, entry, functions;
+        if (!r.number(magic) || magic != 0x31545056 || !r.number(version) || version != 3 ||
+            !r.number(type_bytes) || type_bytes > limits.types.bytes || type_bytes > data.size() - r.offset)
+            return reject();
+        if (out) {
+            auto types = CheckedTypeGraphCodec::decode(data.subspan(r.offset, type_bytes), limits.types, error);
+            if (!types) return false;
+            out->checked_types_ = std::move(*types);
+        }
+        r.offset += type_bytes;
+        if (!r.number(entry) || !r.map(out ? &out->host_nominals_ : nullptr) ||
+            !r.map(out ? &out->host_signatures_ : nullptr) ||
+            !r.vector(out ? &out->globals_ : nullptr) || !r.vector(out ? &out->global_types_ : nullptr) ||
+            !r.vector(out ? &out->initializers_ : nullptr) || !r.vector(out ? &out->captures_ : nullptr) ||
+            !r.vector(out ? &out->capture_types_ : nullptr) ||
+            !r.vector(out ? &out->function_signatures_ : nullptr) ||
+            !r.vector(out ? &out->function_results_ : nullptr)) return reject();
+        std::uint32_t literals;
+        if (!r.count(literals)) return reject();
+        for (std::uint32_t i = 0; i < literals; ++i) {
+            std::string value;
+            if (!r.string(out ? &value : nullptr) || (out && !out->literals_.append(value, error)))
+                return reject();
+        }
+        if (!r.count(functions) || !functions || functions > limits.functions || entry >= functions) return reject();
+        if (out) { out->entry_ = entry; out->functions_.reserve(functions); out->function_names_.reserve(functions); }
+        for (std::uint32_t i = 0; i < functions; ++i) {
+            CheckedFunctionTables function; std::string name;
+            if (!r.string(out ? &name : nullptr) ||
+                !fields(function.descriptor, [&](auto& field) { return r.number(field); }) ||
+                function.descriptor.value_count > limits.values - r.values ||
+                function.descriptor.local_count > limits.locals - r.locals ||
+                !r.vector(out ? &function.value_type_roots : nullptr) ||
+                !r.vector(out ? &function.local_type_roots : nullptr) ||
+                !r.vector(out ? &function.parameters : nullptr) || !r.vector(out ? &function.blocks : nullptr) ||
+                !r.vector(out ? &function.instructions : nullptr) || !r.vector(out ? &function.phi_inputs : nullptr) ||
+                !r.vector(out ? &function.call_arguments : nullptr)) return reject();
+            r.values += function.descriptor.value_count; r.locals += function.descriptor.local_count;
+            if (out) { out->function_names_.push_back(std::move(name)); out->functions_.push_back(std::move(function)); }
+        }
+        return r.offset == data.size() || reject();
+    }
+    static bool within_limits(const CheckedProgramTables& tables, const Limits& limits) {
+        std::size_t rows = 0, strings = 0, values = 0, locals = 0;
+        const auto add = [](std::size_t& used, std::size_t count, std::size_t limit) {
+            if (count > limit - used) return false;
+            used += count; return true;
+        };
+        if (tables.functions_.size() > limits.functions ||
+            !add(rows, tables.functions_.size(), limits.rows) ||
+            !add(rows, tables.host_nominals_.size(), limits.rows) ||
+            !add(rows, tables.host_signatures_.size(), limits.rows) ||
+            !add(rows, tables.globals_.size(), limits.rows) ||
+            !add(rows, tables.global_types_.size(), limits.rows) ||
+            !add(rows, tables.initializers_.size(), limits.rows) ||
+            !add(rows, tables.captures_.size(), limits.rows) ||
+            !add(rows, tables.capture_types_.size(), limits.rows) ||
+            !add(rows, tables.function_signatures_.size(), limits.rows) ||
+            !add(rows, tables.function_results_.size(), limits.rows) ||
+            !add(rows, tables.literals_.strings().size(), limits.rows)) return false;
+        for (const auto& name : tables.function_names_)
+            if (!add(strings, name.size(), limits.string_bytes)) return false;
+        for (const auto& literal : tables.literals_.strings())
+            if (!add(strings, literal.size(), limits.string_bytes)) return false;
+        for (const auto& function : tables.functions_)
+            if (!add(values, function.descriptor.value_count, limits.values) ||
+                !add(locals, function.descriptor.local_count, limits.locals) ||
+                !add(rows, function.value_type_roots.size(), limits.rows) ||
+                !add(rows, function.local_type_roots.size(), limits.rows) ||
+                !add(rows, function.parameters.size(), limits.rows) ||
+                !add(rows, function.blocks.size(), limits.rows) ||
+                !add(rows, function.instructions.size(), limits.rows) ||
+                !add(rows, function.phi_inputs.size(), limits.rows) ||
+                !add(rows, function.call_arguments.size(), limits.rows)) return false;
+        return true;
+    }
+public:
+    [[nodiscard]] static std::optional<CheckedProgramTables> decode(
+        std::span<const std::uint8_t> data, const Limits& limits, std::string& error,
+        VjCppStartupTraceEventFn trace = nullptr, void* trace_context = nullptr) {
+        error.clear();
+        const auto emit = [&](const char* phase, const auto started) noexcept {
+            if (trace) trace(trace_context, phase, std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - started).count());
+        };
+        // Parse once. Reader::count, Reader::string, and the per-field
+        // decoders enforce byte, row, string, value, local, and type limits
+        // before each allocation or append. A second full parse used to
+        // repeat all wire decoding solely as a preflight and made every
+        // artifact launch pay the same cost twice.
+        const auto decode_started = std::chrono::steady_clock::now();
+        CheckedProgramTables result;
+        if (!parse(data, limits, &result, error)) return std::nullopt;
+        emit("artifact.tables-decode", decode_started);
+        // Semantic CFG admission belongs to CheckedSourceProgram publication.
+        // Keeping it at that boundary avoids admitting every decoded table and
+        // then immediately admitting the same immutable graph a second time.
+        // This codec still performs complete bounded wire and type validation.
+        return result;
+    }
+    [[nodiscard]] static std::optional<std::vector<std::uint8_t>> encode(
+        const CheckedProgramTables& tables, const Limits& limits, std::string& error) {
+        error.clear();
+        if (!within_limits(tables, limits)) { error = "checked program tables exceed construction limits"; return std::nullopt; }
+        if (!admit_program_cfg(tables, error)) return std::nullopt;
+        const auto types = CheckedTypeGraphCodec::encode(tables.checked_types_, limits.types, error);
+        if (!types) return std::nullopt;
+        std::vector<std::uint8_t> bytes; bool valid = true;
+        const auto number = [&](auto value) {
+            using T = decltype(value); constexpr unsigned width = sizeof(T);
+            static_assert(width == 4 || width == 8);
+            if (!valid || width > limits.bytes - bytes.size()) { valid = false; return false; }
+            const auto bits = static_cast<std::make_unsigned_t<T>>(value);
+            for (unsigned i = 0; i < width; ++i) bytes.push_back(static_cast<std::uint8_t>(bits >> (8 * i)));
+            return true;
+        };
+        const auto raw = [&](auto data) {
+            if (!valid || data.size() > limits.bytes - bytes.size()) { valid = false; return; }
+            bytes.insert(bytes.end(), data.begin(), data.end());
+        };
+        const auto string = [&](const auto& value) {
+            if (value.size() > UINT32_MAX) { valid = false; return; }
+            number(static_cast<std::uint32_t>(value.size())); raw(value);
+        };
+        const auto vector = [&](const auto& values) {
+            if (values.size() > UINT32_MAX) { valid = false; return; }
+            number(static_cast<std::uint32_t>(values.size()));
+            for (auto value : values) fields(value, number);
+        };
+        const auto map = [&](const auto& values) {
+            std::vector<std::pair<std::uint32_t, std::uint32_t>> sorted(values.begin(), values.end());
+            std::sort(sorted.begin(), sorted.end());
+            if (sorted.size() > UINT32_MAX) { valid = false; return; }
+            number(static_cast<std::uint32_t>(sorted.size()));
+            for (const auto& [key, value] : sorted) { number(key); number(value); }
+        };
+        number(std::uint32_t{0x31545056}); number(std::uint32_t{3});
+        if (types->size() > UINT32_MAX) { error = "checked type section exceeds wire bounds"; return std::nullopt; }
+        number(static_cast<std::uint32_t>(types->size())); raw(*types); number(tables.entry_);
+        map(tables.host_nominals_); map(tables.host_signatures_);
+        vector(tables.globals_); vector(tables.global_types_); vector(tables.initializers_);
+        vector(tables.captures_); vector(tables.capture_types_);
+        vector(tables.function_signatures_); vector(tables.function_results_);
+        number(static_cast<std::uint32_t>(tables.literals_.strings().size()));
+        for (const auto& value : tables.literals_.strings()) string(value);
+        number(static_cast<std::uint32_t>(tables.functions_.size()));
+        for (std::size_t i = 0; i < tables.functions_.size(); ++i) {
+            string(tables.function_names_[i]); auto descriptor = tables.functions_[i].descriptor;
+            fields(descriptor, number); const auto& function = tables.functions_[i];
+            vector(function.value_type_roots); vector(function.local_type_roots);
+            vector(function.parameters); vector(function.blocks); vector(function.instructions);
+            vector(function.phi_inputs); vector(function.call_arguments);
+        }
+        if (!valid || !parse(bytes, limits, nullptr, error)) {
+            if (error.empty()) error = "checked program tables exceed encoding limits";
+            return std::nullopt;
+        }
+        return bytes;
+    }
+};
+} // namespace vj::engine::cpp
+#endif

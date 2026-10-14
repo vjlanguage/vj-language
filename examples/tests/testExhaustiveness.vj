@@ -1,0 +1,45 @@
+// Test exhaustiveness checking improvements
+enum Status {
+    Active,
+    Paused,
+    Stopped,
+    Error
+}
+
+func testIncompleteMatch() {
+    let status = Status::Active;
+    // This should warn: covers 2 variants but missing catch-all
+    let result = match status {
+        Status::Active => 1,
+        Status::Paused => 2
+    };
+    print("Result: " + result);
+}
+
+func testCompleteMatch() {
+    let status = Status::Stopped;
+    // This should NOT warn: has catch-all pattern
+    let result = match status {
+        Status::Active => 1,
+        Status::Paused => 2,
+        _ => 0
+    };
+    print("Result: " + result);
+}
+
+func testIdentifierCatchall() {
+    let status = Status::Error;
+    // This should NOT warn: identifier pattern catches all
+    let result = match status {
+        Status::Active => 1,
+        other => 99
+    };
+    print("Result: " + result);
+}
+
+func main() {
+    print("=== Testing Exhaustiveness Checking ===");
+    testIncompleteMatch();
+    testCompleteMatch();
+    testIdentifierCatchall();
+}

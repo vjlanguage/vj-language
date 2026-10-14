@@ -1,0 +1,113 @@
+/// VJ Express - Static File Server Example
+///
+/// A simple static file server demonstrating the serveStaticFile middleware.
+///
+/// Usage:
+///   vj run examples/express/staticServer.vj
+///
+/// Then visit:
+///   http://localhost:3000/           - Serves public/index.html
+///   http://localhost:3000/style.css  - Serves public/style.css
+///   http://localhost:3000/app.js     - Serves public/app.js
+///
+/// Note: Create a 'public' directory with your static files first:
+///   mkdir -p public
+///   echo '<html><body><h1>Hello!</h1></body></html>' > public/index.html
+
+import string from "std/string";
+import json from "std/json";
+import {
+    App, Request, Response,
+    createApp, getRoute
+} from "vj-express/mod";
+import { enableLogger } from "vj-express/appRoutes";
+import { run } from "vj-express/appServer";
+import { defaultStaticConfig, serveStaticFile } from "vj-express/middleware";
+import { sendFile, sendHtml, sendJson, setHeader, setStatus } from "vj-express/response";
+
+// ============================================================================
+// Configuration
+// ============================================================================
+
+/// Static files root directory
+let staticROOT = "public";
+
+// ============================================================================
+// Route Handlers
+// ============================================================================
+
+/// GET /api/health - Health check endpoint
+func handleHealth(req: Request, res: Response) -> void {
+    let body = json.object();
+    let _ = json.objectSet(body, "status", "ok");
+    let _ = json.objectSet(body, "server", "VJ Express Static Server");
+    sendJson(res, body);
+}
+
+// ============================================================================
+// Static File Serving
+// ============================================================================
+
+/// Serve a static file at the given path
+func serveFile(req: Request, res: Response, path: string) -> void {
+    let config = defaultStaticConfig(staticROOT);
+    let result = serveStaticFile(config, path);
+
+    if result.found {
+        let resolvedPath = result.resolvedPath;
+        let cached = setHeader(res, "Cache-Control", "public, max-age=3600");
+        if sendFile(cached, resolvedPath) {
+            return;
+        }
+        let errRes = setStatus(res, 500);
+        let body = json.object();
+        let _ = json.objectSet(body, "error", "Failed to send static file");
+        sendJson(errRes, body);
+    } else {
+        send404(req, res, path);
+    }
+}
+
+/// Send 404 Not Found response
+func send404(req: Request, res: Response, path: string) -> void {
+    let _ = req.path;
+    mut body = "<html><body><h1>404 Not Found</h1><p>The requested file was not found: ";
+    body = string.concat(body, path);
+    body = string.concat(body, "</p></body></html>");
+    let notFound = setStatus(res, 404);
+    sendHtml(notFound, body);
+}
+
+// ============================================================================
+// Main Application
+// ============================================================================
+
+func handleStatic(req: Request, res: Response) -> void {
+    let path = req.path;
+    if path == "/" {
+        serveFile(req, res, "/");
+        return;
+    }
+    serveFile(req, res, path);
+}
+
+func buildApp() -> App {
+    let app = createApp();
+    let app2 = enableLogger(app);
+    let app3 = getRoute(app2, "/api/health", handleHealth);
+    return getRoute(app3, "/*", handleStatic);
+}
+
+func main() {
+    print("=== VJ Express - Static File Server ===\n");
+    print(string.concat("Static files root: ", staticROOT));
+    print("Routes:");
+    print("  GET /api/health  -> Health check");
+    print("  GET /*           -> Static files");
+    print("");
+    print("Server listening at http://localhost:3000");
+    print("Press Ctrl+C to stop\n");
+    run(buildApp(), 3000);
+}
+
+main();

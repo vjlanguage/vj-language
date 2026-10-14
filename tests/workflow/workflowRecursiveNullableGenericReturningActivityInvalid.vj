@@ -1,0 +1,12 @@
+struct Tree<T> {
+    value: T?,
+    children: [Tree<T>?]?,
+}
+
+activity produce(value: int) -> Tree<string>? effect external;
+
+activity consume(payload: Tree<int>?) effect external;
+
+func release() {
+    consume() with produce(41);
+}

@@ -1,0 +1,21 @@
+import { Transform, makeCounter } from "./importedNullableGenericInterfaceModuleHelper"
+
+type TransformOrInt = Transform<int?> | int;
+
+func main() -> int {
+    let maybe: Transform<int?>? = makeCounter();
+    if maybe {
+        let unionValue: TransformOrInt = maybe;
+        let dynamic: any = unionValue;
+        let recovered: TransformOrInt = dynamic as TransformOrInt;
+        let result = match recovered {
+            Transform(value) => value.apply(null) == null,
+            int(number) => false,
+            _ => false,
+        };
+        assert(result, "imported nullable generic interface union should dispatch");
+    } else {
+        assert(false, "imported nullable generic interface should enter union");
+    }
+    return 0;
+}

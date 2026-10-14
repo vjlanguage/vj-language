@@ -1,0 +1,27 @@
+/// P3-04 public std.fs openDirResult effect propagation: checked directory ownership is explicit.
+
+import { Result } from "std.result"
+import std.fs as fs
+
+func main() -> int {
+    let path = fs.tempDirChecked("vj-std-fs-open-dir-result-effect-")
+    let result: Result<any, object> = fs.openDirResult(path)
+    mut opened = false
+    match result {
+        Result::Ok(handle) => {
+            assert(fs.isDirHandle(handle), "openDirResult must return a directory handle")
+            assert(fs.isOpen(handle), "openDirResult handle must be open")
+            assert(fs.close(handle), "the checked opened directory must close")
+            opened = true
+        },
+        Result::Err(_) => {
+            assert(false, "existing temporary directory must open successfully")
+        },
+        _ => {
+            assert(false, "openDirResult must produce a Result variant")
+        }
+    }
+    assert(opened, "the checked directory open must return a usable Result::Ok handle")
+    assert(fs.deleteChecked(path), "the temporary directory must be removed")
+    return 0
+}

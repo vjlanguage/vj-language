@@ -1,0 +1,59 @@
+func breakFromNestedLoop() -> int {
+    let mut outerValue = 0
+    let mut completedInnerIterations = 0
+
+    while outerValue < 3 {
+        outerValue = outerValue + 1
+        let mut innerValue = 0
+        while innerValue < 5 {
+            innerValue = innerValue + 1
+            if innerValue == 2 {
+                break
+            }
+            completedInnerIterations = completedInnerIterations + 1
+        }
+    }
+
+    return outerValue * 10 + completedInnerIterations
+}
+
+func breakRunsDeferCleanup() -> int {
+    let mut observedValue = 0
+    let mut stepValue = 0
+
+    while stepValue < 3 {
+        stepValue = stepValue + 1
+        {
+            defer observedValue = observedValue + 1
+            if stepValue == 2 {
+                break
+            }
+        }
+    }
+
+    return observedValue * 10 + stepValue
+}
+
+func breakRunsFinally() -> int {
+    let mut observedValue = 0
+    while true {
+        try {
+            observedValue = observedValue + 1
+            break
+        }
+        finally {
+            observedValue = observedValue + 10
+        }
+    }
+    return observedValue
+}
+
+func main() -> int {
+    assert(breakFromNestedLoop() == 33,
+           "break exits only the nested loop and preserves outer progress")
+    assert(breakRunsDeferCleanup() == 22,
+           "break runs defer cleanup before leaving the loop")
+    assert(breakRunsFinally() == 11,
+           "break runs finally cleanup before leaving the loop")
+    return 0
+}

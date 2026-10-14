@@ -1,0 +1,14 @@
+import re from "std.re";
+import { test as regexMatch, create as regexCreate } from "std.re";
+
+func main() -> int {
+    let regex = regexCreate("vj");
+    assert(re.test(regex, "vj runtime"), "namespace regex observation works");
+    assert(regexMatch(regex, "vj language"), "named regex observation works");
+    assert(re.firstMatch(regex, "vj") == "vj", "regex first match works");
+    assert(re.replace(regex, "vj runtime", "VJ") == "VJ runtime",
+           "regex replacement works");
+    return 0;
+}
+
+main();

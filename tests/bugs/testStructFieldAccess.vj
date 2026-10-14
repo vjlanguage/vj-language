@@ -1,0 +1,17 @@
+// Test: Cross-module struct field access regression
+// This was failing with "Cannot get field from non-object"
+// when an imported module returned a struct and the caller read a field.
+
+import { createApp, setEnv } from "vj-express/app";
+
+func main() -> int {
+    let app = createApp();
+    let configured = setEnv(app, "test");
+
+    assert(configured.env == "test",
+        "imported App struct field access should keep the updated env value");
+    assert(app.env == "development",
+        "setEnv should return an updated App value instead of mutating the original copy");
+
+    return 0;
+}

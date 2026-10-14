@@ -1,0 +1,5 @@
+activity produceString(value: int) -> string effect external;
+
+func release() {
+    output result from produceString(2);
+}

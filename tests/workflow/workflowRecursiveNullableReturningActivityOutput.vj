@@ -1,0 +1,10 @@
+struct Tree {
+    value: int?,
+    children: [Tree?]?,
+}
+
+activity produce(value: int) -> Tree? effect external;
+
+func release() {
+    output selected from produce(41);
+}

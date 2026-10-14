@@ -1,0 +1,59 @@
+import task from "std.task";
+
+export struct HelperConfig {
+    env: string,
+    rootDir: string,
+    contentDir: string,
+    mediaDir: string,
+    uploadsDir: string,
+    derivedDir: string,
+    dbUrl: string,
+}
+
+export func makeConfig() -> HelperConfig {
+    return HelperConfig {
+        env: "development",
+        rootDir: "/private/tmp/vjblog-benchmark-uQYC5s/runtime",
+        contentDir: "/private/tmp/vjblog-benchmark-uQYC5s/runtime/content",
+        mediaDir: "/private/tmp/vjblog-benchmark-uQYC5s/runtime/media",
+        uploadsDir: "/private/tmp/vjblog-benchmark-uQYC5s/runtime/media/uploads",
+        derivedDir: "/private/tmp/vjblog-benchmark-uQYC5s/runtime/media/derived",
+        dbUrl: "sqlite:/private/tmp/vjblog-benchmark-uQYC5s/runtime/data/vjblog.db",
+    };
+}
+
+export async func makeConfigAfterAwait() -> HelperConfig {
+    let _ = await task.timer(0);
+    return makeConfig();
+}
+
+export struct LargeHealth {
+    engine: string,
+    url: string,
+    connected: bool,
+    schemaReady: bool,
+    status: string,
+    requiredTablesPresent: bool,
+    schemaVersion: int,
+    adminUserCount: int,
+    publishedPostCount: int,
+    siteTitlePresent: bool,
+    schemaVersionFieldPresent: bool,
+}
+
+export async func makeLargeHealthAfterAwait() -> LargeHealth {
+    let _ = await task.timer(0);
+    return LargeHealth {
+        engine: "sqlite",
+        url: "sqlite:/private/tmp/vjblog-benchmark-uQYC5s/runtime/data/vjblog.db",
+        connected: true,
+        schemaReady: true,
+        status: "ok",
+        requiredTablesPresent: true,
+        schemaVersion: 1,
+        adminUserCount: 1,
+        publishedPostCount: 3,
+        siteTitlePresent: true,
+        schemaVersionFieldPresent: true,
+    };
+}

@@ -1,0 +1,39 @@
+import io from "std.io"
+mut globalCount: int = 0
+async func addOne(value: int) -> int { return value + 1 }
+async func advance(value: int) -> int {
+    mut current = value
+    mut index = 0
+    while index < 7 {
+        if index < 3 && current >= 0 { current = current + 1 }
+        else { current = current + 1 }
+        index = index + 1
+    }
+    let pending = addOne(current)
+    let resumed = await pending
+    globalCount = globalCount + 1
+    return resumed - 7
+}
+async func captured(value: int) -> int {
+    mut current = value
+    let read: func() -> int = () => current
+    current = current + 3
+    let first = read()
+    let resumed = await addOne(first)
+    current = resumed + 4
+    return read() - 7
+}
+async func main() -> int {
+    mut index = 0
+    mut total = 0
+    while index < 96 {
+        total = await advance(total)
+        let actual = await captured(index)
+        if actual != index + 1 { io.print("FAIL_CAPTURE_CONTINUATION"); return -1 }
+        index = index + 1
+    }
+    if total != 96 { io.print("FAIL_COMPUTE_CONTINUATION"); return -2 }
+    if globalCount != 96 { io.print("FAIL_GLOBAL_CONTINUATION"); return -3 }
+    io.print("COMPILED_CONTINUATION_PASS")
+    return 0
+}

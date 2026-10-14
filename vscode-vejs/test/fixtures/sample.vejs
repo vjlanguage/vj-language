@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title><%= page.title %></title>
+</head>
+<body>
+  <% include "partials/admin/nav" %>
+  <main>
+    <% if page.showSubtitle %>
+      <p><%= page.subtitle %></p>
+    <% end %>
+    <section>
+      <%- body %>
+    </section>
+  </main>
+</body>
+</html>

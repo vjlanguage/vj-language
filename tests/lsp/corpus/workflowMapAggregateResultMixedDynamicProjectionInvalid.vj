@@ -1,0 +1,18 @@
+struct Order {
+    id: int,
+}
+
+struct Envelope<T> {
+    value: T,
+    history: [T],
+}
+
+activity mapEnvelopeMixedDynamicProjection(value: any) -> Envelope<Order> effect external;
+
+func release() {
+    input position: int;
+    input historyPosition: string;
+    map item in records as envelopeValues:
+        mapEnvelopeMixedDynamicProjection(item);
+    output invalidMixedEnvelopeId from envelopeValues[position].history[historyPosition].id;
+}

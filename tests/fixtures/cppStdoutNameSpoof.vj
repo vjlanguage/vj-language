@@ -1,0 +1,2 @@
+func _vjWriteStdout(text: string) -> int { return 42; }
+func main() -> int { return _vjWriteStdout("SHOULD_NOT_WRITE"); }

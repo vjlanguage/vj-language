@@ -1,0 +1,241 @@
+import db from "std.db";
+import crypto from "std.crypto";
+import string from "std.string";
+import clock from "std.clock";
+import datetime from "std.datetime";
+
+func formatIso(ts: int) -> string {
+    return datetime.formatUtc(ts, "%Y-%m-%d %H:%M:%S");
+}
+
+func tokenHash(token: string) -> string {
+    if string.len(token) == 0 {
+        return "";
+    }
+    return crypto.sha256Hex(token);
+}
+
+/// Persist only the SHA-256 hash of an opaque refresh token.
+export func create(dbUrl: string, token: string, familyId: string, userId: int, ttlSeconds: int) -> bool {
+    return createWithMetadata(dbUrl, token, familyId, userId, ttlSeconds, "", "");
+}
+
+/// Issue a refresh token while keeping optional bounded request metadata.
+/// The raw token is never passed to SQL.
+export func createWithMetadata(dbUrl: string, token: string, familyId: string, userId: int, ttlSeconds: int, createdIp: string, userAgent: string) -> bool {
+    let hash = tokenHash(token);
+    if string.len(hash) == 0 || string.len(familyId) == 0 || userId <= 0 || ttlSeconds <= 0 {
+        return false;
+    }
+
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+    let expiresAt = formatIso(clock.now() + ttlSeconds);
+    let rc = db.execParams(conn,
+        "INSERT INTO refresh_tokens (token_hash, family_id, user_id, expires_at, created_ip, user_agent) VALUES (?, ?, ?, ?, ?, ?)",
+        [hash, familyId, userId, expiresAt, createdIp, userAgent]);
+    db.close(conn);
+    return rc >= 0;
+}
+
+/// Return the active token's principal metadata, never the raw token.
+export func lookupActive(dbUrl: string, token: string) -> object? {
+    let hash = tokenHash(token);
+    if string.len(hash) == 0 {
+        return null;
+    }
+
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return null;
+    }
+    let rows = db.queryParams(conn,
+        "SELECT id, family_id, user_id FROM refresh_tokens " +
+        "WHERE token_hash = ? AND used_at = '' AND revoked_at = '' " +
+        "AND expires_at > CURRENT_TIMESTAMP LIMIT 1",
+        [hash]);
+    if rows == -1 {
+        db.close(conn);
+        return null;
+    }
+
+    mut result: object? = null;
+    if db.next(rows) {
+        result = {
+            id: db.getInt(rows, 0),
+            familyId: db.getStr(rows, 1),
+            userId: db.getInt(rows, 2)
+        };
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return result;
+}
+
+/// Return active-token metadata without acquiring a database connection on the owner loop.
+export async func lookupActiveAsync(dbUrl: string, token: string) -> any {
+    let hash = tokenHash(token);
+    if string.len(hash) == 0 { return null; }
+    let queryTask: any = db.queryUrlParamsAsync(
+        dbUrl,
+        "SELECT id, family_id, user_id FROM refresh_tokens " +
+        "WHERE token_hash = ? AND used_at = '' AND revoked_at = '' " +
+        "AND expires_at > CURRENT_TIMESTAMP LIMIT 1",
+        [hash]);
+    let rowsValue: any = await queryTask;
+    let rows = rowsValue as int;
+    if rows == -1 { return null; }
+    mut result: object? = null;
+    if db.next(rows) {
+        result = { id: db.getInt(rows, 0), familyId: db.getStr(rows, 1), userId: db.getInt(rows, 2) };
+    }
+    db.resultFree(rows);
+    return result;
+}
+
+/// Atomically consume a refresh token and issue its replacement in the same family.
+/// A second use of the presented token returns null and must be handled as replay.
+export func rotate(dbUrl: string, presentedToken: string, replacementToken: string, ttlSeconds: int) -> object? {
+    let presentedHash = tokenHash(presentedToken);
+    let replacementHash = tokenHash(replacementToken);
+    if string.len(presentedHash) == 0 || string.len(replacementHash) == 0 || ttlSeconds <= 0 {
+        return null;
+    }
+
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return null;
+    }
+    if !db.begin(conn) {
+        db.close(conn);
+        return null;
+    }
+
+    let rows = db.queryParams(conn,
+        "SELECT id, family_id, user_id FROM refresh_tokens " +
+        "WHERE token_hash = ? AND used_at = '' AND revoked_at = '' " +
+        "AND expires_at > CURRENT_TIMESTAMP LIMIT 1",
+        [presentedHash]);
+    if rows == -1 {
+        let _ = db.rollback(conn);
+        db.close(conn);
+        return null;
+    }
+
+    mut tokenId = -1;
+    mut familyId = "";
+    mut userId = -1;
+    if db.next(rows) {
+        tokenId = db.getInt(rows, 0);
+        familyId = db.getStr(rows, 1);
+        userId = db.getInt(rows, 2);
+    }
+    db.resultFree(rows);
+    if tokenId <= 0 || string.len(familyId) == 0 || userId <= 0 {
+        let replayRows = db.queryParams(conn,
+            "SELECT family_id FROM refresh_tokens WHERE token_hash = ? LIMIT 1",
+            [presentedHash]);
+        mut replayFamilyId = "";
+        if replayRows != -1 {
+            if db.next(replayRows) {
+                replayFamilyId = db.getStr(replayRows, 0);
+            }
+            db.resultFree(replayRows);
+        }
+        if string.len(replayFamilyId) > 0 {
+            let _ = db.execParams(conn,
+                "UPDATE refresh_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE family_id = ? AND revoked_at = ''",
+                [replayFamilyId]);
+            let _ = db.commit(conn);
+        } else {
+            let _ = db.rollback(conn);
+        }
+        db.close(conn);
+        return null;
+    }
+
+    let marked = db.execParams(conn,
+        "UPDATE refresh_tokens SET used_at = CURRENT_TIMESTAMP, replaced_by_hash = ? WHERE id = ? AND used_at = '' AND revoked_at = ''",
+        [replacementHash, tokenId]);
+    if marked != 1 {
+        let _ = db.rollback(conn);
+        db.close(conn);
+        return null;
+    }
+
+    let expiresAt = formatIso(clock.now() + ttlSeconds);
+    let inserted = db.execParams(conn,
+        "INSERT INTO refresh_tokens (token_hash, family_id, user_id, expires_at, created_ip, user_agent) VALUES (?, ?, ?, ?, '', '')",
+        [replacementHash, familyId, userId, expiresAt]);
+    if inserted < 0 || !db.commit(conn) {
+        let _ = db.rollback(conn);
+        db.close(conn);
+        return null;
+    }
+
+    db.close(conn);
+    return { familyId: familyId, userId: userId };
+}
+
+/// Revoke one token by its hash, without accepting the raw token in SQL.
+export func revokeToken(dbUrl: string, token: string) -> bool {
+    let hash = tokenHash(token);
+    if string.len(hash) == 0 {
+        return true;
+    }
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+    let rc = db.execParams(conn,
+        "UPDATE refresh_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE token_hash = ? AND revoked_at = ''",
+        [hash]);
+    db.close(conn);
+    return rc >= 0;
+}
+
+/// Revoke every token in a refresh family. This is used for logout and replay response.
+export func revokeFamily(dbUrl: string, familyId: string) -> bool {
+    if string.len(familyId) == 0 {
+        return true;
+    }
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+    let rc = db.execParams(conn,
+        "UPDATE refresh_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE family_id = ? AND revoked_at = ''",
+        [familyId]);
+    db.close(conn);
+    return rc >= 0;
+}
+
+/// Revoke all refresh families belonging to a user, for password change or disable.
+export func revokeUser(dbUrl: string, userId: int) -> bool {
+    if userId <= 0 {
+        return true;
+    }
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+    let rc = db.execParams(conn,
+        "UPDATE refresh_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE user_id = ? AND revoked_at = ''",
+        [userId]);
+    db.close(conn);
+    return rc >= 0;
+}
+
+/// Remove expired, consumed, or revoked refresh rows after the migration window.
+export func purge(dbUrl: string) -> bool {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+    let rc = db.exec(conn,
+        "DELETE FROM refresh_tokens WHERE revoked_at <> '' OR used_at <> '' OR expires_at <= CURRENT_TIMESTAMP");
+    db.close(conn);
+    return rc >= 0;
+}

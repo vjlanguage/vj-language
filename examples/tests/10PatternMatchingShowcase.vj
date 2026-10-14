@@ -1,0 +1,71 @@
+/// @file 10PatternMatchingShowcase.vj
+/// @brief Pattern matching showcase (working version without nested matches)
+/// @category Basic Examples
+enum Status {
+    Active,
+    Paused,
+    Stopped,
+    Error
+}
+
+enum Level {
+    Low,
+    Medium,
+    High,
+    Critical
+}
+
+enum Response {
+    Success,
+    NotFound,
+    ServerError,
+    Unauthorized
+}
+
+func main() {
+    println("VJ Language Pattern Matching Showcase");
+    println("");
+    // === Status Pattern Matching ===
+    println("=== Status Pattern Matching ===");
+    let activeStatus = Status::Active;
+    match activeStatus {
+        Status::Active => println("Status: System is running"),
+        Status::Paused => println("Status: System is paused"),
+        Status::Stopped => println("Status: System is stopped"),
+        Status::Error => println("Status: System error occurred")
+    }println("");
+    // === Level Pattern Matching ===
+    println("=== Level Pattern Matching ===");
+    let highLevel = Level::High;
+    match highLevel {
+        Level::Low => println("Level: Low (1)"),
+        Level::Medium => println("Level: Medium (2)"),
+        Level::High => println("Level: High (3)"),
+        Level::Critical => println("Level: Critical (4)")
+    }println("");
+    // === HTTP Response Codes ===
+    println("=== HTTP Response Codes ===");
+    let successResponse = Response::Success;
+    match successResponse {
+        Response::Success => println("Success (200)"),
+        Response::NotFound => println("NotFound (404)"),
+        Response::ServerError => println("ServerError (500)"),
+        Response::Unauthorized => println("Unauthorized (401)")
+    }println("");
+    // === Integer Literal Patterns ===
+    println("=== Integer Pattern Matching ===");
+    match 0 {
+        0 => println("0: zero"),
+        1 => println("1: one"),
+        _ => println("other: something")
+    }match 42 {
+        0 => println("42: zero"),
+        42 => println("42: the answer"),
+        _ => println("42: something else")
+    }match 999 {
+        0 => println("999: zero"),
+        42 => println("999: the answer"),
+        _ => println("999: something else")
+    }println("");
+    println("Pattern Matching Showcase Complete!");
+}

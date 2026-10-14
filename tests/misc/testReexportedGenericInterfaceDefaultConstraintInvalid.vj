@@ -1,0 +1,11 @@
+import { InvalidImportedContract } from "./genericInterfaceInvalidReexportModule"
+
+func consume(value: InvalidImportedContract<int>) -> int {
+    return 0
+}
+
+func main() -> int {
+    return 0
+}
+
+main()

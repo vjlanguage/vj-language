@@ -1,0 +1,9 @@
+mut preparedValue = 41;
+
+func __vj_prepare() {
+    preparedValue = 41;
+}
+
+func main() {
+    println("source-main");
+}

@@ -1,0 +1,6 @@
+func main() -> int {
+    mut items = [10, 20, 30];
+    // Break here; expand `items`, edit items[1], evaluate items[0] + items[2].
+    let probe = items[0];
+    return items[0] + items[1] + items[2];
+}

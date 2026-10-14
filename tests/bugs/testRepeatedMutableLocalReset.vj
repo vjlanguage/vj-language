@@ -1,0 +1,26 @@
+func countTo(limit: int) -> int {
+    let mut index = 0
+    while index < limit {
+        index = index + 1
+    }
+    return index
+}
+
+struct Counter {
+    value: int,
+}
+
+func main() -> int {
+    let mut iteration = 0
+    while iteration < 256 {
+        assert(countTo(7) == 7,
+               "mutable locals must be initialized on every function call")
+        assert(countTo(1) == 1,
+               "a later call must not retain the previous local value")
+        iteration = iteration + 1
+    }
+    let mut counter = Counter { value: 1 }
+    counter.value = 2
+    assert(counter.value == 2, "mutable bindings should allow field mutation")
+    return 0
+}

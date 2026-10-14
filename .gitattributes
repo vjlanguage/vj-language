@@ -1,0 +1,5 @@
+# VJ Language - Git Attributes
+# Until VJ is officially added to GitHub Linguist, map .vj files
+# to a similar language for syntax highlighting on GitHub
+*.vj linguist-language=C
+*.vj linguist-detectable

@@ -1,0 +1,13 @@
+import json from "std.json"
+
+func main() -> int {
+    let mut objectCycle: any = {};
+    objectCycle.self = objectCycle;
+    let objectText = json.stringifyValue(objectCycle);
+    assert(objectText == "{\"self\":{}}", "object self-attachment must remain a bounded snapshot");
+    let mut arrayCycle: any = [];
+    assert(json.arrayPushValue(arrayCycle, arrayCycle), "array cycle attachment must succeed");
+    let arrayText = json.stringifyValue(arrayCycle);
+    assert(arrayText == "", "array cycle must stringify to empty string");
+    return 0;
+}

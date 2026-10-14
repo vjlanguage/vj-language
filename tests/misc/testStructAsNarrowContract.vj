@@ -1,0 +1,14 @@
+/// VLDD-011: matching user-struct identity succeeds at `as Struct`.
+struct Point {
+    x: int
+}
+
+func main() -> int {
+    let boxed: any = Point { x: 7 }
+    let again: Point = boxed as Point
+    assert(again.x == 7, "any as Point preserves fields")
+    print("ok")
+    return 0
+}
+
+main()

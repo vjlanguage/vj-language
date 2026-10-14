@@ -1,0 +1,18 @@
+import string from "std.string";
+import json from "std.json";
+
+func main() -> int {
+    let binary = json.objectGetString(json.parseObject("{\"s\":\"A\\u0000Z\"}"), "s");
+    let expected = json.objectGetString(json.parseObject("{\"s\":\"a\\u0000z\"}"), "s");
+    for i in 0..300 {
+        assert(string.toLower("AÄΣ") == "aäσ", "ASCII prefix retains Unicode mapping");
+        assert(string.toLower(binary) == expected, "convert complete length past NUL");
+        assert(string.substring(binary, 2, 3) == "Z", "input remains immutable");
+        let fields = json.object();
+        assert(json.objectSet(fields, string.toLower("Content-TYPE"), "ok"), "lowercase key insertion");
+        assert(json.objectGetString(fields, "content-type") == "ok", "lowercase key lookup");
+    }
+    return 0;
+}
+
+main();

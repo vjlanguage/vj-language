@@ -1,0 +1,22 @@
+import io from "std.io"
+import { compileRoutes, matchRoute } from "intrinsic.httpRouter"
+
+func main() -> int {
+    let first = compileRoutes(["GET", "GET", "POST"], ["/:x/b", "/a/:y", "/a/b"])
+    let copied = first
+    if matchRoute(copied, "GET", "/a/b") != 0 { return 1 }
+    if matchRoute(copied, "POST", "/a/b") != 2 { return 2 }
+    if matchRoute(copied, "HEAD", "/a/b") != -1 { return 3 }
+    let reversed = compileRoutes(["GET", "GET"], ["/a/:y", "/:x/b"])
+    if matchRoute(reversed, "GET", "/a/b") != 0 { return 4 }
+    let exact = compileRoutes(["GET", "GET", "GET"], ["/:x/b", "/a/:y", "/a/b"])
+    if matchRoute(exact, "GET", "/a/b") != 2 { return 5 }
+    let empty = compileRoutes([], [])
+    if matchRoute(empty, "GET", "/") != -1 { return 6 }
+    let special = compileRoutes(["GET", "GET", "GET"], ["/a/", "/:", "/:x"])
+    if matchRoute(special, "GET", "/a/") != 0 { return 7 }
+    if matchRoute(special, "GET", "/") != -1 { return 8 }
+    if matchRoute(special, "GET", "/%ZZ") != 2 { return 9 }
+    io.print("ROUTE_INDEX_PASS")
+    return 0
+}

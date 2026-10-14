@@ -1,0 +1,7 @@
+func makeNull(value: int) -> null {
+    return null;
+}
+
+func release() {
+    output result from makeNull(41);
+}

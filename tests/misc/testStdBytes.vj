@@ -1,0 +1,89 @@
+/// VJLANG-STDLIB-LAYER-002.4: public std.bytes (first-class binary surface).
+import bytes from "std/bytes"
+
+func main() -> int {
+    // fromString / toString roundtrip
+    let b1 = bytes.fromString("hello")
+    let s1 = bytes.toString(b1)
+    assert(s1 == "hello", "fromString/toString roundtrip")
+
+    // isBytes
+    assert(bytes.isBytes(b1), "isBytes on bytes")
+    assert(!bytes.isBytes("not bytes"), "isBytes rejects string")
+    assert(!bytes.isBytes(42), "isBytes rejects int")
+
+    // len
+    assert(bytes.len(b1) == 5, "len")
+
+    // Binary with NUL: fromString then set byte 0 to 0
+    let b2 = bytes.fromString("abc")
+    let _ = bytes.set(b2, 0, 0)
+    assert(bytes.get(b2, 0) == 0, "set/get NUL byte")
+    assert(bytes.len(b2) == 3, "len after NUL set")
+
+    // alloc + set + get
+    let b3 = bytes.alloc(4)
+    assert(bytes.len(b3) == 4, "alloc len")
+    assert(bytes.get(b3, 0) == 0, "alloc zero-filled")
+    let _ = bytes.set(b3, 1, 255)
+    assert(bytes.get(b3, 1) == 255, "set/get 255")
+
+    // alloc negative returns null
+    let bNeg = bytes.alloc(-1)
+    assert(bNeg == null, "alloc negative returns null")
+
+    // base64 roundtrip (non-text binary)
+    let bBin = bytes.alloc(3)
+    let _ = bytes.set(bBin, 0, 0)
+    let _ = bytes.set(bBin, 1, 128)
+    let _ = bytes.set(bBin, 2, 255)
+    let b64 = bytes.toBase64(bBin)
+    let bDec = bytes.fromBase64(b64)
+    assert(bytes.equals(bBin, bDec), "base64 roundtrip")
+
+    // hex roundtrip
+    let hexStr = bytes.toHex(bBin)
+    let bHex = bytes.fromHex(hexStr)
+    assert(bytes.equals(bBin, bHex), "hex roundtrip")
+
+    // invalid base64 returns null
+    let bBad = bytes.fromBase64("!!!not-valid-base64!!!")
+    assert(bBad == null, "invalid base64 returns null")
+
+    // slice
+    let bSlice = bytes.fromString("abcdef")
+    let sliced = bytes.slice(bSlice, 1, 4)
+    let sliceStr = bytes.toString(sliced)
+    assert(sliceStr == "bcd", "slice")
+
+    // slice invalid returns null
+    let sliceBad = bytes.slice(bSlice, 4, 2)
+    assert(sliceBad == null, "slice invalid returns null")
+
+    // concat
+    let bL = bytes.fromString("ab")
+    let bR = bytes.fromString("cd")
+    let bC = bytes.concat(bL, bR)
+    let cStr = bytes.toString(bC)
+    assert(cStr == "abcd", "concat")
+
+    // concat null if non-bytes
+    let bCN = bytes.concat(bL, "not bytes")
+    assert(bCN == null, "concat non-bytes returns null")
+
+    // equals
+    let bEq1 = bytes.fromString("xyz")
+    let bEq2 = bytes.fromString("xyz")
+    let bEq3 = bytes.fromString("abc")
+    assert(bytes.equals(bEq1, bEq2), "equals same")
+    assert(!bytes.equals(bEq1, bEq3), "equals different")
+
+    // get out of range returns -1
+    assert(bytes.get(b1, -1) == -1, "get negative index")
+    assert(bytes.get(b1, 100) == -1, "get out of range")
+
+    println("BYTES_OK")
+    return 0
+}
+
+main()

@@ -1,0 +1,13 @@
+struct Box<T> {
+    value: T
+}
+
+type Callback = fn(Box<int>, *Box<bool>, (int | string)?) -> Box<int>;
+type NamedCallback = fn(value: Box<int>, fallback: (int | string)?) -> Box<int>;
+
+func main() -> int {
+    assert(true, "composed function-type parameters preserve type ownership")
+    return 0
+}
+
+main()

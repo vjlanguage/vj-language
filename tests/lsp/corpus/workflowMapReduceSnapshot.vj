@@ -1,0 +1,14 @@
+activity mapValue(value: any) -> int effect local {
+    return 7;
+}
+
+activity reduceValue(left: int, right: int) -> int effect local {
+    return left + right;
+}
+
+func release() {
+    map item in records as values:
+        mapValue(item);
+    reduce values with reduceValue as total
+    wait for "approval";
+}

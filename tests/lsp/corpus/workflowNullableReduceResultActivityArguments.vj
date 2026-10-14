@@ -1,0 +1,67 @@
+struct Tree<T> {
+    value: T,
+    children: [Tree<T>],
+}
+
+activity mapNullableInt(value: any) -> int? effect external;
+
+activity reduceNullableInt(left: int?, right: int?) -> int? effect local {
+    return left;
+}
+
+activity mapNullableObject(value: any) -> object? effect external;
+
+activity reduceNullableObject(left: object?, right: object?) -> object? effect local {
+    return left;
+}
+
+activity mapNullableArray(value: any) -> [int?] effect external;
+
+activity reduceNullableArray(left: [int?], right: [int?]) -> [int?] effect local {
+    return left;
+}
+
+activity mapNullableTree(value: any) -> Tree<int>? effect external;
+
+activity reduceNullableTree(left: Tree<int>?, right: Tree<int>?) -> Tree<int>? effect local {
+    return left;
+}
+
+activity consumeNullableInt(value: int?) effect external;
+
+activity consumeNullableIntWith(value: int?) effect external;
+
+activity consumeNullableObject(value: object?) effect external;
+
+activity consumeNullableObjectWith(value: object?) effect external;
+
+activity consumeNullableArray(value: [int?]) effect external;
+
+activity consumeNullableArrayWith(value: [int?]) effect external;
+
+activity consumeNullableTree(value: Tree<int>?) effect external;
+
+activity consumeNullableTreeWith(value: Tree<int>?) effect external;
+
+func release() {
+    map item in records as nullableIntValues:
+        mapNullableInt(item);
+    reduce nullableIntValues with reduceNullableInt as totalNullableInt
+    consumeNullableInt(totalNullableInt);
+    consumeNullableIntWith() with (totalNullableInt);
+    map item in records as nullableObjectValues:
+        mapNullableObject(item);
+    reduce nullableObjectValues with reduceNullableObject as totalNullableObject
+    consumeNullableObject(totalNullableObject);
+    consumeNullableObjectWith() with (totalNullableObject);
+    map item in records as nullableArrayValues:
+        mapNullableArray(item);
+    reduce nullableArrayValues with reduceNullableArray as totalNullableArray
+    consumeNullableArray(totalNullableArray);
+    consumeNullableArrayWith() with (totalNullableArray);
+    map item in records as nullableTreeValues:
+        mapNullableTree(item);
+    reduce nullableTreeValues with reduceNullableTree as totalNullableTree
+    consumeNullableTree(totalNullableTree);
+    consumeNullableTreeWith() with (totalNullableTree);
+}

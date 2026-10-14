@@ -1,0 +1,8 @@
+export struct ImportedError {
+    code: int,
+}
+
+export func raiseImported() -> void {
+    let error = ImportedError { code: 9 };
+    throw error;
+}

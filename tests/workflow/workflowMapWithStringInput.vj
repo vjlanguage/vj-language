@@ -1,0 +1,9 @@
+activity normalizeInput(value: any, extra: string) -> string effect local {
+    return extra;
+}
+
+func release() {
+    input message: string;
+    map item in records as normalized:
+        normalizeInput(item, message);
+}

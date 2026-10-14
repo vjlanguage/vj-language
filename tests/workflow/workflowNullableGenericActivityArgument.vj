@@ -1,0 +1,10 @@
+struct Envelope<T> {
+    value: T?,
+    history: [T?]?,
+}
+
+activity consume(payload: Envelope<int>) effect external;
+
+func release() {
+    consume(Envelope { value: 41, history: [1, null, 3] });
+}

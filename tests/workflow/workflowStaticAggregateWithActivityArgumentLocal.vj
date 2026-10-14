@@ -1,0 +1,7 @@
+activity consume(value: any) effect local {
+    println("workflow-static-aggregate=${value}");
+}
+
+func release() {
+    consume() with ({value: 42, tags: [true, null]});
+}

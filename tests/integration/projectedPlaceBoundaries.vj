@@ -1,0 +1,64 @@
+import io from "std.io"
+struct Leaf { value: int }
+struct Branch { leaf: Leaf, entries: [Leaf], matrix: [[int]] }
+mut shared = Branch { leaf: Leaf { value: 1 }, entries: [Leaf { value: 2 }], matrix: [[3, 4]] }
+mut order = 0
+func firstIndex() -> int { order = order * 10 + 1; return 0 }
+func secondIndex() -> int { order = order * 10 + 2; return 1 }
+func rightValue() -> int { order = order * 10 + 3; return 17 }
+func replaceRoot() -> int {
+    shared = Branch { leaf: Leaf { value: 40 }, entries: [Leaf { value: 41 }], matrix: [[42, 43]] }
+    return 44
+}
+async func settle(value: int) -> int { return value }
+async func replaceAsyncRoot() -> int {
+    shared = Branch { leaf: Leaf { value: 50 }, entries: [Leaf { value: 51 }], matrix: [[52, 53]] }
+    return 54
+}
+async func exercise(value: int) -> int {
+    mut root = Branch { leaf: Leaf { value: value }, entries: [Leaf { value: value + 1 }], matrix: [[value + 2, value + 3]] }
+    let original = root
+    root.leaf.value = value + 10
+    root.entries[0].value = value + 11
+    root.matrix[0][1] = value + 12
+    root.entries.append(Leaf { value: value + 13 })
+    root.matrix[0].append(value + 14)
+    if original.leaf.value != value || original.entries[0].value != value + 1 { return -1 }
+    if original.entries.length != 1 || original.matrix[0].length != 2 { return -2 }
+    if original.matrix[0][1] != value + 3 { return -3 }
+    if root.leaf.value != value + 10 || root.entries[0].value != value + 11 { return -4 }
+    if root.entries.length != 2 || root.entries[1].value != value + 13 { return -5 }
+    if root.matrix[0].length != 3 || root.matrix[0][1] != value + 12 || root.matrix[0][2] != value + 14 { return -6 }
+    mut returned = (root.entries[0] = Leaf { value: value + 15 })
+    returned.value = value + 16
+    if root.entries[0].value != value + 15 || returned.value != value + 16 { return -7 }
+    let mutate: func() -> int = () => { root.entries[0].value = value + 18; return root.entries[0].value }
+    let read: func() -> int = () => root.entries[0].value
+    if mutate() != value + 18 || read() != value + 18 { return -8 }
+    root.matrix[firstIndex()][secondIndex()] = rightValue()
+    if order != 123 || root.matrix[0][1] != 17 { return -9 }
+    order = 0
+    root.matrix[firstIndex()][secondIndex()] = await settle(value + 19)
+    if order != 12 || root.matrix[0][1] != value + 19 { return -10 }
+    shared.leaf.value = replaceRoot()
+    if shared.leaf.value != 44 || shared.entries[0].value != 41 || shared.matrix[0][1] != 43 { return -11 }
+    shared.entries[0].value = value + 20
+    shared.entries.append(Leaf { value: value + 21 })
+    shared.matrix[0].append(value + 22)
+    if shared.entries[0].value != value + 20 || shared.entries[1].value != value + 21 { return -12 }
+    if shared.matrix[0].length != 3 || shared.matrix[0][2] != value + 22 { return -13 }
+    shared.leaf.value = await replaceAsyncRoot()
+    if shared.leaf.value != 54 || shared.entries[0].value != 51 || shared.matrix[0][1] != 53 { return -14 }
+    return 0
+}
+async func main() -> int {
+    mut round = 0
+    while round < 96 {
+        order = 0
+        let result = await exercise(round)
+        if result != 0 { io.print("FAIL_PROJECTED_PLACE"); return result }
+        round = round + 1
+    }
+    io.print("PROJECTED_PLACE_PASS")
+    return 0
+}

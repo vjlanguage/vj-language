@@ -1,0 +1,15 @@
+import string from "std.string";
+
+func main() -> int {
+    mut checksum = 0;
+    for i in 0..6000 {
+        let text = string.str(42);
+        assert(text == "42", "cached integer text keeps its decimal value");
+        checksum = checksum + string.len(text);
+    }
+    assert(checksum == 12000, "cached integer text remains observable on every call");
+    assert(string.str(-128) == "-128", "lower cached boundary is correct");
+    assert(string.str(127) == "127", "upper cached boundary is correct");
+    assert(string.str(128) == "128", "values above the cache use the normal path");
+    return 0;
+}

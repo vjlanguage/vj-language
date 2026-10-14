@@ -1,0 +1,4 @@
+// Negative contract: tuple enum variants require at least one payload type.
+enum InvalidVariantContract {
+    Broken()
+}

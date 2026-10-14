@@ -1,0 +1,79 @@
+/// Public GET redirect policy: follow same-scheme targets and fail closed on invalid targets.
+import { Result } from "std.result"
+import std.net as net
+
+func main() -> int {
+    let startUrl = "http://127.0.0.1:18125/redirect-start"
+    let finalResult = net.httpGetResult(startUrl)
+    // Positive: redirect reaches final body.
+    let finalOk = match finalResult {
+        Result::Ok(body) => body == "redirect-final-body",
+        Result::Err(_) => false,
+        _ => false,
+    }
+    if (!finalOk) {
+        return 1
+    }
+
+    let missingUrl = "http://127.0.0.1:18125/redirect-missing"
+    let missingResult = net.httpGetResult(missingUrl)
+    let missingOk = match missingResult {
+        Result::Err(error) =>
+            error.domain == "net" &&
+            error.code == "transport" &&
+            error.operation == "httpGet" &&
+            error.url == missingUrl &&
+            error.message == "HTTP GET failed: redirect Location is missing (" + missingUrl + ")",
+        Result::Ok(_) => false,
+        _ => false,
+    }
+    if (!missingOk) {
+        return 2
+    }
+
+    let invalidUrl = "http://127.0.0.1:18125/redirect-invalid"
+    let invalidResult = net.httpGetResult(invalidUrl)
+    let invalidOk = match invalidResult {
+        Result::Err(error) =>
+            error.domain == "net" &&
+            error.code == "transport" &&
+            error.operation == "httpGet" &&
+            error.url == invalidUrl &&
+            error.message == "HTTP GET failed: redirect Location is invalid (" + invalidUrl + ")",
+        Result::Ok(_) => false,
+        _ => false,
+    }
+    if (!invalidOk) {
+        return 3
+    }
+
+    let crossSchemeUrl = "http://127.0.0.1:18125/redirect-cross-scheme"
+    let crossSchemeResult = net.httpGetResult(crossSchemeUrl)
+    let crossSchemeOk = match crossSchemeResult {
+        Result::Err(error) =>
+            error.domain == "net" &&
+            error.code == "transport" &&
+            error.operation == "httpGet" &&
+            error.url == crossSchemeUrl &&
+            error.message == "HTTP GET failed: cross-scheme redirect is rejected (" + crossSchemeUrl + ")",
+        Result::Ok(_) => false,
+        _ => false,
+    }
+    if (!crossSchemeOk) {
+        return 4
+    }
+
+    let loopUrl = "http://127.0.0.1:18125/redirect-loop"
+    let loopResult = net.httpGetResult(loopUrl)
+    let loopOk = match loopResult {
+        Result::Err(error) =>
+            error.domain == "net" &&
+            error.code == "transport" &&
+            error.operation == "httpGet" &&
+            error.url == loopUrl &&
+            error.message == "HTTP GET failed: redirect limit exceeded (" + loopUrl + ")",
+        Result::Ok(_) => false,
+        _ => false,
+    }
+    return loopOk ? 0 : 5
+}

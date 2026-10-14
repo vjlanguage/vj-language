@@ -1,0 +1,69 @@
+/// Named and captured callbacks preserve their compiler-known calling convention.
+func hiddenMixed(value: float, integer: int) -> float {
+    return value + integer;
+}
+
+func applyMixed(callback: func(float, int) -> float) -> float {
+    return callback(1.5, 2);
+}
+
+func hiddenIdentity(value: any) -> any {
+    return value;
+}
+
+func applyIdentity(callback: func(any) -> any) -> any {
+    return callback(41);
+}
+
+func callNext(callback: func() -> void) -> void {
+    callback();
+}
+
+func makeCounter(start: int) -> func() -> int {
+    mut count = start;
+    callNext(() => { count = count + 1; });
+    return () => { count = count + 1; return count; };
+}
+
+func earlyReturn(useFirst: bool) -> int {
+    mut value = 0;
+    callNext(() => { value = value + 1; });
+    if (useFirst) { return value; }
+    callNext(() => { value = value + 2; });
+    return value;
+}
+
+func throwAfterCapture() -> void {
+    mut local = 0;
+    callNext(() => { local = local + 1; });
+    assert(local == 1, "callee local survives its temporary closure");
+    throw "capture unwind";
+}
+
+func main() -> int {
+    assert(applyMixed(hiddenMixed) == 3.5, "hidden named target keeps mixed float ABI");
+    let offset: float = 4.0;
+    let captured = (value: float, integer: int) => value + integer + offset;
+    assert(applyMixed(captured) == 7.5, "environment signature includes hidden captures");
+    assert(applyIdentity(hiddenIdentity) == 41, "typed any parameter retains its integer tag");
+    mut visited = 0;
+    callNext(() => { visited = visited + 1; });
+    assert(visited == 1, "zero-argument continuation executes exactly once");
+    callNext(() => { visited = visited + 2; });
+    assert(visited == 3, "sequential temporary closures share the live local");
+    let counter = makeCounter(10);
+    assert(counter() == 12, "escaping closure survives enclosing function exit");
+    assert(counter() == 13, "escaping closure preserves shared mutation");
+    assert(earlyReturn(true) == 1, "first return preserves the local value");
+    assert(earlyReturn(false) == 3, "second return preserves the local value");
+    try { throwAfterCapture(); }
+    catch(error) {
+        assert(error == "capture unwind", "exception crosses the captured callee");
+        callNext(() => { visited = visited + 4; });
+    }
+    assert(visited == 7, "exception unwind preserves the catching function's cells");
+    println("typed indirect call contract passed");
+    return 0;
+}
+
+assert(main() == 0, "typed indirect source contract completes");

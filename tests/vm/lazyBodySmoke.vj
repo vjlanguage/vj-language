@@ -1,0 +1,9 @@
+let startupValue = 40;
+
+func helper() -> int {
+    return startupValue + 2;
+}
+
+func main() -> int {
+    return helper();
+}

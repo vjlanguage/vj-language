@@ -1,0 +1,37 @@
+/// VJLANG-PROP-2026-07-31-async-await — positive product fixture.
+/// Sequential server pipeline with async/await lowered onto std.task.
+
+import task from "std.task";
+
+async func fetchHealth() -> int {
+    return 200;
+}
+
+async func fetchOrders(status: int) -> int {
+    if (status != 200) {
+        return -1;
+    }
+    return 3;
+}
+
+async func fetchMetrics(orders: int) -> int {
+    return orders + 5;
+}
+
+async func serverPipeline() -> int {
+    let healthAny = await fetchHealth();
+    let health = healthAny as int;
+    let ordersAny = await fetchOrders(health);
+    let orders = ordersAny as int;
+    let metricsAny = await fetchMetrics(orders);
+    let metrics = metricsAny as int;
+    return metrics;
+}
+
+/// Node-like entry: async main awaits the pipeline (no sync waitFor ceremony).
+async func main() -> int {
+    let result = await serverPipeline();
+    assert((result as int) == 8, "async/await server pipeline sum");
+    println("ASYNC_AWAIT_SERVER_PIPELINE_OK");
+    return 0;
+}

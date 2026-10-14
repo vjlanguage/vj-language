@@ -1,0 +1,20 @@
+enum GenericArray<T> {
+    Items([T]),
+    Named { values: [T] }
+}
+
+func score(value: GenericArray<int>) -> int {
+    return match value {
+        GenericArray::Items([first, ...rest]) => first + len(rest),
+        GenericArray::Named { values: [first, ...rest] } => first + len(rest),
+        _ => 0
+    };
+}
+
+func main() -> int {
+    assert(score(GenericArray::Items([8, 9, 10])) == 10,
+           "generic enum array rest mismatch");
+    assert(score(GenericArray::Named([6, 7])) == 7,
+           "generic enum struct array rest mismatch");
+    return 0;
+}

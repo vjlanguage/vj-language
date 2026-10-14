@@ -1,0 +1,87 @@
+/// Regression: express/response ownership stays on the response module.
+
+import json from "std/json";
+import string from "std/string";
+import net from "std/net";
+import { createResponse, appendHeader, attachment, endResponse, getLocal, getLocalValue, hasLocal, headersSent, links, redirect, sendJson, sendText, setApiTransportHeaders, setCacheControl, setCookie, setHeader, setLocation, setLocal, setStatus, setType, setVary, getHeader as responseHeader } from "vj-express/response";
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func testModResponseHelpers() -> void {
+    let _ = net.responseReset(3, 7);
+
+    let res0 = createResponse(3, 7);
+    expectTrue("response helper fresh response not sent", !headersSent(res0));
+    let res1 = setStatus(res0, 201);
+    let res2 = setType(res1, "json");
+    let res3 = setLocation(res2, "/created");
+    let res4 = setVary(res3, "Accept-Encoding");
+    let res5 = setCacheControl(res4, "max-age=60");
+    let res6 = setCookie(res5, "sid", "abc");
+    let res7 = appendHeader(res6, "Vary", "Accept-Language");
+    let resTransport = setApiTransportHeaders(res0);
+    let resTransportInput = setHeader(setHeader(res0, "x-request-id", "old-id"), "cache-control", "old-cache");
+    let resTransportUpdated = setApiTransportHeaders(resTransportInput);
+
+    expectEqual("response helper content-type", responseHeader(res6, "Content-Type"), "application/json");
+    expectEqual("response helper location", responseHeader(res6, "Location"), "/created");
+    expectEqual("response helper vary", responseHeader(res6, "Vary"), "Accept-Encoding");
+    expectEqual("response helper appendHeader", responseHeader(res7, "Vary"), "Accept-Encoding, Accept-Language");
+    expectEqual("response helper cache-control", responseHeader(res6, "Cache-Control"), "max-age=60");
+    expectEqual("response helper transport request id", responseHeader(resTransport, "X-Request-ID"), "req-7-3");
+    expectEqual("response helper transport cache control", responseHeader(resTransport, "Cache-Control"), "no-store, max-age=0, must-revalidate");
+    expectEqual("response helper transport replaces request id case-insensitively", responseHeader(resTransportUpdated, "X-Request-ID"), "req-7-3");
+    expectEqual("response helper transport replaces cache control case-insensitively", responseHeader(resTransportUpdated, "Cache-Control"), "no-store, max-age=0, must-revalidate");
+    expectEqual("response helper transport preserves input request id", responseHeader(resTransportInput, "x-request-id"), "old-id");
+    expectEqual("response helper transport preserves input cache control", responseHeader(resTransportInput, "cache-control"), "old-cache");
+    expectTrue("response helper cookie", string.len(responseHeader(res6, "Set-Cookie")) > 0);
+    let resAttachment = attachment(res6, "report.pdf");
+    expectEqual("response helper attachment disposition", responseHeader(resAttachment, "Content-Disposition"), "attachment; filename=\"report.pdf\"");
+    expectEqual("response helper attachment type", responseHeader(resAttachment, "Content-Type"), "application/pdf");
+    let linkRels = json.object();
+    let _ = json.objectSet(linkRels, "next", "https://api.example.com/items?page=2");
+    let _ = json.objectSet(linkRels, "last", "https://api.example.com/items?page=5");
+    let resLinks = links(res6, linkRels);
+    expectTrue("response helper links includes next relation", string.indexOf(responseHeader(resLinks, "Link"), "rel=\"next\"") >= 0);
+    expectTrue("response helper links includes last relation", string.indexOf(responseHeader(resLinks, "Link"), "rel=\"last\"") >= 0);
+    let resLocals = setLocal(res6, "requestId", "req-7");
+    expectTrue("response helper local sets entry", hasLocal(resLocals, "requestId"));
+    expectEqual("response helper local gets entry", getLocal(resLocals, "requestId"), "req-7");
+    let resLocalsNative = setLocal(resLocals, "meta", json.parseObject("{\"ok\":true}"));
+    expectEqual("response helper local value gets native entry", json.stringifyValue(getLocalValue(resLocalsNative, "meta")), "{\"ok\":true}");
+    let resRedirect = createResponse(3, 8);
+    expectTrue("response helper redirect sends", redirect(resRedirect, "/login"));
+    expectTrue("response sendText blocks after redirect", !sendText(resRedirect, "plain"));
+    let _ = net.responseReset(3, 11);
+    let resText = createResponse(3, 11);
+    expectTrue("response helper sendText sends plain body", sendText(resText, "plain text"));
+
+    let _ = net.responseReset(3, 9);
+    let resJson = createResponse(3, 9);
+    let payload = json.object();
+    let _ = json.objectSet(payload, "ok", true);
+    let _ = json.objectSet(payload, "source", "typed");
+    expectTrue("response helper sendJson sends typed payload", sendJson(resJson, payload));
+    expectTrue("response helper sendJson blocks after JSON send", !sendJson(resJson, payload));
+
+    let _ = net.responseReset(3, 10);
+    let resStatus = createResponse(3, 10);
+    let resStatusReady = setStatus(resStatus, 200);
+    expectTrue("response helper setStatus prepares canonical response body", sendText(resStatusReady, "status ok"));
+    expectTrue("response helper setStatus marks response sent after text body", headersSent(resStatusReady));
+    let _ = net.responseReset(3, 12);
+    let resEnd = createResponse(3, 12);
+    expectTrue("response helper endResponse sends empty body", endResponse(resEnd));
+    expectTrue("response helper endResponse marks response sent", headersSent(resEnd));
+}
+
+func main() -> int {
+    testModResponseHelpers();
+    return 0;
+}

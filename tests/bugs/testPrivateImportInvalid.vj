@@ -1,0 +1,5 @@
+import { secretValue } from "./privateImportSource"
+
+func main() -> int {
+    return secretValue()
+}

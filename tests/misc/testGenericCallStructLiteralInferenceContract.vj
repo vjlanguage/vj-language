@@ -1,0 +1,15 @@
+struct Inner<T> {
+    value: T
+}
+
+func identity<T>(value: T) -> T {
+    return value
+}
+
+func main() -> int {
+    let result: Inner<int> = identity(Inner { value: 13 })
+    assert(result.value == 13, "generic call infers struct literal type without losing owner")
+    return 0
+}
+
+main()

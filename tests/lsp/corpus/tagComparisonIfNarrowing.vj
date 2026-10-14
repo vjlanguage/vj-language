@@ -1,0 +1,11 @@
+struct TaggedLeft { tag: int, left: int, }
+struct TaggedRight { tag: int, right: string, }
+
+func readLeft(value: TaggedLeft | TaggedRight) -> int {
+    if value.tag == 0 {
+        let completionProbe = value.left;
+        let result = value.left;
+        return result;
+    }
+    return 0;
+}

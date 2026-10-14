@@ -1,0 +1,9 @@
+import { makeImportedNestedClosure } from "./comptimeImportedNestedClosureHelper"
+
+func main() -> int {
+    let outer = comptime makeImportedNestedClosure(6)
+    let inner = outer(3)
+    let nestedResult = inner(4)
+    assert(nestedResult == 13, "materialized nested closure preserves its inner capture")
+    return 0
+}

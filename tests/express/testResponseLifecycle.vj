@@ -1,0 +1,255 @@
+/// Regression: response helper sent-state and repeated request lifecycle stay safe.
+
+import net from "std/net";
+import string from "std/string";
+import { createApp } from "vj-express/app";
+import { getRoute, postRoute } from "vj-express/appRoutes";
+import { dispatchRequest } from "vj-express/appServer";
+import { Request, createRequest } from "vj-express/request";
+import json from "std/json";
+import {
+    Response,
+    createResponse,
+    headersSent,
+    sendJson,
+    sendJsonp,
+    sendStatus,
+    setStatus,
+    sendText
+} from "vj-express/response";
+import { getBodyValue, getCookie, getHeader, getQuery } from "vj-express/request";
+
+mut routeCalls = 0;
+mut sendSuccessCalls = 0;
+mut sendStatusRouteCalls = 0;
+mut sendStatusSendOk = false;
+mut sendStatusHeadersSent = false;
+mut sendStatusSecondSendOk = false;
+mut sendStatusRequestMethod = "__unset__";
+mut sendStatusRequestPath = "__unset__";
+mut sendStatusRequestOriginalUrl = "__unset__";
+mut sendStatusRequestBaseUrl = "__unset__";
+mut sendStatusRequestRoutePath = "__unset__";
+mut requestFieldQ = "";
+mut requestFieldHeader = "";
+mut requestFieldCookie = "";
+mut requestFieldBodyName = "";
+mut requestSendOk = false;
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected, label);
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label);
+}
+
+func okHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    routeCalls = routeCalls + 1;
+    let payload = json.object();
+    let _ = json.objectSet(payload, "ok", true);
+    if sendJson(res, payload) {
+        sendSuccessCalls = sendSuccessCalls + 1;
+    }
+}
+
+func requestFieldsHandler(req: Request, res: Response) -> void {
+    routeCalls = routeCalls + 1;
+    requestFieldQ = getQuery(req, "q");
+    requestFieldHeader = getHeader(req, "Content-Type");
+    requestFieldCookie = getCookie(req, "sid");
+
+    let bodyValue = getBodyValue(req);
+    requestFieldBodyName = json.objectGetString(bodyValue, "name");
+
+    let payload = json.object();
+    let _ = json.objectSet(payload, "q", requestFieldQ);
+    let _ = json.objectSet(payload, "contentType", requestFieldHeader);
+    let _ = json.objectSet(payload, "sid", requestFieldCookie);
+    let _ = json.objectSet(payload, "name", requestFieldBodyName);
+
+    requestSendOk = sendJson(res, payload);
+}
+
+func sendStatusHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    sendStatusRouteCalls = sendStatusRouteCalls + 1;
+    sendStatusRequestMethod = res.req.method;
+    sendStatusRequestPath = res.req.path;
+    sendStatusRequestOriginalUrl = res.req.originalUrl;
+    sendStatusRequestBaseUrl = res.req.baseUrl;
+    sendStatusRequestRoutePath = res.req.routePath;
+    sendStatusSendOk = sendStatus(res, 404);
+    sendStatusHeadersSent = headersSent(res);
+    sendStatusSecondSendOk = sendText(res, "later");
+}
+
+func makeHttpEvent(path: string) -> string {
+    return "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"" + path + "\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}";
+}
+
+func makeHttpEventWithFields(path: string, bodyJson: string, connId: int, serverId: int) -> string {
+    return "{\"type\":\"http\",\"method\":\"POST\",\"uri\":\"" + path + "\",\"body\":\"" +
+        string.replace(bodyJson, "\"", "\\\"") +
+        "\",\"headers\":{\"content-type\":\"application/json\",\"x-trace-id\":\"handler-fields\",\"cookie\":\"sid=abc123; theme=dark%20mode\"},\"conn_id\":" +
+        string.str(connId) + ",\"server_id\":" + string.str(serverId) + "}";
+}
+
+func testResponseHelperBlocksDoubleSend() -> void {
+    let _ = net.responseReset(1, 1);
+    let res = createResponse(1, 1);
+
+    expectTrue("headersSent false before first send", !headersSent(res));
+    expectTrue("first sendText succeeds", sendText(res, "hello"));
+    expectTrue("headersSent true after first send", headersSent(res));
+    expectTrue("second sendText blocked after first send", !sendText(res, "again"));
+}
+
+func testDispatchRequestResetsSentStatePerRequest() -> void {
+    routeCalls = 0;
+    sendSuccessCalls = 0;
+
+    let app = createApp();
+    let app2 = getRoute(app, "/ok", okHandler);
+
+    let first = dispatchRequest(app2, makeHttpEvent("/ok"));
+    let second = dispatchRequest(app2, makeHttpEvent("/ok"));
+
+    expectTrue("first request handled", first);
+    expectTrue("second request handled", second);
+    expectEqualInt("route invoked for both requests", routeCalls, 2);
+    expectEqualInt("response send succeeds for both requests on same conn id", sendSuccessCalls, 2);
+}
+
+func testSendJsonSendsNativeValues() -> void {
+    let _ = net.responseReset(3, 1);
+    let obj = json.object();
+    let _ = json.objectSet(obj, "ok", true);
+    let _ = json.objectSet(obj, "count", 2);
+
+    let res = createResponse(3, 1);
+    expectTrue("sendJson accepts native JSON object value", sendJson(res, obj));
+    expectTrue("sendJson marks response sent", headersSent(res));
+}
+
+func testSetStatusThenSendTextMarksSent() -> void {
+    let _ = net.responseReset(3, 5);
+    let res = createResponse(3, 5);
+    let resWithStatus = setStatus(res, 404);
+    expectTrue("setStatus prepares status code", resWithStatus.statusCode == 404);
+    expectTrue("setStatus does not send response by itself", !headersSent(resWithStatus));
+    expectTrue("sendText sends status body after setStatus", sendText(resWithStatus, "Not Found"));
+    expectTrue("sendText after setStatus marks response sent", headersSent(resWithStatus));
+    expectTrue("sendText after setStatus blocks second send", !sendText(resWithStatus, "later"));
+}
+
+func testSendStatusSendsStatusBodyAndBlocksDoubleSend() -> void {
+    let _ = net.responseReset(3, 9);
+    let res = createResponse(3, 9);
+
+    expectTrue("sendStatus sends status text body", sendStatus(res, 404));
+    expectTrue("sendStatus marks response sent", headersSent(res));
+    expectEqualInt("sendStatus sets transport status", net.responseStatus(3, 9), 404);
+    expectEqual("sendStatus writes the canonical status body", net.responseBody(3, 9), "Not Found");
+    expectTrue("sendStatus blocks a second send", !sendText(res, "later"));
+}
+
+func testSendStatusInRealHandlerTracksLifecycleContract() -> void {
+    sendStatusRouteCalls = 0;
+    sendStatusSendOk = false;
+    sendStatusHeadersSent = false;
+    sendStatusSecondSendOk = true;
+    sendStatusRequestMethod = "__unset__";
+    sendStatusRequestPath = "__unset__";
+    sendStatusRequestOriginalUrl = "__unset__";
+    sendStatusRequestBaseUrl = "__unset__";
+    sendStatusRequestRoutePath = "__unset__";
+
+    let app = createApp();
+    let app2 = getRoute(app, "/status", sendStatusHandler);
+    let handled = dispatchRequest(app2, makeHttpEvent("/status"));
+
+    expectTrue("status handler dispatch returns", handled);
+    expectEqualInt("status handler runs once", sendStatusRouteCalls, 1);
+    expectEqual("status handler res.req method", sendStatusRequestMethod, "GET");
+    expectEqual("status handler res.req path", sendStatusRequestPath, "/status");
+    expectEqual("status handler res.req original_url", sendStatusRequestOriginalUrl, "/status");
+    expectEqual("status handler res.req base_url", sendStatusRequestBaseUrl, "");
+    expectEqual("status handler res.req route_path", sendStatusRequestRoutePath, "/status");
+    expectTrue("status handler sendStatus succeeds", sendStatusSendOk);
+    expectTrue("status handler sees sent state after sendStatus", sendStatusHeadersSent);
+    expectTrue("status handler blocks a second send", !sendStatusSecondSendOk);
+    expectEqualInt("status handler sets transport status", net.responseStatus(1, 1), 404);
+    expectEqual("status handler writes canonical body", net.responseBody(1, 1), "Not Found");
+}
+
+func testResponseFrameCloneWithStatusPreservesLazyOwner() -> void {
+    let req = createRequest(json.parseObject(makeHttpEvent("/status-frame")));
+    let res = net.responseFrameForRequest(7, 11, req);
+    let updated = net.responseFrameCloneWithStatus(res, 418);
+    expectTrue("lazy response status clone returns a frame", json.hasValue(updated));
+
+    let typedUpdated = updated as Response;
+    expectEqualInt("status clone preserves server id", typedUpdated.serverId, 7);
+    expectEqualInt("status clone preserves connection id", typedUpdated.connId, 11);
+    expectEqualInt("status clone writes new status", typedUpdated.statusCode, 418);
+    expectEqual("status clone preserves request path", typedUpdated.req.path, "/status-frame");
+
+    // The first clone must not materialize the source headers or locals. A
+    // second owner-local clone therefore remains available before either
+    // public aggregate is read.
+    let second = net.responseFrameCloneWithStatus(res, 425);
+    expectTrue("source response remains owner-local after cloning", json.hasValue(second));
+
+    let ordinary = createResponse(7, 11);
+    let unsupported = net.responseFrameCloneWithStatus(ordinary, 418);
+    expectTrue("ordinary response selects immutable fallback", !json.hasValue(unsupported));
+}
+
+func testSendJsonpAcceptsTypedJsonValues() -> void {
+    let _ = net.responseReset(3, 3);
+    let typedPayload = json.object();
+    let _ = json.objectSet(typedPayload, "ok", true);
+    let typedRes = createResponse(3, 3);
+    expectTrue("sendJsonp accepts typed JSON payload", sendJsonp(typedRes, "cb", typedPayload));
+    expectTrue("sendJsonp typed payload marks response sent", headersSent(typedRes));
+}
+
+func testCommonRequestFieldsInRealHandler() -> void {
+    routeCalls = 0;
+    requestFieldQ = "";
+    requestFieldHeader = "";
+    requestFieldCookie = "";
+    requestFieldBodyName = "";
+    requestSendOk = false;
+
+    let app = createApp();
+    let app2 = postRoute(app, "/fields", requestFieldsHandler);
+    let handled = dispatchRequest(app2, makeHttpEventWithFields("/fields?q=hello+world", "{\"name\":\"Alice\"}", 20, 7));
+
+    expectTrue("request field handler is dispatched", handled);
+    expectEqualInt("request field handler runs once", routeCalls, 1);
+    expectEqual("handler reads decoded query field", requestFieldQ, "hello world");
+    expectEqual("handler reads normalized content-type header", requestFieldHeader, "application/json");
+    expectEqual("handler reads parsed cookie", requestFieldCookie, "abc123");
+    expectEqual("handler reads structured body value", requestFieldBodyName, "Alice");
+    expectTrue("handler response helper sendJson succeeds", requestSendOk);
+}
+
+func main() -> int {
+    testResponseHelperBlocksDoubleSend();
+    testDispatchRequestResetsSentStatePerRequest();
+    testSendJsonSendsNativeValues();
+    testSetStatusThenSendTextMarksSent();
+    testSendStatusSendsStatusBodyAndBlocksDoubleSend();
+    testSendStatusInRealHandlerTracksLifecycleContract();
+    testResponseFrameCloneWithStatusPreservesLazyOwner();
+    testSendJsonpAcceptsTypedJsonValues();
+    testCommonRequestFieldsInRealHandler();
+    return 0;
+}

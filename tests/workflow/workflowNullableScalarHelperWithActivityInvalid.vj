@@ -1,0 +1,9 @@
+func maybeValue(value: string) -> int? {
+    return null;
+}
+
+activity consume(value: int?) effect external;
+
+func release() {
+    consume() with maybeValue(41);
+}

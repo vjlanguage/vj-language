@@ -1,0 +1,26 @@
+/// VJ - Any closure escape through an unknown callable parameter
+
+type Callback = func(int) -> int;
+type DynamicForwarder = func(any) -> any;
+
+func identityDynamic(value: any) -> any {
+    return value;
+}
+
+func forwardDynamic(caller: DynamicForwarder, callback: any) -> any {
+    return caller(callback);
+}
+
+func makeAdder(offset: int) -> Callback {
+    return (value: int) => value + offset;
+}
+
+func main() -> int {
+    let callback = makeAdder(7);
+    let dynamic: any = callback;
+    let escapedDynamic = forwardDynamic(identityDynamic, dynamic);
+    let escaped: Callback = escapedDynamic as Callback;
+    assert(escaped(5) == 12,
+           "any closure must survive unknown callable return transport");
+    return 0;
+}

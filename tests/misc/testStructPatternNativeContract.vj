@@ -1,0 +1,54 @@
+struct Point {
+    x: int,
+    y: int,
+}
+
+struct Envelope {
+    point: Point,
+    label: string,
+}
+
+func main() -> int {
+    let point = Point { x: 3, y: 9 }
+    let Point { x: horizontal, y: vertical } = point
+
+    let literalScore = match point {
+        Point { x: 3, y: matchedY, .. } => matchedY,
+        _ => 0,
+    }
+
+    let envelope = Envelope {
+        point: Point { x: 5, y: 7 },
+        label: "nested",
+    }
+    let Envelope {
+        point: Point { x: nestedX, y: nestedY },
+        label: nestedLabel,
+    } = envelope
+
+    let dynamic = {
+        point: { x: 11, y: 13 },
+        label: "dynamic",
+    }
+    let {
+        point: dynamicPoint,
+        label: dynamicLabel,
+    } = dynamic
+
+    let mut assignedX = 0
+    let mut assignedY = 0
+    { x: assignedX, y: assignedY } = point
+
+    assert(horizontal == 3 && vertical == 9,
+        "typed struct declaration pattern binds field aliases")
+    assert(literalScore == 9,
+        "typed struct match pattern compares literals and ignores rest")
+    assert(nestedX == 5 && nestedY == 7 && nestedLabel == "nested",
+        "nested typed struct pattern preserves shape and aliases")
+    assert((dynamicPoint.x as int) == 11 && (dynamicPoint.y as int) == 13 &&
+        dynamicLabel == "dynamic",
+        "dynamic object pattern binds nested any fields")
+    assert(assignedX == 3 && assignedY == 9,
+        "typed struct assignment pattern updates existing bindings")
+    return 0
+}

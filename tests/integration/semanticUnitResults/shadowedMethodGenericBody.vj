@@ -1,0 +1,12 @@
+import io from "std.io"
+func main() -> int {
+    io.print("GENERIC_SHADOW_BODY_OK")
+    return 0
+}
+struct Box<T> { value: T }
+impl<T> Box<T> {
+    func choose<T>(value: T) -> T {
+        let ownerValue = self.value
+        return value
+    }
+}

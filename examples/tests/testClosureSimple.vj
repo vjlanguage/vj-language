@@ -1,0 +1,10 @@
+// Simple closure test - function returning lambda that captures parameter
+func makeAdder(n: int) -> func(int) -> int {
+    return (x) => x + n;
+}
+
+func main() {
+    let add10 = makeAdder(10);
+    let result = add10(5);
+    println("Result: " + str(result));
+}

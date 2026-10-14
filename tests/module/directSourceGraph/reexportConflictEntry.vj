@@ -1,0 +1,7 @@
+import io from "std.io";
+export { Marker as Duplicate, Marker as Duplicate } from "./reexportLeaf.vj";
+
+func main() -> int {
+    io.print("UNEXPECTED_USER_EFFECT");
+    return 0;
+}

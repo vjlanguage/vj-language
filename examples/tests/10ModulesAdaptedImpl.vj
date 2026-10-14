@@ -1,0 +1,67 @@
+/// @file 10ModulesAdaptedImpl_fixed.vj
+/// @brief Modules with helper functions (no std imports)
+/// @category Basic Examples
+
+// Simple helper functions
+func areaCircle(radius: float) -> float {
+    let PI = 3.14159
+    return PI * radius * radius
+}
+
+func areaRectangle(width: float, height: float) -> float {
+    return width * height
+}
+
+func totalArea(cArea: float, rArea: float) -> float {
+    return cArea + rArea
+}
+
+func gcd(a: int, b: int) -> int {
+    if b == 0 {
+        return a
+    }
+    return gcd(b, a % b)
+}
+
+func lcm(a: int, b: int) -> int {
+    return (a * b) / gcd(a, b)
+}
+
+func isPrime(n: int) -> bool {
+    if n <= 1 {
+        return false
+    }
+    if n == 2 {
+        return true
+    }
+    if n % 2 == 0 {
+        return false
+    }
+    if n == 3 {
+        return true
+    }
+    if n % 3 == 0 {
+        return false
+    }
+    return true
+}
+
+func main() {
+    println("Modules with Helper Functions")
+    
+    // Geometry Utilities
+    let circleArea = areaCircle(5.0)
+    let rectArea = areaRectangle(4.0, 6.0)
+    let total = totalArea(circleArea, rectArea)
+    println(circleArea)
+    println(rectArea)
+    println(total)
+    
+    // Math Utilities
+    println(gcd(12, 8))
+    println(lcm(4, 6))
+    println(isPrime(17))
+    println(isPrime(18))
+    
+    println("Completed successfully")
+}

@@ -1,0 +1,21 @@
+import array from "std.array";
+
+func readAt(values: [string], index: int) -> string {
+    return array.getAt(values, index);
+}
+
+func main() -> int {
+    mut values: [string] = ["alpha", "beta", "gamma"];
+    mut total = 0;
+    mut index = 0;
+    while index < 400 {
+        if readAt(values, index % 3) == "alpha" {
+            total = total + 1;
+        }
+        index = index + 1;
+    }
+    assert(total == 134, "linked generic array get must preserve argument layout");
+    return 0;
+}
+
+main();

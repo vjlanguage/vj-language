@@ -1,0 +1,28 @@
+/// Helper module for direct handler cross-module regressions.
+
+import { Request } from "vj-express/request";
+import { Response } from "vj-express/response";
+
+/// Imported direct handler with no mutable module-level state.
+export func importedHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.serverId;
+}
+
+/// Build a closure that preserves imported context and executes a caller-provided callback.
+func taggedHandlerDispatch(onCalled: func() -> void, label: string, token: string, req: Request, res: Response) -> void {
+    onCalled();
+    let _ = label;
+    let _ = token;
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+export func makeTaggedHandler(onCalled: func() -> void, context_label: string, context_token: string) -> func(Request, Response) -> void {
+    let label = context_label;
+    let token = context_token;
+
+    return (req: Request, res: Response) => {
+        taggedHandlerDispatch(onCalled, label, token, req, res);
+    };
+}

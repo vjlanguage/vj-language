@@ -1,0 +1,33 @@
+/// VJ - Any closure aggregate escape through a variadic unknown callee
+
+type Callback = func(int) -> int;
+struct CallbackBox {
+    callback: Callback,
+}
+type VariadicForwarder = func(first: any, rest: any...) -> any;
+
+func identityVariadic(first: any, rest: any...) -> any {
+    assert(rest[0] == 9, "variadic unknown callee must preserve the first tail value");
+    assert(rest[1] == "tail", "variadic unknown callee must preserve the second tail value");
+    return first;
+}
+
+func forwardVariadic(caller: VariadicForwarder, value: any) -> any {
+    return caller(value, 9, "tail");
+}
+
+func makeBox(offset: int) -> CallbackBox {
+    return CallbackBox {
+        callback: (value: int) => value + offset,
+    };
+}
+
+func main() -> int {
+    let box = makeBox(7);
+    let dynamic: any = box;
+    let escapedDynamic = forwardVariadic(identityVariadic, dynamic);
+    let escaped: CallbackBox = escapedDynamic as CallbackBox;
+    assert(escaped.callback(5) == 12,
+           "variadic unknown callee must preserve the escaped closure");
+    return 0;
+}

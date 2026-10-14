@@ -1,0 +1,446 @@
+name: Tests
+
+on: 
+  push:
+    branches: 
+      - '*'
+      - '*/**'
+    paths-ignore:
+      - 'README.md'
+      - '.gitignore'
+      - 'LICENSE'
+      - 'CHANGELOG.md'
+      - 'doc/**'
+      - '.tools/**'
+
+
+jobs:
+  selfhosted:
+    concurrency: ${{ matrix.remote_host }}
+    runs-on: [self-hosted, server]
+    strategy:
+      fail-fast: false
+      matrix:
+        remote_host: [freebsd-14, openbsd-7-5, centos-9, netbsd-10, alpine-3, archlinux, omnios, debian-11-armhf]
+        
+    steps:
+    - name: Run remote build
+      run: |
+        "$RUNNER_TOOLS_PATH"/run-agent gh-${{ matrix.remote_host }} <<'EOF'
+        set -e
+        rm -rf work/modern-uuid
+        if [ ! -d work/modern-uuid ]; then
+          git clone https://github.com/gershnik/modern-uuid.git work/modern-uuid
+        fi
+        cd work/modern-uuid
+        git fetch --all
+        git fetch -f --prune --tags
+        git reset --hard ${{ github.sha }}
+        rm -rf out
+        cmake -S . -B out -DCMAKE_BUILD_TYPE=RelWithDebInfo 
+        cmake --build out --config RelWithDebInfo --target tests
+        ctest --test-dir out -C RelWithDebInfo --output-on-failure -VV 
+        EOF
+
+  define-matrix:
+    runs-on: ubuntu-latest
+
+    outputs:
+      hosts: ${{ steps.matrix.outputs.hosts }}
+      containers: ${{ steps.matrix.outputs.containers }}
+      emscriptens: ${{ steps.matrix.outputs.emscriptens }}
+
+    steps:
+      - name: Define Matrix
+        id: matrix
+        shell: python
+        run: |
+          import json
+          import os
+
+          cxx_standards = [20, 23]
+
+          macos_map = {
+            "15.4": 'macos-14',
+            "16.4": 'macos-15',
+            "26.3": 'macos-26',
+          }
+
+          win_platforms = ["x64", "Win32"]
+          win_clang_archs = ["x64"] #, "x86"] github no longer supports x86 clang-cl
+
+          gcc_map = {
+            11: 'ubuntu-latest', 
+            12: 'ubuntu-latest', 
+            13: 'ubuntu-latest',
+            14: 'ubuntu-24.04'
+          }
+          gcc_cont_map = {
+            15: 'gcc:15.1',
+            16: 'gcc:16.1'
+          }
+          clang_map = {
+            13: 'ubuntu-22.04', 
+            14: 'ubuntu-22.04', 
+            15: 'ubuntu-22.04', 
+            16: 'ubuntu-22.04',
+            17: 'ubuntu-latest', 
+            18: 'ubuntu-latest', 
+            19: 'ubuntu-latest', 
+            20: 'ubuntu-latest',
+            21: 'ubuntu-latest',
+            22: 'ubuntu-latest'
+          }
+          emscripten_versions = [
+            '3.1.70'
+          ]
+
+          hosts = []
+          containers=[]
+          emscriptens=[]
+
+          #macOS
+          for cxx_standard in cxx_standards:
+            for xcode, runon in macos_map.items():
+              hosts.append({'os': runon, 'version': xcode, 'cxx_standard': cxx_standard, 'jobname': f'macOS - Xcode{xcode} - C++{cxx_standard}'})
+          
+          #windows amd
+          for cxx_standard in cxx_standards:
+            for platform in win_platforms:
+              hosts.append({'os': 'windows-latest', 'platform': platform, 'cxx_standard': cxx_standard, 'jobname': f'Windows - {platform} - C++{cxx_standard}'})
+
+          #windows arm
+          for cxx_standard in cxx_standards:
+            hosts.append({'os': 'windows-11-arm', 'cxx_standard': cxx_standard, 'jobname': f'Windows - arm64 - C++{cxx_standard}'})
+
+              
+          for cxx_standard in cxx_standards:
+            for arch in win_clang_archs:
+              hosts.append({'os': 'windows-latest', 'arch': arch, 'compiler': 'clang-cl', 'cxx_standard': cxx_standard, 'jobname': f'Windows - clang - {arch} - C++{cxx_standard}'})
+          
+          #gcc hosts
+          for gcc, runon in gcc_map.items():
+            for cxx_standard in cxx_standards:
+              if gcc < 13 and cxx_standard == 23:
+                continue
+              hosts.append({'os': runon, 'compiler': 'gcc', 'version': gcc, 'cxx_standard': cxx_standard,
+                            'jobname': f'Linux - GCC{gcc} - C++{cxx_standard}'})
+
+          #gcc containers
+          for gcc, container in gcc_cont_map.items():
+            for cxx_standard in cxx_standards:
+              if gcc < 13 and cxx_standard == 23:
+                continue
+              containers.append({'container': container, 'cxx_standard': cxx_standard,
+                                 'jobname': f'Linux - GCC{gcc} - C++{cxx_standard}'})
+
+
+          #clang
+          for clang, runon in clang_map.items():
+            for cxx_standard in cxx_standards:
+              if clang < 18 and cxx_standard == 23:
+                  continue
+              hosts.append({'os': runon, 'compiler': 'clang', 'version': clang, 'cxx_standard': cxx_standard,
+                            'jobname': f'Linux - Clang{clang} - C++{cxx_standard}'})
+
+          #emscripten
+          for emscripten in emscripten_versions:
+            for cxx_standard in cxx_standards:
+              emscriptens.append({'version': emscripten, 'cxx_standard': cxx_standard,
+                                  'jobname': f'Emscripten - {emscripten} - C++{cxx_standard}'})
+
+          with open(os.environ['GITHUB_OUTPUT'], 'w') as env:
+            print('hosts=' + json.dumps(hosts), file=env) 
+            print('containers=' + json.dumps(containers), file=env) 
+            print('emscriptens=' + json.dumps(emscriptens), file=env) 
+  
+  local:
+    needs: define-matrix
+    name: ${{ matrix.jobname }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.define-matrix.outputs.hosts) }}
+    
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v6
+
+    - name: System Setup
+      shell: bash
+      run: |
+        if [[ '${{ matrix.os }}' == ubuntu-* ]]; then
+          if [[ '${{ matrix.compiler }}' == 'clang' ]]; then
+            wget https://apt.llvm.org/llvm.sh
+            chmod u+x llvm.sh
+            sudo ./llvm.sh ${{ matrix.version }} 
+            sudo apt-get install -y clang-tools-${{ matrix.version }} libc++-${{ matrix.version }}-dev libc++abi-${{ matrix.version }}-dev
+            echo "CC=clang-${{ matrix.version }}" >> $GITHUB_ENV
+            echo "CXX=clang++-${{ matrix.version }}" >> $GITHUB_ENV
+            echo "CXXFLAGS=-stdlib=libc++" >> $GITHUB_ENV
+          fi
+
+          if [[ '${{ matrix.compiler }}' == 'gcc' ]]; then
+            sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
+            sudo apt-get update
+            sudo apt-get install -y gcc-${{ matrix.version }} g++-${{ matrix.version }}
+            echo "CC=gcc-${{ matrix.version }}" >> $GITHUB_ENV
+            echo "CXX=g++-${{ matrix.version }}" >> $GITHUB_ENV
+          fi
+        fi
+
+        if [[ '${{ matrix.os }}' == macos-* ]]; then
+            echo "DEVELOPER_DIR=/Applications/Xcode_${{ matrix.version }}.app" >> $GITHUB_ENV
+        fi
+
+        if [[ '${{ matrix.os }}' == windows-latest ]]; then
+            if [[ '${{ matrix.compiler }}' != '' ]]; then
+                VSROOT=`"/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -property installationPath`
+                if [[ '${{ matrix.arch }}' == "x64" ]]; then
+                    VCPREFIX="$VSROOT\\VC\\Tools\\Llvm\\x64\\bin"
+                else
+                    VCPREFIX="$VSROOT\\VC\\Tools\\Llvm\\bin"
+                fi
+                echo "CC=$VCPREFIX\\${{ matrix.compiler }}" >> $GITHUB_ENV
+                echo "CXX=$VCPREFIX\\${{ matrix.compiler }}" >> $GITHUB_ENV
+                echo "CMAKE_GENERATOR=Ninja" >> $GITHUB_ENV
+            fi
+        fi
+
+    - name: Configure
+      shell: bash
+      run: |
+          export EXTRA_FLAGS="-DCMAKE_CXX_STANDARD=${{ matrix.cxx_standard }} -DCMAKE_CXX_STANDARD_REQUIRED=ON"
+          if [[ '${{ matrix.platform }}' != "" ]]; then
+              export EXTRA_FLAGS="$EXTRA_FLAGS -DCMAKE_GENERATOR_PLATFORM=${{ matrix.platform }}"
+          fi
+          cmake -S . -B out $EXTRA_FLAGS -DCMAKE_BUILD_TYPE=RelWithDebInfo 
+
+    - name: Build
+      run: cmake --build out --config RelWithDebInfo --target tests
+
+    - name: Test
+      run: ctest --test-dir out -C RelWithDebInfo --output-on-failure -VV 
+
+  container:
+    needs: define-matrix
+    name: ${{ matrix.jobname }}
+    runs-on: ubuntu-latest
+    container: ${{ matrix.container }}
+    strategy:
+      fail-fast: false
+      matrix: 
+        include: ${{ fromJSON(needs.define-matrix.outputs.containers) }}
+    
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v6
+
+    - name: System Setup
+      shell: bash
+      run: |
+        apt-get update 
+        apt-get install -y ninja-build cmake
+        
+    - name: Configure
+      shell: bash
+      run: |
+        export EXTRA_FLAGS="-DCMAKE_CXX_STANDARD=${{ matrix.cxx_standard }} -DCMAKE_CXX_STANDARD_REQUIRED=ON"
+        cmake -S . -B out $EXTRA_FLAGS -DCMAKE_BUILD_TYPE=RelWithDebInfo 
+  
+    - name: Build
+      shell: bash
+      run: cmake --build out --config RelWithDebInfo --target tests
+
+    - name: Test
+      shell: bash
+      run: ctest --test-dir out -C RelWithDebInfo --output-on-failure -VV 
+
+  mingw:
+    runs-on: windows-latest
+
+    defaults:
+      run:
+        shell: msys2 {0}
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v6
+
+    - name: Setup MSYS2
+      uses: msys2/setup-msys2@v2
+      with:
+        msystem: UCRT64
+        update: true
+        install: >-
+          mingw-w64-ucrt-x86_64-gcc
+          mingw-w64-ucrt-x86_64-cmake
+          mingw-w64-ucrt-x86_64-ninja
+
+    - name: Configure
+      run: cmake -G "Ninja" -S . -B out -DCMAKE_BUILD_TYPE=RelWithDebInfo
+
+    - name: Build
+      run: cmake --build out --config RelWithDebInfo --target tests
+
+    - name: Test
+      run: ctest --test-dir out -C RelWithDebInfo --output-on-failure -VV
+
+  cygwin:
+    runs-on: windows-latest
+    
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v6
+
+    - name: Install Cygwin
+      uses: egor-tensin/setup-cygwin@v4
+      with:
+        packages: cmake ninja gcc-g++ cygwin-devel
+
+    - name: Configure
+      shell: C:\tools\cygwin\bin\bash.exe --login --norc -eo pipefail -o igncr '{0}'
+      run: |
+          cd ${GITHUB_WORKSPACE}
+          cmake -GNinja -S . -B out -DCMAKE_BUILD_TYPE=RelWithDebInfo 
+
+    - name: Build
+      shell: C:\tools\cygwin\bin\bash.exe --login --norc -eo pipefail -o igncr '{0}'
+      run: |
+          cd ${GITHUB_WORKSPACE}
+          cmake --build out --config RelWithDebInfo --target tests
+
+    - name: Test
+      shell: C:\tools\cygwin\bin\bash.exe --login --norc -eo pipefail -o igncr '{0}'
+      run: |
+          cd ${GITHUB_WORKSPACE}
+          ctest --test-dir out -C RelWithDebInfo --output-on-failure -VV 
+
+  big-endian:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v6
+
+    - name: Setup
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y ninja-build gcc-powerpc-linux-gnu g++-powerpc-linux-gnu qemu-user-binfmt
+
+    - name: Configure
+      run: |
+        export CC=powerpc-linux-gnu-gcc
+        export CXX=powerpc-linux-gnu-g++
+        export QEMU_LD_PREFIX=/usr/powerpc-linux-gnu/
+        cmake -GNinja -S . -B out -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_SYSTEM_PROCESSOR=powerpc
+
+    - name: Build
+      shell: bash
+      run: |
+        export QEMU_LD_PREFIX=/usr/powerpc-linux-gnu/
+        cmake --build out --config RelWithDebInfo --target tests
+
+    - name: Test
+      shell: bash
+      run: |
+        export QEMU_LD_PREFIX=/usr/powerpc-linux-gnu/
+        ctest --test-dir out -C RelWithDebInfo --output-on-failure -VV 
+
+  android:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [27.2.12479018]
+        api: [21, 30]    
+        arch: [x86_64]
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v6
+
+    - name: Enable KVM
+      run: |
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --name-match=kvm
+
+    - name: AVD cache
+      uses: actions/cache@v5
+      id: avd-cache
+      with:
+        path: |
+          ~/.android/avd/*
+          ~/.android/adb*
+        key: avd-${{ matrix.version }}-${{ matrix.arch }}-${{ matrix.api }}
+
+    - name: Create AVD and generate snapshot for caching
+      if: steps.avd-cache.outputs.cache-hit != 'true'
+      uses: reactivecircus/android-emulator-runner@v2
+      with:
+        api-level: ${{ matrix.api }}
+        arch: ${{matrix.arch}}
+        target: google_apis
+        ndk: ${{ matrix.version }}
+        force-avd-creation: false
+        emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-metrics
+        disable-animations: false
+        script: echo "Generated AVD snapshot for caching."
+
+    - name: Run tests
+      uses: reactivecircus/android-emulator-runner@v2
+      with:
+        api-level: ${{ matrix.api }}
+        arch: ${{matrix.arch}}
+        target: google_apis
+        ndk: ${{ matrix.version }}
+        force-avd-creation: false
+        emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-metrics
+        disable-animations: true
+        script: |
+            cmake -S . -B out -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_TOOLCHAIN_FILE:FILEPATH=$ANDROID_SDK_ROOT/ndk/${{ matrix.version }}/build/cmake/android.toolchain.cmake -DANDROID_ABI:STRING=${{ matrix.arch }} -DANDROID_PLATFORM:STRING=${{ matrix.api }} -DANDROID_STL:STRING=c++_static
+            cmake --build out --config RelWithDebInfo --target tests
+            ctest --test-dir out -C RelWithDebInfo --output-on-failure -VV 
+            killall -INT crashpad_handler || true
+
+  emscripten:
+    needs: define-matrix
+    name: ${{ matrix.jobname }}
+    runs-on: ubuntu-latest
+    container: emscripten/emsdk:${{ matrix.version }}
+    strategy:
+      fail-fast: false
+      matrix: 
+        include: ${{ fromJSON(needs.define-matrix.outputs.emscriptens) }}
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v6
+
+    - name: Install pre-requisites
+      run: |
+        apt-get update
+        apt-get install -y ninja-build
+        
+        export CMAKE_VERSION=3.27.1
+        wget https://github.com/Kitware/CMake/releases/download/v${CMAKE_VERSION}/cmake-${CMAKE_VERSION}-Linux-x86_64.sh \
+          -q -O /tmp/cmake-install.sh \
+        && chmod u+x /tmp/cmake-install.sh \
+        && /tmp/cmake-install.sh --skip-license --prefix=/usr \
+        rm -f /tmp/cmake-install.sh
+
+    - name: Configure
+      shell: bash
+      run: |
+        export EXTRA_FLAGS="-DCMAKE_CXX_STANDARD=${{ matrix.cxx_standard }} -DCMAKE_CXX_STANDARD_REQUIRED=ON"
+        cmake -S . -B out $EXTRA_FLAGS -DCMAKE_TOOLCHAIN_FILE=$EMSDK/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake -DCMAKE_BUILD_TYPE=Release
+
+
+    - name: Build
+      shell: bash
+      run: cmake --build out --config Release --target tests
+
+    - name: Test
+      shell: bash
+      run: ctest --test-dir out -C Release --output-on-failure -VV 

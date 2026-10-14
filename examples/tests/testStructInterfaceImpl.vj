@@ -1,0 +1,62 @@
+// Test structural type checking for interface implementation
+// Structs should only satisfy interface constraints if they have impl blocks
+
+interface Drawable {
+    func draw() -> void;
+}
+
+interface Resizable {
+    func resize(width: int, height: int) -> void;
+}
+
+// Rectangle implements Drawable via impl block
+struct Rectangle {
+    width: int,
+    height: int
+}
+
+impl Drawable for Rectangle {
+    func draw() -> void {
+        // Drawing implementation
+    }
+}
+
+// Circle implements both Drawable and Resizable via separate impl blocks
+struct Circle {
+    radius: int
+}
+
+impl Drawable for Circle {
+    func draw() -> void {
+        // Drawing implementation
+    }
+}
+
+impl Resizable for Circle {
+    func resize(width: int, height: int) -> void {
+        // Resizing implementation
+    }
+}
+
+// Triangle does NOT implement any interface (no impl blocks)
+struct Triangle {
+    base: int,
+    height: int
+}
+
+// Generic container requiring Drawable constraint
+struct Container<T: Drawable> {
+    item: T
+}
+
+func main() -> void {
+    // Test 1: Rectangle implements Drawable via impl block - should work
+    let rectContainer: Container<Rectangle>;
+
+    // Test 2: Circle implements Drawable via impl block - should work
+    let circleContainer: Container<Circle>;
+
+    // Test 3: Triangle does NOT implement Drawable (no impl block)
+    // This should cause a constraint violation error:
+    // let triangleContainer: Container<Triangle>;  // ERROR: Triangle doesn't implement Drawable
+}

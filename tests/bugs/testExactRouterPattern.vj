@@ -1,0 +1,32 @@
+/// Regression: exact router patterns must survive router-to-radix conversion
+/// and remain searchable through the natural static route path.
+
+import string from "std/string";
+import json from "std/json";
+// Regression: exact router patterns must survive router-to-radix conversion.
+import { createRouter, addRouteFn } from "stdlib/express/router";
+import { radixSearch, routerToRadix } from "stdlib/express/radixRouter";
+import { Request } from "vj-express/request";
+import { Response } from "vj-express/response";
+
+func handleExact(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.serverId;
+}
+
+func main() -> int {
+    let router0 = createRouter();
+    let router1 = addRouteFn(router0, "GET", "/exact", handleExact);
+    let tree = routerToRadix(router1);
+    let hit = radixSearch(tree, "GET", "/exact");
+    let routes = json.objectGetArray(tree, "routes");
+    let firstRoute = routes[0];
+
+    assert(json.objectGetBool(hit, "matched"), "exact route search matches");
+    assert(json.objectGetString(firstRoute, "path") == "exact", "routerToRadix keeps normalized route path");
+    assert(json.objectGetString(firstRoute, "kind") == "static", "routerToRadix keeps static route kind");
+    assert(string.str(json.objectGetInt(tree, "route_count")) == "1", "routerToRadix route count stays one");
+    assert(json.stringifyValue(json.objectGet(hit, "params")) == "{}", "exact route search keeps empty params object");
+
+    return 0;
+}

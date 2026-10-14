@@ -1,0 +1,63 @@
+/// VJ Express - Hello World Example
+///
+/// A minimal Express-style web server demonstrating basic routing.
+///
+/// Usage:
+///   vj run examples/express/hello.vj
+///
+/// Then visit:
+///   http://localhost:3000/
+///   http://localhost:3000/hello
+///   http://localhost:3000/about
+
+import json from "std/json";
+import { App, Request, Response,
+    createApp, getRoute } from "vj-express/mod";
+import { enableCors, enableLogger } from "vj-express/appRoutes";
+import { run } from "vj-express/appServer";
+import { sendHtml, sendJson } from "vj-express/response";
+
+// ============================================================================
+// Route Handlers
+// ============================================================================
+
+/// Home page handler
+func handleHome(req: Request, res: Response) -> void {
+    sendHtml(res, "<html><body><h1>Welcome to VJ Express!</h1><p>A lightweight web framework for VJ.</p><ul><li><a href='/hello'>Hello</a></li><li><a href='/about'>About</a></li></ul></body></html>");
+}
+
+/// Hello endpoint
+func handleHello(req: Request, res: Response) -> void {
+    let body = json.object();
+    let _ = json.objectSet(body, "message", "Hello, World!");
+    sendJson(res, body);
+}
+
+/// About page
+func handleAbout(req: Request, res: Response) -> void {
+    sendHtml(res, "<html><body><h1>About</h1><p>VJ Express is a lightweight web framework inspired by Express.js.</p></body></html>");
+}
+
+func buildApp() -> App {
+    let app = createApp();
+    let app2 = enableLogger(app);
+    let app3 = enableCors(app2);
+    let app4 = getRoute(app3, "/", handleHome);
+    let app5 = getRoute(app4, "/hello", handleHello);
+    return getRoute(app5, "/about", handleAbout);
+}
+
+func main() -> void {
+    print("=== VJ Express - Hello World ===\n");
+
+    print("Routes:");
+    print("  GET /       -> handleHome");
+    print("  GET /hello  -> handleHello");
+    print("  GET /about  -> handleAbout");
+    print("");
+    print("Server listening at http://localhost:3000");
+    print("Press Ctrl+C to stop\n");
+    run(buildApp(), 3000);
+}
+
+main();

@@ -1,0 +1,109 @@
+import string from "std/string";
+import arrays from "std.array";
+
+struct Probe {
+    ok: bool,
+    body: string,
+    nextIndex: int,
+    errorCode: string,
+    errorMessage: string,
+    resolvedPath: string
+}
+
+struct ArrayProbe {
+    ok: bool,
+    items: [any],
+    nextIndex: int
+}
+
+func boolText(value: bool) -> string {
+    if value {
+        return "true";
+    }
+    return "false";
+}
+
+func leaf() -> Probe {
+    return Probe {
+        ok: true,
+        body: "leaf",
+        nextIndex: 7,
+        errorCode: "",
+        errorMessage: "",
+        resolvedPath: "<leaf>"
+    };
+}
+
+func wrap() -> Probe {
+    let result = leaf();
+    return Probe {
+        ok: result.ok,
+        body: result.body,
+        nextIndex: result.nextIndex + 1,
+        errorCode: result.errorCode,
+        errorMessage: result.errorMessage,
+        resolvedPath: result.resolvedPath
+    };
+}
+
+func recurse(limit: int, index: int) -> Probe {
+    if index >= limit {
+        return Probe {
+            ok: true,
+            body: "done",
+            nextIndex: index,
+            errorCode: "",
+            errorMessage: "",
+            resolvedPath: "<done>"
+        };
+    }
+
+    let child = recurse(limit, index + 1);
+    return Probe {
+        ok: child.ok,
+        body: string.concat("x", child.body),
+        nextIndex: child.nextIndex,
+        errorCode: child.errorCode,
+        errorMessage: child.errorMessage,
+        resolvedPath: child.resolvedPath
+    };
+}
+
+func arrayLeaf() -> ArrayProbe {
+    let items = [];
+    items = arrays.push(items, "alpha");
+    items = arrays.push(items, "beta");
+    return ArrayProbe {
+        ok: true,
+        items: items,
+        nextIndex: 2
+    };
+}
+
+func arrayWrap() -> ArrayProbe {
+    let result = arrayLeaf();
+    return ArrayProbe {
+        ok: result.ok,
+        items: result.items,
+        nextIndex: result.nextIndex
+    };
+}
+
+func main() -> int {
+    let result = wrap();
+    print(string.concat("ok=", boolText(result.ok)));
+    print(string.concat("body=", result.body));
+    print(string.concat("next=", string.str(result.nextIndex)));
+    print("after");
+    let recursive = recurse(2, 0);
+    print(string.concat("recursive_ok=", boolText(recursive.ok)));
+    print(string.concat("recursive_body=", recursive.body));
+    print(string.concat("recursive_next=", string.str(recursive.nextIndex)));
+    print(string.concat("recursive_path=", recursive.resolvedPath));
+    let arrayResult = arrayWrap();
+    print(string.concat("array_ok=", boolText(arrayResult.ok)));
+    print(string.concat("array_len=", string.str(len(arrayResult.items))));
+    print(string.concat("array_0=", arrayResult.items[0]));
+    print(string.concat("array_1=", arrayResult.items[1]));
+    return 0;
+}

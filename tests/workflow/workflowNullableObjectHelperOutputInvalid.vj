@@ -1,0 +1,7 @@
+func makeObject(value: int) -> object? {
+    return {value: value};
+}
+
+func release() {
+    output selected from makeObject("wrong");
+}

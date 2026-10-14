@@ -1,0 +1,46 @@
+/// VJLANG-CWAVE-002: opt-in closeOnCancel vs default retain-on-cancel.
+import task from "std/task"
+import fs from "std/fs"
+import array from "std/array"
+
+func idleWork() -> int {
+    return 1
+}
+
+func main() {
+    let pathA = "/tmp/vj-cwave-close-a.txt"
+    let pathB = "/tmp/vj-cwave-close-b.txt"
+    let _ = fs.delete(pathA)
+    let _ = fs.delete(pathB)
+
+    let fileRetain = fs.open(pathA, "w")
+    let retainTask = task.spawn(idleWork)
+    if !task.cancel(retainTask) {
+        println("FAIL cancel retain")
+        return
+    }
+    let _ = task.pump(8)
+    if !fs.isOpen(fileRetain) {
+        println("FAIL default cancel closed file")
+        return
+    }
+    let _ = fs.close(fileRetain)
+
+    let fileClose = fs.open(pathB, "w")
+    let mut files: [any] = []
+    files = array.push(files, fileClose)
+    let closeTask = task.spawnOpts(idleWork, true, files)
+    if !task.cancel(closeTask) {
+        println("FAIL cancel close")
+        return
+    }
+    let _ = task.pump(8)
+    if fs.isOpen(fileClose) {
+        println("FAIL closeOnCancel left file open")
+        return
+    }
+
+    let _ = fs.delete(pathA)
+    let _ = fs.delete(pathB)
+    println("CLOSE_ON_CANCEL_OK")
+}

@@ -1,0 +1,6 @@
+activity consumeObject(value: object) effect local {
+}
+
+func release() {
+    consumeObject({orderId: 41, tags: [true, null]});
+}

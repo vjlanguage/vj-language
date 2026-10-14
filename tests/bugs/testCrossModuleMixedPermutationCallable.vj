@@ -1,0 +1,11 @@
+import { validatePermutation, makePermutation } from "./crossModuleMixedPermutationCallableHelper.vj";
+
+func main() -> int {
+    let direct: any = validatePermutation;
+    let captured: any = makePermutation(10);
+    assert(direct(2, "perm", 3.5, true) == 42,
+        "cross-module mixed direct callable must preserve argument permutation");
+    assert(captured(5, "perm", 3.5, true) == 15,
+        "cross-module mixed captured callable must preserve argument permutation");
+    return 0;
+}

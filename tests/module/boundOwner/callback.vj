@@ -1,0 +1,2 @@
+import { exposeCallback } from "../workstream2/callbackRefSupport";
+func main() -> int { let callback = exposeCallback(); return callback(); }

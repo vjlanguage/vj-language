@@ -1,0 +1,13 @@
+// Example module with exported functions
+
+export func foo() {
+    println("foo() from mymodule");
+}
+
+export func bar() {
+    println("bar() from mymodule");
+}
+
+export func baz() {
+    println("baz() from mymodule (imported as 'alias')");
+}

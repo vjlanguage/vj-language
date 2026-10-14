@@ -1,0 +1,17 @@
+// Simple test to verify constraint checking
+interface Comparable {
+    func compare(other: Comparable) -> int;
+}
+
+struct SortedBox<T: Comparable> {
+    value: T
+}
+
+func main() {
+    // This should work - int is Comparable
+    let intBox: SortedBox<int>;
+    println("SortedBox<int> works");
+    // This should FAIL - bool is NOT Comparable
+    let boolBox: SortedBox<bool>;
+    println("SortedBox<bool> works (should have failed!)");
+}

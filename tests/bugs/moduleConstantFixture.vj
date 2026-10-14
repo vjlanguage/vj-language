@@ -1,0 +1,3 @@
+export const ANSWER: int = 42
+
+export const RATIO: float = 3.5

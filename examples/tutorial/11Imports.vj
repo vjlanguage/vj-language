@@ -1,0 +1,19 @@
+// Example: Module imports in VJ Language
+// Demonstrates importing functions from modules
+
+import { sqrt, pow, abs } from "math";
+
+func main() {
+    // Using imported math functions
+    let a = sqrt(25.0);      // 5.0
+    let b = pow(2.0, 10.0);  // 1024.0
+    let c = abs(-99.0);      // 99.0
+    
+    println("sqrt(25) =", a);
+    println("pow(2, 10) =", b);
+    println("abs(-99) =", c);
+    
+    // Using them in expressions
+    let d = sqrt(pow(3.0, 2.0) + pow(4.0, 2.0));  // sqrt(9 + 16) = sqrt(25) = 5
+    println("sqrt(3^2 + 4^2) =", d);
+}

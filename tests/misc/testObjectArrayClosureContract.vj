@@ -1,0 +1,20 @@
+func main() -> int {
+    let offset = 5;
+    let callback = (value: int) => value + offset;
+    let payload = {
+        callback: callback,
+        callbacks: [callback],
+        nested: { callback: callback },
+    };
+
+    let fromObject = payload.callback;
+    assert(fromObject(2) == 7, "object field should preserve closure capture");
+
+    let fromArray = payload.callbacks[0];
+    assert(fromArray(3) == 8, "array field should preserve closure capture");
+
+    let fromNested = payload.nested.callback;
+    assert(fromNested(4) == 9, "nested object field should preserve closure capture");
+
+    return 0;
+}

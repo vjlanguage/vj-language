@@ -1,0 +1,32 @@
+import array from "std.array";
+import json from "std.json";
+import string from "std.string";
+
+func hasHeader(source: object, target: string) -> bool {
+    let keys = json.objectKeys(source);
+    mut index = array.len(keys);
+    while index > 0 {
+        let current = index - 1;
+        let key = array.getAt(keys, current);
+        if string.toLower(key) == target {
+            return true;
+        }
+        index = current;
+    }
+    return false;
+}
+
+func main() -> int {
+    let source = json.parseObject("{\"X-Custom\":1,\"content-type\":2}");
+    for i in 0..4000 {
+        assert(hasHeader(source, "x-custom"), "mixed case key matches");
+        assert(hasHeader(source, "missing") == false, "missing key does not match");
+    }
+    assert(json.objectRemove(source, "X-Custom"), "mutation removes key");
+    assert(hasHeader(source, "x-custom") == false, "mutation is visible");
+    let unicodeSource = json.parseObject("{\"Éx\":1}");
+    assert(hasHeader(unicodeSource, string.toLower("Éx")), "unicode key uses recovery path");
+    return 0;
+}
+
+main();

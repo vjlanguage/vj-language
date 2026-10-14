@@ -1,0 +1,12 @@
+activity explode() effect external;
+
+activity prepare() effect external;
+
+func release() {
+    foreach item in records:
+        parallel:
+            retry max 2:
+                wait for "approval";
+                explode();
+            prepare();
+}

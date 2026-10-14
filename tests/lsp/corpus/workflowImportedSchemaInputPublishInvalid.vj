@@ -1,0 +1,6 @@
+import { ImportedCustomer as Customer } from "./importedCustomerSchema"
+
+func release() {
+    input customer: Customer;
+    publish customer.missing as published;
+}

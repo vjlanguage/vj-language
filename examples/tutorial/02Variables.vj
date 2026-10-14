@@ -1,0 +1,70 @@
+/// @file 02Variables.vj
+/// @brief Variables, constants, and data types
+/// @category Basic Examples
+///
+/// This example demonstrates variable declarations, mutability,
+/// and the basic data types in VJ.
+func main() {
+    // === Immutable Variables (default) ===
+    // Use 'let' to declare variables
+    let x = 42;
+    // Type inferred as int
+    let pi = 3.14159;
+    // Type inferred as float
+    let name = "Alice";
+    // Type inferred as string
+    let active = true;
+    // Type inferred as bool
+    println("x = " + str(x));
+    println("pi = " + str(pi));
+    println("name = " + name);
+    println("active = " + str(active));
+    // === Mutable Variables ===
+    // Use 'let mut' for variables that can change
+    let mut counter = 0;
+    println("counter = " + str(counter));
+    counter = counter + 1;
+    println("counter = " + str(counter));
+    counter += 1;
+    // Compound assignment
+    println("counter = " + str(counter));
+    // === Explicit Type Annotations ===
+    let age: int = 25;
+    let temperature: float = 98.6;
+    let message: string = "Hello";
+    let flag: bool = false;
+    println("age: " + str(age));
+    println("temperature: " + str(temperature));
+    // === Number Formats ===
+    let decimal = 1_000_000;
+    // Underscores for readability
+    let hex = 0xFF;
+    // Hexadecimal
+    let binary = 0b1010;
+    // Binary
+    let octal = 0o755;
+    // Octal
+    println("decimal: " + str(decimal));
+    println("hex (0xFF): " + str(hex));
+    println("binary (0b1010): " + str(binary));
+    println("octal (0o755): " + str(octal));
+    // === Constants ===
+    // Constants are compile-time values
+    const maxSize = 100;
+    const appName = "MyApp";
+    const PI = 3.14159265359;
+    println("maxSize = " + str(maxSize));
+    println("appName = " + appName);
+    // === Multiple Variable Declaration ===
+    let a = 1;
+    let b = 2;
+    let c = 3;
+    println("a=" + str(a) + ", b=" + str(b) + ", c=" + str(c));
+    // === Shadowing ===
+    // You can redeclare a variable with the same name
+    let value = 10;
+    println("value = " + str(value));
+    let value = "ten";
+    // Shadows the previous 'value'
+    println("value = " + value);
+}

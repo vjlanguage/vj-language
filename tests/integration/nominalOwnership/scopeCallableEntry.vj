@@ -1,0 +1,18 @@
+import io from "std.io"
+mod utilities {
+    pub func seed() -> int { return 42 }
+    pub func choose(value: int) -> int { return value + 1 }
+    pub func choose(value: bool) -> int { if value { return 7 }; return 8 }
+    pub mod nested {
+        pub func number() -> int { return 9 }
+    }
+}
+func main() -> int {
+    let callback = utilities::seed
+    if callback() != 42 { io.print("SCOPE_CALLABLE_FAIL"); return -1 }
+    if utilities::choose(4) != 5 { io.print("SCOPE_CALLABLE_FAIL"); return -1 }
+    if utilities::choose(true) != 7 { io.print("SCOPE_CALLABLE_FAIL"); return -1 }
+    if utilities::nested::number() != 9 { io.print("SCOPE_CALLABLE_FAIL"); return -1 }
+    io.print("SCOPE_CALLABLE_PASS")
+    return 0
+}

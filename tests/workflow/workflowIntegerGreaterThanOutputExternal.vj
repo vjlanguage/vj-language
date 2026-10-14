@@ -1,0 +1,11 @@
+struct Payload {
+    value: int,
+}
+
+func makePayload() -> Payload {
+    return Payload { value: 5 };
+}
+
+func release() {
+    output result from makePayload().value > 3;
+}

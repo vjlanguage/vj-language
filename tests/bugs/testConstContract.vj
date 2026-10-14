@@ -1,0 +1,12 @@
+const UntypedLimit = 41;
+const TypedLimit: int = 1;
+const BaseLimit = 40;
+const DerivedLimit = BaseLimit + 2;
+
+func main() -> int {
+    const [left, right] = [20, 22]
+    assert(UntypedLimit + TypedLimit == 42, "const declarations should be initialized")
+    assert(DerivedLimit == 42, "const expressions may reference earlier constants")
+    assert(left + right == 42, "const destructuring should preserve binding kind")
+    return 0
+}

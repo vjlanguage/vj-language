@@ -1,0 +1,11 @@
+export struct ImportedMaybeBox<T> {
+    value: T?,
+}
+
+export func makeImportedMaybeBox() -> ImportedMaybeBox<int> {
+    return ImportedMaybeBox { value: 41 };
+}
+
+export func makeImportedEmptyMaybeBox() -> ImportedMaybeBox<int> {
+    return ImportedMaybeBox { value: null };
+}

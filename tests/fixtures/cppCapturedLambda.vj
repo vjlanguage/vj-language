@@ -1,0 +1,10 @@
+type Transform = func(int) -> int
+
+func makeTransform(offset: int) -> Transform {
+    return (value: int) => value + offset
+}
+
+func main() -> int {
+    let callback = makeTransform(2)
+    return callback(40)
+}

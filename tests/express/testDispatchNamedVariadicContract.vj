@@ -1,0 +1,33 @@
+/// Regression: named dispatch must preserve bytecode variadic flags when the
+/// VM reconstructs a handler from module/global function metadata.
+import array from "std.array"
+
+import dispatch from "std.dispatch"
+
+let mut lastPrefix = "";
+
+let mut lastCount = 0;
+
+export func collect(prefix: string, items: any...) -> void {
+    let typedItems: [any] = items as [any];
+    lastPrefix = prefix;
+    lastCount = array.len(typedItems);
+    if prefix == "direct" {
+        assert(array.getAt(typedItems, 0) == 1, "direct variadic call keeps first vararg");
+        assert(array.getAt(typedItems, 1) == 2, "direct variadic call keeps second vararg");
+    } else {
+        assert(array.getAt(typedItems, 0) == 11, "named variadic dispatch keeps first vararg");
+        assert(array.getAt(typedItems, 1) == 22, "named variadic dispatch keeps second vararg");
+    }
+}
+
+func main() -> int {
+    collect("direct", 1, 2);
+    assert(lastPrefix == "direct", "direct variadic call keeps first arg");
+    assert(lastCount == 2, "direct variadic call keeps vararg count");
+    let ok = dispatch.tryNamedCall3("collect", "prefix", 11, 22);
+    assert(ok, "named variadic dispatch returns true");
+    assert(lastPrefix == "prefix", "named variadic dispatch keeps first arg");
+    assert(lastCount == 2, "named variadic dispatch keeps vararg count");
+    return 0;
+}

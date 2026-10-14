@@ -1,0 +1,4 @@
+func release() {
+    input orderId: int;
+    artifact packaged from ({value: orderId}).missing;
+}

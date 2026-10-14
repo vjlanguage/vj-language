@@ -1,0 +1,16 @@
+struct GenericBox<T> {
+    value: T,
+
+    func operator+(self: GenericBox<T>, other: GenericBox<T>) -> GenericBox<T> {
+        return GenericBox { value: other.value }
+    }
+}
+
+func main() -> int {
+    let left: GenericBox<int> = GenericBox { value: 1 }
+    let right: GenericBox<int> = GenericBox { value: 42 }
+    let combined = left + right
+    assert(combined.value == 42,
+           "generic struct operator plus dispatches with the specialized type")
+    return 0
+}

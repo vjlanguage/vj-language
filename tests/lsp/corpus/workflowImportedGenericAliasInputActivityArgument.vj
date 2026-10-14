@@ -1,0 +1,12 @@
+import { ImportedEnvelopeAlias as EnvelopeAlias } from "./workflowImportedGenericAliasSchema"
+
+struct Order {
+    id: int,
+}
+
+activity consume(payload: EnvelopeAlias<Order>) effect external;
+
+func release() {
+    input payload: EnvelopeAlias<Order>;
+    consume(payload);
+}

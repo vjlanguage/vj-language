@@ -1,0 +1,13 @@
+struct MatrixEnvelope {
+    matrix: [[int]],
+}
+
+func makeMatrix() -> MatrixEnvelope {
+    return MatrixEnvelope { matrix: [[11, 12], [21, 22]] };
+}
+
+func release() {
+    input row: int;
+    input column: int;
+    output result from makeMatrix().matrix[row][column] + 1;
+}

@@ -1,0 +1,33 @@
+// Explicit test showing newline behavior
+func main() {
+    println("=== Testing newline behavior ===")
+    println("")
+    
+    println("Test 1: println() adds newline after text")
+    println("Line A")
+    println("Line B")
+    println("Line C")
+    println("")
+    
+    println("Test 2: print() does NOT add newline")
+    print("[Part1]")
+    print("[Part2]")
+    print("[Part3]")
+    println(" <- These three parts are on same line")
+    println("")
+    
+    println("Test 3: eprintln() adds newline to stderr")
+    eprintln("Stderr Line A")
+    eprintln("Stderr Line B")
+    eprintln("Stderr Line C")
+    println("")
+    
+    println("Test 4: eprint() does NOT add newline to stderr")
+    eprint("[StderrPart1]")
+    eprint("[StderrPart2]")
+    eprint("[StderrPart3]")
+    eprintln(" <- These three stderr parts are on same line")
+    println("")
+    
+    println("=== All newline tests passed! ===")
+}

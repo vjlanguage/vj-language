@@ -1,0 +1,17 @@
+activity mapValue(value: any) -> int effect external;
+
+activity mergeValues(left: int, right: int) -> int effect local {
+    return left;
+}
+
+activity consume(value: int) effect external;
+
+func release() {
+    map item in records as values:
+        mapValue(item);
+    reduce values with mergeValues as total
+    consume(total);
+    output result from total;
+    publish total as published;
+    artifact packaged from total;
+}

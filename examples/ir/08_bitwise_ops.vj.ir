@@ -1,0 +1,61 @@
+; Bitwise operations
+; Source: func is_power_of_two(x: i32) -> i1 {
+;   return x > 0 && (x & (x - 1)) == 0
+; }
+
+function i1 @is_power_of_two(i32 %x) {
+entry:
+    %is_positive = gt i32 %x, 0
+    %x_minus_1 = sub i32 %x, 1
+    %and_result = and i32 %x, %x_minus_1
+    %is_zero = eq i32 %and_result, 0
+    %result = land i1 %is_positive, %is_zero
+    ret i1 %result
+}
+
+; Source: func set_bit(x: i32, bit: i32) -> i32 {
+;   return x | (1 << bit)
+; }
+
+function i32 @set_bit(i32 %x, i32 %bit) {
+entry:
+    %mask = shl i32 1, %bit
+    %result = or i32 %x, %mask
+    ret i32 %result
+}
+
+; Source: func clear_bit(x: i32, bit: i32) -> i32 {
+;   return x & ~(1 << bit)
+; }
+
+function i32 @clear_bit(i32 %x, i32 %bit) {
+entry:
+    %mask = shl i32 1, %bit
+    %inverted_mask = not i32 %mask
+    %result = and i32 %x, %inverted_mask
+    ret i32 %result
+}
+
+; Source: func toggle_bit(x: i32, bit: i32) -> i32 {
+;   return x ^ (1 << bit)
+; }
+
+function i32 @toggle_bit(i32 %x, i32 %bit) {
+entry:
+    %mask = shl i32 1, %bit
+    %result = xor i32 %x, %mask
+    ret i32 %result
+}
+
+; Source: func rotate_left(x: i32, n: i32) -> i32 {
+;   return (x << n) | (x >> (32 - n))
+; }
+
+function i32 @rotate_left(i32 %x, i32 %n) {
+entry:
+    %left_part = shl i32 %x, %n
+    %shift_amount = sub i32 32, %n
+    %right_part = shr i32 %x, %shift_amount
+    %result = or i32 %left_part, %right_part
+    ret i32 %result
+}

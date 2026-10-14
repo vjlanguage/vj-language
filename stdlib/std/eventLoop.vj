@@ -1,0 +1,44 @@
+/// Event-loop scheduling helpers (Node.js-aligned).
+///
+/// Exposes nextTick, queueMicrotask, setTimeout, setImmediate, and drain.
+/// Module name is `eventLoop` (not `async`) because `async` is a language keyword.
+
+/// Node `process.nextTick` — drains before Promise / queueMicrotask jobs.
+export func nextTick(work: any) -> bool {
+    return _next_tick(work)
+}
+
+/// Schedule `work` on the microtask / Promise-jobs queue (Node queueMicrotask).
+export func queueMicrotask(work: any) -> bool {
+    return _queue_microtask(work)
+}
+
+/// Node `setTimeout` — libuv timers phase macrotask.
+export func setTimeout(work: any, delayMs: int) -> bool {
+    return _event_loop_set_timeout(work, delayMs)
+}
+
+/// Node `setImmediate` — libuv check phase macrotask.
+export func setImmediate(work: any) -> bool {
+    return _event_loop_set_immediate(work)
+}
+
+/// Drain nextTick then microtasks (one queue-checkpoint turn). Returns jobs run.
+export func drainOnce() -> int {
+    return _event_loop_drain_once()
+}
+
+/// Owner drain: queue checkpoints + libuv until idle (Node-shaped).
+export func drainUntilIdle() -> int {
+    return _event_loop_drain_until_idle()
+}
+
+/// Pending nextTick count (diagnostics / tests).
+export func nextTickPending() -> int {
+    return _event_loop_next_tick_pending()
+}
+
+/// Pending microtask count (diagnostics / tests).
+export func microtaskPending() -> int {
+    return _event_loop_microtask_pending()
+}

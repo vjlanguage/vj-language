@@ -1,0 +1,108 @@
+/// Regression fixture: inline app-aware template rendering inside an aggregate-style
+/// module should preserve imported getter/config semantics.
+
+import {
+    App as _App,
+    createApp as _createApp,
+    setViewsDir as _setViewsDir,
+    setViewExtension as _setViewExtension,
+    setViewCacheEnabled as _setViewCacheEnabled,
+    setAppLocal as _setAppLocal,
+    getViewsDir as _getViewsDir,
+    getViewExtension as _getViewExtension,
+    isViewCacheEnabled as _isViewCacheEnabled
+} from "vj-express/app";
+
+import {
+    Response as _Response,
+    createResponse as _createResponse,
+    setLocal as _setLocal,
+    sendHtml as _sendHtml,
+    headersSent as _headersSent
+} from "vj-express/response";
+
+import {
+    TemplateConfig as _TemplateConfig,
+    TemplateRenderResult as _TemplateRenderResult,
+    templateComposeDataValue as _templateComposeDataValue,
+    templateRenderFileResult as _templateRenderFileResult
+} from "vj-express/template";
+
+export type App = _App;
+export type Response = _Response;
+export type TemplateConfig = _TemplateConfig;
+export type TemplateRenderResult = _TemplateRenderResult;
+
+export func createApp() -> App {
+    return _createApp();
+}
+
+export func setViewsDir(app: App, dir: string) -> App {
+    return _setViewsDir(app, dir);
+}
+
+export func setViewExtension(app: App, extension: string) -> App {
+    return _setViewExtension(app, extension);
+}
+
+export func setViewCacheEnabled(app: App, enabled: bool) -> App {
+    return _setViewCacheEnabled(app, enabled);
+}
+
+export func setAppLocal(app: App, key: string, value: string) -> App {
+    return _setAppLocal(app, key, value);
+}
+
+export func createResponse(connId: int, serverId: int) -> Response {
+    return _createResponse(connId, serverId);
+}
+
+export func setLocal(res: Response, key: string, value: string) -> Response {
+    return _setLocal(res, key, value);
+}
+
+func appTemplateConfig(app: App) -> TemplateConfig {
+    return TemplateConfig {
+        cacheEnabled: _isViewCacheEnabled(app),
+        templatesDir: _getViewsDir(app),
+        extension: _getViewExtension(app)
+    };
+}
+
+func responseAlreadySentResult() -> TemplateRenderResult {
+    return TemplateRenderResult {
+        ok: false,
+        body: "",
+        errorCode: "RESPONSE_ALREADY_SENT",
+        errorMessage: "response already sent",
+        resolvedPath: ""
+    };
+}
+
+func responseSendFailedResult(message: string, resolvedPath: string) -> TemplateRenderResult {
+    return TemplateRenderResult {
+        ok: false,
+        body: "",
+        errorCode: "RESPONSE_SEND_FAILED",
+        errorMessage: message,
+        resolvedPath: resolvedPath
+    };
+}
+
+export func appTemplateResultInline(app: App, res: Response, templateName: string, data: string) -> TemplateRenderResult {
+    if _headersSent(res) {
+        return responseAlreadySentResult();
+    }
+
+    let mergedData = _templateComposeDataValue(app.locals, res.locals, data);
+    let result = _templateRenderFileResult(appTemplateConfig(app), templateName, mergedData);
+    if !result.ok {
+        return result;
+    }
+
+    if !_sendHtml(res, result.body) {
+        return responseSendFailedResult("failed to send rendered template response", result.resolvedPath);
+    }
+
+    return result;
+}

@@ -1,0 +1,53 @@
+/// DB async result to typed-state regression probe.
+
+import db from "std.db";
+import eventLoop from "std.eventLoop";
+import promise from "std.promise";
+import task from "std.task";
+
+struct State {
+    status: string,
+    ready: bool,
+}
+
+async func readState(conn: int) -> State {
+    let queryTask: any = db.queryAsync(conn, "SELECT 1");
+    let resultValue: any = await queryTask;
+    let result = resultValue as int;
+    let ready = result >= 0 && db.next(result);
+    if ready {
+        let value = db.getInt(result, 0);
+        db.resultFree(result);
+        task.close(queryTask);
+        let secondTask: any = db.queryAsync(conn, "SELECT 1");
+        let secondValue: any = await secondTask;
+        let second = secondValue as int;
+        let secondReady = second >= 0 && db.next(second);
+        let secondValueInt = secondReady ? db.getInt(second, 0) : 0;
+        if second >= 0 { db.resultFree(second); }
+        task.close(secondTask);
+        let allReady = value == 1 && secondReady && secondValueInt == 1;
+        return State { status: allReady ? "ok" : "error", ready: allReady };
+    }
+    if result >= 0 { db.resultFree(result); }
+    task.close(queryTask);
+    return State { status: "error", ready: false };
+}
+
+async func probe(conn: int) -> bool {
+    let state = await readState(conn);
+    let ok = state.status == "ok";
+    return ok && state.ready;
+}
+
+func main() -> int {
+    let conn = db.connect("sqlite:/tmp/vj-db-async-typed-state-probe.sqlite");
+    assert(conn >= 0, "database connection must open");
+    let result = probe(conn);
+    assert(promise.isPromise(result), "probe must return a Promise");
+    eventLoop.drainUntilIdle();
+    assert((promise.result(result) as bool), "DB async typed state must remain correct");
+    db.close(conn);
+    println("DB_ASYNC_TYPED_STATE_OK");
+    return 0;
+}

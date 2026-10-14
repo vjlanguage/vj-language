@@ -1,0 +1,28 @@
+import string from "std.string";
+import { MarkdownRenderResult } from "vjblog/src/services/markdownTemplateSupport";
+import markdownTemplateSupport from "vjblog/src/services/markdownTemplateSupport";
+import attributeSupport from "vjblog/src/services/markdownHtmlAttributeSupport";
+import sliceSupport from "vjblog/src/services/markdownHtmlSliceSupport";
+
+func isHttpUrl(url: string) -> bool {
+    return string.startsWith(url, "http://") || string.startsWith(url, "https://");
+}
+
+func rewriteImageSlice(image: object) -> MarkdownRenderResult {
+    let openingTag = sliceSupport.sliceOpeningTag(image);
+    let srcValue = attributeSupport.openingTagAttributeValue(openingTag, "src");
+    if string.len(srcValue) == 0 || attributeSupport.openingTagHasAttribute(openingTag, "loading=") || attributeSupport.openingTagHasAttribute(openingTag, "decoding=") || attributeSupport.openingTagHasAttribute(openingTag, "referrerpolicy=") {
+        return markdownTemplateSupport.emptyResult("markdownImageTag");
+    }
+    let titleAttr = attributeSupport.openingTagAttributeValue(openingTag, "title");
+    return markdownTemplateSupport.renderMarkdownImageTagResult(
+        srcValue,
+        attributeSupport.openingTagAttributeValue(openingTag, "alt"),
+        titleAttr,
+        isHttpUrl(srcValue)
+    );
+}
+
+export func applyImageAttrs(html: string) -> string {
+    return sliceSupport.rewriteOpeningTagSlices(html, "img", rewriteImageSlice);
+}

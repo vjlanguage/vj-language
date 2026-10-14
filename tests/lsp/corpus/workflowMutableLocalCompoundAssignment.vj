@@ -1,0 +1,11 @@
+func makeInitialValue() -> int {
+    return 5;
+}
+
+func release() {
+    let mut value = makeInitialValue();
+    value += 2;
+    output result from value;
+    publish value as published;
+    artifact packaged from value;
+}

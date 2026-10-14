@@ -1,0 +1,16 @@
+/// F-Q5-01: explicit drainOnce runs pending microtasks (Q5 still open until libuv).
+
+import eventLoop from "std.eventLoop";
+
+func main() -> int {
+    let ok = eventLoop.queueMicrotask(() => {
+        println("DRAINED");
+    });
+    assert(ok, "queueMicrotask must succeed");
+    assert(eventLoop.microtaskPending() == 1, "one microtask must be pending");
+    let ran = eventLoop.drainOnce();
+    assert(ran == 1, "drainOnce must run exactly one microtask");
+    assert(eventLoop.microtaskPending() == 0, "queue must be empty after drain");
+    println("EVENT_LOOP_DRAIN_ONCE_OK");
+    return 0;
+}

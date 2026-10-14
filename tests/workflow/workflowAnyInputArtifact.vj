@@ -1,0 +1,4 @@
+func release() {
+    input payload: any;
+    artifact packaged from payload;
+}

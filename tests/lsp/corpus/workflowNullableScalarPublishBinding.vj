@@ -1,0 +1,4 @@
+func release() {
+    input value: int?;
+    publish value as published;
+}

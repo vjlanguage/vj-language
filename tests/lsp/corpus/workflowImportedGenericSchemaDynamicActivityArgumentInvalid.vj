@@ -1,0 +1,16 @@
+import { ImportedEnvelope as Envelope } from "./workflowImportedGenericSchema"
+
+struct Order {
+    id: int,
+}
+
+func makeEnvelope() -> Envelope<Order> {
+    return Envelope { value: Order { id: "wrong" }, history: [Order { id: 42 }] };
+}
+
+activity consume(value: Order) effect external;
+
+func release() {
+    input position: int;
+    consume() with (makeEnvelope().history[position]);
+}

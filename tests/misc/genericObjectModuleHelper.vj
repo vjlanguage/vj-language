@@ -1,0 +1,13 @@
+import json from "std.json"
+
+export func identity<T>(value: T) -> T {
+    return value
+}
+
+export func wrap<T>(value: T) -> any {
+    return { payload: value }
+}
+
+export func roundTrip<T>(value: T) -> any {
+    return json.parseValue(json.stringifyValue(value))
+}

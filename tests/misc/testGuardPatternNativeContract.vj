@@ -1,0 +1,43 @@
+enum GuardSignal {
+    Value(int),
+    Empty,
+}
+
+func main() -> int {
+    let scalar = match 6 {
+        value if value > 3 && value < 8 => value,
+        _ => 0,
+    }
+    let fallback = match 2 {
+        value if value > 3 => -1,
+        value if value == 2 => value + 10,
+        _ => 0,
+    }
+    let array = match [2, 7] {
+        [head, tail] if head + tail == 9 => tail,
+        _ => 0,
+    }
+    let variant = match GuardSignal::Value(5) {
+        GuardSignal::Value(value) if value >= 5 => value + 1,
+        GuardSignal::Value(_) => 0,
+        GuardSignal::Empty => -1,
+        _ => -2,
+    }
+    let range = match 6 {
+        1..=10 if 6 > 5 => 20,
+        _ => 0,
+    }
+    let failed = match GuardSignal::Value(2) {
+        GuardSignal::Value(value) if value > 4 => -1,
+        GuardSignal::Value(value) if value == 2 => value + 3,
+        _ => 0,
+    }
+
+    assert(scalar == 6, "guard can read scalar pattern bindings")
+    assert(fallback == 12, "failed guard continues to the next arm")
+    assert(array == 7, "guard can read nested array bindings")
+    assert(variant == 6, "guard can read variant payload bindings")
+    assert(range == 20, "range pattern composes with a boolean guard")
+    assert(failed == 5, "failed variant guard preserves later-arm matching")
+    return 0
+}

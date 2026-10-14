@@ -1,0 +1,4 @@
+func release() {
+    input message: string;
+    output result from message;
+}

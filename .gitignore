@@ -1,0 +1,207 @@
+# Build artifacts (specific paths to avoid catching source directories)
+/build/*
+/tests/build/*.o
+/tests/build/*.a
+/tests/build/*.exe
+/tests/build/bin/
+/tests/build/lib/
+/tools/coverage/
+!/src/vendor/*.h
+!/src/vendor/*.c
+*.o
+*.obj
+*.a
+*.so
+*.dylib
+*.dll
+*.exe
+
+# But keep source files in src/build/ and tests/build/
+!src/build/
+!tests/build/*.c
+!tests/build/*.h
+
+# Zig build system
+zig-cache/
+zig-out/
+.zig-cache/
+/.zig-cache-*/
+.docker-cache/
+
+# Keep source-owned Zig build modules while ignoring generated build output.
+/build/*
+!/build/*.zig
+!/build/tests/
+/build/tests/*
+!/build/tests/*.zig
+
+# Generated CMake files; retain project-owned provider recipes.
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+*.cmake
+!CMakeLists.txt
+!/engine/cpp/cmake/*.cmake
+!/src/vendor/zstd/build/cmake/CMakeModules/*.cmake
+
+# IDE
+.vscode/
+.idea/
+compile_commands.json
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Compiled output
+/bin/
+lib/
+dist/
+
+# Target-specific release vendor archives are generated build outputs.
+/.zig-cache/vj-release-targets/
+# Ignore legacy local copies left by older build scripts; the build no longer
+# reads this directory and it must never become tracked source.
+/src/vendor/release-targets/
+# cmark-gfm configuration headers are generated into the Zig build cache.
+/src/vendor/cmark-gfm-generated/
+
+# zstd is vendored source, not a generated top-level lib/ output directory.
+!/src/vendor/zstd/lib/
+!/src/vendor/zstd/lib/**
+
+# Stray test/debug executables in root (common patterns)
+/test_
+/debug_
+/a.out
+/main
+/a.wasm
+/a.wat
+
+# VJ wasm host runner (Rust) build artifacts
+tools/vj_wasm_runner/target/
+
+# Greenfield compiler/runtime build output
+/engine/target/
+
+# But keep vscode-vj bin source files
+!vscode-vj/bin/
+
+# Testing
+*.gcov
+*.gcda
+*.gcno
+coverage/
+!tools/coverage/
+test_results/
+
+# Benchmarks
+benchmarks/results/
+# Note: benchmarks/baseline.json is tracked for regression testing
+
+# Documentation build (Doxygen)
+docs/_build/
+docs/html/
+docs/latex/
+docs/generated/
+
+# Logs
+*.log
+scripts/loop_runtime/
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+
+# Package management
+# vendor/
+# third_party/
+
+# Debug files
+*.dSYM/
+*.pdb
+
+# Profiling
+*.prof
+callgrind.out.*
+perf.data
+
+# Editor backups
+*.bak
+*.orig
+
+# Python (for build scripts)
+__pycache__/
+*.pyc
+*.pyo
+.Python
+venv/
+.venv/
+
+# Environment Configuration
+# Machine-specific configuration should not be committed
+.env
+.env.local
+# Keep .env.example as a template for team members
+
+# vjblog deployment state is runtime-owned and must never enter a source or
+# release artifact. Static admin assets remain versioned under media/admin/.
+/vjblog/data/
+/vjblog/media/uploads/
+/vjblog/media/derived/
+/vjblog/.env
+/vjblog/.env.*
+!/vjblog/.env.example
+
+# Node (for tooling)
+node_modules/
+*.tsbuildinfo
+npm-debug.log
+
+# Gradle cache directories (can appear in vendored deps)
+.gradle/
+third_party/vendor/fmt/support/.cxx/
+
+# OS specific
+Thumbs.db
+Desktop.ini
+
+# extension artifacts
+*.vsix
+
+## exclude
+
+!/tests/coverage/
+!/tests/build/
+
+# ignore vj cache files
+.vj-cache/
+.benchmark-native/
+.vj*
+.stage*
+
+# Local dependency/build caches and bytecode dumps (do not track)
+.cache/
+*.vjbc
+
+# Runtime state, compiler-service sockets, and generated run caches
+.compiler-service/
+.vj-run-cache/
+/vjblog/runtime/
+
+# Local databases and SQLite sidecar files
+/data/*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# VJ compiled images and generated manifests
+*.vjimg
+*.vjimg.manifest
+*.vjmanifest
+
+# VJ binary feedback and semantic interface artifacts
+*.vjfb
+*.vjsi

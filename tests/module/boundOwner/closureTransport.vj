@@ -1,0 +1,12 @@
+func forwardCallback(callback: func(int) -> int) -> func(int) -> int {
+    return callback;
+}
+func ignoreCallback(callback: func(int) -> int) -> int {
+    return 3;
+}
+func main() -> int {
+    let offset = 7;
+    let callback = (value: int) => value + offset;
+    let forwarded = forwardCallback(callback);
+    return forwarded(5) + ignoreCallback(callback);
+}

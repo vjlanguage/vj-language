@@ -1,0 +1,16 @@
+/// Positive contract: imported interface receiver dispatch lowers through the
+/// owning module's interface implementation in VM and native execution.
+import { Speaker, Dog, callSpeaker, makeSpeaker } from "./interfaceRuntimeDispatchModuleHelper"
+
+func main() -> int {
+    let dog: Dog = Dog { name: "Milo" };
+    let speaker: Speaker = dog;
+    assert(callSpeaker(speaker) == "woof",
+           "cross-module interface dispatch should execute");
+    let returnedSpeaker: Speaker = makeSpeaker();
+    assert(returnedSpeaker.speak() == "woof",
+           "cross-module interface return should preserve dispatch");
+    return 0;
+}
+
+main()

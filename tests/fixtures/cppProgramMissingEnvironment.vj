@@ -1,0 +1,10 @@
+import * as env from "std.env"
+
+func relay(value: string?) -> string? {
+    return value
+}
+
+func main() -> string? {
+    env.remove("VJ_CPP_NULLABLE_CHECK")
+    return relay(env.lookup("VJ_CPP_NULLABLE_CHECK"))
+}

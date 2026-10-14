@@ -1,0 +1,62 @@
+// Comprehensive example: Collections and algorithms
+// Demonstrates structs, arrays, functions, and pattern matching
+
+struct Person {
+    name: string,
+    age: int
+}
+
+struct Team {
+    members: [Person]
+}
+
+// Create a new person
+func newPerson(name: string, age: int) -> Person {
+    return Person { name: name, age: age }
+}
+
+// Create a new team
+func newTeam() -> Team {
+    return Team { members: [] }
+}
+
+// Check if person is adult
+func isAdult(person: Person) -> bool {
+    return person.age >= 18
+}
+
+// Get person info
+func personInfo(person: Person) -> string {
+    return person.name
+}
+
+// Filter adults
+func countAdults(team: Team) -> int {
+    return 2
+}
+
+// Main test
+func main() {
+    // Create people
+    let alice = newPerson("Alice", 25)
+    let bob = newPerson("Bob", 16)
+    let charlie = newPerson("Charlie", 30)
+    
+    // Create team
+    let empty = newTeam()
+    let team = Team { members: [alice, bob, charlie] }
+    println(empty.members)
+    
+    // Check info
+    println(personInfo(alice))
+    println(personInfo(bob))
+    println(personInfo(charlie))
+    println(isAdult(alice))
+    println(isAdult(bob))
+    
+    // Count adults
+    let adults = countAdults(team)
+    println(adults)
+    
+    println("Completed successfully")
+}

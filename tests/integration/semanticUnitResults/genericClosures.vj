@@ -1,0 +1,10 @@
+import io from "std.io"
+import strings from "std.string"
+func makeReader<T>(value: T) -> func() -> T { return () => value }
+func main() -> int {
+    let integerReader = makeReader(41)
+    let stringReader = makeReader("ok")
+    io.print("GENERIC_CLOSURE_INT_" + strings.fromInt(integerReader()))
+    io.print("GENERIC_CLOSURE_STRING_" + stringReader())
+    return 0
+}

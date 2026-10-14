@@ -1,0 +1,26 @@
+/// A named callable must reject before its body in VM and native artifacts,
+/// even when the annotated string parameter is never read.
+mut namedEntries = 0;
+
+func typedTarget(value: string) -> int {
+    namedEntries = namedEntries + 1;
+    return 42;
+}
+
+func main() -> int {
+    let invoke: any = typedTarget;
+    assert(invoke("valid") == 42, "valid named call result");
+    assert(namedEntries == 1, "valid named call enters once");
+    mut caught = false;
+    try {
+        invoke(7);
+    } catch (error) {
+        caught = true;
+    }
+    assert(namedEntries == 1, "invalid named argument must not enter the typed callee");
+    assert(caught, "invalid named argument must raise a catchable error");
+    assert(invoke("recovered") == 42, "named call recovers after rejection");
+    assert(namedEntries == 2, "named recovery enters once");
+    return 0;
+}
+main();

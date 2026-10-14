@@ -1,0 +1,5 @@
+activity notify(value: int) effect external;
+
+func release() {
+    output produced from notify(2);
+}

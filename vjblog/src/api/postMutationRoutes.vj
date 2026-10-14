@@ -1,0 +1,440 @@
+import db from "std.db"
+import { Database, SqlValue, Transaction } from "std.db"
+import { Header, Request, Response } from "std.http"
+import { JsonField, JsonValue } from "std.jsonValue"
+import json from "std.json"
+import strings from "std.string"
+import { PathParameter, Route, parameter } from "std.httpRouter"
+import { LoginConfig } from "vjblog/src/api/authLoginRoutes"
+import auth from "vjblog/src/api/authLoginRoutes"
+import blogMarkdown from "vjblog/src/services/replacementMarkdown"
+
+const DATABASE_FAILURE_MARKER: string = "__VJ_POST_MUTATION_DATABASE_FAILURE__"
+const MAX_SAFE_INTEGER: int = 9007199254740991
+
+struct PostForm {
+    title: string,
+    slug: string,
+    excerpt: string,
+    bodySource: string,
+    status: string,
+    coverMediaId: int,
+    seoTitle: string,
+    seoDescription: string,
+    publishedAt: string,
+    stateError: string,
+    categories: string,
+    tags: string,
+}
+
+func jsonString(key: string, value: string) -> JsonField {
+    return JsonField { key: key, value: JsonValue::String(value) }
+}
+
+func nonnegative(value: int) -> int {
+    if value < 0 { return 0; }
+    return value
+}
+
+func response(status: int, value: JsonValue) -> Response {
+    return Response {
+        status: status,
+        headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
+        body: json.stringifyValue(value),
+    }
+}
+
+func errorResponse(status: int, code: string, message: string) -> Response {
+    return response(status, JsonValue::Object([jsonString("error", code), jsonString("message", message)]))
+}
+
+func invalidBody(request: Request) -> bool {
+    if !json.isValid(request.body) { return true; }
+    match json.parseValue(request.body) {
+        JsonValue::Object(_) => { return false; }
+        _ => { return true; }
+    }
+}
+
+func fieldString(value: JsonValue, key: string) -> string {
+    match value {
+        JsonValue::Object(fields) => {
+            for field in fields {
+                if field.key == key {
+                    match field.value {
+                        JsonValue::String(text) => { return text; }
+                        _ => { return ""; }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    return ""
+}
+
+func safeInteger(value: string) -> int {
+    let raw = strings.trim(value)
+    if raw == "" { return -1; }
+    mut result = 0
+    mut index = 0
+    while index < strings.len(raw) {
+        let digit = strings.indexOf("0123456789", strings.substring(raw, index, index + 1))
+        if digit < 0 || result > MAX_SAFE_INTEGER / 10 ||
+            (result == MAX_SAFE_INTEGER / 10 && digit > MAX_SAFE_INTEGER - (MAX_SAFE_INTEGER / 10) * 10) {
+            return -1
+        }
+        result = result * 10 + digit
+        index = index + 1
+    }
+    return result
+}
+
+func slugify(value: string) -> string {
+    mut slug = strings.toLower(strings.trim(value))
+    slug = strings.replace(slug, " ", "-")
+    slug = strings.replace(slug, "_", "-")
+    slug = strings.replace(slug, "/", "-")
+    slug = strings.replace(slug, "\\", "-")
+    slug = strings.replace(slug, "?", "")
+    slug = strings.replace(slug, "!", "")
+    slug = strings.replace(slug, "&", "and")
+    slug = strings.replace(slug, "@", "at")
+    slug = strings.replace(slug, "#", "")
+    slug = strings.replace(slug, ".", "")
+    slug = strings.replace(slug, ":", "")
+    slug = strings.replace(slug, ";", "")
+    return strings.replace(slug, "--", "-")
+}
+
+func excerptFromBody(source: string) -> string {
+    mut normalized = strings.replace(source, "\r\n", "\n")
+    normalized = strings.replace(normalized, "\r", "\n")
+    mut marker = strings.indexOf(normalized, "<!--more-->")
+    if marker < 0 { marker = strings.indexOf(normalized, "<!-- more -->"); }
+    if marker < 0 { return ""; }
+    let content = strings.trim(strings.substring(normalized, 0, marker))
+    mut output = ""
+    mut pendingSpace = false
+    mut index = 0
+    while index < strings.len(content) {
+        let current = strings.substring(content, index, index + 1)
+        if current == "\n" || current == "\t" || current == " " {
+            pendingSpace = true
+            index = index + 1
+            continue
+        }
+        let image = strings.substring(content, index, index + 2) == "!["
+        let link = current == "[" || image
+        if link {
+            mut labelStart = index + 1
+            if image { labelStart = index + 2; }
+            let rest = strings.substring(content, labelStart, strings.len(content))
+            let labelEndOffset = strings.indexOf(rest, "]")
+            if labelEndOffset >= 0 {
+                let labelEnd = labelStart + labelEndOffset
+                if labelEnd + 1 < strings.len(content) && strings.substring(content, labelEnd + 1, labelEnd + 2) == "(" {
+                    let destination = strings.substring(content, labelEnd + 2, strings.len(content))
+                    let destinationEndOffset = strings.indexOf(destination, ")")
+                    if destinationEndOffset >= 0 {
+                        if pendingSpace && output != "" { output = strings.concat(output, " "); }
+                        output = strings.concat(output, strings.substring(content, labelStart, labelEnd))
+                        pendingSpace = false
+                        index = labelEnd + 3 + destinationEndOffset
+                        continue
+                    }
+                }
+            }
+        }
+        if current == "*" || current == "~" || current == "`" || current == "_" || current == "#" || current == "]" {
+            index = index + 1
+            continue
+        }
+        if pendingSpace && output != "" { output = strings.concat(output, " "); }
+        output = strings.concat(output, current)
+        pendingSpace = false
+        index = index + 1
+    }
+    return strings.trim(output)
+}
+
+func csvIds(value: JsonValue, key: string) -> string {
+    mut output = ""
+    match value {
+        JsonValue::Object(fields) => {
+            for field in fields {
+                if field.key == key {
+                    match field.value {
+                        JsonValue::Array(items) => {
+                            for item in items {
+                                let text = strings.trim(json.stringifyValue(item))
+                                mut normalized = text
+                                match item {
+                                    JsonValue::String(stringValue) => { normalized = stringValue; }
+                                    _ => {}
+                                }
+                                if normalized != "" {
+                                    if output != "" { output = strings.concat(output, ","); }
+                                    output = strings.concat(output, normalized)
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    return output
+}
+
+func form(value: JsonValue) -> PostForm {
+    let title = strings.trim(fieldString(value, "title"))
+    mut rawSlug = strings.trim(fieldString(value, "slug"))
+    if rawSlug == "" { rawSlug = title; }
+    let slug = slugify(rawSlug)
+    mut status = fieldString(value, "status")
+    if status != "draft" && status != "scheduled" && status != "published" && status != "archived" { status = "draft"; }
+    mut publishedAt = strings.trim(fieldString(value, "published_at"))
+    if status == "draft" || status == "archived" { publishedAt = ""; }
+    mut stateError = ""
+    if status == "scheduled" && publishedAt == "" { stateError = "Scheduled posts require a publish timestamp."; }
+    let rawCover = strings.trim(fieldString(value, "cover_media_id"))
+    mut coverId = 0
+    if rawCover != "" { coverId = safeInteger(rawCover); }
+    mut excerpt = fieldString(value, "excerpt")
+    if strings.trim(excerpt) == "" { excerpt = excerptFromBody(fieldString(value, "body_source")); }
+    return PostForm {
+        title: title,
+        slug: slug,
+        excerpt: excerpt,
+        bodySource: fieldString(value, "body_source"),
+        status: status,
+        coverMediaId: coverId,
+        seoTitle: fieldString(value, "seo_title"),
+        seoDescription: fieldString(value, "seo_description"),
+        publishedAt: publishedAt,
+        stateError: stateError,
+        categories: csvIds(value, "category_ids"),
+        tags: csvIds(value, "tag_ids"),
+    }
+}
+
+func text(value: SqlValue) -> string {
+    match value {
+        SqlValue::String(result) => { return result; }
+        SqlValue::Integer(result) => { return strings.fromInt(result); }
+        _ => { return ""; }
+    }
+}
+
+func rowsFailed(rows: [[SqlValue]]) -> bool {
+    return rows.length > 0 && rows[0].length > 0 && text(rows[0][0]) == DATABASE_FAILURE_MARKER
+}
+
+func object(value: JsonValue) -> bool {
+    match value {
+        JsonValue::Object(_) => { return true; }
+        _ => { return false; }
+    }
+}
+
+async func replaceAssociations(transaction: Transaction, table: string, column: string, postId: int, values: string) -> bool {
+    let removed = await db.executeTransactionOrNull(transaction,
+        "DELETE FROM " + table + " WHERE post_id = ?", [SqlValue::Integer(postId)])
+    if removed == null { return false; }
+    if values == "" { return true; }
+    let ids = strings.split(values, ",")
+    for rawId in ids {
+        let id = strings.trim(rawId)
+        if id == "" { continue; }
+        let inserted = await db.executeTransactionOrNull(transaction,
+            "INSERT OR IGNORE INTO " + table + " (post_id, " + column + ") VALUES (?, ?)",
+            [SqlValue::Integer(postId), SqlValue::String(id)])
+        if inserted == null { return false; }
+    }
+    return true
+}
+
+async func writeRevision(database: Database, postId: int, value: PostForm, userId: int, bodyHtml: string) -> void {
+    let user = await db.queryOrNull(database, "SELECT username, display_name FROM users WHERE id = ?", [SqlValue::Integer(userId)]) ?? []
+    mut username = ""
+    mut displayName = ""
+    if user.length > 0 && user[0].length >= 2 {
+        username = text(user[0][0])
+        displayName = text(user[0][1])
+    }
+    let _ = await db.executeOrNull(database,
+        "INSERT INTO post_revisions (post_id, title, slug, excerpt, body_source, body_html, status, cover_media_id, seo_title, seo_description, published_at, category_ids_csv, tag_ids_csv, editor_user_id, editor_username, editor_display_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [SqlValue::Integer(postId), SqlValue::String(value.title), SqlValue::String(value.slug),
+         SqlValue::String(value.excerpt), SqlValue::String(value.bodySource),
+         SqlValue::String(bodyHtml), SqlValue::String(value.status),
+         SqlValue::Integer(nonnegative(value.coverMediaId)), SqlValue::String(value.seoTitle),
+         SqlValue::String(value.seoDescription), SqlValue::String(value.publishedAt),
+         SqlValue::String(value.categories), SqlValue::String(value.tags), SqlValue::Integer(userId),
+         SqlValue::String(username), SqlValue::String(displayName)])
+}
+
+async func validate(database: Database, value: PostForm, excludeId: int) -> Response {
+    if value.title == "" || value.slug == "" { return errorResponse(400, "validation_error", "Title and slug are required."); }
+    if value.coverMediaId < 0 { return errorResponse(400, "validation_error", "Cover media id must be a positive integer."); }
+    if value.coverMediaId > 0 {
+        let media = await db.queryOrNull(database, "SELECT id FROM media WHERE id = ?", [SqlValue::Integer(value.coverMediaId)]) ?? [[SqlValue::String(DATABASE_FAILURE_MARKER)]]
+        if rowsFailed(media) { return errorResponse(500, "internal_error", "The post could not be validated."); }
+        if media.length == 0 { return errorResponse(404, "validation_error", "Cover media id does not exist in the media library."); }
+    }
+    if value.stateError != "" { return errorResponse(400, "validation_error", value.stateError); }
+    let duplicate = await db.queryOrNull(database,
+        "SELECT id FROM posts WHERE slug = ? AND id != ? LIMIT 1",
+        [SqlValue::String(value.slug), SqlValue::Integer(excludeId)]) ?? [[SqlValue::String(DATABASE_FAILURE_MARKER)]]
+    if rowsFailed(duplicate) { return errorResponse(500, "internal_error", "The post could not be validated."); }
+    if duplicate.length > 0 { return errorResponse(409, "validation_error", "Slug is already in use. Choose another."); }
+    return response(200, JsonValue::Null)
+}
+
+func authenticatedUserId(authResponse: Response) -> int {
+    let value = json.parseValue(authResponse.body)
+    match value {
+        JsonValue::Object(fields) => {
+            for field in fields {
+                if field.key == "user" {
+                    match field.value {
+                        JsonValue::Object(userFields) => {
+                            for userField in userFields {
+                                if userField.key == "id" {
+                                    match userField.value {
+                                        JsonValue::String(rawId) => { return safeInteger(rawId); }
+                                        _ => { return 0; }
+                                    }
+                                }
+                            }
+                        }
+                        _ => { return 0; }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    return 0
+}
+
+func payload(row: [SqlValue]) -> JsonValue {
+    return JsonValue::Object([jsonString("id", text(row[0])), jsonString("slug", text(row[1])), jsonString("status", text(row[2]))])
+}
+
+async func pagePayload(database: Database, postId: int, status: int) -> Response {
+    let rows = await db.queryOrNull(database, "SELECT id, slug, status FROM posts WHERE id = ?", [SqlValue::Integer(postId)]) ?? []
+    if rows.length == 0 || rows[0].length < 3 {
+        return errorResponse(500, "internal_error", "The post could not be loaded.")
+    }
+    return response(status, JsonValue::Object([JsonField { key: "post", value: payload(rows[0]) }]))
+}
+
+async func createPost(database: Database, config: LoginConfig, request: Request) -> Response {
+    let checked = await auth.authenticate(database, config, request)
+    if checked.status != 200 { return checked; }
+    if invalidBody(request) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
+    let body = json.parseValue(request.body)
+    let value = form(body)
+    let invalid = await validate(database, value, 0)
+    if invalid.status != 200 { return invalid; }
+    let authorRows = await db.queryOrNull(database, "SELECT id FROM users WHERE username = 'admin' LIMIT 1", []) ?? []
+    mut authorId = SqlValue::Null
+    if authorRows.length > 0 && authorRows[0].length > 0 { authorId = authorRows[0][0]; }
+    mut publishedValue = SqlValue::Null
+    if value.publishedAt != "" { publishedValue = SqlValue::String(value.publishedAt); }
+    let bodyHtml = blogMarkdown.renderBodyHtml(value.bodySource)
+    let transaction: Transaction = await db.begin(database)
+    let inserted = await db.queryTransactionOrNull(transaction,
+        "INSERT INTO posts (title, slug, excerpt, body_source, body_html, status, cover_media_id, seo_title, seo_description, published_at, author_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP) RETURNING id",
+        [SqlValue::String(value.title), SqlValue::String(value.slug), SqlValue::String(value.excerpt),
+         SqlValue::String(value.bodySource), SqlValue::String(bodyHtml),
+         SqlValue::String(value.status), SqlValue::Integer(nonnegative(value.coverMediaId)),
+         SqlValue::String(value.seoTitle), SqlValue::String(value.seoDescription),
+         publishedValue, authorId]) ?? []
+    if inserted.length == 0 || inserted[0].length == 0 {
+        await db.rollback(transaction)
+        return errorResponse(500, "internal_error", "The post could not be created.")
+    }
+    mut postId = 0
+    match inserted[0][0] {
+        SqlValue::Integer(id) => { postId = id; }
+        _ => { await db.rollback(transaction); return errorResponse(500, "internal_error", "The post could not be created."); }
+    }
+    let categoryOk = await replaceAssociations(transaction, "post_categories", "category_id", postId, value.categories)
+    let tagOk = await replaceAssociations(transaction, "post_tags", "tag_id", postId, value.tags)
+    if !categoryOk || !tagOk {
+        await db.rollback(transaction)
+        return errorResponse(500, "internal_error", "The post could not be created.")
+    }
+    await db.commit(transaction)
+    await writeRevision(database, postId, value, authenticatedUserId(checked), bodyHtml)
+    return await pagePayload(database, postId, 201)
+}
+
+async func updatePost(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
+    let checked = await auth.authenticate(database, config, request)
+    if checked.status != 200 { return checked; }
+    let rawId = strings.trim(parameter(parameters, "id"))
+    let postId = safeInteger(rawId)
+    mut existing: [[SqlValue]] = []
+    if postId > 0 {
+        existing = await db.queryOrNull(database, "SELECT id FROM posts WHERE id = ?", [SqlValue::Integer(postId)]) ?? []
+    }
+    if existing.length == 0 { return errorResponse(404, "not_found", "Post not found."); }
+    if invalidBody(request) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
+    let value = form(json.parseValue(request.body))
+    let invalid = await validate(database, value, postId)
+    if invalid.status != 200 { return invalid; }
+    mut publishedValue = SqlValue::Null
+    if value.publishedAt != "" { publishedValue = SqlValue::String(value.publishedAt); }
+    let bodyHtml = blogMarkdown.renderBodyHtml(value.bodySource)
+    let transaction: Transaction = await db.begin(database)
+    let updated = await db.executeTransactionOrNull(transaction,
+        "UPDATE posts SET title = ?, slug = ?, excerpt = ?, body_source = ?, body_html = ?, status = ?, cover_media_id = ?, seo_title = ?, seo_description = ?, published_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        [SqlValue::String(value.title), SqlValue::String(value.slug), SqlValue::String(value.excerpt),
+         SqlValue::String(value.bodySource), SqlValue::String(bodyHtml),
+         SqlValue::String(value.status), SqlValue::Integer(nonnegative(value.coverMediaId)),
+         SqlValue::String(value.seoTitle), SqlValue::String(value.seoDescription),
+         publishedValue,
+         SqlValue::Integer(postId)]) ?? -1
+    let categoryOk = await replaceAssociations(transaction, "post_categories", "category_id", postId, value.categories)
+    let tagOk = await replaceAssociations(transaction, "post_tags", "tag_id", postId, value.tags)
+    if updated < 0 || !categoryOk || !tagOk {
+        await db.rollback(transaction)
+        return errorResponse(500, "internal_error", "The post could not be updated.")
+    }
+    await db.commit(transaction)
+    await writeRevision(database, postId, value, authenticatedUserId(checked), bodyHtml)
+    return await pagePayload(database, postId, 200)
+}
+
+async func deletePost(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
+    let checked = await auth.authenticate(database, config, request)
+    if checked.status != 200 { return checked; }
+    let postId = safeInteger(strings.trim(parameter(parameters, "id")))
+    if postId <= 0 { return errorResponse(404, "not_found", "Post not found."); }
+    let existing = await db.queryOrNull(database, "SELECT id FROM posts WHERE id = ?", [SqlValue::Integer(postId)]) ?? []
+    if existing.length == 0 { return errorResponse(404, "not_found", "Post not found."); }
+    let transaction: Transaction = await db.begin(database)
+    let categories = await db.executeTransactionOrNull(transaction, "DELETE FROM post_categories WHERE post_id = ?", [SqlValue::Integer(postId)]) ?? -1
+    let tags = await db.executeTransactionOrNull(transaction, "DELETE FROM post_tags WHERE post_id = ?", [SqlValue::Integer(postId)]) ?? -1
+    let deleted = await db.executeTransactionOrNull(transaction, "DELETE FROM posts WHERE id = ?", [SqlValue::Integer(postId)]) ?? -1
+    if categories < 0 || tags < 0 || deleted < 0 {
+        await db.rollback(transaction)
+        return errorResponse(500, "internal_error", "The post could not be deleted.")
+    }
+    await db.commit(transaction)
+    return response(200, JsonValue::Object([JsonField { key: "ok", value: JsonValue::Bool(true) }, jsonString("id", strings.fromInt(postId))]))
+}
+
+/// Register post mutations with atomic post/taxonomy writes and best-effort revisions.
+export func postMutationRoutes(database: Database, config: LoginConfig) -> [Route] {
+    return [
+        Route { method: "POST", pattern: "/api/v1/admin/posts", handler: (request: Request, _parameters: [PathParameter]) => createPost(database, config, request) },
+        Route { method: "PATCH", pattern: "/api/v1/admin/posts/:id", handler: (request: Request, parameters: [PathParameter]) => updatePost(database, config, request, parameters) },
+        Route { method: "DELETE", pattern: "/api/v1/admin/posts/:id", handler: (request: Request, parameters: [PathParameter]) => deletePost(database, config, request, parameters) },
+    ]
+}

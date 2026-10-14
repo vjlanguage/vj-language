@@ -1,0 +1,14 @@
+/// Historical bug class: imported native JSON getters once failed when a
+/// transitive helper parsed JSON and returned fields through std/json.
+
+import json from "std/json";
+
+func readName(raw: string) -> string {
+    let obj = json.parseValue(raw);
+    return json.objectGetString(obj, "name");
+}
+
+func main() -> int {
+    assert(readName("{\"name\":\"vj\"}") == "vj", "transitive json getter keeps imported helper working");
+    return 0;
+}

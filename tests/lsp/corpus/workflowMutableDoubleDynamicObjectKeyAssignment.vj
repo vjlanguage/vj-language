@@ -1,0 +1,16 @@
+func makeObject() -> object {
+    return {group: {target: {count: 10}}, other: 20};
+}
+
+func release() {
+    input group: string;
+    input field: string;
+    let mut values = makeObject();
+    values[group][field].count = 7;
+    values[group][field].count += 2;
+    values[group][field].count -= 1;
+    values[group][field].count *= 3;
+    values[group][field].count /= 3;
+    values[group][field].count %= 4;
+    output result from values;
+}

@@ -1,0 +1,8 @@
+// Test generic struct without constraints
+struct Box<T> {
+    value: T;
+}
+
+func main() {
+    println("Testing generic struct without constraints");
+}

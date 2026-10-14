@@ -1,0 +1,7 @@
+import { mark } from "./orderShared.vj";
+
+export struct Marker {
+    value: int;
+}
+
+let initializationMark: int = mark(3);

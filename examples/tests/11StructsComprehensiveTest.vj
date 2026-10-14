@@ -1,0 +1,119 @@
+/// @file 11StructsComprehensiveTest.vj
+/// @brief Comprehensive test of struct system features
+/// @category Basic Examples
+
+/// Struct with multiple field types
+struct Config {
+    name: string,
+    timeout: int,
+    version: float,
+    enabled: bool
+}
+
+/// Nested struct
+struct Location {
+    x: float,
+    y: float
+}
+
+struct Person {
+    name: string,
+    age: int,
+    location: Location
+}
+
+/// Methods via impl block (as function params for now)
+impl Person {
+    /// Note: self not yet implemented, use function params
+}
+
+/// Standalone functions for struct operations
+func createConfig(name: string, timeout: int) -> Config {
+    return Config {
+        name: name,
+        timeout: timeout,
+        version: 1.0,
+        enabled: true
+    };
+}
+
+func getPersonName(p: Person) -> string {
+    return p.name;
+}
+
+func personAtLocation(p: Person) -> Location {
+    return p.location;
+}
+
+func distanceBetween(loc1: Location, loc2: Location) -> float {
+    // Workaround: extract to local variables first
+    let loc1Copy = Location { x: loc1.x, y: loc1.y };
+    let loc2Copy = Location { x: loc2.x, y: loc2.y };
+    let dx = loc1Copy.x - loc2Copy.x;
+    let dy = loc1Copy.y - loc2Copy.y;
+    let sum = dx * dx + dy * dy;
+    return sum;
+}
+
+func main() {
+    println("=== Struct System Comprehensive Test ===\n");
+    
+    // Test 1: Simple struct creation and field access
+    println("Test 1: Basic struct creation");
+    let config = Config {
+        name: "MyApp",
+        timeout: 30,
+        version: 2.5,
+        enabled: true
+    };
+    println("Config created:");
+    print("  Name: ");
+    println(config.name);
+    print("  Timeout: ");
+    println(str(config.timeout));
+    println("");
+    
+    // Test 2: Struct returned from function
+    println("Test 2: Struct from function");
+    let config2 = createConfig("TestApp", 60);
+    print("Name: ");
+    println(config2.name);
+    println("");
+    
+    // Test 3: Nested struct
+    println("Test 3: Nested struct");
+    let loc = Location { x: 5.0, y: 10.0 };
+    let person = Person {
+        name: "Alice",
+        age: 30,
+        location: loc
+    };
+    print("Person: ");
+    println(getPersonName(person));
+    print("Age: ");
+    println(str(person.age));
+    print("Location: (");
+    print(str(person.location.x));
+    print(", ");
+    print(str(person.location.y));
+    println(")");
+    println("");
+    
+    // Test 4: Arithmetic with struct fields
+    println("Test 4: Arithmetic with struct fields");
+    let loc1 = Location { x: 0.0, y: 0.0 };
+    let loc2 = Location { x: 3.0, y: 4.0 };
+    let dist = distanceBetween(loc1, loc2);
+    print("Distance: ");
+    println(str(dist));
+    println("");
+    
+    // Test 5: Struct field in expressions
+    println("Test 5: Field expressions");
+    let doubledTimeout = config.timeout * 2;
+    print("Doubled timeout: ");
+    println(str(doubledTimeout));
+    println("");
+    
+    println("=== All Tests Passed ===");
+}

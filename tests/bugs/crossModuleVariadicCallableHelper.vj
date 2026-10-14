@@ -1,0 +1,5 @@
+import array from "std.array"
+
+export func makeCollector() -> func(label: string, rest: any...) -> int {
+    return (label: string, rest: any...) => array.len(rest as [any])
+}

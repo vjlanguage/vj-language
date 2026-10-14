@@ -1,0 +1,6 @@
+func main() -> int {
+    let a: any = { x: 1 }
+    let o: object = a as object
+    print(o.x)
+    return 0
+}

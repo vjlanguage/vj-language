@@ -1,0 +1,26 @@
+import fs from "std.fs"
+import path from "std.path"
+import process from "std.process"
+
+func main() -> int {
+    // A single shell-looking program string is not space-split into argv.
+    let shellish: any = process.spawn("echo hello", [])
+    assert(!process.isProcess(shellish),
+           "shell-looking program strings must not be auto-split")
+
+    let shellRun: any = process.run("echo hello && true", [])
+    assert(shellRun == null, "shell-string run must fail closed")
+
+    // Metacharacters in discrete argv elements stay literal filenames.
+    let root = fs.tempDir("vj-process-shell-")
+    assert(root != "", "temp dir required for shell-rejection fixture")
+    let target = path.join(root, "a;b && true")
+    let touchStatus: any = process.run("/usr/bin/touch", [target])
+    let touchPayload = touchStatus as object
+    assert((touchPayload.kind as string) == "exited", "touch should exit")
+    assert((touchPayload.code as int) == 0, "touch should create the literal path")
+    assert(fs.exists(target), "argv metacharacters must remain literal path bytes")
+    assert(fs.delete(target), "cleanup literal path")
+    assert(fs.delete(root), "cleanup temp dir")
+    return 0
+}

@@ -1,0 +1,298 @@
+/// VJ Express - Router and App Performance Input Matrix
+///
+/// This perf-lab benchmark establishes the explicit inputs for the current
+/// Stage 9C Express commercial-readiness work:
+/// - route count
+/// - param routes
+/// - nested routers
+/// - middleware depth
+/// - request body size
+/// - response size
+///
+/// Run with:
+///   <artifact-root>/bin/vj run benchmarks/express/routerProfile.vj
+
+import * as string from "std/string";
+import array from "std.array";
+import { App, createApp } from "vj-express/app";
+import { appUseRouter, getRoute, postRouteWithNextMiddleware, useMiddleware } from "vj-express/appRoutes";
+import { dispatchRequest } from "vj-express/appServer";
+import { Request, getBodyValue } from "vj-express/request";
+import { Response, sendText } from "vj-express/response";
+import { Router, createRouter } from "vj-express/routerCore";
+import { addRouteFn, matchRouteInfo, useRouter } from "vj-express/router";
+import { textBodyParser } from "vj-express/middleware";
+
+let routeCountInputs = [1, 10, 50, 100];
+let paramRouteInputs = [1, 5, 20];
+let nestedRouterDepthInputs = [1, 3, 6, 10];
+let middlewareDepthInputs = [0, 2, 5, 10];
+let requestBodySizes = [128, 1024, 4096, 8192];
+let responseBodySizes = [128, 1024, 4096, 8192];
+
+let currentResponsePayload = "";
+
+func noopHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func noopMiddleware(req: Request, res: Response, next: func() -> void) -> void {
+    let _ = req.path;
+    let _ = res.server_id;
+    next();
+}
+
+func repeatText(size: int) -> string {
+    let text = "";
+    let i = 0;
+    while i < size {
+        text = text + "x";
+        i = i + 1;
+    }
+    return text;
+}
+
+func prefixToDepth(level: int) -> string {
+    let i = 1;
+    let prefix = "";
+    while i <= level {
+        prefix = string.concat(prefix, "/n");
+        prefix = string.concat(prefix, string.str(i));
+        i = i + 1;
+    }
+    return prefix;
+}
+
+func makeEvent(method: string, path: string, body: string, contentType: string, connId: int) -> string {
+    let headers = "{\"content-type\":\"" + contentType + "\"}";
+    return "{\"type\":\"http\",\"method\":\"" + method + "\",\"uri\":\"" + path + "\",\"body\":\"" + body + "\",\"headers\":" + headers + ",\"connId\":" + string.str(connId) + ",\"server_id\":1}";
+}
+
+func profileInputHeader(title: string) -> void {
+    print("");
+    print("--- " + title + " ---");
+}
+
+func buildStaticRouter(routeCount: int) -> Router {
+    let router = createRouter();
+    let i = 0;
+    while i < routeCount {
+        let path = string.concat("/route", string.str(i));
+        router = addRouteFn(router, "GET", path, noopHandler);
+        i = i + 1;
+    }
+    return router;
+}
+
+func profileRouteCount(routeCount: int) -> void {
+    profileInputHeader("Route Count: " + string.str(routeCount));
+
+    let router = buildStaticRouter(routeCount);
+    let target = string.concat("/route", string.str(routeCount - 1));
+    let _ = matchRouteInfo(router, "GET", target);
+
+    let i = 0;
+    while i < 250 {
+        let _ = matchRouteInfo(router, "GET", target);
+        i = i + 1;
+    }
+}
+
+func buildParamRouter(routeCount: int) -> Router {
+    let router = createRouter();
+    let mut i = 0;
+    while i < routeCount {
+        let path = string.concat("/users/", string.str(i));
+        path = string.concat(path, "/:id");
+        router = addRouteFn(router, "GET", path, noopHandler);
+        i = i + 1;
+    }
+    return router;
+}
+
+func profileParamRoutes(routeCount: int) -> void {
+    profileInputHeader("Param Routes: " + string.str(routeCount));
+
+    let router = buildParamRouter(routeCount);
+    let target = string.concat("/users/", string.str(routeCount - 1));
+    target = string.concat(target, "/123");
+    let _ = matchRouteInfo(router, "GET", target);
+
+    let i = 0;
+    while i < 250 {
+        let _ = matchRouteInfo(router, "GET", target);
+        i = i + 1;
+    }
+}
+
+func buildNestedRouter(depth: int) -> App {
+    let router = createRouter();
+    router = addRouteFn(router, "GET", "/leaf", noopHandler);
+
+    let i = depth;
+    while i > 0 {
+        let parent = createRouter();
+        parent = addRouteFn(parent, "GET", "/marker", noopHandler);
+        let prefix = prefixToDepth(i);
+        parent = useRouter(parent, prefix, router);
+        router = parent;
+        i = i - 1;
+    }
+
+    let app = createApp();
+    return appUseRouter(app, "/api", router);
+}
+
+func profileNestedRouterDepth(depth: int) -> void {
+    profileInputHeader("Nested Router Depth: " + string.str(depth));
+
+    let app = buildNestedRouter(depth);
+    let path = string.concat("/api", prefixToDepth(depth));
+    path = string.concat(path, "/leaf");
+    let event = makeEvent("GET", path, "", "text/plain", 500 + depth);
+    let _ = dispatchRequest(app, event);
+
+    let i = 0;
+    while i < 100 {
+        let _ = dispatchRequest(app, event);
+        i = i + 1;
+    }
+}
+
+func handleBody(req: Request, res: Response) -> void {
+    let body = getBodyValue(req);
+    let _ = string.len(body);
+    let _ = sendText(res, "ok");
+}
+
+func buildMiddlewareApp(depth: int) -> App {
+    let app = createApp();
+    let i = 0;
+    while i < depth {
+        app = useMiddleware(app, "", noopMiddleware);
+        i = i + 1;
+    }
+    return postRouteWithNextMiddleware(app, "/body", handleBody, textBodyParser);
+}
+
+func profileMiddlewareDepth(depth: int) -> void {
+    profileInputHeader("Middleware Depth: " + string.str(depth));
+
+    let app = buildMiddlewareApp(depth);
+    let event = makeEvent("POST", "/body", repeatText(128), "text/plain", 800 + depth);
+    let _ = dispatchRequest(app, event);
+
+    let i = 0;
+    while i < 100 {
+        let _ = dispatchRequest(app, event);
+        i = i + 1;
+    }
+}
+
+func handleResponsePayload(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = sendText(res, currentResponsePayload);
+}
+
+func buildResponseApp() -> App {
+    let app = createApp();
+    return getRoute(app, "/response", handleResponsePayload);
+}
+
+func profileRequestBodySize(size: int) -> void {
+    profileInputHeader("Request Body Size: " + string.str(size));
+
+    let app = buildMiddlewareApp(1);
+    let body = repeatText(size);
+    let event = makeEvent("POST", "/body", body, "text/plain", 1200 + size);
+    let _ = dispatchRequest(app, event);
+
+    let i = 0;
+    while i < 100 {
+        let _ = dispatchRequest(app, event);
+        i = i + 1;
+    }
+}
+
+func profileResponseSize(size: int) -> void {
+    profileInputHeader("Response Size: " + string.str(size));
+
+    currentResponsePayload = repeatText(size);
+    let app = buildResponseApp();
+    let event = makeEvent("GET", "/response", "", "text/plain", 1600 + size);
+    let _ = dispatchRequest(app, event);
+
+    let i = 0;
+    while i < 100 {
+        let _ = dispatchRequest(app, event);
+        i = i + 1;
+    }
+}
+
+func printInputMatrix() -> void {
+    print("===========================================");
+    print("VJ Express - Router and App Input Matrix");
+    print("===========================================");
+    print("routeCount: 1, 10, 50, 100");
+    print("param_routes: 1, 5, 20");
+    print("nested_router_depth: 1, 3, 6, 10");
+    print("middleware_depth: 0, 2, 5, 10");
+    print("request_body_size (text/plain bytes): 128, 1024, 4096, 8192");
+    print("response_size (sendText bytes): 128, 1024, 4096, 8192");
+}
+
+func profileSummary() -> void {
+    print("");
+    print("===========================================");
+    print("Profiling Analysis:");
+    print("===========================================");
+    print("The benchmark inputs above are the explicit perf-lab surface for Stage 9C.");
+    print("They are kept separate from correctness tests and are invoked only through");
+    print("scripts/benchmarks/express_perf.sh and benchmarks/express_performance_manifest.json.");
+    print("===========================================");
+}
+
+func main() -> void {
+    printInputMatrix();
+
+    let mut i = 0;
+    while i < array.len(routeCountInputs) {
+        profileRouteCount(routeCountInputs[i]);
+        i = i + 1;
+    }
+
+    i = 0;
+    while i < array.len(paramRouteInputs) {
+        profileParamRoutes(paramRouteInputs[i]);
+        i = i + 1;
+    }
+
+    i = 0;
+    while i < array.len(nestedRouterDepthInputs) {
+        profileNestedRouterDepth(nestedRouterDepthInputs[i]);
+        i = i + 1;
+    }
+
+    i = 0;
+    while i < array.len(middlewareDepthInputs) {
+        profileMiddlewareDepth(middlewareDepthInputs[i]);
+        i = i + 1;
+    }
+
+    i = 0;
+    while i < array.len(requestBodySizes) {
+        profileRequestBodySize(requestBodySizes[i]);
+        i = i + 1;
+    }
+
+    i = 0;
+    while i < array.len(responseBodySizes) {
+        profileResponseSize(responseBodySizes[i]);
+        i = i + 1;
+    }
+
+    profileSummary();
+    print("");
+    print("[DONE] Express benchmark input matrix complete");
+}

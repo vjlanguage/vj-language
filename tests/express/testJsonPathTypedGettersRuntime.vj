@@ -1,0 +1,41 @@
+import string from "std/string";
+import json from "std/json";
+
+func expect(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label);
+}
+
+func main() -> int {
+    let root = json.parseValue("{\"user\":{\"name\":\"VJ\",\"ready\":true},\"items\":[1,2,{\"kind\":\"child\"},[\"x\"]]}");
+    let rootArray = json.parseValue("[{\"name\":\"root-child\"},[10,20],true]");
+
+    expect("getValueAtString reads nested field", json.getValueAtString(root, "user.name"), "VJ");
+    expect("getValueAtText keeps string unquoted", json.getValueAtText(root, "user.name"), "VJ");
+    expect("getValueAtInt reads nested numeric item", string.str(json.getValueAtInt(root, "items[1]")), "2");
+    expect("getValueAtText renders nested numeric item", json.getValueAtText(root, "items[1]"), "2");
+    expect("getValueAtBool reads nested boolean field", json.getValueAtBool(root, "user.ready") ? "true" : "false", "true");
+    expect("getValueAtText renders nested boolean field", json.getValueAtText(root, "user.ready"), "true");
+    expect("getValueAtObject reads nested object field", json.objectGetString(json.getValueAtObject(root, "items[2]"), "kind"), "child");
+    expect("getValueAtText stringifies nested object field", json.getValueAtText(root, "items[2]"), "{\"kind\":\"child\"}");
+    assert(json.getValueAtArray(root, "items[3]")[0] == "x",
+        "getValueAtArray reads nested array field");
+    expect("getValueAtText stringifies nested array field", json.getValueAtText(root, "items[3]"), "[\"x\"]");
+    expect("getValueAtObject accepts VJ array root", json.objectGetString(json.getValueAtObject(rootArray, "[0]"), "name"), "root-child");
+    expect("getValueAtInt accepts nested VJ array path", string.str(json.getValueAtInt(rootArray, "[1][1]")), "20");
+    expect("getValueAtBool accepts VJ array primitive leaf", json.getValueAtBool(rootArray, "[2]") ? "true" : "false", "true");
+    expect("getValueAtDefault honors caller fallback", json.text(json.getValueAtDefault(root, "user.missing", "fallback-any")), "fallback-any");
+    expect("getValueAtString defaults missing path", json.getValueAtString(root, "user.missing"), "");
+    expect("getValueAtText defaults missing path", json.getValueAtText(root, "user.missing"), "");
+    expect("getValueAtTextDefault honors caller fallback", json.getValueAtTextDefault(root, "user.missing", "fallback-path"), "fallback-path");
+    let fallbackObj = json.object();
+    let _ = json.objectSet(fallbackObj, "kind", "fallback");
+    expect("getValueAtObjectDefault honors caller fallback",
+        json.objectGetString(json.getValueAtObjectDefault(root, "user.missing", fallbackObj), "kind"),
+        "fallback");
+    let fallbackArr = ["fallback"];
+    assert(json.getValueAtArrayDefault(root, "user.missing", fallbackArr)[0] == "fallback",
+        "getValueAtArrayDefault honors caller fallback");
+    expect("getValueAtInt defaults wrong type", string.str(json.getValueAtInt(root, "user.name")), "0");
+    expect("getValueAtBool defaults wrong type", json.getValueAtBool(root, "user.name") ? "true" : "false", "false");
+    return 0;
+}

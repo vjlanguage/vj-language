@@ -1,0 +1,28 @@
+/// @file 13Workflow.vj
+/// @brief Native VJ workflow controls: join and choose
+/// @category Workflow Examples
+///
+/// Workflow source uses the same VJ parser and formatter as the language.
+/// Build or run this file with the workflow entry name: release.
+activity prepare() effect local {
+    println("prepared");
+}
+
+activity publish() effect local {
+    println("published");
+}
+
+func isApproved() -> bool {
+    return true;
+}
+
+func release() {
+    join all:
+        prepare;
+        publish;
+    choose:
+        when isApproved():
+            publish;
+        else:
+            prepare;
+}

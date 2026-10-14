@@ -1,0 +1,20 @@
+struct CallbackBox<T> {
+    callback: fn(value: T) -> T,
+    fallback: [T]?
+}
+
+func increment(value: int) -> int {
+    return value + 1
+}
+
+func main() -> int {
+    let box: CallbackBox<int> = CallbackBox {
+        callback: increment,
+        fallback: [1, 2]
+    }
+    assert(box.callback(41) == 42, "generic function field specializes parameter and return T")
+    assert(box.fallback[0] == 1, "generic nullable array field preserves T")
+    return 0
+}
+
+main()

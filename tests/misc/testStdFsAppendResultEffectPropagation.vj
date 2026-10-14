@@ -1,0 +1,18 @@
+/// P3-04 public std.fs appendResult effect propagation: checked appends are explicit.
+
+import { Result } from "std.result"
+import std.fs as fs
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-std-fs-append-result-effect-", ".tmp")
+    let result: Result<bool, object> = fs.appendResult(path, "append-result-effect")
+    let ok = match result {
+        Result::Ok(value) => value,
+        Result::Err(_) => false,
+        _ => false,
+    }
+    assert(ok, "the checked append must return Result::Ok(true)")
+    assert(fs.read(path) == "append-result-effect", "the checked append must persist content")
+    assert(fs.deleteChecked(path), "the temporary file must be removed")
+    return 0
+}

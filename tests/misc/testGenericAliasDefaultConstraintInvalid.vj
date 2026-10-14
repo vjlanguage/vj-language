@@ -1,0 +1,11 @@
+interface NonPrimitive {
+    func check() -> int;
+}
+
+type InvalidAlias<T: NonPrimitive = int> = [T];
+
+func main() -> int {
+    return 0;
+}
+
+main();

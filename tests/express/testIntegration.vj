@@ -1,0 +1,247 @@
+/// VJ Express - Integration Tests
+/// Tests the express framework integration with request/response lifecycle
+/// Uses real imports from express modules
+
+import string from "std.string";
+import json from "std/json";
+import { createRouter, routeDirectHandlerNameAt, routeRecordAt, routeRecordCount, routeRecords } from "vj-express/routerCore";
+import { addRouteFn } from "vj-express/routerRegisterCore";
+import { Request, createRequest } from "vj-express/request";
+import { Response, createResponse, setStatus } from "vj-express/response";
+
+// ============================================================================
+// Test Helpers
+// ============================================================================
+
+func assertEq(actual: string, expected: string, message: string) -> void {
+    assert(actual == expected, message + " expected=" + expected + " actual=" + actual);
+}
+
+func assertEqInt(actual: int, expected: int, message: string) -> void {
+    assert(actual == expected, message + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func handleHome(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func handleUsers(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func createUser(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func getUser(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func updateUser(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func deleteUser(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func listTodos(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func getTodo(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func createTodo(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func updateTodo(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func deleteTodo(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func listUsers(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func home(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func about(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func contact(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+// ============================================================================
+// Integration Tests - Request/Response Lifecycle
+// ============================================================================
+
+func testGetRequestLifecycle() -> void {
+    print("\n=== Integration: GET Request Lifecycle ===");
+
+    // 1. Setup router with routes
+    let mut r = createRouter();
+    r = addRouteFn(r, "GET", "/", handleHome);
+    r = addRouteFn(r, "GET", "/users", handleUsers);
+
+    // 2. Simulate incoming request using REAL createRequest
+    let event = "{\"method\":\"GET\",\"uri\":\"/users\",\"body\":\"\",\"conn_id\":1,\"server_id\":0}";
+    let req = createRequest(json.parseObject(event));
+
+    assertEq(req.method, "GET", "request method parsed");
+    assertEq(req.path, "/users", "request path parsed");
+
+    // 3. Create response using REAL createResponse
+    let res = createResponse(req.serverId, req.connId);
+    assertEqInt(res.statusCode, 200, "default status is 200");
+
+    // 4. Verify route registration behavior (via router module directly)
+    assertEqInt(routeRecordCount(r), 2, "2 routes registered");
+}
+
+func testPostRequestWithBody() -> void {
+    print("\n=== Integration: POST Request with Body ===");
+
+    // 1. Setup router
+    let mut r = createRouter();
+    r = addRouteFn(r, "POST", "/api/users", createUser);
+
+    // 2. Simulate POST request with JSON body using REAL createRequest
+    let event = "{\"method\":\"POST\",\"uri\":\"/api/users\",\"body\":\"{\\\"name\\\":\\\"Alice\\\"}\",\"conn_id\":5,\"server_id\":0}";
+    let req = createRequest(json.parseObject(event));
+
+    assertEq(req.method, "POST", "POST method");
+    assert(string.len(req.body) > 0, "body is not empty");
+
+    // 3. Create response with 201 Created using REAL setStatus
+    let mut res = createResponse(req.serverId, req.connId);
+    res = setStatus(res, 201);
+    assertEqInt(res.statusCode, 201, "status set to 201 Created");
+
+    // 4. Verify route registered
+    let _ = routeRecordAt(r, 0);
+    assertEq(routeDirectHandlerNameAt(r, 0), "createUser", "route registered");
+}
+
+func testParameterizedRoute() -> void {
+    print("\n=== Integration: Parameterized Route ===");
+
+    // 1. Setup router with parameterized route
+    let mut r = createRouter();
+    r = addRouteFn(r, "GET", "/users/:id", getUser);
+    r = addRouteFn(r, "PUT", "/users/:id", updateUser);
+    r = addRouteFn(r, "DELETE", "/users/:id", deleteUser);
+
+    // 2. Simulate request to /users/123 using REAL createRequest
+    let event = "{\"method\":\"GET\",\"uri\":\"/users/123\",\"body\":\"\",\"conn_id\":1,\"server_id\":0}";
+    let req = createRequest(json.parseObject(event));
+
+    assertEq(req.path, "/users/123", "path is /users/123");
+
+    let routes = routeRecords(r);
+    assertEqInt(routeRecordCount(r), 3, "3 routes registered");
+
+    // 3. Routes contain parameter patterns
+    assertEq(routes[0].path, "/users/:id", "routes contain :id param");
+    assertEq(routeDirectHandlerNameAt(r, 0), "getUser", "GET handler registered");
+    assertEq(routeDirectHandlerNameAt(r, 1), "updateUser", "PUT handler registered");
+    assertEq(routeDirectHandlerNameAt(r, 2), "deleteUser", "DELETE handler registered");
+}
+
+func testCrudApiSetup() -> void {
+    print("\n=== Integration: Full CRUD API Setup ===");
+
+    // Setup a complete CRUD API route table
+    let mut r = createRouter();
+    r = addRouteFn(r, "GET", "/api/todos", listTodos);
+    r = addRouteFn(r, "GET", "/api/todos/:id", getTodo);
+    r = addRouteFn(r, "POST", "/api/todos", createTodo);
+    r = addRouteFn(r, "PUT", "/api/todos/:id", updateTodo);
+    r = addRouteFn(r, "DELETE", "/api/todos/:id", deleteTodo);
+
+    let routes = routeRecords(r);
+    assertEqInt(routeRecordCount(r), 5, "5 CRUD routes registered");
+
+    // Verify typed route records contain handlers
+    assertEq(routeDirectHandlerNameAt(r, 0), "listTodos", "list_todos handler");
+    assertEq(routeDirectHandlerNameAt(r, 1), "getTodo", "get_todo handler");
+    assertEq(routeDirectHandlerNameAt(r, 2), "createTodo", "create_todo handler");
+    assertEq(routeDirectHandlerNameAt(r, 3), "updateTodo", "update_todo handler");
+    assertEq(routeDirectHandlerNameAt(r, 4), "deleteTodo", "delete_todo handler");
+}
+
+func testErrorResponse() -> void {
+    print("\n=== Integration: Error Response ===");
+
+    let mut r = createRouter();
+    r = addRouteFn(r, "GET", "/users", listUsers);
+
+    // Request to non-existent route using REAL createRequest
+    let event = "{\"method\":\"GET\",\"uri\":\"/nonexistent\",\"body\":\"\",\"conn_id\":1,\"server_id\":0}";
+    let req = createRequest(json.parseObject(event));
+
+    // Create 404 response using REAL setStatus
+    let mut res = createResponse(req.serverId, req.connId);
+    res = setStatus(res, 404);
+
+    assertEqInt(res.statusCode, 404, "404 status for not found");
+    assertEq(req.path, "/nonexistent", "path preserved");
+}
+
+func testMethodChaining() -> void {
+    print("\n=== Integration: Method Chaining ===");
+
+    // Test fluent style route registration
+    let mut r = createRouter();
+    r = addRouteFn(r, "GET", "/", home);
+    r = addRouteFn(r, "GET", "/about", about);
+    r = addRouteFn(r, "POST", "/contact", contact);
+    assertEqInt(routeRecordCount(r), 3, "3 routes via chain");
+}
+
+// ============================================================================
+// Main
+// ============================================================================
+
+func main() -> int {
+    print("==========================================");
+    print("VJ Express - Integration Tests");
+    print("Testing: Router, Request, Response (no local workaround)");
+    print("==========================================");
+
+    testGetRequestLifecycle();
+    testPostRequestWithBody();
+    testParameterizedRoute();
+    testCrudApiSetup();
+    testErrorResponse();
+    testMethodChaining();
+
+    print("\n==========================================");
+    print("Integration tests complete!");
+    print("==========================================");
+    return 0;
+}

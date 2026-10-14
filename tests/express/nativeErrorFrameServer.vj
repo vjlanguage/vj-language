@@ -1,0 +1,61 @@
+import { App, createApp } from "vj-express/app";
+import { getRoute, getRouteWithNextMiddleware, useErrorMiddleware } from "vj-express/appRoutes";
+import { run } from "vj-express/appServer";
+import { HttpError } from "vj-express/middlewareCore";
+import { Request } from "vj-express/request";
+import { Response, sendJson, sendText, setStatus } from "vj-express/response";
+
+mut brokenErrorCalls = 0;
+
+func hello(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = sendText(res, "hello");
+}
+
+func failure(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    throw "native_error_frame_failure";
+}
+
+func middlewareFailure(req: Request, res: Response, next: func() -> void) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    let _ = next;
+    throw "native_error_frame_middleware_failure";
+}
+
+func inspectError(err: HttpError, req: Request, res: Response) -> void {
+    let _ = req.path;
+    let payload = {
+        status: err.status,
+        code: err.code,
+        message: err.message,
+        details: err.details,
+        brokenErrorCalls: brokenErrorCalls,
+    };
+    let _ = sendJson(setStatus(res, err.status), payload);
+}
+
+func brokenInspectError(err: HttpError, req: Request, res: Response) -> void {
+    let _ = err.code;
+    let _ = req.path;
+    let _ = res.serverId;
+    brokenErrorCalls = brokenErrorCalls + 1;
+    throw "native_error_frame_error_handler_failure";
+}
+
+func buildApp() -> App {
+    let withBrokenError = useErrorMiddleware(createApp(), brokenInspectError);
+    let app = useErrorMiddleware(withBrokenError, inspectError);
+    let withHello = getRoute(app, "/hello", hello);
+    let withFailure = getRoute(withHello, "/failure", failure);
+    return getRouteWithNextMiddleware(
+        withFailure, "/middleware-failure", hello, middlewareFailure);
+}
+
+func main() -> void {
+    let _ = run(buildApp(), 39229);
+}
+
+main();

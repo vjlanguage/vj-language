@@ -1,0 +1,23 @@
+/// Native JSON response lowering must preserve a statically proven nested object.
+
+import net from "std/net";
+import { createResponse, sendJson } from "vj-express/response";
+
+func main() -> int {
+    let _ = net.responseReset(77, 1);
+    let payload = {
+        post: {
+            id: "42",
+            count: "3",
+        },
+    };
+    let response = createResponse(77, 1);
+
+    assert(sendJson(response, payload),
+           "nested static JSON response should send successfully");
+    assert(net.responseBody(77, 1) == "{\"post\":{\"id\":\"42\",\"count\":\"3\"}}",
+           "nested static JSON response should preserve wire bytes");
+    return 0;
+}
+
+main();

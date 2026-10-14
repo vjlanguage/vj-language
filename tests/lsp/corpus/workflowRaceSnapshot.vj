@@ -1,0 +1,14 @@
+activity prepare() effect local {
+    println("prepare");
+}
+
+activity publish() effect local {
+    println("publish");
+}
+
+func release() {
+    race firstSuccess:
+        prepare;
+        publish;
+    wait for "approval";
+}

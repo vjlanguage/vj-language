@@ -1,0 +1,2 @@
+import { Request } from "./aliasStructFieldIdentityReq";
+export func add(handler: func(Request) -> void) -> void {}

@@ -1,0 +1,55 @@
+/// Regression: collections must store full VJ string bytes, not truncated C strings.
+
+import collections from "std/collections";
+import json from "std/json";
+import string from "std/string";
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected,
+        label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func main() -> int {
+    let raw = "{\"left\":\"a\\u0000x\",\"right\":\"a\\u0000y\"}";
+    let left = json.get(raw, "left");
+    let right = json.get(raw, "right");
+
+    let mapId = collections.mapNew();
+    collections.mapSet(mapId, left, "first");
+    collections.mapSet(mapId, right, "second");
+    expectEqualInt("map keeps distinct embedded-null keys", collections.mapSize(mapId), 2);
+    expectEqual("map get returns first embedded-null key value", collections.mapGet(mapId, left), "first");
+    expectEqual("map get returns second embedded-null key value", collections.mapGet(mapId, right), "second");
+    expectEqualInt("map keys JSON exposes both keys", json.length(collections.mapKeys(mapId)), 2);
+    collections.mapFree(mapId);
+
+    let setId = collections.setNew();
+    collections.setAdd(setId, left);
+    collections.setAdd(setId, right);
+    expectEqualInt("set keeps distinct embedded-null values", collections.setSize(setId), 2);
+    expectTrue("set has first embedded-null value", collections.setHas(setId, left));
+    expectTrue("set has second embedded-null value", collections.setHas(setId, right));
+    collections.setFree(setId);
+
+    let vecId = collections.vecNew();
+    collections.vecPush(vecId, left);
+    collections.vecPush(vecId, right);
+    expectEqualInt("vector stores both embedded-null values", collections.vecSize(vecId), 2);
+    expectTrue("vector contains second embedded-null value", collections.vecContains(vecId, right));
+    expectEqual("vector get preserves embedded-null bytes",
+        json.stringifyValue(collections.vecGet(vecId, 1)),
+        "\"a\\u0000y\"");
+    expectEqual("vector pop preserves embedded-null bytes",
+        json.stringifyValue(collections.vecPop(vecId)),
+        "\"a\\u0000y\"");
+    collections.vecFree(vecId);
+    return 0;
+}

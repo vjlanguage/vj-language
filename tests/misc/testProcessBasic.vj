@@ -1,0 +1,29 @@
+import process from "std.process"
+
+func main() -> int {
+    let status: any = process.run("/bin/echo", ["vj-process-ok"])
+    let payload = status as object
+    assert((payload.kind as string) == "exited", "run should exit normally")
+    assert((payload.code as int) == 0, "echo should exit 0")
+    assert((payload.success as bool) == true, "zero exit should be success")
+
+    let child: any = process.spawn("/bin/echo", ["spawned"])
+    assert(process.isProcess(child), "spawn should return a process handle")
+    let waited: any = process.waitFor(child, 2000)
+    let waitedPayload = waited as object
+    assert((waitedPayload.kind as string) == "exited", "wait should observe exit")
+    assert((waitedPayload.code as int) == 0, "spawned echo should exit 0")
+    assert(process.close(child), "close should be idempotent after wait")
+
+    let timed: any = process.spawn("/bin/sleep", ["1"])
+    let timeoutStatus: any = process.waitFor(timed, 0)
+    assert(((timeoutStatus as object).kind as string) == "timeout",
+           "zero-timeout wait must stay non-terminal")
+    assert(process.terminate(timed), "terminate should request cooperative stop")
+    let afterTerminate: any = process.waitFor(timed, 2000)
+    assert(((afterTerminate as object).kind as string) == "signaled" ||
+           ((afterTerminate as object).kind as string) == "exited",
+           "terminate must lead to a terminal status")
+    assert(process.close(timed), "close should release the terminated process")
+    return 0
+}

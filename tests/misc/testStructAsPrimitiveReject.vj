@@ -1,0 +1,14 @@
+/// VLDD-011: primitive any must not silently become a user struct.
+struct Point {
+    x: int
+}
+
+func main() -> int {
+    let boxed: any = 42
+    let bad: Point = boxed as Point
+    print("should not reach")
+    print(bad.x)
+    return 0
+}
+
+main()

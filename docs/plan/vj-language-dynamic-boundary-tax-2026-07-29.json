@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "authority": "VJLANG-FOUNDATION-005",
+  "scope": [
+    "stdlib/std/json.vj",
+    "stdlib/std/jsonValue.vj",
+    "stdlib/std/db.vj",
+    "stdlib/std/net.vj",
+    "stdlib/express/**/*.vj",
+    "vjblog/src/**/*.vj"
+  ],
+  "measurement": {
+    "json": {"files": 2, "dynamic_signatures": 100, "ingress_helpers": 1, "typed_helpers": 42, "db_getters": 0},
+    "database": {"files": 13, "dynamic_signatures": 13, "ingress_helpers": 0, "typed_helpers": 5, "db_getters": 245},
+    "file_network": {"files": 24, "dynamic_signatures": 0, "ingress_helpers": 16, "typed_helpers": 85, "db_getters": 0},
+    "ffi": {"files": 0, "dynamic_signatures": 0, "ingress_helpers": 0, "typed_helpers": 0, "db_getters": 0}
+  },
+  "annotation_tax": {
+    "baseline_callsite_dynamic_casts": 0,
+    "post_existing_helpers_callsite_dynamic_casts": 0,
+    "before_after_reduction": 0,
+    "interpretation": "The existing std.json typed getters, std.jsonValue.fromAny, and typed express accessors already remove the call-site cast tax in first-party product code. No new inference rule or duplicate JsonValue conversion API is justified by this measurement.",
+    "intentional_dynamic_boundaries": [
+      "std.json.parseValue returns any for general JSON ingress",
+      "std.db.execParams and queryParams accept any for mixed SQL parameters",
+      "std.jsonValue.fromAny is the explicit any-to-JsonValue ingress",
+      "Express request/response transport boundaries use JsonValueOrNull"
+    ]
+  },
+  "decision": {
+    "new_core_inference_rule": false,
+    "new_language_syntax": false,
+    "new_typed_helper_set": false,
+    "reason": "A new helper family would duplicate existing typed object, array, JSON, and database accessors without reducing real product call-site casts. Keep hard-any and make the existing helper boundary discoverable instead."
+  },
+  "verification": {
+    "positive": [
+      "tests/misc/testJsonValueModuleContract.vj",
+      "tests/misc/testJsonValueArrayLiteralAdoption.vj",
+      "tests/misc/testDbNativeArrayParams.vj",
+      "tests/express/testRequestBodyValueContract.vj",
+      "tests/express/testModResponseHelpers.vj"
+    ],
+    "negative": [
+      "tests/misc/testJsonValueImplicitAssignForbidden.vj",
+      "tests/misc/testAnyImplicitAssignForbidden.vj"
+    ],
+    "vm_native": [
+      "tests/misc/testNativeExpressObjectAnyE2E.vj",
+      "tests/misc/testNativeObjectAnyAbiSmoke.vj"
+    ]
+  }
+}

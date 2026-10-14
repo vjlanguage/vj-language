@@ -1,0 +1,43 @@
+/// VJ - Typed mixed aggregate escape through an unknown callable parameter
+
+type Callback = func(int) -> int;
+
+struct NestedValues {
+    values: [int],
+}
+
+struct MixedBox {
+    callback: Callback,
+    marker: int,
+    nested: NestedValues,
+}
+
+type TypedForwarder = func(MixedBox) -> MixedBox;
+
+func identityBox(value: MixedBox) -> MixedBox {
+    return value;
+}
+
+func forwardBox(caller: TypedForwarder, value: MixedBox) -> MixedBox {
+    return caller(value);
+}
+
+func makeBox(offset: int) -> MixedBox {
+    return MixedBox {
+        callback: (value: int) => value + offset,
+        marker: 31,
+        nested: NestedValues { values: [offset, offset + 1] },
+    };
+}
+
+func main() -> int {
+    let box = makeBox(7);
+    let escaped = forwardBox(identityBox, box);
+    assert(escaped.callback(5) == 12,
+           "typed unknown callee must preserve the mixed aggregate callback");
+    assert(escaped.marker == 31,
+           "typed unknown callee must preserve scalar aggregate payload");
+    assert(escaped.nested.values[0] == 7 && escaped.nested.values[1] == 8,
+           "typed unknown callee must preserve nested aggregate payload");
+    return 0;
+}

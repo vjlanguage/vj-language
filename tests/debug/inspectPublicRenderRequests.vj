@@ -1,0 +1,54 @@
+import json from "std/json";
+import string from "std/string";
+import { Request, createRequest } from "vj-express/request";
+import { configFromRoot } from "vjblog/config/app";
+import settingsRepo from "vjblog/src/db/repositories/settings";
+import publishedPageRequestSupport from "vjblog/src/public/publishedPageRequestSupport";
+import contactPageRequestSupport from "vjblog/src/public/contactPageRequestSupport";
+import errorPageRequestSupport from "vjblog/src/public/errorPageRequestSupport";
+import pageProcess from "vjblog/src/public/processes/pages";
+import layoutExecutionSupport from "vjblog/src/public/layoutExecutionSupport";
+
+func requestFor(path: string) -> Request {
+    return createRequest(json.parseObject(
+        "{\"method\":\"GET\",\"uri\":\"" + path + "\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}"
+    ));
+}
+
+func dumpRequest(label: string, request: any) -> void {
+    print(string.concat("=== ", label));
+    print(string.concat("contentType=", json.readObjectText(request, "contentType")));
+    print(string.concat("requestKind=", json.readObjectText(request, "requestKind")));
+    print(string.concat("contentTemplateName=", json.readObjectText(request, "contentTemplateName")));
+    let shellModel = json.objectGetObject(request, "shellModel");
+    print(string.concat("shell.siteTitle=", json.readObjectText(shellModel, "siteTitle")));
+    let pageModel = json.objectGetObject(request, "pageModel");
+    print(string.concat("page.headTitle=", json.readObjectText(pageModel, "headTitle")));
+    print(string.concat("page.heroTitle=", json.readObjectText(pageModel, "heroTitle")));
+    let layoutResult = layoutExecutionSupport.renderPublicLayoutTemplateResult(request);
+    let layoutOk = "false";
+    if layoutResult.ok {
+        layoutOk = "true";
+    }
+    print(string.concat("layout.ok=", layoutOk));
+    print(string.concat("layout.path=", layoutResult.resolvedPath));
+    print(string.concat("layout.error=", layoutResult.errorMessage));
+}
+
+func main() -> int {
+    let config = configFromRoot("/Users/linkworld01/lab/vj/vjblog");
+    let settings = settingsRepo.loadBaseline(config.dbUrl);
+    dumpRequest(
+        "about-fallback",
+        publishedPageRequestSupport.buildAboutFallbackRenderRequest(requestFor("/about"), config.dbUrl, "VJ Blog", settings)
+    );
+    dumpRequest(
+        "contact",
+        contactPageRequestSupport.buildContactFormRenderRequest(requestFor("/contact"), config.dbUrl, "VJ Blog", settings, "", "{}")
+    );
+    dumpRequest(
+        "missing-page-error",
+        errorPageRequestSupport.buildStaticErrorRenderRequest("VJ Blog", pageProcess.missingPageTitle(), pageProcess.missingPageMessage(), settings)
+    );
+    return 0;
+}

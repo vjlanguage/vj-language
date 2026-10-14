@@ -1,0 +1,96 @@
+import fs from "std.fs"
+
+import path from "std.path"
+
+/// Server-shaped: accept a relative upload under a designated root using only
+/// the implemented lexical helpers. resolveWithin remains deferred.
+func serverUploadFixture(root: string) {
+    let child = "uploads/request.txt";
+    let joined = path.join(root, child);
+    let resolved = path.normalize(joined);
+    assert(path.startsWith(resolved, path.normalize(root)), "server upload path must stay under the lexical root");
+    assert(fs.mkdirAll(path.dirname(resolved)), "server upload parents must be created");
+    assert(fs.writeChecked(resolved, "body-bytes\n"), "server upload write must succeed");
+    assert(fs.readChecked(resolved) == "body-bytes\n", "server must read the exact upload body");
+    let escapeJoined = path.join(root, "../escape.txt");
+    let escapeNormalized = path.normalize(escapeJoined);
+    assert(!path.startsWith(escapeNormalized, path.normalize(root)), "server must reject a lexical parent-segment escape");
+}
+
+/// Game-shaped: load named assets from a packed directory listing.
+func gameAssetFixture(root: string) {
+    let assets = path.join(root, "assets");
+    assert(fs.mkdirAll(assets), "game asset directory must be created");
+    let level = path.join(assets, "level.txt");
+    let sprite = path.join(assets, "sprite.txt");
+    assert(fs.write(level, "spawn=4,5"), "game level asset must persist");
+    assert(fs.write(sprite, "frames=2"), "game sprite asset must persist");
+    let names = fs.listDir(assets);
+    assert(len(names) == 2, "game asset listing must expose both files");
+    assert(names[0] == "level.txt", "game asset listing must be deterministic");
+    assert(names[1] == "sprite.txt", "game asset listing must keep lexicographic order");
+    assert(fs.read(level) == "spawn=4,5", "game must load the level asset bytes");
+    assert(fs.read(sprite) == "frames=2", "game must load the sprite asset bytes");
+    assert(fs.fileSize(level) == 9, "game asset size must match exact bytes");
+}
+
+/// Tool-shaped: scan a work tree, aggregate success, and preserve checked failure.
+func toolScanFixture(root: string) {
+    let work = path.join(root, "scan");
+    assert(fs.mkdirAll(work), "tool scan root must be created");
+    let first = path.join(work, "a.txt");
+    let second = path.join(work, "b.txt");
+    let missing = path.join(work, "missing.txt");
+    assert(fs.write(first, "one"), "tool source file a must exist");
+    assert(fs.write(second, "two"), "tool source file b must exist");
+    let mut completed = 0;
+    let mut failures = 0;
+    assert(fs.exists(first), "tool scan finds the first file");
+    completed = completed + 1;
+    assert(fs.exists(second), "tool scan finds the second file");
+    completed = completed + 1;
+    let mut failureCode = "";
+    try {
+        fs.readChecked(missing);
+        assert(false, "tool scan must fail for a missing file");
+    }
+    catch(error) {
+        failureCode = ((error as object).code) as string;
+        failures = failures + 1;
+        completed = completed + 1;
+    }
+    assert(failureCode == "notFound", "tool scan failure must keep the stable notFound code");
+    assert(completed == 3, "tool progress must count every scan");
+    assert(failures == 1, "tool must aggregate exactly one failure");
+}
+
+func cleanupTree(root: string) {
+    let names = fs.listDir(root);
+    for index in 0..len(names) {
+        let entry = path.join(root, names[index]);
+        if fs.isDir(entry) {
+            cleanupTree(entry);
+            assert(fs.delete(entry), "cleanup should remove empty directories");
+        } else if fs.isFile(entry) {
+            assert(fs.delete(entry), "cleanup should remove files");
+        }
+    }
+}
+
+func main() -> int {
+    let root = fs.tempDir("vj-fs-product-");
+    assert(root != "", "product fixture needs a temporary root");
+    assert(fs.isDir(root), "product fixture root must be a directory");
+    let serverRoot = path.join(root, "server");
+    let gameRoot = path.join(root, "game");
+    let toolRoot = path.join(root, "tool");
+    assert(fs.mkdir(serverRoot), "server product root must be created");
+    assert(fs.mkdir(gameRoot), "game product root must be created");
+    assert(fs.mkdir(toolRoot), "tool product root must be created");
+    serverUploadFixture(serverRoot);
+    gameAssetFixture(gameRoot);
+    toolScanFixture(toolRoot);
+    cleanupTree(root);
+    assert(fs.delete(root), "product fixture root must be removable after cleanup");
+    return 0;
+}

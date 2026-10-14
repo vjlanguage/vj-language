@@ -1,0 +1,31 @@
+/// VJ - Any aggregate closure escape through an unknown callable parameter
+
+type Callback = func(int) -> int;
+struct CallbackBox {
+    callback: Callback,
+}
+type DynamicForwarder = func(any) -> any;
+
+func identityDynamic(value: any) -> any {
+    return value;
+}
+
+func forwardDynamic(caller: DynamicForwarder, value: any) -> any {
+    return caller(value);
+}
+
+func makeBox(offset: int) -> CallbackBox {
+    return CallbackBox {
+        callback: (value: int) => value + offset,
+    };
+}
+
+func main() -> int {
+    let box = makeBox(7);
+    let dynamic: any = box;
+    let escapedDynamic = forwardDynamic(identityDynamic, dynamic);
+    let escaped: CallbackBox = escapedDynamic as CallbackBox;
+    assert(escaped.callback(5) == 12,
+           "any aggregate closure must survive unknown callable return transport");
+    return 0;
+}

@@ -1,0 +1,872 @@
+{
+  // ===== FUNCTION DECLARATIONS =====
+  "Function": {
+    "prefix": ["fn", "func"],
+    "body": [
+      "func ${1:name}(${2:params}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Create a function"
+  },
+
+  "Function with fn keyword": {
+    "prefix": "fnn",
+    "body": [
+      "fn ${1:name}(${2:params}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Create a function with fn keyword"
+  },
+
+  "Main Function": {
+    "prefix": ["main", "fnm"],
+    "body": [
+      "func main() {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Create main entry point function"
+  },
+
+  "Typed Function": {
+    "prefix": "fnt",
+    "body": [
+      "func ${1:name}(${2:param}: ${3:type}) -> ${4:returnType} {",
+      "\treturn $0",
+      "}"
+    ],
+    "description": "Create a function with typed parameters and return type"
+  },
+
+  "Public Function": {
+    "prefix": "pubfn",
+    "body": [
+      "pub func ${1:name}(${2:params}) -> ${3:returnType} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Create a public function"
+  },
+
+  "Public fn Function": {
+    "prefix": "pubfnn",
+    "body": [
+      "pub fn ${1:name}(${2:params}) -> ${3:returnType} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Create a public function with fn keyword"
+  },
+
+  "Function with Two Parameters": {
+    "prefix": "fn2",
+    "body": [
+      "func ${1:name}(${2:a}: ${3:int}, ${4:b}: ${5:int}) -> ${6:int} {",
+      "\treturn $0",
+      "}"
+    ],
+    "description": "Create a function with two typed parameters"
+  },
+
+  "Generic Function": {
+    "prefix": "fng",
+    "body": [
+      "func ${1:name}<${2:T}>(${3:value}: ${2:T}) -> ${2:T} {",
+      "\treturn $0",
+      "}"
+    ],
+    "description": "Create a generic function"
+  },
+
+  "Exported Function": {
+    "prefix": ["expf", "export func"],
+    "body": [
+      "export func ${1:name}(${2:params}) -> ${3:returnType} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Create an exported function"
+  },
+
+  "Lambda Expression": {
+    "prefix": ["lambda", "arrow"],
+    "body": [
+      "(${1:params}) => ${2:expression}"
+    ],
+    "description": "Create a lambda/arrow function"
+  },
+
+  "Lambda with Block": {
+    "prefix": "lambdab",
+    "body": [
+      "(${1:params}) => {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Create a lambda with block body"
+  },
+
+  // ===== VARIABLE DECLARATIONS =====
+  "Let Variable": {
+    "prefix": "let",
+    "body": [
+      "let ${1:name} = ${2:value}"
+    ],
+    "description": "Declare a variable with let"
+  },
+
+  "Let with Type": {
+    "prefix": "lett",
+    "body": [
+      "let ${1:name}: ${2:type} = ${3:value}"
+    ],
+    "description": "Declare a typed variable with let"
+  },
+
+  "Mutable Let": {
+    "prefix": "letm",
+    "body": [
+      "let mut ${1:name}: ${2:type} = ${3:value}"
+    ],
+    "description": "Declare a mutable variable"
+  },
+
+  "Constant": {
+    "prefix": "const",
+    "body": [
+      "const ${1:NAME} = ${2:value}"
+    ],
+    "description": "Declare a constant"
+  },
+
+  "Typed Constant": {
+    "prefix": "constt",
+    "body": [
+      "const ${1:NAME}: ${2:type} = ${3:value}"
+    ],
+    "description": "Declare a typed constant"
+  },
+
+  // ===== CONTROL FLOW =====
+  "If Statement": {
+    "prefix": "if",
+    "body": [
+      "if ${1:condition} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "If statement"
+  },
+
+  "If-Else Statement": {
+    "prefix": "ife",
+    "body": [
+      "if ${1:condition} {",
+      "\t$2",
+      "} else {",
+      "\t$0",
+      "}"
+    ],
+    "description": "If-else statement"
+  },
+
+  "If-Elif-Else Statement": {
+    "prefix": "ifeif",
+    "body": [
+      "if ${1:condition} {",
+      "\t$2",
+      "} elif ${3:condition} {",
+      "\t$4",
+      "} else {",
+      "\t$0",
+      "}"
+    ],
+    "description": "If-elif-else statement"
+  },
+
+  "Match Expression": {
+    "prefix": ["match", "switch"],
+    "body": [
+      "match ${1:value} {",
+      "\t${2:Pattern1} => ${3:expression},",
+      "\t${4:Pattern2} => ${5:expression},",
+      "\t_ => ${0:default}",
+      "}"
+    ],
+    "description": "Match expression (pattern matching)"
+  },
+
+  "Match with Guard": {
+    "prefix": "matchg",
+    "body": [
+      "match ${1:value} {",
+      "\t${2:pattern} if ${3:condition} => ${4:expression},",
+      "\t_ => ${0:default}",
+      "}"
+    ],
+    "description": "Match expression with guard condition"
+  },
+
+  "Match Enum Variant": {
+    "prefix": "matche",
+    "body": [
+      "match ${1:value} {",
+      "\t${2:Enum}::${3:Variant}(${4:x}) => ${5:expression},",
+      "\t${2:Enum}::${6:Other} => ${0:expression}",
+      "}"
+    ],
+    "description": "Match enum variants"
+  },
+
+  "Defer Statement": {
+    "prefix": "defer",
+    "body": [
+      "defer ${1:cleanup()}"
+    ],
+    "description": "Defer statement (cleanup on scope exit)"
+  },
+
+  "Defer Block": {
+    "prefix": "deferb",
+    "body": [
+      "defer {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Defer block (cleanup on scope exit)"
+  },
+
+  "For Loop (C-style)": {
+    "prefix": "for",
+    "body": [
+      "for ${1:i} = ${2:0}; ${1:i} < ${3:10}; ${1:i}++ {",
+      "\t$0",
+      "}"
+    ],
+    "description": "C-style for loop"
+  },
+
+  "For-In Loop": {
+    "prefix": "forin",
+    "body": [
+      "for ${1:item} in ${2:collection} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "For-in loop"
+  },
+
+  "For-Range Loop": {
+    "prefix": "forr",
+    "body": [
+      "for ${1:i} in ${2:0}..${3:10} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "For-range loop"
+  },
+
+  "While Loop": {
+    "prefix": "while",
+    "body": [
+      "while ${1:condition} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "While loop"
+  },
+
+  "Try-Catch": {
+    "prefix": "trycatch",
+    "body": [
+      "try {",
+      "\t$1",
+      "} catch (${2:error}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Try-catch block"
+  },
+
+  "Try-Catch-Finally": {
+    "prefix": "tryf",
+    "body": [
+      "try {",
+      "\t$1",
+      "} catch (${2:error}) {",
+      "\t$3",
+      "} finally {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Try-catch-finally block"
+  },
+
+  "Async Function": {
+    "prefix": ["async", "asyncfn", "afn"],
+    "body": [
+      "async func ${1:name}(${2:params})${3: -> ${4:int}} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Async function (product keyword; helpers in std.promise)"
+  },
+
+  "Async Main": {
+    "prefix": ["asyncmain", "amain"],
+    "body": [
+      "async func main() -> int {",
+      "\t$0",
+      "\treturn 0",
+      "}"
+    ],
+    "description": "Async main entry (product keyword; helpers in std.promise)"
+  },
+
+  "Await Expression": {
+    "prefix": "await",
+    "body": [
+      "await ${1:expression}"
+    ],
+    "description": "Await inside async (std.promise thenables)"
+  },
+
+  "Import std.promise": {
+    "prefix": ["imppromise", "stdpromise"],
+    "body": [
+      "import promise from \"std.promise\""
+    ],
+    "description": "Import Node-aligned Promise API (std.promise)"
+  },
+
+  "Import std.task": {
+    "prefix": ["imptask", "stdtask"],
+    "body": [
+      "import task from \"std.task\""
+    ],
+    "description": "Import task timers/spawn API (std.task)"
+  },
+
+  "Promise then": {
+    "prefix": ["promisethen", "pthen"],
+    "body": [
+      "import promise from \"std.promise\"",
+      "let ${1:p} = promise.resolve(${2:value})",
+      "promise.then(${1:p}, (v) => {",
+      "\t$0",
+      "\treturn v",
+      "}, null)"
+    ],
+    "description": "std.promise resolve + then"
+  },
+
+  // ===== TYPE DECLARATIONS =====
+  "Struct": {
+    "prefix": "struct",
+    "body": [
+      "struct ${1:Name} {",
+      "\t${2:field}: ${3:type};",
+      "}"
+    ],
+    "description": "Create a struct"
+  },
+
+  "Public Struct": {
+    "prefix": "pubs",
+    "body": [
+      "pub struct ${1:Name} {",
+      "\tpub ${2:field}: ${3:type};",
+      "}"
+    ],
+    "description": "Create a public struct"
+  },
+
+  "Struct with Method": {
+    "prefix": "structm",
+    "body": [
+      "struct ${1:Name} {",
+      "\t${2:field}: ${3:type};",
+      "",
+      "\tfunc ${4:method}(${5}) -> ${6:void} {",
+      "\t\t$0",
+      "\t}",
+      "}"
+    ],
+    "description": "Create a struct with a method"
+  },
+
+  "Generic Struct": {
+    "prefix": "structg",
+    "body": [
+      "struct ${1:Name}<${2:T}> {",
+      "\t${3:value}: ${2:T};",
+      "",
+      "\tfunc get() -> ${2:T} {",
+      "\t\treturn this.${3:value}",
+      "\t}",
+      "}"
+    ],
+    "description": "Create a generic struct"
+  },
+
+  "Enum": {
+    "prefix": "enum",
+    "body": [
+      "enum ${1:Name} {",
+      "\t${2:Value1},",
+      "\t${3:Value2},",
+      "\t${0:Value3}",
+      "}"
+    ],
+    "description": "Create an enum"
+  },
+
+  "Enum with Tuple Variants": {
+    "prefix": "enumt",
+    "body": [
+      "enum ${1:Name} {",
+      "\t${2:Variant1}(${3:int}),",
+      "\t${4:Variant2}(${5:string}, ${6:int}),",
+      "\t${0:None}",
+      "}"
+    ],
+    "description": "Create an enum with tuple variants"
+  },
+
+  "Enum with Struct Variants": {
+    "prefix": "enums",
+    "body": [
+      "enum ${1:Name} {",
+      "\t${2:Variant1} { ${3:field}: ${4:type} },",
+      "\t${5:Variant2} { ${6:field}: ${7:type} },",
+      "}"
+    ],
+    "description": "Create an enum with struct variants"
+  },
+
+  "Enum with Values": {
+    "prefix": "enumv",
+    "body": [
+      "enum ${1:Name} {",
+      "\t${2:Value1} = ${3:0},",
+      "\t${4:Value2} = ${5:1},",
+      "\t${0:Value3} = ${6:2}",
+      "}"
+    ],
+    "description": "Create an enum with explicit values"
+  },
+
+  "Impl Block": {
+    "prefix": "impl",
+    "body": [
+      "impl ${1:TypeName} {",
+      "\tfunc ${2:method}(${3}) -> ${4:void} {",
+      "\t\t$0",
+      "\t}",
+      "}"
+    ],
+    "description": "Create an impl block with method"
+  },
+
+  "Impl Block with Self": {
+    "prefix": "impls",
+    "body": [
+      "impl ${1:TypeName} {",
+      "\tfunc ${2:new}(${3:value}: ${4:type}) -> ${1:TypeName} {",
+      "\t\treturn ${1:TypeName} { ${5:field}: ${3:value} }",
+      "\t}",
+      "\t",
+      "\tfunc ${6:method}() -> ${7:void} {",
+      "\t\t$0",
+      "\t}",
+      "}"
+    ],
+    "description": "Create an impl block with constructor and method"
+  },
+
+  "Interface": {
+    "prefix": "interface",
+    "body": [
+      "interface ${1:Name} {",
+      "\tfunc ${2:method}(${3}) -> ${4:void};",
+      "}"
+    ],
+    "description": "Create an interface"
+  },
+
+  "Type Alias": {
+    "prefix": "type",
+    "body": [
+      "type ${1:Name} = ${2:type}"
+    ],
+    "description": "Create a type alias"
+  },
+
+  "Generic Type Alias": {
+    "prefix": "typeg",
+    "body": [
+      "type ${1:Name}<${2:T}> = ${3:type}"
+    ],
+    "description": "Create a generic type alias"
+  },
+
+  // ===== MODULE SYSTEM =====
+  "Import Named": {
+    "prefix": "imp",
+    "body": [
+      "import ${1:module}"
+    ],
+    "description": "Import a module"
+  },
+
+  "Import Selective": {
+    "prefix": "imps",
+    "body": [
+      "import { ${2:item} } from \"${1:module}\""
+    ],
+    "description": "Import specific items from module"
+  },
+
+  "Import Multiple": {
+    "prefix": "impm",
+    "body": [
+      "import { ${2:item1}, ${3:item2} } from \"${1:module}\""
+    ],
+    "description": "Import multiple items from module"
+  },
+
+  "Import Standard Library": {
+    "prefix": "impstd",
+    "body": [
+      "import ${1:math} from \"std.${1:math}\""
+    ],
+    "description": "Module-alias import from standard library (e.g. std.math)"
+  },
+
+  "Import Standard Library Selective": {
+    "prefix": "impstds",
+    "body": [
+      "import { ${2:PI}, ${3:sqrt} } from \"std.${1:math}\""
+    ],
+    "description": "Import specific items from standard library"
+  },
+
+  "Module Declaration": {
+    "prefix": "mod",
+    "body": [
+      "mod ${1:name} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Module declaration"
+  },
+
+  "Public Module": {
+    "prefix": "pubmod",
+    "body": [
+      "pub mod ${1:name} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Public module declaration"
+  },
+
+  "Export Named": {
+    "prefix": "exp",
+    "body": [
+      "export { ${1:item} }"
+    ],
+    "description": "Export named items"
+  },
+
+  "Export Variable": {
+    "prefix": "expl",
+    "body": [
+      "export let ${1:name} = ${2:value}"
+    ],
+    "description": "Export a variable"
+  },
+
+  "Export Constant": {
+    "prefix": "expc",
+    "body": [
+      "export const ${1:NAME} = ${2:value}"
+    ],
+    "description": "Export a constant"
+  },
+
+  "Re-export All": {
+    "prefix": "expall",
+    "body": [
+      "export * from \"${1:./module}\""
+    ],
+    "description": "Re-export all from module"
+  },
+
+  // ===== COMMON PATTERNS =====
+  "Print": {
+    "prefix": ["pr", "print"],
+    "body": [
+      "print(${1:message})"
+    ],
+    "description": "Print without newline"
+  },
+
+  "Print Line": {
+    "prefix": ["prl", "println"],
+    "body": [
+      "println(${1:message})"
+    ],
+    "description": "Print with newline"
+  },
+
+  "Print Formatted": {
+    "prefix": "prf",
+    "body": [
+      "println(\"${1:message}: ${${2:value}}\")"
+    ],
+    "description": "Print with string interpolation"
+  },
+
+  "Error Print": {
+    "prefix": ["epr", "eprint"],
+    "body": [
+      "eprint(${1:message})"
+    ],
+    "description": "Print to stderr without newline"
+  },
+
+  "Error Print Line": {
+    "prefix": ["eprl", "eprintln"],
+    "body": [
+      "eprintln(${1:message})"
+    ],
+    "description": "Print to stderr with newline"
+  },
+
+  "Flush Output": {
+    "prefix": "flush",
+    "body": [
+      "flush()"
+    ],
+    "description": "Flush stdout buffer"
+  },
+
+  "Clear Screen": {
+    "prefix": "clear",
+    "body": [
+      "clear()"
+    ],
+    "description": "Clear screen (ANSI escape codes)"
+  },
+
+  "Read Line": {
+    "prefix": ["readln", "input"],
+    "body": [
+      "let ${1:input} = readln()"
+    ],
+    "description": "Read line from stdin"
+  },
+
+  "Read Line with Prompt": {
+    "prefix": "readp",
+    "body": [
+      "print(\"${1:prompt}: \")",
+      "let ${2:input} = readln()"
+    ],
+    "description": "Print prompt and read line from stdin"
+  },
+
+  "Array Declaration": {
+    "prefix": "arr",
+    "body": [
+      "let ${1:items}: [${2:type}] = [${3:}]"
+    ],
+    "description": "Declare an array"
+  },
+
+  "Object Bag": {
+    "prefix": ["obj", "objectbag"],
+    "body": [
+      "let ${1:data}: object = {",
+      "\t${2:key}: ${3:value}",
+      "}"
+    ],
+    "description": "Declare an object bag (not language Map / {K:V})"
+  },
+
+  "Typed Map (std.collections)": {
+    "prefix": ["map", "typedmap"],
+    "body": [
+      "import collections from \"std.collections\"",
+      "let ${1:m} = collections.typedMapNew()",
+      "collections.typedMapSet(${1:m}, ${2:key}, ${3:value})",
+      "$0"
+    ],
+    "description": "Create a typed map via std.collections.typedMapNew"
+  },
+
+  "Struct Method": {
+    "prefix": "method",
+    "body": [
+      "func ${1:name}(${2}) -> ${3:void} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Add a method to a struct"
+  },
+
+  "Return Statement": {
+    "prefix": "ret",
+    "body": [
+      "return ${1:value}"
+    ],
+    "description": "Return statement"
+  },
+
+  "Assert": {
+    "prefix": "assert",
+    "body": [
+      "assert(${1:condition})"
+    ],
+    "description": "Assert a condition"
+  },
+
+  // ===== NULLABLE TYPES =====
+  "Nullable Variable": {
+    "prefix": "letn",
+    "body": [
+      "let ${1:name}: ${2:type}? = ${3:null}"
+    ],
+    "description": "Declare a nullable variable"
+  },
+
+  "Null Check": {
+    "prefix": "ifnull",
+    "body": [
+      "if ${1:value} != null {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Null check if statement"
+  },
+
+  "Null Coalescing": {
+    "prefix": "nc",
+    "body": [
+      "${1:value} ?? ${2:default}"
+    ],
+    "description": "Null coalescing operator"
+  },
+
+  "Optional Chaining": {
+    "prefix": "oc",
+    "body": [
+      "${1:object}?.${2:property}"
+    ],
+    "description": "Optional chaining"
+  },
+
+  // ===== FILE TEMPLATES =====
+  "Module File": {
+    "prefix": "modfile",
+    "body": [
+      "// Module: ${1:name}",
+      "// File: ${TM_FILENAME}",
+      "",
+      "export func ${2:main}(${3}) -> ${4:void} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Create a new module file template"
+  },
+
+  "Main File": {
+    "prefix": "mainfile",
+    "body": [
+      "// ${1:Description}",
+      "// File: ${TM_FILENAME}",
+      "",
+      "func main() {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Create a main file template"
+  },
+
+  // ===== COMMENTS =====
+  "Block Comment": {
+    "prefix": "/*",
+    "body": [
+      "/*",
+      " * ${1:description}",
+      " */"
+    ],
+    "description": "Block comment"
+  },
+
+  "Documentation Comment": {
+    "prefix": "doc",
+    "body": [
+      "// ${1:Brief description}",
+      "// @param ${2:param} - ${3:description}",
+      "// @return ${4:description}"
+    ],
+    "description": "Documentation comment for function"
+  },
+
+  // ===== STANDARD LIBRARY - COLLECTIONS =====
+  "Import Collections": {
+    "prefix": ["impcol", "import collections"],
+    "body": "import collections from \"std.collections\"",
+    "description": "Import the collections module (module-alias)"
+  },
+
+  // ===== STANDARD LIBRARY - FILE SYSTEM =====
+  "Import FS": {
+    "prefix": ["impfs", "import fs"],
+    "body": "import fs from \"std.fs\"",
+    "description": "Import the file system module (module-alias)"
+  },
+
+  // ===== STANDARD LIBRARY - TIME =====
+  "Import Time": {
+    "prefix": ["imptime", "import time"],
+    "body": "import time from \"std.time\"",
+    "description": "Import the time module (module-alias)"
+  },
+
+  // ===== STANDARD LIBRARY - JSON =====
+  "Import JSON": {
+    "prefix": ["impjson", "import json"],
+    "body": "import json from \"std.json\"",
+    "description": "Import the JSON module (module-alias)"
+  },
+
+  // ===== STANDARD LIBRARY - NETWORKING =====
+  "Import Net": {
+    "prefix": ["impnet", "import net"],
+    "body": "import net from \"std.net\"",
+    "description": "Import the networking module (module-alias)"
+  },
+
+  "JSON Parse": {
+    "prefix": "jsonparse",
+    "body": [
+      "import json from \"std.json\"",
+      "let ${1:obj} = json.parse(\"${2:{}}\")"
+    ],
+    "description": "Parse JSON via std.json"
+  },
+
+  "JSON Stringify": {
+    "prefix": "jsonstr",
+    "body": [
+      "import json from \"std.json\"",
+      "let ${1:str} = json.stringify(${2:value})"
+    ],
+    "description": "Convert a value to JSON text via std.json"
+  }
+}

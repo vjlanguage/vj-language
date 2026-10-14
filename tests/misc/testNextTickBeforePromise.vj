@@ -1,0 +1,20 @@
+/// F-Q2-01: nextTick runs before Promise.then after sync schedule.
+
+import eventLoop from "std.eventLoop";
+import promise from "std.promise";
+
+func main() -> int {
+    println("SYNC");
+    eventLoop.nextTick(() => {
+        println("NEXTTICK");
+    });
+    promise.then(promise.resolve(1), (value: any) => {
+        let _ = value;
+        println("THEN");
+        return null;
+    }, null);
+
+    eventLoop.drainOnce();
+    println("NEXT_TICK_BEFORE_PROMISE_OK");
+    return 0;
+}

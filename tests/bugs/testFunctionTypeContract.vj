@@ -1,0 +1,15 @@
+type Unary = fn(int) -> int;
+
+func increment(value: int) -> int {
+    return value + 1
+}
+
+func apply(operation: Unary, value: int) -> int {
+    return operation(value)
+}
+
+func main() -> int {
+    let operation: Unary = increment
+    assert(apply(operation, 41) == 42, "function type callback contract")
+    return 0
+}

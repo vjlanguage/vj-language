@@ -1,0 +1,14 @@
+mut preparedState = [40, "cold"];
+
+func __vj_prepare() {
+    preparedState = [41, "prepared"];
+}
+
+func main() {
+    println("source-main");
+}
+
+func __vj_deserialize_main() {
+    println(preparedState[0]);
+    println(preparedState[1]);
+}

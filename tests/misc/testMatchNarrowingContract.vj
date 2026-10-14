@@ -1,0 +1,33 @@
+func incrementIfPresent(value: int?) -> int {
+    return match value {
+        null => 0,
+        present if present != null => present + 1,
+    };
+}
+
+func guardedIncrement(value: int?) -> int {
+    return match value {
+        present if present != null => present + 2,
+        _ => 0,
+    };
+}
+
+func firstPresent(values: [int?]) -> int {
+    return match values {
+        [null, present] if present != null => present,
+        [present, null] if present != null => present,
+        _ => 0,
+    };
+}
+
+func main() -> int {
+    let present: int? = 4;
+    let absent: int? = null;
+    assert(incrementIfPresent(present) == 5, "nullable match binding narrows to int");
+    assert(incrementIfPresent(absent) == 0, "nullable null arm remains reachable");
+    assert(guardedIncrement(present) == 6, "guard binding narrows nullable value");
+    assert(guardedIncrement(absent) == 0, "guard rejects null values");
+    assert(firstPresent([null, 8]) == 8, "array pattern narrows nullable element");
+    assert(firstPresent([9, null]) == 9, "array pattern handles the opposite null arm");
+    return 0;
+}

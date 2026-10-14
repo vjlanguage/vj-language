@@ -1,0 +1,42 @@
+/// Regression: radix router search must prefer more specific matches in the
+/// same practical order users expect from Express-style routing.
+
+import string from "std/string";
+import json from "std/json";
+import { radixTreeNew, radixInsert, radixSearch } from "stdlib/express/radixRouter";
+
+func expectString(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func expectTrue(label: string, actual: bool) -> void {
+    assert(actual, label + " expected=true actual=false");
+}
+
+func expectInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected, label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func main() -> int {
+    let tree = radixTreeNew();
+    let t1 = radixInsert(tree, "GET", "/users/*tail", "wild");
+    let t2 = radixInsert(t1, "GET", "/users/:id", "param");
+    let t3 = radixInsert(t2, "GET", "/users/list", "static");
+    expectInt("route index keeps insertion count", json.objectGetInt(t3, "route_count"), 3);
+
+    let staticResult = radixSearch(t3, "GET", "/users/list");
+    expectTrue("static route still matches", json.objectGetBool(staticResult, "matched"));
+    expectString("static wins over param and wildcard",
+        json.objectGetString(staticResult, "handler"), "static");
+
+    let paramResult = radixSearch(t3, "GET", "/users/42");
+    expectTrue("param route still matches", json.objectGetBool(paramResult, "matched"));
+    expectString("param wins over wildcard",
+        json.objectGetString(paramResult, "handler"), "param");
+
+    let wildcardResult = radixSearch(t3, "GET", "/users/a/b");
+    expectTrue("wildcard fallback still matches", json.objectGetBool(wildcardResult, "matched"));
+    expectString("wildcard handles remaining unmatched tail",
+        json.objectGetString(wildcardResult, "handler"), "wild");
+    return 0;
+}

@@ -1,0 +1,70 @@
+// Structs, enums, and pattern matching in VJ
+
+struct Point {
+    x: int,
+    y: int
+}
+
+struct Rectangle {
+    width: int,
+    height: int
+}
+
+enum Color {
+    Red,
+    Green,
+    Blue
+}
+
+// Functions operating on structs
+func createPoint(x: int, y: int) -> Point {
+    return Point { x: x, y: y }
+}
+
+func area(rect: Rectangle) -> int {
+    return rect.width * rect.height
+}
+
+func isLarge(rect: Rectangle) -> bool {
+    return area(rect) > 100
+}
+
+// Recursive function
+func factorial(n: int) -> int {
+    if n <= 1 {
+        return 1
+    }
+    return n * factorial(n - 1)
+}
+
+func main() {
+    // Struct creation and member access
+    let p1 = createPoint(10, 20)
+    println(p1.x)
+    println(p1.y)
+
+    let rect = Rectangle { width: 15, height: 10 }
+    println(area(rect))
+    println(isLarge(rect))
+
+    // Enum and pattern matching
+    let c = Color::Blue
+    match c {
+        Color::Red => println("Red"),
+        Color::Green => println("Green"),
+        Color::Blue => println("Blue"),
+        _ => println("Unknown")
+    }
+
+    // Recursion
+    println(factorial(5))
+
+    // Control flow
+    let mut counter = 0
+    while counter < 3 {
+        println(counter)
+        counter = counter + 1
+    }
+
+    println("Done")
+}

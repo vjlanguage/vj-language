@@ -1,0 +1,52 @@
+/// Minimal test - struct with function field, same module
+
+import string from "std.string";
+
+struct Request {
+    path: string
+}
+
+struct Response {
+    body: string
+}
+
+struct Route {
+    path: string,
+    handler: func(Request, Response) -> Response
+}
+
+func noopHandler(req: Request, res: Response) -> Response {
+    return res;
+}
+
+func createRoute(path: string, handler: func(Request, Response) -> Response) -> Route {
+    return Route {
+        path: path,
+        handler: handler
+    };
+}
+
+func dispatch(route: Route, req: Request) -> Response {
+    let res = Response { body: "" };
+    // Call the stored handler
+    return route.handler(req, res);
+}
+
+func main() -> int {
+    // Create handler
+    let myHandler = (req: Request, res: Response) => {
+        return Response { body: string.concat("Path: ", req.path) };
+    };
+
+    // Store in route
+    let route = createRoute("/users", myHandler);
+
+    // Create request
+    let req = Request { path: "/users" };
+
+    // Dispatch - this calls route.handler
+    let res = dispatch(route, req);
+
+    assert(res.body == "Path: /users", "route handler field stays callable");
+    return 0;
+}

@@ -1,0 +1,14 @@
+// / Simple test to check basic module support
+// Test basic module
+mod utils {
+    pub func helper(x: int) -> int {
+        return x * 2;
+    }
+}
+
+func main() {
+    print("Testing basic module...");
+    let result = utils::helper(21);
+    print("Result: ");
+    print(result);
+}

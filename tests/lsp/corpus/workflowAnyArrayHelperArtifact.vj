@@ -1,0 +1,7 @@
+func makeArray(value: int) -> [any] {
+    return [value, "ready", true, null];
+}
+
+func release() {
+    artifact packaged from makeArray(42);
+}

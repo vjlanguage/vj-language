@@ -1,0 +1,64 @@
+/// VM/native parity fixture for the checked database connection boundary.
+import db from "std.db"
+import { Result } from "std.result"
+import json from "std.json"
+
+func assertDbError(error: any, expectedCode: string) -> int {
+    assert(json.objectGetString(error, "domain") == "db", "Result error domain must be stable")
+    assert(json.objectGetString(error, "operation") == "connect", "Result error operation must be stable")
+    assert(json.objectGetString(error, "code") == expectedCode, "connection error code must be stable")
+    return 1
+}
+
+func main() -> int {
+    let success: Result<int, object> = db.connectResult("sqlite::memory:")
+    let connectionObserved = false
+    match success {
+        Result::Ok(conn) => {
+            assert(conn >= 0, "successful database connection must carry a handle")
+            assert(db.close(conn), "successful connection must be explicitly closed")
+            connectionObserved = true
+        },
+        Result::Err(error) => {
+            assert(false, "sqlite memory connection must not fail")
+        },
+        _ => {
+            assert(false, "connection must produce a Result variant")
+        }
+    }
+    assert(connectionObserved, "successful connection must produce Result::Ok")
+
+    let unsupported: Result<int, object> = db.connectResult("postgres://db.example.invalid/app")
+    let unsupportedObserved = false
+    match unsupported {
+        Result::Ok(conn) => {
+            assert(false, "unregistered database driver must not produce Result::Ok")
+        },
+        Result::Err(error) => {
+            assert(assertDbError(error as any, "unsupportedDriver") == 1,
+                   "unsupported driver must produce a structured Err")
+            unsupportedObserved = true
+        },
+        _ => {
+            assert(false, "unsupported driver must produce a Result variant")
+        }
+    }
+    assert(unsupportedObserved, "unsupported driver must produce Result::Err")
+
+    let invalid: Result<int, object> = db.connectResult("")
+    match invalid {
+        Result::Ok(conn) => {
+            assert(false, "empty database URL must not produce Result::Ok")
+        },
+        Result::Err(error) => {
+            assert(assertDbError(error as any, "invalidConnectionString") == 1,
+                   "empty database URL must produce invalidConnectionString")
+        },
+        _ => {
+            assert(false, "invalid database URL must produce a Result variant")
+        }
+    }
+
+    print("DB_CONNECT_RESULT_OK")
+    return 0
+}

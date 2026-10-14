@@ -1,0 +1,26 @@
+import {
+    ImportedUnionBox,
+    makeImportedUnionBoxInt,
+    makeImportedUnionBoxString,
+} from "./namedTypePatternCrossModuleGenericUnionHelper"
+
+func classify(value: ImportedUnionBox<int>) -> int {
+    return match value {
+        ImportedUnionBox(box) => match box.value {
+            int(number) => number + 1,
+            string(text) => text == "ok" ? 1 : -1,
+            _ => -1,
+        },
+        _ => -1,
+    }
+}
+
+func main() -> int {
+    assert(classify(makeImportedUnionBoxInt()) == 42,
+           "cross-module generic union int payload mismatch")
+    assert(classify(makeImportedUnionBoxString()) == 1,
+           "cross-module generic union string payload mismatch")
+    return 0
+}
+
+main()

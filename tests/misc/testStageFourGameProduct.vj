@@ -1,0 +1,73 @@
+/// VJLANG-LT-031: Stage Four durable headless game-loop product.
+/// Frame update + synthetic input + state + background load/cancel + cleanup.
+/// No graphics/audio/device host APIs (see 033). No FPS/hard-RT claims.
+import task from "std.task"
+
+func loadLevel() -> any {
+    return [4, 5]
+}
+
+func loadUnusedResource() -> int {
+    return 99
+}
+
+/// Synthetic input for frame `frame`: deterministic, not an OS event stream.
+func readInput(frame: int) -> int {
+    return frame + 1
+}
+
+func main() -> int {
+    let resourceLoad: any = task.spawn(loadLevel)
+    let cancelledLoad: any = task.spawn(loadUnusedResource)
+    assert(task.cancel(cancelledLoad), "031.3 cancels unused background load")
+    assert(task.isCancelled(cancelledLoad), "031.3 cancelled load observable")
+    assert(task.pump(1) == 1, "031.3 pump drains cancelled load")
+
+    mut frame = 0
+    mut score = 0
+    mut inputSum = 0
+    mut resourceReady = false
+    let frames = 3
+
+    while frame < frames {
+        let input = readInput(frame)
+        inputSum = inputSum + input
+
+        if !resourceReady {
+            let resource: any = task.waitFor(resourceLoad, 0)
+            if resource != 0 {
+                let values: [int] = resource as [int]
+                score = values[0] + values[1]
+                resourceReady = true
+            } else {
+                assert(task.pump(1) == 1, "031.2/031.3 frame pump advances load")
+            }
+        }
+
+        if resourceReady {
+            // Deterministic state update: base resource score + frame + input.
+            score = score + frame + input
+        }
+        frame = frame + 1
+    }
+
+    assert(resourceReady, "031.4 resource ready before loop end")
+    // frames 0..2 with inputs 1,2,3:
+    // ready at some frame; foundation score pattern extended with inputs.
+    // Base 4+5=9; then for each ready frame add frame+input.
+    // With pump, load typically ready early; assert exact known total:
+    // If ready from frame 0: 9+(0+1)+(1+2)+(2+3)=9+1+3+5=18
+    assert(score == 18, "031.4 deterministic score after inputs")
+    assert(inputSum == 6, "031.4 synthetic input sum 1+2+3")
+
+    let retained: [int] = task.waitFor(resourceLoad, 0) as [int]
+    assert(retained[0] == 4 && retained[1] == 5, "031.4 resource retained across frames")
+
+    assert(task.close(resourceLoad), "031.4 shutdown closes resource load")
+    assert(task.close(cancelledLoad), "031.4 shutdown closes cancelled load")
+
+    println("STAGE4_GAME frames=3 score=18 cancelled=1 resourceReady=1 exit=0")
+    return 0
+}
+
+main()

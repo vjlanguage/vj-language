@@ -1,0 +1,41 @@
+struct Record<T> {
+    value: T,
+    items: [T],
+    count: int,
+    optionalValue: T?,
+}
+
+struct Envelope<T> {
+    record: Record<T>,
+    label: string,
+}
+
+func updateRecord(recordValue: Record<int>) -> int {
+    let mut localRecord = recordValue
+    localRecord.value = localRecord.value + 5
+    localRecord.items[0] = localRecord.items[0] + localRecord.count
+    return localRecord.value + localRecord.items[0]
+}
+
+func main() -> int {
+    let mut recordValue = Record {
+        value: 7,
+        items: [2, 3],
+        count: 2,
+        optionalValue: null,
+    }
+    let envelopeValue = Envelope {
+        record: recordValue,
+        label: "nested",
+    }
+    recordValue.value = recordValue.value + 1
+    assert(recordValue.optionalValue == null,
+           "struct declaration preserves nullable field initialization")
+    assert(envelopeValue.record.value == 8 && envelopeValue.record.items[1] == 3,
+           "nested struct fields remain observable after mutation")
+    assert(updateRecord(recordValue) == 17,
+           "struct declaration supports typed field updates in functions")
+    assert(recordValue.value == 13,
+           "struct declaration preserves the expected updated value")
+    return 0
+}

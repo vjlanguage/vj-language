@@ -1,0 +1,32 @@
+mod outer {
+    func makeValue() -> int {
+        return 6
+    }
+
+    mod nested {
+        func addOne(value: int) -> int {
+            return value + 1
+        }
+    }
+}
+
+enum ScopeSignal {
+    Value(int),
+    Empty,
+}
+
+func main() -> int {
+    let directValue = outer::makeValue()
+    let nestedValue = outer::nested::addOne(directValue)
+    let signal = ScopeSignal::Value(nestedValue)
+    let result = match signal {
+        ScopeSignal::Value(value) => value,
+        ScopeSignal::Empty => 0,
+        _ => -1,
+    }
+
+    assert(directValue == 6, "direct module scope access resolves the function")
+    assert(nestedValue == 7, "chained module scope access resolves nested functions")
+    assert(result == 7, "type scope access resolves enum constructors")
+    return 0
+}

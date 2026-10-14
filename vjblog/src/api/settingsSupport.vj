@@ -1,0 +1,30 @@
+import string from "std.string";
+import mediaRepo from "vjblog/src/db/repositories/media";
+
+export func parseInt(value: string) -> int {
+    let trimmed = string.trim(value);
+    if string.len(trimmed) == 0 { return 0; }
+    let digits = "0123456789";
+    mut result = 0;
+    mut i = 0;
+    while i < string.len(trimmed) {
+        let digit = string.indexOf(digits, string.substring(trimmed, i, i + 1));
+        if digit < 0 { return -1; }
+        result = result * 10 + digit;
+        i = i + 1;
+    }
+    return result;
+}
+
+export func missingSiteTitleMessage() -> string { return "Site title is required."; }
+export func invalidPublicThemeMessage() -> string { return "Public theme must be default or classic."; }
+export func invalidSelectedMediaMessage() -> string { return "Selected brand assets and author avatar must reference existing media records."; }
+export func updateBaselineFailedMessage() -> string { return "Could not persist the site settings contract."; }
+export func updateProfileFailedMessage() -> string { return "Could not persist the author profile contract."; }
+
+export func hasInvalidSelectedMedia(dbUrl: string, logoId: string, faviconId: string, avatarId: string) -> bool {
+    let invalidLogo = string.len(logoId) > 0 && logoId != "0" && mediaRepo.findById(dbUrl, parseInt(logoId)) == null;
+    let invalidFavicon = string.len(faviconId) > 0 && faviconId != "0" && mediaRepo.findById(dbUrl, parseInt(faviconId)) == null;
+    let invalidAvatar = string.len(avatarId) > 0 && avatarId != "0" && mediaRepo.findById(dbUrl, parseInt(avatarId)) == null;
+    return invalidLogo || invalidFavicon || invalidAvatar;
+}

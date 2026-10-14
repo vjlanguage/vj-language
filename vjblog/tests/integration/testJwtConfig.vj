@@ -1,0 +1,102 @@
+import env from "std.env";
+import string from "std.string";
+import json from "std.json";
+import crypto from "std.crypto";
+import { JwtConfig, jwtConfigFromEnv, jwtConfigIsReady, jwtKeyIsAccepted, jwtPublicKeyForKid } from "vjblog/config/auth";
+import jwt from "vjblog/src/auth/jwt";
+
+func assertTrue(condition: bool, message: string) -> void {
+    if condition {
+        print(string.concat("[PASS] ", message));
+        return;
+    }
+    print(string.concat("[FAIL] ", message));
+}
+
+func main() {
+    let pair = crypto.ed25519KeypairHex();
+    let separator = string.indexOf(pair, "|");
+    let publicKey = string.substring(pair, 0, separator);
+    let privateKey = string.substring(pair, separator + 1, string.len(pair));
+    let previousPair = crypto.ed25519KeypairHex();
+    let previousSeparator = string.indexOf(previousPair, "|");
+    let previousPublicKey = string.substring(previousPair, 0, previousSeparator);
+    let previousPrivateKey = string.substring(previousPair, previousSeparator + 1, string.len(previousPair));
+    let _ = env.set("VJBLOG_JWT_ALGORITHM", "EdDSA");
+    let _ = env.set("VJBLOG_JWT_ACTIVE_KID", "test-key-1");
+    let _ = env.set("VJBLOG_JWT_ISSUER", "https://example.test");
+    let _ = env.set("VJBLOG_JWT_AUDIENCE", "vjblog-api");
+    let _ = env.set("VJBLOG_JWT_ACCESS_TTL_SECONDS", "900");
+    let _ = env.set("VJBLOG_JWT_REFRESH_TTL_SECONDS", "2592000");
+    let _ = env.set("VJBLOG_JWT_CLOCK_SKEW_SECONDS", "30");
+    let _ = env.set("VJBLOG_JWT_PRIVATE_KEY_HEX", privateKey);
+    let _ = env.set("VJBLOG_JWT_PUBLIC_KEY_HEX", publicKey);
+    let _ = env.set("VJBLOG_JWT_PREVIOUS_KID", "test-key-0");
+    let _ = env.set("VJBLOG_JWT_PREVIOUS_PUBLIC_KEY_HEX", previousPublicKey);
+    let _ = env.set("VJBLOG_JWT_ROTATION_STARTED_AT", "2000000000");
+    let _ = env.set("VJBLOG_JWT_ALLOW_EPHEMERAL", "false");
+
+    let configured: JwtConfig = jwtConfigFromEnv();
+    assertTrue(configured.algorithm == "EdDSA", "JWT algorithm is EdDSA");
+    assertTrue(configured.activeKid == "test-key-1", "active key id is loaded from environment");
+    assertTrue(jwtConfigIsReady(configured, "production"), "explicit production key configuration is accepted");
+    assertTrue(jwtKeyIsAccepted(configured, "test-key-1", 2000000000), "active key is accepted");
+    assertTrue(jwtKeyIsAccepted(configured, "test-key-0", 2000000000), "previous key is accepted during overlap");
+    assertTrue(jwtPublicKeyForKid(configured, "test-key-0", 2000000000) == previousPublicKey, "previous key resolves by kid");
+    assertTrue(!jwtKeyIsAccepted(configured, "test-key-0", 2000000000 + 900 + 30 + 1), "previous key expires after access overlap");
+
+    let oldConfig = JwtConfig {
+        algorithm: "EdDSA",
+        activeKid: "test-key-0",
+        issuer: "https://example.test",
+        audience: "vjblog-api",
+        privateKeyHex: previousPrivateKey,
+        publicKeyHex: previousPublicKey,
+        previousKid: "",
+        previousPublicKeyHex: "",
+        rotationStartedAt: 0,
+        accessTtlSeconds: 900,
+        refreshTtlSeconds: 2592000,
+        clockSkewSeconds: 30,
+        allowEphemeral: false
+    };
+    let oldToken = jwt.issueAccessToken(oldConfig, 7, "admin", 2000000000);
+    assertTrue(json.objectGetBoolDefault(jwt.validateAccessToken(configured, oldToken, 2000000001), "ok", false), "old access JWT validates during key overlap");
+    assertTrue(!json.objectGetBoolDefault(jwt.validateAccessToken(configured, oldToken, 2000000000 + 900 + 30 + 1), "ok", false), "old access JWT fails after key retirement");
+
+    let missingKeys = JwtConfig {
+        algorithm: "EdDSA",
+        activeKid: "test-key-1",
+        issuer: "https://example.test",
+        audience: "vjblog-api",
+        privateKeyHex: "",
+        publicKeyHex: "",
+        previousKid: "",
+        previousPublicKeyHex: "",
+        rotationStartedAt: 0,
+        accessTtlSeconds: 900,
+        refreshTtlSeconds: 2592000,
+        clockSkewSeconds: 30,
+        allowEphemeral: false
+    };
+    assertTrue(!jwtConfigIsReady(missingKeys, "production"), "production fails closed when keys are missing");
+
+    let invalidAlgorithm = JwtConfig {
+        algorithm: "HS256",
+        activeKid: "test-key-1",
+        issuer: "https://example.test",
+        audience: "vjblog-api",
+        privateKeyHex: privateKey,
+        publicKeyHex: publicKey,
+        previousKid: "",
+        previousPublicKeyHex: "",
+        rotationStartedAt: 0,
+        accessTtlSeconds: 900,
+        refreshTtlSeconds: 2592000,
+        clockSkewSeconds: 30,
+        allowEphemeral: false
+    };
+    assertTrue(!jwtConfigIsReady(invalidAlgorithm, "production"), "non-EdDSA algorithms are rejected");
+}
+
+main();

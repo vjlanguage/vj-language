@@ -1,0 +1,28 @@
+/// Positive contract: interface-typed receiver dispatch lowers through the
+/// concrete implementation in VM and native execution.
+interface Speaker {
+    func speak() -> string;
+}
+
+struct Dog {
+    name: string
+}
+
+impl Speaker for Dog {
+    func speak() -> string {
+        return "woof";
+    }
+}
+
+func callSpeaker(speaker: Speaker) -> string {
+    return speaker.speak();
+}
+
+func main() -> int {
+    let dog = Dog { name: "Milo" };
+    let speaker: Speaker = dog;
+    assert(callSpeaker(speaker) == "woof", "local interface dispatch should execute");
+    return 0;
+}
+
+main()

@@ -1,0 +1,40 @@
+/// @file 10StructFieldArithmeticTest.vj
+/// @brief Test arithmetic with struct field access
+/// @category Basic Examples
+
+struct Point {
+    x: float,
+    y: float
+}
+
+func distance(p1: Point, p2: Point) -> float {
+    println("In distance function");
+    
+    let x1 = p1.x;
+    print("p1.x = ");
+    println(str(x1));
+    
+    let x2 = p2.x;
+    print("p2.x = ");
+    println(str(x2));
+    
+    let dx = x1 - x2;
+    print("dx = ");
+    println(str(dx));
+    
+    return dx;
+}
+
+func main() {
+    println("Testing struct field arithmetic");
+    
+    let p1 = Point { x: 3.0, y: 0.0 };
+    let p2 = Point { x: 0.0, y: 4.0 };
+    
+    println("Calling distance function");
+    let d = distance(p1, p2);
+    
+    print("Distance: ");
+    println(str(d));
+    println("Done!");
+}

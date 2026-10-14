@@ -1,0 +1,20 @@
+// Example 12: Namespace Resolution with :: operator
+// Demonstrates: module::function syntax for imported modules
+
+// Import entire math module as namespace
+import math from "math"
+
+// Function using namespace resolution
+func main() {
+    // Access module functions via namespace::function
+    let x = math::sqrt(25.0)
+    println("sqrt(25) = " + str(x))
+    
+    let y = math::pow(2.0, 10)
+    println("pow(2, 10) = " + str(y))
+    
+    let z = math::abs(-42.0)
+    println("abs(-42) = " + str(z))
+    
+    println("Done!")
+}

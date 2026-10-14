@@ -1,0 +1,18 @@
+interface Comparable {
+    func compare(other: Comparable) -> int;
+}
+
+func makeClosure<T: Comparable = int>(value: T = 7) -> any {
+    let identity = (input: T) => input;
+    return { value: value, callback: identity };
+}
+
+func main() -> int {
+    let integerPayload = comptime makeClosure();
+    let stringPayload = comptime makeClosure<string>("vj");
+    assert(integerPayload.value == 7 && integerPayload.callback(9) == 9,
+           "comptime constrained generic closure preserves default payload")
+    assert(stringPayload.value == "vj" && stringPayload.callback("ok") == "ok",
+           "comptime constrained generic closure preserves explicit payload")
+    return 0;
+}

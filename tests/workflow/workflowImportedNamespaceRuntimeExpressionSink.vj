@@ -1,0 +1,5 @@
+import * as sourceNamespace from "./importedNamespaceWorkflowHelper"
+
+func release() {
+    output result from sourceNamespace::makeValue();
+}

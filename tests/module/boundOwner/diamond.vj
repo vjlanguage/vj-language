@@ -1,0 +1,2 @@
+import { diamondValue } from "../workstream2/diamondEntry";
+func main() -> int { return diamondValue(); }

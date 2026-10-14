@@ -1,0 +1,19 @@
+import std.array as array
+import std.json as json
+
+func main() -> int {
+    mut items: [object] = [];
+    items = array.push(items, { itemId: "1", itemName: "first", enabled: true });
+    items = array.push(items, { itemId: "2", itemName: "second", enabled: false });
+
+    let payload = {
+        title: "dynamic rows",
+        items: items,
+    };
+    let encoded = json.stringify(payload);
+    assert(encoded == "{\"title\":\"dynamic rows\",\"items\":[{\"itemId\":\"1\",\"itemName\":\"first\",\"enabled\":true},{\"itemId\":\"2\",\"itemName\":\"second\",\"enabled\":false}]}",
+        "deferred JSON serialization preserves boxed arrays of ordinary objects");
+    assert(json.objectGetString(json.parseValue(encoded), "title") == "dynamic rows",
+        "dynamic object array payload remains valid JSON");
+    return 0;
+}

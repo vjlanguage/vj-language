@@ -1,0 +1,17 @@
+/// @file 10GlobalVarTest.vj
+/// @brief Test struct field arithmetic with global variable
+/// @category Basic Examples
+
+struct Point {
+    x: float,
+    y: float
+}
+
+let globalP = Point { x: 3.0, y: 4.0 };
+
+func main() {
+    // Extract from global variable
+    let val = globalP.x;
+    let result = val - 1.0;
+    println(str(result));
+}

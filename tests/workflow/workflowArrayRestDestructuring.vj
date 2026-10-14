@@ -1,0 +1,8 @@
+func makeValues() -> [int] {
+    return [7, 8, 9];
+}
+
+func release() {
+    let [...rest] = makeValues();
+    output restResult from rest;
+}

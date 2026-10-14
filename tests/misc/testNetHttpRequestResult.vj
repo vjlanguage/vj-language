@@ -1,0 +1,13 @@
+/// P3-01 network boundary: a generic HTTP request response is preserved as Result::Ok.
+import { Result } from "std.result"
+import std.net as net
+
+func main() -> int {
+    let result = net.httpRequestResult(
+        "PUT", "http://127.0.0.1:18129/request", "X-Trace: request-result\r\n", "request-result-input")
+    return match result {
+        Result::Ok(body) => body == "request-result-body" ? 0 : 1,
+        Result::Err(_) => 2,
+        _ => 3,
+    }
+}

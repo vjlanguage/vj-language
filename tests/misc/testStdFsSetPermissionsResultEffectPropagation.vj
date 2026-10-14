@@ -1,0 +1,27 @@
+/// P3-04 public std.fs.setPermissionsResult effect propagation: Result-wrapped permission mutation is blocking.
+
+import std.fs as fs
+import { Result } from "std.result"
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-std-fs-set-permissions-result-effect-", ".tmp")
+    let result: Result<bool, object> = fs.setPermissionsResult(path, 0x180)
+    mut updated = false
+    match result {
+        Result::Ok(value) => {
+            assert(value, "setPermissionsResult must report successful mutation")
+            updated = true
+        },
+        Result::Err(error) => {
+            assert(false, "setPermissionsResult must update the real temporary file")
+        },
+        _ => {
+            assert(false, "setPermissionsResult must produce a Result variant")
+        }
+    }
+    assert(updated, "setPermissionsResult must produce Result::Ok")
+    assert(fs.permissions(path) == 0x180,
+           "setPermissionsResult must apply the requested permission bits")
+    assert(fs.deleteChecked(path), "the temporary file must be removed")
+    return 0
+}

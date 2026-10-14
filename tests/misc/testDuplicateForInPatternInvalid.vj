@@ -1,0 +1,6 @@
+func main() -> int {
+    for [value, value] in [[1, 2]] {
+        return value;
+    }
+    return 0;
+}

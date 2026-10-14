@@ -1,0 +1,58 @@
+import db from "std.db"
+import { SqlValue } from "std.db"
+import env from "std.env"
+import fs from "std.fs"
+import io from "std.io"
+import json from "std.json"
+import string from "std.string"
+import schema from "vjblog/src/db/schemaTyped"
+import publishWorker from "vjblog/src/services/publishWorker"
+
+func rowString(rows: [[SqlValue]], rowIndex: int, columnIndex: int) -> string {
+    if rows.length <= rowIndex || rows[rowIndex].length <= columnIndex { return ""; }
+    match rows[rowIndex][columnIndex] {
+        SqlValue::String(value) => { return value; },
+        _ => { return ""; }
+    }
+}
+
+async func main() -> int {
+    mut root = string.trim(env.get("VJBLOG_ROOT"));
+    if string.len(root) == 0 { root = fs.entryDirectory(); }
+    root = fs.absolutePath(root);
+    let _ = fs.createDirectory(root);
+    let dataDir = string.concat(root, "/data");
+    let _data = fs.createDirectory(dataDir);
+    let dbUrl = string.concat("sqlite:", string.concat(dataDir, "/publish-worker.db"));
+
+    if !(await schema.schemaBootstrap(dbUrl)) { return 1; }
+    let database = await db.open(dbUrl);
+    let due = await db.executeOrNull(database,
+        "UPDATE posts SET status = 'scheduled', published_at = '2000-01-01 00:00:00' WHERE slug = 'hello-vjblog'", []);
+    let future = await db.executeOrNull(database,
+        "UPDATE posts SET status = 'scheduled', published_at = '2999-01-01 00:00:00' WHERE slug = 'scheduled-example'", []);
+    if (due ?? -1) != 1 || (future ?? -1) != 1 {
+        await db.close(database); return 2;
+    }
+    await db.close(database);
+
+    let first = await publishWorker.runOnce(dbUrl);
+    if json.objectGetString(first, "status") != "ok" ||
+        json.objectGetInteger(first, "published_count") != 1 { return 3; }
+
+    let reopened = await db.open(dbUrl);
+    let states = await db.queryOrNull(reopened,
+        "SELECT slug, status FROM posts WHERE slug IN ('hello-vjblog', 'scheduled-example') ORDER BY slug", []);
+    if (states ?? []).length != 2 || rowString(states ?? [], 0, 0) != "hello-vjblog" ||
+        rowString(states ?? [], 0, 1) != "published" { await db.close(reopened); return 4; }
+    if rowString(states ?? [], 1, 0) != "scheduled-example" ||
+        rowString(states ?? [], 1, 1) != "scheduled" { await db.close(reopened); return 5; }
+    await db.close(reopened);
+
+    let second = await publishWorker.runOnce(dbUrl);
+    if json.objectGetString(second, "status") != "ok" ||
+        json.objectGetInteger(second, "published_count") != 0 { return 6; }
+
+    io.print("VJBLOG_PUBLISH_WORKER_PASS");
+    return 0;
+}

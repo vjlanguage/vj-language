@@ -1,0 +1,55 @@
+func matchIntUnion() -> int {
+    try {
+        throw 7;
+    }
+    catch(caught: int | string) {
+        return 1;
+    }
+    catch(caught) {
+        return 0;
+    }
+}
+
+func matchStringUnion() -> int {
+    try {
+        throw "text";
+    }
+    catch(caught: int | string) {
+        return 1;
+    }
+    catch(caught) {
+        return 0;
+    }
+}
+
+func matchNullableNull() -> int {
+    try {
+        throw null;
+    }
+    catch(caught: int?) {
+        return 1;
+    }
+    catch(caught) {
+        return 0;
+    }
+}
+
+func matchNullableInt() -> int {
+    try {
+        throw 9;
+    }
+    catch(caught: int?) {
+        return 1;
+    }
+    catch(caught) {
+        return 0;
+    }
+}
+
+func main() -> int {
+    assert(matchIntUnion() == 1, "union typed catch matches an integer thrown value")
+    assert(matchStringUnion() == 1, "union typed catch matches a string thrown value")
+    assert(matchNullableNull() == 1, "nullable typed catch matches null")
+    assert(matchNullableInt() == 1, "nullable typed catch matches a nullable integer")
+    return 0;
+}

@@ -1,0 +1,54 @@
+import json from "std.json";
+import string from "std.string";
+import { BlogConfig } from "vjblog/config/app";
+import paginationViews from "vjblog/src/public/viewModels/pagination";
+
+func assertTrue(condition: bool, message: string) -> void {
+    if condition {
+        print(string.concat("[PASS] ", message));
+    } else {
+        print(string.concat("[FAIL] ", message));
+    }
+}
+
+func testPaginationPreservesBasePathWithoutPhantomQuerySeparators() -> void {
+    print("\n=== Test: public pagination preserves base paths without phantom query separators ===");
+
+    let page1 = paginationViews.paginationViewModel("/", 1, 3);
+    assertTrue(json.readObjectBool(page1, "showNextLink"), "root pagination shows the next link on the first page");
+    assertTrue(json.readObjectText(page1, "nextHref") == "/?page=2", "root pagination uses the first query separator once");
+    assertTrue(json.readObjectInt(page1, "page") == 1, "root pagination keeps the current page number");
+    assertTrue(json.readObjectInt(page1, "totalPages") == 3, "root pagination keeps the total page count");
+
+    let page2 = paginationViews.paginationViewModel("/", 2, 3);
+    assertTrue(json.readObjectBool(page2, "showPreviousLink"), "second root page shows the previous link");
+    assertTrue(json.readObjectText(page2, "previousHref") == "/", "second root page links back to the base path without forcing page=1");
+    assertTrue(json.readObjectText(page2, "nextHref") == "/?page=3", "second root page keeps the next-page link");
+}
+
+func testPaginationPreservesExistingQueryStateAcrossPages() -> void {
+    print("\n=== Test: public pagination preserves existing query state across pages ===");
+
+    let page1 = paginationViews.paginationViewModel("/search?q=VJ%20Blog", 1, 2);
+    assertTrue(json.readObjectText(page1, "nextHref") == "/search?q=VJ%20Blog&page=2", "query pagination appends the next page with an ampersand");
+    assertTrue(json.readObjectInt(page1, "page") == 1, "query pagination keeps the first-page status");
+    assertTrue(json.readObjectInt(page1, "totalPages") == 2, "query pagination keeps the total page count");
+
+    let page2 = paginationViews.paginationViewModel("/search?q=VJ%20Blog", 2, 2);
+    assertTrue(json.readObjectText(page2, "previousHref") == "/search?q=VJ%20Blog", "query pagination returns to the base filtered path instead of forcing page=1");
+    assertTrue(json.readObjectInt(page2, "page") == 2, "query pagination keeps the second-page status");
+}
+
+export func runWithApplication(_app: any, config: BlogConfig) -> void {
+    print("======================================");
+    print("VJ Blog Public Theme Helper Tests");
+    print("======================================");
+
+    testPaginationPreservesBasePathWithoutPhantomQuerySeparators();
+    testPaginationPreservesExistingQueryStateAcrossPages();
+
+    print("\n======================================");
+    print("VJ Blog Public Theme Helper Tests Complete");
+    print("======================================");
+    let _ = config;
+}

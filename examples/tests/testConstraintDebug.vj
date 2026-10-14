@@ -1,0 +1,15 @@
+// Debug test to see if instantiation is actually called
+interface Comparable {
+    func compare(other: Comparable) -> int;
+}
+
+// This will require instantiation
+struct Box<T: Comparable> {
+    value: T
+}
+
+func main() {
+    // int should satisfy Comparable - should work
+    let boxInt: Box<int>;
+    println("Created Box<int>");
+}

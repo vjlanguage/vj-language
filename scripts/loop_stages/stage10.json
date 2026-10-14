@@ -1,0 +1,36 @@
+{
+  "stage_name": "Stage10",
+  "slug": "stage10",
+  "completion_signal": "STAGE10_COMPLETE",
+  "skill_name": "stage10-loop-generated",
+  "skill_description": "Generated loop skill for the Stage 10 product queue covering vscode-vj, vjblog, and website.",
+  "goal": "Advance the Stage10 product queue one smallest checkbox at a time until `vscode-vj`, `vjblog`, and `website` are product-grade on their documented scope.",
+  "docs": [
+    "docs/stages/stage10-overview.md",
+    "docs/stages/stage10-vscode-vj.md",
+    "docs/stages/stage10-vjblog.md",
+    "docs/stages/stage10-website.md"
+  ],
+  "queue": [
+    "`docs/stages/stage10-vscode-vj.md` - active",
+    "`docs/stages/stage10-vjblog.md` - pending",
+    "`docs/stages/stage10-website.md` - pending"
+  ],
+  "execution_policy": [
+    "Work only from the exact smallest unchecked checkbox.",
+    "`website` work must not get ahead of the real product truth of `vscode-vj` or `vjblog`.",
+    "Docs-only cleanup does not count as progress unless it closes the current checkbox itself."
+  ],
+  "rules": [
+    "`current active item` must be the exact text of the smallest unchecked Stage10 checkbox.",
+    "Keep the same item active until it is actually complete.",
+    "Check the `VJ Language C++ source-layer root cause` first when the blocker is really in compiler, runtime, formatter, diagnostics, symbol resolution, module resolution, or debug/runtime behavior.",
+    "Do not hide language/tooling defects behind VS Code glue, website copy, or VJ application-layer workaround code.",
+    "Queue order is fixed: `vscode-vj`, then `vjblog`, then `website`.",
+    "Run one focused verification step only. Do not widen into unrelated checks."
+  ],
+  "intro": "Continue the Stage10 loop.",
+  "active_item": "extension package metadata, icon, README, and changelog are consistent with the real shipped feature set",
+  "recent_result": "Stage10 queue initialized from live repository surfaces. The first active item is the smallest checkbox in `docs/stages/stage10-vscode-vj.md`: `extension package metadata, icon, README, and changelog are consistent with the real shipped feature set`.",
+  "blockers": "none yet; begin from the current `vscode-vj` active item"
+}

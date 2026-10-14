@@ -1,0 +1,5 @@
+import { Database, SqlValue, query } from "std.db"
+func unused(database: Database) -> Task<[[SqlValue]]> {
+    return query(database, "SELECT ?", [42])
+}
+func main() -> int { return 0 }

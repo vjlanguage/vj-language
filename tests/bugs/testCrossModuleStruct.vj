@@ -1,0 +1,17 @@
+/// Regression: struct fields returned from imported modules stay readable
+/// through the natural field-access path.
+
+import { createApp } from "vj-express/app";
+
+func main() -> int {
+    let app = createApp();
+    let env = app.env;
+
+    assert(env == "development",
+        "imported App struct field access should keep the default env value");
+    assert(app.env == "development",
+        "direct imported App field access should stay readable after local binding");
+
+    return 0;
+}
+

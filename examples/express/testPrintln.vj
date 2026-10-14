@@ -1,0 +1,11 @@
+/// Simple test to verify println works
+func main() {
+    println("Hello from VJ!");
+    println("Testing println output...");
+
+    let x = 42;
+    println("Value of x: ");
+    // println(string.from_int(x));  // Try without converting
+}
+
+main();

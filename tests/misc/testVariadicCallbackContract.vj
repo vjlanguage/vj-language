@@ -1,0 +1,69 @@
+import array from "std.array"
+
+let mut zeroArgCalls = 0;
+
+let mut oneArgCalls = 0;
+
+let mut mixedCalls = 0;
+
+let mut wideCalls = 0;
+
+func invokeZero(next: func(rest: any...) -> void) -> void {
+    next();
+}
+
+func invokeOne(next: func(rest: any...) -> void) -> void {
+    next(42);
+}
+
+func invokeMixed(next: func(label: string, rest: any...) -> void) -> void {
+    next("mixed", 7, "tail");
+}
+
+func invokeWide(next: func(label: string, rest: any...) -> void) -> void {
+    next("wide", 1, 2, 3, 4, 5, 6, 7);
+}
+
+func capture(rest: any...) -> void {
+    let typedRest: [any] = rest as [any];
+    let count = array.len(typedRest);
+    if count == 0 {
+        zeroArgCalls = zeroArgCalls + 1;
+        return;
+    }
+    oneArgCalls = oneArgCalls + 1;
+    assert(array.getAt(typedRest, 0) == 42, "variadic callback preserves first arg");
+}
+
+func captureMixed(label: string, rest: any...) -> void {
+    let typedRest: [any] = rest as [any];
+    assert(label == "mixed", "variadic callback preserves fixed argument");
+    assert(array.len(typedRest) == 2, "variadic callback preserves tail arity");
+    assert(array.getAt(typedRest, 0) == 7, "variadic callback preserves first tail value");
+    assert(array.getAt(typedRest, 1) == "tail", "variadic callback preserves heterogeneous tail value");
+    mixedCalls = mixedCalls + 1;
+}
+
+func captureWide(label: string, rest: any...) -> void {
+    let typedRest: [any] = rest as [any];
+    assert(label == "wide", "wide variadic callback preserves fixed argument");
+    assert(array.len(typedRest) == 7, "wide variadic callback preserves all tail values");
+    assert(array.getAt(typedRest, 0) == 1, "wide variadic callback preserves tail value 1");
+    assert(array.getAt(typedRest, 5) == 6, "wide variadic callback preserves tail value 6");
+    assert(array.getAt(typedRest, 6) == 7, "wide variadic callback preserves tail value 7");
+    wideCalls = wideCalls + 1;
+}
+
+func main() -> int {
+    invokeZero(capture);
+    invokeOne(capture);
+    invokeMixed(captureMixed);
+    invokeWide(captureWide);
+    let dynamicWide: any = captureWide;
+    dynamicWide("wide", 1, 2, 3, 4, 5, 6, 7);
+    assert(zeroArgCalls == 1, "variadic callback zero-arg invocation");
+    assert(oneArgCalls == 1, "variadic callback one-arg invocation");
+    assert(mixedCalls == 1, "variadic callback fixed plus heterogeneous tail invocation");
+    assert(wideCalls == 2, "variadic callback wider than native dispatch window");
+    return 0;
+}

@@ -1,0 +1,101 @@
+/// Standard library HTTP module
+/// Unified HTTP client and server interface.
+/// Backend is abstracted behind the project-owned std.net protocol facade.
+/// Protocol library layer only: not the language network identity.
+/// Transport foundation lives in std.socket; for combined net/TCP/WebSocket
+/// helpers use std.net.
+
+import net from "std.net";
+import { Option, Result } from "std.result"
+
+// ============================================================================
+// HTTP Client
+// ============================================================================
+
+/// Perform an HTTP GET request and return the response body.
+/// Example: http.get("https://api.example.com/data") -> "..."
+export func get(url: string) -> string {
+    return net.httpGet(url);
+}
+
+/// Perform an HTTP GET with one whole-request deadline in milliseconds.
+/// Zero disables the deadline; negative values are invalid arguments.
+export func getResultWithTimeout(url: string, timeoutMs: int) -> Result<string, object> {
+    return net.httpGetResultWithTimeout(url, timeoutMs)
+}
+
+/// Perform an HTTP POST request.
+/// Example: http.post("https://api.example.com/data", '{"key":"val"}', "application/json") -> "..."
+export func post(url: string, body: string, content_type: string) -> string {
+    return net.httpPost(url, body, content_type);
+}
+
+/// Perform an HTTP POST with one whole-request deadline in milliseconds.
+/// Zero disables the deadline; negative values are invalid arguments.
+export func postResultWithTimeout(url: string, body: string, content_type: string, timeoutMs: int) -> Result<string, object> {
+    return net.httpPostResultWithTimeout(url, body, content_type, timeoutMs)
+}
+
+/// Perform a generic HTTP request (GET, POST, PUT, DELETE, PATCH, etc.).
+/// Returns the response body. Request headers use a CRLF-delimited block;
+/// Host, Content-Length, Transfer-Encoding, and Connection framing are owned
+/// by the backend.
+/// Example: http.request("PUT", "https://api.example.com/item/1", "Content-Type: application/json\r\n", '{"x":1}')
+export func request(method: string, url: string, headers: string, body: string) -> string {
+    return net.httpRequest(method, url, headers, body);
+}
+
+/// Perform a generic HTTP request with one whole-request deadline in milliseconds.
+/// Zero disables the deadline; negative values are invalid arguments.
+export func requestResultWithTimeout(method: string, url: string, headers: string, body: string, timeoutMs: int) -> Result<string, object> {
+    return net.httpRequestResultWithTimeout(method, url, headers, body, timeoutMs)
+}
+
+/// Get the HTTP status code for a URL without fetching the body.
+/// Example: http.status("https://example.com") -> 200
+export func status(url: string) -> int {
+    return net.httpStatus(url);
+}
+
+/// Query an HTTP response status with one whole-request deadline in milliseconds.
+/// Zero disables the deadline; negative values are invalid arguments.
+export func statusResultWithTimeout(url: string, timeoutMs: int) -> Result<int, object> {
+    return net.httpStatusResultWithTimeout(url, timeoutMs)
+}
+
+// ============================================================================
+// HTTP Server
+// ============================================================================
+
+/// Start an HTTP server on the given URL.
+/// Returns a server ID (>= 0) on success, -1 on failure.
+/// Example: let srv = http.listen("http://0.0.0.0:8080")
+export func listen(url: string) -> int {
+    return net.listen(url);
+}
+
+/// Poll the server for incoming HTTP events.
+/// Returns a JSON event, or Option::None when no event is ready within timeout_ms.
+/// Event shape: {"type":"http","conn":N,"method":"GET","uri":"/path","query":"","body":""}
+/// Example: let event = http.poll(srv, 100)
+export func poll(server_id: int, timeout_ms: int) -> Option<string> {
+    return net.serverPoll(server_id, timeout_ms);
+}
+
+/// Send an HTTP response to a client connection.
+/// Example: http.reply(srv, conn, 200, "Content-Type: text/html\r\n", "<h1>OK</h1>")
+export func reply(server_id: int, conn_id: int, status_code: int, headers: string, body: string) -> bool {
+    return net.serverReply(server_id, conn_id, status_code, headers, body);
+}
+
+/// Extract a header value from an HTTP event JSON payload (case-insensitive).
+/// Example: http.header(event, "Content-Type") -> "application/json"
+export func header(event_json: string, name: string) -> string {
+    return net.getHeader(event_json, name);
+}
+
+/// Stop a running HTTP server.
+/// Example: http.stop(srv)
+export func stop(server_id: int) -> bool {
+    return net.serverStop(server_id);
+}

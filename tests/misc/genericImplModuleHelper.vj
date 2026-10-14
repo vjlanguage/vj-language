@@ -1,0 +1,30 @@
+interface Mapper<T> {
+    func map(value: T) -> T;
+}
+
+export struct Box<T> {
+    value: T,
+}
+
+export type BoxAlias<T> = Box<T>;
+
+impl<T> Mapper<T> for Box<T> {
+    func map(value: T) -> T {
+        return value;
+    }
+    func convert<U: Comparable = int>(value: U = 7) -> U {
+        return value;
+    }
+    func defaultValue<U: Comparable = int>() -> int {
+        return 7;
+    }
+}
+
+export func buildBox(value: int) -> Box<int> {
+    return Box { value: value };
+}
+
+export func buildNestedBox(value: int) -> Box<Box<int>> {
+    let inner = Box { value: value };
+    return Box { value: inner };
+}

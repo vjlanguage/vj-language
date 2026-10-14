@@ -1,0 +1,6 @@
+// Negative contract: unknown is an internal inference state, not a public annotation.
+func invalid(value: unknown) -> int {
+    return 1;
+}
+
+invalid(1);

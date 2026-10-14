@@ -1,0 +1,17 @@
+export struct TypeBox<T> {
+    value: T
+}
+
+export type BoxAlias<T> = TypeBox<T>;
+
+export func pointerWitness(box: TypeBox<*int>) -> int {
+    return 1
+}
+
+export func referenceWitness(box: TypeBox<&int>) -> int {
+    return 2
+}
+
+export func nullablePointerWitness(box: TypeBox<(*int)?>) -> int {
+    return 3
+}

@@ -1,0 +1,4 @@
+func release() {
+    input items: [any];
+    publish missing as published;
+}

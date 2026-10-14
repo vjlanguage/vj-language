@@ -1,0 +1,23 @@
+/// F-Q4-01: queueMicrotask shares the Promise microtask queue (FIFO with then).
+
+import eventLoop from "std.eventLoop";
+import promise from "std.promise";
+
+func main() -> int {
+    println("SYNC");
+    eventLoop.queueMicrotask(() => {
+        println("MICRO_A");
+    });
+    promise.then(promise.resolve(1), (value: any) => {
+        let _ = value;
+        println("THEN");
+        return null;
+    }, null);
+    eventLoop.queueMicrotask(() => {
+        println("MICRO_B");
+    });
+
+    eventLoop.drainOnce();
+    println("QUEUE_MICROTASK_OK");
+    return 0;
+}

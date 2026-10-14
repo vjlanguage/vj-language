@@ -1,0 +1,1928 @@
+import db from "std.db";
+import string from "std.string";
+import json from "std.json";
+
+const detailLookupStatusOk: int = 0;
+const detailLookupStatusError: int = 1;
+const detailLookupStatusMissing: int = 2;
+
+export struct PublicPostDetail {
+    id: string,
+    title: string,
+    slug: string,
+    excerpt: string,
+    body_html: string,
+    published_at: string,
+    cover_media_id: string,
+    cover_storage_path: string,
+    cover_alt_text: string,
+    cover_original_name: string,
+    cover_mime_type: string,
+    cover_size_bytes: string,
+    author_username: string,
+    author_display_name: string,
+    created_at: string,
+    updated_at: string
+}
+
+export struct PublicDetailLookupResult {
+    status: string,
+    statusCode: int,
+    postId: int,
+    id: int,
+    title: string,
+    slug: string,
+    excerpt: string,
+    body_html: string,
+    published_at: string,
+    cover_media_id: int,
+    cover_storage_path: string,
+    cover_alt_text: string,
+    cover_original_name: string,
+    cover_mime_type: string,
+    cover_size_bytes: int,
+    author_username: string,
+    author_display_name: string,
+    created_at: string,
+    updated_at: string
+}
+
+func rowToPost(rows: int) -> object {
+    return {
+        id: string.str(db.getInt(rows, 0)),
+        title: db.getStr(rows, 1),
+        slug: db.getStr(rows, 2),
+        excerpt: db.getStr(rows, 3),
+        body_html: db.getStr(rows, 4),
+        published_at: db.getStr(rows, 5),
+        cover_media_id: string.str(db.getInt(rows, 6)),
+        cover_storage_path: db.getStr(rows, 7),
+        cover_alt_text: db.getStr(rows, 8),
+        cover_original_name: db.getStr(rows, 9),
+        cover_mime_type: db.getStr(rows, 10),
+        cover_size_bytes: string.str(db.getInt(rows, 11)),
+        author_username: db.getStr(rows, 12),
+        author_display_name: db.getStr(rows, 13),
+        created_at: db.getStr(rows, 14),
+        updated_at: db.getStr(rows, 15),
+    };
+}
+
+func rowToPublicDetailLookupResult(rows: int, postId: int) -> PublicDetailLookupResult {
+    return PublicDetailLookupResult {
+        status: "ok",
+        statusCode: detailLookupStatusOk,
+        postId: postId,
+        id: postId,
+        title: db.getStr(rows, 1),
+        slug: db.getStr(rows, 2),
+        excerpt: db.getStr(rows, 3),
+        body_html: db.getStr(rows, 4),
+        published_at: db.getStr(rows, 5),
+        cover_media_id: db.getInt(rows, 6),
+        cover_storage_path: db.getStr(rows, 7),
+        cover_alt_text: db.getStr(rows, 8),
+        cover_original_name: db.getStr(rows, 9),
+        cover_mime_type: db.getStr(rows, 10),
+        cover_size_bytes: db.getInt(rows, 11),
+        author_username: db.getStr(rows, 12),
+        author_display_name: db.getStr(rows, 13),
+        created_at: db.getStr(rows, 14),
+        updated_at: db.getStr(rows, 15)
+    };
+}
+
+func emptyPublicDetailLookupResult(status: string, statusCode: int) -> PublicDetailLookupResult {
+    return PublicDetailLookupResult {
+        status: status,
+        statusCode: statusCode,
+        postId: 0,
+        id: 0,
+        title: "",
+        slug: "",
+        excerpt: "",
+        body_html: "",
+        published_at: "",
+        cover_media_id: 0,
+        cover_storage_path: "",
+        cover_alt_text: "",
+        cover_original_name: "",
+        cover_mime_type: "",
+        cover_size_bytes: 0,
+        author_username: "",
+        author_display_name: "",
+        created_at: "",
+        updated_at: ""
+    };
+}
+
+func rowToNavPost(rows: int) -> object {
+    return { title: db.getStr(rows, 0), slug: db.getStr(rows, 1) };
+}
+
+func rowToArchivePost(rows: int) -> object {
+    return {
+        id: string.str(db.getInt(rows, 0)),
+        title: db.getStr(rows, 1),
+        slug: db.getStr(rows, 2),
+        excerpt: db.getStr(rows, 3),
+        published_at: db.getStr(rows, 4),
+        author_username: db.getStr(rows, 5),
+        author_display_name: db.getStr(rows, 6),
+    };
+}
+
+func rowToArchivePeriod(rows: int) -> object {
+    return {
+        year: db.getStr(rows, 0),
+        month: db.getStr(rows, 1),
+        post_count: string.str(db.getInt(rows, 2)),
+        label: string.concat(db.getStr(rows, 0), string.concat("-", db.getStr(rows, 1))),
+    };
+}
+
+func rowToPreviewToken(rows: int) -> object {
+    return {
+        id: string.str(db.getInt(rows, 0)),
+        post_id: string.str(db.getInt(rows, 1)),
+        token: db.getStr(rows, 2),
+        expires_at: db.getStr(rows, 3),
+        created_by_user_id: string.str(db.getInt(rows, 4)),
+        created_at: db.getStr(rows, 5),
+    };
+}
+
+func rowToPublicAuthor(rows: int) -> object {
+    return { username: db.getStr(rows, 0), display_name: db.getStr(rows, 1) };
+}
+
+func openConn(dbUrl: string) -> int {
+    return db.connect(dbUrl);
+}
+
+func publicPostLookupResult(status: string, post: object?) -> object {
+    return { status: status, post: post };
+}
+
+/// Typed list result so `.posts` stays `[object]` after the Result boundary.
+/// Open-object bags erase array element types and force `as [object]`.
+export struct PublicListResult {
+    status: string,
+    posts: [object]
+}
+
+/// A paged result that carries its total from the same database query.
+export struct PublicPagedListResult {
+    status: string,
+    posts: [object],
+    total: int
+}
+
+/// A public list row already has the final API summary shape. Keeping this
+/// result separate from the full post row avoids materializing detail fields
+/// that the list endpoint immediately discards.
+export struct PublicPostSummary {
+    id: string,
+    title: string,
+    slug: string,
+    excerpt: string,
+    published_at: string,
+    author_username: string,
+    author_display_name: string,
+    cover_media_id: string,
+    cover_storage_path: string,
+    cover_alt_text: string,
+    cover_mime_type: string,
+    updated_at: string
+}
+
+export struct PublicSummaryPagedListResult {
+    // 0 means success and 1 means a database failure. This typed result is
+    // consumed by native handlers, so its control discriminant stays scalar
+    // instead of crossing the managed string comparison boundary.
+    status: int,
+    posts: [PublicPostSummary],
+    total: int,
+    rowCount: int
+}
+
+export struct PublicCountResult {
+    // 0 means success and 1 means a database failure.
+    status: int,
+    count: int
+}
+
+func publicListResult(status: string, posts: [object]) -> PublicListResult {
+    return PublicListResult {
+        status: status,
+        posts: posts
+    };
+}
+
+func publicPagedListResult(status: string, posts: [object], total: int) -> PublicPagedListResult {
+    return PublicPagedListResult {
+        status: status,
+        posts: posts,
+        total: total
+    };
+}
+
+func publicSummaryPagedListResult(status: int, posts: [PublicPostSummary], total: int, rowCount: int) -> PublicSummaryPagedListResult {
+    return PublicSummaryPagedListResult {
+        status: status,
+        posts: posts,
+        total: total,
+        rowCount: rowCount
+    };
+}
+
+func rowToPostSummary(rows: int) -> PublicPostSummary {
+    return PublicPostSummary {
+        id: string.str(db.getInt(rows, 0)),
+        title: db.getStr(rows, 1),
+        slug: db.getStr(rows, 2),
+        excerpt: db.getStr(rows, 3),
+        published_at: db.getStr(rows, 4),
+        author_username: db.getStr(rows, 5),
+        author_display_name: db.getStr(rows, 6),
+        cover_media_id: string.str(db.getInt(rows, 7)),
+        cover_storage_path: db.getStr(rows, 8),
+        cover_alt_text: db.getStr(rows, 9),
+        cover_mime_type: db.getStr(rows, 10),
+        updated_at: db.getStr(rows, 11)
+    };
+}
+
+func publicTypedCountResult(status: int, count: int) -> PublicCountResult {
+    return PublicCountResult {
+        status: status,
+        count: count
+    };
+}
+
+func publicCountResult(status: string, count: int) -> object {
+    return { status: status, count: count };
+}
+
+export func listPublic(dbUrl: string) -> [object] {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return [];
+    }
+
+    let sql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, posts.body_html, COALESCE(posts.published_at, posts.created_at), " +
+        "COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), COALESCE(media.mime_type, ''), COALESCE(media.size_bytes, 0), COALESCE(users.username, ''), COALESCE(users.display_name, ''), posts.created_at, posts.updated_at " +
+        "FROM posts LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id " +
+        "WHERE posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP) " +
+        "ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC";
+
+    let rows = db.query(conn, sql);
+    if rows == -1 {
+        db.close(conn);
+        return [];
+    }
+
+    mut posts: [object] = [];
+    while db.next(rows) {
+        posts.append(rowToPost(rows));
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return posts;
+}
+
+export func listPublicPage(dbUrl: string, limit: int, offset: int) -> [object] {
+    let result = listPublicPageResult(dbUrl, limit, offset);
+    if result.status != "ok" {
+        return [];
+    }
+    return result.posts;
+}
+
+export func listPublicPageResult(dbUrl: string, limit: int, offset: int) -> PublicListResult {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return publicListResult("error", []);
+    }
+
+    let sql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, posts.body_html, COALESCE(posts.published_at, posts.created_at), " +
+        "COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), COALESCE(media.mime_type, ''), COALESCE(media.size_bytes, 0), COALESCE(users.username, ''), COALESCE(users.display_name, ''), posts.created_at, posts.updated_at " +
+        "FROM posts LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id " +
+        "WHERE posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP) " +
+        "ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC " +
+        "LIMIT ? OFFSET ?";
+
+    let rows = db.queryParams(conn, sql, [limit, offset]);
+    if rows == -1 {
+        db.close(conn);
+        return publicListResult("error", []);
+    }
+
+    mut posts: [object] = [];
+    while db.next(rows) {
+        posts.append(rowToPost(rows));
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return publicListResult("ok", posts);
+}
+
+/// Return one public page and its total using one SQLite query.
+export func listPublicPageWithTotalResult(dbUrl: string, limit: int, offset: int) -> PublicPagedListResult {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return publicPagedListResult("error", [], 0);
+    }
+
+    let sql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, posts.body_html, " +
+        "COALESCE(posts.published_at, posts.created_at), COALESCE(posts.cover_media_id, 0), " +
+        "COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), " +
+        "COALESCE(media.original_name, ''), COALESCE(media.mime_type, ''), " +
+        "COALESCE(media.size_bytes, 0), COALESCE(users.username, ''), " +
+        "COALESCE(users.display_name, ''), posts.created_at, posts.updated_at, COUNT(*) OVER() " +
+        "FROM posts LEFT JOIN media ON media.id = posts.cover_media_id " +
+        "LEFT JOIN users ON users.id = posts.author_id " +
+        "WHERE posts.status = 'published' OR " +
+        "(posts.status = 'scheduled' AND posts.published_at IS NOT NULL " +
+        "AND posts.published_at <= CURRENT_TIMESTAMP) " +
+        "ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC " +
+        "LIMIT ? OFFSET ?";
+
+    let rows = db.queryParams(conn, sql, [limit, offset]);
+    if rows == -1 {
+        db.close(conn);
+        return publicPagedListResult("error", [], 0);
+    }
+
+    mut posts: [object] = [];
+    mut total = 0;
+    mut first = true;
+    while db.next(rows) {
+        if first {
+            total = db.getInt(rows, 16);
+            first = false;
+        }
+        posts.append(rowToPost(rows));
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return publicPagedListResult("ok", posts, total);
+}
+
+/// Return only the fields emitted by GET /api/posts and the window total.
+/// Full post materialization remains available for detail and mutation paths.
+export func listPublicSummaryPageWithTotalResult(dbUrl: string, limit: int, offset: int) -> PublicSummaryPagedListResult {
+    // Keep every exit on one compact typed-array identity. This prevents
+    // connection and query failures from widening the native response field
+    // back to a generic dynamic array.
+    mut posts: [PublicPostSummary] = [];
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return publicSummaryPagedListResult(1, posts, 0, 0);
+    }
+
+    let sql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, " +
+        "COALESCE(posts.published_at, posts.created_at), " +
+        "COALESCE(users.username, ''), COALESCE(users.display_name, ''), " +
+        "COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), " +
+        "COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), " +
+        "posts.updated_at, COUNT(*) OVER() " +
+        "FROM posts LEFT JOIN media ON media.id = posts.cover_media_id " +
+        "LEFT JOIN users ON users.id = posts.author_id " +
+        "WHERE posts.status = 'published' OR " +
+        "(posts.status = 'scheduled' AND posts.published_at IS NOT NULL " +
+        "AND posts.published_at <= CURRENT_TIMESTAMP) " +
+        "ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC " +
+        "LIMIT ? OFFSET ?";
+
+    let rows = db.queryParams(conn, sql, [limit, offset]);
+    if rows == -1 {
+        db.close(conn);
+        return publicSummaryPagedListResult(1, posts, 0, 0);
+    }
+
+    mut total = 0;
+    mut rowCount = 0;
+    mut first = true;
+    while db.next(rows) {
+        if first {
+            total = db.getInt(rows, 12);
+            first = false;
+        }
+        posts.append(rowToPostSummary(rows));
+        rowCount = rowCount + 1;
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return publicSummaryPagedListResult(0, posts, total, rowCount);
+}
+
+/// Async counterpart for the public paging path. The SQL and row projection
+/// are intentionally identical to the synchronous owner; only the blocking
+/// database wait crosses the worker boundary.
+export async func listPublicSummaryPageWithTotalResultAsync(
+    dbUrl: string, limit: int, offset: int) -> int {
+    let sql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, " +
+        "COALESCE(posts.published_at, posts.created_at), " +
+        "COALESCE(users.username, ''), COALESCE(users.display_name, ''), " +
+        "COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), " +
+        "COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), " +
+        "posts.updated_at, COUNT(*) OVER() " +
+        "FROM posts LEFT JOIN media ON media.id = posts.cover_media_id " +
+        "LEFT JOIN users ON users.id = posts.author_id " +
+        "WHERE posts.status = 'published' OR " +
+        "(posts.status = 'scheduled' AND posts.published_at IS NOT NULL " +
+        "AND posts.published_at <= CURRENT_TIMESTAMP) " +
+        "ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC " +
+        "LIMIT ? OFFSET ?";
+
+    let queryTask: any = db.queryUrlParamsI64PairAsync(dbUrl, sql, limit, offset);
+    let rowsAny: any = await queryTask;
+    let rows = rowsAny as int;
+    if rows < 0 {
+        return -1;
+    }
+    return rows;
+}
+
+/// Materialize and release an owner-owned result handle after an async query
+/// has resumed. No database operation is performed here.
+export func publicSummaryPageResultFromRows(rows: int, limit: int) -> PublicSummaryPagedListResult {
+    mut posts: [PublicPostSummary] = [];
+    if rows < 0 {
+        return publicSummaryPagedListResult(1, posts, 0, 0);
+    }
+    mut total = 0;
+    mut rowCount = 0;
+    mut first = true;
+    while db.next(rows) {
+        if first {
+            total = db.getInt(rows, 12);
+            first = false;
+        }
+        posts.append(rowToPostSummary(rows));
+        rowCount = rowCount + 1;
+    }
+    db.resultFree(rows);
+    return publicSummaryPagedListResult(0, posts, total, rowCount);
+}
+
+export func countPublicSearch(dbUrl: string, query: string) -> int {
+    let result = countPublicSearchResult(dbUrl, query);
+    if result.status != "ok" {
+        return 0;
+    }
+    return json.objectGetInt(result, "count");
+}
+
+/// Count published posts without blocking the request owner. This is used
+/// only for the out-of-range paging correction in the async public list path.
+export async func countPublicAsync(dbUrl: string) -> int {
+    let queryTask: any = db.queryUrlAsync(dbUrl,
+        "SELECT COUNT(*) FROM posts WHERE status = 'published' OR " +
+        "(status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)");
+    let rowsAny: any = await queryTask;
+    let rows = rowsAny as int;
+    if rows < 0 {
+        return -1;
+    }
+    mut count = 0;
+    if db.next(rows) {
+        count = db.getInt(rows, 0);
+    }
+    db.resultFree(rows);
+    return count;
+}
+
+export func countPublicSearchResult(dbUrl: string, query: string) -> object {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return publicCountResult("error", 0);
+    }
+
+    let term = string.trim(query);
+    mut pattern = string.concat("%", string.concat(term, "%"));
+    let sql = "SELECT COUNT(*) FROM posts " +
+        "WHERE (status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)) " +
+        "AND (title LIKE ? OR excerpt LIKE ? OR body_source LIKE ? OR body_html LIKE ?)";
+
+    let rows = db.queryParams(conn, sql, [pattern, pattern, pattern, pattern]);
+    if rows == -1 {
+        db.close(conn);
+        return publicCountResult("error", 0);
+    }
+
+    mut count = 0;
+    if db.next(rows) {
+        count = db.getInt(rows, 0);
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return publicCountResult("ok", count);
+}
+
+/// Count search matches through the owner-resumable database boundary.
+export async func countPublicSearchAsync(dbUrl: string, query: string) -> int {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return -1;
+    }
+    let term = string.trim(query);
+    let pattern = string.concat("%", string.concat(term, "%"));
+    let sql = "SELECT COUNT(*) FROM posts WHERE (status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)) " +
+        "AND (title LIKE ? OR excerpt LIKE ? OR body_source LIKE ? OR body_html LIKE ?)";
+    let queryTask: any = db.queryParamsAsync(conn, sql, [pattern, pattern, pattern, pattern]);
+    let rowsValue: any = await queryTask;
+    let rows = rowsValue as int;
+    if rows < 0 {
+        db.close(conn);
+        return -1;
+    }
+    mut count = 0;
+    if db.next(rows) {
+        count = db.getInt(rows, 0);
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return count;
+}
+
+export func searchPublicPage(dbUrl: string, query: string, limit: int, offset: int) -> [object] {
+    let result = searchPublicPageResult(dbUrl, query, limit, offset);
+    if result.status != "ok" {
+        return [];
+    }
+    return result.posts;
+}
+
+export func searchPublicPageResult(dbUrl: string, query: string, limit: int, offset: int) -> PublicListResult {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return publicListResult("error", []);
+    }
+
+    let term = string.trim(query);
+    mut pattern = string.concat("%", string.concat(term, "%"));
+    let sql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, posts.body_html, COALESCE(posts.published_at, posts.created_at), " +
+        "COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), COALESCE(media.mime_type, ''), COALESCE(media.size_bytes, 0), COALESCE(users.username, ''), COALESCE(users.display_name, ''), posts.created_at, posts.updated_at " +
+        "FROM posts LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id " +
+        "WHERE (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) " +
+        "AND (posts.title LIKE ? OR posts.excerpt LIKE ? OR posts.body_source LIKE ? OR posts.body_html LIKE ?) " +
+        "ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC " +
+        "LIMIT ? OFFSET ?";
+
+    let rows = db.queryParams(conn, sql, [pattern, pattern, pattern, pattern, limit, offset]);
+    if rows == -1 {
+        db.close(conn);
+        return publicListResult("error", []);
+    }
+
+    mut posts: [object] = [];
+    while db.next(rows) {
+        posts.append(rowToPost(rows));
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return publicListResult("ok", posts);
+}
+
+/// Execute the complete public search page query away from the request owner.
+export async func searchPublicPageAsync(dbUrl: string, query: string, limit: int, offset: int) -> [object] {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return [];
+    }
+    let term = string.trim(query);
+    let pattern = string.concat("%", string.concat(term, "%"));
+    let sql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, posts.body_html, COALESCE(posts.published_at, posts.created_at), " +
+        "COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), COALESCE(media.mime_type, ''), COALESCE(media.size_bytes, 0), COALESCE(users.username, ''), COALESCE(users.display_name, ''), posts.created_at, posts.updated_at " +
+        "FROM posts LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id " +
+        "WHERE (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) " +
+        "AND (posts.title LIKE ? OR posts.excerpt LIKE ? OR posts.body_source LIKE ? OR posts.body_html LIKE ?) " +
+        "ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC LIMIT ? OFFSET ?";
+    let queryTask: any = db.queryParamsAsync(conn, sql, [pattern, pattern, pattern, pattern, limit, offset]);
+    let rowsValue: any = await queryTask;
+    let rows = rowsValue as int;
+    if rows < 0 {
+        db.close(conn);
+        return [];
+    }
+    mut posts: [object] = [];
+    while db.next(rows) {
+        posts.append(rowToPost(rows));
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return posts;
+}
+
+export func findPublicBySlug(dbUrl: string, slug: string) -> object? {
+    let result = findPublicBySlugResult(dbUrl, slug);
+    if result.status != "ok" {
+        return null;
+    }
+    return json.objectGetObject(result, "post");
+}
+
+/// Query a typed public post without taking ownership of the connection.
+/// The caller must close conn after all dependent detail queries complete.
+export func findPublicBySlugDetailOnConnection(conn: int, slug: string) -> PublicDetailLookupResult {
+    if conn == -1 {
+        return emptyPublicDetailLookupResult("error", detailLookupStatusError);
+    }
+
+    let sql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, posts.body_html, COALESCE(posts.published_at, posts.created_at), " +
+        "COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), COALESCE(media.mime_type, ''), COALESCE(media.size_bytes, 0), COALESCE(users.username, ''), COALESCE(users.display_name, ''), posts.created_at, posts.updated_at " +
+        "FROM posts LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id " +
+        "WHERE posts.slug = ? AND (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) " +
+        "LIMIT 1";
+
+    let rows = db.queryParams(conn, sql, [slug]);
+    if rows == -1 {
+        return emptyPublicDetailLookupResult("error", detailLookupStatusError);
+    }
+
+    if !db.next(rows) {
+        db.resultFree(rows);
+        return emptyPublicDetailLookupResult("missing", detailLookupStatusMissing);
+    }
+
+    let postId = db.getInt(rows, 0);
+    let lookup = rowToPublicDetailLookupResult(rows, postId);
+    db.resultFree(rows);
+    return lookup;
+}
+
+/// Resolve the public detail row without blocking the request owner. The
+/// result is projected while this owner continuation still owns the result
+/// handle; no database handle escapes the function.
+export async func findPublicBySlugDetailAsync(dbUrl: string, slug: string) -> PublicDetailLookupResult {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return emptyPublicDetailLookupResult("error", detailLookupStatusError);
+    }
+
+    let sql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, posts.body_html, COALESCE(posts.published_at, posts.created_at), " +
+        "COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), COALESCE(media.mime_type, ''), COALESCE(media.size_bytes, 0), COALESCE(users.username, ''), COALESCE(users.display_name, ''), posts.created_at, posts.updated_at " +
+        "FROM posts LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id " +
+        "WHERE posts.slug = ? AND (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) " +
+        "LIMIT 1";
+    let queryTask: any = db.queryParamsAsync(conn, sql, [slug]);
+    let rowsValue: any = await queryTask;
+    let rows = rowsValue as int;
+    if rows < 0 {
+        db.close(conn);
+        return emptyPublicDetailLookupResult("error", detailLookupStatusError);
+    }
+    if !db.next(rows) {
+        db.resultFree(rows);
+        db.close(conn);
+        return emptyPublicDetailLookupResult("missing", detailLookupStatusMissing);
+    }
+    let lookup = rowToPublicDetailLookupResult(rows, db.getInt(rows, 0));
+    db.resultFree(rows);
+    db.close(conn);
+    return lookup;
+}
+
+/// Preserve the legacy object result for callers that still use dynamic rows.
+export func findPublicBySlugResultOnConnection(conn: int, slug: string) -> object {
+    let result = findPublicBySlugDetailOnConnection(conn, slug);
+    if result.status == "ok" {
+        return publicPostLookupResult("ok", {
+            id: string.str(result.id),
+            title: result.title,
+            slug: result.slug,
+            excerpt: result.excerpt,
+            body_html: result.body_html,
+            published_at: result.published_at,
+            cover_media_id: string.str(result.cover_media_id),
+            cover_storage_path: result.cover_storage_path,
+            cover_alt_text: result.cover_alt_text,
+            cover_original_name: result.cover_original_name,
+            cover_mime_type: result.cover_mime_type,
+            cover_size_bytes: string.str(result.cover_size_bytes),
+            author_username: result.author_username,
+            author_display_name: result.author_display_name,
+            created_at: result.created_at,
+            updated_at: result.updated_at
+        });
+    }
+    return publicPostLookupResult(result.status, null);
+}
+
+export func findPublicBySlugResult(dbUrl: string, slug: string) -> object {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return publicPostLookupResult("error", null);
+    }
+
+    let result = findPublicBySlugResultOnConnection(conn, slug);
+    db.close(conn);
+    return result;
+}
+
+export func countPublicByAuthorUsername(dbUrl: string, username: string) -> int {
+    let result = countPublicByAuthorUsernameResult(dbUrl, username);
+    if result.status != "ok" {
+        return 0;
+    }
+    return json.objectGetInt(result, "count");
+}
+
+export func countPublicByAuthorUsernameResult(dbUrl: string, username: string) -> object {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return publicCountResult("error", 0);
+    }
+
+    let sql = "SELECT COUNT(*) FROM posts JOIN users ON users.id = posts.author_id " +
+        "WHERE users.username = ? AND (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP))";
+
+    let rows = db.queryParams(conn, sql, [username]);
+    if rows == -1 {
+        db.close(conn);
+        return publicCountResult("error", 0);
+    }
+
+    mut count = 0;
+    if db.next(rows) {
+        count = db.getInt(rows, 0);
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return publicCountResult("ok", count);
+}
+
+export func listPublicByAuthorUsernamePage(dbUrl: string, username: string, limit: int, offset: int) -> [object] {
+    let result = listPublicByAuthorUsernamePageResult(dbUrl, username, limit, offset);
+    if result.status != "ok" {
+        return [];
+    }
+    return result.posts;
+}
+
+export func listPublicByAuthorUsernamePageResult(dbUrl: string, username: string, limit: int, offset: int) -> PublicListResult {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return publicListResult("error", []);
+    }
+
+    let sql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, posts.body_html, COALESCE(posts.published_at, posts.created_at), " +
+        "COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), COALESCE(media.mime_type, ''), COALESCE(media.size_bytes, 0), COALESCE(users.username, ''), COALESCE(users.display_name, ''), posts.created_at, posts.updated_at " +
+        "FROM posts JOIN users ON users.id = posts.author_id " +
+        "LEFT JOIN media ON media.id = posts.cover_media_id " +
+        "WHERE users.username = ? AND (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) " +
+        "ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC " +
+        "LIMIT ? OFFSET ?";
+
+    let rows = db.queryParams(conn, sql, [username, limit, offset]);
+    if rows == -1 {
+        db.close(conn);
+        return publicListResult("error", []);
+    }
+
+    mut posts: [object] = [];
+    while db.next(rows) {
+        posts.append(rowToPost(rows));
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return publicListResult("ok", posts);
+}
+
+export func findPublicNeighborsBySlug(dbUrl: string, slug: string) -> object {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return { previous: null, next: null };
+    }
+
+    let currentSql = "SELECT id, COALESCE(published_at, created_at) FROM posts " +
+        "WHERE slug = ? AND (status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)) " +
+        "LIMIT 1";
+    let currentRows = db.queryParams(conn, currentSql, [slug]);
+    if currentRows == -1 {
+        db.close(conn);
+        return { previous: null, next: null };
+    }
+
+    mut currentId = -1;
+    mut currentMoment = "";
+    if db.next(currentRows) {
+        currentId = db.getInt(currentRows, 0);
+        currentMoment = db.getStr(currentRows, 1);
+    }
+    db.resultFree(currentRows);
+    if currentId < 0 {
+        db.close(conn);
+        return { previous: null, next: null };
+    }
+
+    mut prevSql = "SELECT title, slug FROM posts " +
+        "WHERE (status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)) " +
+        "AND (COALESCE(published_at, created_at) < ? OR (COALESCE(published_at, created_at) = ? AND id < ?)) " +
+        "ORDER BY COALESCE(published_at, created_at) DESC, id DESC LIMIT 1";
+    mut prevRows = db.queryParams(conn, prevSql, [currentMoment, currentMoment, currentId]);
+    mut previous: object? = null;
+    if prevRows >= 0 {
+        if db.next(prevRows) {
+            previous = rowToNavPost(prevRows);
+        }
+        db.resultFree(prevRows);
+    }
+
+    mut nextSql = "SELECT title, slug FROM posts " +
+        "WHERE (status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)) " +
+        "AND (COALESCE(published_at, created_at) > ? OR (COALESCE(published_at, created_at) = ? AND id > ?)) " +
+        "ORDER BY COALESCE(published_at, created_at) ASC, id ASC LIMIT 1";
+    mut nextRows = db.queryParams(conn, nextSql, [currentMoment, currentMoment, currentId]);
+    mut next: object? = null;
+    if nextRows >= 0 {
+        if db.next(nextRows) {
+            next = rowToNavPost(nextRows);
+        }
+        db.resultFree(nextRows);
+    }
+
+    db.close(conn);
+    return { previous: previous, next: next };
+}
+
+export func listRelatedPublicByCategory(dbUrl: string, postId: int, limit: int) -> [object] {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return [];
+    }
+
+    let sql = "SELECT DISTINCT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at) " +
+        "FROM posts " +
+        "JOIN post_categories ON post_categories.post_id = posts.id " +
+        "WHERE post_categories.category_id IN (SELECT category_id FROM post_categories WHERE post_id = ?) " +
+        "AND posts.id != ? " +
+        "AND (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) " +
+        "ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC " +
+        "LIMIT ?";
+
+    let rows = db.queryParams(conn, sql, [postId, postId, limit]);
+    if rows == -1 {
+        db.close(conn);
+        return [];
+    }
+
+    mut posts: [object] = [];
+    while db.next(rows) {
+        posts.append(rowToArchivePost(rows));
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return posts;
+}
+
+export func countAll(dbUrl: string) -> int {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return 0;
+    }
+
+    let rows = db.query(conn, "SELECT COUNT(*) FROM posts");
+    if rows == -1 {
+        db.close(conn);
+        return 0;
+    }
+
+    mut count = 0;
+    if db.next(rows) {
+        count = db.getInt(rows, 0);
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return count;
+}
+
+export func countPublic(dbUrl: string) -> int {
+    let result = countPublicResult(dbUrl);
+    if result.status != 0 {
+        return 0;
+    }
+    return result.count;
+}
+
+export func countPublicResult(dbUrl: string) -> PublicCountResult {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return publicTypedCountResult(1, 0);
+    }
+
+    let rows = db.query(conn,
+        "SELECT COUNT(*) FROM posts WHERE status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)"
+    );
+    if rows == -1 {
+        db.close(conn);
+        return publicTypedCountResult(1, 0);
+    }
+
+    mut count = 0;
+    if db.next(rows) {
+        count = db.getInt(rows, 0);
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return publicTypedCountResult(0, count);
+}
+
+export func countPublicByYearMonth(dbUrl: string, year: string, month: string) -> int {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return 0;
+    }
+
+    let sql = "SELECT COUNT(*) FROM posts " +
+        "WHERE (status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)) " +
+        "AND strftime('%Y', COALESCE(published_at, created_at)) = ? " +
+        "AND strftime('%m', COALESCE(published_at, created_at)) = ?";
+
+    let rows = db.queryParams(conn, sql, [year, month]);
+    if rows == -1 {
+        db.close(conn);
+        return 0;
+    }
+
+    mut count = 0;
+    if db.next(rows) {
+        count = db.getInt(rows, 0);
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return count;
+}
+
+export func countPublicByYear(dbUrl: string, year: string) -> int {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return 0;
+    }
+
+    let sql = "SELECT COUNT(*) FROM posts " +
+        "WHERE (status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)) " +
+        "AND strftime('%Y', COALESCE(published_at, created_at)) = ?";
+
+    let rows = db.queryParams(conn, sql, [year]);
+    if rows == -1 {
+        db.close(conn);
+        return 0;
+    }
+
+    mut count = 0;
+    if db.next(rows) {
+        count = db.getInt(rows, 0);
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return count;
+}
+
+export func listPublicByYearMonthPage(dbUrl: string, year: string, month: string, limit: int, offset: int) -> [object] {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return [];
+    }
+
+    let sql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, '') " +
+        "FROM posts LEFT JOIN users ON users.id = posts.author_id " +
+        "WHERE (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) " +
+        "AND strftime('%Y', COALESCE(posts.published_at, posts.created_at)) = ? " +
+        "AND strftime('%m', COALESCE(posts.published_at, posts.created_at)) = ? " +
+        "ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC " +
+        "LIMIT ? OFFSET ?";
+
+    let rows = db.queryParams(conn, sql, [year, month, limit, offset]);
+    if rows == -1 {
+        db.close(conn);
+        return [];
+    }
+
+    mut posts: [object] = [];
+    while db.next(rows) {
+        posts.append(rowToArchivePost(rows));
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return posts;
+}
+
+export func listPublicByYearPage(dbUrl: string, year: string, limit: int, offset: int) -> [object] {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return [];
+    }
+
+    let sql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, '') " +
+        "FROM posts LEFT JOIN users ON users.id = posts.author_id " +
+        "WHERE (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) " +
+        "AND strftime('%Y', COALESCE(posts.published_at, posts.created_at)) = ? " +
+        "ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC " +
+        "LIMIT ? OFFSET ?";
+
+    let rows = db.queryParams(conn, sql, [year, limit, offset]);
+    if rows == -1 {
+        db.close(conn);
+        return [];
+    }
+
+    mut posts: [object] = [];
+    while db.next(rows) {
+        posts.append(rowToArchivePost(rows));
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return posts;
+}
+
+export async func archiveYearPageAsync(dbUrl: string, year: string, limit: int, offset: int) -> any {
+    let conn = openConn(dbUrl);
+    if conn == -1 { return { total: 0, items: [] }; }
+    let countSql = "SELECT COUNT(*) FROM posts WHERE (status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)) AND strftime('%Y', COALESCE(published_at, created_at)) = ?";
+    let countTask: any = db.queryParamsAsync(conn, countSql, [year]);
+    let countValue: any = await countTask;
+    let countRows = countValue as int;
+    if countRows == -1 {
+        db.close(conn);
+        return { total: 0, items: [] };
+    }
+    mut total = 0;
+    if db.next(countRows) { total = db.getInt(countRows, 0); }
+    db.resultFree(countRows);
+    if total <= 0 {
+        db.close(conn);
+        return { total: 0, items: [] };
+    }
+    let listSql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, '') FROM posts LEFT JOIN users ON users.id = posts.author_id WHERE (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) AND strftime('%Y', COALESCE(posts.published_at, posts.created_at)) = ? ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC LIMIT ? OFFSET ?";
+    let listTask: any = db.queryParamsAsync(conn, listSql, [year, limit, offset]);
+    let listValue: any = await listTask;
+    let rows = listValue as int;
+    mut items: [object] = [];
+    if rows != -1 {
+        while db.next(rows) { items.append(rowToArchivePost(rows)); }
+        db.resultFree(rows);
+    }
+    db.close(conn);
+    return { total: total, items: items };
+}
+
+export async func archiveYearMonthPageAsync(dbUrl: string, year: string, month: string, limit: int, offset: int) -> any {
+    let conn = openConn(dbUrl);
+    if conn == -1 { return { total: 0, items: [] }; }
+    let countSql = "SELECT COUNT(*) FROM posts WHERE (status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)) AND strftime('%Y', COALESCE(published_at, created_at)) = ? AND strftime('%m', COALESCE(published_at, created_at)) = ?";
+    let countTask: any = db.queryParamsAsync(conn, countSql, [year, month]);
+    let countValue: any = await countTask;
+    let countRows = countValue as int;
+    if countRows == -1 {
+        db.close(conn);
+        return { total: 0, items: [] };
+    }
+    mut total = 0;
+    if db.next(countRows) { total = db.getInt(countRows, 0); }
+    db.resultFree(countRows);
+    if total <= 0 {
+        db.close(conn);
+        return { total: 0, items: [] };
+    }
+    let listSql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, '') FROM posts LEFT JOIN users ON users.id = posts.author_id WHERE (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) AND strftime('%Y', COALESCE(posts.published_at, posts.created_at)) = ? AND strftime('%m', COALESCE(posts.published_at, posts.created_at)) = ? ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC LIMIT ? OFFSET ?";
+    let listTask: any = db.queryParamsAsync(conn, listSql, [year, month, limit, offset]);
+    let listValue: any = await listTask;
+    let rows = listValue as int;
+    mut items: [object] = [];
+    if rows != -1 {
+        while db.next(rows) { items.append(rowToArchivePost(rows)); }
+        db.resultFree(rows);
+    }
+    db.close(conn);
+    return { total: total, items: items };
+}
+
+export func listPublicArchivePeriods(dbUrl: string) -> [object] {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return [];
+    }
+
+    let sql = "SELECT strftime('%Y', COALESCE(published_at, created_at)), " +
+        "strftime('%m', COALESCE(published_at, created_at)), COUNT(*) " +
+        "FROM posts " +
+        "WHERE (status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)) " +
+        "GROUP BY strftime('%Y', COALESCE(published_at, created_at)), strftime('%m', COALESCE(published_at, created_at)) " +
+        "ORDER BY strftime('%Y', COALESCE(published_at, created_at)) DESC, strftime('%m', COALESCE(published_at, created_at)) DESC";
+
+    let rows = db.query(conn, sql);
+    if rows == -1 {
+        db.close(conn);
+        return [];
+    }
+
+    mut periods: [object] = [];
+    while db.next(rows) {
+        periods.append(rowToArchivePeriod(rows));
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return periods;
+}
+
+export async func listPublicArchivePeriodsAsync(dbUrl: string) -> any {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return [];
+    }
+
+    let sql = "SELECT strftime('%Y', COALESCE(published_at, created_at)), " +
+        "strftime('%m', COALESCE(published_at, created_at)), COUNT(*) " +
+        "FROM posts " +
+        "WHERE (status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)) " +
+        "GROUP BY strftime('%Y', COALESCE(published_at, created_at)), strftime('%m', COALESCE(published_at, created_at)) " +
+        "ORDER BY strftime('%Y', COALESCE(published_at, created_at)) DESC, strftime('%m', COALESCE(published_at, created_at)) DESC";
+    let queryTask: any = db.queryAsync(conn, sql);
+    let rowsValue: any = await queryTask;
+    let rows = rowsValue as int;
+    if rows == -1 {
+        db.close(conn);
+        return [];
+    }
+
+    mut periods: [object] = [];
+    while db.next(rows) {
+        periods.append(rowToArchivePeriod(rows));
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return periods;
+}
+
+export func listPublicAuthors(dbUrl: string) -> [object] {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return [];
+    }
+
+    let sql = "SELECT users.username, COALESCE(users.display_name, '') " +
+        "FROM posts JOIN users ON users.id = posts.author_id " +
+        "WHERE (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) " +
+        "AND COALESCE(users.username, '') != '' " +
+        "GROUP BY users.username, COALESCE(users.display_name, '') " +
+        "ORDER BY LOWER(users.username) ASC";
+
+    let rows = db.query(conn, sql);
+    if rows == -1 {
+        db.close(conn);
+        return [];
+    }
+
+    mut authors: [object] = [];
+    while db.next(rows) {
+        authors.append(rowToPublicAuthor(rows));
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return authors;
+}
+
+// ---- Admin CRUD ------------------------------------------------------------
+
+func rowToAdminPost(rows: int) -> object {
+    return {
+        id: string.str(db.getInt(rows, 0)),
+        title: db.getStr(rows, 1),
+        slug: db.getStr(rows, 2),
+        excerpt: db.getStr(rows, 3),
+        status: db.getStr(rows, 4),
+        published_at: db.getStr(rows, 5),
+        created_at: db.getStr(rows, 6),
+        updated_at: db.getStr(rows, 7),
+        body_source: db.getStr(rows, 8),
+        body_html: db.getStr(rows, 9),
+        cover_media_id: string.str(db.getInt(rows, 10)),
+        cover_storage_path: db.getStr(rows, 11),
+        cover_alt_text: db.getStr(rows, 12),
+        cover_original_name: db.getStr(rows, 13),
+        seo_title: db.getStr(rows, 14),
+        seo_description: db.getStr(rows, 15),
+        author_username: db.getStr(rows, 16),
+        author_display_name: db.getStr(rows, 17),
+    };
+}
+
+func rowToRevision(rows: int) -> object {
+    return {
+        id: string.str(db.getInt(rows, 0)),
+        post_id: string.str(db.getInt(rows, 1)),
+        title: db.getStr(rows, 2),
+        slug: db.getStr(rows, 3),
+        excerpt: db.getStr(rows, 4),
+        body_source: db.getStr(rows, 5),
+        body_html: db.getStr(rows, 6),
+        status: db.getStr(rows, 7),
+        cover_media_id: string.str(db.getInt(rows, 8)),
+        seo_title: db.getStr(rows, 9),
+        seo_description: db.getStr(rows, 10),
+        published_at: db.getStr(rows, 11),
+        category_ids_csv: db.getStr(rows, 12),
+        tag_ids_csv: db.getStr(rows, 13),
+        editor_user_id: string.str(db.getInt(rows, 14)),
+        editor_username: db.getStr(rows, 15),
+        editor_display_name: db.getStr(rows, 16),
+        created_at: db.getStr(rows, 17),
+    };
+}
+
+func adminFilterStatus(statusFilter: string) -> string {
+    let statusValue = string.trim(statusFilter);
+    if statusValue == "draft" || statusValue == "scheduled" || statusValue == "published" || statusValue == "archived" {
+        return statusValue;
+    }
+    return "";
+}
+
+func adminSearchPattern(searchQuery: string) -> string {
+    let term = string.trim(searchQuery);
+    if string.len(term) == 0 {
+        return "";
+    }
+    return string.concat("%", string.concat(term, "%"));
+}
+
+func adminSortValue(sortOrder: string) -> string {
+    let value = string.trim(sortOrder);
+    if value == "createdAsc" || value == "updatedDesc" || value == "publishedDesc" || value == "titleAsc" || value == "titleDesc" {
+        return value;
+    }
+    return "createdDesc";
+}
+
+func adminSortOrderSql(sortOrder: string) -> string {
+    let sortValue = adminSortValue(sortOrder);
+    if sortValue == "createdAsc" {
+        return " ORDER BY datetime(posts.created_at) ASC, posts.id ASC";
+    }
+    if sortValue == "updatedDesc" {
+        return " ORDER BY datetime(posts.updated_at) DESC, posts.id DESC";
+    }
+    if sortValue == "publishedDesc" {
+        return " ORDER BY datetime(COALESCE(posts.published_at, posts.created_at)) DESC, posts.id DESC";
+    }
+    if sortValue == "titleAsc" {
+        return " ORDER BY lower(posts.title) ASC, posts.id ASC";
+    }
+    if sortValue == "titleDesc" {
+        return " ORDER BY lower(posts.title) DESC, posts.id DESC";
+    }
+    return " ORDER BY datetime(posts.created_at) DESC, posts.id DESC";
+}
+
+func buildAdminFilterWhere(statusFilter: string, searchQuery: string) -> string {
+    mut whereSql = "";
+    let statusValue = adminFilterStatus(statusFilter);
+    let searchPattern = adminSearchPattern(searchQuery);
+    if string.len(statusValue) > 0 {
+        whereSql = " WHERE posts.status = ?";
+    }
+    if string.len(searchPattern) > 0 {
+        if string.len(whereSql) > 0 {
+            whereSql = string.concat(whereSql, " AND ");
+        } else {
+            whereSql = " WHERE ";
+        }
+        whereSql = string.concat(whereSql, "(posts.title LIKE ? OR posts.slug LIKE ? OR posts.excerpt LIKE ? OR posts.body_source LIKE ?)");
+    }
+    return whereSql;
+}
+
+func buildAdminFilterParams(statusFilter: string, searchQuery: string) -> [any] {
+    let statusValue = adminFilterStatus(statusFilter);
+    let searchPattern = adminSearchPattern(searchQuery);
+    mut params = [];
+
+    if string.len(statusValue) > 0 {
+        params.append(statusValue);
+    }
+    if string.len(searchPattern) > 0 {
+        mut i = 0;
+        while i < 4 {
+            params.append(searchPattern);
+            i = i + 1;
+        }
+    }
+
+    return params;
+}
+
+/// List every post (admin view) ordered by created_at DESC.
+export func listAll(dbUrl: string) -> [object] {
+    return listAllFiltered(dbUrl, "", "", "createdDesc");
+}
+
+export async func listAllAsync(dbUrl: string) -> any {
+    let conn = openConn(dbUrl);
+    if conn == -1 { return []; }
+    let sql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, posts.status, COALESCE(posts.published_at, ''), posts.created_at, posts.updated_at, posts.body_source, posts.body_html, COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), posts.seo_title, posts.seo_description, COALESCE(users.username, ''), COALESCE(users.display_name, '') FROM posts LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id ORDER BY posts.created_at DESC";
+    let queryTask: any = db.queryAsync(conn, sql);
+    let rowsValue: any = await queryTask;
+    let rows = rowsValue as int;
+    if rows == -1 {
+        db.close(conn);
+        return [];
+    }
+    mut posts: [object] = [];
+    while db.next(rows) { posts.append(rowToAdminPost(rows)); }
+    db.resultFree(rows);
+    db.close(conn);
+    return posts;
+}
+
+export func listAllFiltered(dbUrl: string, statusFilter: string, searchQuery: string, sortOrder: string) -> [object] {
+    return listAllFilteredPage(dbUrl, statusFilter, searchQuery, sortOrder, 1000000, 0);
+}
+
+export func listAllFilteredPage(dbUrl: string, statusFilter: string, searchQuery: string, sortOrder: string, limit: int, offset: int) -> [object] {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return [];
+    }
+
+    let sql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, posts.status, COALESCE(posts.published_at, ''), posts.created_at, posts.updated_at, " +
+        "posts.body_source, posts.body_html, COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), posts.seo_title, posts.seo_description, COALESCE(users.username, ''), COALESCE(users.display_name, '') " +
+        "FROM posts LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id";
+    let filteredSql = string.concat(sql, buildAdminFilterWhere(statusFilter, searchQuery));
+    let sortedSql = string.concat(filteredSql, adminSortOrderSql(sortOrder));
+    let finalSql = string.concat(sortedSql, " LIMIT ? OFFSET ?");
+    mut params = buildAdminFilterParams(statusFilter, searchQuery);
+    params.append(limit);
+    params.append(offset);
+    let rows = db.queryParams(conn, finalSql, params);
+    if rows == -1 {
+        db.close(conn);
+        return [];
+    }
+
+    mut posts: [object] = [];
+    while db.next(rows) {
+        posts.append(rowToAdminPost(rows));
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return posts;
+}
+
+export func countAllFiltered(dbUrl: string, statusFilter: string, searchQuery: string) -> int {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return 0;
+    }
+
+    let sql = "SELECT COUNT(*) FROM posts";
+    let finalSql = string.concat(sql, buildAdminFilterWhere(statusFilter, searchQuery));
+    let rows = db.queryParams(conn, finalSql, buildAdminFilterParams(statusFilter, searchQuery));
+    if rows == -1 {
+        db.close(conn);
+        return 0;
+    }
+
+    mut count = 0;
+    if db.next(rows) {
+        count = db.getInt(rows, 0);
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return count;
+}
+
+/// Find a single post by primary key. Returns null when missing.
+export func findPostById(dbUrl: string, id: int) -> object? {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return null;
+    }
+
+    let sql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, posts.status, COALESCE(posts.published_at, ''), posts.created_at, posts.updated_at, " +
+        "posts.body_source, posts.body_html, COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), posts.seo_title, posts.seo_description, COALESCE(users.username, ''), COALESCE(users.display_name, '') " +
+        "FROM posts LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id WHERE posts.id = " + string.str(id) + " LIMIT 1";
+
+    let rows = db.query(conn, sql);
+    if rows == -1 {
+        db.close(conn);
+        return null;
+    }
+
+    mut post: object? = null;
+    if db.next(rows) {
+        post = rowToAdminPost(rows);
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return post;
+}
+
+export async func findPostByIdAsync(dbUrl: string, id: int) -> any {
+    let conn = openConn(dbUrl);
+    if conn == -1 { return null; }
+    let sql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, posts.status, COALESCE(posts.published_at, ''), posts.created_at, posts.updated_at, posts.body_source, posts.body_html, COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), posts.seo_title, posts.seo_description, COALESCE(users.username, ''), COALESCE(users.display_name, '') FROM posts LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id WHERE posts.id = ? LIMIT 1";
+    let queryTask: any = db.queryParamsAsync(conn, sql, [id]);
+    let rowsValue: any = await queryTask;
+    let rows = rowsValue as int;
+    if rows == -1 {
+        db.close(conn);
+        return null;
+    }
+    mut post: object? = null;
+    if db.next(rows) { post = rowToAdminPost(rows); }
+    db.resultFree(rows);
+    db.close(conn);
+    return post;
+}
+
+export func replacePreviewTokenForPost(dbUrl: string, postId: int, token: string, expiresAt: string, createdByUserId: int) -> bool {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+
+    let deleted = db.execParams(conn, "DELETE FROM post_preview_tokens WHERE post_id = ?", [postId]) >= 0;
+    let inserted = db.execParams(
+        conn,
+        "INSERT INTO post_preview_tokens (post_id, token, expires_at, created_by_user_id) VALUES (?, ?, ?, ?)",
+        [postId, token, expiresAt, createdByUserId]
+    ) >= 0;
+    db.close(conn);
+    return deleted && inserted;
+}
+
+export func deletePreviewByPostId(dbUrl: string, postId: int) -> bool {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+
+    let rc = db.execParams(conn, "DELETE FROM post_preview_tokens WHERE post_id = ?", [postId]);
+    db.close(conn);
+    return rc >= 0;
+}
+
+export func findActivePreviewByPostId(dbUrl: string, postId: int) -> object? {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return null;
+    }
+
+    let rows = db.queryParams(
+        conn,
+        "SELECT id, post_id, token, expires_at, created_by_user_id, created_at FROM post_preview_tokens WHERE post_id = ? AND expires_at > CURRENT_TIMESTAMP ORDER BY created_at DESC, id DESC LIMIT 1",
+        [postId]
+    );
+    if rows == -1 {
+        db.close(conn);
+        return null;
+    }
+
+    mut preview: object? = null;
+    if db.next(rows) {
+        preview = rowToPreviewToken(rows);
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return preview;
+}
+
+export func findActivePreviewByToken(dbUrl: string, token: string) -> object? {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return null;
+    }
+
+    let rows = db.queryParams(
+        conn,
+        "SELECT id, post_id, token, expires_at, created_by_user_id, created_at FROM post_preview_tokens WHERE token = ? AND expires_at > CURRENT_TIMESTAMP LIMIT 1",
+        [token]
+    );
+    if rows == -1 {
+        db.close(conn);
+        return null;
+    }
+
+    mut preview: object? = null;
+    if db.next(rows) {
+        preview = rowToPreviewToken(rows);
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return preview;
+}
+
+export func createRevision(dbUrl: string, postId: int, title: string, slug: string, excerpt: string, bodySource: string, bodyHtml: string, status: string, coverMediaId: int, seoTitle: string, seoDescription: string, publishedAt: string, categoryIdsCsv: string, tagIdsCsv: string, editorUserId: int, editorUsername: string, editorDisplayName: string) -> bool {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+
+    let rc = db.execParams(conn,
+        "INSERT INTO post_revisions (post_id, title, slug, excerpt, body_source, body_html, status, cover_media_id, seo_title, seo_description, published_at, category_ids_csv, tag_ids_csv, editor_user_id, editor_username, editor_display_name) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [postId, title, slug, excerpt, bodySource, bodyHtml, status, coverMediaId, seoTitle, seoDescription, publishedAt, categoryIdsCsv, tagIdsCsv, editorUserId, editorUsername, editorDisplayName]
+    );
+    db.close(conn);
+    return rc >= 0;
+}
+
+export func listRevisionsByPostId(dbUrl: string, postId: int, limit: int) -> [object] {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return [];
+    }
+
+    let rows = db.queryParams(conn,
+        "SELECT id, post_id, title, slug, excerpt, body_source, body_html, status, cover_media_id, seo_title, seo_description, COALESCE(published_at, ''), COALESCE(category_ids_csv, ''), COALESCE(tag_ids_csv, ''), COALESCE(editor_user_id, 0), COALESCE(editor_username, ''), COALESCE(editor_display_name, ''), created_at " +
+        "FROM post_revisions WHERE post_id = ? ORDER BY created_at DESC, id DESC LIMIT ?",
+        [postId, limit]
+    );
+    if rows == -1 {
+        db.close(conn);
+        return [];
+    }
+
+    mut revisions: [object] = [];
+    while db.next(rows) {
+        revisions.append(rowToRevision(rows));
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return revisions;
+}
+
+export func findRevisionById(dbUrl: string, revisionId: int) -> object? {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return null;
+    }
+
+    let rows = db.queryParams(conn,
+        "SELECT id, post_id, title, slug, excerpt, body_source, body_html, status, cover_media_id, seo_title, seo_description, COALESCE(published_at, ''), COALESCE(category_ids_csv, ''), COALESCE(tag_ids_csv, ''), COALESCE(editor_user_id, 0), COALESCE(editor_username, ''), COALESCE(editor_display_name, ''), created_at " +
+        "FROM post_revisions WHERE id = ? LIMIT 1",
+        [revisionId]
+    );
+    if rows == -1 {
+        db.close(conn);
+        return null;
+    }
+
+    mut revision: object? = null;
+    if db.next(rows) {
+        revision = rowToRevision(rows);
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return revision;
+}
+
+/// Returns true when `slug` is already used by a post other than `exclude_id` (use 0 to check all).
+export func slugExists(dbUrl: string, slug: string, excludeId: int) -> bool {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+
+    let sql = "SELECT COUNT(*) FROM posts WHERE slug = ? AND id != ?";
+    let rows = db.queryParams(conn, sql, [slug, excludeId]);
+    if rows == -1 {
+        db.close(conn);
+        return false;
+    }
+
+    mut count = 0;
+    if db.next(rows) {
+        count = db.getInt(rows, 0);
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return count > 0;
+}
+
+func buildPostValues(title: string, slug: string, excerpt: string, bodySource: string, bodyHtml: string, status: string, coverMediaId: int, seoTitle: string, seoDescription: string, publishedAt: string) -> [any] {
+    mut params = [];
+    params.append(title);
+    params.append(slug);
+    params.append(excerpt);
+    params.append(bodySource);
+    params.append(bodyHtml);
+    params.append(status);
+    if coverMediaId <= 0 {
+        params.append(null);
+    } else {
+        params.append(coverMediaId);
+    }
+    params.append(seoTitle);
+    params.append(seoDescription);
+    if string.len(publishedAt) == 0 {
+        params.append(null);
+    } else {
+        params.append(publishedAt);
+    }
+    return params;
+}
+
+/// Insert a new post and return its id (or -1 on failure).
+export func createPost(dbUrl: string, title: string, slug: string, excerpt: string, bodySource: string, bodyHtml: string, status: string, seoTitle: string, seoDescription: string, publishedAt: string) -> int {
+    return createPostWithCoverMediaId(dbUrl, title, slug, excerpt, bodySource, bodyHtml, status, 0, seoTitle, seoDescription, publishedAt);
+}
+
+export func createPostWithCoverMediaId(dbUrl: string, title: string, slug: string, excerpt: string, bodySource: string, bodyHtml: string, status: string, coverMediaId: int, seoTitle: string, seoDescription: string, publishedAt: string) -> int {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return -1;
+    }
+
+    let sql = "INSERT INTO posts (title, slug, excerpt, body_source, body_html, status, cover_media_id, seo_title, seo_description, published_at, author_id, updated_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT id FROM users WHERE username = 'admin' LIMIT 1), CURRENT_TIMESTAMP)";
+
+    let params = buildPostValues(title, slug, excerpt, bodySource, bodyHtml, status, coverMediaId, seoTitle, seoDescription, publishedAt);
+    let rc = db.execParams(conn, sql, params);
+    if rc < 0 {
+        db.close(conn);
+        return -1;
+    }
+
+    let newId = db.lastInsertId(conn);
+    db.close(conn);
+    return newId;
+}
+
+/// Update an existing post by id. Returns true on success.
+export func updatePost(dbUrl: string, id: int, title: string, slug: string, excerpt: string, bodySource: string, bodyHtml: string, status: string, seoTitle: string, seoDescription: string, publishedAt: string) -> bool {
+    return updatePostWithCoverMediaId(dbUrl, id, title, slug, excerpt, bodySource, bodyHtml, status, 0, seoTitle, seoDescription, publishedAt);
+}
+
+export func updatePostWithCoverMediaId(dbUrl: string, id: int, title: string, slug: string, excerpt: string, bodySource: string, bodyHtml: string, status: string, coverMediaId: int, seoTitle: string, seoDescription: string, publishedAt: string) -> bool {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+
+    let sql = "UPDATE posts SET title = ?, slug = ?, excerpt = ?, body_source = ?, body_html = ?, " +
+        "status = ?, cover_media_id = ?, seo_title = ?, seo_description = ?, published_at = ?, updated_at = CURRENT_TIMESTAMP " +
+        "WHERE id = ?";
+
+    mut params = buildPostValues(title, slug, excerpt, bodySource, bodyHtml, status, coverMediaId, seoTitle, seoDescription, publishedAt);
+    params.append(id);
+    let rc = db.execParams(conn, sql, params);
+    db.close(conn);
+    return rc >= 0;
+}
+
+/// Update only the post status/published_at pair and touch updated_at.
+export func updateStatusById(dbUrl: string, id: int, status: string, publishedAt: string) -> bool {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+
+    mut params = [];
+    params.append(status);
+    if string.len(publishedAt) == 0 {
+        params.append(null);
+    } else {
+        params.append(publishedAt);
+    }
+    params.append(id);
+
+    let rc = db.execParams(conn,
+        "UPDATE posts SET status = ?, published_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        params
+    );
+    db.close(conn);
+    return rc >= 0;
+}
+
+/// Promote scheduled posts whose publish time has arrived to published status.
+/// Returns the number of rows updated, or -1 on error.
+export func publishDueScheduledPosts(dbUrl: string) -> int {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return -1;
+    }
+
+    let rc = db.exec(
+        conn,
+        "UPDATE posts SET status = 'published', updated_at = CURRENT_TIMESTAMP " +
+        "WHERE status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP"
+    );
+    db.close(conn);
+    return rc;
+}
+
+// ---- Post <-> Taxonomy associations ----------------------------------------
+
+/// Replace the set of categories assigned to a post. `csv_ids` is a comma
+/// separated list of category id strings (e.g. "1,3,7").
+export func setPostCategories(dbUrl: string, postId: int, csvIds: string) -> bool {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+    let pidParams = [postId];
+    db.execParams(conn, "DELETE FROM post_categories WHERE post_id = ?", pidParams);
+    db.close(conn);
+
+    mut rest = csvIds;
+    while string.len(rest) > 0 {
+        let comma = string.indexOf(rest, ",");
+        mut token = rest;
+        if comma >= 0 {
+            token = string.substring(rest, 0, comma);
+            rest = string.substring(rest, comma + 1, string.len(rest));
+        } else {
+            rest = "";
+        }
+        mut trimmed = string.trim(token);
+        if string.len(trimmed) > 0 {
+            let c2 = openConn(dbUrl);
+            if c2 != -1 {
+                let p = [postId, trimmed];
+                db.execParams(c2, "INSERT OR IGNORE INTO post_categories(post_id, category_id) VALUES (?, ?)", p);
+                db.close(c2);
+            }
+        }
+    }
+    return true;
+}
+
+/// Replace the set of tags assigned to a post. `csv_ids` is a comma separated
+/// list of tag id strings.
+export func setPostTags(dbUrl: string, postId: int, csvIds: string) -> bool {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+    let pidParams = [postId];
+    db.execParams(conn, "DELETE FROM post_tags WHERE post_id = ?", pidParams);
+    db.close(conn);
+
+    mut rest = csvIds;
+    while string.len(rest) > 0 {
+        let comma = string.indexOf(rest, ",");
+        mut token = rest;
+        if comma >= 0 {
+            token = string.substring(rest, 0, comma);
+            rest = string.substring(rest, comma + 1, string.len(rest));
+        } else {
+            rest = "";
+        }
+        mut trimmed = string.trim(token);
+        if string.len(trimmed) > 0 {
+            let c2 = openConn(dbUrl);
+            if c2 != -1 {
+                let p = [postId, trimmed];
+                db.execParams(c2, "INSERT OR IGNORE INTO post_tags(post_id, tag_id) VALUES (?, ?)", p);
+                db.close(c2);
+            }
+        }
+    }
+    return true;
+}
+
+export func appendPostCategory(dbUrl: string, postId: int, categoryId: int) -> bool {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+    let params = [postId, categoryId];
+    let rc = db.execParams(conn, "INSERT OR IGNORE INTO post_categories(post_id, category_id) VALUES (?, ?)", params);
+    db.close(conn);
+    return rc >= 0;
+}
+
+export func appendPostTag(dbUrl: string, postId: int, tagId: int) -> bool {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+    let params = [postId, tagId];
+    let rc = db.execParams(conn, "INSERT OR IGNORE INTO post_tags(post_id, tag_id) VALUES (?, ?)", params);
+    db.close(conn);
+    return rc >= 0;
+}
+
+/// Get a comma separated list of category ids assigned to a post.
+export func getPostCategoryIdsCsv(dbUrl: string, postId: int) -> string {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return "";
+    }
+    let pidParams = [postId];
+    let rows = db.queryParams(conn, "SELECT category_id FROM post_categories WHERE post_id = ? ORDER BY category_id", pidParams);
+    mut result = "";
+    if rows >= 0 {
+        while db.next(rows) {
+            if string.len(result) > 0 {
+                result = string.concat(result, ",");
+            }
+            result = string.concat(result, string.str(db.getInt(rows, 0)));
+        }
+        db.resultFree(rows);
+    }
+    db.close(conn);
+    return result;
+}
+
+/// Get a comma separated list of tag ids assigned to a post.
+export func getPostTagIdsCsv(dbUrl: string, postId: int) -> string {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return "";
+    }
+    let pidParams = [postId];
+    let rows = db.queryParams(conn, "SELECT tag_id FROM post_tags WHERE post_id = ? ORDER BY tag_id", pidParams);
+    mut result = "";
+    if rows >= 0 {
+        while db.next(rows) {
+            if string.len(result) > 0 {
+                result = string.concat(result, ",");
+            }
+            result = string.concat(result, string.str(db.getInt(rows, 0)));
+        }
+        db.resultFree(rows);
+    }
+    db.close(conn);
+    return result;
+}
+
+/// Delete a post by id. Returns true on success.
+export func deleteById(dbUrl: string, id: int) -> bool {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+
+    let params = [id];
+
+    // Clean up join tables first.
+    db.execParams(conn, "DELETE FROM post_categories WHERE post_id = ?", params);
+    db.execParams(conn, "DELETE FROM post_tags WHERE post_id = ?", params);
+
+    let rc = db.execParams(conn, "DELETE FROM posts WHERE id = ?", params);
+    db.close(conn);
+    return rc >= 0;
+}
+
+/// Delete a post without blocking the listener loop. The connection remains
+/// owned by this suspended operation so the cleanup statements preserve the
+/// synchronous implementation's ordering and connection lifetime.
+export async func deleteByIdAsync(dbUrl: string, id: int) -> any {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+
+    let params = [id];
+    let categoriesTask: any = db.execParamsAsync(conn,
+        "DELETE FROM post_categories WHERE post_id = ?", params);
+    let categoriesValue: any = await categoriesTask;
+    let categoriesRc = categoriesValue as int;
+    if categoriesRc < 0 {
+        db.close(conn);
+        return false;
+    }
+
+    let tagsTask: any = db.execParamsAsync(conn,
+        "DELETE FROM post_tags WHERE post_id = ?", params);
+    let tagsValue: any = await tagsTask;
+    let tagsRc = tagsValue as int;
+    if tagsRc < 0 {
+        db.close(conn);
+        return false;
+    }
+
+    let postTask: any = db.execParamsAsync(conn,
+        "DELETE FROM posts WHERE id = ?", params);
+    let postValue: any = await postTask;
+    let postRc = postValue as int;
+    db.close(conn);
+    return postRc >= 0;
+}

@@ -1,0 +1,16 @@
+struct Payload {
+    value: int,
+}
+
+activity mapValue(value: any) -> Payload effect external;
+
+activity reduceValue(left: Payload, right: Payload) -> Payload effect local {
+    return left;
+}
+
+func release() {
+    map item in records as values:
+        mapValue(item);
+    reduce values with reduceValue as total
+    wait for "approval";
+}

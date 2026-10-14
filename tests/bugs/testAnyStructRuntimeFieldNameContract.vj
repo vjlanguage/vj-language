@@ -1,0 +1,22 @@
+struct Point {
+    x: int,
+    label: string,
+}
+
+struct User {
+    id: int,
+    name: string,
+}
+
+func main() -> int {
+    let point = Point { x: 7, label: "point" };
+    let user = User { id: 0, name: "user" };
+    let mut values: [any] = [point, point];
+    values[1] = user;
+    let mut index = 1;
+    assert(values[index].name == "user", "runtime index resolves User.name");
+    assert(values[index].id == 0, "runtime field lookup preserves zero values");
+    index = 0;
+    assert(values[index].label == "point", "runtime index resolves Point.label");
+    return 0;
+}

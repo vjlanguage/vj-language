@@ -1,0 +1,144 @@
+import db from "std.db";
+import { Database, SqlValue } from "std.db";
+import { JsonField, JsonValue } from "std.jsonValue";
+import env from "std.env";
+import stringLib from "std.string";
+
+// The product migration owns one typed database capability. It never exposes
+// connection integers, mutable result handles, or dynamic SQL values.
+async func execute(database: Database, sql: string, parameters: [SqlValue]) -> bool {
+    let result = await db.execute(database, sql, parameters);
+    return result >= 0;
+}
+
+func production(environment: string) -> bool {
+    let mode = stringLib.toLower(stringLib.trim(environment));
+    return mode == "production" || mode == "prod";
+}
+
+func adminUsername(environment: string) -> string {
+    let configured = stringLib.trim(env.get("VJBLOG_ADMIN_USERNAME"));
+    if stringLib.len(configured) > 0 { return configured; }
+    if production(environment) { return ""; }
+    return "admin";
+}
+
+func adminPassword(environment: string) -> string {
+    let configured = stringLib.trim(env.get("VJBLOG_ADMIN_PASSWORD"));
+    if stringLib.len(configured) > 0 { return configured; }
+    if production(environment) { return ""; }
+    return "admin";
+}
+
+func schemaStatements() -> [string] {
+    return [
+        "CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('admin','editor')), display_name TEXT NOT NULL DEFAULT '', bio TEXT NOT NULL DEFAULT '', website_url TEXT NOT NULL DEFAULT '', github_url TEXT NOT NULL DEFAULT '', x_url TEXT NOT NULL DEFAULT '', avatar_media_id INTEGER NOT NULL DEFAULT 0, is_active INTEGER NOT NULL DEFAULT 1, auth_version INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+        "CREATE TABLE IF NOT EXISTS posts (id INTEGER PRIMARY KEY, title TEXT NOT NULL, slug TEXT NOT NULL UNIQUE, excerpt TEXT NOT NULL DEFAULT '', body_source TEXT NOT NULL DEFAULT '', body_html TEXT NOT NULL DEFAULT '', status TEXT NOT NULL CHECK(status IN ('draft','scheduled','published','archived')) DEFAULT 'draft', cover_media_id INTEGER, seo_title TEXT NOT NULL DEFAULT '', seo_description TEXT NOT NULL DEFAULT '', author_id INTEGER, published_at TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+        "CREATE TABLE IF NOT EXISTS pages (id INTEGER PRIMARY KEY, title TEXT NOT NULL, slug TEXT NOT NULL UNIQUE, excerpt TEXT NOT NULL DEFAULT '', body_source TEXT NOT NULL DEFAULT '', body_html TEXT NOT NULL DEFAULT '', status TEXT NOT NULL CHECK(status IN ('draft','published')) DEFAULT 'draft', show_in_nav INTEGER NOT NULL DEFAULT 0, nav_order INTEGER NOT NULL DEFAULT 0, nav_label TEXT NOT NULL DEFAULT '', cover_media_id INTEGER NOT NULL DEFAULT 0, seo_title TEXT NOT NULL DEFAULT '', seo_description TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+        "CREATE TABLE IF NOT EXISTS categories (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, slug TEXT NOT NULL UNIQUE, description TEXT NOT NULL DEFAULT '')",
+        "CREATE TABLE IF NOT EXISTS tags (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, slug TEXT NOT NULL UNIQUE)",
+        "CREATE TABLE IF NOT EXISTS media (id INTEGER PRIMARY KEY, storage_path TEXT NOT NULL, original_name TEXT NOT NULL, mime_type TEXT NOT NULL, size_bytes INTEGER NOT NULL DEFAULT 0, alt_text TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+        "CREATE TABLE IF NOT EXISTS post_categories (post_id INTEGER NOT NULL, category_id INTEGER NOT NULL, PRIMARY KEY(post_id, category_id))",
+        "CREATE TABLE IF NOT EXISTS post_tags (post_id INTEGER NOT NULL, tag_id INTEGER NOT NULL, PRIMARY KEY(post_id, tag_id))",
+        "CREATE TABLE IF NOT EXISTS site_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+        "CREATE TABLE IF NOT EXISTS vjblog_schema_migrations (id INTEGER PRIMARY KEY CHECK(id = 1), version INTEGER NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+        "CREATE TABLE IF NOT EXISTS refresh_tokens (id INTEGER PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, family_id TEXT NOT NULL, user_id INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, expires_at TEXT NOT NULL, used_at TEXT NOT NULL DEFAULT '', revoked_at TEXT NOT NULL DEFAULT '', replaced_by_hash TEXT NOT NULL DEFAULT '', created_ip TEXT NOT NULL DEFAULT '', user_agent TEXT NOT NULL DEFAULT '')",
+        "CREATE TABLE IF NOT EXISTS contact_messages (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL, subject TEXT NOT NULL DEFAULT '', message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'new' CHECK(status IN ('new','handled')), created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+        "CREATE TABLE IF NOT EXISTS comments (id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL, parent_comment_id INTEGER NOT NULL DEFAULT 0, author_name TEXT NOT NULL, author_email TEXT NOT NULL, author_url TEXT NOT NULL DEFAULT '', author_ip TEXT NOT NULL DEFAULT '', body TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved')), created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+        "CREATE TABLE IF NOT EXISTS post_revisions (id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL, title TEXT NOT NULL DEFAULT '', slug TEXT NOT NULL DEFAULT '', excerpt TEXT NOT NULL DEFAULT '', body_source TEXT NOT NULL DEFAULT '', body_html TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'draft', cover_media_id INTEGER NOT NULL DEFAULT 0, seo_title TEXT NOT NULL DEFAULT '', seo_description TEXT NOT NULL DEFAULT '', published_at TEXT NOT NULL DEFAULT '', category_ids_csv TEXT NOT NULL DEFAULT '', tag_ids_csv TEXT NOT NULL DEFAULT '', editor_user_id INTEGER NOT NULL DEFAULT 0, editor_username TEXT NOT NULL DEFAULT '', editor_display_name TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+        "CREATE TABLE IF NOT EXISTS page_revisions (id INTEGER PRIMARY KEY, page_id INTEGER NOT NULL, title TEXT NOT NULL DEFAULT '', slug TEXT NOT NULL DEFAULT '', excerpt TEXT NOT NULL DEFAULT '', body_source TEXT NOT NULL DEFAULT '', body_html TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'draft', show_in_nav INTEGER NOT NULL DEFAULT 0, nav_order INTEGER NOT NULL DEFAULT 0, nav_label TEXT NOT NULL DEFAULT '', cover_media_id INTEGER NOT NULL DEFAULT 0, seo_title TEXT NOT NULL DEFAULT '', seo_description TEXT NOT NULL DEFAULT '', editor_user_id INTEGER NOT NULL DEFAULT 0, editor_username TEXT NOT NULL DEFAULT '', editor_display_name TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+        "CREATE TABLE IF NOT EXISTS post_preview_tokens (id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL, token TEXT NOT NULL UNIQUE, expires_at TEXT NOT NULL, created_by_user_id INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+        "CREATE INDEX IF NOT EXISTS idx_refresh_tokens_family_id ON refresh_tokens(family_id)",
+        "CREATE INDEX IF NOT EXISTS idx_refresh_tokens_expires_at ON refresh_tokens(expires_at)",
+        "CREATE INDEX IF NOT EXISTS idx_posts_status_published_at ON posts(status, published_at)",
+        "CREATE INDEX IF NOT EXISTS idx_pages_status ON pages(status)",
+        "CREATE INDEX IF NOT EXISTS idx_post_revisions_post_id_created_at ON post_revisions(post_id, created_at DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_page_revisions_page_id_created_at ON page_revisions(page_id, created_at DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_post_preview_tokens_post_id ON post_preview_tokens(post_id)",
+        "CREATE INDEX IF NOT EXISTS idx_post_preview_tokens_expires_at ON post_preview_tokens(expires_at)"
+    ];
+}
+
+func positiveSqlInteger(value: SqlValue) -> bool {
+    match value {
+        SqlValue::Integer(number) => { return number > 0; },
+        _ => { return false; },
+    }
+}
+
+/// Validate the control-plane contract without mutating the database.
+/// Migration remains the only owner allowed to create tables or seed rows.
+export async func schemaReady(database: Database) -> bool {
+    let rows = await db.queryOrNull(database,
+        "SELECT " +
+        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'users'), " +
+        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'posts'), " +
+        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'pages'), " +
+        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'site_settings'), " +
+        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'vjblog_schema_migrations')", []) ?? [];
+    if rows.length == 0 || rows[0].length < 5 { return false; }
+    let row = rows[0];
+    return positiveSqlInteger(row[0]) && positiveSqlInteger(row[1]) &&
+        positiveSqlInteger(row[2]) && positiveSqlInteger(row[3]) &&
+        positiveSqlInteger(row[4]);
+}
+
+/// Create the complete product schema and deterministic control-plane seeds.
+/// A fresh product database is the only supported migration input for this
+/// replacement owner; legacy integer-handle APIs are intentionally absent.
+export async func schemaBootstrap(dbUrl: string) -> bool {
+    let database = await db.open(dbUrl);
+    let statements = schemaStatements();
+    for statement in statements {
+        if !(await execute(database, statement, [])) { await db.close(database); return false; }
+    }
+
+    let environment = env.get("VJ_ENV");
+    let username = adminUsername(environment);
+    let password = adminPassword(environment);
+    if stringLib.len(username) == 0 || (production(environment) && stringLib.len(password) < 12) {
+        await db.close(database);
+        return false;
+    }
+    // The component runtime currently exposes bcrypt verification as a task;
+    // provisioning accepts a deployment-owned hash instead of reintroducing a
+    // synchronous hashing escape hatch. Development uses the known fixture
+    // hash for the documented `password` seed and production must provide an
+    // explicit hash.
+    mut passwordHash = stringLib.trim(env.get("VJBLOG_ADMIN_PASSWORD_HASH"));
+    if stringLib.len(passwordHash) == 0 && !production(environment) && password == "admin" {
+        passwordHash = "$2y$04$JbMi1xKSAY3psBhisWZ2o.ullyyqiUg5/gyX/SsEv4LvC/i3cPiZG";
+    }
+    if stringLib.len(passwordHash) == 0 {
+        await db.close(database);
+        return false;
+    }
+    if !(await execute(database, "INSERT OR IGNORE INTO users (username, password_hash, role, display_name) VALUES (?, ?, 'admin', 'Admin')", [SqlValue::String(username), SqlValue::String(passwordHash)])) { await db.close(database); return false; }
+    if !(await execute(database, "INSERT OR IGNORE INTO site_settings (key, value) VALUES (?, ?)", [SqlValue::String("site_title"), SqlValue::String("VJ Blog")])) { await db.close(database); return false; }
+    if !(await execute(database, "INSERT OR IGNORE INTO site_settings (key, value) VALUES (?, ?)", [SqlValue::String("site_tagline"), SqlValue::String("A real blog and CMS built on the VJ Language.")])) { await db.close(database); return false; }
+    if !(await execute(database, "INSERT OR IGNORE INTO site_settings (key, value) VALUES (?, ?)", [SqlValue::String("site_description"), SqlValue::String("VJ Blog is the reference blog and CMS product for the VJ Language.")])) { await db.close(database); return false; }
+    if !(await execute(database, "INSERT OR IGNORE INTO site_settings (key, value) VALUES (?, ?)", [SqlValue::String("site_footer_text"), SqlValue::String("Built with the VJ Language for a real publishing workflow.")])) { await db.close(database); return false; }
+    if !(await execute(database, "INSERT OR IGNORE INTO site_settings (key, value) VALUES (?, ?)", [SqlValue::String("site_about_url"), SqlValue::String("/about")])) { await db.close(database); return false; }
+    if !(await execute(database, "INSERT OR IGNORE INTO site_settings (key, value) VALUES (?, ?)", [SqlValue::String("public_theme"), SqlValue::String("default")])) { await db.close(database); return false; }
+    if !(await execute(database, "INSERT OR IGNORE INTO categories (name, slug, description) VALUES (?, ?, ?)", [SqlValue::String("General"), SqlValue::String("general"), SqlValue::String("Default category for seeded content")])) { await db.close(database); return false; }
+    if !(await execute(database, "INSERT OR IGNORE INTO tags (name, slug) VALUES (?, ?)", [SqlValue::String("foundation"), SqlValue::String("foundation")])) { await db.close(database); return false; }
+    let body = "# Hello VJ Blog\n\nThis foundation proves the public rendering path before the CMS editing slice lands.";
+    if !(await execute(database, "INSERT OR IGNORE INTO posts (title, slug, excerpt, body_source, body_html, status, seo_title, seo_description, published_at) VALUES (?, ?, ?, ?, ?, 'published', ?, ?, CURRENT_TIMESTAMP)", [SqlValue::String("Hello VJ Blog"), SqlValue::String("hello-vjblog"), SqlValue::String("The first seeded post for the VJ Blog foundation."), SqlValue::String(body), SqlValue::String(body), SqlValue::String("Hello VJ Blog"), SqlValue::String("Seeded post for the initial VJ Blog foundation")])) { await db.close(database); return false; }
+    let scheduledBody = "# Scheduled Example\n\nThis post should not be public until its publish time.";
+    if !(await execute(database, "INSERT OR IGNORE INTO posts (title, slug, excerpt, body_source, body_html, status, seo_title, seo_description, published_at) VALUES (?, ?, ?, ?, ?, 'scheduled', ?, ?, datetime('now', '+1 day'))", [SqlValue::String("Scheduled Example"), SqlValue::String("scheduled-example"), SqlValue::String("Visible later through request-time scheduling."), SqlValue::String(scheduledBody), SqlValue::String(scheduledBody), SqlValue::String("Scheduled Example"), SqlValue::String("Scheduled post example")])) { await db.close(database); return false; }
+    if !(await execute(database, "UPDATE posts SET author_id = (SELECT id FROM users WHERE username = ? LIMIT 1) WHERE author_id IS NULL", [SqlValue::String(username)])) { await db.close(database); return false; }
+    if !(await execute(database, "INSERT OR IGNORE INTO post_categories (post_id, category_id) SELECT posts.id, categories.id FROM posts, categories WHERE posts.slug = 'hello-vjblog' AND categories.slug = 'general'", [])) { await db.close(database); return false; }
+    if !(await execute(database, "INSERT OR IGNORE INTO post_tags (post_id, tag_id) SELECT posts.id, tags.id FROM posts, tags WHERE posts.slug = 'hello-vjblog' AND tags.slug = 'foundation'", [])) { await db.close(database); return false; }
+    if !(await execute(database, "INSERT INTO vjblog_schema_migrations (id, version) VALUES (1, 1) ON CONFLICT(id) DO UPDATE SET version = excluded.version, updated_at = CURRENT_TIMESTAMP", [])) { await db.close(database); return false; }
+    await db.close(database);
+    return true;
+}
+
+export async func schemaHealthValue(dbUrl: string) -> JsonValue {
+    let database = await db.open(dbUrl);
+    let rows = await db.query(database, "SELECT (SELECT COUNT(*) FROM users), (SELECT COUNT(*) FROM posts), (SELECT COUNT(*) FROM pages), (SELECT COUNT(*) FROM site_settings), (SELECT COUNT(*) FROM vjblog_schema_migrations WHERE id = 1 AND version = 1)", []);
+    await db.close(database);
+    if rows.length == 0 || rows[0].length < 5 { return JsonValue::Object([JsonField { key: "schema_ready", value: JsonValue::Bool(false) }]); }
+    let ready = positiveSqlInteger(rows[0][0]) && positiveSqlInteger(rows[0][1]) && positiveSqlInteger(rows[0][2]) && positiveSqlInteger(rows[0][3]) && positiveSqlInteger(rows[0][4]);
+    return JsonValue::Object([JsonField { key: "schema_ready", value: JsonValue::Bool(ready) }]);
+}

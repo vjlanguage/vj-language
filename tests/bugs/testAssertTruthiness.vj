@@ -1,0 +1,10 @@
+/// Regression for assert() truthiness handling across common value types.
+
+func main() -> int {
+    assert(true, "true passes");
+    assert(1, "non-zero int passes");
+    assert(0.5, "non-zero float passes");
+    assert("text", "non-empty string passes");
+    assert([1, 2, 3], "non-empty array passes");
+    return 0;
+}

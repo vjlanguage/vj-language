@@ -1,0 +1,86 @@
+import task from "std.task"
+import { TaskState } from "std.task"
+
+func taskWork() -> int {
+    return 42
+}
+
+func taskArrayWork() -> any {
+    return [1, 2, 3]
+}
+
+func taskObjectWork() -> any {
+    return { value: 42 }
+}
+
+func taskFailure() -> int {
+    throw "task failure"
+}
+
+func makeCapturedTask(seed: int) -> any {
+    let captured = seed
+    return () => captured + 1
+}
+
+func main() -> int {
+    assert(task.isOwnerThread(), "std.task must execute on the VM owner thread")
+    assert(task.pump(0) == 0, "an empty task bridge must drain zero calls")
+    let handle: any = task.spawn(taskWork)
+    assert(task.isTask(handle), "std.task.spawn must return an opaque task handle")
+    assert(handle == handle, "task handle equality must use stable identity")
+    assert(handle, "a live task handle must be truthy")
+    assert(task.state(handle) == TaskState::Pending, "new task must initially be pending")
+    assert(!task.isReady(handle), "pending task must not be ready")
+    let result: any = task.waitFor(handle, 100)
+    assert(result == 42, "waitFor must return the completed task result")
+    assert(task.state(handle) == TaskState::Ready, "completed task must be ready")
+    assert(task.isReady(handle), "completed task must report ready")
+    assert(task.waitFor(handle, 0) == 42, "completed task result must be repeatable")
+    assert(!task.cancel(handle), "completed task must not be cancellable")
+    assert(task.pump(1) == 0, "completed task must not run a second time")
+
+    let capturedHandle: any = task.spawn(makeCapturedTask(41))
+    assert(task.waitFor(capturedHandle, 100) == 42,
+           "native task must retain closure captures until owner execution")
+
+    let arrayHandle: any = task.spawn(taskArrayWork)
+    let arrayResult: any = task.waitFor(arrayHandle, 100)
+    assert(arrayResult[0] == 1 && arrayResult[2] == 3,
+           "native task must preserve aggregate array results")
+
+    let objectHandle: any = task.spawn(taskObjectWork)
+    let objectResult: any = task.waitFor(objectHandle, 100)
+    assert(objectResult.value == 42,
+           "native task must preserve aggregate object results")
+
+    mut caughtFailure = false
+    let failedHandle: any = task.spawn(taskFailure)
+    try {
+        let ignored: any = task.waitFor(failedHandle, 100)
+        assert(false, "failed task wait must not return a successful value")
+    } catch (error) {
+        assert(error == "task failure",
+               "failed task wait must preserve the original thrown value")
+        caughtFailure = true
+    }
+    assert(caughtFailure, "failed task wait must rethrow its rejection payload")
+    assert(task.state(failedHandle) == TaskState::Failed, "failed task must reach a terminal state")
+    mut caughtFailureAgain = false
+    try {
+        let ignoredAgain: any = task.waitFor(failedHandle, 0)
+        assert(false, "repeated failed task wait must not return a value")
+    } catch (errorAgain) {
+        assert(errorAgain == "task failure",
+               "repeated failed task wait must preserve the same payload")
+        caughtFailureAgain = true
+    }
+    assert(caughtFailureAgain, "failed task rejection must be repeatable")
+
+    let cancelledHandle: any = task.spawn(taskWork)
+    assert(task.cancel(cancelledHandle), "pending task cancellation must win")
+    assert(task.isCancelled(cancelledHandle), "cancelled task must report cancelled")
+    assert(task.state(cancelledHandle) == TaskState::Cancelled, "cancelled task state must be stable")
+    assert(task.pump(1) == 1, "cancelled task transport must still be drained")
+    assert(task.isCancelled(cancelledHandle), "draining cannot overwrite cancellation")
+    return 0
+}

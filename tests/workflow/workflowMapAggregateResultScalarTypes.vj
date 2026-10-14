@@ -1,0 +1,22 @@
+activity mapFloat(value: any) -> float effect external;
+
+activity mapBool(value: any) -> bool effect external;
+
+activity mapString(value: any) -> string effect external;
+
+activity mapNull(value: any) -> null effect external;
+
+func release() {
+    map item in records as floatValues:
+        mapFloat(item);
+    output mappedFloat from floatValues;
+    map item in records as boolValues:
+        mapBool(item);
+    output mappedBool from boolValues;
+    map item in records as stringValues:
+        mapString(item);
+    output mappedString from stringValues;
+    map item in records as nullValues:
+        mapNull(item);
+    output mappedNull from nullValues;
+}

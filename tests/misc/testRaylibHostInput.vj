@@ -1,0 +1,23 @@
+/// HOST-002: raylib HostInput on the HOST-001 window.
+/// Hidden window; no physical key/mouse required. Snapshot APIs must succeed
+/// while live and fail closed after close. No FPS / hard-RT claim.
+
+import host from "std.host"
+
+func main() {
+    let window = host.createWindow(320, 240, "vj-host-002", 1)
+    assert(host.isWindow(window), "window live")
+    assert(host.pollInput(window), "pollInput succeeds on live window")
+    // KEY_A = 65; unpressed keys report false without failing the call.
+    assert(!host.keyDown(window, 65), "KEY_A should be up in automation")
+    let mx = host.mouseX(window)
+    let my = host.mouseY(window)
+    assert(mx >= 0, "mouseX is a finite snapshot while live")
+    assert(my >= 0, "mouseY is a finite snapshot while live")
+    assert(host.close(window), "close succeeds once")
+    assert(!host.pollInput(window), "pollInput fails closed")
+    assert(!host.keyDown(window, 65), "keyDown fails closed")
+    assert(host.mouseX(window) == -1, "mouseX sentinel after close")
+    assert(host.mouseY(window) == -1, "mouseY sentinel after close")
+    print("HOST-002 raylib input ok")
+}

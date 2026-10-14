@@ -1,0 +1,10 @@
+/// P3-04 semantic effect control: synchronous process waits cannot run in an
+/// async function because they block the event-loop owner.
+
+async func invalidBlockingCall() -> any {
+    return _process_wait_for(null, 0)
+}
+
+func main() -> int {
+    return 0
+}

@@ -1,0 +1,43 @@
+enum OrSignal<T> {
+    Count(T),
+    Record { code: int, label: string },
+}
+
+enum OrEnvelope<T> {
+    Signal(OrSignal<T>),
+}
+
+func main() -> int {
+    let scalar = match 2 {
+        1 | 2 | 3 => 10,
+        _ => 0,
+    }
+    let array = match [2, 9] {
+        [1, value] | [2, value] => value,
+        _ => 0,
+    }
+    let record = OrSignal::Record(2, "record")
+    let recordScore = match record {
+        OrSignal::Record { code: 1, label } |
+        OrSignal::Record { code: 2, label } => len(label),
+        _ => 0,
+    }
+    let nested = OrEnvelope::Signal(OrSignal::Count(4))
+    let nestedScore = match nested {
+        OrEnvelope::Signal(OrSignal::Count(3)) |
+        OrEnvelope::Signal(OrSignal::Count(4)) => 20,
+        _ => 0,
+    }
+    let fallback = match 8 {
+        1 | 2 => 10,
+        3 | 4 => 20,
+        _ => 30,
+    }
+
+    assert(scalar == 10, "scalar OR alternatives preserve order")
+    assert(array == 9, "array OR alternatives share a binding set")
+    assert(recordScore == 6, "struct variant OR alternatives share aliases")
+    assert(nestedScore == 20, "nested generic variant OR alternatives lower")
+    assert(fallback == 30, "OR fallback preserves unmatched values")
+    return 0
+}

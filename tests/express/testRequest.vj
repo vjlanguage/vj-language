@@ -1,0 +1,99 @@
+import json from "std/json";
+import {
+    createRequest,
+    getCookie,
+    getHeader,
+    getMultipartField,
+    getMultipartFieldAt,
+    getMultipartFieldCount,
+    getMultipartFieldCsv,
+    getMultipartFileContent,
+    getMultipartFileContentAt,
+    getMultipartFileCount,
+    getMultipartFileContentType,
+    getMultipartFileContentTypeAt,
+    getMultipartFileName,
+    getMultipartFileNameAt,
+    getQuery,
+    getQueryValue,
+    getRequestId,
+    isContentType
+} from "vj-express/request";
+
+func main() -> int {
+    let req = createRequest(json.parseObject("{\"method\":\"GET\",\"uri\":\"/search?name=bob+smith&city=New%20York\",\"body\":\"\",\"headers\":{\"content-type\":\"application/json\",\"x-request-id\":\"abc-123\",\"cookie\":\"sid=abc123; theme=dark%20mode\",\"accept-language\":\"zh-CN, en;q=0.8\"},\"conn_id\":42,\"server_id\":1}"));
+
+    assert(req.method == "GET", "method parsed");
+    assert(req.path == "/search", "path parsed");
+    assert(req.query == "name=bob+smith&city=New%20York", "query parsed");
+    assert(req.originalUrl == "/search?name=bob+smith&city=New%20York", "original url parsed");
+    assert(req.connId == 42, "conn_id parsed");
+    assert(req.serverId == 1, "server_id parsed");
+    assert(getRequestId(req) == "abc-123", "request id prefers header");
+
+    assert(getQuery(req, "name") == "bob smith", "query name decoded");
+    assert(getQuery(req, "city") == "New York", "query city decoded");
+    assert(getQuery(req, "missing") == "", "query missing");
+    assert(getQueryValue(req, "name") == "bob smith", "query value native string");
+
+    assert(getHeader(req, "Content-Type") == "application/json", "header content-type");
+    assert(getHeader(req, "Authorization") == "", "header missing");
+    assert(getCookie(req, "sid") == "abc123", "cookie sid");
+    assert(getCookie(req, "theme") == "dark mode", "cookie decoded");
+    assert(getCookie(req, "missing") == "", "cookie missing");
+    assert(isContentType(req, "json"), "content-type helper stays on request surface");
+
+    let malformed = createRequest(json.parseObject("{\"method\":\"GET\",\"uri\":\"/search?note=bad%zz+value\",\"body\":\"\",\"headers\":{},\"conn_id\":43,\"server_id\":1}"));
+    assert(getQuery(malformed, "note") == "bad%zz value", "malformed query keeps bad percent text but still decodes plus");
+
+    let splitQueryEvent = createRequest(json.parseObject("{\"method\":\"GET\",\"uri\":\"/admin/media\",\"query\":\"page=2&sort=oldest\",\"body\":\"\",\"headers\":{},\"conn_id\":45,\"server_id\":1}"));
+    assert(splitQueryEvent.path == "/admin/media", "split query request keeps path");
+    assert(splitQueryEvent.query == "page=2&sort=oldest", "split query request keeps explicit query field");
+    assert(splitQueryEvent.originalUrl == "/admin/media?page=2&sort=oldest", "split query request rebuilds original url");
+    assert(getQuery(splitQueryEvent, "page") == "2", "split query request decodes page parameter");
+    assert(getQuery(splitQueryEvent, "sort") == "oldest", "split query request decodes sort parameter");
+
+    let multipartBody =
+        "--BOUNDARY42\r\n" +
+        "Content-Disposition: form-data; name=\"alt_text\"\r\n\r\n" +
+        "Homepage hero art\r\n" +
+        "--BOUNDARY42\r\n" +
+        "Content-Disposition: form-data; name=\"category_ids\"\r\n\r\n" +
+        "10\r\n" +
+        "--BOUNDARY42\r\n" +
+        "Content-Disposition: form-data; name=\"category_ids\"\r\n\r\n" +
+        "12\r\n" +
+        "--BOUNDARY42\r\n" +
+        "Content-Disposition: form-data; name=\"file\"; filename=\"hero-banner.png\"\r\n" +
+        "Content-Type: image/png\r\n\r\n" +
+        "PNGDATA-hero-banner\r\n" +
+        "--BOUNDARY42\r\n" +
+        "Content-Disposition: form-data; name=\"file\"; filename=\"hero-spec.pdf\"\r\n" +
+        "Content-Type: application/pdf\r\n\r\n" +
+        "%PDF-hero-spec\r\n" +
+        "--BOUNDARY42--\r\n";
+    let multipartHeaders = json.object();
+    let _ = json.objectSet(multipartHeaders, "content-type", "multipart/form-data; boundary=BOUNDARY42");
+    let multipartEvent = json.object();
+    let _ = json.objectSet(multipartEvent, "method", "POST");
+    let _ = json.objectSet(multipartEvent, "uri", "/admin/media");
+    let _ = json.objectSet(multipartEvent, "body", multipartBody);
+    let _ = json.objectSet(multipartEvent, "headers", multipartHeaders);
+    let _ = json.objectSet(multipartEvent, "conn_id", 44);
+    let _ = json.objectSet(multipartEvent, "server_id", 1);
+    let multipartReq = createRequest(multipartEvent);
+    assert(getMultipartField(multipartReq, "alt_text") == "Homepage hero art", "multipart field parsed");
+    assert(getMultipartFieldCount(multipartReq, "category_ids") == 2, "multipart repeated text fields counted");
+    assert(getMultipartFieldAt(multipartReq, "category_ids", 0) == "10", "multipart first repeated text field parsed");
+    assert(getMultipartFieldAt(multipartReq, "category_ids", 1) == "12", "multipart second repeated text field parsed");
+    assert(getMultipartFieldCsv(multipartReq, "category_ids") == "10,12", "multipart repeated text fields joined as csv");
+    assert(getMultipartFileCount(multipartReq, "file") == 2, "multipart repeated file fields counted");
+    assert(getMultipartFileName(multipartReq, "file") == "hero-banner.png", "multipart file name parsed");
+    assert(getMultipartFileContentType(multipartReq, "file") == "image/png", "multipart file content type parsed");
+    assert(getMultipartFileContent(multipartReq, "file") == "PNGDATA-hero-banner", "multipart file content parsed");
+    assert(getMultipartFileNameAt(multipartReq, "file", 1) == "hero-spec.pdf", "multipart second file name parsed");
+    assert(getMultipartFileContentTypeAt(multipartReq, "file", 1) == "application/pdf", "multipart second file content type parsed");
+    assert(getMultipartFileContentAt(multipartReq, "file", 1) == "%PDF-hero-spec", "multipart second file content parsed");
+
+    return 0;
+}

@@ -1,0 +1,35 @@
+// Defer Statement Demo - VJ Language
+func cleanupExample() {
+    println("Opening resource...");
+    defer println("Closing resource");
+    println("Using resource");
+}
+
+func multipleDefers() {
+    println("=== Multiple Defers (LIFO) ===");
+    defer println("1. First defer");
+    defer println("2. Second defer");
+    defer println("3. Third defer");
+    println("Function body executes");
+    println("Expected order: body, 3, 2, 1");
+}
+
+func deferWithEarlyReturn() {
+    println("=== Defer with Early Return ===");
+    defer println("Cleanup happens before return");
+    println("Before return statement");
+    return;
+    println("This never executes");
+}
+
+func main() {
+    println("=== VJ Defer Statement Demo ===");
+    println("");
+    cleanupExample();
+    println("");
+    multipleDefers();
+    println("");
+    deferWithEarlyReturn();
+    println("");
+    println("=== Demo Complete ===");
+}

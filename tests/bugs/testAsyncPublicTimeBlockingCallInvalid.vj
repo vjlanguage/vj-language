@@ -1,0 +1,12 @@
+/// P3-04 public std.time sleep must preserve the blocking diagnostic.
+
+import time from "std.time";
+
+async func invalidPublicBlockingCall() -> int {
+    time.sleep(0)
+    return 0
+}
+
+func main() -> int {
+    return 0
+}

@@ -1,0 +1,5 @@
+import jsonV from "./aliasStructFieldIdentityJson";
+export struct Request {
+    bodyValue: jsonV.JVN
+}
+export func take(handler: func(Request) -> void) -> void {}

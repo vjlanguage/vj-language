@@ -1,0 +1,67 @@
+import db from "std.db";
+
+func queryCount(dbUrl: string, sql: string) -> int {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return 0;
+    }
+
+    let rows = db.query(conn, sql);
+    if rows == -1 {
+        db.close(conn);
+        return 0;
+    }
+
+    mut count = 0;
+    if db.next(rows) {
+        count = db.getInt(rows, 0);
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return count;
+}
+
+export func countAllPosts(dbUrl: string) -> int {
+    return queryCount(dbUrl, "SELECT COUNT(*) FROM posts");
+}
+
+export func countPublishedPosts(dbUrl: string) -> int {
+    return queryCount(dbUrl, "SELECT COUNT(*) FROM posts WHERE status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)");
+}
+
+export func countDraftPosts(dbUrl: string) -> int {
+    return queryCount(dbUrl, "SELECT COUNT(*) FROM posts WHERE status = 'draft'");
+}
+
+export func countScheduledPosts(dbUrl: string) -> int {
+    return queryCount(dbUrl, "SELECT COUNT(*) FROM posts WHERE status = 'scheduled' AND (published_at IS NULL OR published_at > CURRENT_TIMESTAMP)");
+}
+
+export func countArchivedPosts(dbUrl: string) -> int {
+    return queryCount(dbUrl, "SELECT COUNT(*) FROM posts WHERE status = 'archived'");
+}
+
+export func countCategories(dbUrl: string) -> int {
+    return queryCount(dbUrl, "SELECT COUNT(*) FROM categories");
+}
+
+export func countTags(dbUrl: string) -> int {
+    return queryCount(dbUrl, "SELECT COUNT(*) FROM tags");
+}
+
+export func countMedia(dbUrl: string) -> int {
+    return queryCount(dbUrl, "SELECT COUNT(*) FROM media");
+}
+
+export func countSettings(dbUrl: string) -> int {
+    return queryCount(dbUrl, "SELECT COUNT(*) FROM settings");
+}
+
+export func countPublishedToday(dbUrl: string) -> int {
+    return queryCount(dbUrl, "SELECT COUNT(*) FROM posts WHERE (status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)) AND DATE(COALESCE(published_at, created_at)) = DATE('now')");
+}
+
+export func countMediaMissingAltText(dbUrl: string) -> int {
+    return queryCount(dbUrl, "SELECT COUNT(*) FROM media WHERE TRIM(COALESCE(alt_text, '')) = ''");
+}

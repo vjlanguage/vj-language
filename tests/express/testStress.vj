@@ -1,0 +1,532 @@
+/// VJ Express - Stress Tests
+/// Tests high volume request processing and router performance
+/// Note: VJ is single-threaded, so this tests sequential throughput
+
+import string from "std.string";
+import json from "std/json";
+import { App, appWithRouteRuntime, createApp } from "vj-express/app";
+import { appUseRouter, getRoute, useErrorMiddleware } from "vj-express/appRoutes";
+import { dispatchRequest } from "vj-express/appServer";
+import { HttpError } from "vj-express/middlewareCore";
+import {
+    Router, createRouter, mountedRouterCount, mountedRouterNestedMountCountAt,
+    mountedRouterPrefixAt, mountedRouterRouteCountAt, mountedRouterRouteStartAt
+} from "vj-express/routerCore";
+import { addRouteFn, matchRouteInfo, routerUseErrorMiddleware } from "vj-express/router";
+import { Request, createRequest } from "vj-express/request";
+import { Response, createResponse, sendJson, setStatus } from "vj-express/response";
+import { middlewareMergePrefixedChildBeforeBase, middlewareMergeWithPrefix } from "vj-express/middlewareChainCore";
+import { useRouter } from "vj-express/router";
+
+// ============================================================================
+// Test Helpers
+// ============================================================================
+
+func testAssert(condition: bool, message: string) -> void {
+    assert(condition, message);
+}
+
+func noopHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+// ============================================================================
+// Stress Test - Router Matching
+// ============================================================================
+
+func testRouterStressSimpleRoutes() -> void {
+    print("\n=== Stress Test: Simple Route Matching ===");
+
+    // Create router with 10 routes
+    mut r = createRouter();
+    r = addRouteFn(r, "GET", "/", noopHandler);
+    r = addRouteFn(r, "GET", "/users", noopHandler);
+    r = addRouteFn(r, "GET", "/posts", noopHandler);
+    r = addRouteFn(r, "GET", "/comments", noopHandler);
+    r = addRouteFn(r, "GET", "/tags", noopHandler);
+    r = addRouteFn(r, "POST", "/users", noopHandler);
+    r = addRouteFn(r, "POST", "/posts", noopHandler);
+    r = addRouteFn(r, "PUT", "/users", noopHandler);
+    r = addRouteFn(r, "DELETE", "/users", noopHandler);
+    r = addRouteFn(r, "GET", "/api/v1/data", noopHandler);
+
+    // Match 100 requests
+    mut i = 0;
+    mut matches = 0;
+    while i < 100 {
+        let result = matchRouteInfo(r, "GET", "/users");
+        if result.matched {
+            matches = matches + 1;
+        }
+        i = i + 1;
+    }
+
+    testAssert(matches == 100, "matched 100 /users requests");
+    print("[INFO] Completed 100 route matches");
+}
+
+func testRouterStressParameterizedRoutes() -> void {
+    print("\n=== Stress Test: Parameterized Route Matching ===");
+
+    // Create router with parameterized routes
+    mut r = createRouter();
+    r = addRouteFn(r, "GET", "/users/:id", noopHandler);
+    r = addRouteFn(r, "GET", "/posts/:id", noopHandler);
+    r = addRouteFn(r, "GET", "/users/:userId/posts/:postId", noopHandler);
+    r = addRouteFn(r, "PUT", "/users/:id", noopHandler);
+    r = addRouteFn(r, "DELETE", "/users/:id", noopHandler);
+
+    // Match 100 requests with different IDs
+    mut i = 0;
+    mut matches = 0;
+    while i < 100 {
+        // Simulate different user IDs
+        let userId = string.str(i);
+        mut path = string.concat("/users/", userId);
+        let result = matchRouteInfo(r, "GET", path);
+        if result.matched {
+            matches = matches + 1;
+        }
+        i = i + 1;
+    }
+
+    testAssert(matches == 100, "matched 100 parameterized requests");
+    print("[INFO] Completed 100 parameterized route matches");
+}
+
+func testRouterStressManyRoutes() -> void {
+    print("\n=== Stress Test: Router with Many Routes ===");
+
+    // Create router with 5 routes (limited due to VM struct limitations)
+    mut r = createRouter();
+    r = addRouteFn(r, "GET", "/route0", noopHandler);
+    r = addRouteFn(r, "GET", "/route1", noopHandler);
+    r = addRouteFn(r, "GET", "/route2", noopHandler);
+    r = addRouteFn(r, "GET", "/route3", noopHandler);
+    r = addRouteFn(r, "GET", "/route4", noopHandler);
+
+    // Match against last route
+    mut matches = 0;
+    mut i = 0;
+    while i < 20 {
+        let result = matchRouteInfo(r, "GET", "/route4");
+        if result.matched {
+            matches = matches + 1;
+        }
+        i = i + 1;
+    }
+
+    testAssert(matches == 20, "matched 20 requests (5 routes)");
+    print("[INFO] Completed 20 route matches (5 routes)");
+}
+
+// ============================================================================
+// Stress Test - Request Parsing
+// ============================================================================
+
+func testRequestParsingStress() -> void {
+    print("\n=== Stress Test: Request Parsing ===");
+
+    // Parse 100 requests
+    mut i = 0;
+    mut parsed = 0;
+    while i < 100 {
+        let event = "{\"method\":\"GET\",\"uri\":\"/users?page=1&limit=10\",\"body\":\"\",\"conn_id\":1,\"server_id\":0}";
+        let req = createRequest(json.parseObject(event));
+        if req.method == "GET" {
+            parsed = parsed + 1;
+        }
+        i = i + 1;
+    }
+
+    testAssert(parsed == 100, "parsed 100 requests");
+    print("[INFO] Completed 100 request parses");
+}
+
+func testRequestWithBodyStress() -> void {
+    print("\n=== Stress Test: Request with JSON Body ===");
+
+    // Parse 50 POST requests with body
+    mut i = 0;
+    mut parsed = 0;
+    while i < 50 {
+        let event = "{\"method\":\"POST\",\"uri\":\"/api/users\",\"body\":\"{\\\"name\\\":\\\"User\\\",\\\"email\\\":\\\"user@example.com\\\"}\",\"conn_id\":1,\"server_id\":0}";
+        let req = createRequest(json.parseObject(event));
+        if req.method == "POST" {
+            parsed = parsed + 1;
+        }
+        i = i + 1;
+    }
+
+    testAssert(parsed == 50, "parsed 50 POST requests");
+    print("[INFO] Completed 50 POST request parses");
+}
+
+// ============================================================================
+// Stress Test - Response Building
+// ============================================================================
+
+func testResponseBuildingStress() -> void {
+    print("\n=== Stress Test: Response Building ===");
+
+    // Build 100 responses
+    mut i = 0;
+    mut built = 0;
+    while i < 100 {
+        mut res = createResponse(0, i);
+        res = setStatus(res, 200);
+        if res.statusCode == 200 {
+            built = built + 1;
+        }
+        i = i + 1;
+    }
+
+    testAssert(built == 100, "built 100 responses");
+    print("[INFO] Completed 100 response builds");
+}
+
+// ============================================================================
+// Stress Test - Full Request/Response Cycle
+// ============================================================================
+
+func testFullCycleStress() -> void {
+    print("\n=== Stress Test: Full Request/Response Cycle ===");
+
+    // Setup router
+    mut r = createRouter();
+    r = addRouteFn(r, "GET", "/users/:id", noopHandler);
+    r = addRouteFn(r, "POST", "/users", noopHandler);
+    r = addRouteFn(r, "PUT", "/users/:id", noopHandler);
+    r = addRouteFn(r, "DELETE", "/users/:id", noopHandler);
+
+    // Simulate 100 full request/response cycles
+    mut i = 0;
+    mut completed = 0;
+    while i < 100 {
+        // 1. Parse request
+        let event = "{\"method\":\"GET\",\"uri\":\"/users/123\",\"body\":\"\",\"conn_id\":1,\"server_id\":0}";
+        let req = createRequest(json.parseObject(event));
+
+        // 2. Match route
+        let _ = matchRouteInfo(r, req.method, req.path);
+
+        // 3. Create response
+        mut res = createResponse(req.serverId, req.connId);
+        res = setStatus(res, 200);
+
+        // 4. Count as completed
+        if res.statusCode == 200 {
+            completed = completed + 1;
+        }
+
+        i = i + 1;
+    }
+
+    testAssert(completed == 100, "completed 100 full cycles");
+    print("[INFO] Completed 100 full request/response cycles");
+}
+
+// ============================================================================
+// Stress Test - App Rebuild With Nested Router And Imported Merges
+// ============================================================================
+
+mut importedMergeListCalls = 0;
+mut importedMergeGetCalls = 0;
+mut importedMergeHealthCalls = 0;
+mut importedMergeListBaseUrl = "__unset__";
+mut importedMergeGetBaseUrl = "__unset__";
+mut importedMergeHealthBaseUrl = "__unset__";
+
+func importedMergeListHandler(req: Request, res: Response) -> void {
+    importedMergeListCalls = importedMergeListCalls + 1;
+    let _ = req.path;
+    let _ = res.connId;
+    importedMergeListBaseUrl = req.baseUrl;
+}
+
+func importedMergeGetHandler(req: Request, res: Response) -> void {
+    importedMergeGetCalls = importedMergeGetCalls + 1;
+    let _ = req.path;
+    let _ = res.connId;
+    importedMergeGetBaseUrl = req.baseUrl;
+}
+
+func importedMergeHealthHandler(req: Request, res: Response) -> void {
+    importedMergeHealthCalls = importedMergeHealthCalls + 1;
+    let _ = req.path;
+    let _ = res.connId;
+    importedMergeHealthBaseUrl = req.baseUrl;
+}
+
+func importedMergeCreateUsersRouter() -> Router {
+    mut router = createRouter();
+    let router2 = addRouteFn(router, "GET", "/list", importedMergeListHandler);
+    return addRouteFn(router2, "GET", "/:id", importedMergeGetHandler);
+}
+
+func importedMergeCreateApiRouter() -> Router {
+    mut router = createRouter();
+    let users = importedMergeCreateUsersRouter();
+    router = useRouter(router, "/users", users);
+    return addRouteFn(router, "GET", "/health", importedMergeHealthHandler);
+}
+
+func importedMergeRebuildLikeMount(app: App, mergedRouter: Router, child: Router) -> App {
+    let mergedMiddleware = middlewareMergeWithPrefix(app.middleware, "/api", child.middleware);
+    let mergedErrorMiddleware = middlewareMergePrefixedChildBeforeBase(app.errorMiddleware, "/api", child.errorMiddleware);
+    return appWithRouteRuntime(app, mergedRouter, mergedMiddleware, mergedErrorMiddleware);
+}
+
+func testAppRebuildWithNestedRouterAndImportedMergesStress() -> void {
+    print("\n=== Stress Test: App Rebuild With Nested Router And Imported Merges ===");
+
+    let app = createApp();
+    let api = importedMergeCreateApiRouter();
+    let mergedRouter = useRouter(app.router, "/api", api);
+    let rebuilt = importedMergeRebuildLikeMount(app, mergedRouter, api);
+    testAssert(mountedRouterCount(rebuilt.router) == 1, "rebuilt app keeps one mounted router");
+    testAssert(mountedRouterPrefixAt(rebuilt.router, 0) == "/api", "rebuilt app keeps mounted router prefix");
+    testAssert(mountedRouterRouteStartAt(rebuilt.router, 0) == 0, "rebuilt app keeps mounted router route start");
+    testAssert(mountedRouterRouteCountAt(rebuilt.router, 0) == 3, "rebuilt app keeps mounted router route count");
+    testAssert(mountedRouterNestedMountCountAt(rebuilt.router, 0) == 1, "rebuilt app keeps one nested mount");
+
+    mut i = 0;
+    while i < 20 {
+        importedMergeListCalls = 0;
+        importedMergeGetCalls = 0;
+        importedMergeHealthCalls = 0;
+        importedMergeListBaseUrl = "__unset__";
+        importedMergeGetBaseUrl = "__unset__";
+        importedMergeHealthBaseUrl = "__unset__";
+
+        mut handled = dispatchRequest(rebuilt, "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"/api/users/list\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}");
+        testAssert(handled, "rebuilt app dispatch returns for imported list path");
+        testAssert(importedMergeListCalls == 1, "rebuilt app imported list handler runs once");
+        testAssert(importedMergeListBaseUrl == "/api/users", "rebuilt app imported list keeps base_url");
+
+        handled = dispatchRequest(rebuilt, "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"/api/users/123\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}");
+        testAssert(handled, "rebuilt app dispatch returns for imported nested path");
+        testAssert(importedMergeGetCalls == 1, "rebuilt app imported nested handler runs once");
+        testAssert(importedMergeGetBaseUrl == "/api/users", "rebuilt app imported nested keeps base_url");
+
+        handled = dispatchRequest(rebuilt, "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"/api/health\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}");
+        testAssert(handled, "rebuilt app dispatch returns for imported sibling path");
+        testAssert(importedMergeHealthCalls == 1, "rebuilt app imported sibling handler runs once");
+        testAssert(importedMergeHealthBaseUrl == "/api", "rebuilt app imported sibling keeps base_url");
+
+        i = i + 1;
+    }
+}
+
+mut importedDirectReturnHandlerCalls = 0;
+mut importedDirectReturnBaseUrl = "__unset__";
+
+func importedDirectReturnHandler(req: Request, res: Response) -> void {
+    importedDirectReturnHandlerCalls = importedDirectReturnHandlerCalls + 1;
+    let _ = req.path;
+    let _ = res.connId;
+    importedDirectReturnBaseUrl = req.baseUrl;
+}
+
+func importedDirectReturnMakeChild() -> Router {
+    mut router = createRouter();
+    return addRouteFn(router, "GET", "/x", importedDirectReturnHandler);
+}
+
+func importedDirectReturnMergeRouters(parent: Router, prefix: string, child: Router) -> Router {
+    return useRouter(parent, prefix, child);
+}
+
+func importedDirectReturnRebuildLikeMount(app: App, mergedRouter: Router) -> App {
+    return appWithRouteRuntime(app, mergedRouter, app.middleware, app.errorMiddleware);
+}
+
+func testAppRebuildWithImportedDirectReturnStress() -> void {
+    print("\n=== Stress Test: App Rebuild With Imported Direct Return ===");
+
+    let app = createApp();
+    let child = importedDirectReturnMakeChild();
+    let merged = importedDirectReturnMergeRouters(app.router, "/api", child);
+    let rebuilt = importedDirectReturnRebuildLikeMount(app, merged);
+    testAssert(mountedRouterCount(rebuilt.router) == 1, "rebuilt app keeps one imported direct-return mount");
+    testAssert(mountedRouterPrefixAt(rebuilt.router, 0) == "/api", "rebuilt app keeps imported direct-return mount prefix");
+    testAssert(mountedRouterRouteStartAt(rebuilt.router, 0) == 0, "rebuilt app keeps imported direct-return mount route start");
+    testAssert(mountedRouterRouteCountAt(rebuilt.router, 0) == 1, "rebuilt app keeps imported direct-return mount route count");
+
+    mut i = 0;
+    while i < 20 {
+        importedDirectReturnHandlerCalls = 0;
+        importedDirectReturnBaseUrl = "__unset__";
+
+        mut handled = dispatchRequest(rebuilt, "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"/api/x\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}");
+        testAssert(handled, "rebuilt app dispatch returns for imported direct-return path");
+        testAssert(importedDirectReturnHandlerCalls == 1, "rebuilt app imported direct-return handler runs once");
+        testAssert(importedDirectReturnBaseUrl == "/api", "rebuilt app imported direct-return keeps base_url");
+
+        i = i + 1;
+    }
+}
+
+func testAppRouterFieldAccessStress() -> void {
+    print("\n=== Stress Test: App Router Field Access ===");
+
+    let app = createApp();
+    mut router = app.router;
+
+    testAssert(router.routeCount == 0, "app router field stays readable");
+}
+
+mut nestedRouterErrorCalls = 0;
+mut nestedRouterAppErrorCalls = 0;
+mut nestedRouterLastCode = "";
+mut nestedRouterAppLastCode = "";
+
+func nestedRouterErrorHandler(err: HttpError, req: Request, res: Response) -> void {
+    nestedRouterErrorCalls = nestedRouterErrorCalls + 1;
+    nestedRouterLastCode = err.code;
+    let body = json.object();
+    let _ = json.objectSet(body, "router_error", true);
+    let _ = json.objectSet(body, "code", err.code);
+    let _ = json.objectSet(body, "path", req.path);
+    let _ = json.objectSet(body, "base_url", req.baseUrl);
+    let _ = json.objectSet(body, "server_id", res.serverId);
+    let _ = json.objectSet(body, "conn_id", res.connId);
+    sendJson(res, body);
+}
+
+func nestedRouterAppErrorHandler(err: HttpError, req: Request, res: Response) -> void {
+    nestedRouterAppErrorCalls = nestedRouterAppErrorCalls + 1;
+    nestedRouterAppLastCode = err.code;
+}
+
+func nestedRouterFailingHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    throw "nested router boom";
+}
+
+func nestedRouterBuildApp() -> App {
+    mut router = createRouter();
+    let router2 = routerUseErrorMiddleware(router, "/posts", nestedRouterErrorHandler);
+    let router3 = addRouteFn(router2, "GET", "/posts/:slug", nestedRouterFailingHandler);
+
+    let app = createApp();
+    let app2 = useErrorMiddleware(app, nestedRouterAppErrorHandler);
+    let app3 = getRoute(app2, "/health", noopHandler);
+    return appUseRouter(app3, "/api", router3);
+}
+
+func testNestedRouterErrorMiddlewareStress() -> void {
+    print("\n=== Stress Test: Nested Router Error Middleware ===");
+
+    let app = nestedRouterBuildApp();
+    testAssert(mountedRouterCount(app.router) == 1, "nested router stress keeps one mounted router");
+    testAssert(mountedRouterPrefixAt(app.router, 0) == "/api", "nested router stress keeps mounted router prefix");
+    testAssert(mountedRouterRouteStartAt(app.router, 0) == 1, "nested router stress keeps mounted router route start");
+    testAssert(mountedRouterRouteCountAt(app.router, 0) == 1, "nested router stress keeps mounted router route count");
+    testAssert(mountedRouterNestedMountCountAt(app.router, 0) == 0, "nested router stress keeps zero nested mounts");
+
+    mut i = 0;
+    while i < 20 {
+        nestedRouterErrorCalls = 0;
+        nestedRouterAppErrorCalls = 0;
+        nestedRouterLastCode = "";
+        nestedRouterAppLastCode = "";
+
+        mut handled = dispatchRequest(app, "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"/api/posts/hello\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}");
+        testAssert(handled, "nested router stress dispatch returns for mounted failure");
+        testAssert(nestedRouterErrorCalls == 1, "nested router stress router error middleware runs once");
+        testAssert(nestedRouterAppErrorCalls == 0, "nested router stress app error middleware stays skipped");
+        testAssert(nestedRouterLastCode == "ROUTE_HANDLER_RUNTIME_ERROR", "nested router stress receives route failure code");
+
+        nestedRouterErrorCalls = 0;
+        nestedRouterAppErrorCalls = 0;
+        nestedRouterLastCode = "";
+        nestedRouterAppLastCode = "";
+
+        handled = dispatchRequest(app, "{\"type\":\"http\",\"method\":\"POST\",\"uri\":\"/health\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}");
+        testAssert(handled, "nested router stress dispatch returns for unrelated method mismatch");
+        testAssert(nestedRouterErrorCalls == 0, "nested router stress router error middleware stays scoped to prefix");
+        testAssert(nestedRouterAppErrorCalls == 1, "nested router stress app error middleware handles unrelated error");
+        testAssert(nestedRouterAppLastCode == "METHOD_NOT_ALLOWED", "nested router stress app error middleware receives method-not-allowed code");
+
+        i = i + 1;
+    }
+}
+
+// ============================================================================
+// Stress Test - Mixed HTTP Methods
+// ============================================================================
+
+func testMixedMethodsStress() -> void {
+    print("\n=== Stress Test: Mixed HTTP Methods ===");
+
+    mut r = createRouter();
+    r = addRouteFn(r, "GET", "/api/items", noopHandler);
+    r = addRouteFn(r, "POST", "/api/items", noopHandler);
+    r = addRouteFn(r, "GET", "/api/items/:id", noopHandler);
+    r = addRouteFn(r, "PUT", "/api/items/:id", noopHandler);
+    r = addRouteFn(r, "DELETE", "/api/items/:id", noopHandler);
+    r = addRouteFn(r, "PATCH", "/api/items/:id", noopHandler);
+
+    let methods = ["GET", "POST", "PUT", "DELETE", "PATCH"];
+    mut i = 0;
+    mut matches = 0;
+
+    // Test each method 20 times
+    while i < 100 {
+        let method = methods[i % 5];
+
+        mut path = "/api/items/123";
+        if method == "POST" {
+            path = "/api/items";
+        }
+
+        let result = matchRouteInfo(r, method, path);
+        if result.matched {
+            matches = matches + 1;
+        }
+
+        i = i + 1;
+    }
+
+    testAssert(matches == 100, "matched 100 mixed method requests");
+    print("[INFO] Completed 100 mixed HTTP method matches");
+}
+
+// ============================================================================
+// Main Test Runner
+// ============================================================================
+
+func main() -> int {
+    print("======================================");
+    print("VJ Express - Stress Tests");
+    print("======================================");
+
+    // Router stress tests
+    testRouterStressSimpleRoutes();
+    testRouterStressParameterizedRoutes();
+    testRouterStressManyRoutes();
+
+    // Request parsing stress tests
+    testRequestParsingStress();
+    testRequestWithBodyStress();
+
+    // Response building stress tests
+    testResponseBuildingStress();
+
+    // Full cycle stress tests
+    testFullCycleStress();
+    testAppRebuildWithNestedRouterAndImportedMergesStress();
+    testAppRebuildWithImportedDirectReturnStress();
+    testAppRouterFieldAccessStress();
+    testNestedRouterErrorMiddlewareStress();
+    testMixedMethodsStress();
+
+    print("\n======================================");
+    print("Stress Tests Complete");
+    print("======================================");
+    print("[INFO] Total simulated requests: 600+");
+    return 0;
+}

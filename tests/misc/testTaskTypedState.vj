@@ -1,0 +1,61 @@
+/// P3-05 evidence: task lifecycle observation is a closed public enum.
+
+import task from "std.task"
+import { TaskState } from "std.task"
+
+func stateCode(state: TaskState) -> int {
+    return match state {
+        TaskState::Pending => 0,
+        TaskState::Running => 1,
+        TaskState::Ready => 2,
+        TaskState::Failed => 3,
+        TaskState::Cancelled => 4,
+        TaskState::Invalid => 5,
+    }
+}
+
+func successfulWork() -> int {
+    return 11
+}
+
+func failedWork() -> int {
+    throw "typed task failure"
+}
+
+func main() -> int {
+    let pending: any = task.spawn(successfulWork)
+    assert(task.state(pending) == TaskState::Pending,
+           "new task state must be the typed pending variant")
+    assert(stateCode(TaskState::Running) == 1,
+           "the running variant must remain part of the closed state set")
+    assert(task.waitFor(pending, 100) == 11,
+           "successful task must still return its result")
+    assert(task.state(pending) == TaskState::Ready,
+           "completed task state must be the typed ready variant")
+    assert(task.close(pending), "completed task must close once")
+    assert(task.state(pending) == TaskState::Invalid,
+           "closed task state must be the typed invalid variant")
+
+    let failed: any = task.spawn(failedWork)
+    mut observedFailure = false
+    try {
+        let ignored: any = task.waitFor(failed, 100)
+        assert(false, "failed task wait must not return a value")
+    } catch (error) {
+        assert(error == "typed task failure", "failed task must preserve its error")
+        observedFailure = true
+    }
+    assert(observedFailure, "failed task must reach the observation boundary")
+    assert(task.state(failed) == TaskState::Failed,
+           "rejected task state must be the typed failed variant")
+
+    let cancelled: any = task.spawn(successfulWork)
+    assert(task.cancel(cancelled), "pending task cancellation must succeed")
+    assert(task.state(cancelled) == TaskState::Cancelled,
+           "cancelled task state must be the typed cancelled variant")
+    assert(task.close(failed), "failed task must close once")
+    assert(task.close(cancelled), "cancelled task must close once")
+    return 0
+}
+
+main()

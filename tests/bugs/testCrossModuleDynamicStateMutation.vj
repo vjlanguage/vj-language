@@ -1,0 +1,42 @@
+import { buildState, echoState } from "./crossModuleDynamicStateHelper"
+
+import json from "std.json"
+
+func main() -> int {
+    let mut state = buildState(7);
+    let mut payload: object = state.payload as object;
+    let mut meta: object = payload.meta as object;
+    let mut values: [any] = state.values;
+    let mut matrix: [[any]] = state.matrix;
+    meta.count = 8;
+    payload.meta = meta;
+    payload.label = "entry";
+    let mut firstValue: object = values[0] as object;
+    firstValue.name = "changed";
+    values[0] = firstValue;
+    state.values[1] = 9;
+    let mut firstRow: [any] = matrix[0];
+    let mut firstMatrixValue: object = firstRow[0] as object;
+    firstMatrixValue.name = "matrix-changed";
+    firstRow[0] = firstMatrixValue;
+    firstRow[1] = 11;
+    matrix[0] = firstRow;
+    state.payload = payload;
+    state.values = values;
+    state.matrix = matrix;
+    let returned = echoState(state);
+    let returnedPayload: object = returned.payload as object;
+    let returnedMeta: object = returnedPayload.meta as object;
+    let returnedValues: [any] = returned.values;
+    let returnedMatrix: [[any]] = returned.matrix;
+    assert((returnedMeta.count as int) == 8 && returnedPayload.label == "entry",
+        "cross-module dynamic payload mutation must survive echo");
+    assert((returnedValues[0] as object).name == "changed" && returnedValues[1] == 9,
+        "cross-module any-array mutation must survive echo");
+    assert((returnedMatrix[0][0] as object).name == "matrix-changed" && returnedMatrix[0][1] == 11,
+        "cross-module nested any-array mutation must survive echo");
+    let encoded = json.stringifyValue(returnedPayload);
+    assert(encoded == "{\"meta\":{\"count\":8},\"label\":\"entry\"}",
+        "cross-module dynamic payload JSON shape must remain stable");
+    return 0;
+}

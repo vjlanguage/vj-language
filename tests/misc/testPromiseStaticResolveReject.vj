@@ -1,0 +1,29 @@
+/// F-P3-01: Promise.resolve / Promise.reject statics.
+
+import promise from "std.promise";
+import eventLoop from "std.eventLoop";
+
+func main() -> int {
+    let fulfilled = promise.resolve(21);
+    assert(promise.isPromise(fulfilled), "resolve(value) must return a Promise");
+    assert(promise.state(fulfilled) == "fulfilled", "resolve(value) must fulfill");
+    assert(promise.result(fulfilled) == 21, "resolve(value) must keep value");
+
+    let same = promise.resolve(fulfilled);
+    assert(same == fulfilled, "resolve(promise) must be identity");
+
+    let rejected = promise.reject(9);
+    assert(promise.state(rejected) == "rejected", "reject(reason) must reject");
+    assert(promise.result(rejected) == 9, "reject(reason) must keep reason");
+
+    let mapped = promise.then(promise.resolve(3), (value: any) => {
+        return (value as int) * 2;
+    }, null);
+    println("SYNC");
+    eventLoop.drainOnce();
+    assert(promise.state(mapped) == "fulfilled", "resolve().then must fulfill");
+    assert(promise.result(mapped) == 6, "resolve().then must map");
+
+    println("PROMISE_STATIC_RESOLVE_REJECT_OK");
+    return 0;
+}

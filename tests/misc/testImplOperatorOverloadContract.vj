@@ -1,0 +1,25 @@
+struct ImplNumber {
+    value: int,
+}
+
+impl ImplNumber {
+    func operator+(self: ImplNumber, other: ImplNumber) -> ImplNumber {
+        return ImplNumber { value: self.value + other.value }
+    }
+
+    func operator!(self: ImplNumber) -> bool {
+        return self.value == 0
+    }
+}
+
+func main() -> int {
+    let left = ImplNumber { value: 19 }
+    let right = ImplNumber { value: 23 }
+    let combined = left + right
+    assert(combined.value == 42,
+           "impl operator plus combines struct fields")
+    let zero = ImplNumber { value: 0 }
+    assert(!zero == true,
+           "impl operator not dispatches on a struct value")
+    return 0
+}

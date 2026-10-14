@@ -1,0 +1,24 @@
+activity mapFloat(value: any) -> float effect external;
+
+activity mapBool(value: any) -> bool effect external;
+
+activity mergeFloat(left: float, right: float) -> float effect local {
+    return left;
+}
+
+activity mergeBool(left: bool, right: bool) -> bool effect local {
+    return left;
+}
+
+activity consumeFloat(value: float) effect external;
+
+func release() {
+    map item in records as floatValues:
+        mapFloat(item);
+    reduce floatValues with mergeFloat as totalFloat
+    consumeFloat(totalFloat);
+    map item in records as boolValues:
+        mapBool(item);
+    reduce boolValues with mergeBool as totalBool
+    consumeFloat() with (totalBool);
+}

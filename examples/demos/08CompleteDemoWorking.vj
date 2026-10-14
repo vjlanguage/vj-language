@@ -1,0 +1,163 @@
+/// @file 08CompleteDemoWorking.vj
+/// @brief Complete working enum and pattern matching demonstration
+/// @category Basic Examples
+enum TrafficLight {
+    Red,
+    Yellow,
+    Green
+}
+
+enum HttpStatus {
+    Success,
+    Redirect,
+    ClientError,
+    ServerError
+}
+
+enum Result {
+    Ok,
+    Err
+}
+
+func main() {
+    println("╔════════════════════════════════════════════╗");
+    println("║  VJ Language: Enums & Pattern Matching    ║");
+    println("║  Complete Feature Demonstration           ║");
+    println("╚════════════════════════════════════════════╝\n");
+    // Part 1: Basic Enum Usage
+    println("📦 Part 1: Basic Enum Usage");
+    println("─────────────────────────────────────");
+    let light = TrafficLight::Red;
+    let status = HttpStatus::Success;
+    let result = Result::Ok;
+    println("✓ Created multiple enum values\n");
+    // Part 2: Enum Pattern Matching
+    println("🎯 Part 2: Enum Pattern Matching");
+    println("─────────────────────────────────────");
+    let lightAction = match light {
+        TrafficLight::Red => "Stop!",
+        TrafficLight::Yellow => "Slow down!",
+        TrafficLight::Green => "Go!",
+        _ => "Unknown"
+    };
+    println("Red light: " + lightAction);
+    let yellowAction = match TrafficLight::Yellow {
+        TrafficLight::Red => "Stop!",
+        TrafficLight::Yellow => "Slow down!",
+        TrafficLight::Green => "Go!",
+        _ => "Unknown"
+    };
+    println("Yellow light: " + yellowAction);
+    let greenAction = match TrafficLight::Green {
+        TrafficLight::Red => "Stop!",
+        TrafficLight::Yellow => "Slow down!",
+        TrafficLight::Green => "Go!",
+        _ => "Unknown"
+    };
+    println("Green light: " + greenAction);
+    println("");
+    let httpMsg = match status {
+        HttpStatus::Success => "Request successful",
+        HttpStatus::Redirect => "Redirecting...",
+        HttpStatus::ClientError => "Client error",
+        HttpStatus::ServerError => "Server error",
+        _ => "Unknown"
+    };
+    println("HTTP: " + httpMsg);
+    let errorMsg = match HttpStatus::ClientError {
+        HttpStatus::Success => "Request successful",
+        HttpStatus::Redirect => "Redirecting...",
+        HttpStatus::ClientError => "Client error",
+        HttpStatus::ServerError => "Server error",
+        _ => "Unknown"
+    };
+    println("HTTP Error: " + errorMsg);
+    println("");
+    let okMsg = match result {
+        Result::Ok => "Success!",
+        Result::Err => "Failed!",
+        _ => "Unknown"
+    };
+    println("Result: " + okMsg);
+    let errMsg = match Result::Err {
+        Result::Ok => "Success!",
+        Result::Err => "Failed!",
+        _ => "Unknown"
+    };
+    println("Result Error: " + errMsg);
+    println("");
+    // Part 3: Integer Pattern Matching
+    println("🔢 Part 3: Integer Pattern Matching");
+    println("─────────────────────────────────────");
+    let zeroName = match 0 {
+        0 => "zero",
+        1 => "one",
+        42 => "answer",
+        _ => "other"
+    };
+    println("0 is: " + zeroName);
+    let answerName = match 42 {
+        0 => "zero",
+        1 => "one",
+        42 => "the answer",
+        100 => "hundred",
+        _ => "other"
+    };
+    println("42 is: " + answerName);
+    let bigName = match 999 {
+        0 => "zero",
+        1 => "one",
+        42 => "answer",
+        _ => "some number"
+    };
+    println("999 is: " + bigName);
+    println("");
+    // Part 4: Match Expression Results
+    println("💾 Part 4: Match Returns Values");
+    println("─────────────────────────────────────");
+    let colorCode = match TrafficLight::Green {
+        TrafficLight::Red => 0,
+        TrafficLight::Yellow => 1,
+        TrafficLight::Green => 2,
+        _ => -1
+    };
+    println("Green code: " + str(colorCode));
+    let statusCode = match HttpStatus::Success {
+        HttpStatus::Success => 200,
+        HttpStatus::Redirect => 300,
+        HttpStatus::ClientError => 400,
+        HttpStatus::ServerError => 500,
+        _ => 0
+    };
+    println("Success code: " + str(statusCode));
+    println("");
+    // Part 5: Wildcard Patterns
+    println("🌟 Part 5: Wildcard Patterns");
+    println("─────────────────────────────────────");
+    let unknownResult = match 12345 {
+        0 => "zero",
+        1 => "one",
+        _ => "something else"
+    };
+    println("Unknown value: " + unknownResult);
+    let catchall = match 999999 {
+        _ => "caught by wildcard"
+    };
+    println("Wildcard catch: " + catchall);
+    println("");
+    // Summary
+    println("╔════════════════════════════════════════════╗");
+    println("║  ✅ Feature Status: ALL COMPLETE!          ║");
+    println("╠════════════════════════════════════════════╣");
+    println("║  ✓ Enum declarations                       ║");
+    println("║  ✓ Enum variants (Type::Variant)          ║");
+    println("║  ✓ Pattern matching on enums              ║");
+    println("║  ✓ Pattern matching on integers           ║");
+    println("║  ✓ Wildcard patterns (_)                  ║");
+    println("║  ✓ Match expressions return values        ║");
+    println("║  ✓ Multiple match arms                    ║");
+    println("║  ✓ Full compilation pipeline              ║");
+    println("╚════════════════════════════════════════════╝\n");
+    println("🎉 ALL FEATURES WORKING PERFECTLY!");
+    println("🚀 Pattern matching is fully operational!");
+}

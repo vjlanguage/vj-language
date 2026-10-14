@@ -1,0 +1,133 @@
+/// Regression: JSON body parsing is a middleware-pipeline contract, not a raw string helper.
+
+import json from "std/json";
+import net from "std/net";
+import {
+    App,
+    HttpError,
+    Request,
+    Response,
+    createApp,
+    postRoute,
+    useErrorMiddleware,
+    useMiddleware
+} from "vj-express/mod";
+import { dispatchRequest } from "vj-express/appServer";
+import { getJsonBodyValue } from "vj-express/request";
+import { jsonBodyParser } from "vj-express/middleware";
+
+mut routeCalls = 0;
+mut errorCalls = 0;
+mut parsedName = "";
+mut errorCode = "";
+mut errorMessage = "";
+mut errorParser = "";
+mut errorContentType = "";
+mut errorMethod = "";
+mut errorPath = "";
+mut routeBodyType = "";
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected, label);
+}
+
+func resetState() -> void {
+    routeCalls = 0;
+    errorCalls = 0;
+    parsedName = "";
+    errorCode = "";
+    errorMessage = "";
+    errorParser = "";
+    errorContentType = "";
+    errorMethod = "";
+    errorPath = "";
+    routeBodyType = "";
+}
+
+func captureBody(req: Request, res: Response) -> void {
+    let _ = res.connId;
+    routeCalls = routeCalls + 1;
+    routeBodyType = json.nodeType(getJsonBodyValue(req));
+    parsedName = json.objectGetString(getJsonBodyValue(req), "name");
+}
+
+func captureError(err: HttpError, req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    errorCalls = errorCalls + 1;
+    errorCode = err.code;
+    errorMessage = err.message;
+    errorParser = json.objectGetString(err.details, "body_parser");
+    errorContentType = json.objectGetString(err.details, "content_type");
+    errorMethod = json.objectGetString(err.details, "method");
+    errorPath = json.objectGetString(err.details, "path");
+}
+
+func assertMalformedJsonDiagnostics() -> void {
+    expectEqualInt("json body parser transport status", net.responseStatus(1, 1), 400);
+    let response = json.parseObject(net.responseBody(1, 1));
+    let err = json.objectGetObject(response, "error");
+    expectEqual("json body parser transport code", json.objectGetString(err, "code"), "BAD_REQUEST");
+    expectEqual("json body parser transport message", json.objectGetString(err, "message"), "Malformed JSON request body");
+    expectEqualInt("json body parser transport error status", json.objectGetInt(err, "status"), 400);
+    let details = json.objectGetObject(err, "details");
+    expectEqual("json body parser transport parser", json.objectGetString(details, "body_parser"), "json");
+    expectEqual("json body parser transport content type", json.objectGetString(details, "content_type"), "application/json");
+    expectEqual("json body parser transport method", json.objectGetString(details, "method"), "POST");
+    expectEqual("json body parser transport path", json.objectGetString(details, "path"), "/users");
+}
+
+func makeApp() -> App {
+    let app0 = createApp();
+    let app1 = useMiddleware(app0, "", jsonBodyParser);
+    let app2 = postRoute(app1, "/users", captureBody);
+    return useErrorMiddleware(app2, captureError);
+}
+
+func validJsonEvent() -> string {
+    return "{\"type\":\"http\",\"method\":\"POST\",\"uri\":\"/users\",\"body\":\"{\\\"name\\\":\\\"Ada\\\"}\",\"headers\":{\"content-type\":\"application/json\"},\"conn_id\":1,\"server_id\":1}";
+}
+
+func malformedJsonEvent() -> string {
+    return "{\"type\":\"http\",\"method\":\"POST\",\"uri\":\"/users\",\"body\":\"{bad\",\"headers\":{\"content-type\":\"application/json\"},\"conn_id\":1,\"server_id\":1}";
+}
+
+func testValidJsonBodyParser() -> void {
+    resetState();
+    let handled = dispatchRequest(makeApp(), validJsonEvent());
+    expectTrue("json body parser allows valid json dispatch", handled);
+    expectTrue("json body parser reaches route for valid json", routeCalls == 1);
+    expectEqual("json body parser route receives object body value", routeBodyType, "object");
+    expectEqual("json body parser exposes parsed body to handler", parsedName, "Ada");
+    expectTrue("json body parser does not call error handler for valid json", errorCalls == 0);
+    expectEqual("json body parser valid path error code", errorCode, "");
+}
+
+func testMalformedJsonBodyParser() -> void {
+    resetState();
+    let handled = dispatchRequest(makeApp(), malformedJsonEvent());
+    expectTrue("json body parser handles malformed json dispatch", handled);
+    expectTrue("json body parser skips route on malformed json", routeCalls == 0);
+    expectTrue("json body parser calls error middleware", errorCalls == 1);
+    expectEqual("json body parser raises bad request", errorCode, "BAD_REQUEST");
+    expectEqual("json body parser message is stable", errorMessage, "Malformed JSON request body");
+    expectEqual("json body parser error details identify parser", errorParser, "json");
+    expectEqual("json body parser error details keep normalized content type", errorContentType, "application/json");
+    expectEqual("json body parser error details keep method", errorMethod, "POST");
+    expectEqual("json body parser error details keep path", errorPath, "/users");
+    assertMalformedJsonDiagnostics();
+}
+
+func main() -> int {
+    testValidJsonBodyParser();
+    testMalformedJsonBodyParser();
+    return 0;
+}

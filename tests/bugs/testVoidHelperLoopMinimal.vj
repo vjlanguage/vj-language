@@ -1,0 +1,13 @@
+func noop(a: int) -> void {
+    assert(a == 0, "void helper sees the loop counter");
+}
+
+func main() -> int {
+    mut i = 0;
+    while i < 1 {
+        noop(i);
+        i = i + 1;
+    }
+    assert(i == 1, "loop advances after void helper call");
+    return 0;
+}

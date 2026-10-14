@@ -1,0 +1,71 @@
+/// Regression: an imported wrapper that returns a merged Router must keep
+/// working after an App rebuild and still dispatch through the mounted prefix.
+
+import string from "std/string";
+import { App, appWithRouteRuntime, createApp } from "vj-express/app";
+import { dispatchRequest } from "vj-express/appServer";
+import { Request } from "vj-express/request";
+import { Response } from "vj-express/response";
+import {
+    Router, createRouter, mountedRouterCount, mountedRouterPrefixAt,
+    mountedRouterRouteCountAt, mountedRouterRouteStartAt
+} from "vj-express/routerCore";
+import { addRouteFn } from "vj-express/router";
+import { mergeRouters } from "./routerImportedDirectReturnHelper";
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected, label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+mut handlerCalls = 0;
+mut handlerBaseUrl = "__unset__";
+
+func handle(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    handlerCalls = handlerCalls + 1;
+    handlerBaseUrl = req.baseUrl;
+}
+
+func makeChild() -> Router {
+    let router = createRouter();
+    return addRouteFn(router, "GET", "/x", handle);
+}
+
+func rebuildWithImportedMerge(app: App, mergedRouter: Router) -> App {
+    return appWithRouteRuntime(app, mergedRouter, app.middleware, app.errorMiddleware);
+}
+
+func makeHttpEvent(method: string, path: string) -> string {
+    return "{\"type\":\"http\",\"method\":\"" + method + "\",\"uri\":\"" + path + "\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}";
+}
+
+func main() -> int {
+    let app = createApp();
+    let child = makeChild();
+    let merged = mergeRouters(app.router, "/api", child);
+    let rebuilt = rebuildWithImportedMerge(app, merged);
+
+    expectEqualInt("rebuilt app keeps one mounted router", mountedRouterCount(rebuilt.router), 1);
+    expectEqual("rebuilt app keeps imported mount prefix", mountedRouterPrefixAt(rebuilt.router, 0), "/api");
+    expectEqualInt("rebuilt app keeps imported mount route start", mountedRouterRouteStartAt(rebuilt.router, 0), 0);
+    expectEqualInt("rebuilt app keeps imported mount route count", mountedRouterRouteCountAt(rebuilt.router, 0), 1);
+    expectEqualInt("rebuilt app keeps route count", rebuilt.router.count, 1);
+
+    handlerCalls = 0;
+    handlerBaseUrl = "__unset__";
+
+    let handled = dispatchRequest(rebuilt, makeHttpEvent("GET", "/api/x"));
+    expectTrue("rebuilt app imported direct-return dispatch returns", handled);
+    expectEqualInt("rebuilt app imported direct-return handler runs once", handlerCalls, 1);
+    expectEqual("rebuilt app imported direct-return keeps base_url", handlerBaseUrl, "/api");
+    return 0;
+}

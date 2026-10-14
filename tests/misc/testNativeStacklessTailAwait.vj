@@ -1,0 +1,24 @@
+/// Native regression for a stackless parent awaiting a child Promise.
+
+import eventLoop from "std.eventLoop";
+import promise from "std.promise";
+import task from "std.task";
+
+async func child() -> int {
+    let _ = await task.timer(1);
+    let _ = await task.timer(1);
+    return 2;
+}
+
+async func wrapper() -> int {
+    return await child();
+}
+
+func main() -> int {
+    let result = wrapper();
+    eventLoop.drainUntilIdle();
+    assert(promise.state(result) == "fulfilled", "stackless tail await must fulfill");
+    assert((promise.result(result) as int) == 2, "stackless tail await result");
+    println("NATIVE_STACKLESS_TAIL_AWAIT_OK");
+    return 0;
+}

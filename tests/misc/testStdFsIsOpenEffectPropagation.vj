@@ -1,0 +1,24 @@
+/// P3-04 public std.fs.isOpen effect propagation: registry state observation is explicit.
+
+import std.fs as fs
+import { Result } from "std.result"
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-std-fs-is-open-effect-", ".tmp")
+    let opened: Result<any, object> = fs.openResult(path, "w+")
+    match opened {
+        Result::Ok(handle) => {
+            assert(fs.isOpen(handle), "isOpen must observe a live file handle")
+            assert(fs.close(handle), "isOpen fixture handle must close")
+            assert(!fs.isOpen(handle), "isOpen must observe a closed file handle")
+        },
+        Result::Err(error) => {
+            assert(false, "temporary file must open before isOpen test")
+        },
+        _ => {
+            assert(false, "openResult must produce a Result variant")
+        }
+    }
+    assert(fs.deleteChecked(path), "the temporary file must be removed")
+    return 0
+}

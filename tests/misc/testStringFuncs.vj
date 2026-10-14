@@ -1,0 +1,72 @@
+/// Test: String starts_with and ends_with functions
+/// Tests the new native string functions for the Express framework
+
+import string from "std/string";
+
+func assertTrue(value: bool, label: string) {
+    assert(value, label);
+}
+
+func testStartsWith() {
+    assertTrue(
+        string.startsWith("hello world", "hello"),
+        "'hello world' starts with 'hello'"
+    );
+    assertTrue(
+        !string.startsWith("hello world", "world"),
+        "'hello world' does not start with 'world'"
+    );
+    assertTrue(
+        string.startsWith("hello", "hello"),
+        "'hello' starts with 'hello' (exact match)"
+    );
+    assertTrue(
+        !string.startsWith("hi", "hello"),
+        "'hi' does not start with 'hello' (prefix longer than string)"
+    );
+    assertTrue(
+        string.startsWith("hello", ""),
+        "'hello' starts with '' (empty prefix)"
+    );
+    assertTrue(
+        string.startsWith("/users/123", "/users/"),
+        "'/users/123' starts with '/users/' (path pattern)"
+    );
+}
+
+func testEndsWith() {
+    assertTrue(
+        string.endsWith("hello world", "world"),
+        "'hello world' ends with 'world'"
+    );
+    assertTrue(
+        !string.endsWith("hello world", "hello"),
+        "'hello world' does not end with 'hello'"
+    );
+    assertTrue(
+        string.endsWith("hello", "hello"),
+        "'hello' ends with 'hello' (exact match)"
+    );
+    assertTrue(
+        !string.endsWith("hi", "hello"),
+        "'hi' does not end with 'hello' (suffix longer than string)"
+    );
+    assertTrue(
+        string.endsWith("hello", ""),
+        "'hello' ends with '' (empty suffix)"
+    );
+    assertTrue(
+        string.endsWith("image.png", ".png"),
+        "'image.png' ends with '.png' (file extension)"
+    );
+    assertTrue(
+        !string.endsWith("style.css", ".js"),
+        "'style.css' does not end with '.js'"
+    );
+}
+
+func main() -> int {
+    testStartsWith();
+    testEndsWith();
+    return 0;
+}

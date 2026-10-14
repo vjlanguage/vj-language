@@ -1,0 +1,7 @@
+import io from "std.io"
+async func main() {
+    await complete()
+}
+async func complete() {
+    io.print("FORWARD_ASYNC_UNIT_OK")
+}

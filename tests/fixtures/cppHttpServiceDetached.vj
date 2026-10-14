@@ -1,0 +1,10 @@
+import { ServerConfig, Request, Response, serve } from "std.http"
+
+async func respond(request: Request) -> Response {
+    return Response { status: 200, headers: [], body: request.body }
+}
+
+func main() -> int {
+    let service = serve(ServerConfig { host: "127.0.0.1", port: 19473, maxRequestBodyBytes: 1024 }, respond)
+    return 42
+}

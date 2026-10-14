@@ -1,0 +1,14 @@
+struct Leaf {
+    value: int,
+}
+
+func readLeaf(bag: object) -> int {
+    let leaf = bag as Leaf;
+    let result = leaf.value;
+    return result;
+}
+
+func readOptionalField(value: object?) -> any? {
+    let result = value?.field;
+    return result;
+}

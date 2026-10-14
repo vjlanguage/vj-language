@@ -1,0 +1,24 @@
+/// P3-04 public std.fs closeResult effect propagation: resource release is explicit.
+
+import { Result } from "std.result"
+import std.fs as fs
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-std-fs-close-result-effect-", ".tmp")
+    let handle = fs.open(path, "r+")
+    let result: Result<bool, object> = fs.closeResult(handle)
+    match result {
+        Result::Ok(closed) => {
+            assert(closed, "closeResult must report successful resource release")
+            assert(!fs.isOpen(handle), "closeResult must close the file handle")
+        },
+        Result::Err(_) => {
+            assert(false, "an open temporary file must close successfully")
+        },
+        _ => {
+            assert(false, "closeResult must produce a Result variant")
+        }
+    }
+    assert(fs.deleteChecked(path), "the temporary file must be removed")
+    return 0
+}

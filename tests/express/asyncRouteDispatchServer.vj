@@ -1,0 +1,69 @@
+/// Async route dispatch fixture on the maintained std.http boundary.
+///
+/// This fixture keeps the original transport contract (delayed success,
+/// rejection, path parameters, request headers, and allocation pressure) while
+/// using the canonical typed router. It is an integration fixture, not a
+/// performance workload.
+
+import clock from "std.clock";
+import httpRouter from "std.httpRouter";
+import { Header, Request, Response, ServerConfig } from "std.httpTypes";
+import { PathParameter, Route } from "std.httpRouter";
+import string from "std.string";
+
+func requestHeader(request: Request, name: string) -> string {
+    for header in request.headers {
+        if string.toLower(header.name) == string.toLower(name) { return header.value; }
+    }
+    return "";
+}
+
+async func delayedSuccess(_request: Request, _parameters: [PathParameter]) -> Response {
+    await clock.sleep(5);
+    return Response { status: 200, headers: [], body: "ASYNC_OK" };
+}
+
+async func delayedFailure(_request: Request, _parameters: [PathParameter]) -> Response {
+    await clock.sleep(5);
+    throw "ASYNC_REJECTED";
+}
+
+async func delayedParam(request: Request, parameters: [PathParameter]) -> Response {
+    let beforeAwait = requestHeader(request, "X-Request-ID");
+    await clock.sleep(250);
+    let id = httpRouter.parameter(parameters, "id");
+    let afterAwait = requestHeader(request, "X-Request-ID");
+    return Response {
+        status: 201,
+        headers: [
+            Header { name: "X-Before-Await", value: beforeAwait },
+            Header { name: "X-Async-Param", value: id },
+            Header { name: "X-After-Await", value: afterAwait },
+        ],
+        body: id,
+    };
+}
+
+async func allocationPressure(_request: Request, _parameters: [PathParameter]) -> Response {
+    mut garbage: [int] = [];
+    mut i = 0;
+    while i < 512 {
+        garbage.append(i);
+        i = i + 1;
+    }
+    let report = "0:" + string.fromInt(garbage.length);
+    return Response { status: 200, headers: [], body: report };
+}
+
+async func main() -> void {
+    let routes = [
+        Route { method: "GET", pattern: "/async", handler: delayedSuccess },
+        Route { method: "GET", pattern: "/reject", handler: delayedFailure },
+        Route { method: "GET", pattern: "/params/:id", handler: delayedParam },
+        Route { method: "GET", pattern: "/pressure", handler: allocationPressure },
+    ];
+    await httpRouter.serve(
+        ServerConfig { host: "127.0.0.1", port: 39234, maxRequestBodyBytes: 1048576 },
+        routes,
+    );
+}

@@ -1,0 +1,28 @@
+/// Regression: imported router structs keep their fields readable through the
+/// natural field-access path.
+
+import { Request } from "vj-express/request";
+import { Response } from "vj-express/response";
+import { createRouter, routeRecordAt } from "stdlib/express/routerCore";
+import { addRouteFn } from "stdlib/express/routerRegisterCore";
+
+func handle(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.serverId;
+}
+
+func main() -> int {
+    let router = createRouter();
+    assert(router.routeCount == 0, "router starts empty");
+
+    let routed = addRouteFn(router, "GET", "/imported-struct", handle);
+    assert(routed.routeCount == 1, "route registration increments count");
+
+    let record = routeRecordAt(routed, 0);
+    assert(record.present, "route record stays present");
+    assert(record.valid, "route record stays valid");
+    assert(record.path == "/imported-struct", "route record keeps registered path");
+    assert(record.method == "GET", "route record keeps method");
+    return 0;
+}
+

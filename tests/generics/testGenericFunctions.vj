@@ -1,0 +1,46 @@
+// Test: Generic Function Parsing
+// This file tests the parsing of generic functions
+
+// Basic generic function with single type parameter
+func identity<T>(x: T) -> T {
+    return x
+}
+
+// Generic function with two type parameters
+func swap<A, B>(a: A, b: B) -> B {
+    // Return second argument
+    return b
+}
+
+// Generic function with three type parameters
+func combine<T, U, V>(t: T, u: U, v: V) -> T {
+    return t
+}
+
+// Non-generic function for comparison
+func add(a: int, b: int) -> int {
+    return a + b
+}
+
+// Main function to test
+func main() -> int {
+    let x = identity(42)
+    let y = swap(1, "hello")
+    let z = combine(true, 3.14, "test")
+    let text = identity("vj")
+    let flag = identity(false)
+    let ratio = identity(2.5)
+    let values = identity([1, 2, 3])
+    let sum = add(10, 20)
+
+    assert(x == 42, "single-parameter generic function returns inferred argument type")
+    assert(y == "hello", "multi-parameter generic function preserves second argument return type")
+    assert(z == true, "three-parameter generic function preserves first argument return type")
+    assert(text == "vj", "generic identity preserves strings")
+    assert(flag == false, "generic identity preserves booleans")
+    assert(ratio == 2.5, "generic identity preserves floats")
+    assert(len(values) == 3, "generic identity preserves arrays")
+    assert(values[1] == 2, "generic identity preserves array elements")
+    assert(sum == 30, "non-generic function remains callable alongside generic functions")
+    return 0
+}

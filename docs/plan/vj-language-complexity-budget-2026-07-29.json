@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "source_of_truth": [
+    "include/vj/token.hpp",
+    "include/vj/vj_grammar.hpp",
+    "src/lexer/lexer.cpp",
+    "docs/plan/vj-language-syntax-inventory-generated.md",
+    "docs/plan/vj-language-operator-capability-matrix.md"
+  ],
+  "budgets": {
+    "lexer_keyword_count": 51,
+    "operator_like_token_count": 46,
+    "grammar_token_count": 123,
+    "grammar_rule_count": 83,
+    "generated_inventory_row_count": 289,
+    "reserved_keyword_count": 6,
+    "compatibility_alias_count": 1,
+    "implicit_dynamic_conversion_count": 0,
+    "metaprogramming_layer_count": 3
+  },
+  "declared_lexer_keywords": [
+    "if", "else", "elif", "while", "for", "in", "break", "continue",
+    "return", "func", "fn", "struct", "enum", "impl", "interface", "type",
+    "let", "mut", "const", "true", "false", "null", "undefined", "import",
+    "export", "from", "as", "pub", "mod", "use", "try", "catch", "finally",
+    "throw", "typeof", "instanceof", "new", "delete", "this", "super",
+    "operator", "comptime", "macro", "match", "get", "set", "static",
+    "readonly", "defer", "async", "await"
+  ],
+  "declared_compatibility_aliases": ["fn"],
+  "declared_implicit_dynamic_conversions": [],
+  "declared_metaprogramming_layers": ["preprocessor", "macro", "comptime"],
+  "surface_groups": {
+    "core": ["control", "values", "functions", "data", "modules", "errors"],
+    "advanced": ["generics", "interfaces", "patterns", "operators", "comptime", "macros", "pointers", "preprocessor"],
+    "compatibility": ["fn-alias", "contextual-names"],
+    "library": ["io", "serialization", "collections", "concurrency", "platform", "tooling"],
+    "reserved": ["use", "typeof", "instanceof", "new-expression", "delete-expression", "accessors", "static-declaration", "value-pointers"],
+    "deferred": ["promise", "result", "option", "map-type-literal", "set-type-literal", "class-inheritance"]
+  }
+}

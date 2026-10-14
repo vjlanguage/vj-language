@@ -1,0 +1,5 @@
+import { middleValue } from "./threeHopMiddle";
+
+export func supportValue() -> int {
+    return middleValue() + 10;
+}

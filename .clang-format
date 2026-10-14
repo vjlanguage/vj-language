@@ -1,0 +1,56 @@
+---
+# .clang-format — VJ Language C++ code style
+# Applied to all *.cpp / *.hpp under include/, src/, tests/
+# C sources (.c/.h) follow build.zig c_flags (4-space, snake_case) — not clang-format
+#
+# Usage:
+#   clang-format -i src/lexer/lexer.cpp
+#   find include src tests \( -name '*.cpp' -o -name '*.hpp' \) | grep -v third_party | xargs clang-format -i
+#   find include src tests \( -name '*.cpp' -o -name '*.hpp' \) | grep -v third_party | xargs clang-format --dry-run -Werror
+
+BasedOnStyle: Google
+Standard: c++20
+Language: Cpp
+
+# Indentation
+IndentWidth: 4
+ContinuationIndentWidth: 4
+TabWidth: 4
+UseTab: Never
+
+# Column limit (matches C sources)
+ColumnLimit: 100
+
+# Brace style — keep opening brace on same line (matches C codebase)
+BreakBeforeBraces: Attach
+
+# Pointer/reference alignment (Left = T* p, matches existing C++ headers)
+DerivePointerAlignment: false
+PointerAlignment: Left
+ReferenceAlignment: Left
+
+# C++20 / modern C++
+Cpp11BracedListStyle: true
+SpaceBeforeParens: ControlStatements
+SpacesInAngles: Never
+
+# Include ordering — do not sort: C headers in extern "C" blocks have dependency order
+IncludeBlocks: Preserve
+SortIncludes: Never
+SortUsingDeclarations: true
+
+# Namespace
+NamespaceIndentation: None
+CompactNamespaces: false
+
+# Functions / control flow
+AllowShortFunctionsOnASingleLine: Empty
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortCaseLabelsOnASingleLine: false
+
+# Comments
+ReflowComments: false
+
+# Trailing commas (not used — Google style)
+InsertTrailingCommas: None

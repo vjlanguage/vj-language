@@ -1,0 +1,25 @@
+func main() -> int {
+    let exclusiveUpper = match 4 {
+        1..4 => 1,
+        4..=4 => 2,
+        _ => 0
+    };
+    let inclusiveUpper = match 6 {
+        4..=6 => 3,
+        _ => 0
+    };
+    let lowerFailure = match 3 {
+        4..=6 => 4,
+        1..=2 => 5,
+        _ => 6
+    };
+    let exclusiveLower = match 4 {
+        4..6 => 7,
+        _ => 8
+    };
+    assert(exclusiveUpper == 2, "exclusive range excludes upper endpoint");
+    assert(inclusiveUpper == 3, "inclusive range includes upper endpoint");
+    assert(lowerFailure == 6, "range lower and fallback arms preserve control flow");
+    assert(exclusiveLower == 7, "range lower endpoint remains inclusive");
+    return 0;
+}

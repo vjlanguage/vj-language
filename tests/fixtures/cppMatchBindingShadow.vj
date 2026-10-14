@@ -1,0 +1,24 @@
+enum Value { Integer(int), Boolean(bool), Text(string) }
+func number(value: Value) -> int {
+    match value {
+        Value::Integer(value) => { return value; }
+        Value::Boolean(value) => { if value { return 1; } return 0; }
+        Value::Text(value) => { if value == "abc" { return 3; } return 0; }
+    }
+    return -1
+}
+func outerBinding() -> int {
+    let value = 40
+    match Value::Integer(2) {
+        Value::Integer(value) => { if value != 2 { return -3; } }
+        Value::Boolean(value) => { if value { return -4; } }
+        Value::Text(value) => { if value == "bad" { return -5; } }
+    }
+    return value + 2
+}
+func main() -> int {
+    if outerBinding() != 42 { return -6; }
+    if number(Value::Boolean(true)) != 1 { return -1; }
+    if number(Value::Text("abc")) != 3 { return -2; }
+    return number(Value::Integer(42))
+}

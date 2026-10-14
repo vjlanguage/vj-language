@@ -1,0 +1,46 @@
+{
+  "schema": "vj.perf.product.baseline.v1",
+  "generatedUtc": "2026-07-30",
+  "gitCommit": "",
+  "environment": {
+    "hostOs": "Darwin",
+    "hostArch": "arm64",
+    "buildMode": "debug",
+    "vjVersion": "vjlanguage v0.2.0-beta.3",
+    "hostKernel": "25.5.0",
+    "cpuModel": "Apple M4",
+    "loadNote": "Seeded from VJLANG-LT-022.5 host-local observations; not a portability claim"
+  },
+  "lanes": [
+    {
+      "lane": "server",
+      "benchmark": "benchmarks/product/serverRequestConnectionDbBench.vj",
+      "metrics": {
+        "vm_run_real_s": 0.04,
+        "native_build_real_s": 0.17,
+        "native_run_real_s": 0.02,
+        "native_run_cold_real_s": 0.47
+      }
+    },
+    {
+      "lane": "game",
+      "benchmark": "benchmarks/product/gameFrameResourceStateBench.vj",
+      "metrics": {
+        "vm_run_real_s": 0.04,
+        "native_build_real_s": 0.14,
+        "native_run_real_s": 0.03,
+        "native_run_cold_real_s": 0.46
+      }
+    },
+    {
+      "lane": "tool",
+      "benchmark": "benchmarks/product/toolScanParseParallelBench.vj",
+      "metrics": {
+        "vm_run_real_s": 0.04,
+        "native_build_real_s": 0.15,
+        "native_run_real_s": 0.03,
+        "native_run_cold_real_s": 0.46
+      }
+    }
+  ]
+}

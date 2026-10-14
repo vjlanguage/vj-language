@@ -1,0 +1,15 @@
+struct TypedAccessPayload {
+    value: int
+}
+
+func main() -> int {
+    let payload = TypedAccessPayload { value: 7 }
+    let mut total = 0
+    let mut index = 0
+    while index < 100000 {
+        total = total + payload.value
+        index = index + 1
+    }
+    assert(total == 700000, "typed field access benchmark must preserve semantics")
+    return 0
+}

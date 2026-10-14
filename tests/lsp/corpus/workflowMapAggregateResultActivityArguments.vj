@@ -1,0 +1,76 @@
+struct Payload {
+    value: int,
+}
+
+struct Order {
+    id: int,
+}
+
+struct Envelope<T> {
+    value: T,
+    history: [T],
+}
+
+struct Tree<T> {
+    value: T,
+    children: [Tree<T>],
+}
+
+activity mapFloat(value: any) -> float effect external;
+
+activity mapBool(value: any) -> bool effect external;
+
+activity mapString(value: any) -> string effect external;
+
+activity mapNull(value: any) -> null effect external;
+
+activity mapObject(value: any) -> object effect external;
+
+activity mapPayload(value: any) -> Payload effect external;
+
+activity mapEnvelope(value: any) -> Envelope<Order> effect external;
+
+activity mapTree(value: any) -> Tree<int> effect external;
+
+activity consumeFloatValues(values: [float]) effect external;
+
+activity consumeBoolValues(values: [bool]) effect external;
+
+activity consumeStringValues(values: [string]) effect external;
+
+activity consumeNullValues(values: [null]) effect external;
+
+activity consumeObjectValues(values: [object]) effect external;
+
+activity consumePayloadValues(values: [Payload]) effect external;
+
+activity consumeEnvelopeValues(values: [Envelope<Order>]) effect external;
+
+activity consumeTreeValues(values: [Tree<int>]) effect external;
+
+func release() {
+    map item in records as floatValues:
+        mapFloat(item);
+    consumeFloatValues(floatValues);
+    map item in records as boolValues:
+        mapBool(item);
+    consumeBoolValues(boolValues);
+    map item in records as stringValues:
+        mapString(item);
+    consumeStringValues(stringValues);
+    map item in records as nullValues:
+        mapNull(item);
+    consumeNullValues(nullValues);
+    map item in records as objectValues:
+        mapObject(item);
+    consumeObjectValues(objectValues);
+    map item in records as payloadValues:
+        mapPayload(item);
+    consumePayloadValues(payloadValues);
+    map item in records as envelopeValues:
+        mapEnvelope(item);
+    consumeEnvelopeValues(envelopeValues);
+    map item in records as treeValues:
+        mapTree(item);
+    consumeTreeValues(treeValues);
+}

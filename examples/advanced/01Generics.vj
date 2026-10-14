@@ -1,0 +1,99 @@
+/// @file 01Generics.vj
+/// @brief Generics and type parameters (simplified)
+/// @category Advanced Examples
+
+func identityInt(x: int) -> int {
+    return x
+}
+
+func identityFloat(x: float) -> float {
+    return x
+}
+
+func double(x: int) -> int {
+    return x * 2
+}
+
+func square(x: int) -> int {
+    return x * x
+}
+
+func maxInt(a: int, b: int) -> int {
+    if a > b {
+        return a
+    }
+    return b
+}
+
+func maxFloat(a: float, b: float) -> float {
+    if a > b {
+        return a
+    }
+    return b
+}
+
+struct IntBox {
+    value: int
+}
+
+func newIntBox(value: int) -> IntBox {
+    return IntBox { value: value }
+}
+
+func getBoxValue(box: IntBox) -> int {
+    return box.value
+}
+
+struct IntPair {
+    first: int
+    second: int
+}
+
+func newPair(first: int, second: int) -> IntPair {
+    return IntPair { first: first, second: second }
+}
+
+func swapPair(pair: IntPair) -> IntPair {
+    return IntPair { first: pair.second, second: pair.first }
+}
+
+func main() {
+    println("=== Generics Demo (Simplified) ===")
+    println("")
+    
+    println("=== Identity Functions ===")
+    let x = identityInt(42)
+    let y = identityFloat(3.14)
+    println("identity_int(42) = " + str(x))
+    println("identity_float(3.14) = " + str(y))
+    println("")
+    
+    println("=== Math Functions ===")
+    let doubled = double(5)
+    let squared = square(4)
+    println("double(5) = " + str(doubled))
+    println("square(4) = " + str(squared))
+    println("")
+    
+    println("=== Max Functions ===")
+    let maxI = maxInt(10, 20)
+    let maxF = maxFloat(3.5, 2.8)
+    println("max_int(10, 20) = " + str(maxI))
+    println("max_float(3.5, 2.8) = " + str(maxF))
+    println("")
+    
+    println("=== Container Types ===")
+    let box1 = newIntBox(100)
+    let val = getBoxValue(box1)
+    println("IntBox value: " + str(val))
+    println("")
+    
+    println("=== Pair Types ===")
+    let pair1 = newPair(1, 2)
+    println("Original pair: (" + str(pair1.first) + ", " + str(pair1.second) + ")")
+    let pair2 = swapPair(pair1)
+    println("Swapped pair: (" + str(pair2.first) + ", " + str(pair2.second) + ")")
+    
+    println("")
+    println("Completed successfully")
+}

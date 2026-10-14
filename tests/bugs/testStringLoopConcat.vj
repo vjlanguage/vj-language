@@ -1,0 +1,19 @@
+/// Regression: repeated string conversions inside loops stay stable.
+
+import string from "std/string";
+
+func main() -> int {
+    mut stars = "";
+    for i in 0..2 {
+        stars += string.str(i);
+    }
+
+    mut text = "C: ";
+    for i in 0..2 {
+        text += string.str(i);
+    }
+
+    assert(stars == "01", "first loop keeps string conversion stable");
+    assert(text == "C: 01", "second loop keeps string conversion stable");
+    return 0;
+}

@@ -1,0 +1,220 @@
+/// Test: Radix Tree Router
+/// Verify correctness of radix tree implementation
+
+import string from "std/string";
+import json from "std/json";
+import { radixTreeNew, radixInsert, radixSearch } from "stdlib/express/radixRouter";
+
+/// Global test counters
+let testsPassed = 0;
+let testsFailed = 0;
+
+/// Assert helper
+func assertTrue(condition: bool, msg: string) {
+    if condition {
+        let passMsg = string.concat("✓ ", msg);
+        println(passMsg);
+        testsPassed = testsPassed + 1;
+    } else {
+        let failMsg = string.concat("✗ FAILED: ", msg);
+        println(failMsg);
+        testsFailed = testsFailed + 1;
+    }
+}
+
+/// Test 1: Simple static route
+func testStaticRoute() {
+    println("");
+    println("Test 1: Static routes");
+    println("---------------------");
+
+    let tree = radixTreeNew();
+    tree = radixInsert(tree, "GET", "/users", "get_users");
+    tree = radixInsert(tree, "POST", "/users", "create_user");
+
+    let result1 = radixSearch(tree, "GET", "/users");
+    let matched1 = json.objectGetBool(result1, "matched");
+    let handler1 = json.objectGetString(result1, "handler");
+
+    assertTrue(matched1, "GET /users matches");
+    assertTrue(handler1 == "get_users", "GET /users returns correct handler");
+
+    let result2 = radixSearch(tree, "POST", "/users");
+    let matched2 = json.objectGetBool(result2, "matched");
+    let handler2 = json.objectGetString(result2, "handler");
+
+    assertTrue(matched2, "POST /users matches");
+    assertTrue(handler2 == "create_user", "POST /users returns correct handler");
+
+    let result3 = radixSearch(tree, "DELETE", "/users");
+    let matched3 = json.objectGetBool(result3, "matched");
+
+    assertTrue(!matched3, "DELETE /users doesn't match");
+}
+
+/// Test 2: Parametric routes
+func testParametricRoutes() {
+    println("");
+    println("Test 2: Parametric routes");
+    println("-------------------------");
+
+    let tree = radixTreeNew();
+    tree = radixInsert(tree, "GET", "/users/:id", "get_user");
+    tree = radixInsert(tree, "GET", "/users/:id/posts", "get_user_posts");
+
+    let result1 = radixSearch(tree, "GET", "/users/123");
+    let matched1 = json.objectGetBool(result1, "matched");
+    let handler1 = json.objectGetString(result1, "handler");
+    let params1 = json.objectGetObject(result1, "params");
+    let id1 = json.objectGetString(params1, "id");
+
+    assertTrue(matched1, "GET /users/:id matches");
+    assertTrue(handler1 == "get_user", "Returns correct handler");
+    assertTrue(id1 == "123", "Extracts :id parameter");
+
+    let result2 = radixSearch(tree, "GET", "/users/456/posts");
+    let matched2 = json.objectGetBool(result2, "matched");
+    let handler2 = json.objectGetString(result2, "handler");
+    let params2 = json.objectGetObject(result2, "params");
+    let id2 = json.objectGetString(params2, "id");
+
+    assertTrue(matched2, "GET /users/:id/posts matches");
+    assertTrue(handler2 == "get_user_posts", "Returns correct handler");
+    assertTrue(id2 == "456", "Extracts :id parameter from nested route");
+}
+
+/// Test 3: Multiple parameters
+func testMultipleParams() {
+    println("");
+    println("Test 3: Multiple parameters");
+    println("---------------------------");
+
+    let tree = radixTreeNew();
+    tree = radixInsert(tree, "GET", "/users/:userId/posts/:postId", "get_post");
+
+    let result = radixSearch(tree, "GET", "/users/123/posts/456");
+    let matched = json.objectGetBool(result, "matched");
+    let handler = json.objectGetString(result, "handler");
+    let params = json.objectGetObject(result, "params");
+    let userId = json.objectGetString(params, "userId");
+    let postId = json.objectGetString(params, "postId");
+
+    assertTrue(matched, "Route with multiple params matches");
+    assertTrue(handler == "get_post", "Returns correct handler");
+    assertTrue(userId == "123", "Extracts :userId parameter");
+    assertTrue(postId == "456", "Extracts :postId parameter");
+}
+
+/// Test 4: Wildcard routes
+func testWildcardRoutes() {
+    println("");
+    println("Test 4: Wildcard routes");
+    println("-----------------------");
+
+    let tree = radixTreeNew();
+    tree = radixInsert(tree, "GET", "/files/*", "serve_file");
+
+    let result = radixSearch(tree, "GET", "/files/docs/report.pdf");
+    let matched = json.objectGetBool(result, "matched");
+    let handler = json.objectGetString(result, "handler");
+    let params = json.objectGetObject(result, "params");
+    let wildcard = json.objectGetString(params, "*");
+
+    assertTrue(matched, "Wildcard route matches");
+    assertTrue(handler == "serve_file", "Returns correct handler");
+    assertTrue(wildcard == "docs/report.pdf", "Captures wildcard path");
+}
+
+/// Test 5: Complex nested routes
+func testComplexRoutes() {
+    println("");
+    println("Test 5: Complex nested routes");
+    println("-----------------------------");
+
+    let tree = radixTreeNew();
+    tree = radixInsert(tree, "GET", "/api/v1/users", "list_users");
+    tree = radixInsert(tree, "GET", "/api/v1/users/:id", "get_user");
+    tree = radixInsert(tree, "GET", "/api/v1/posts", "list_posts");
+    tree = radixInsert(tree, "GET", "/api/v2/users", "list_users_v2");
+
+    let result1 = radixSearch(tree, "GET", "/api/v1/users");
+    let matched1 = json.objectGetBool(result1, "matched");
+    let handler1 = json.objectGetString(result1, "handler");
+
+    assertTrue(matched1, "/api/v1/users matches");
+    assertTrue(handler1 == "list_users", "Returns v1 handler");
+
+    let result2 = radixSearch(tree, "GET", "/api/v1/users/123");
+    let matched2 = json.objectGetBool(result2, "matched");
+    let handler2 = json.objectGetString(result2, "handler");
+
+    assertTrue(matched2, "/api/v1/users/:id matches");
+    assertTrue(handler2 == "get_user", "Returns correct handler");
+
+    let result3 = radixSearch(tree, "GET", "/api/v2/users");
+    let matched3 = json.objectGetBool(result3, "matched");
+    let handler3 = json.objectGetString(result3, "handler");
+
+    assertTrue(matched3, "/api/v2/users matches");
+    assertTrue(handler3 == "list_users_v2", "Returns v2 handler");
+}
+
+/// Test 6: No match scenarios
+func testNoMatch() {
+    println("");
+    println("Test 6: No match scenarios");
+    println("--------------------------");
+
+    let tree = radixTreeNew();
+    tree = radixInsert(tree, "GET", "/users", "get_users");
+
+    let result1 = radixSearch(tree, "GET", "/posts");
+    let matched1 = json.objectGetBool(result1, "matched");
+
+    assertTrue(!matched1, "Non-existent route doesn't match");
+
+    let result2 = radixSearch(tree, "POST", "/users");
+    let matched2 = json.objectGetBool(result2, "matched");
+
+    assertTrue(!matched2, "Wrong method doesn't match");
+}
+
+/// Print summary
+func printSummary() {
+    println("");
+    println("========================================");
+    println("Test Summary");
+    println("========================================");
+
+    let total = testsPassed + testsFailed;
+    let passedStr = string.concat("Passed: ", string.str(testsPassed));
+    passedStr = string.concat(passedStr, "/");
+    passedStr = string.concat(passedStr, string.str(total));
+    println(passedStr);
+
+    if testsFailed > 0 {
+        let failedStr = string.concat("Failed: ", string.str(testsFailed));
+        println(failedStr);
+    } else {
+        println("All tests passed! ✓");
+    }
+
+    println("");
+}
+
+/// Main entry point
+func main() {
+    println("Radix Tree Router - Correctness Tests");
+    println("=====================================");
+
+    testStaticRoute();
+    testParametricRoutes();
+    testMultipleParams();
+    testWildcardRoutes();
+    testComplexRoutes();
+    testNoMatch();
+
+    printSummary();
+}
+
+main();

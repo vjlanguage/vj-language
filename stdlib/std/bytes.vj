@@ -1,0 +1,58 @@
+/// Public first-class binary bytes (VJLANG-STDLIB-LAYER-002.4).
+/// Retires string/base64-as-binary; all operations are explicit.
+
+export func fromString(text: string) -> any {
+    return _bytes_from_string(text)
+}
+
+export func fromBase64(text: string) -> any {
+    return _bytes_from_base64(text)
+}
+
+export func fromHex(text: string) -> any {
+    return _bytes_from_hex(text)
+}
+
+export func alloc(length: int) -> any {
+    return _bytes_alloc(length)
+}
+
+export func len(value: any) -> int {
+    return _bytes_len(value)
+}
+
+export func isBytes(value: any) -> bool {
+    return _bytes_is_bytes(value)
+}
+
+export func get(value: any, index: int) -> int {
+    return _bytes_get(value, index)
+}
+
+export func set(value: any, index: int, byte: int) -> bool {
+    return _bytes_set(value, index, byte)
+}
+
+export func slice(value: any, start: int, end: int) -> any {
+    return _bytes_slice(value, start, end)
+}
+
+export func concat(left: any, right: any) -> any {
+    return _bytes_concat(left, right)
+}
+
+export func equals(left: any, right: any) -> bool {
+    return _bytes_equals(left, right)
+}
+
+export func toString(value: any) -> string {
+    return _bytes_to_string(value)
+}
+
+export func toBase64(value: any) -> string {
+    return _bytes_to_base64(value)
+}
+
+export func toHex(value: any) -> string {
+    return _bytes_to_hex(value)
+}

@@ -1,0 +1,7 @@
+func makeArray(value: bool) -> [bool] {
+    return [value, false, true];
+}
+
+func release() {
+    artifact packaged from makeArray("wrong");
+}

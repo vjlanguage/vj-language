@@ -1,0 +1,5 @@
+func main() -> int {
+    let value = 1
+    let address = &value
+    return *address
+}

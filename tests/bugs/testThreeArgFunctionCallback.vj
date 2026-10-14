@@ -1,0 +1,29 @@
+/// Regression: three-argument callback dispatch still accepts a named function
+/// value as the natural callback argument.
+
+mut calls = 0;
+
+struct Request {
+    path: string
+}
+
+struct Response {
+    status: int
+}
+
+func nextFn() -> void {
+    calls = calls + 1;
+}
+
+func middleware(req: Request, res: Response, next: func() -> void) -> void {
+    next();
+}
+
+func main() -> int {
+    let req = Request { path: "/" };
+    let res = Response { status: 200 };
+    middleware(req, res, nextFn);
+
+    assert(calls == 1, "three-arg callback remains callable");
+    return 0;
+}

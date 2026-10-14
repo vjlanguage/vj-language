@@ -1,0 +1,32 @@
+/// VJ - Any closure aggregate escape through a multi-parameter unknown callee
+
+type Callback = func(int) -> int;
+struct CallbackBox {
+    callback: Callback,
+}
+type DynamicForwarder = func(any, int) -> any;
+
+func identityDynamic(value: any, marker: int) -> any {
+    assert(marker == 9, "unknown callee must preserve the non-callable argument");
+    return value;
+}
+
+func forwardDynamic(caller: DynamicForwarder, value: any, marker: int) -> any {
+    return caller(value, marker);
+}
+
+func makeBox(offset: int) -> CallbackBox {
+    return CallbackBox {
+        callback: (value: int) => value + offset,
+    };
+}
+
+func main() -> int {
+    let box = makeBox(7);
+    let dynamic: any = box;
+    let escapedDynamic = forwardDynamic(identityDynamic, dynamic, 9);
+    let escaped: CallbackBox = escapedDynamic as CallbackBox;
+    assert(escaped.callback(5) == 12,
+           "multi-parameter unknown callee must preserve the escaped closure");
+    return 0;
+}

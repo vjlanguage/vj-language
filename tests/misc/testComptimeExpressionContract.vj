@@ -1,0 +1,38 @@
+const COMPILED_LIMIT: int = comptime (6 * 7)
+
+func genericComptime<T>(value: T) -> T {
+    let marker = comptime (20 + 22)
+    assert(marker == COMPILED_LIMIT,
+           "generic function comptime constants materialize before specialization")
+    return value
+}
+
+func main() -> int {
+    let answer = comptime (40 + 2)
+    let message = comptime ("compile" + "time")
+    let values = comptime [1 + 2, comptime (4 * 5), 7]
+    let pair = comptime ((6, "tuple"))
+    let config = comptime ({ retries: 2 + 1, enabled: true });
+    let rendered = comptime ("answer=${40 + 2}, ok=${true}, pi=${1.5}")
+    let aggregateText = comptime ("items=${[1, 2]}, config=${{ enabled: true }}")
+
+    assert(answer == 42, "comptime integer expressions materialize before runtime")
+    assert(message == "compiletime", "comptime strings materialize before runtime")
+    assert(values[0] == 3, "comptime arrays preserve their first element")
+    assert(values[1] == 20, "nested comptime expressions materialize recursively")
+    assert(values[2] == 7, "comptime arrays preserve their final element")
+    assert(pair[0] == 6, "comptime tuples preserve positional values")
+    assert(pair[1] == "tuple", "comptime tuples preserve heterogeneous values")
+    assert(config.retries == 3, "comptime objects preserve named values")
+    assert(config.enabled, "comptime objects preserve boolean fields")
+    assert(rendered == "answer=42, ok=true, pi=1.5",
+           "comptime interpolation materializes constant expression parts")
+    assert(aggregateText == "items=[Array(2)], config=<object>",
+           "comptime interpolation preserves aggregate display forms")
+    assert(COMPILED_LIMIT == 42, "top-level const comptime values materialize")
+    assert(genericComptime(9) == 9,
+           "generic comptime constants work in integer specializations")
+    assert(genericComptime("generic") == "generic",
+           "generic comptime constants work in string specializations")
+    return 0
+}

@@ -1,0 +1,15 @@
+import { setEnvironmentVariable, getEnvironmentVariable, removeEnvironmentVariable } from "intrinsic.env"
+
+func main() -> int {
+    setEnvironmentVariable("VJ_CPP_PRODUCT_ENVIRONMENT_SET_TEST", "first")
+    setEnvironmentVariable("VJ_CPP_PRODUCT_ENVIRONMENT_SET_TEST", "second")
+    let current = getEnvironmentVariable("VJ_CPP_PRODUCT_ENVIRONMENT_SET_TEST")
+    if current == "second" {
+        if removeEnvironmentVariable("VJ_CPP_PRODUCT_ENVIRONMENT_SET_TEST") {
+            if getEnvironmentVariable("VJ_CPP_PRODUCT_ENVIRONMENT_SET_TEST") == "" {
+                return 42
+            }
+        }
+    }
+    return 0
+}

@@ -1,0 +1,16 @@
+import { ImportedObjectEnvelope as Envelope } from "./importedGenericObjectSchema"
+
+struct Item {
+    id: int,
+}
+
+func makeEnvelope() -> Envelope<Item> {
+    return Envelope { value: Item { id: 41 }, payload: {ready: {id: 42, label: "ready"}} };
+}
+
+activity consume(value: any) effect external;
+
+func release() {
+    input flag: bool;
+    consume() with (makeEnvelope().payload[flag].id as any);
+}

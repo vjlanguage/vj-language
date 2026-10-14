@@ -1,0 +1,4 @@
+// Deliberately not std.string: a matching export name is not concat identity.
+export func concat(a: string, b: string) -> string {
+    return a;
+}

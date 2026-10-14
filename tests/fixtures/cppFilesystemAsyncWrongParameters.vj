@@ -1,0 +1,3 @@
+import fs from "std.fs"
+func unused() -> Task<bool> { return fs.existsAsync(42) }
+func main() -> int { return 42 }

@@ -1,0 +1,9 @@
+activity normalizeBools(value: any, extra: [bool]) -> bool effect local {
+    return extra[0];
+}
+
+func release() {
+    input flags: [bool];
+    map item in records as normalized:
+        normalizeBools(item, flags);
+}

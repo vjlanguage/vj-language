@@ -1,0 +1,7 @@
+import { identity } from "./importedGenericRuntimeSinkHelper"
+
+func release() {
+    let values = identity<[int]>([7]);
+    values[0] = 8;
+    output invalid from values;
+}

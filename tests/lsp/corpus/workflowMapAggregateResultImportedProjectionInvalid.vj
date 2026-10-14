@@ -1,0 +1,14 @@
+import { ImportedEnvelope as Envelope } from "./importedGenericSchema"
+
+struct Order {
+    id: int,
+}
+
+activity mapImportedEnvelope(value: any) -> Envelope<Order> effect external;
+
+func release() {
+    input field: string;
+    map item in records as envelopeValues:
+        mapImportedEnvelope(item);
+    output invalidValue from envelopeValues[field];
+}

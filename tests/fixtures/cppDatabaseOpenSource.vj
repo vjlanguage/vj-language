@@ -1,0 +1,5 @@
+import db from "std.db"
+async func main() -> int {
+    let database = await db.open("sqlite::memory:")
+    return 42
+}

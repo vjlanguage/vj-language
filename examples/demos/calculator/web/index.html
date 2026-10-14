@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VJ Calculator — WASM Demo</title>
+    <style>
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #1e1e1e;
+            color: #d4d4d4;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 40px 20px;
+        }
+
+        h1 { color: #569cd6; margin-bottom: 8px; }
+        .subtitle { color: #808080; margin-bottom: 30px; font-size: 14px; }
+
+        /* ---- Calculator shell ---- */
+        .calculator {
+            background: #252526;
+            border-radius: 12px;
+            padding: 24px;
+            width: 100%;
+            max-width: 380px;
+            box-shadow: 0 8px 32px rgba(0,0,0,.4);
+        }
+
+        /* ---- Display ---- */
+        .display {
+            background: #1e1e1e;
+            border: 1px solid #3c3c3c;
+            border-radius: 8px;
+            padding: 16px 20px;
+            margin-bottom: 20px;
+            text-align: right;
+            min-height: 80px;
+            display: flex;
+            flex-direction: column;
+            justify-content: flex-end;
+        }
+        .display .expr {
+            font-size: 14px;
+            color: #808080;
+            min-height: 20px;
+            word-break: break-all;
+        }
+        .display .value {
+            font-size: 36px;
+            font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;
+            color: #d4d4d4;
+            word-break: break-all;
+        }
+
+        /* ---- Grid of buttons ---- */
+        .keys {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 10px;
+        }
+        .keys button {
+            font-size: 18px;
+            padding: 16px;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-family: inherit;
+            transition: background .12s;
+        }
+        .keys button.num   { background: #3c3c3c; color: #d4d4d4; }
+        .keys button.num:hover { background: #505050; }
+        .keys button.op    { background: #0e639c; color: #fff; }
+        .keys button.op:hover  { background: #1177bb; }
+        .keys button.fn    { background: #333; color: #9cdcfe; }
+        .keys button.fn:hover  { background: #444; }
+        .keys button.eq    { background: #4ec9b0; color: #1e1e1e; font-weight: 700; }
+        .keys button.eq:hover  { background: #5fd9c0; }
+        .keys button.wide  { grid-column: span 2; }
+
+        /* ---- Status bar ---- */
+        .status {
+            margin-top: 20px;
+            font-size: 12px;
+            color: #808080;
+            text-align: center;
+        }
+        .status.ok   { color: #4ec9b0; }
+        .status.err  { color: #f48771; }
+
+        /* ---- Info section ---- */
+        .info {
+            margin-top: 30px;
+            max-width: 380px;
+            width: 100%;
+        }
+        .info summary {
+            cursor: pointer;
+            color: #569cd6;
+            font-size: 14px;
+            margin-bottom: 8px;
+        }
+        .info pre {
+            background: #252526;
+            padding: 14px;
+            border-radius: 8px;
+            font-size: 13px;
+            overflow-x: auto;
+            line-height: 1.5;
+        }
+        .info code { color: #ce9178; }
+        .info .meta {
+            margin-top: 12px;
+            font-size: 13px;
+            color: #808080;
+        }
+        .info .meta span { color: #9cdcfe; }
+    </style>
+</head>
+<body>
+
+<h1>VJ Calculator</h1>
+<p class="subtitle">Powered by WebAssembly &middot; compiled from VJ Language</p>
+
+<div class="calculator">
+    <!-- Display -->
+    <div class="display">
+        <div class="expr" id="expr"></div>
+        <div class="value" id="value">0</div>
+    </div>
+
+    <!-- Button grid -->
+    <div class="keys">
+        <button class="fn"  data-action="clear">C</button>
+        <button class="fn"  data-action="abs">abs</button>
+        <button class="fn"  data-action="mod">mod</button>
+        <button class="op"  data-action="op" data-op="divide">&divide;</button>
+
+        <button class="num" data-digit="7">7</button>
+        <button class="num" data-digit="8">8</button>
+        <button class="num" data-digit="9">9</button>
+        <button class="op"  data-action="op" data-op="multiply">&times;</button>
+
+        <button class="num" data-digit="4">4</button>
+        <button class="num" data-digit="5">5</button>
+        <button class="num" data-digit="6">6</button>
+        <button class="op"  data-action="op" data-op="subtract">&minus;</button>
+
+        <button class="num" data-digit="1">1</button>
+        <button class="num" data-digit="2">2</button>
+        <button class="num" data-digit="3">3</button>
+        <button class="op"  data-action="op" data-op="add">+</button>
+
+        <button class="num wide" data-digit="0">0</button>
+        <button class="fn"  data-action="pow">x<sup>y</sup></button>
+        <button class="eq"  data-action="eq">=</button>
+    </div>
+</div>
+
+<div class="status" id="status">Loading WASM module…</div>
+
+<!-- Collapsible info -->
+<div class="info">
+    <details>
+        <summary>How it works</summary>
+        <pre><code>// Build the WASM module
+vj release --target wasm -o web/calculator.wasm
+
+// Exported functions (compiled from mathOps.vj):
+//   add(a, b)       → a + b
+//   subtract(a, b)  → a − b
+//   multiply(a, b)  → a × b
+//   divide(a, b)    → a ÷ b  (safe: returns 0 on /0)
+//   modulo(a, b)    → a mod b
+//   abs(x)          → |x|
+//   power(base, exp)→ base ^ exp</code></pre>
+        <div class="meta" id="meta"></div>
+    </details>
+</div>
+
+<script>
+// ---------------------------------------------------------------------------
+// WASM loader
+// ---------------------------------------------------------------------------
+let calc = null;   // will hold the WASM exports
+
+async function loadWasm() {
+    const statusEl = document.getElementById('status');
+    try {
+        const resp = await fetch('calculator.wasm');
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const bytes  = await resp.arrayBuffer();
+        const { instance, module } = await WebAssembly.instantiate(bytes, {
+            env: {
+                // Stubs for VJ runtime imports (error messages in divide/modulo)
+                puts:           ()  => {},
+                printf:         ()  => {},
+                vj_println_str: ()  => {},
+                vj_println_int: ()  => {},
+            }
+        });
+
+        calc = instance.exports;
+
+        // Module metadata
+        const exports = WebAssembly.Module.exports(module);
+        const metaEl  = document.getElementById('meta');
+        metaEl.innerHTML =
+            `<p>Module size: <span>${(bytes.byteLength / 1024).toFixed(1)} KB</span></p>` +
+            `<p>Exports: <span>${exports.map(e => e.name).join(', ')}</span></p>`;
+
+        statusEl.textContent = 'WASM module loaded ✓';
+        statusEl.className   = 'status ok';
+    } catch (e) {
+        statusEl.textContent = 'Failed to load calculator.wasm — ' + e.message;
+        statusEl.className   = 'status err';
+        console.error(e);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Calculator state machine
+// ---------------------------------------------------------------------------
+const OP_SYMBOLS = {
+    add:      '+',
+    subtract: '−',
+    multiply: '×',
+    divide:   '÷',
+    modulo:   'mod',
+    power:    '^',
+};
+
+let state = reset();
+
+function reset() {
+    return {
+        current:    '0',   // digits being entered
+        accumulator: null,  // left-hand operand (after pressing an op)
+        pendingOp:   null,  // name of the WASM function to call
+        freshResult: false, // true right after = or op evaluation
+    };
+}
+
+function display() {
+    document.getElementById('value').textContent = state.current;
+    let exprText = '';
+    if (state.accumulator !== null && state.pendingOp) {
+        exprText = `${state.accumulator} ${OP_SYMBOLS[state.pendingOp] || state.pendingOp}`;
+    }
+    document.getElementById('expr').textContent = exprText;
+}
+
+// Evaluate the pending operation using the WASM module.
+// VJ integers are i64 → WASM functions take/return BigInt.
+function evaluate(a, op, b) {
+    if (!calc || !calc[op]) return b;
+    try {
+        return Number(calc[op](BigInt(a), BigInt(b)));
+    } catch { return b; }
+}
+
+// ---------------------------------------------------------------------------
+// Button handlers
+// ---------------------------------------------------------------------------
+function onDigit(d) {
+    if (state.freshResult) {
+        state.current    = d;
+        state.freshResult = false;
+    } else {
+        state.current = (state.current === '0') ? d : state.current + d;
+    }
+    display();
+}
+
+function onOp(opName) {
+    const cur = parseInt(state.current, 10) || 0;
+
+    if (state.accumulator !== null && state.pendingOp && !state.freshResult) {
+        // Chain: evaluate previous operation first
+        const result = evaluate(state.accumulator, state.pendingOp, cur);
+        state.accumulator = result;
+        state.current     = String(result);
+    } else {
+        state.accumulator = cur;
+    }
+
+    state.pendingOp   = opName;
+    state.freshResult = true;
+    display();
+}
+
+function onEquals() {
+    if (state.accumulator === null || !state.pendingOp) return;
+    const cur    = parseInt(state.current, 10) || 0;
+    const result = evaluate(state.accumulator, state.pendingOp, cur);
+
+    // Show full expression momentarily
+    const exprEl = document.getElementById('expr');
+    exprEl.textContent =
+        `${state.accumulator} ${OP_SYMBOLS[state.pendingOp] || state.pendingOp} ${cur} =`;
+
+    state.current     = String(result);
+    state.accumulator = null;
+    state.pendingOp   = null;
+    state.freshResult = true;
+
+    document.getElementById('value').textContent = state.current;
+}
+
+function onClear() {
+    state = reset();
+    display();
+}
+
+function onAbs() {
+    if (!calc) return;
+    const cur = parseInt(state.current, 10) || 0;
+    const result = Number(calc.abs(BigInt(cur)));
+    document.getElementById('expr').textContent = `abs(${cur})`;
+    state.current     = String(result);
+    state.freshResult = true;
+    document.getElementById('value').textContent = state.current;
+}
+
+// ---------------------------------------------------------------------------
+// Event delegation
+// ---------------------------------------------------------------------------
+document.querySelector('.keys').addEventListener('click', (e) => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+
+    if (btn.dataset.digit !== undefined) {
+        onDigit(btn.dataset.digit);
+    } else {
+        switch (btn.dataset.action) {
+            case 'op':    onOp(btn.dataset.op); break;
+            case 'eq':    onEquals();            break;
+            case 'clear': onClear();             break;
+            case 'abs':   onAbs();               break;
+            case 'mod':   onOp('modulo');         break;
+            case 'pow':   onOp('power');          break;
+        }
+    }
+});
+
+// Keyboard support
+document.addEventListener('keydown', (e) => {
+    if (e.key >= '0' && e.key <= '9')       onDigit(e.key);
+    else if (e.key === '+')                  onOp('add');
+    else if (e.key === '-')                  onOp('subtract');
+    else if (e.key === '*')                  onOp('multiply');
+    else if (e.key === '/')                  { e.preventDefault(); onOp('divide'); }
+    else if (e.key === '%')                  onOp('modulo');
+    else if (e.key === '^')                  onOp('power');
+    else if (e.key === 'Enter' || e.key === '=') onEquals();
+    else if (e.key === 'Escape' || e.key === 'c' || e.key === 'C') onClear();
+});
+
+// ---------------------------------------------------------------------------
+// Boot
+// ---------------------------------------------------------------------------
+loadWasm();
+</script>
+
+</body>
+</html>

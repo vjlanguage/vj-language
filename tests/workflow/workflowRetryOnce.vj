@@ -1,0 +1,10 @@
+activity record() effect external;
+
+activity unstable() effect external;
+
+func release() {
+    retry max 2:
+        once with idempotencyKey "release:retry-once":
+            record();
+        unstable();
+}

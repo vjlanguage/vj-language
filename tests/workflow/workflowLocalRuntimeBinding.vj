@@ -1,0 +1,10 @@
+func increment(value: int) -> int {
+    return value + 1;
+}
+
+activity consume(value: int) effect external;
+
+func release() {
+    let next = increment(41);
+    consume(next);
+}

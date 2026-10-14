@@ -1,0 +1,8 @@
+import { exposeCallback } from "./callbackRefSupport"
+
+func main() -> int {
+    let callback = exposeCallback()
+    let value = callback()
+    assert(value == 77, "imported callback ref should keep same-module helper target callable")
+    return 0
+}

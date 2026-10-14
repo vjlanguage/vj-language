@@ -1,0 +1,7 @@
+export func applyTyped(callback: func(int) -> int, value: int) -> int {
+    return callback(value)
+}
+
+export func applyDynamic(callback: any, value: int) -> int {
+    return (callback as func(int) -> int)(value)
+}

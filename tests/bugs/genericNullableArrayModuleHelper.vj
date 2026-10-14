@@ -1,0 +1,25 @@
+export struct ArrayBox<T> {
+    values: [T?]
+}
+
+export func buildArrayBox() -> ArrayBox<int> {
+    let missing: int? = null;
+    return ArrayBox { values: [7, missing, 9] }
+}
+
+export func readArrayBox(box: ArrayBox<int>, index: int) -> int {
+    if box.values[index] != null {
+        return box.values[index]
+    }
+    return 0
+}
+
+export func buildArrayBoxAny() -> any {
+    return buildArrayBox()
+}
+
+export func updateArrayBoxAny(box: any, index: int, value: int) -> any {
+    let mut typed: ArrayBox<int> = box as ArrayBox<int>
+    typed.values[index] = value
+    return typed
+}

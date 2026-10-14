@@ -1,0 +1,37 @@
+/// Regression: function values stored in a struct-held array remain callable
+/// through the natural array path.
+
+import arrays from "std.array";
+
+mut calls = 0;
+
+func nextFn() -> void {
+    calls = calls + 1;
+}
+
+func invokeNext(next: func() -> void) -> void {
+    next();
+}
+
+struct Box {
+    handlers: [func(func() -> void) -> void]
+}
+
+func main() -> int {
+    let box = Box {
+        handlers: []
+    };
+
+    let handlers = arrays.push(box.handlers, invokeNext);
+    let box2 = Box {
+        handlers: handlers
+    };
+
+    assert(len(box2.handlers) == 1, "struct-held array keeps function value callable");
+
+    let handler = box2.handlers[0];
+    handler(nextFn);
+
+    assert(calls == 1, "callback arg reaches function value stored in struct-held array");
+    return 0;
+}

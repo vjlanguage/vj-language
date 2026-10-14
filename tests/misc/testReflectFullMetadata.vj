@@ -1,0 +1,172 @@
+//! Full-profile module documentation.
+// Full-profile metadata fixture. Run with:
+//   vj build --debug --metadata=full tests/misc/testReflectFullMetadata.vj -o /tmp/vj-reflect-full
+
+import reflect from "std.reflect";
+
+/// Full-profile type documentation.
+export struct FullProfileProbe {
+    /// Full-profile field documentation.
+    pub value: int = 41
+
+    /// Full-profile method documentation.
+    pub func describe(self: FullProfileProbe) -> int {
+        return self.value
+    }
+}
+
+/// Full-profile function documentation.
+export func fullProfileProbe(value: int) -> int {
+    let intermediate = value + 1
+    return intermediate
+}
+
+export func fullProfileDefaults(required: int, count: int = 7, label: string = "x") -> int {
+    return required + count
+}
+
+export func fullProfileFrameProbe() -> int {
+    let functionId = reflect.functionByName("fullProfileFrameProbe")
+    assert(reflect.frameCount() >= 1,
+           "full-profile reflection should expose the active VJ frame")
+    assert(reflect.frameName(0) == "fullProfileFrameProbe",
+           "the current frame should identify the executing VJ function")
+    assert(reflect.frameFunctionId(0) == functionId,
+           "the current frame should resolve its canonical public function ID")
+    assert(reflect.frameSourceFile(0) != "",
+           "the current frame should retain its full-profile source file")
+    assert(reflect.frameLocalCount(0) > 0,
+           "full-profile frame should expose active local descriptors")
+    let mut sawFunctionId = false
+    let mut functionIdLocalIndex = -1
+    let mut localIndex = 0
+    while localIndex < reflect.frameLocalCount(0) {
+        if reflect.frameLocalName(0, localIndex) == "functionId" {
+            sawFunctionId = true
+            functionIdLocalIndex = localIndex
+        }
+        localIndex = localIndex + 1
+    }
+    assert(sawFunctionId,
+           "full-profile frame locals should preserve source names")
+    assert(reflect.frameLocalValue(0, functionIdLocalIndex) == functionId,
+           "full-profile frame locals should expose scalar values")
+    return reflect.frameCount()
+}
+
+export func fullProfileCaptureProbe(seed: int) -> int {
+    let captured = seed
+    let reader = () => {
+        assert(reflect.frameCaptureCount(0) > 0,
+               "full-profile closure frames should expose capture descriptors")
+        let mut captureIndex = 0
+        let mut sawCaptured = false
+        while captureIndex < reflect.frameCaptureCount(0) {
+            if reflect.frameCaptureName(0, captureIndex) == "captured" {
+                assert(reflect.frameCaptureValue(0, captureIndex) == seed,
+                       "closure capture values should be read-only snapshots")
+                sawCaptured = true
+            }
+            captureIndex = captureIndex + 1
+        }
+        assert(sawCaptured, "closure capture names should preserve source names")
+        return captured
+    }
+    return reader()
+}
+
+func main() {
+    let typeId = reflect.typeByName("FullProfileProbe")
+    assert(typeId > 0, "full-profile type should be discoverable")
+    assert(reflect.typeDocumentation(typeId) == "Full-profile type documentation.",
+           "full-profile type documentation should be retained")
+    assert(reflect.typeSourceEndOffset(typeId) > reflect.typeSourceStartOffset(typeId),
+           "full-profile types should retain complete source spans")
+    assert(reflect.fieldDocumentation(typeId, 0) == "Full-profile field documentation.",
+           "full-profile field documentation should be retained")
+    assert(reflect.fieldDefaultKind(typeId, 0) == 3,
+           "full-profile field defaults should retain safe integer literals")
+    assert(reflect.fieldDefaultSourceLine(typeId, 0) > 0,
+           "full-profile field defaults should retain source lines")
+    assert(reflect.fieldDefaultSourceEndOffset(typeId, 0) >
+               reflect.fieldDefaultSourceOffset(typeId, 0),
+           "full-profile field defaults should retain an exclusive source end")
+    assert(reflect.moduleSourceSlice(reflect.moduleOfType(typeId),
+                                    reflect.fieldDefaultSourceOffset(typeId, 0),
+                                    reflect.fieldDefaultSourceEndOffset(typeId, 0)) == "41",
+           "full-profile field defaults should be retrievable from the source snapshot")
+    assert(reflect.fieldDefaultSourceColumn(typeId, 0) > 0,
+           "full-profile field defaults should retain source columns")
+    assert(reflect.fieldDefaultSourceOffset(typeId, 0) > 0,
+           "full-profile field defaults should retain source offsets")
+    assert(reflect.methodDocumentation(typeId, 0) == "Full-profile method documentation.",
+           "full-profile method documentation should be retained")
+    let moduleId = reflect.moduleOfType(typeId)
+    assert(moduleId > 0, "full-profile module should be discoverable")
+    assert(reflect.modulePath(moduleId) != "",
+           "full-profile module should retain its compiler source path")
+    assert(reflect.moduleDocumentation(moduleId) == "Full-profile module documentation.",
+           "full-profile module documentation should be retained")
+    assert(reflect.moduleSourceLength(moduleId) > 0,
+           "full-profile module should embed a bounded source snapshot")
+    assert(reflect.moduleSourceIdentity(moduleId) != 0,
+           "full-profile source snapshot should retain its digest")
+    assert(reflect.moduleSourceSlice(moduleId, 0, 3) == "//!",
+           "full-profile source retrieval should return an artifact slice")
+    assert(reflect.moduleSourceSlice(moduleId, -1, 1) == "",
+           "negative source ranges must be rejected")
+    assert(reflect.moduleSourceSlice(moduleId, 1, 0) == "",
+           "reversed source ranges must be rejected")
+    assert(reflect.moduleSourceSlice(moduleId, 0,
+                                    reflect.moduleSourceLength(moduleId) + 1) == "",
+           "out-of-bounds source ranges must be rejected")
+    let functionId = reflect.functionByName("fullProfileProbe")
+    assert(functionId > 0, "full-profile function should be discoverable")
+    assert(reflect.functionDocumentation(functionId) == "Full-profile function documentation.",
+           "full-profile function documentation should be retained")
+    assert(reflect.functionSourceFile(functionId) != "",
+           "full-profile function should retain its source file")
+    assert(reflect.functionSourceEndOffset(functionId) >
+               reflect.functionSourceStartOffset(functionId),
+           "full-profile functions should retain complete source spans")
+    assert(reflect.functionDebugLineCount(functionId) > 0,
+           "full-profile function should retain debug line mappings")
+    assert(reflect.functionDebugLine(functionId, 0) > 0,
+           "full-profile debug line mapping should retain source line numbers")
+    assert(reflect.functionDebugLocalCount(functionId) > 0,
+           "full-profile function should retain local descriptors")
+    assert(reflect.functionDebugLocalName(functionId, 0) != "",
+           "full-profile local descriptor should retain its name")
+    assert(reflect.functionDebugLocalTypeId(functionId, 0) > 0,
+           "full-profile local descriptor should retain a canonical TypeId")
+    assert(reflect.functionDebugLocalEndPc(functionId, 0) >=
+               reflect.functionDebugLocalStartPc(functionId, 0),
+           "full-profile local descriptor should retain its PC lifetime")
+    assert(fullProfileProbe(10) == 11,
+           "profile probe should execute before reading canonical counters")
+    assert(reflect.functionCallCount(functionId) >= 1,
+           "full-profile function counters should retain call count")
+    assert(reflect.functionTotalTimeNs(functionId) > 0,
+           "full-profile function counters should retain inclusive time")
+    let defaultsId = reflect.functionByName("fullProfileDefaults")
+    assert(defaultsId > 0, "full-profile default function should be discoverable")
+    assert(reflect.functionParameterDefaultKind(defaultsId, 1) == 3,
+           "full-profile default kind should retain integer literal defaults")
+    assert(reflect.functionParameterDefaultSourceLine(defaultsId, 1) > 0,
+           "full-profile default should retain source line")
+    assert(reflect.functionParameterDefaultSourceColumn(defaultsId, 1) > 0,
+           "full-profile default should retain source column")
+    assert(reflect.functionParameterDefaultSourceOffset(defaultsId, 1) > 0,
+           "full-profile default should retain source offset")
+    assert(reflect.functionParameterDefaultSourceEndOffset(defaultsId, 1) >
+               reflect.functionParameterDefaultSourceOffset(defaultsId, 1),
+           "full-profile defaults should retain an exclusive source end")
+    assert(reflect.moduleSourceSlice(moduleId,
+                                    reflect.functionParameterDefaultSourceOffset(defaultsId, 1),
+                                    reflect.functionParameterDefaultSourceEndOffset(defaultsId, 1)) == "7",
+           "full-profile parameter defaults should be retrievable from the source snapshot")
+    assert(fullProfileFrameProbe() >= 1,
+           "full-profile frame snapshots should be callable from a VJ function")
+    assert(fullProfileCaptureProbe(23) == 23,
+           "full-profile closure capture snapshots should preserve values")
+}

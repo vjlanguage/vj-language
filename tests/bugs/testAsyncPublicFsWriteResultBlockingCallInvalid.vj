@@ -1,0 +1,10 @@
+import std.fs as fs
+
+async func invalidPublicBlockingCall() -> string {
+    let result = fs.writeResult("/tmp/vj-async-write-result-effect-invalid", "x")
+    return "invalid"
+}
+
+func main() -> int {
+    return 0
+}

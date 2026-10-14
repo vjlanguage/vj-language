@@ -1,0 +1,63 @@
+import string from "std/string";
+import json from "std/json";
+import { radixTreeNew, radixInsert, radixSearch } from "stdlib/express/radixRouter";
+
+func expectString(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func expectTrue(label: string, actual: bool) -> void {
+    assert(actual, label + " expected=true actual=false");
+}
+
+func expectInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected, label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func main() -> int {
+    let mut tree = radixTreeNew();
+    expectString("radixTreeNew routes is native array", json.nodeType(json.objectGet(tree, "routes")), "array");
+    expectInt("radixTreeNew count starts at zero", json.objectGetInt(tree, "route_count"), 0);
+
+    tree = radixInsert(tree, "GET", "/users", "listUsers");
+    tree = radixInsert(tree, "GET", "/:id", "showUser");
+    tree = radixInsert(tree, "GET", "/*", "serveAsset");
+    expectInt("radixInsert increments route count", json.objectGetInt(tree, "route_count"), 3);
+    expectInt("radix route list tracks inserted entries", len(json.objectGetArray(tree, "routes")), 3);
+
+    let routes = json.objectGetArray(tree, "routes");
+    let firstRoute = routes[0];
+    expectString("first route keeps normalized path", json.objectGetString(firstRoute, "path"), "users");
+    expectString("first route keeps method", json.objectGetString(firstRoute, "method"), "GET");
+    expectString("first route keeps handler", json.objectGetString(firstRoute, "handler"), "listUsers");
+
+    let staticResult = radixSearch(tree, "GET", "/users");
+    expectTrue("static route matches", json.objectGetBool(staticResult, "matched"));
+    expectString("static route keeps handler", json.objectGetString(staticResult, "handler"), "listUsers");
+
+    let userResult = radixSearch(tree, "GET", "/42");
+    expectTrue("param route matches", json.objectGetBool(userResult, "matched"));
+    expectString("param route keeps handler", json.objectGetString(userResult, "handler"), "showUser");
+    expectString("param route exposes params object", json.nodeType(json.objectGet(userResult, "params")), "object");
+    expectString("param route exposes param_names array", json.nodeType(json.objectGet(userResult, "param_names")), "array");
+    expectString("param route captures id", json.getValueAtString(userResult, "params.id"), "42");
+    expectString("param_names keeps inserted key", json.getValueAtString(userResult, "param_names[0]"), "id");
+
+    let wildcardResult = radixSearch(tree, "GET", "/js/app.js");
+    expectTrue("wildcard route matches", json.objectGetBool(wildcardResult, "matched"));
+    expectString("wildcard route keeps handler", json.objectGetString(wildcardResult, "handler"), "serveAsset");
+    expectString("wildcard route captures tail", json.getValueAtString(wildcardResult, "params.*"), "js/app.js");
+
+    let namedTree = radixTreeNew();
+    let namedTree2 = radixInsert(namedTree, "GET", "/public/*path", "serveNamedAsset");
+    let namedRoutes = json.objectGetArray(namedTree2, "routes");
+    expectString("named wildcard keeps param name", json.objectGetString(namedRoutes[0], "param_name"), "path");
+    let namedWildcardResult = radixSearch(namedTree2, "GET", "/public/css/site.css");
+    expectTrue("named wildcard route matches", json.objectGetBool(namedWildcardResult, "matched"));
+    expectString("named wildcard route keeps handler", json.objectGetString(namedWildcardResult, "handler"), "serveNamedAsset");
+    expectString("named wildcard captures tail", json.getValueAtString(namedWildcardResult, "params.path"), "css/site.css");
+
+    let missResult = radixSearch(tree, "POST", "/users");
+    expectTrue("method mismatch returns miss", !json.objectGetBool(missResult, "matched"));
+    return 0;
+}

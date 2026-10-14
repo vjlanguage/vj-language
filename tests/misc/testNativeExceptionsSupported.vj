@@ -1,0 +1,13 @@
+func main() -> int {
+    let mut caught = false;
+    try {
+        throw "native exception capability probe";
+    }
+    catch(error) {
+        assert(error == "native exception capability probe",
+               "native exception catch preserves the thrown value")
+        caught = true;
+    }
+    assert(caught, "native exception capability is supported")
+    return 0;
+}

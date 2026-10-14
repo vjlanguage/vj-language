@@ -1,0 +1,6 @@
+activity consumeAny(value: any) effect external;
+
+func release() {
+    input value: any;
+    consumeAny(value);
+}

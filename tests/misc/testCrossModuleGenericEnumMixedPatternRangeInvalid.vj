@@ -1,0 +1,19 @@
+import { ImportedEnvelope, ImportedLeaf, ImportedPayload } from "./genericEnumInlineMatchHelper"
+
+func main() -> int {
+    let lower = 4;
+    let nested = ImportedEnvelope::Nested(
+        ImportedLeaf::Value(
+            ImportedPayload { value: 5, items: [4, 8, 9] }
+        )
+    );
+    let score = match nested {
+        ImportedEnvelope::Nested(
+            ImportedLeaf::Value({ value: lower..=6, items: [head | 4, ...tail] })
+        ) => head + len(tail),
+        _ => 0,
+    };
+    return score;
+}
+
+main();

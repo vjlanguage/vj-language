@@ -1,0 +1,16 @@
+import { ImportedBox, makeImportedBox } from "./namedTypePatternCrossModuleGenericStructHelper"
+
+func classify(value: ImportedBox<int>) -> int {
+    return match value {
+        ImportedBox(box) => box.value + 1,
+        _ => 0,
+    }
+}
+
+func main() -> int {
+    assert(classify(makeImportedBox()) == 42,
+           "cross-module generic struct named type-pattern mismatch")
+    return 0
+}
+
+main()

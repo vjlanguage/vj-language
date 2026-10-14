@@ -1,0 +1,7 @@
+export struct Response {
+    value: int
+}
+
+export func makeResponse(value: int) -> Response {
+    return Response { value: value }
+}

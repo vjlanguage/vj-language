@@ -1,0 +1,3 @@
+export func sourceValue() -> int {
+    return 7;
+}

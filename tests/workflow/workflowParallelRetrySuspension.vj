@@ -1,0 +1,11 @@
+activity explode() effect external;
+
+activity prepare() effect external;
+
+func release() {
+    parallel:
+        retry max 2:
+            wait for "approval";
+            explode();
+        prepare();
+}

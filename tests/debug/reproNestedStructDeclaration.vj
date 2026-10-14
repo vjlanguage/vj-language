@@ -1,0 +1,12 @@
+// Reproduction for declaration ownership inside a function block.
+// The parser currently returns the struct declaration as a raw ASTDecl where
+// the block requires an ASTStmt. The macro traversal then rejects the node.
+func outer() -> int {
+    struct Inner { value: int }
+    let item: Inner = Inner { value: 7 }
+    return item.value
+}
+
+func main() -> int {
+    return outer()
+}

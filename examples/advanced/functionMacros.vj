@@ -1,0 +1,214 @@
+// VJ Language - Function-like Macros Example
+// Demonstrates advanced preprocessor features with parameterized macros
+
+// Basic arithmetic macros
+#define SQUARE(x) ((x) * (x))
+#define DOUBLE(x) ((x) * 2)
+#define TRIPLE(x) ((x) * 3)
+
+// Min/max macros
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+#define CLAMP(x, min, max) ((x) < (min) ? (min) : ((x) > (max) ? (max) : (x)))
+
+// Array operations
+#define ARRAY_SIZE(arr) (sizeof(arr) / sizeof((arr)[0]))
+#define ARRAY_LAST(arr) (arr[ARRAY_SIZE(arr) - 1])
+
+// Type conversion and casting
+#define TO_INT(x) ((int)(x))
+#define TO_FLOAT(x) ((float)(x))
+#define CAST(type, val) ((type)(val))
+
+// Comparison macros
+#define IN_RANGE(x, low, high) ((x) >= (low) && (x) <= (high))
+#define IS_EVEN(x) (((x) % 2) == 0)
+#define IS_ODD(x) (((x) % 2) != 0)
+#define IS_POSITIVE(x) ((x) > 0)
+#define IS_NEGATIVE(x) ((x) < 0)
+
+// Bit manipulation
+#define BIT_SET(val, bit) ((val) | (1 << (bit)))
+#define BIT_CLEAR(val, bit) ((val) & ~(1 << (bit)))
+#define BIT_TOGGLE(val, bit) ((val) ^ (1 << (bit)))
+#define BIT_CHECK(val, bit) (((val) >> (bit)) & 1)
+
+// String macros
+#define STRINGIFY(x) #x
+#define CONCAT(a, b) a ## b
+
+// Debug macros with line information
+#define DEBUG_PRINT(msg) println("[DEBUG:" + __FILE__ + ":" + __LINE__ + "] " + msg)
+#define TRACE(func) println("[TRACE] Entering " + #func + " at line " + __LINE__)
+
+// Conditional compilation with function-like macros
+#if DEBUG
+    #define LOG(level, msg) _log_impl(level, msg, __FILE__, __LINE__)
+    #define ASSERT_RANGE(x, low, high) if (!IN_RANGE(x, low, high)) { \
+        _panic("Range assertion failed: " + #x + " not in [" + #low + ", " + #high + "]", \
+               __FILE__, __LINE__); \
+    }
+#else
+    #define LOG(level, msg) /* nothing */
+    #define ASSERT_RANGE(x, low, high) /* nothing */
+#endif
+
+// Mathematical utilities
+#define ABS(x) ((x) < 0 ? -(x) : (x))
+#define SIGN(x) ((x) > 0 ? 1 : ((x) < 0 ? -1 : 0))
+#define LERP(a, b, t) ((a) + ((b) - (a)) * (t))
+
+// Memory alignment
+#define ALIGN_UP(x, align) (((x) + (align) - 1) & ~((align) - 1))
+#define ALIGN_DOWN(x, align) ((x) & ~((align) - 1))
+#define IS_ALIGNED(x, align) (((x) & ((align) - 1)) == 0)
+
+// Container helpers
+#define FOR_EACH(item, array) for (let item in array)
+#define SWAP(a, b) { let _tmp = a; a = b; b = _tmp; }
+
+// Examples demonstrating function-like macros
+fn testArithmeticMacros() {
+    println("\n=== Arithmetic Macros ===");
+    
+    let x = 5;
+    println("x = " + x);
+    println("SQUARE(x) = " + SQUARE(x));  // 25
+    println("DOUBLE(x) = " + DOUBLE(x));  // 10
+    println("TRIPLE(x) = " + TRIPLE(x));  // 15
+    
+    // Macro expansion with expressions
+    println("SQUARE(2 + 3) = " + SQUARE(2 + 3));  // ((2 + 3) * (2 + 3)) = 25
+}
+
+fn testMinmaxMacros() {
+    println("\n=== Min/Max Macros ===");
+    
+    let a = 10;
+    let b = 20;
+    println("a = " + a + ", b = " + b);
+    println("MAX(a, b) = " + MAX(a, b));  // 20
+    println("MIN(a, b) = " + MIN(a, b));  // 10
+    
+    let value = 150;
+    println("CLAMP(" + value + ", 0, 100) = " + CLAMP(value, 0, 100));  // 100
+    
+    value = -50;
+    println("CLAMP(" + value + ", 0, 100) = " + CLAMP(value, 0, 100));  // 0
+    
+    value = 50;
+    println("CLAMP(" + value + ", 0, 100) = " + CLAMP(value, 0, 100));  // 50
+}
+
+fn testComparisonMacros() {
+    println("\n=== Comparison Macros ===");
+    
+    let num = 42;
+    println("num = " + num);
+    println("IN_RANGE(num, 0, 100) = " + IN_RANGE(num, 0, 100));  // true
+    println("IS_EVEN(num) = " + IS_EVEN(num));  // true
+    println("IS_ODD(num) = " + IS_ODD(num));    // false
+    println("IS_POSITIVE(num) = " + IS_POSITIVE(num));  // true
+    
+    let neg = -15;
+    println("\nneg = " + neg);
+    println("IS_NEGATIVE(neg) = " + IS_NEGATIVE(neg));  // true
+    println("IS_ODD(neg) = " + IS_ODD(neg));  // true
+}
+
+fn testBitMacros() {
+    println("\n=== Bit Manipulation Macros ===");
+    
+    mut flags = 0b00000000;
+    println("Initial flags: " + flags);
+    
+    flags = BIT_SET(flags, 0);
+    println("After BIT_SET(flags, 0): " + flags);  // 0b00000001
+    
+    flags = BIT_SET(flags, 3);
+    println("After BIT_SET(flags, 3): " + flags);  // 0b00001001
+    
+    println("BIT_CHECK(flags, 0): " + BIT_CHECK(flags, 0));  // 1
+    println("BIT_CHECK(flags, 1): " + BIT_CHECK(flags, 1));  // 0
+    println("BIT_CHECK(flags, 3): " + BIT_CHECK(flags, 3));  // 1
+    
+    flags = BIT_CLEAR(flags, 0);
+    println("After BIT_CLEAR(flags, 0): " + flags);  // 0b00001000
+    
+    flags = BIT_TOGGLE(flags, 3);
+    println("After BIT_TOGGLE(flags, 3): " + flags);  // 0b00000000
+}
+
+fn testMathMacros() {
+    println("\n=== Mathematical Macros ===");
+    
+    let negNum = -42;
+    println("ABS(" + negNum + ") = " + ABS(negNum));  // 42
+    println("SIGN(" + negNum + ") = " + SIGN(negNum));  // -1
+    println("SIGN(0) = " + SIGN(0));  // 0
+    println("SIGN(42) = " + SIGN(42));  // 1
+    
+    println("\nLinear interpolation:");
+    let start = 0.0;
+    let end = 100.0;
+    println("LERP(" + start + ", " + end + ", 0.5) = " + LERP(start, end, 0.5));  // 50.0
+    println("LERP(" + start + ", " + end + ", 0.25) = " + LERP(start, end, 0.25));  // 25.0
+}
+
+fn testAlignmentMacros() {
+    println("\n=== Memory Alignment Macros ===");
+    
+    let addr = 17;
+    let align = 8;
+    println("Address: " + addr + ", Alignment: " + align);
+    println("ALIGN_UP(" + addr + ", " + align + ") = " + ALIGN_UP(addr, align));    // 24
+    println("ALIGN_DOWN(" + addr + ", " + align + ") = " + ALIGN_DOWN(addr, align));  // 16
+    println("IS_ALIGNED(16, 8) = " + IS_ALIGNED(16, 8));  // true
+    println("IS_ALIGNED(17, 8) = " + IS_ALIGNED(17, 8));  // false
+}
+
+fn complexMacroExample() {
+    println("\n=== Complex Macro Example ===");
+    
+    // Combining multiple macros
+    let a = 10;
+    let b = 20;
+    let c = 15;
+    
+    // Find the range of three numbers
+    let minVal = MIN(MIN(a, b), c);
+    let maxVal = MAX(MAX(a, b), c);
+    
+    println("Values: a=" + a + ", b=" + b + ", c=" + c);
+    println("MIN of all: " + minVal);
+    println("MAX of all: " + maxVal);
+    
+    // Use multiple macros in one expression
+    let result = CLAMP(SQUARE(5), 0, 30);
+    println("CLAMP(SQUARE(5), 0, 30) = " + result);  // 25
+}
+
+fn main() {
+    println("=== Function-like Macros Demo ===");
+    println("This demonstrates advanced preprocessor features");
+    println("with parameterized macros in VJ language.");
+    
+    testArithmeticMacros();
+    testMinmaxMacros();
+    testComparisonMacros();
+    testBitMacros();
+    testMathMacros();
+    testAlignmentMacros();
+    complexMacroExample();
+    
+    println("\n=== Compilation Info ===");
+    println("File: " + __FILE__);
+    println("Compiled: " + __DATE__ + " at " + __TIME__);
+    
+    #if DEBUG
+        println("Build: DEBUG");
+        println("Debug macros are enabled");
+    #else
+        println("Build: RELEASE");
+    #endif
+}

@@ -1,0 +1,25 @@
+func chooseValue(seed: int) -> int {
+    if seed > 0 {
+        let selected = seed + 2;
+        return selected;
+    } else {
+        return 0;
+    }
+}
+
+func chooseValues(seed: int) -> [int] {
+    if seed == 0 {
+        return [0, 1];
+    }
+    return [seed, seed + 1];
+}
+
+func main() -> int {
+    let positive = comptime chooseValue(40);
+    let zero = comptime chooseValue(0);
+    let values = comptime chooseValues(0);
+    assert(positive == 42, "comptime if selects the true branch");
+    assert(zero == 0, "comptime if selects the else branch");
+    assert(values[1] == 1, "comptime if returns aggregate branch values");
+    return 0;
+}

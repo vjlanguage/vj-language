@@ -1,0 +1,12 @@
+#define ENABLE_LANGUAGE_MACROS 1
+#define APPLY_TWICE(value) @twice(value)
+
+#if ENABLE_LANGUAGE_MACROS
+macro twice(value) { value + value }
+#endif
+
+func main() -> int {
+    let result = APPLY_TWICE(21)
+    assert(result == 42, "preprocessor output must enter language macro expansion")
+    return 0
+}

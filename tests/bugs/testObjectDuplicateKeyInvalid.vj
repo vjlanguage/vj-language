@@ -1,0 +1,7 @@
+func main() -> int {
+    let invalid = {
+        name: "first",
+        name: "second",
+    }
+    return 0
+}

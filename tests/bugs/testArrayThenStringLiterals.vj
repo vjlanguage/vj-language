@@ -1,0 +1,32 @@
+/// Regression: array literals before later string work must not poison the
+/// compiler or runtime state for subsequent expressions.
+
+func main() -> int {
+    let numbers = [1, 2, 3, 4, 5];
+    let primes = [2, 3, 5, 7, 11];
+    let pair = [10, 20];
+
+    let greeting = "Hello, World!";
+    let name = "Alice";
+    let message = "Hello, " + name + "!";
+
+    let first = "Hello";
+    let second = "World";
+    let combined = first + " " + second;
+
+    let word1 = "VJ";
+    let word2 = "is";
+    let word3 = "awesome";
+    let sentence = word1 + " " + word2 + " " + word3 + "!";
+
+    assert(numbers[0] == 1);
+    assert(numbers[4] == 5);
+    assert(primes[4] == 11);
+    assert(pair[1] == 20);
+    assert(greeting == "Hello, World!");
+    assert(message == "Hello, Alice!");
+    assert(combined == "Hello World");
+    assert(sentence == "VJ is awesome!");
+
+    return 0;
+}

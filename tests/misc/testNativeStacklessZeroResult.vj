@@ -1,0 +1,22 @@
+/// Native regression for preserving a typed zero across a stackless await.
+
+import eventLoop from "std.eventLoop";
+import promise from "std.promise";
+import task from "std.task";
+
+async func zeroResultProbe() -> int {
+    let pending: any = task.timer(0);
+    let valueAny: any = await pending;
+    let value = valueAny as int;
+    task.close(pending);
+    return 0;
+}
+
+func main() -> int {
+    let result = zeroResultProbe();
+    eventLoop.drainUntilIdle();
+    assert(promise.state(result) == "fulfilled", "zero result probe must fulfill");
+    assert((promise.result(result) as int) == 0, "typed zero must survive stackless await");
+    println("NATIVE_STACKLESS_ZERO_RESULT_OK");
+    return 0;
+}

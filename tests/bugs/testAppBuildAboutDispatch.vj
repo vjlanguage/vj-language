@@ -1,0 +1,44 @@
+import net from "std/net";
+import string from "std/string";
+import { App, createApp, setViewCacheEnabled, setViewExtension, setViewsDir } from "vj-express/app";
+import { dispatchRequest } from "vj-express/appServer";
+import { enableLogger, useErrorMiddleware } from "vj-express/appRoutes";
+import { enableSecurityHeaders, setContentSecurityPolicy, formatError } from "vj-express/appSupport";
+import { HttpError } from "vj-express/middlewareCore";
+import { Request } from "vj-express/request";
+import { Response, sendJson, setStatus } from "vj-express/response";
+import { BlogConfig, configFromRoot } from "vjblog/config/app";
+import { registerRoutesWithMediaRoot } from "vjblog/config/routes";
+
+func blogErrorHandler(err: HttpError, req: Request, res: Response) -> void {
+    let _ = req.path;
+    let failure = setStatus(res, err.status);
+    let _ = sendJson(failure, formatError(createApp(), err));
+}
+
+func buildApp(config: BlogConfig) -> App {
+    let app = createApp();
+    let withViews = setViewsDir(app, config.viewsDir);
+    let withExtension = setViewExtension(withViews, config.viewExtension);
+    let withCache = setViewCacheEnabled(withExtension, config.env == "production");
+    let withLogging = enableLogger(withCache);
+    let withSecurity = enableSecurityHeaders(withLogging);
+    let withCsp = setContentSecurityPolicy(withSecurity, "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;");
+    let withErrors = useErrorMiddleware(withCsp, blogErrorHandler);
+    return registerRoutesWithMediaRoot(withErrors, config.mediaDir);
+}
+
+func assertContains(body: string, needle: string, label: string) -> void {
+    assert(string.indexOf(body, needle) >= 0, label);
+}
+
+func main() -> int {
+    let config = configFromRoot("/Users/linkworld01/lab/vj/vjblog");
+    let app = buildApp(config);
+    assert(dispatchRequest(app, "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"/about\",\"body\":\"\",\"headers\":{},\"conn_id\":931,\"server_id\":931}"), "dispatch /about succeeds through app.vj buildApp");
+    let aboutHeaders = net.responseHeaders(931, 931);
+    let aboutBody = net.responseBody(931, 931);
+    assertContains(aboutHeaders, "text/html; charset=utf-8", "buildApp dispatch /about keeps html content type");
+    assertContains(aboutBody, "About | VJ Blog", "buildApp dispatch /about keeps about title");
+    return 0;
+}

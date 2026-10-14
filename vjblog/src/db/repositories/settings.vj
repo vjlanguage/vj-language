@@ -1,0 +1,292 @@
+import db from "std.db";
+import string from "std.string";
+
+export struct BaselineSettings {
+    siteTitle: string,
+    siteTagline: string,
+    siteDescription: string,
+    siteFooterText: string,
+    siteAboutUrl: string,
+    siteGithubUrl: string,
+    siteXUrl: string,
+    siteLogoMediaId: string,
+    siteFaviconMediaId: string,
+    siteLogoStoragePath: string,
+    siteFaviconStoragePath: string,
+    publicTheme: string
+}
+
+export struct PublicMetadata {
+    siteTitle: string,
+    siteTagline: string,
+    siteDescription: string,
+    siteAboutUrl: string,
+    siteGithubUrl: string,
+    siteXUrl: string
+}
+
+func typedBaselineDefaults() -> BaselineSettings {
+    return BaselineSettings {
+        siteTitle: "VJ Blog",
+        siteTagline: "A real blog and CMS built on the VJ Language.",
+        siteDescription: "VJ Blog is the reference blog and CMS product for the VJ Language.",
+        siteFooterText: "Built with the VJ Language for a real publishing workflow.",
+        siteAboutUrl: "/about",
+        siteGithubUrl: "",
+        siteXUrl: "",
+        siteLogoMediaId: "0",
+        siteFaviconMediaId: "0",
+        siteLogoStoragePath: "",
+        siteFaviconStoragePath: "",
+        publicTheme: "default",
+    };
+}
+
+func baselineValue(siteTitle: string, siteTagline: string, siteDescription: string, siteFooterText: string, siteAboutUrl: string, siteGithubUrl: string, siteXUrl: string, siteLogoMediaId: string, siteFaviconMediaId: string, publicTheme: string) -> object {
+    return {
+        site_title: siteTitle,
+        site_tagline: siteTagline,
+        site_description: siteDescription,
+        site_footer_text: siteFooterText,
+        site_about_url: siteAboutUrl,
+        site_github_url: siteGithubUrl,
+        site_x_url: siteXUrl,
+        site_logo_media_id: siteLogoMediaId,
+        site_favicon_media_id: siteFaviconMediaId,
+        site_logo_storage_path: "",
+        site_favicon_storage_path: "",
+        public_theme: publicTheme,
+    };
+}
+
+func mediaStoragePath(conn: int, mediaId: string) -> string {
+    let trimmed = string.trim(mediaId);
+    if string.len(trimmed) == 0 || trimmed == "0" {
+        return "";
+    }
+    let rows = db.query(conn, string.concat("SELECT storage_path FROM media WHERE id = ", trimmed));
+    if rows == -1 {
+        return "";
+    }
+    mut path = "";
+    if db.next(rows) {
+        path = db.getStr(rows, 0);
+    }
+    db.resultFree(rows);
+    return path;
+}
+
+export func baselineDefaults() -> object {
+    return baselineValue(
+        "VJ Blog",
+        "A real blog and CMS built on the VJ Language.",
+        "VJ Blog is the reference blog and CMS product for the VJ Language.",
+        "Built with the VJ Language for a real publishing workflow.",
+        "/about",
+        "",
+        "",
+        "0",
+        "0",
+        "default"
+    );
+}
+
+func writeKey(conn: int, key: string, value: string) -> bool {
+    return db.execParams(conn,
+        "INSERT INTO site_settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) " +
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP",
+        [key, value]
+    ) >= 0;
+}
+
+export func loadBaseline(dbUrl: string) -> object {
+    let defaults = baselineDefaults();
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return defaults;
+    }
+
+    let rows = db.query(conn,
+        "SELECT key, value FROM site_settings " +
+        "WHERE key IN ('site_title','site_tagline','site_description','site_footer_text','site_about_url','site_github_url','site_x_url','site_logo_media_id','site_favicon_media_id','public_theme') " +
+        "ORDER BY key"
+    );
+    if rows == -1 {
+        db.close(conn);
+        return defaults;
+    }
+
+    mut siteTitle = defaults.site_title ?? "";
+    mut siteTagline = defaults.site_tagline ?? "";
+    mut siteDescription = defaults.site_description ?? "";
+    mut siteFooterText = defaults.site_footer_text ?? "";
+    mut siteAboutUrl = defaults.site_about_url ?? "";
+    mut siteGithubUrl = defaults.site_github_url ?? "";
+    mut siteXUrl = defaults.site_x_url ?? "";
+    mut siteLogoMediaId = defaults.site_logo_media_id ?? "";
+    mut siteFaviconMediaId = defaults.site_favicon_media_id ?? "";
+    mut publicTheme = defaults.public_theme ?? "";
+    while db.next(rows) {
+        let key = db.getStr(rows, 0);
+        let value = db.getStr(rows, 1);
+        if key == "site_title" {
+            siteTitle = value;
+        } else if key == "site_tagline" {
+            siteTagline = value;
+        } else if key == "site_description" {
+            siteDescription = value;
+        } else if key == "site_footer_text" {
+            siteFooterText = value;
+        } else if key == "site_about_url" {
+            siteAboutUrl = value;
+        } else if key == "site_github_url" {
+            siteGithubUrl = value;
+        } else if key == "site_x_url" {
+            siteXUrl = value;
+        } else if key == "site_logo_media_id" {
+            siteLogoMediaId = value;
+        } else if key == "site_favicon_media_id" {
+            siteFaviconMediaId = value;
+        } else if key == "public_theme" {
+            publicTheme = value;
+        }
+    }
+    let siteLogoStoragePath = mediaStoragePath(conn, siteLogoMediaId);
+    let siteFaviconStoragePath = mediaStoragePath(conn, siteFaviconMediaId);
+    db.resultFree(rows);
+    db.close(conn);
+    return {
+        site_title: siteTitle,
+        site_tagline: siteTagline,
+        site_description: siteDescription,
+        site_footer_text: siteFooterText,
+        site_about_url: siteAboutUrl,
+        site_github_url: siteGithubUrl,
+        site_x_url: siteXUrl,
+        site_logo_media_id: siteLogoMediaId,
+        site_favicon_media_id: siteFaviconMediaId,
+        site_logo_storage_path: siteLogoStoragePath,
+        site_favicon_storage_path: siteFaviconStoragePath,
+        public_theme: publicTheme,
+    };
+}
+
+export func loadBaselineTyped(dbUrl: string) -> BaselineSettings {
+    let defaults = typedBaselineDefaults();
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return defaults;
+    }
+
+    let rows = db.query(conn,
+        "SELECT key, value FROM site_settings " +
+        "WHERE key IN ('site_title','site_tagline','site_description','site_footer_text','site_about_url','site_github_url','site_x_url','site_logo_media_id','site_favicon_media_id','public_theme') " +
+        "ORDER BY key"
+    );
+    if rows == -1 {
+        db.close(conn);
+        return defaults;
+    }
+
+    mut result = defaults;
+    while db.next(rows) {
+        let key = db.getStr(rows, 0);
+        let value = db.getStr(rows, 1);
+        if key == "site_title" { result.siteTitle = value;
+        } else if key == "site_tagline" { result.siteTagline = value;
+        } else if key == "site_description" { result.siteDescription = value;
+        } else if key == "site_footer_text" { result.siteFooterText = value;
+        } else if key == "site_about_url" { result.siteAboutUrl = value;
+        } else if key == "site_github_url" { result.siteGithubUrl = value;
+        } else if key == "site_x_url" { result.siteXUrl = value;
+        } else if key == "site_logo_media_id" { result.siteLogoMediaId = value;
+        } else if key == "site_favicon_media_id" { result.siteFaviconMediaId = value;
+        } else if key == "public_theme" { result.publicTheme = value; }
+    }
+    result.siteLogoStoragePath = mediaStoragePath(conn, result.siteLogoMediaId);
+    result.siteFaviconStoragePath = mediaStoragePath(conn, result.siteFaviconMediaId);
+    db.resultFree(rows);
+    db.close(conn);
+    return result;
+}
+
+export async func loadPublicMetadataAsync(dbUrl: string) -> PublicMetadata {
+    let defaults = baselineDefaults();
+    let sql = "SELECT key, value FROM site_settings WHERE key IN ('site_title','site_tagline','site_description','site_about_url','site_github_url','site_x_url') ORDER BY key";
+    // URL-backed async queries acquire the pool connection on the worker
+    // boundary. Calling db.connect() here would synchronously acquire a pooled
+    // connection on the listener owner and can deadlock the event loop when
+    // several async requests are already holding worker leases.
+    let queryTask: any = db.queryUrlAsync(dbUrl, sql);
+    let rowsValue: any = await queryTask;
+    let rows = rowsValue as int;
+    if rows == -1 {
+        return PublicMetadata {
+            siteTitle: defaults.site_title ?? "",
+            siteTagline: defaults.site_tagline ?? "",
+            siteDescription: defaults.site_description ?? "",
+            siteAboutUrl: defaults.site_about_url ?? "",
+            siteGithubUrl: defaults.site_github_url ?? "",
+            siteXUrl: defaults.site_x_url ?? ""
+        };
+    }
+    mut siteTitle = defaults.site_title ?? "";
+    mut siteTagline = defaults.site_tagline ?? "";
+    mut siteDescription = defaults.site_description ?? "";
+    mut siteAboutUrl = defaults.site_about_url ?? "";
+    mut siteGithubUrl = defaults.site_github_url ?? "";
+    mut siteXUrl = defaults.site_x_url ?? "";
+    while db.next(rows) {
+        let key = db.getStr(rows, 0);
+        let value = db.getStr(rows, 1);
+        if key == "site_title" { siteTitle = value;
+        } else if key == "site_tagline" { siteTagline = value;
+        } else if key == "site_description" { siteDescription = value;
+        } else if key == "site_about_url" { siteAboutUrl = value;
+        } else if key == "site_github_url" { siteGithubUrl = value;
+        } else if key == "site_x_url" { siteXUrl = value; }
+    }
+    db.resultFree(rows);
+    return PublicMetadata {
+        siteTitle: siteTitle,
+        siteTagline: siteTagline,
+        siteDescription: siteDescription,
+        siteAboutUrl: siteAboutUrl,
+        siteGithubUrl: siteGithubUrl,
+        siteXUrl: siteXUrl
+    };
+}
+
+export func siteTitle(dbUrl: string, fallback: string) -> string {
+    let settings = loadBaseline(dbUrl);
+    let value = string.trim(settings.site_title ?? "");
+    if string.len(value) == 0 {
+        return fallback;
+    }
+    return value;
+}
+
+export func updateBaseline(dbUrl: string, siteTitle: string, siteTagline: string, siteDescription: string, siteFooterText: string, siteAboutUrl: string, siteGithubUrl: string, siteXUrl: string, siteLogoMediaId: string, siteFaviconMediaId: string, publicTheme: string) -> bool {
+    let trimmedTitle = string.trim(siteTitle);
+    if string.len(trimmedTitle) == 0 {
+        return false;
+    }
+
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+
+    let okTitle = writeKey(conn, "site_title", trimmedTitle);
+    let okTagline = writeKey(conn, "site_tagline", siteTagline);
+    let okDescription = writeKey(conn, "site_description", siteDescription);
+    let okFooterText = writeKey(conn, "site_footer_text", siteFooterText);
+    let okAboutUrl = writeKey(conn, "site_about_url", siteAboutUrl);
+    let okGithubUrl = writeKey(conn, "site_github_url", siteGithubUrl);
+    let okXUrl = writeKey(conn, "site_x_url", siteXUrl);
+    let okLogoMediaId = writeKey(conn, "site_logo_media_id", siteLogoMediaId);
+    let okFaviconMediaId = writeKey(conn, "site_favicon_media_id", siteFaviconMediaId);
+    let okPublicTheme = writeKey(conn, "public_theme", publicTheme);
+    db.close(conn);
+    return okTitle && okTagline && okDescription && okFooterText && okAboutUrl && okGithubUrl && okXUrl && okLogoMediaId && okFaviconMediaId && okPublicTheme;
+}

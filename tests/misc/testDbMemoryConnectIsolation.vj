@@ -1,0 +1,26 @@
+/// Private sqlite::memory: connections must not reuse schema across close.
+import db from "std.db"
+
+func main() -> int {
+    let first = db.connect("sqlite::memory:")
+    assert(first >= 0, "first memory connection opens")
+    assert(db.exec(first, "CREATE TABLE users (id INTEGER)") >= 0,
+           "first memory connection creates schema")
+    assert(db.exec(first, "INSERT INTO users VALUES (1)") >= 0,
+           "first memory connection inserts")
+    assert(db.close(first), "first memory connection closes")
+
+    let second = db.connect("sqlite::memory:")
+    assert(second >= 0, "second memory connection opens")
+    assert(db.exec(second, "CREATE TABLE users (id INTEGER)") >= 0,
+           "second memory connection starts empty (no pooled schema leak)")
+    let rows = db.query(second, "SELECT COUNT(*) FROM users")
+    assert(rows >= 0, "second memory connection query opens")
+    assert(db.next(rows), "second memory connection has a count row")
+    assert(db.getInt(rows, 0) == 0, "second memory connection has zero rows")
+    db.resultFree(rows)
+    assert(db.close(second), "second memory connection closes")
+    return 0
+}
+
+main()

@@ -1,0 +1,14 @@
+struct NullableValue {
+    value: int,
+
+    func operator+(self: NullableValue, other: NullableValue) -> NullableValue {
+        return other
+    }
+}
+
+func main() -> int {
+    let left: NullableValue? = NullableValue { value: 1 }
+    let right = NullableValue { value: 2 }
+    let invalid = left + right
+    return invalid.value
+}

@@ -1,0 +1,8 @@
+#define twice 99
+macro twice(value) { value + value }
+
+func main() -> int {
+    assert(@twice(21) == 42,
+           "preprocessor macro name collision preserves language macro expansion")
+    return 0
+}

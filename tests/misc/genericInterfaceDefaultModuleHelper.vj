@@ -1,0 +1,7 @@
+interface Comparable {
+    func compare(other: Comparable) -> int;
+}
+
+export interface ImportedContract<T: Comparable = int, U = string> {
+    func accept(value: T) -> U;
+}

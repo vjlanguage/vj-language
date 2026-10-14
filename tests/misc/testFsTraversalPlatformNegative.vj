@@ -1,0 +1,120 @@
+import fs from "std.fs"
+import path from "std.path"
+
+/// Lexical traversal distinctions: normalize/join/startsWith are not
+/// filesystem-aware containment. resolveWithin remains a deferred owner API.
+func assertLexicalTraversal() {
+    assert(path.normalize("/a/../../b") == "/b", "absolute normalize must clamp at root")
+    assert(path.normalize("../../escape") == "../../escape",
+           "relative leading parents must remain after normalize")
+    assert(path.join("/srv/app", "/etc/passwd") == "/etc/passwd",
+           "absolute child must replace the base rather than nest under it")
+    assert(path.join("/srv/app", "../escape") == "/srv/app/../escape",
+           "join keeps parent segments until normalize is requested")
+    assert(path.normalize(path.join("/srv/app", "../escape")) == "/srv/escape",
+           "lexical normalize can leave the apparent root without a sandbox check")
+    assert(path.startsWith("/srv/app/file.txt", "/srv/app"),
+           "component-aware startsWith must accept a true child")
+    assert(!path.startsWith("/srv/app2/file.txt", "/srv/app"),
+           "component-aware startsWith must reject a sibling prefix")
+    // Raw startsWith still reports true for parent segments; callers must not
+    // treat that as containment. normalize reveals the escape.
+    assert(path.startsWith("/srv/app/../etc/passwd", "/srv/app"),
+           "raw startsWith is lexical and ignores parent-segment escape")
+    assert(path.normalize("/srv/app/../etc/passwd") == "/srv/etc/passwd",
+           "normalize after a parent segment leaves the apparent root")
+    assert(!path.startsWith(path.normalize("/srv/app/../etc/passwd"), "/srv/app"),
+           "normalized escape must fail a component-aware prefix check")
+}
+
+/// Platform-visible filesystem behavior on the current host.
+func assertPlatformFilesystem(tempRoot: string) {
+    assert(path.isAbsolute(tempRoot), "tempDir must return an absolute path")
+    assert(path.isAbsolute(fs.tempPath()), "tempPath must be absolute")
+    assert(fs.isDir(fs.tempPath()), "tempPath must name an existing directory")
+    assert(path.isAbsolute(fs.cwd()), "cwd must be absolute")
+
+    let alpha = path.join(tempRoot, "alpha.txt")
+    let beta = path.join(tempRoot, "beta.txt")
+    let nested = path.join(tempRoot, "nested")
+    assert(fs.mkdir(nested), "mkdir should create one directory")
+    assert(fs.write(alpha, "a\nb\nc"), "write must preserve exact bytes including newlines")
+    assert(fs.write(beta, "beta"), "write should create a second file")
+    assert(fs.read(alpha) == "a\nb\nc", "read must return exact written bytes")
+    assert(fs.fileSize(alpha) == 5, "fileSize must count exact bytes")
+
+    let names = fs.listDir(tempRoot)
+    assert(len(names) == 3, "listDir should return every immediate entry")
+    assert(names[0] == "alpha.txt", "listDir must use deterministic lexicographic order")
+    assert(names[1] == "beta.txt", "listDir must keep deterministic lexicographic order")
+    assert(names[2] == "nested", "listDir must exclude . and ..")
+    assert(fs.permissions(alpha) >= 0, "permissions must return a portable mask")
+}
+
+/// Negative filesystem and checked-error fixtures.
+func assertNegativeFilesystem(tempRoot: string) {
+    let missing = path.join(tempRoot, "missing.txt")
+    assert(!fs.exists(missing), "missing path must not exist")
+    assert(fs.read(missing) == "", "convenience read returns empty on failure")
+    assert(!fs.delete(missing), "convenience delete returns false on failure")
+    assert(len(fs.listDir(missing)) == 0, "convenience listDir returns [] on failure")
+
+    mut readCode = ""
+    try {
+        fs.readChecked(missing)
+        assert(false, "readChecked must throw for a missing file")
+    } catch (error) {
+        readCode = ((error as object).code) as string
+        assert(((error as object).domain) as string == "fs", "checked error domain must be fs")
+        assert(((error as object).operation) as string == "read", "checked error operation must be read")
+    }
+    assert(readCode == "notFound", "missing checked read must map to notFound")
+
+    let childFile = path.join(tempRoot, "keep.txt")
+    assert(fs.write(childFile, "keep"), "negative fixture needs a non-empty directory")
+    mut deleteCode = ""
+    try {
+        fs.deleteChecked(tempRoot)
+        assert(false, "deleteChecked must reject a non-empty directory")
+    } catch (error) {
+        deleteCode = ((error as object).code) as string
+        assert(((error as object).operation) as string == "delete",
+               "non-empty delete operation must remain delete")
+    }
+    assert(deleteCode == "notEmpty", "non-empty directory delete must map to notEmpty")
+
+    mut dirReadCode = ""
+    try {
+        fs.readChecked(tempRoot)
+        assert(false, "readChecked must reject a directory path")
+    } catch (error) {
+        dirReadCode = ((error as object).code) as string
+    }
+    assert(dirReadCode == "isDirectory" || dirReadCode == "permissionDenied" || dirReadCode == "io",
+           "directory read must remain a structured failure")
+
+    assert(fs.delete(childFile), "cleanup should remove the negative-fixture file")
+}
+
+func main() -> int {
+    assertLexicalTraversal()
+
+    let tempRoot = fs.tempDir("vj-fs-matrix-")
+    assert(tempRoot != "", "tempDir should create a unique directory")
+    assert(fs.isDir(tempRoot), "tempDir result should be a directory")
+
+    assertPlatformFilesystem(tempRoot)
+    assertNegativeFilesystem(tempRoot)
+
+    let names = fs.listDir(tempRoot)
+    for index in 0..len(names) {
+        let entry = path.join(tempRoot, names[index])
+        if fs.isFile(entry) {
+            assert(fs.delete(entry), "cleanup should remove temporary files")
+        } else if fs.isDir(entry) {
+            assert(fs.delete(entry), "cleanup should remove empty temporary directories")
+        }
+    }
+    assert(fs.delete(tempRoot), "cleanup should remove the temporary root")
+    return 0
+}

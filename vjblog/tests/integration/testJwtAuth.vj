@@ -1,0 +1,110 @@
+import crypto from "std.crypto";
+import json from "std.json";
+import string from "std.string";
+import { JwtConfig } from "vjblog/config/auth";
+import jwt from "vjblog/src/auth/jwt";
+
+func assertTrue(condition: bool, message: string) -> void {
+    if condition {
+        print(string.concat("[PASS] ", message));
+        return;
+    }
+    print(string.concat("[FAIL] ", message));
+}
+
+func main() {
+    let pair = crypto.ed25519KeypairHex();
+    let separator = string.indexOf(pair, "|");
+    let publicKey = string.substring(pair, 0, separator);
+    let privateKey = string.substring(pair, separator + 1, string.len(pair));
+    let config = JwtConfig {
+        algorithm: "EdDSA",
+        activeKid: "key-2026-01",
+        issuer: "https://example.test",
+        audience: "vjblog-api",
+        privateKeyHex: privateKey,
+        publicKeyHex: publicKey,
+        previousKid: "",
+        previousPublicKeyHex: "",
+        rotationStartedAt: 0,
+        accessTtlSeconds: 900,
+        refreshTtlSeconds: 2592000,
+        clockSkewSeconds: 30,
+        allowEphemeral: false
+    };
+
+    let now = 2000000000;
+    let token = jwt.issueAccessToken(config, 7, "admin", now);
+    assertTrue(string.len(token) > 0, "access JWT is issued");
+    assertTrue(crypto.jwtHeaderKid(token) == "key-2026-01", "access JWT carries the active key id");
+    let claims = json.parseObject(crypto.jwtPayloadJson(token));
+    assertTrue(json.objectGetStringDefault(claims, "iss", "") == "https://example.test" &&
+        json.objectGetStringDefault(claims, "sub", "") == "7" &&
+        json.objectGetStringDefault(claims, "aud", "") == "vjblog-api" &&
+        json.objectGetStringDefault(claims, "typ", "") == "access" &&
+        json.objectGetIntDefault(claims, "iat", 0) == now &&
+        json.objectGetIntDefault(claims, "nbf", 0) == now &&
+        json.objectGetIntDefault(claims, "exp", 0) == now + config.accessTtlSeconds &&
+        json.objectGetIntDefault(claims, "ver", -1) == 0 &&
+        string.len(json.objectGetStringDefault(claims, "jti", "")) > 0,
+        "access JWT carries the locked claims and server-generated jti");
+    let principal = jwt.validateAccessToken(config, token, now + 1);
+    assertTrue(json.objectGetBoolDefault(principal, "ok", false), "access JWT validates into a principal");
+    assertTrue(json.objectGetIntDefault(principal, "userId", 0) == 7 &&
+        json.objectGetStringDefault(principal, "role", "") == "admin" &&
+        json.objectGetIntDefault(principal, "authVersion", -1) == 0,
+        "principal identity and role are preserved");
+    assertTrue(!json.objectGetBoolDefault(jwt.validateAccessToken(config, token, now + 931), "ok", false), "expired access JWT is rejected");
+    assertTrue(json.objectGetStringDefault(jwt.validateAccessToken(config, "not-a-jwt", now), "code", "") == "kid", "malformed access JWT is rejected safely");
+    mut wrongAudience = config;
+    wrongAudience.audience = "other-api";
+    assertTrue(!json.objectGetBoolDefault(jwt.validateAccessToken(wrongAudience, token, now), "ok", false), "wrong audience access JWT is rejected");
+
+    let otherPair = crypto.ed25519KeypairHex();
+    let otherSeparator = string.indexOf(otherPair, "|");
+    mut wrongKey = config;
+    wrongKey.publicKeyHex = string.substring(otherPair, 0, otherSeparator);
+    assertTrue(!json.objectGetBoolDefault(jwt.validateAccessToken(wrongKey, token, now), "ok", false), "wrong verification key access JWT is rejected");
+
+    let altered = string.concat(string.substring(token, 0, string.len(token) - 1), "x");
+    assertTrue(!json.objectGetBoolDefault(jwt.validateAccessToken(config, altered, now), "ok", false), "altered access JWT signature is rejected");
+
+    let unknownKidHeader = { alg: "EdDSA", typ: "JWT", kid: "unknown-key" };
+    let unknownKidToken = crypto.jwtSignEddsa(config.privateKeyHex, json.stringify(claims), json.stringify(unknownKidHeader));
+    assertTrue(!json.objectGetBoolDefault(jwt.validateAccessToken(config, unknownKidToken, now), "ok", false), "unknown JWT key id is rejected");
+
+    let noneHeader = { alg: "none", typ: "JWT", kid: config.activeKid };
+    let noneToken = crypto.jwtSignEddsa(config.privateKeyHex, json.stringify(claims), json.stringify(noneHeader));
+    assertTrue(!json.objectGetBoolDefault(jwt.validateAccessToken(config, noneToken, now), "ok", false), "none algorithm is rejected even with a valid signature envelope");
+
+    mut substitutedClaims = claims;
+    substitutedClaims.role = "editor";
+    let substitutedToken = crypto.jwtSignEddsa(config.privateKeyHex, json.stringify(substitutedClaims), json.stringify(noneHeader));
+    assertTrue(!json.objectGetBoolDefault(jwt.validateAccessToken(config, substitutedToken, now), "ok", false), "claim substitution with an altered signing header is rejected");
+
+    let futureToken = jwt.issueAccessToken(config, 7, "admin", now + 100);
+    assertTrue(!json.objectGetBoolDefault(jwt.validateAccessToken(config, futureToken, now), "ok", false), "not-yet-valid access JWT is rejected");
+
+    let refreshPayload = {
+        iss: config.issuer,
+        sub: "7",
+        aud: config.audience,
+        iat: now,
+        nbf: now,
+        exp: now + config.accessTtlSeconds,
+        jti: crypto.uuid(),
+        role: "admin",
+        typ: "refresh"
+    };
+    let refreshHeader = { alg: "EdDSA", typ: "JWT", kid: config.activeKid };
+    let wrongTypeToken = crypto.jwtSignEddsa(config.privateKeyHex, json.stringify(refreshPayload), json.stringify(refreshHeader));
+    assertTrue(!json.objectGetBoolDefault(jwt.validateAccessToken(config, wrongTypeToken, now), "ok", false), "wrong token type is rejected");
+    mut malformedVersionPayload = json.parseObject(crypto.jwtPayloadJson(token));
+    malformedVersionPayload.ver = "invalid";
+    let malformedVersionToken = crypto.jwtSignEddsa(config.privateKeyHex, json.stringify(malformedVersionPayload), json.stringify(refreshHeader));
+    assertTrue(!json.objectGetBoolDefault(jwt.validateAccessToken(config, malformedVersionToken, now), "ok", false), "malformed authorization version is rejected");
+    assertTrue(string.len(jwt.newRefreshToken()) >= 63, "refresh token is opaque and high entropy");
+    assertTrue(string.len(jwt.newRefreshFamilyId()) > 0, "refresh family id is generated");
+}
+
+main();

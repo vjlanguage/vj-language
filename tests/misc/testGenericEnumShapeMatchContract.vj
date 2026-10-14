@@ -1,0 +1,22 @@
+import { ImportedShape, makePair, makeNamed } from "./genericEnumShapeHelper"
+
+func pairScore(shape: ImportedShape<int, string>) -> int {
+    return match shape {
+        ImportedShape::Pair(value, label) => value + len(label),
+        _ => 0
+    };
+}
+
+func namedScore(shape: ImportedShape<int, int>) -> int {
+    return match shape {
+        ImportedShape::Named { value, count } => value + count,
+        _ => 0
+    };
+}
+
+func main() -> int {
+    assert(pairScore(makePair()) == 11, "generic enum tuple payload mismatch");
+    let actualNamedScore = namedScore(makeNamed());
+    assert(actualNamedScore == 9, "generic enum struct payload mismatch");
+    return 0;
+}

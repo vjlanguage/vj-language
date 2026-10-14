@@ -1,0 +1,5 @@
+// Test that string + string works correctly
+func main() {
+    let greeting = "Hello" + " " + "World"
+    println(greeting)
+}

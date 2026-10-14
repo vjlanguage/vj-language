@@ -1,0 +1,20 @@
+struct Order {
+    id: int,
+}
+
+struct Envelope<T> {
+    value: T,
+    history: [T],
+}
+
+activity mapEnvelopeProjectionActivity(value: any) -> Envelope<Order> effect external;
+
+activity consumeEnvelopeHistoryId(value: int) effect external;
+
+func release() {
+    input position: int;
+    input historyPosition: string;
+    map item in records as envelopeValues:
+        mapEnvelopeProjectionActivity(item);
+    consumeEnvelopeHistoryId(envelopeValues[position].history[historyPosition].id);
+}

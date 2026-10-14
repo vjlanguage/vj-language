@@ -1,0 +1,41 @@
+// Test module dot notation access
+// This tests the new module.member syntax instead of module::member
+
+import math from "std.math"
+import strlib from "std.string"
+
+func main() {
+    // Test 1: Module dot access for constants
+    println("Test 1: Module dot access for constants");
+    print("PI = ");
+    println(str(math.PI));
+    
+    print("E = ");
+    println(str(math.E));
+    
+    // Test 2: Module dot access for math functions
+    println("\nTest 2: Module dot access for math functions");
+    let angle = math.PI / 2.0;
+    let sine = math.sin(angle);
+    print("sin(PI/2) = ");
+    println(str(sine));
+    
+    let root = math.sqrt(16.0);
+    print("sqrt(16) = ");
+    println(str(root));
+    
+    // Test 3: Chained module dot access
+    println("\nTest 3: Chained module dot access");
+    let result = math.sqrt(math.abs(-25.0));
+    print("sqrt(abs(-25)) = ");
+    println(str(result));
+    
+    // Test 4: Complex expression with module dot access
+    println("\nTest 4: Complex expressions");
+    let area = math.PI * math.pow(5.0, 2.0);
+    print("Circle area (r=5): ");
+    println(str(area));
+    
+    println("\n✅ All module dot notation tests passed!");
+    println("Note: stdlib io.print/println are stubs - use global print/println instead");
+}

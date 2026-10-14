@@ -1,0 +1,92 @@
+import json from "std.json"
+
+func readObject(config: any = { enabled: true, retries: 2 }) -> int {
+    let typedConfig: object = config as object
+    if (typedConfig.retries as int) == 2 {
+        return typedConfig.retries as int
+    }
+    return 0
+}
+
+func main() -> int {
+    let value = 7
+    let mut nested = {
+        value,
+        "label": "nested",
+        items: [{ value: value }, { inner: value + 1 }] as [object],
+    }
+    let typed = Point { value: nested.value as int }
+    let make = (item: any = { fallback: 3 }) => (item as object).fallback as int
+
+    assert(nested.value == 7, "object shorthand fields preserve their value")
+    assert((nested.items[1].inner as int) == 8, "nested object and array literals compose")
+    nested.items[1].inner = 10
+    assert((nested.items[1].inner as int) == 10, "nested object fields remain mutable")
+    nested.label = "updated"
+    assert(nested.label == "updated", "object fields support member assignment")
+    nested["label"] = "indexed"
+    assert(nested.label == "indexed", "object fields support literal indexing")
+    let key = "label"
+    nested[key] = "computed"
+    assert(nested[key] == "computed", "object fields support computed indexing")
+    nested["value"] += 2
+    assert(nested.value == 9, "indexed compound assignment updates object fields")
+
+    let mut deep = {
+        layer: [{ payload: { count: 1 } }],
+    }
+    deep.layer[0].payload.count = 2
+    assert(deep.layer[0].payload.count == 2, "deep member assignment updates nested objects")
+    let payloadKey = "payload"
+    let countKey = "count"
+    deep["layer"][0][payloadKey][countKey] = 3
+    assert(deep.layer[0].payload.count == 3, "deep computed indexing updates nested objects")
+    deep.layer[0] = { payload: { count: 4 } }
+    assert(deep.layer[0].payload.count == 4, "nested array elements accept object replacement")
+
+    let roundTrip = json.parseValue(json.stringifyValue(nested))
+    assert(((roundTrip.items[1] as object).inner as int) == 10,
+           "object literals survive JSON round-trip")
+
+    assert(nested.missing == null, "missing object fields resolve to null")
+    let nullValues = { explicitNull: null, undefinedAlias: undefined }
+    assert(nullValues.explicitNull == null && nullValues.undefinedAlias == null,
+           "null and undefined object values resolve to null")
+    assert(json.stringifyValue(nullValues) == "{\"explicitNull\":null,\"undefinedAlias\":null}",
+           "null and undefined object values serialize consistently")
+    let ordered = { first: 1, second: 2, third: 3 }
+    assert(json.stringifyValue(ordered) == "{\"first\":1,\"second\":2,\"third\":3}",
+           "object literal insertion order is preserved in JSON")
+    let orderedKeys = json.objectKeys(ordered)
+    assert(len(orderedKeys) == 3 && orderedKeys[0] == "first" && orderedKeys[1] == "second" &&
+               orderedKeys[2] == "third",
+           "objectKeys preserves object insertion order")
+
+    let ownership = { nested: { count: 1 } }
+    let mut extracted = json.objectGet(ownership, "nested")
+    let mut extractedObject: object = extracted as object
+    extractedObject.count = 2
+    assert(ownership.nested.count == 1 && (extractedObject.count as int) == 2,
+           "objectGet returns an independent nested value")
+    let mut cloned: object = json.cloneObject(ownership)
+    cloned.nested.count = 3
+    assert(ownership.nested.count == 1 && cloned.nested.count == 3,
+           "json.clone isolates nested object ownership")
+    assert(json.objectSet(ownership, "nested", extractedObject) && ownership.nested.count == 2,
+           "objectSet replaces nested object ownership")
+
+    let mut dynamicArray: any = []
+    json.arrayPushValue(dynamicArray, 7)
+    let mut typedDynamicArray: [any] = json.asArray(dynamicArray)
+    let index = 0
+    typedDynamicArray[index] = 11
+    assert(typedDynamicArray[index] == 11, "dynamic arrays support computed indexed assignment")
+    assert(typed.value == 7, "struct literal fields preserve their source value")
+    assert(readObject() == 2, "object default parameters preserve their fields")
+    assert(make() == 3, "object defaults work in arrow function parameters")
+    return 0
+}
+
+struct Point {
+    value: int,
+}

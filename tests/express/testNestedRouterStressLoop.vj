@@ -1,0 +1,101 @@
+/// Regression: stress nested router mini-app mounting through many levels using
+/// the typed router mount contract.
+
+import string from "std/string";
+import json from "std/json";
+import { App, createApp } from "vj-express/app";
+import { appUseRouter } from "vj-express/appRoutes";
+import { dispatchRequest } from "vj-express/appServer";
+import { Request } from "vj-express/request";
+import { createRouter } from "vj-express/routerCore";
+import { addRouteFn, useRouter } from "vj-express/router";
+import { Response, sendJson } from "vj-express/response";
+
+let depthLimit = 12;
+mut markerCalls = 0;
+mut leafCalls = 0;
+
+func markerHandler(req: Request, res: Response) -> void {
+    markerCalls = markerCalls + 1;
+    let _ = req.path;
+    let body = json.object();
+    let _ = json.objectSet(body, "scope", "marker");
+    sendJson(res, body);
+}
+
+func leafHandler(req: Request, res: Response) -> void {
+    leafCalls = leafCalls + 1;
+    let _ = req.path;
+    let body = json.object();
+    let _ = json.objectSet(body, "scope", "leaf");
+    sendJson(res, body);
+}
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected, label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func makeHttpEvent(path: string) -> string {
+    return "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"" + path + "\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}";
+}
+
+func prefixToDepth(level: int) -> string {
+    mut i = 1;
+    mut prefix = "";
+    while i <= level {
+        prefix = string.concat(prefix, "/n");
+        prefix = string.concat(prefix, string.str(i));
+        i = i + 1;
+    }
+    return prefix;
+}
+
+func buildNestedRouter() -> App {
+    mut router = createRouter();
+    router = addRouteFn(router, "GET", "/leaf", leafHandler);
+    mut i = depthLimit;
+
+    while i > 0 {
+        mut parent = createRouter();
+        parent = addRouteFn(parent, "GET", "/marker", markerHandler);
+        let label = string.str(i);
+        mut prefix = string.concat("/n", label);
+        parent = useRouter(parent, prefix, router);
+        router = parent;
+        i = i - 1;
+    }
+
+    let app = createApp();
+    return appUseRouter(app, "/api", router);
+}
+
+func main() -> int {
+    print("=== Nested Router Stress Loop ===\n");
+
+    let app = buildNestedRouter();
+    mut depth = 1;
+    while depth < depthLimit {
+        markerCalls = 0;
+        mut markerPath = string.concat("/api", prefixToDepth(depth));
+        markerPath = string.concat(markerPath, "/marker");
+        let handled = dispatchRequest(app, makeHttpEvent(markerPath));
+        expectTrue("marker dispatch returns for depth " + string.str(depth), handled);
+        expectEqualInt("exactly one marker handler for depth " + string.str(depth), markerCalls, 1);
+        depth = depth + 1;
+    }
+
+    leafCalls = 0;
+    markerCalls = 0;
+    mut deepPath = string.concat("/api", prefixToDepth(depthLimit));
+    deepPath = string.concat(deepPath, "/leaf");
+    let leafHandled = dispatchRequest(app, makeHttpEvent(deepPath));
+    expectTrue("leaf dispatch returns at full depth", leafHandled);
+    expectEqualInt("leaf route invoked once", leafCalls, 1);
+    expectEqualInt("marker handlers not triggered on leaf path", markerCalls, 0);
+    return 0;
+}
+

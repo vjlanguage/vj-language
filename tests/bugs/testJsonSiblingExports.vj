@@ -1,0 +1,273 @@
+/// Historical bug class: imported native JSON helper exports once broke when
+/// sibling std/json helpers were reached through natural imports.
+
+import json from "std/json";
+
+func expect(value: bool, label: string) -> void {
+    assert(value, label);
+}
+
+func expectString(actual: string, expected: string, label: string) -> void {
+    assert(actual == expected, label);
+}
+
+func expectInt(actual: int, expected: int, label: string) -> void {
+    assert(actual == expected, label);
+}
+
+func main() -> int {
+    let obj = json.object();
+    let _ = json.objectSet(obj, "k", 1);
+    let _ = json.objectSet(obj, "name", "vj");
+    let _ = json.objectSet(obj, "enabled", true);
+    let child = json.object();
+    let _ = json.objectSet(child, "kind", "child");
+    let _ = json.objectSet(obj, "child", child);
+    let _ = json.objectSet(obj, "score", 7);
+
+    expectInt(json.objectKeyCount(obj), 5, "objectKeyCount sibling export");
+    expectString(json.objectGetString(obj, "name"), "vj", "objectGetString sibling export");
+    expectString(json.objectGetStringDefault(obj, "missing", "fallback-string"), "fallback-string", "objectGetStringDefault sibling export");
+    expectInt(json.objectGetInt(obj, "k"), 1, "objectGetInt sibling export");
+    expectInt(json.objectGetIntDefault(obj, "missing", 77), 77, "objectGetIntDefault sibling export");
+    expect(json.objectGetBool(obj, "enabled"), "objectGetBool sibling export");
+    expect(json.objectGetBoolDefault(obj, "missing", true), "objectGetBoolDefault sibling export");
+    expectString(
+        json.objectGetString(json.objectGetObject(obj, "child"), "kind"),
+        "child",
+        "objectGetObject sibling export"
+    );
+
+    let arr = json.array();
+    let _ = json.arrayPushValue(arr, "k");
+    expectInt(json.arrayLength(arr), 1, "arrayLength sibling export");
+    expectString(json.objectKeys(obj)[0], "k", "objectKeys sibling export");
+
+    let parsedObj = json.parseObject("{\"name\":\"vj\"}");
+    expectString(json.objectGetString(parsedObj, "name"), "vj", "parseObject sibling export");
+    expect(json.canParse("{\"ok\":true}"), "canParse valid sibling export");
+    expect(!json.canParse("{oops"), "canParse invalid sibling export");
+    expectString(
+        json.valueType(json.parseLoose("{\"loose\":true}")),
+        "json",
+        "parseLoose json sibling export"
+    );
+    let looseInvalid = json.parseLoose("{oops");
+    expectString(json.valueType(looseInvalid), "string", "parseLoose fallback sibling export");
+    expectString(json.text("plain"), "plain", "text string sibling export");
+    expectString(json.text(true), "true", "text bool sibling export");
+    expectString(
+        json.canonicalText("{ \"ok\": true }"),
+        "{\"ok\":true}",
+        "canonicalText serialized json sibling export"
+    );
+    expectString(json.canonicalText("plain"), "\"plain\"", "canonicalText plain sibling export");
+    expectString(json.canonicalText(true), "true", "canonicalText bool sibling export");
+    expectString(
+        json.normalizeJsonText("{ \"ok\": true, \"items\": [1, 2] }"),
+        "{\"ok\":true,\"items\":[1,2]}",
+        "normalizeJsonText valid sibling export"
+    );
+    expectString(json.normalizeJsonText("{oops"), "", "normalizeJsonText invalid sibling export");
+    expectString(
+        json.valueType(json.normalizeLooseValue("{\"kind\":\"child\"}")),
+        "json",
+        "normalizeLooseValue valid json sibling export"
+    );
+    expectString(
+        json.text(json.normalizeLooseValue("{oops")),
+        "{oops",
+        "normalizeLooseValue invalid string sibling export"
+    );
+    let looseObj = json.object();
+    let _ = json.objectSet(looseObj, "brand", "VJ");
+    let looseCopy = json.normalizeLooseValue(looseObj);
+    let _ = json.objectSet(looseCopy, "theme", "dark");
+    expect(!json.objectHas(looseObj, "theme"), "normalizeLooseValue native json clone sibling export");
+
+    let textArr = json.parseArray("[7,true,{\"kind\":\"child\"}]");
+    expectString(
+        json.arrayGetStringDefault(textArr, 9, "fallback-str"),
+        "fallback-str",
+        "arrayGetStringDefault sibling export"
+    );
+    expectInt(json.arrayGetIntDefault(textArr, 9, 88), 88, "arrayGetIntDefault sibling export");
+    expect(json.arrayGetBoolDefault(textArr, 9, true), "arrayGetBoolDefault sibling export");
+    expectString(json.arrayGetText(textArr, 0), "7", "arrayGetText sibling export");
+    expectString(json.arrayGetText(textArr, 1), "true", "arrayGetText bool sibling export");
+    expectString(
+        json.arrayGetTextDefault(textArr, 9, "missing-array"),
+        "missing-array",
+        "arrayGetTextDefault sibling export"
+    );
+
+    let pathTextObj = json.parseValue("{\"meta\":{\"count\":7,\"ready\":true}}");
+    expectString(
+        json.getValueAtStringDefault(pathTextObj, "meta.missing", "fallback-str"),
+        "fallback-str",
+        "getValueAtStringDefault sibling export"
+    );
+    expectInt(
+        json.getValueAtIntDefault(pathTextObj, "meta.missing", 99),
+        99,
+        "getValueAtIntDefault sibling export"
+    );
+    expect(
+        json.getValueAtBoolDefault(pathTextObj, "meta.missing", true),
+        "getValueAtBoolDefault sibling export"
+    );
+    expectString(json.getValueAtText(pathTextObj, "meta.count"), "7", "getValueAtText sibling export");
+    expectString(
+        json.getValueAtText(pathTextObj, "meta.ready"),
+        "true",
+        "getValueAtText bool sibling export"
+    );
+    expectString(
+        json.getValueAtTextDefault(pathTextObj, "meta.missing", "missing-path"),
+        "missing-path",
+        "getValueAtTextDefault sibling export"
+    );
+
+    let fallbackObj = json.object();
+    let _ = json.objectSet(fallbackObj, "fallback", true);
+    let gotObj = json.readObjectObjectDefault(obj, "child", fallbackObj);
+    expectString(json.readObjectString(gotObj, "kind"), "child", "readObjectObjectDefault sibling export");
+
+    let gotArr = json.readObjectArrayDefault(obj, "missing_arr", ["fallback"]);
+    expectInt(len(gotArr), 1, "readObjectArrayDefault length sibling export");
+    expectString(json.text(gotArr[0]), "fallback", "readObjectArrayDefault value sibling export");
+
+    expectString(json.readObjectString(parsedObj, "name"), "vj", "readObjectString sibling export");
+    expectString(json.readObjectText(obj, "score"), "7", "readObjectText sibling export");
+    expectString(
+        json.readObjectTextDefault(parsedObj, "missing", "fallback-text"),
+        "fallback-text",
+        "readObjectTextDefault sibling export"
+    );
+    expectString(
+        json.readObjectStringDefault(parsedObj, "missing", "fallback"),
+        "fallback",
+        "readObjectStringDefault sibling export"
+    );
+    expectInt(json.readObjectInt(parsedObj, "missing"), 0, "readObjectInt sibling export");
+    expectInt(json.readObjectIntDefault(parsedObj, "missing", 7), 7, "readObjectIntDefault sibling export");
+    expect(!json.readObjectBool(parsedObj, "missing"), "readObjectBool sibling export");
+    expect(json.readObjectBoolDefault(parsedObj, "missing", true), "readObjectBoolDefault sibling export");
+    expectString(json.valueType(json.readObject(parsedObj, "missing")), "null", "readObject sibling export");
+    expectString(
+        json.text(json.readObjectDefault(parsedObj, "missing", "fallback-any")),
+        "fallback-any",
+        "readObjectDefault sibling export"
+    );
+    expectString(
+        json.objectGetString(json.readObjectObject(obj, "child"), "kind"),
+        "child",
+        "readObjectObject sibling export"
+    );
+
+    let fields = json.objectStringFields(obj);
+    expectInt(len(fields), 5, "objectStringFields length sibling export");
+    expect(fields[1].key == "name" && fields[1].value == "vj", "objectStringFields string sibling export");
+    expect(fields[4].key == "score" && fields[4].value == "7", "objectStringFields number sibling export");
+
+    let canonicalFields = json.objectStringFields(obj);
+    expectInt(len(canonicalFields), 5, "objectStringFields canonical length sibling export");
+    expectString(
+        json.readObjectStringDefault(parsedObj, "missing", "snake"),
+        "snake",
+        "readObjectStringDefault sibling export"
+    );
+    expectInt(
+        json.readObjectIntDefault(parsedObj, "missing", 11),
+        11,
+        "readObjectIntDefault sibling export"
+    );
+    expect(
+        json.readObjectBoolDefault(parsedObj, "missing", true),
+        "readObjectBoolDefault sibling export"
+    );
+    expect(json.hasObjectAnyField(obj, ["prefix", "score"]), "hasObjectAnyField sibling export");
+    expect(json.hasObjectAnyField(obj, ["missing", "enabled"]), "hasObjectAnyField second sibling export");
+    expect(!json.hasObjectAnyField("not-object", ["name"]), "hasObjectAnyField non-object sibling export");
+    expect(json.hasObjectEntries(obj), "hasObjectEntries sibling export");
+    expect(json.hasObjectValue(obj), "hasObjectValue sibling export");
+    expect(json.isNullValue(null), "isNullValue sibling export");
+    expect(json.isNullValue(null), "isNullValue sibling export");
+    expect(json.isEmptyJsonInput(""), "isEmptyJsonInput empty sibling export");
+    expect(json.isEmptyJsonInput("null"), "isEmptyJsonInput null sibling export");
+    expect(!json.isEmptyJsonInput("{}"), "isEmptyJsonInput object sibling export");
+    expect(
+        json.stringJsonArrayContains("[\"GET\",\"POST\"]", "POST"),
+        "stringJsonArrayContains sibling export"
+    );
+    expect(
+        json.stringJsonArrayContains("[\"GET\"]", "GET"),
+        "stringJsonArrayContains single-item sibling export"
+    );
+    expect(
+        !json.stringJsonArrayContains("[\"GET\"]", "PATCH"),
+        "stringJsonArrayContains mismatch sibling export"
+    );
+    expect(
+        json.stringJsonObjectHasEntries("{\"ok\":true}"),
+        "stringJsonObjectHasEntries sibling export"
+    );
+    expect(
+        !json.stringJsonObjectHasEntries("{}"),
+        "stringJsonObjectHasEntries empty sibling export"
+    );
+    expect(json.stringJsonArrayHasEntries("[1]"), "stringJsonArrayHasEntries sibling export");
+    expect(!json.stringJsonArrayHasEntries("[]"), "stringJsonArrayHasEntries empty sibling export");
+    expectString(json.emptyObjectString(), "{}", "emptyObjectString sibling export");
+    expectString(json.emptyArrayString(), "[]", "emptyArrayString sibling export");
+    expectString(json.nullString(), "null", "nullString sibling export");
+    expect(!json.hasObjectField("[1,2]", "name"), "hasObjectField non-object sibling export");
+
+    let normalizedObj = json.normalizeObject("{\"ok\":true}");
+    expect(json.objectGetBool(normalizedObj, "ok"), "normalizeObject sibling export");
+
+    let mergedObj = json.mergeObject("{\"base\":1}", "{\"override\":2}");
+    expect(
+        json.objectGetInt(mergedObj, "base") == 1 && json.objectGetInt(mergedObj, "override") == 2,
+        "mergeObject sibling export"
+    );
+
+    let mergedSnake = json.mergeObject("{\"left\":true}", "{\"right\":false}");
+    expect(json.objectGetBool(mergedSnake, "left"), "mergeObject sibling export");
+
+    let emptyNormalizedObj = json.normalizeObject("[1,2]");
+    expectInt(json.objectKeyCount(emptyNormalizedObj), 0, "normalizeObject sibling export");
+
+    let emptyObj = json.parseObject("[1,2]");
+    expectInt(json.objectKeyCount(emptyObj), 0, "parseObject sibling export");
+
+    let parsedArr = json.parseArray("[1,2,3]");
+    expectInt(len(parsedArr), 3, "parseArray sibling export");
+
+    let emptyArr = json.parseArray("{\"bad\":true}");
+    expectInt(len(emptyArr), 0, "parseArray sibling export");
+
+    let mixedArr = json.parseArray("[\"a\",1,true,{\"k\":2}]");
+    expectString(
+        json.text(json.arrayGetValueDefault(mixedArr, 99, "fallback-item")),
+        "fallback-item",
+        "arrayGetValueDefault sibling export"
+    );
+
+    let stringifiedArr = json.stringArray(mixedArr);
+    expectInt(len(stringifiedArr), 4, "stringArray length sibling export");
+    expectString(stringifiedArr[0], "a", "stringArray string sibling export");
+    expectString(stringifiedArr[1], "1", "stringArray number sibling export");
+    expectString(stringifiedArr[2], "true", "stringArray bool sibling export");
+    expectInt(
+        len(json.stringArray(json.parseArray("{\"bad\":true}"))),
+        0,
+        "stringArray non-array sibling export"
+    );
+    expectString(
+        json.text(json.getValueAtDefault(pathTextObj, "meta.absent", "fallback-path-any")),
+        "fallback-path-any",
+        "getValueAtDefault sibling export"
+    );
+    return 0;
+}

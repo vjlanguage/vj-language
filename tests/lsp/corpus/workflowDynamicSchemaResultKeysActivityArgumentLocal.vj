@@ -1,0 +1,17 @@
+struct Envelope {
+    payload: object,
+}
+
+func makeEnvelope() -> Envelope {
+    return Envelope { payload: {groups: {ready: {value: 42, label: "ready"}}} };
+}
+
+activity consume(value: any) effect local {
+    println("workflow-key-key=${value}");
+}
+
+func release() {
+    input first: string;
+    input second: string;
+    consume() with (makeEnvelope().payload[first][second] as any);
+}

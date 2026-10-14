@@ -1,0 +1,24 @@
+import json from "std.json"
+
+import helper from "./crossModuleNumericJsonHelper.vj"
+
+func main() -> int {
+    let state: any = helper.makeNumericState();
+    let encoded = helper.stringifyNumericState(state);
+    let restored: any = json.parseValue(encoded);
+    assert(restored.tiny == 1.5e-7,
+        "cross-module JSON preserves tiny finite scientific floats")
+    assert(restored.huge == 6.022e23,
+        "cross-module JSON preserves huge finite scientific floats")
+    assert(restored.negativeZero == 0.0,
+        "cross-module JSON preserves negative zero as a numeric zero")
+    assert(restored.negative == -42.75,
+        "cross-module JSON preserves negative finite floats")
+    assert(!json.canParse("{\"value\":NaN}"),
+        "JSON rejects NaN as a non-standard numeric token")
+    assert(!json.canParse("{\"value\":Infinity}"),
+        "JSON rejects Infinity as a non-standard numeric token")
+    assert(!json.canParse("{\"value\":-Infinity}"),
+        "JSON rejects negative Infinity as a non-standard numeric token")
+    return 0;
+}

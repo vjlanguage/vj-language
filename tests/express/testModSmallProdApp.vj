@@ -1,0 +1,213 @@
+/// Regression: express/mod stays thin but still composes a small production-style app.
+
+import net from "std/net";
+import json from "std/json";
+import string from "std/string";
+import { App, createApp } from "vj-express/app";
+import { appUseRouter, getRoute, postRouteWithMiddleware, useErrorMiddleware } from "vj-express/appRoutes";
+import { dispatchRequest } from "vj-express/appServer";
+import { HttpError } from "vj-express/middlewareCore";
+import { Request, getHeader, getParam, getQuery } from "vj-express/request";
+import { Response, sendJson } from "vj-express/response";
+import { Router, createRouter } from "vj-express/routerCore";
+import { addRouteFn, setParamHandlerFn, useRouter } from "vj-express/router";
+
+mut rootPostCalls = 0;
+mut paramHandlerCalls = 0;
+mut pingHandlerCalls = 0;
+mut healthHandlerCalls = 0;
+mut inspectHandlerCalls = 0;
+mut inspectMiddlewareCalls = 0;
+mut appErrorCalls = 0;
+mut lastSlug = "";
+mut lastQueryTag = "";
+mut lastRequestName = "";
+mut lastRequestHostname = "";
+mut lastRequestProtocol = "";
+mut lastRequestIp = "";
+mut lastAppErrorCode = "";
+
+func resetState() -> void {
+    rootPostCalls = 0;
+    paramHandlerCalls = 0;
+    pingHandlerCalls = 0;
+    healthHandlerCalls = 0;
+    inspectHandlerCalls = 0;
+    inspectMiddlewareCalls = 0;
+    appErrorCalls = 0;
+    lastSlug = "";
+    lastQueryTag = "";
+    lastRequestName = "";
+    lastRequestHostname = "";
+    lastRequestProtocol = "";
+    lastRequestIp = "";
+    lastAppErrorCode = "";
+}
+
+func trackSlug(req: Request, res: Response, value: string, name: string) -> void {
+    let _ = req.originalUrl;
+    let _ = res.connId;
+    paramHandlerCalls = paramHandlerCalls + 1;
+    lastSlug = value;
+    print("param " + name + "=" + value);
+}
+
+func handlePost(req: Request, res: Response) -> void {
+    let slug = getParam(req, "slug");
+    rootPostCalls = rootPostCalls + 1;
+    lastSlug = slug;
+    assert(req.route.method == "GET", "root post route keeps route method");
+    assert(req.baseUrl == "/api/posts", "root post route keeps base_url");
+    let body = json.object();
+    let _ = json.objectSet(body, "slug", slug);
+    let _ = json.objectSet(body, "base_url", req.baseUrl);
+    sendJson(res, body);
+}
+
+func handlePing(req: Request, res: Response) -> void {
+    let _ = req.path;
+    pingHandlerCalls = pingHandlerCalls + 1;
+    let body = json.object();
+    let _ = json.objectSet(body, "ping", true);
+    sendJson(res, body);
+}
+
+func handleInspect(req: Request, res: Response) -> void {
+    let _ = req.baseUrl;
+    inspectHandlerCalls = inspectHandlerCalls + 1;
+    lastQueryTag = getQuery(req, "tag");
+    lastRequestHostname = req.hostname;
+    lastRequestProtocol = req.protocol;
+    lastRequestIp = req.ip;
+    assert(req.method == "POST", "inspect route method parsed");
+    assert(req.path == "/inspect", "inspect route path parsed");
+    assert(req.query == "tag=ga", "inspect route query parsed");
+    assert(lastQueryTag == "ga", "inspect route query helper parsed");
+    assert(getHeader(req, "x-trace-id") == "trace-42", "inspect route header parsed");
+    assert(getHeader(req, "host") == "api.example.test:443", "inspect route raw host header parsed");
+    assert(lastRequestHostname == "api.example.test", "inspect route hostname strips port like createRequest");
+    assert(lastRequestProtocol == "https", "inspect route protocol parsed");
+    assert(lastRequestIp == "203.0.113.9", "inspect route ip parsed");
+    let body = json.object();
+    let _ = json.objectSet(body, "inspect", "ok");
+    sendJson(res, body);
+}
+
+func traceInspectMiddleware(req: Request, res: Response, next: func() -> void) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    inspectMiddlewareCalls = inspectMiddlewareCalls + 1;
+    next();
+}
+
+func appError(err: HttpError, req: Request, res: Response) -> void {
+    let _ = req.path;
+    appErrorCalls = appErrorCalls + 1;
+    lastAppErrorCode = err.code;
+    let body = json.object();
+    let _ = json.objectSet(body, "app_error", true);
+    sendJson(res, body);
+}
+
+func handleHealth(req: Request, res: Response) -> void {
+    let _ = req.path;
+    healthHandlerCalls = healthHandlerCalls + 1;
+    let body = json.object();
+    let _ = json.objectSet(body, "status", "ok");
+    sendJson(res, body);
+}
+
+func makeHttpEvent(method: string, path: string, connId: int) -> string {
+    return "{\"type\":\"http\",\"method\":\"" + method + "\",\"uri\":\"" + path + "\",\"body\":\"\",\"headers\":{},\"conn_id\":" + string.str(connId) + ",\"server_id\":1}";
+}
+
+func makeHttpEventWithHeaders(method: string, path: string, body: string, headers: string, connId: int) -> string {
+    return "{\"type\":\"http\",\"method\":\"" + method + "\",\"uri\":\"" + path + "\",\"body\":\"" + body + "\",\"headers\":" + headers + ",\"conn_id\":" + string.str(connId) + ",\"server_id\":1}";
+}
+
+func createPostsRouter() -> Router {
+    let router = createRouter();
+    let router2 = setParamHandlerFn(router, "slug", trackSlug);
+    return addRouteFn(router2, "GET", "/:slug", handlePost);
+}
+
+func createV1Router() -> Router {
+    let router = createRouter();
+    return addRouteFn(router, "GET", "/info", handleHealth);
+}
+
+func createApiRouter() -> Router {
+    let router = createRouter();
+    let router2 = addRouteFn(router, "GET", "/ping", handlePing);
+    let router3 = useRouter(router2, "/v1", createV1Router());
+    return useRouter(router3, "/posts", createPostsRouter());
+}
+
+func buildApp() -> App {
+    let app = createApp();
+    let app2 = useErrorMiddleware(app, appError);
+    let app3 = getRoute(app2, "/health", handleHealth);
+    let app4 = postRouteWithMiddleware(app3, "/inspect", handleInspect, traceInspectMiddleware);
+    let app5 = appUseRouter(app4, "/api", createApiRouter());
+    return app5;
+}
+
+func testRepeatableMountedRouterExample() -> void {
+    mut iteration = 0;
+    while iteration < 8 {
+        resetState();
+        let app = buildApp();
+        let healthConnId = 200 + (iteration * 5);
+        let inspectConnId = healthConnId + 1;
+        let pingConnId = healthConnId + 2;
+        let postConnId = healthConnId + 3;
+        let errorConnId = healthConnId + 4;
+
+        let handledHealth = dispatchRequest(app, makeHttpEvent("GET", "/health", healthConnId));
+        assert(handledHealth, "health dispatch returns true");
+        assert(healthHandlerCalls == 1, "health handler runs once");
+        assert(net.responseStatus(1, healthConnId) == 200, "health transport status stays 200");
+        assert(net.responseBody(1, healthConnId) == "{\"status\":\"ok\"}", "health transport body is written");
+
+        let handledInspect = dispatchRequest(app, makeHttpEventWithHeaders(
+            "POST",
+            "/inspect?tag=ga",
+            "",
+            "{\"content-type\":\"application/json\",\"host\":\"api.example.test:443\",\"x-forwarded-proto\":\"https\",\"x-forwarded-for\":\"203.0.113.9, 10.0.0.1\",\"x-trace-id\":\"trace-42\"}",
+            inspectConnId
+        ));
+        assert(handledInspect, "inspect dispatch returns true");
+        assert(inspectHandlerCalls == 1, "inspect handler runs once");
+        assert(inspectMiddlewareCalls == 1, "inspect middleware runs once");
+        assert(net.responseStatus(1, inspectConnId) == 200, "inspect transport status stays 200");
+        assert(net.responseBody(1, inspectConnId) == "{\"inspect\":\"ok\"}", "inspect transport body is written");
+
+        let _ = dispatchRequest(app, makeHttpEvent("GET", "/api/ping", pingConnId));
+        assert(pingHandlerCalls == 1, "mounted ping route runs once");
+        assert(net.responseStatus(1, pingConnId) == 200, "mounted ping transport status stays 200");
+        assert(net.responseBody(1, pingConnId) == "{\"ping\":true}", "mounted ping transport body is written");
+
+        let _ = dispatchRequest(app, makeHttpEvent("GET", "/api/posts/hello-world", postConnId));
+        assert(rootPostCalls == 1, "mounted post route runs once");
+        assert(paramHandlerCalls == 1, "mounted param handler runs once");
+        assert(lastSlug == "hello-world", "mounted post route keeps slug");
+        assert(net.responseStatus(1, postConnId) == 200, "mounted post transport status stays 200");
+        assert(net.responseBody(1, postConnId) == "{\"slug\":\"hello-world\",\"base_url\":\"/api/posts\"}", "mounted post transport body is written");
+
+        let _ = dispatchRequest(app, makeHttpEvent("GET", "/api/v1/info", postConnId + 1000));
+        assert(healthHandlerCalls == 2, "nested info handler runs once");
+        assert(net.responseBody(1, postConnId + 1000) == "{\"status\":\"ok\"}", "nested info transport body is written");
+
+        let _ = dispatchRequest(app, makeHttpEvent("POST", "/health", errorConnId));
+        assert(appErrorCalls == 1, "app error runs once");
+        assert(net.responseStatus(1, errorConnId) == 200, "method mismatch transport status stays 200");
+        assert(net.responseBody(1, errorConnId) == "{\"app_error\":true}", "method mismatch transport body is written");
+
+        iteration = iteration + 1;
+    }
+}
+
+func main() -> int {
+    testRepeatableMountedRouterExample();
+    return 0;
+}

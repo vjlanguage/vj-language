@@ -1,0 +1,12 @@
+/// JV-003 Valid: nullability for JSON wire uses `T?`, not leading `null |`.
+import jsonValue from "std/jsonValue";
+
+func main() {
+    let empty: jsonValue.JsonValueOrNull = null;
+    let number: jsonValue.JsonValueOrNull = 7;
+    let _ = empty;
+    let __ = number;
+    print("PASS JsonValueOrNull via T?");
+}
+
+main();

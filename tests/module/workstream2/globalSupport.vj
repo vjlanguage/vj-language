@@ -1,0 +1,9 @@
+let globalBase = 41;
+
+func readBase() -> int {
+    return globalBase;
+}
+
+export func globalBackedValue() -> int {
+    return readBase() + 1;
+}

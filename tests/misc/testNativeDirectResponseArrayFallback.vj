@@ -1,0 +1,22 @@
+/// A non-empty dynamic response array must retain the general array ABI.
+
+import net from "std/net";
+import { createResponse, sendJson } from "vj-express/response";
+
+func buildItems() -> [int] {
+    return [1];
+}
+
+func main() -> int {
+    let _ = net.responseReset(80, 1);
+    let payload = { items: buildItems() };
+    let response = createResponse(80, 1);
+
+    assert(sendJson(response, payload),
+           "a non-empty dynamic response array should use the general ABI");
+    assert(net.responseBody(80, 1) == "{\"items\":[1]}",
+           "the general response-array ABI should preserve dynamic wire bytes");
+    return 0;
+}
+
+main();

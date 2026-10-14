@@ -1,0 +1,313 @@
+Running benchmarks...
+[0;34m
+╔══════════════════════════════════════════════════════════════════════╗
+║                    vjlanguage Benchmark Suite                         ║
+╚══════════════════════════════════════════════════════════════════════╝
+[0m
+
+═══════════════════════════════════════════════════════════════════════
+  Lexer Performance Benchmarks
+═══════════════════════════════════════════════════════════════════════
+
+  lexer/simple_expr
+  ───────────────────────────────────────────────────────────────────
+    Iterations:   100 (warmup: 10)
+    Mean:         357 ns
+    Std Dev:      17 ns (4.9%)
+    Min:          348 ns
+    Max:          471 ns
+    Median:       352 ns
+    P95:          381 ns
+    P99:          471 ns
+    Ops/sec:      2798846.88
+    Throughput:   53.18 MB/s
+
+  lexer/declarations
+  ───────────────────────────────────────────────────────────────────
+    Iterations:   100 (warmup: 10)
+    Mean:         2.78 µs
+    Std Dev:      44 ns (1.6%)
+    Min:          2.72 µs
+    Max:          3.03 µs
+    Median:       2.76 µs
+    P95:          2.88 µs
+    P99:          3.03 µs
+    Ops/sec:      360109.91
+    Throughput:   43.57 MB/s
+
+  lexer/arithmetic
+  ───────────────────────────────────────────────────────────────────
+    Iterations:   100 (warmup: 10)
+    Mean:         4.36 µs
+    Std Dev:      119 ns (2.7%)
+    Min:          4.23 µs
+    Max:          4.84 µs
+    Median:       4.32 µs
+    P95:          4.66 µs
+    P99:          4.84 µs
+    Ops/sec:      229225.84
+    Throughput:   37.36 MB/s
+
+  lexer/control_flow
+  ───────────────────────────────────────────────────────────────────
+    Iterations:   100 (warmup: 10)
+    Mean:         4.64 µs
+    Std Dev:      1.78 µs (38.5%)
+    Min:          4.24 µs
+    Max:          22.32 µs
+    Median:       4.44 µs
+    P95:          4.83 µs
+    P99:          22.32 µs
+    Ops/sec:      215421.14
+    Throughput:   49.55 MB/s
+
+  lexer/functions
+  ───────────────────────────────────────────────────────────────────
+    Iterations:   100 (warmup: 10)
+    Mean:         6.05 µs
+    Std Dev:      102 ns (1.7%)
+    Min:          5.92 µs
+    Max:          6.45 µs
+    Median:       6.03 µs
+    P95:          6.32 µs
+    P99:          6.45 µs
+    Ops/sec:      165202.15
+    Throughput:   45.27 MB/s
+
+  lexer/nested
+  ───────────────────────────────────────────────────────────────────
+    Iterations:   100 (warmup: 10)
+    Mean:         7.50 µs
+    Std Dev:      116 ns (1.6%)
+    Min:          7.33 µs
+    Max:          7.93 µs
+    Median:       7.48 µs
+    P95:          7.68 µs
+    P99:          7.93 µs
+    Ops/sec:      133282.33
+    Throughput:   53.85 MB/s
+
+  lexer/strings
+  ───────────────────────────────────────────────────────────────────
+    Iterations:   100 (warmup: 10)
+    Mean:         2.73 µs
+    Std Dev:      45 ns (1.7%)
+    Min:          2.67 µs
+    Max:          2.92 µs
+    Median:       2.71 µs
+    P95:          2.84 µs
+    P99:          2.92 µs
+    Ops/sec:      366681.82
+    Throughput:   87.64 MB/s
+
+  lexer/numbers
+  ───────────────────────────────────────────────────────────────────
+    Iterations:   100 (warmup: 10)
+    Mean:         3.26 µs
+    Std Dev:      81 ns (2.5%)
+    Min:          3.17 µs
+    Max:          3.53 µs
+    Median:       3.24 µs
+    P95:          3.48 µs
+    P99:          3.53 µs
+    Ops/sec:      306540.66
+    Throughput:   65.60 MB/s
+
+  lexer/comments
+  ───────────────────────────────────────────────────────────────────
+    Iterations:   100 (warmup: 10)
+    Mean:         1.10 µs
+    Std Dev:      58 ns (5.3%)
+    Min:          1.06 µs
+    Max:          1.60 µs
+    Median:       1.08 µs
+    P95:          1.16 µs
+    P99:          1.60 µs
+    Ops/sec:      909454.69
+    Throughput:   140.06 MB/s
+
+  lexer/operators
+  ───────────────────────────────────────────────────────────────────
+    Iterations:   100 (warmup: 10)
+    Mean:         9.17 µs
+    Std Dev:      113 ns (1.2%)
+    Min:          9.03 µs
+    Max:          9.66 µs
+    Median:       9.14 µs
+    P95:          9.38 µs
+    P99:          9.66 µs
+    Ops/sec:      109057.32
+    Throughput:   22.68 MB/s
+
+  lexer/keywords
+  ───────────────────────────────────────────────────────────────────
+    Iterations:   100 (warmup: 10)
+    Mean:         3.98 µs
+    Std Dev:      49 ns (1.2%)
+    Min:          3.91 µs
+    Max:          4.20 µs
+    Median:       3.98 µs
+    P95:          4.07 µs
+    P99:          4.20 µs
+    Ops/sec:      251099.19
+    Throughput:   50.97 MB/s
+
+  lexer/complex_program
+  ───────────────────────────────────────────────────────────────────
+    Iterations:   100 (warmup: 10)
+    Mean:         20.92 µs
+    Std Dev:      8.26 µs (39.5%)
+    Min:          18.93 µs
+    Max:          84.19 µs
+    Median:       19.14 µs
+    P95:          31.10 µs
+    P99:          84.19 µs
+    Ops/sec:      47801.44
+    Throughput:   43.26 MB/s
+
+  lexer/1000_declarations
+  ───────────────────────────────────────────────────────────────────
+    Iterations:   100 (warmup: 10)
+    Mean:         320.46 µs
+    Std Dev:      14.50 µs (4.5%)
+    Min:          297.73 µs
+    Max:          402.89 µs
+    Median:       316.75 µs
+    P95:          344.19 µs
+    P99:          402.89 µs
+    Ops/sec:      3120.51
+    Throughput:   61.23 MB/s
+
+  lexer/1000_calls
+  ───────────────────────────────────────────────────────────────────
+    Iterations:   100 (warmup: 10)
+    Mean:         243.21 µs
+    Std Dev:      10.13 µs (4.2%)
+    Min:          233.42 µs
+    Max:          316.65 µs
+    Median:       241.16 µs
+    P95:          261.05 µs
+    P99:          316.65 µs
+    Ops/sec:      4111.62
+    Throughput:   93.74 MB/s
+
+  lexer/nested_100
+  ───────────────────────────────────────────────────────────────────
+    Iterations:   100 (warmup: 10)
+    Mean:         18.43 µs
+    Std Dev:      662 ns (3.6%)
+    Min:          18.15 µs
+    Max:          20.58 µs
+    Median:       18.20 µs
+    P95:          20.38 µs
+    P99:          20.58 µs
+    Ops/sec:      54253.56
+    Throughput:   33.15 MB/s
+
+  lexer/long_identifiers
+  ───────────────────────────────────────────────────────────────────
+    Iterations:   100 (warmup: 10)
+    Mean:         44.31 µs
+    Std Dev:      3.39 µs (7.6%)
+    Min:          43.19 µs
+    Max:          63.68 µs
+    Median:       43.43 µs
+    P95:          52.50 µs
+    P99:          63.68 µs
+    Ops/sec:      22568.37
+    Throughput:   254.57 MB/s
+
+  lexer/1000_comments
+  ───────────────────────────────────────────────────────────────────
+    Iterations:   100 (warmup: 10)
+    Mean:         34.95 µs
+    Std Dev:      546 ns (1.6%)
+    Min:          34.54 µs
+    Max:          39.31 µs
+    Median:       34.80 µs
+    P95:          35.88 µs
+    P99:          39.31 µs
+    Ops/sec:      28609.11
+    Throughput:   1055.39 MB/s
+
+  lexer/scale_100_decls
+  ───────────────────────────────────────────────────────────────────
+    Iterations:   100 (warmup: 10)
+    Mean:         31.12 µs
+    Std Dev:      370 ns (1.2%)
+    Min:          30.55 µs
+    Max:          32.33 µs
+    Median:       31.06 µs
+    P95:          31.80 µs
+    P99:          32.33 µs
+    Ops/sec:      32133.90
+    Throughput:   56.62 MB/s
+
+  lexer/scale_500_decls
+  ───────────────────────────────────────────────────────────────────
+    Iterations:   100 (warmup: 10)
+    Mean:         159.54 µs
+    Std Dev:      17.27 µs (10.8%)
+    Min:          148.62 µs
+    Max:          265.40 µs
+    Median:       154.91 µs
+    P95:          203.13 µs
+    P99:          265.40 µs
+    Ops/sec:      6268.01
+    Throughput:   60.32 MB/s
+
+  lexer/scale_1000_decls
+  ───────────────────────────────────────────────────────────────────
+    Iterations:   100 (warmup: 10)
+    Mean:         305.78 µs
+    Std Dev:      11.66 µs (3.8%)
+    Min:          294.77 µs
+    Max:          375.45 µs
+    Median:       303.58 µs
+    P95:          328.07 µs
+    P99:          375.45 µs
+    Ops/sec:      3270.30
+    Throughput:   64.17 MB/s
+
+  lexer/scale_5000_decls
+  ───────────────────────────────────────────────────────────────────
+    Iterations:   10 (warmup: 10)
+    Mean:         1.44 ms
+    Std Dev:      14.10 µs (1.0%)
+    Min:          1.41 ms
+    Max:          1.46 ms
+    Median:       1.44 ms
+    P95:          1.46 ms
+    P99:          1.46 ms
+    Ops/sec:      694.71
+    Throughput:   73.81 MB/s
+
+  lexer/scale_10000_decls
+  ───────────────────────────────────────────────────────────────────
+    Iterations:   10 (warmup: 10)
+    Mean:         2.94 ms
+    Std Dev:      24.24 µs (0.8%)
+    Min:          2.89 ms
+    Max:          2.98 ms
+    Median:       2.94 ms
+    P95:          2.98 ms
+    P99:          2.98 ms
+    Ops/sec:      340.17
+    Throughput:   73.56 MB/s
+
+═══════════════════════════════════════════════════════════════════════
+
+═══════════════════════════════════════════════════════════════════════
+  Performance Summary
+═══════════════════════════════════════════════════════════════════════
+
+  Average Throughput: 114.52 MB/s
+  Best Performance:   1055.39 MB/s (lexer/1000_comments)
+  Worst Performance:  22.68 MB/s (lexer/operators)
+
+  Estimated Lines/sec: 2401757
+
+  Target (architecture.md): 10,000+ lines/second
+  Status: ✓ PASSED
+
+═══════════════════════════════════════════════════════════════════════

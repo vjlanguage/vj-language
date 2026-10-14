@@ -1,0 +1,90 @@
+// Simple Calculator Example
+// Demonstrates arithmetic operations and function organization
+
+func add(a: int, b: int) -> int {
+    return a + b
+}
+
+func subtract(a: int, b: int) -> int {
+    return a - b
+}
+
+func multiply(a: int, b: int) -> int {
+    return a * b
+}
+
+func divide(a: int, b: int) -> int {
+    if b == 0 {
+        println("Error: Division by zero")
+        return 0
+    }
+    return a / b
+}
+
+func modulo(a: int, b: int) -> int {
+    if b == 0 {
+        return 0
+    }
+    return a % b
+}
+
+func power(base: int, exp: int) -> int {
+    if exp == 0 {
+        return 1
+    }
+    let mut result = 1
+    let mut i = 0
+    while i < exp {
+        result = result * base
+        i = i + 1
+    }
+    return result
+}
+
+func absolute(n: int) -> int {
+    if n < 0 {
+        return -n
+    }
+    return n
+}
+
+func max(a: int, b: int) -> int {
+    if a > b {
+        return a
+    }
+    return b
+}
+
+func min(a: int, b: int) -> int {
+    if a < b {
+        return a
+    }
+    return b
+}
+
+func main() {
+    println("Calculator Demo")
+    println("")
+    
+    // Basic operations
+    println(add(10, 5))
+    println(subtract(10, 5))
+    println(multiply(10, 5))
+    println(divide(10, 5))
+    println(modulo(10, 3))
+    
+    // Power
+    println(power(2, 3))
+    println(power(5, 2))
+    
+    // Absolute value
+    println(absolute(-42))
+    println(absolute(42))
+    
+    // Min/Max
+    println(max(10, 20))
+    println(min(10, 20))
+    
+    println("")
+    println("Completed successfully")
+}

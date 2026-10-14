@@ -1,0 +1,17 @@
+// Test: Add non-generic function (should work)
+interface Comparable {
+    compare: func(other: int) -> int;
+}
+
+struct Box<T: Comparable> {
+    value: T;
+}
+
+func helper() -> int {
+    return 42;
+}
+
+func main() {
+    let x = helper();
+    println("Test 2: non-generic function works");
+}

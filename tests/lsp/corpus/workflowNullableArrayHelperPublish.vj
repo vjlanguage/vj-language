@@ -1,0 +1,7 @@
+func makeNullableArray(value: int) -> [int?] {
+    return [value, null, 42];
+}
+
+func release() {
+    publish makeNullableArray(41) as published;
+}

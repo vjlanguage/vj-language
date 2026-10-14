@@ -1,0 +1,71 @@
+func increment(value: int) -> int {
+    return value + 1
+}
+
+func branchValue(value: int) -> int {
+    if value > 0 {
+        return 1
+    }
+    return 0
+}
+
+func loopValue(value: int) -> int {
+    mut result = value
+    mut index = 0
+    while index < 8 {
+        result = result + 1
+        index = index + 1
+    }
+    return result
+}
+
+func makeAdder(seed: int) -> func(int) -> int {
+    let captured = seed
+    return (value: int) => captured + value
+}
+
+func guardedValue(value: int) -> int {
+    try {
+        if value < 0 {
+            throw "negative"
+        }
+        return value + 1
+    } catch (error) {
+        return 0
+    }
+}
+
+func allocateInLoop(value: int) -> int {
+    mut total = 0
+    mut index = 0
+    while index < 10000 {
+        let temporary = [value, index]
+        total = total + temporary[0]
+        index = index + 1
+    }
+    return total
+}
+
+func executeCombined(index: int) -> int {
+    let add = makeAdder(10)
+    assert(increment(index) == index + 1, "combined increment failed")
+    assert(branchValue(index) == 1, "combined branch failed")
+    assert(loopValue(0) == 8, "combined loop failed")
+    assert(add(index) == 10 + index, "combined closure failed")
+    assert(guardedValue(index) == index + 1, "combined exception normal path failed")
+    return 0
+}
+
+func main() -> int {
+    mut warmup = 0
+    for i in 0..500000 {
+        warmup = increment(warmup)
+    }
+    assert(warmup == 500000, "combined warmup failed")
+    for i in 1..41 {
+        executeCombined(i)
+    }
+    assert(guardedValue(-1) == 0, "combined exception catch failed")
+    assert(allocateInLoop(1) == 10000, "combined GC loop failed")
+    return 0
+}

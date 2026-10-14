@@ -1,0 +1,22 @@
+/// P4-03: a stackless async body resumes into an acyclic post-await CFG.
+
+import eventLoop from "std.eventLoop";
+import promise from "std.promise";
+import task from "std.task";
+
+async func stacklessCfgProbe() -> int {
+    let awaited = await task.timer(0);
+    if awaited == 1 {
+        return 7;
+    }
+    return 9;
+}
+
+func main() -> int {
+    let result = stacklessCfgProbe();
+    assert(promise.isPromise(result), "stackless CFG async must return a Promise");
+    eventLoop.drainUntilIdle();
+    assert(promise.result(result) == 7, "stackless CFG async result");
+    println("NATIVE_STACKLESS_ASYNC_CFG_OK");
+    return 0;
+}

@@ -1,0 +1,3 @@
+func release() {
+    publish [true, false, true] as published;
+}

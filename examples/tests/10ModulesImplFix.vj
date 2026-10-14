@@ -1,0 +1,256 @@
+// / @file 10ModulesImplFix.vj
+// / @brief Implementation of module patterns using VJ's current features
+// / @category Basic Examples
+// /
+// / This example demonstrates module organization patterns using currently
+// / implemented VJ language features. The full module system (import, mod, use)
+// / is not yet implemented, so we use naming conventions and function prefixes
+// / to organize code into logical modules.
+// ============================================================================
+// STANDARD LIBRARY SIMULATION - Functions that would normally come from std
+// ============================================================================
+// std.math functions
+func stdMathSin(x: float) -> float {
+    // Simplified sine approximation (Taylor series, first 3 terms)
+    let x2 = x * x;
+    let x3 = x2 * x;
+    let x5 = x3 * x2;
+    return x - x3 / 6 + x5 / 120;
+}
+
+func stdMathCos(x: float) -> float {
+    // Simplified cosine approximation
+    let x2 = x * x;
+    let x4 = x2 * x2;
+    return 1 - x2 / 2 + x4 / 24;
+}
+
+// Constants
+let PI: float = 3.14159265359;
+
+// std.time simulation
+struct DateTime {
+    year: int
+    month: int
+    day: int
+    hour: int
+    minute: int
+    second: int
+}
+
+func stdTimeNow() -> DateTime {
+    // Simulation - would actually get system time
+    return DateTime {
+        year: 2026,
+        month: 1,
+        day: 29,
+        hour: 12,
+        minute: 30,
+        second: 0
+    };
+}
+
+func datetimeToString(dt: DateTime) -> string {
+    return str(dt.year) + "-" + str(dt.month) + "-" + str(dt.day);
+}
+
+// std.collections.HashMap simulation (using a simple struct)
+struct HashMapEntry {
+    key: string
+    value: int
+    exists: bool
+}
+
+struct HashMap {
+    entries: [HashMapEntry]
+    size: int
+}
+
+func hashmapNew() -> HashMap {
+    let entries: [HashMapEntry] = [];
+    return HashMap {
+        entries: entries,
+        size: 0
+    };
+}
+
+func hashmapInsert(map: HashMap, key: string, value: int) -> HashMap {
+    // In a real implementation, this would hash and insert properly
+    // For now, just append
+    println("  Inserting: " + key + " => " + str(value));
+    return map;
+}
+
+// ============================================================================
+// UTILS MODULE - Helper functions
+// ============================================================================
+func utilsHelper(x: int) -> int {
+    return x * 2;
+}
+
+func utilsInternalHelper(x: int) -> int {
+    return x + 1;
+}
+
+struct UtilsConfig {
+    name: string
+    value: int
+    secret: string
+}
+
+func utilsConfigNew(name: string, value: int) -> UtilsConfig {
+    return UtilsConfig {
+        name: name,
+        value: value,
+        secret: "hidden"
+    };
+}
+
+func utilsConfigDescription(config: UtilsConfig) -> string {
+    return config.name + ": " + str(config.value);
+}
+
+// ============================================================================
+// GEOMETRY MODULE - Shapes and utilities
+// ============================================================================
+struct GeometryCircle {
+    radius: float
+}
+
+func geometryCircleArea(circle: GeometryCircle) -> float {
+    return 3.14159 * circle.radius * circle.radius;
+}
+
+struct GeometryRectangle {
+    width: float
+    height: float
+}
+
+func geometryRectangleArea(rect: GeometryRectangle) -> float {
+    return rect.width * rect.height;
+}
+
+// GEOMETRY UTILS
+func geometryUtilsTotalAreaCircles(circles: [GeometryCircle]) -> float {
+    let mut total: float = 0;
+    let mut i = 0;
+    while i < len(circles) {
+        let c = circles[i];
+        total = total + geometryCircleArea(c);
+        i = i + 1;
+    }
+    return total;
+}
+
+func geometryUtilsTotalAreaRects(rects: [GeometryRectangle]) -> float {
+    let mut total: float = 0;
+    let mut i = 0;
+    while i < len(rects) {
+        let r = rects[i];
+        total = total + geometryRectangleArea(r);
+        i = i + 1;
+    }
+    return total;
+}
+
+// ============================================================================
+// MATH_UTILS MODULE - Mathematical utilities
+// ============================================================================
+func mathUtilsGcd(a: int, b: int) -> int {
+    if b == 0 {
+        return a;
+    } else {
+        return mathUtilsGcd(b, a % b);
+    }
+}
+
+func mathUtilsLcm(a: int, b: int) -> int {
+    return a * b / mathUtilsGcd(a, b);
+}
+
+func mathUtilsIsPrime(n: int) -> bool {
+    if n < 2 {
+        return false;
+    }
+    let mut i = 2;
+    while i * i <= n {
+        if n % i == 0 {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// ============================================================================
+// MAIN FUNCTION - Demonstrates all module functionality
+// ============================================================================
+func main() {
+    println("=== Module Organization Demo (VJ Implementation) ===\n");
+    // === Using Standard Library Simulation ===
+    println("=== Simulated Standard Library ===");
+    let angle = PI / 4;
+    let sinVal = stdMathSin(angle);
+    let cosVal = stdMathCos(angle);
+    println("sin(π/4) = " + str(sinVal));
+    println("cos(π/4) = " + str(cosVal));
+    // === Using Utils Module ===
+    println("\n=== Utils Module ===");
+    let result = utilsHelper(21);
+    println("utils::helper(21) = " + str(result));
+    let config = utilsConfigNew("debug", 1);
+    println("Config: " + utilsConfigDescription(config));
+    // === Nested Module Access (Geometry) ===
+    println("\n=== Geometry Module ===");
+    let circle = GeometryCircle {
+        radius: 5
+    };
+    println("Circle area: " + str(geometryCircleArea(circle)));
+    let rect = GeometryRectangle {
+        width: 4,
+        height: 3
+    };
+    println("Rectangle area: " + str(geometryRectangleArea(rect)));
+    // Using utility function
+    let circles: [GeometryCircle] = [GeometryCircle {
+        radius: 1
+    }, GeometryCircle {
+        radius: 2
+    }];
+    let rects: [GeometryRectangle] = [GeometryRectangle {
+        width: 2,
+        height: 3
+    }];
+    let totalCircleArea = geometryUtilsTotalAreaCircles(circles);
+    let totalRectArea = geometryUtilsTotalAreaRects(rects);
+    let total = totalCircleArea + totalRectArea;
+    println("Total area: " + str(total));
+    // === Math Utilities ===
+    println("\n=== Math Utilities ===");
+    println("gcd(12, 8) = " + str(mathUtilsGcd(12, 8)));
+    println("lcm(4, 6) = " + str(mathUtilsLcm(4, 6)));
+    println("is_prime(17) = " + str(mathUtilsIsPrime(17)));
+    println("is_prime(18) = " + str(mathUtilsIsPrime(18)));
+    // === Working with Standard Library Simulation ===
+    println("\n=== Simulated Standard Library (cont.) ===");
+    // Time
+    let now = stdTimeNow();
+    println("Current time: " + datetimeToString(now));
+    // Collections
+    println("\nHashMap simulation:");
+    let mut mapValue = hashmapNew();
+    mapValue = hashmapInsert(mapValue, "one", 1);
+    mapValue = hashmapInsert(mapValue, "two", 2);
+    mapValue = hashmapInsert(mapValue, "three", 3);
+    // === Summary ===
+    println("\n=== Module Organization Summary ===");
+    println("This demo shows how to organize code into logical modules");
+    println("using naming conventions until the full module system is");
+    println("implemented. Functions are prefixed with their module name:");
+    println("  - std_math_*    : Standard math library functions");
+    println("  - utils_*       : General utilities");
+    println("  - geometry_*    : Geometric shapes and calculations");
+    println("  - math_utils_*  : Mathematical utility functions");
+    println("\nThis approach provides clear code organization while");
+    println("remaining compatible with VJ's current feature set.");
+}

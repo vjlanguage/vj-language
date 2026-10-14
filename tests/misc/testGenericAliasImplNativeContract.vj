@@ -1,0 +1,20 @@
+struct Box<T> {
+    value: T
+}
+
+impl<T> Box<T> {
+    func convert<U: Comparable = int>(value: U = 7) -> U {
+        return value
+    }
+}
+
+type BoxAlias<T> = Box<T>;
+
+func main() -> int {
+    let box: BoxAlias<int> = Box { value: 1 }
+    assert(box.convert<int>(9) == 9, "alias receiver explicit generic method mismatch")
+    assert(box.convert() == 7, "alias receiver default generic method mismatch")
+    return 0
+}
+
+main()

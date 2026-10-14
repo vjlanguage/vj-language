@@ -1,0 +1,5 @@
+activity consume(value: string) effect external;
+
+func release() {
+    consume() with 7;
+}

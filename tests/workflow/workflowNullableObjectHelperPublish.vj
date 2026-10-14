@@ -1,0 +1,7 @@
+func makeObject(value: int) -> object? {
+    return {value: value};
+}
+
+func release() {
+    publish makeObject(42) as published;
+}

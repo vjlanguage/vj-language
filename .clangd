@@ -1,0 +1,48 @@
+# Mixed C11 / C++20 project — clangd language mode per extension.
+# Without this, opening include/vj/*.h inherits -std=c++20 from a C++ TU
+# while still parsing as C, causing:
+#   "Invalid argument '-std=c++20' not allowed with 'C'"
+
+CompileFlags:
+  Add:
+    # clangd's fallback command uses the file's directory as its working
+    # directory when no compilation database entry exists. These paths must
+    # therefore be absolute; relative paths make include/vj/*.h resolve
+    # include/vj/include and src/vm/*.cpp resolve src/vm/include.
+    - -I/Users/linkworld01/lab/vj/include
+    - -I/Users/linkworld01/lab/vj/src
+    - -D_DARWIN_C_SOURCE
+
+---
+If:
+  PathMatch: .*\.(cpp|hpp)$
+CompileFlags:
+  Add:
+    - -std=c++20
+    - -DVJ_DISPATCH_HOOK=1
+    - -Wno-nested-anon-types
+    - -I/Users/linkworld01/lab/vj/third_party/vendor/fmt/include
+
+---
+# The LLVM backend is compiled as a separately loadable backend. Its real
+# Zig target supplies both VJ_HAS_LLVM=1 and the selected llvm-config include
+# directory; reproduce that contract when clangd analyzes the file directly.
+If:
+  PathMatch: .*/src/codegen/llvm_backend\.cpp$
+CompileFlags:
+  Add:
+    - -DVJ_HAS_LLVM=1
+    - -I/opt/homebrew/opt/llvm@18/include
+
+---
+If:
+  PathMatch: .*\.(c|h)$
+CompileFlags:
+  Add:
+    - -xc
+    - -std=c11
+  Remove:
+    - -std=c++20
+    - -std=gnu++20
+    - -std=c++2a
+    - -std=gnu++2a

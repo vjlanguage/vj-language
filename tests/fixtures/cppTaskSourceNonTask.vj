@@ -1,0 +1,3 @@
+import io from "std.io";
+async func unused() -> int { return await 42; }
+func main() -> int { io.writeStdout("SHOULD_NOT_WRITE"); return 0; }

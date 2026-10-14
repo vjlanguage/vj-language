@@ -1,0 +1,81 @@
+import string from "std.string";
+import markdownTagScanner from "vjblog/src/services/markdownTagScanner";
+import markdownTemplateSupport from "vjblog/src/services/markdownTemplateSupport";
+import sliceSupport from "vjblog/src/services/markdownHtmlSliceSupport";
+
+func normalizeParagraphLineBreaksInParagraphs(html: string) -> string {
+    mut out = "";
+    mut i = 0;
+    while i < string.len(html) {
+        let paragraph = markdownTagScanner.nextWrappedTagSlice(html, i, "p");
+        if !sliceSupport.sliceFound(paragraph) {
+            out = sliceSupport.appendRemainder(out, html, i);
+            break;
+        }
+        out = sliceSupport.appendPrefixBeforeSlice(out, html, i, paragraph);
+        let content = sliceSupport.sliceInnerHtml(paragraph);
+        let paragraphResult = markdownTemplateSupport.renderMarkdownParagraphWithNormalizedLineBreaksResult(content);
+        out = sliceSupport.appendTemplateResultOrFullSlice(out, paragraphResult, paragraph);
+        i = sliceSupport.advancePastSlice(paragraph);
+    }
+    return out;
+}
+
+export func normalizeParagraphLineBreaks(html: string) -> string {
+    mut out = "";
+    mut i = 0;
+    while i < string.len(html) {
+        let blockquote = markdownTagScanner.nextWrappedTagSlice(html, i, "blockquote");
+        if !sliceSupport.sliceFound(blockquote) {
+            out = string.concat(out, normalizeParagraphLineBreaksInParagraphs(string.substring(html, i, string.len(html))));
+            break;
+        }
+        out = string.concat(out, normalizeParagraphLineBreaksInParagraphs(string.substring(html, i, sliceSupport.sliceStart(blockquote))));
+        out = sliceSupport.appendFullSlice(out, blockquote);
+        i = sliceSupport.advancePastSlice(blockquote);
+    }
+    return out;
+}
+
+export func unwrapListItemParagraphs(html: string) -> string {
+    mut out = "";
+    mut i = 0;
+    while i < string.len(html) {
+        let listItem = markdownTagScanner.nextWrappedTagSlice(html, i, "li");
+        if !sliceSupport.sliceFound(listItem) {
+            out = sliceSupport.appendRemainder(out, html, i);
+            break;
+        }
+        out = sliceSupport.appendPrefixBeforeSlice(out, html, i, listItem);
+        let listInner = sliceSupport.sliceInnerHtml(listItem);
+        let paragraph = markdownTagScanner.nextWrappedTagSlice(listInner, 0, "p");
+        if !sliceSupport.sliceFound(paragraph) || !sliceSupport.sliceSpansWholeHtml(paragraph, listInner) {
+            out = sliceSupport.appendOpeningTag(out, listItem);
+            i = sliceSupport.advancePastOpeningTag(listItem);
+            continue;
+        }
+        mut innerHtml = sliceSupport.sliceInnerHtml(paragraph);
+        let listItemResult = markdownTemplateSupport.renderMarkdownListItemResult(innerHtml);
+        out = sliceSupport.appendTemplateResultOrFullSlice(out, listItemResult, listItem);
+        i = sliceSupport.advancePastSlice(listItem);
+    }
+    return out;
+}
+
+export func normalizeNestedListSpacing(html: string) -> string {
+    let nestedListTagNames = ["ul", "ol"];
+    mut out = "";
+    mut i = 0;
+    while i < string.len(html) {
+        if string.substring(html, i, i + 1) == "\n" {
+            let listStart = markdownTagScanner.nextTagStartAfterOnlyNewlines(html, i + 1, nestedListTagNames);
+            if listStart == i + 1 {
+                i = i + 1;
+                continue;
+            }
+        }
+        out = string.concat(out, string.substring(html, i, i + 1));
+        i = i + 1;
+    }
+    return out;
+}

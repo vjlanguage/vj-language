@@ -1,0 +1,12 @@
+import io from "std.io"
+import strings from "std.string"
+func main() -> int {
+    io.print("ANNOTATED_RECURSION_" + strings.fromInt(sum(4)))
+    return 0
+}
+func sum(number: int) -> int {
+    if (number == 0) {
+        return 0
+    }
+    return number + sum(number - 1)
+}

@@ -1,0 +1,49 @@
+import fs from "std.fs";
+import string from "std.string";
+import env from "std.env";
+import io from "std.io";
+import json from "std.json";
+import schema from "vjblog/src/db/schemaTyped";
+import publishWorker from "vjblog/src/services/publishWorker";
+
+func intervalMs() -> int {
+    let raw = string.trim(env.get("VJBLOG_WORKER_INTERVAL_MS"));
+    if raw == "" { return 0; }
+    mut value = 0;
+    mut index = 0;
+    while index < string.len(raw) {
+        let digit = string.indexOf("0123456789", string.substring(raw, index, index + 1));
+        if digit < 0 { return 0; }
+        value = value * 10 + digit;
+        index = index + 1;
+    }
+    return value;
+}
+
+async func main() -> int {
+    mut root = string.trim(env.get("VJBLOG_ROOT"));
+    if string.len(root) == 0 { root = fs.entryDirectory(); }
+    root = fs.absolutePath(root);
+    let _ = fs.createDirectory(root);
+    let dataDir = string.concat(root, "/data");
+    let _data = fs.createDirectory(dataDir);
+    let dbUrl = string.concat("sqlite:", string.concat(dataDir, "/vjblog.db"));
+    io.print("=== VJ Blog Publish Worker ===");
+    io.print(string.concat("Root: ", root));
+
+    if !(await schema.schemaBootstrap(dbUrl)) {
+        io.print("Failed to bootstrap SQLite schema");
+        return 1;
+    }
+
+    let delay = intervalMs();
+    if delay > 0 {
+        io.print(string.concat("Starting background publish loop (interval_ms=", string.concat(string.fromInt(delay), ")")));
+        await publishWorker.runLoop(dbUrl, delay);
+        return 0;
+    }
+
+    let result = await publishWorker.runOnce(dbUrl);
+    io.print(string.concat("[publish-worker] ", json.stringifyValue(result)));
+    return 0;
+}

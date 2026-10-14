@@ -1,0 +1,26 @@
+/// Dynamic nested JSON objects must retain the generic response representation.
+
+import json from "std/json";
+import net from "std/net";
+import { createResponse, sendJson } from "vj-express/response";
+
+func buildNestedObject(key: string) -> object {
+    let nested = json.object();
+    let _ = json.objectSet(nested, key, "42");
+    return nested;
+}
+
+func main() -> int {
+    let _ = net.responseReset(78, 1);
+    let nested = buildNestedObject("id");
+    let payload = { post: nested };
+    let response = createResponse(78, 1);
+
+    assert(sendJson(response, payload),
+           "dynamic nested JSON response should retain the generic send path");
+    assert(net.responseBody(78, 1) == "{\"post\":{\"id\":\"42\"}}",
+           "dynamic nested JSON response should preserve wire bytes");
+    return 0;
+}
+
+main();

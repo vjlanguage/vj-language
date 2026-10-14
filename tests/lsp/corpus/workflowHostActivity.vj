@@ -1,0 +1,9 @@
+activity erp.orders.normalize(value: any) -> int effect external;
+
+activity erp.orders.notify(value: int) effect external;
+
+func release() {
+    erp.orders.notify() with 7;
+    map item in records as normalized:
+        erp.orders.normalize(item);
+}

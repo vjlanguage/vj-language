@@ -1,0 +1,21 @@
+import { ImportedEnvelope as Envelope } from "./importedGenericSchema"
+
+struct Order {
+    id: int,
+}
+
+activity mapImportedEnvelope(value: any) -> Envelope<Order> effect external;
+
+activity reduceImportedEnvelope(left: Envelope<Order>, right: Envelope<Order>) -> Envelope<Order> effect local {
+    return left;
+}
+
+activity consume(value: int) effect external;
+
+func release() {
+    input historyPosition: string;
+    map item in records as envelopeValues:
+        mapImportedEnvelope(item);
+    reduce envelopeValues with reduceImportedEnvelope as totalEnvelope
+    consume(totalEnvelope.history[historyPosition].id);
+}

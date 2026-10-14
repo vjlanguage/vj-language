@@ -1,0 +1,12 @@
+/// TSGO-004: narrow open-object callables with `as func(...)`.
+func addOne(x: int) -> int {
+    return x + 1;
+}
+
+func main() -> int {
+    let o: object = {"f": addOne};
+    let f = o.f as func(int) -> int;
+    assert(f(1) == 2, "as-narrowed object field callable");
+    assert(o.f(1) == 2, "dynamic unknown-callee call remains allowed");
+    return 0;
+}

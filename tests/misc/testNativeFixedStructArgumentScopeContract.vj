@@ -1,0 +1,20 @@
+/// Native fixed-struct arguments must not be rematerialized as managed objects
+/// only to enter a direct-call argument scope.
+
+struct TextRecord {
+    title: string,
+    slug: string,
+}
+
+func recordTextLength(record: TextRecord) -> int {
+    return len(record.title) + len(record.slug)
+}
+
+func main() -> int {
+    let record = TextRecord { title: "native", slug: "vj" }
+    assert(recordTextLength(record) == 8,
+           "native fixed-struct argument scope must preserve string fields")
+    return 0
+}
+
+main()

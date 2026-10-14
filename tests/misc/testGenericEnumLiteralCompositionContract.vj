@@ -1,0 +1,26 @@
+import json from "std.json"
+
+enum GenericPayload<T> {
+    Object(T),
+    List([T])
+}
+
+func score(value: GenericPayload<object>) -> int {
+    return match value {
+        GenericPayload::Object(object) => object.count,
+        GenericPayload::List(objects) =>
+            json.objectGetInt(objects[0], "count") + json.objectGetInt(objects[1], "count"),
+        _ => 0
+    }
+}
+
+func main() -> int {
+    let objectPayload = GenericPayload::Object({ count: 4, label: "literal" } as object)
+    let arrayPayload = GenericPayload::List([{ count: 2 }, { count: 3 }] as [object])
+    let parsedPayload = GenericPayload::Object(json.parseValue("{\"count\": 6}") as object)
+
+    assert(score(objectPayload) == 4, "generic enum object literal payload mismatch")
+    assert(score(arrayPayload) == 5, "generic enum object array payload mismatch")
+    assert(score(parsedPayload) == 6, "generic enum JSON payload mismatch")
+    return 0
+}

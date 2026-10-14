@@ -1,0 +1,9 @@
+import fs from "std.fs"
+import { writeStdout } from "intrinsic.io"
+
+func main() -> int {
+    let found = fs.exists("safe\0other")
+    writeStdout("UNEXPECTED_SIDE_EFFECT")
+    if found { return 1 }
+    return 42
+}

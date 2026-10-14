@@ -1,0 +1,10 @@
+import std.fs as fs
+import { Result } from "std.result"
+
+async func invalidPublicBlockingCall() -> Result<bool, object> {
+    return fs.eofResult(null)
+}
+
+func main() -> int {
+    return 0
+}

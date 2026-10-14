@@ -1,0 +1,12 @@
+struct Tree {
+    value: int,
+    children: [Tree],
+}
+
+activity normalizeTree(value: Tree) -> Tree effect external;
+
+func release() {
+    input payload: Tree;
+    map item in records as normalized:
+        normalizeTree(payload);
+}

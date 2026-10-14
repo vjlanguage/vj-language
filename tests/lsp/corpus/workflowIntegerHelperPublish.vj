@@ -1,0 +1,7 @@
+func makeValue(value: int) -> int {
+    return value;
+}
+
+func release() {
+    publish makeValue(41) as published;
+}

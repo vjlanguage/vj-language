@@ -1,0 +1,294 @@
+#ifndef VJ_COMPILER_HOST_CONTRACT_HPP
+#define VJ_COMPILER_HOST_CONTRACT_HPP
+
+#include "vj/compiler_host_identity.hpp"
+#include <array>
+#include <initializer_list>
+#include <span>
+
+inline constexpr std::uint32_t vj_stdout_host_module = 5;
+inline constexpr std::uint32_t vj_string_host_module = 6;
+inline constexpr std::uint32_t vj_url_host_module = 7;
+inline constexpr std::uint32_t vj_bytes_host_module = 9;
+inline constexpr std::uint32_t vj_http_host_module = 10;
+inline constexpr std::uint32_t vj_fs_host_module = 11;
+inline constexpr std::uint32_t vj_db_host_module = 13;
+inline constexpr std::uint32_t vj_crypto_host_module = 14;
+inline constexpr std::uint32_t vj_clock_host_module = 15;
+inline constexpr std::uint32_t vj_json_host_module = 16;
+inline constexpr std::uint32_t vj_datetime_host_module = 17;
+inline constexpr std::uint32_t vj_markdown_host_module = 18;
+inline constexpr std::uint32_t vj_fs_async_host_module = 19;
+inline constexpr std::uint32_t vj_http_router_host_module = 21;
+inline constexpr std::uint32_t vj_gc_host_module = 22;
+inline constexpr std::uint32_t vj_core_host_module = 2;
+
+// Compiler capabilities carry exact module ownership. Names are not authority.
+inline constexpr const char* vj_compiler_host_source_owner(std::uint32_t module) {
+    switch (module) {
+    case 1: return "std.env";
+    case vj_stdout_host_module: return "std.io";
+    case vj_string_host_module: return "std.string";
+    case vj_url_host_module: return "std.url";
+    case vj_bytes_host_module: return "std.bytes";
+    case vj_http_host_module: return "std.http";
+    case vj_fs_host_module: return "std.fs";
+    case vj_db_host_module: return "std.db";
+    case vj_crypto_host_module: return "std.crypto";
+    case vj_clock_host_module: return "std.clock";
+    case vj_json_host_module: return "std.json";
+    case vj_datetime_host_module: return "std.datetime";
+    case vj_markdown_host_module: return "std.markdown";
+    case vj_fs_async_host_module: return "std.fs";
+    case vj_http_router_host_module: return "std.httpRouter";
+    case vj_gc_host_module: return "std.gc";
+    default: return nullptr;
+    }
+}
+
+// These result identities are shared by semantic publication and host binding.
+enum class VJCompilerHostType : std::uint32_t { String = 1, Bool = 2, Void = 3, NullableString = 4, Int = 5, StringArray = 6, StringPairArray = 7, Bytes = 8, NullableInt = 9, HttpServerConfig = 10, HttpRateLimitDecision = 11, HttpHeader = 12, HttpRequest = 13, HttpMultipartPart = 14, HttpResponse = 15, HttpResponseTask = 16, VoidTask = 17, HttpHandler = 18, FsMetadata = 19, DbDatabase = 20, DbTransaction = 21, DbSqlValue = 22, DbSqlValues = 23, DbRows = 24, DbNullableRows = 25, DbDatabaseTask = 26, DbTransactionTask = 27, DbRowsTask = 28, DbNullableRowsTask = 29, IntTask = 30, NullableIntTask = 31, CryptoSigningKey = 32, CryptoVerificationKey = 33, BoolTask = 34, Any = 35, JsonValue = 36, JsonField = 37, HttpRouteIndex = 38 };
+// IDs are stable host ABI identities; compound shapes are edges rather than
+// independent rules in the semantic checker and execution binder.
+enum class VJCompilerHostTypeKind { String, Bool, Void, Int, Bytes, Array, Nullable, Nominal, Task, Function, Enum, Any };
+struct VJCompilerHostTypeNode {
+    VJCompilerHostTypeKind kind;
+    VJCompilerHostType child{}; // Constructor inner type or Function result.
+    std::initializer_list<VJCompilerHostType> parameters{};
+    const char* owner_module = nullptr;
+    const char* nominal_name = nullptr;
+    // Storage policy only. A native capability still requires trusted construction.
+    bool native_resource = false;
+};
+inline constexpr VJCompilerHostTypeNode vj_compiler_host_type_nodes[]{
+    {VJCompilerHostTypeKind::String},
+    {VJCompilerHostTypeKind::Bool},
+    {VJCompilerHostTypeKind::Void},
+    {VJCompilerHostTypeKind::Nullable, VJCompilerHostType::String},
+    {VJCompilerHostTypeKind::Int},
+    {VJCompilerHostTypeKind::Array, VJCompilerHostType::String},
+    {VJCompilerHostTypeKind::Array, VJCompilerHostType::StringArray},
+    {VJCompilerHostTypeKind::Bytes},
+    {VJCompilerHostTypeKind::Nullable, VJCompilerHostType::Int},
+    {VJCompilerHostTypeKind::Nominal, {}, {}, "std.httpTypes", "ServerConfig"},
+    {VJCompilerHostTypeKind::Nominal, {}, {}, "std.httpTypes", "RateLimitDecision"},
+    {VJCompilerHostTypeKind::Nominal, {}, {}, "std.httpTypes", "Header"},
+    {VJCompilerHostTypeKind::Nominal, {}, {}, "std.httpTypes", "Request"},
+    {VJCompilerHostTypeKind::Nominal, {}, {}, "std.httpTypes", "MultipartPart"},
+    {VJCompilerHostTypeKind::Nominal, {}, {}, "std.httpTypes", "Response"},
+    {VJCompilerHostTypeKind::Task, VJCompilerHostType::HttpResponse},
+    {VJCompilerHostTypeKind::Task, VJCompilerHostType::Void},
+    {VJCompilerHostTypeKind::Function, VJCompilerHostType::HttpResponseTask,
+        {VJCompilerHostType::HttpRequest}},
+    {VJCompilerHostTypeKind::Nominal, {}, {}, "std.fsTypes", "FileMetadata"},
+    {VJCompilerHostTypeKind::Nominal, {}, {}, "std.dbTypes", "Database", true},
+    {VJCompilerHostTypeKind::Nominal, {}, {}, "std.dbTypes", "Transaction", true},
+    {VJCompilerHostTypeKind::Enum, {}, {}, "std.dbTypes", "SqlValue"},
+    {VJCompilerHostTypeKind::Array, VJCompilerHostType::DbSqlValue},
+    {VJCompilerHostTypeKind::Array, VJCompilerHostType::DbSqlValues},
+    {VJCompilerHostTypeKind::Nullable, VJCompilerHostType::DbRows},
+    {VJCompilerHostTypeKind::Task, VJCompilerHostType::DbDatabase},
+    {VJCompilerHostTypeKind::Task, VJCompilerHostType::DbTransaction},
+    {VJCompilerHostTypeKind::Task, VJCompilerHostType::DbRows},
+    {VJCompilerHostTypeKind::Task, VJCompilerHostType::DbNullableRows},
+    {VJCompilerHostTypeKind::Task, VJCompilerHostType::Int},
+    {VJCompilerHostTypeKind::Task, VJCompilerHostType::NullableInt},
+    {VJCompilerHostTypeKind::Nominal, {}, {}, "std.cryptoTypes", "SigningKey", true},
+    {VJCompilerHostTypeKind::Nominal, {}, {}, "std.cryptoTypes", "VerificationKey", true},
+    {VJCompilerHostTypeKind::Task, VJCompilerHostType::Bool},
+    {VJCompilerHostTypeKind::Any},
+    {VJCompilerHostTypeKind::Enum, {}, {}, "std.jsonValue", "JsonValue"},
+    {VJCompilerHostTypeKind::Nominal, {}, {}, "std.jsonValue", "JsonField"},
+    {VJCompilerHostTypeKind::Nominal, {}, {}, "std.httpRouterTypes", "RouteIndex", true},
+};
+inline constexpr const VJCompilerHostTypeNode* vj_compiler_host_type_node(
+    VJCompilerHostType identity) {
+    const auto index = static_cast<std::uint32_t>(identity);
+    return index > 0 && index <= std::size(vj_compiler_host_type_nodes)
+        ? &vj_compiler_host_type_nodes[index - 1] : nullptr;
+}
+// Validate the compiler-owned DAG at compile time. Invalid or cyclic edges
+// must never reach recursive semantic publication or execution matching.
+inline constexpr bool vj_compiler_host_type_graph_valid(
+    std::span<const VJCompilerHostTypeNode> nodes = vj_compiler_host_type_nodes) {
+    std::array<unsigned char, std::size(vj_compiler_host_type_nodes)> state{};
+    if (nodes.empty() || nodes.size() > state.size()) return false;
+    const auto visit = [&](const auto& self, VJCompilerHostType identity) -> bool {
+        const auto id = static_cast<std::uint32_t>(identity);
+        if (!id || id > nodes.size()) return false;
+        const auto index = id - 1;
+        const auto* node = &nodes[index];
+        if (node->kind < VJCompilerHostTypeKind::String ||
+            node->kind > VJCompilerHostTypeKind::Any) return false;
+        if (node->native_resource && node->kind != VJCompilerHostTypeKind::Nominal) return false;
+        if (state[index] == 1) return false;
+        if (state[index] == 2) return true;
+        state[index] = 1;
+        const bool constructor = node->kind == VJCompilerHostTypeKind::Array ||
+            node->kind == VJCompilerHostTypeKind::Nullable ||
+            node->kind == VJCompilerHostTypeKind::Task ||
+            node->kind == VJCompilerHostTypeKind::Function;
+        const bool nominal = node->kind == VJCompilerHostTypeKind::Nominal || node->kind == VJCompilerHostTypeKind::Enum;
+        if (constructor ? !self(self, node->child)
+                        : static_cast<std::uint32_t>(node->child) != 0) return false;
+        if (nominal) {
+            if (!node->owner_module || !*node->owner_module ||
+                !node->nominal_name || !*node->nominal_name) return false;
+        } else if (node->owner_module || node->nominal_name) return false;
+        if (node->kind != VJCompilerHostTypeKind::Function && node->parameters.size()) return false;
+        for (const auto parameter : node->parameters)
+            if (!self(self, parameter)) return false;
+        state[index] = 2;
+        return true;
+    };
+    for (std::uint32_t index = 1; index <= nodes.size(); ++index)
+        if (!visit(visit, static_cast<VJCompilerHostType>(index))) return false;
+    return true;
+}
+static_assert(vj_compiler_host_type_graph_valid());
+// The checked DAG is finite. Availability never loads defining source modules.
+template<class Ready>
+bool vj_compiler_host_type_available(VJCompilerHostType identity, const Ready& ready) {
+    const auto* node = vj_compiler_host_type_node(identity);
+    if (!node) return false;
+    if (node->kind == VJCompilerHostTypeKind::Nominal || node->kind == VJCompilerHostTypeKind::Enum) return ready(node->owner_module);
+    if (static_cast<std::uint32_t>(node->child) &&
+        !vj_compiler_host_type_available(node->child, ready)) return false;
+    for (const auto parameter : node->parameters)
+        if (!vj_compiler_host_type_available(parameter, ready)) return false;
+    return true;
+}
+struct SemanticAnalyzer;
+struct Type;
+struct VJModuleLoader;
+// Requires finalized defining modules in the analyzer's compilation session.
+// It never loads source or constructs replacement nominal declarations.
+namespace vj::semantic {
+Type* resolve_compiler_host_nominal_type(VJModuleLoader*, VJCompilerHostType);
+}
+
+struct VJCompilerHostContract {
+    VJCompilerHostIdentity identity;
+    const char* name;
+    std::uint32_t module;
+    VJCompilerHostType result;
+    std::initializer_list<VJCompilerHostType> parameters;
+    bool source_builtin;
+    std::uint32_t arity = static_cast<std::uint32_t>(parameters.size());
+    std::initializer_list<VJCompilerHostType> required_nominals{};
+};
+inline std::span<const VJCompilerHostContract> vj_compiler_host_contracts() {
+    using I = VJCompilerHostIdentity;
+    using T = VJCompilerHostType;
+    static constexpr VJCompilerHostContract contracts[]{
+        {I::EnvironmentGet, "_vjEnvironmentGet", 1, T::String, {T::String}, true},
+        {I::EnvironmentLookup, "_vjEnvironmentLookup", 1, T::NullableString, {T::String}, true},
+        {I::EnvironmentSet, "_vjEnvironmentSet", 1, T::Void, {T::String, T::String}, true},
+        {I::EnvironmentRemove, "_vjEnvironmentRemove", 1, T::Bool, {T::String}, true},
+        {I::EnvironmentGeneration, "_vjEnvironmentGeneration", 1, T::Int, {}, true},
+        {I::GcMetric, "_gc_metric", vj_gc_host_module, T::Int, {T::Int}, true},
+        {I::GcExportReport, "_gc_export_report", vj_gc_host_module, T::String, {}, true},
+        {I::StringEqual, "@vj.runtime.string.equal", 2, T::Bool, {T::String, T::String}, false},
+        {I::StringNotEqual, "@vj.runtime.string.notEqual", 2, T::Bool, {T::String, T::String}, false},
+        {I::StringCompare, "@vj.runtime.string.compare", 2, T::Int, {T::String, T::String}, false},
+        {I::StringConcat, "@vj.runtime.string.concat", 2, T::String, {T::String, T::String}, false},
+        {I::WriteStdout, "_vjWriteStdout", vj_stdout_host_module, T::Void, {T::String}, true},
+        {I::StringHostByteLength, "_vjStringByteLength", vj_string_host_module, T::Int, {T::String}, true},
+        {I::StringHostScalarLength, "_vjStringScalarLength", vj_string_host_module, T::Int, {T::String}, true},
+        {I::StringHostSliceScalars, "_vjStringSliceScalars", vj_string_host_module, T::String, {T::String, T::Int, T::Int}, true},
+        {I::StringHostConcat, "_vjStringConcat", vj_string_host_module, T::String, {T::String, T::String}, true},
+        {I::StringHostTrim, "_vjStringTrim", vj_string_host_module, T::String, {T::String}, true},
+        {I::StringHostToLower, "_vjStringToLower", vj_string_host_module, T::String, {T::String}, true},
+        {I::StringHostToUpper, "_vjStringToUpper", vj_string_host_module, T::String, {T::String}, true},
+        {I::StringHostContains, "_vjStringContains", vj_string_host_module, T::Bool, {T::String, T::String}, true},
+        {I::StringHostStartsWith, "_vjStringStartsWith", vj_string_host_module, T::Bool, {T::String, T::String}, true},
+        {I::StringHostEndsWith, "_vjStringEndsWith", vj_string_host_module, T::Bool, {T::String, T::String}, true},
+        {I::StringHostIndexOf, "_vjStringIndexOf", vj_string_host_module, T::Int, {T::String, T::String}, true},
+        {I::StringHostReplace, "_vjStringReplace", vj_string_host_module, T::String, {T::String, T::String, T::String}, true},
+        {I::StringHostSplit, "_vjStringSplit", vj_string_host_module, T::StringArray, {T::String, T::String}, true},
+        {I::StringHostIntegerToString, "_vjStringIntegerToString", vj_string_host_module, T::String, {T::Int}, true},
+        {I::StringHostConcatParts, "_vjStringConcatParts", vj_string_host_module, T::String, {T::StringArray}, true},
+        {I::StringHostIndexOfFrom, "_vjStringIndexOfFrom", vj_string_host_module, T::Int, {T::String, T::String, T::Int}, true},
+        {I::UrlParseQueryPairs, "_vjUrlParseQueryPairs", vj_url_host_module, T::StringPairArray, {T::String}, true},
+        {I::UrlDecodePathSegment, "_vjUrlDecodePathSegment", vj_url_host_module, T::NullableString, {T::String}, true},
+        {I::BytesFromString, "_vjBytesFromString", vj_bytes_host_module, T::Bytes, {T::String}, true},
+        {I::BytesLength, "_vjBytesLength", vj_bytes_host_module, T::Int, {T::Bytes}, true},
+        {I::BytesByteAt, "_vjBytesByteAt", vj_bytes_host_module, T::NullableInt, {T::Bytes, T::Int}, true},
+        {I::BytesSlice, "_vjBytesSlice", vj_bytes_host_module, T::Bytes, {T::Bytes, T::Int, T::Int}, true},
+        {I::BytesStartsWith, "_vjBytesStartsWith", vj_bytes_host_module, T::Bool, {T::Bytes, T::Bytes}, true},
+        {I::BytesContains, "_vjBytesContains", vj_bytes_host_module, T::Bool, {T::Bytes, T::Bytes}, true},
+        {I::BytesContainsAsciiIgnoreCase, "_vjBytesContainsAsciiIgnoreCase", vj_bytes_host_module, T::Bool, {T::Bytes, T::String}, true},
+        {I::HttpRateLimitConsume, "_vjHttpRateLimitConsume", vj_http_host_module, T::HttpRateLimitDecision, {T::String, T::String, T::Int, T::Int}, true},
+        {I::HttpServe, "_vjHttpServe", vj_http_host_module, T::VoidTask,
+            {T::HttpServerConfig, T::HttpHandler}, true, 2, {T::HttpHeader, T::HttpMultipartPart}},
+        {I::HttpRouteCompile, "_vjHttpRouteCompile", vj_http_router_host_module,
+            T::HttpRouteIndex, {T::StringArray, T::StringArray}, true},
+        {I::HttpRouteMatch, "_vjHttpRouteMatch", vj_http_router_host_module,
+            T::Int, {T::HttpRouteIndex, T::String, T::String}, true},
+        {I::FsEntryDirectory, "_vjFsEntryDirectory", vj_fs_host_module, T::String, {}, true},
+        {I::FsCurrentDirectory, "_vjFsCurrentDirectory", vj_fs_host_module, T::String, {}, true},
+        {I::FsAbsolutePath, "_vjFsAbsolutePath", vj_fs_host_module, T::String, {T::String}, true},
+        {I::FsCanonicalize, "_vjFsCanonicalize", vj_fs_host_module, T::String, {T::String}, true},
+        {I::FsExists, "_vjFsExists", vj_fs_host_module, T::Bool, {T::String}, true},
+        {I::FsMetadata, "_vjFsMetadata", vj_fs_host_module, T::FsMetadata, {T::String}, true},
+        {I::FsIsFile, "_vjFsIsFile", vj_fs_host_module, T::Bool, {T::String}, true},
+        {I::FsIsDirectory, "_vjFsIsDirectory", vj_fs_host_module, T::Bool, {T::String}, true},
+        {I::FsCreateDirectory, "_vjFsCreateDirectory", vj_fs_host_module, T::Bool, {T::String}, true},
+        {I::FsWriteBytes, "_vjFsWriteBytes", vj_fs_host_module, T::Bool, {T::String, T::Bytes}, true},
+        {I::FsWriteBytesNew, "_vjFsWriteBytesNew", vj_fs_host_module, T::Bool, {T::String, T::Bytes}, true},
+        {I::FsRemoveFile, "_vjFsRemoveFile", vj_fs_host_module, T::Bool, {T::String}, true},
+        {I::FsExistsAsync, "_vjFsExistsAsync", vj_fs_async_host_module, T::BoolTask, {T::String}, true},
+        {I::FsIsFileAsync, "_vjFsIsFileAsync", vj_fs_async_host_module, T::BoolTask, {T::String}, true},
+        {I::FsIsDirectoryAsync, "_vjFsIsDirectoryAsync", vj_fs_async_host_module, T::BoolTask, {T::String}, true},
+        {I::FsCreateDirectoryAsync, "_vjFsCreateDirectoryAsync", vj_fs_async_host_module, T::BoolTask, {T::String}, true},
+        {I::FsWriteBytesAsync, "_vjFsWriteBytesAsync", vj_fs_async_host_module, T::BoolTask, {T::String, T::Bytes}, true},
+        {I::FsWriteBytesNewAsync, "_vjFsWriteBytesNewAsync", vj_fs_async_host_module, T::BoolTask, {T::String, T::Bytes}, true},
+        {I::FsRemoveFileAsync, "_vjFsRemoveFileAsync", vj_fs_async_host_module, T::BoolTask, {T::String}, true},
+        {I::DbOpen, "_vjDbOpen", vj_db_host_module, T::DbDatabaseTask, {T::String}, true},
+        {I::DbQuery, "_vjDbQuery", vj_db_host_module, T::DbRowsTask, {T::DbDatabase, T::String, T::DbSqlValues}, true},
+        {I::DbQueryOrNull, "_vjDbQueryOrNull", vj_db_host_module, T::DbNullableRowsTask, {T::DbDatabase, T::String, T::DbSqlValues}, true},
+        {I::DbExecuteOrNull, "_vjDbExecuteOrNull", vj_db_host_module, T::NullableIntTask, {T::DbDatabase, T::String, T::DbSqlValues}, true},
+        {I::DbExecuteTransactionOrNull, "_vjDbExecuteTransactionOrNull", vj_db_host_module, T::NullableIntTask, {T::DbTransaction, T::String, T::DbSqlValues}, true},
+        {I::DbExecute, "_vjDbExecute", vj_db_host_module, T::IntTask, {T::DbDatabase, T::String, T::DbSqlValues}, true},
+        {I::DbClose, "_vjDbClose", vj_db_host_module, T::VoidTask, {T::DbDatabase}, true},
+        {I::DbBegin, "_vjDbBegin", vj_db_host_module, T::DbTransactionTask, {T::DbDatabase}, true},
+        {I::DbQueryTransactionOrNull, "_vjDbQueryTransactionOrNull", vj_db_host_module, T::DbNullableRowsTask, {T::DbTransaction, T::String, T::DbSqlValues}, true},
+        {I::DbQueryTransaction, "_vjDbQueryTransaction", vj_db_host_module, T::DbRowsTask, {T::DbTransaction, T::String, T::DbSqlValues}, true},
+        {I::DbExecuteTransaction, "_vjDbExecuteTransaction", vj_db_host_module, T::IntTask, {T::DbTransaction, T::String, T::DbSqlValues}, true},
+        {I::DbCommit, "_vjDbCommit", vj_db_host_module, T::VoidTask, {T::DbTransaction}, true},
+        {I::DbRollback, "_vjDbRollback", vj_db_host_module, T::VoidTask, {T::DbTransaction}, true},
+        {I::DbQuerySync, "_vjDbQuerySync", vj_db_host_module, T::DbRows, {T::DbDatabase, T::String, T::DbSqlValues}, true},
+        {I::Assert, "assert", vj_core_host_module, T::Void, {T::Bool, T::String}, false},
+        {I::CryptoLoadSigningKey, "_vjCryptoLoadSigningKey", vj_crypto_host_module, T::CryptoSigningKey, {T::String, T::String}, true},
+        {I::CryptoLoadVerificationKey, "_vjCryptoLoadVerificationKey", vj_crypto_host_module, T::CryptoVerificationKey, {T::String}, true},
+        {I::CryptoSignEd25519, "_vjCryptoSignEd25519", vj_crypto_host_module, T::String, {T::CryptoSigningKey, T::String}, true},
+        {I::CryptoVerifyEd25519, "_vjCryptoVerifyEd25519", vj_crypto_host_module, T::Bool, {T::CryptoVerificationKey, T::String, T::String}, true},
+        {I::CryptoSha256Hex, "_vjCryptoSha256Hex", vj_crypto_host_module, T::String, {T::String}, true},
+        {I::CryptoRandomToken, "_vjCryptoRandomToken", vj_crypto_host_module, T::String, {T::Int}, true},
+        {I::CryptoUuid, "_vjCryptoUuid", vj_crypto_host_module, T::String, {}, true},
+        {I::CryptoBase64UrlEncode, "_vjCryptoBase64UrlEncode", vj_crypto_host_module, T::String, {T::String}, true},
+        {I::CryptoBase64UrlDecode, "_vjCryptoBase64UrlDecode", vj_crypto_host_module, T::NullableString, {T::String}, true},
+        {I::CryptoBcryptVerify, "_vjCryptoBcryptVerify", vj_crypto_host_module, T::BoolTask, {T::String, T::String}, true},
+        {I::CryptoEd25519KeypairHex, "_vjCryptoEd25519KeypairHex", vj_crypto_host_module, T::String, {}, true},
+        {I::ClockUnixSeconds, "_vjClockUnixSeconds", vj_clock_host_module, T::Int, {}, true},
+        {I::ClockUnixMilliseconds, "_vjClockUnixMilliseconds", vj_clock_host_module, T::Int, {}, true},
+        {I::ClockMonotonicMilliseconds, "_vjClockMonotonicMilliseconds", vj_clock_host_module, T::Int, {}, true},
+        {I::ClockSleep, "_vjClockSleep", vj_clock_host_module, T::VoidTask, {T::Int}, true},
+        {I::JsonIsValid, "_vjJsonIsValid", vj_json_host_module, T::Bool, {T::String}, true},
+        {I::JsonParse, "_vjJsonParse", vj_json_host_module, T::Any, {T::String}, true},
+        {I::JsonStringify, "_vjJsonStringify", vj_json_host_module, T::String, {T::Any}, true},
+        {I::JsonParseValue, "_vjJsonParseValue", vj_json_host_module, T::JsonValue, {T::String}, true, 1, {T::JsonField}},
+        {I::JsonStringifyValue, "_vjJsonStringifyValue", vj_json_host_module, T::String, {T::JsonValue}, true, 1, {T::JsonField}},
+        {I::DatetimeFormatUtc, "_vjDatetimeFormatUtc", vj_datetime_host_module, T::String, {T::Int, T::String}, true},
+        {I::DatetimeParseUtc, "_vjDatetimeParseUtc", vj_datetime_host_module, T::NullableInt, {T::String, T::String}, true},
+        {I::MarkdownRenderHtml, "_vjMarkdownRenderHtml", vj_markdown_host_module, T::String, {T::String}, true},
+
+    };
+    return contracts;
+}
+inline const VJCompilerHostContract* vj_compiler_host_contract(VJCompilerHostIdentity identity) {
+    for (const auto& contract : vj_compiler_host_contracts())
+        if (contract.identity == identity) return &contract;
+    return nullptr;
+}
+#endif

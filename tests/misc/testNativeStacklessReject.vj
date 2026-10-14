@@ -1,0 +1,22 @@
+/// Native stackless continuation regression for rejected await.
+
+import eventLoop from "std.eventLoop";
+import promise from "std.promise";
+
+async func rejectProbe() -> int {
+    let _ = await promise.reject("STACKLESS_REJECT");
+    return 0;
+}
+
+func main() -> int {
+    let p = rejectProbe();
+    let handled = promise.catchError(p, (reason: any) => {
+        assert((reason as string) == "STACKLESS_REJECT", "stackless rejection reason");
+        return null;
+    });
+    eventLoop.drainUntilIdle();
+    assert(promise.state(p) == "rejected", "stackless rejection must settle the returned Promise");
+    assert(promise.state(handled) == "fulfilled", "stackless rejection handler must run");
+    println("NATIVE_STACKLESS_REJECT_OK");
+    return 0;
+}

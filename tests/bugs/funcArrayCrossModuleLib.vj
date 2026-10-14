@@ -1,0 +1,36 @@
+/// NON-GA QUARANTINE: regression helper module.
+/// Historical snake_case exports in this file stay test-only and outside the Stage 9 product API scope.
+/// Test library fixture for function-array + struct + cross-module regression
+
+import arrays from "std.array";
+
+export type Handler = func(string) -> string;
+
+export struct Payload {
+    label: string,
+    values: [int]
+}
+
+export struct HandlerCollection {
+    label: string,
+    handlers: [Handler]
+}
+
+export func newCollection(label: string) -> HandlerCollection {
+    return HandlerCollection {
+        label: label,
+        handlers: []
+    };
+}
+
+export func addHandler(collection: HandlerCollection, handler: Handler) -> HandlerCollection {
+    return HandlerCollection {
+        label: collection.label,
+        handlers: arrays.push(collection.handlers, handler)
+    };
+}
+
+export func invokeFirst(collection: HandlerCollection, value: string) -> string {
+    let first = collection.handlers[0];
+    return first(value);
+}

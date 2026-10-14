@@ -1,0 +1,22 @@
+struct OrderedRecord {
+    first: int;
+    second: int;
+    third: int;
+    fourth: int;
+    fifth: int;
+}
+
+func mark(value: int) -> int {
+    return value;
+}
+
+func main() -> int {
+    let value = OrderedRecord {
+        fifth: mark(5),
+        first: mark(1),
+        fourth: mark(4),
+        second: mark(2),
+        third: mark(3)
+    };
+    return value.first;
+}

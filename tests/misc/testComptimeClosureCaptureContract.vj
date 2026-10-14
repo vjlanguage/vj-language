@@ -1,0 +1,20 @@
+func compute(seed: int) -> int {
+    let offset = 2;
+    return ((value: int) => value + offset)(seed);
+}
+
+func computeBlock(seed: int) -> int {
+    let offset = 3;
+    return (() => {
+        let result = seed + offset;
+        return result;
+    })();
+}
+
+func main() -> int {
+    let result = comptime compute(7);
+    let blockResult = comptime computeBlock(7);
+    assert(result == 9, "comptime lambda captures an outer scalar");
+    assert(blockResult == 10, "comptime block lambda captures an outer scalar");
+    return 0;
+}

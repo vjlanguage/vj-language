@@ -1,0 +1,7 @@
+// Runtime code generation must not obtain filesystem imports implicitly.
+import fs from "std.fs"
+
+func generatedTenantRule() -> any {
+    return fs.exists("/etc/passwd")
+}
+

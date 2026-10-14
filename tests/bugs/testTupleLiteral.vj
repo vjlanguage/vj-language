@@ -1,0 +1,10 @@
+func main() -> int {
+    let pair = (1, "vj")
+    let one = (42,)
+    let empty = ()
+    assert(pair[0] == 1, "tuple integer element should survive native lowering")
+    assert(pair[1] == "vj", "tuple string element should survive native lowering")
+    assert(one[0] == 42, "one-element tuple should survive native lowering")
+    assert(len(empty) == 0, "empty tuple should survive native lowering")
+    return 0
+}

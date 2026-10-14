@@ -1,0 +1,13 @@
+/// P3-04 semantic effect control: pure builtin calls remain valid in async code.
+
+import string from "std.string";
+
+async func pureWork() -> int {
+    return string.len("ok")
+}
+
+async func main() -> int {
+    let value = await pureWork()
+    assert((value as int) == 2, "pure effect call remains valid in async function")
+    return 0
+}

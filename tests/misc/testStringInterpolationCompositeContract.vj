@@ -1,0 +1,16 @@
+func label(value: int) -> string {
+    return "value=${value}";
+}
+
+func main() -> int {
+    let tupleLabel = label(7);
+    let callLabel = "call=${label(8)}";
+    let adjacent = "${label(9)}:${label(10)}";
+    let escaped = "quote=${'a\"b'}";
+
+    assert(tupleLabel == "value=7", "interpolation should evaluate a function result");
+    assert(callLabel == "call=value=8", "interpolation should preserve call boundaries");
+    assert(adjacent == "value=9:value=10", "adjacent interpolations should remain ordered");
+    assert(escaped == "quote=a\"b", "nested escaped strings should preserve their value");
+    return 0;
+}

@@ -1,0 +1,14 @@
+/// P3-04 public std.fs.mkdirAll effect propagation: recursive creation is mutating and blocking.
+
+import std.fs as fs
+
+func main() -> int {
+    let parent = fs.tempDirChecked("vj-std-fs-mkdir-all-effect-")
+    let nested = parent + "/one/two"
+    assert(fs.mkdirAll(nested), "mkdirAll must create the nested directory tree")
+    assert(fs.isDir(nested), "mkdirAll must create a real nested directory")
+    assert(fs.deleteChecked(nested), "the deepest directory must be removed")
+    assert(fs.deleteChecked(parent + "/one"), "the intermediate directory must be removed")
+    assert(fs.deleteChecked(parent), "the temporary parent directory must be removed")
+    return 0
+}

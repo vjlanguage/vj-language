@@ -1,0 +1,82 @@
+import fs from "std.fs";
+import db from "std.db";
+import schema from "vjblog/src/db/schema";
+import { BlogConfig } from "vjblog/config/app";
+
+func countRows(conn: int, sql: string) -> int {
+    let rows = db.query(conn, sql);
+    if rows < 0 {
+        return -1;
+    }
+    mut count = -1;
+    if db.next(rows) {
+        count = db.getInt(rows, 0);
+    }
+    let _ = db.resultFree(rows);
+    return count;
+}
+
+func tableHasColumn(conn: int, tableName: string, columnName: string) -> bool {
+    let rows = db.query(conn, "PRAGMA table_info(" + tableName + ")");
+    if rows < 0 {
+        return false;
+    }
+    mut found = false;
+    while db.next(rows) {
+        if db.getStr(rows, 1) == columnName {
+            found = true;
+        }
+    }
+    let _ = db.resultFree(rows);
+    return found;
+}
+
+func verifyBootstrapAndMigration(dbUrl: string) -> void {
+    let legacy = db.connect(dbUrl);
+    assert(legacy >= 0, "legacy SQLite file opens before schema bootstrap");
+    assert(db.exec(legacy, "CREATE TABLE comments (id INTEGER PRIMARY KEY)") >= 0, "legacy comments table is created");
+    let _ = db.close(legacy);
+
+    assert(schema.schemaBootstrap(dbUrl), "first schema bootstrap upgrades the legacy database");
+    assert(schema.schemaBootstrap(dbUrl), "second schema bootstrap is idempotent");
+    assert(schema.schemaCanConnect(dbUrl), "schema remains reconnectable after repeated bootstrap");
+
+    let conn = db.connect(dbUrl);
+    assert(conn >= 0, "upgraded schema opens for inspection");
+    assert(tableHasColumn(conn, "comments", "status"), "legacy comments table gains status migration column");
+    assert(tableHasColumn(conn, "comments", "author_ip"), "legacy comments table gains author IP migration column");
+    assert(countRows(conn, "SELECT COUNT(*) FROM users WHERE username = 'admin'") == 1, "repeated bootstrap keeps one seeded admin");
+    assert(countRows(conn, "SELECT COUNT(*) FROM posts WHERE slug = 'hello-vjblog'") == 1, "repeated bootstrap keeps one seeded public post");
+    let _ = db.close(conn);
+}
+
+func verifyTransactionFailureIsolation(url: string) -> void {
+    let conn = db.connect(url);
+    assert(conn >= 0, "transaction test database opens");
+    assert(db.exec(conn, "DROP TABLE IF EXISTS lifecycle_contract") >= 0, "transaction fixture is reset");
+    assert(db.exec(conn, "CREATE TABLE lifecycle_contract (id INTEGER PRIMARY KEY, value TEXT NOT NULL)") >= 0, "transaction fixture table is created");
+    assert(db.begin(conn), "transaction begins");
+    assert(db.exec(conn, "INSERT INTO lifecycle_contract (value) VALUES ('rolled-back')") >= 0, "transaction writes its first row");
+    assert(db.exec(conn, "INSERT INTO missing_table (value) VALUES ('failure')") < 0, "invalid SQL reports a database error");
+    assert(db.rollback(conn), "failed transaction rolls back");
+    assert(countRows(conn, "SELECT COUNT(*) FROM lifecycle_contract") == 0, "rollback leaves no partial transaction row");
+    assert(db.begin(conn), "second transaction begins after rollback");
+    assert(db.exec(conn, "INSERT INTO lifecycle_contract (value) VALUES ('committed')") >= 0, "second transaction writes a row");
+    assert(db.commit(conn), "second transaction commits");
+    let _ = db.close(conn);
+
+    let reopened = db.connect(url);
+    assert(reopened >= 0, "committed transaction database reopens");
+    assert(countRows(reopened, "SELECT COUNT(*) FROM lifecycle_contract WHERE value = 'committed'") == 1, "committed row persists across a fresh connection");
+    let _ = db.close(reopened);
+}
+
+export func runWithApplication(_app: any, config: BlogConfig) -> void {
+    let migrationPath = config.dataDir + "/schema-lifecycle-migration.db";
+    let transactionPath = config.dataDir + "/schema-lifecycle-transaction.db";
+    let _ = fs.delete(migrationPath);
+    let _ = fs.delete(transactionPath);
+    verifyBootstrapAndMigration("sqlite:" + migrationPath);
+    verifyTransactionFailureIsolation("sqlite:" + transactionPath);
+    print("schema lifecycle contract passed");
+}

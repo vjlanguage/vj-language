@@ -1,0 +1,66 @@
+import { ImportedBox, raiseImportedGeneric } from "./typedCatchImportedGenericHelper"
+
+struct Box<T> {
+    value: T,
+}
+
+func matchLocalNullable() -> int {
+    let box = Box { value: 7 };
+    try {
+        throw box;
+    }
+    catch(caught: Box<int>?) {
+        return caught.value == 7 ? 1 : 0;
+    }
+    catch(fallback) {
+        return 0;
+    }
+}
+
+func matchLocalUnion() -> int {
+    try {
+        throw "text";
+    }
+    catch(caught: Box<int> | string) {
+        return 1;
+    }
+    catch(fallback) {
+        return 0;
+    }
+}
+
+func matchImportedNullable() -> int {
+    try {
+        raiseImportedGeneric();
+    }
+    catch(caught: ImportedBox<int>?) {
+        return caught.value == 9 ? 1 : 0;
+    }
+    catch(fallback) {
+        return 0;
+    }
+}
+
+func matchImportedUnion() -> int {
+    try {
+        throw "text";
+    }
+    catch(caught: ImportedBox<int> | string) {
+        return 1;
+    }
+    catch(fallback) {
+        return 0;
+    }
+}
+
+func main() -> int {
+    assert(matchLocalNullable() == 1,
+           "local nullable typed catch preserves the struct payload")
+    assert(matchLocalUnion() == 1,
+           "local union typed catch matches a string payload")
+    assert(matchImportedNullable() == 1,
+           "imported nullable typed catch preserves the generic struct payload")
+    assert(matchImportedUnion() == 1,
+           "imported union typed catch matches a string payload")
+    return 0;
+}

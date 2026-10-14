@@ -1,0 +1,11 @@
+struct BoxT<T> { value: T, }
+impl<T> BoxT<T> {
+    func wrap() -> BoxT<T> { return self; }
+    func get() -> T { return self.value; }
+}
+
+func main() {
+    let box: BoxT<int> = BoxT { value: 1 };
+    let result = box.get();
+    let wrapped = box.wrap();
+}

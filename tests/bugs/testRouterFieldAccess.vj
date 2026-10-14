@@ -1,0 +1,11 @@
+/// Regression: imported app structs keep their router field readable through the
+/// natural field-access path.
+
+import { createApp } from "vj-express/app";
+
+func main() -> int {
+    let app = createApp();
+    let router = app.router;
+    assert(router.routeCount == 0, "router field stays accessible");
+    return 0;
+}

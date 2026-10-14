@@ -1,0 +1,17 @@
+/// HOST-003: raylib HostAudio open/queue/close.
+/// Silent master volume; exercises real InitAudioDevice + PCM queue path.
+/// No FPS / hard-RT claim.
+
+import host from "std.host"
+
+func main() {
+    let audio = host.openAudio()
+    assert(host.isAudio(audio), "audio device live")
+    assert(host.queueTone(audio, 440, 50), "queueTone succeeds on live device")
+    assert(host.closeAudio(audio), "closeAudio succeeds once")
+    assert(!host.closeAudio(audio), "double-close fails closed")
+    assert(!host.isAudio(audio), "isAudio false after close")
+    assert(!host.queueTone(audio, 440, 50), "queueTone fails closed")
+
+    print("HOST-003 raylib audio ok")
+}

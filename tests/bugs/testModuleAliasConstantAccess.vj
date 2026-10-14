@@ -1,0 +1,19 @@
+import math from "std/math";
+import fixture from "./module_constant_fixture";
+import string from "std/string";
+
+func main() -> int {
+    print("=== Module Alias Constant Access Regression ===");
+
+    assert(math.PI > 3.14,
+        "default-import std module exposes constant via dot access");
+    assert(fixture.ANSWER == 42,
+        "default-import local module exposes int const via dot access");
+    assert(fixture.RATIO > 3.4 && fixture.RATIO < 3.6,
+        "default-import local module exposes float const via dot access");
+
+    print("math.PI=" + string.str(math.PI));
+    print("fixture.ANSWER=" + string.str(fixture.ANSWER));
+    return 0;
+}
+

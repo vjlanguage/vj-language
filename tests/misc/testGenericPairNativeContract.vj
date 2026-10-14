@@ -1,0 +1,17 @@
+struct Pair<A, B> {
+    first: A
+    second: B
+}
+
+func makePair<A, B>(first: A, second: B) -> Pair<A, B> {
+    return Pair { first: first, second: second }
+}
+
+func main() -> int {
+    let pair = makePair(7, "pair")
+    assert(pair.first == 7, "generic pair first field mismatch")
+    assert(pair.second == "pair", "generic pair second field mismatch")
+    return 0
+}
+
+main()

@@ -1,0 +1,2 @@
+// Negative contract: a reference type requires a referenced type.
+type MissingReference = &;

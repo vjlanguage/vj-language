@@ -1,0 +1,182 @@
+#pragma once
+
+#include "vj/checked_component_program.hpp"
+#include <cassert>
+#include <iostream>
+#include <limits>
+
+namespace vj::engine::cpp::test {
+
+inline CheckedTypeNode http_node(IRTypeKind kind, std::vector<std::uint32_t> children = {}) {
+    CheckedTypeNode node;
+    node.kind = kind;
+    node.children = std::move(children);
+    return node;
+}
+
+inline CheckedTypeNode http_record(std::vector<std::uint32_t> children,
+    std::initializer_list<const char*> names) {
+    auto node = http_node(IR_TYPE_STRUCT, std::move(children));
+    for (const auto* name : names) node.field_names.emplace_back(name);
+    return node;
+}
+
+inline std::shared_ptr<const CheckedComponentProgram> component_http_program(
+    std::string fifo = {}, unsigned status = 201, bool source_entry = false,
+    bool indirect = false, bool initializer_service = false, unsigned port = 0) {
+    (void)fifo;
+    (void)indirect;
+    (void)initializer_service;
+    std::string error;
+
+    // One canonical host graph. Identity numbers are graph-local and are
+    // published only after every host nominal and callable shape is present.
+    // 0..18 are stable protocol/scalar/function shapes.
+    std::vector<CheckedTypeNode> nodes{
+        http_node(IR_TYPE_VOID),                                      // 0
+        http_node(IR_TYPE_I1),                                       // 1
+        http_node(IR_TYPE_I64),                                      // 2
+        http_node(IR_TYPE_STRING),                                   // 3
+        http_node(IR_TYPE_BYTES),                                    // 4
+        http_node(IR_TYPE_NULLABLE, {3}),                            // 5 NullableString
+        http_node(IR_TYPE_ARRAY, {7}),                              // 6 Header[]
+        http_record({3, 3}, {"name", "value"}),                    // 7 Header
+        http_node(IR_TYPE_ARRAY, {12}),                             // 8 Part[]
+        http_record({3, 3, 3, 6, 3, 4, 8, 5, 3, 1},                // 9 Request
+            {"method", "path", "query", "headers", "body", "bodyBytes",
+             "multipartParts", "multipartError", "remoteAddress", "isSecure"}),
+        http_record({2, 6, 3}, {"status", "headers", "body"}),     // 10 Response
+        http_record({3, 2, 2}, {"host", "port", "maxRequestBodyBytes"}), // 11 Config
+        http_record({3, 5, 5, 5, 4},                                 // 12 Part
+            {"fieldName", "fileName", "contentType", "text", "bytes"}),
+        http_node(IR_TYPE_TASK, {0}),                               // 13 Task<Void>
+        http_node(IR_TYPE_TASK, {10}),                              // 14 Task<Response>
+        http_node(IR_TYPE_FUNCTION, {14, 9}),                       // 15 Handler
+        http_node(IR_TYPE_FUNCTION, {13, 11, 15}),                  // 16 HttpServe
+        http_node(IR_TYPE_TASK, {2}),                               // 17 Task<Int>
+        http_node(IR_TYPE_FUNCTION, {17}),                          // 18 Entry
+        http_node(IR_TYPE_FUNCTION, {2}),                           // 19 synchronous Entry
+    };
+    auto graph = CheckedTypeGraph::admit_owned(std::move(nodes),
+        {9, 10, 11, 13, 14, 15, 16, 17, 18, 19}, error);
+    assert(graph);
+
+    CheckedProgramTables tables;
+    tables.checked_types_ = std::move(*graph);
+    auto plan = CheckedAggregateLayoutPlan::capture(tables.checked_types_, error);
+    assert(plan);
+    tables.host_nominals_ = {
+        {static_cast<unsigned>(VJCompilerHostType::HttpRequest), 9},
+        {static_cast<unsigned>(VJCompilerHostType::HttpHeader), 7},
+        {static_cast<unsigned>(VJCompilerHostType::HttpMultipartPart), 12},
+        {static_cast<unsigned>(VJCompilerHostType::HttpResponse), 10},
+        {static_cast<unsigned>(VJCompilerHostType::HttpServerConfig), 11},
+    };
+    tables.host_signatures_ = {
+        {static_cast<unsigned>(VJCompilerHostIdentity::HttpServe), 16},
+    };
+    tables.function_names_ = {"entry", "handler"};
+    tables.functions_.resize(2);
+    tables.function_signatures_ = {
+        *tables.checked_types_.identity(source_entry ? 18 : 19),
+        *tables.checked_types_.identity(15)};
+    tables.function_results_ = {
+        *tables.checked_types_.identity(2), *tables.checked_types_.identity(10)};
+    assert(tables.literals_.append("ok", error) == 0);
+
+    auto& handler = tables.functions_[1];
+    handler.descriptor.value_count = 6;
+    handler.descriptor.local_count = 1;
+    handler.descriptor.result_type = VJ_CPP_SCALAR_HANDLE;
+    handler.descriptor.asynchronous = 1;
+    handler.parameters = {{0, VJ_CPP_SCALAR_HANDLE, 0}};
+    handler.instructions = {
+        {.opcode = VJ_CPP_OPCODE_ARRAY_PRIMITIVE, .result = 1,
+            .result_type = VJ_CPP_SCALAR_HANDLE,
+            .local_slot = *plan->layout(6), .immediate = 1},
+        {.opcode = VJ_CPP_OPCODE_INT_CONSTANT, .result = 5,
+            .result_type = VJ_CPP_SCALAR_INT, .immediate = 4},
+        {.opcode = VJ_CPP_OPCODE_RECORD_PRIMITIVE, .result = 2,
+            .result_type = VJ_CPP_SCALAR_STRING,
+            .local_slot = *plan->layout(9), .immediate = 2,
+            .first_call_argument = 0, .call_argument_count = 2},
+        {.opcode = VJ_CPP_OPCODE_INT_CONSTANT, .result = 3,
+            .result_type = VJ_CPP_SCALAR_INT, .immediate = static_cast<std::int64_t>(status)},
+        {.opcode = VJ_CPP_OPCODE_RECORD_PRIMITIVE, .result = 4,
+            .result_type = VJ_CPP_SCALAR_HANDLE,
+            .local_slot = *plan->layout(10), .immediate = 1,
+            .first_call_argument = 2, .call_argument_count = 3},
+    };
+    handler.call_arguments = {{0}, {5}, {3}, {1}, {2}};
+    handler.blocks = {{.instruction_count = 5,
+        .terminator = {.kind = VJ_CPP_TERMINATOR_RETURN, .value = 4,
+            .result_type = VJ_CPP_SCALAR_HANDLE}}};
+
+    auto& entry = tables.functions_[0];
+    if (!source_entry) {
+        entry.descriptor.value_count = 1;
+        entry.descriptor.result_type = VJ_CPP_SCALAR_INT;
+        entry.instructions = {{.opcode = VJ_CPP_OPCODE_INT_CONSTANT, .result = 0,
+            .result_type = VJ_CPP_SCALAR_INT, .immediate = 0}};
+        entry.blocks = {{.instruction_count = 1,
+            .terminator = {.kind = VJ_CPP_TERMINATOR_RETURN, .value = 0,
+                .result_type = VJ_CPP_SCALAR_INT}}};
+    } else {
+        entry.descriptor.value_count = 7;
+        entry.descriptor.result_type = VJ_CPP_SCALAR_INT;
+        entry.descriptor.asynchronous = 1;
+        const auto host = static_cast<unsigned>(VJCompilerHostIdentity::HttpServe);
+        entry.instructions = {
+            {.opcode = VJ_CPP_OPCODE_STRING_CONSTANT, .result = 0,
+                .result_type = VJ_CPP_SCALAR_STRING,
+                .immediate = *tables.literals_.append("127.0.0.1", error)},
+            {.opcode = VJ_CPP_OPCODE_INT_CONSTANT, .result = 1,
+                .result_type = VJ_CPP_SCALAR_INT, .immediate = static_cast<std::int64_t>(port)},
+            {.opcode = VJ_CPP_OPCODE_INT_CONSTANT, .result = 2,
+                .result_type = VJ_CPP_SCALAR_INT, .immediate = 16 * 1024 * 1024},
+            {.opcode = VJ_CPP_OPCODE_RECORD_PRIMITIVE, .result = 3,
+                .result_type = VJ_CPP_SCALAR_HANDLE,
+                .local_slot = *plan->layout(11), .immediate = 1,
+                .first_call_argument = 0, .call_argument_count = 3},
+            {.opcode = VJ_CPP_OPCODE_FUNCTION_ID, .result = 4,
+                .result_type = VJ_CPP_SCALAR_FUNCTION, .immediate = 1,
+                .target_function = 1},
+            {.opcode = VJ_CPP_OPCODE_CALL_HOST, .result = 5,
+                .result_type = VJ_CPP_SCALAR_TASK,
+                .host_module_index = vj_http_host_module,
+                .host_function_ordinal = host,
+                .host_result_type_index = static_cast<unsigned>(VJCompilerHostType::VoidTask),
+                .first_call_argument = 3, .call_argument_count = 2},
+            {.opcode = VJ_CPP_OPCODE_RESUME_VALUE,
+                .result = std::numeric_limits<std::uint32_t>::max(),
+                .result_type = VJ_CPP_SCALAR_VOID},
+        };
+        entry.call_arguments = {{0}, {1}, {2}, {3}, {4}};
+        entry.blocks = {{.instruction_count = 6,
+            .terminator = {.kind = VJ_CPP_TERMINATOR_SUSPEND, .value = 5,
+                .first_block = 1, .result_type = VJ_CPP_SCALAR_VOID,
+                .result_type_index = *tables.checked_types_.identity(0)}},
+            {.id = 1, .first_instruction = 6, .instruction_count = 2,
+             .terminator = {.kind = VJ_CPP_TERMINATOR_RETURN, .value = 6,
+                 .result_type = VJ_CPP_SCALAR_INT}}};
+        // The source result is the ordinary integer 42 after service startup.
+        entry.instructions.push_back({.opcode = VJ_CPP_OPCODE_INT_CONSTANT, .result = 6,
+            .result_type = VJ_CPP_SCALAR_INT, .immediate = 42});
+    }
+
+    auto source = CheckedSourceProgram::publish_tables(std::move(tables), error);
+    if (!source) std::cerr << error << '\n';
+    assert(source);
+    auto program = CheckedComponentProgram::freeze(source, 4096, error);
+    if (!program) std::cerr << error << '\n';
+    assert(program);
+    return program;
+}
+
+inline std::shared_ptr<const CheckedComponentProgram> component_http_program(
+    unsigned optional_form) {
+    (void)optional_form;
+    return component_http_program();
+}
+
+} // namespace vj::engine::cpp::test

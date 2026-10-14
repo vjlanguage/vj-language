@@ -1,0 +1,28 @@
+struct Point {
+    x: int,
+    y: int,
+}
+
+func addOne(value: int) -> int {
+    return value + 1;
+}
+
+func main() -> int {
+    let values = [1, 2, 3];
+    let point = Point { x: values[0], y: values[1] };
+    let pair = (point.x, point.y);
+    let object = { value: values[0] };
+    let add = (value: int) => addOne(value);
+    let matched = match values[0] {
+        1 => add(values[0]),
+        _ => 0,
+    };
+    print(matched);
+    print(add(values[2]));
+
+    assert(point.x == 1 && point.y == 2, "struct field access should preserve array values");
+    assert(object.value == 1, "object literal access should preserve array values");
+    assert(matched == 2, "match expression should select the closure branch");
+    assert(add(values[2]) == 4, "closure invocation should preserve native parity");
+    return 0;
+}

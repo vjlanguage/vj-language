@@ -1,0 +1,24 @@
+import json from "std.json";
+import array from "std.array";
+import env from "std.env";
+
+func keyCount(source: object) -> int {
+    return array.len(json.objectKeys(source));
+}
+
+func main() -> int {
+    let source = json.parseObject("{\"alpha\":1,\"beta\":2}");
+    let setting = env.get("VJ_KEY_COUNT_ROUNDS");
+    mut rounds = 20000;
+    if setting == "40000" { rounds = 40000; }
+    else { assert(setting == "20000", "supported repetition count"); }
+    for i in 0..rounds { assert(keyCount(source) == 2, "public wrapped key count"); }
+    assert(json.objectRemove(source, "alpha"), "remove key after warmup");
+    assert(keyCount(source) == 1, "subsequent count sees removal");
+    assert(json.objectSet(source, "gamma", 3), "insert key after warmup");
+    assert(keyCount(source) == 2, "subsequent count sees insertion");
+    assert(keyCount(json.object()) == 0, "empty object count");
+    return 0;
+}
+
+main();

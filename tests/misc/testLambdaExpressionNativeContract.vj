@@ -1,0 +1,27 @@
+func makeNestedAdder(baseValue: int) -> func(int) -> func(int) -> int {
+    return (offsetValue: int) => {
+        return (extraValue: int) => baseValue + offsetValue + extraValue
+    }
+}
+
+func main() -> int {
+    let baseValue = 3
+    let expressionLambda = (value: int) => value + baseValue
+
+    let mut runningValue = 1
+    let blockLambda = (value: int) => {
+        runningValue = runningValue + value
+        return runningValue
+    }
+
+    let nestedAdder = makeNestedAdder(4)(5)
+    assert(expressionLambda(4) == 7,
+        "expression lambda captures immutable local state")
+    assert(blockLambda(2) == 3,
+        "block lambda updates mutable captured state")
+    assert(blockLambda(4) == 7,
+        "block lambda preserves mutable captured state")
+    assert(nestedAdder(6) == 15,
+        "nested lambda preserves outer captures across returned calls")
+    return 0
+}

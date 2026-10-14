@@ -1,0 +1,286 @@
+{
+  "name": "vj-language",
+  "displayName": "VJ Language",
+  "description": "VJ Language support for Visual Studio Code (syntax, diagnostics, and LSP editor features)",
+  "version": "0.2.156",
+  "publisher": "vj-lang",
+  "license": "MIT",
+  "icon": "images/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/vjlanguage/vj"
+  },
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters",
+    "Snippets",
+    "Debuggers"
+  ],
+  "keywords": [
+    "vj",
+    "vj-language",
+    "programming language"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "vj",
+        "aliases": [
+          "VJ",
+          "vj"
+        ],
+        "extensions": [
+          ".vj"
+        ],
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./images/icon.svg",
+          "dark": "./images/icon.svg"
+        }
+      }
+    ],
+    "grammars": [
+      {
+        "language": "vj",
+        "scopeName": "source.vj",
+        "path": "./syntaxes/vj.tmLanguage.json"
+      },
+      {
+        "scopeName": "markdown.vj.codeblock",
+        "path": "./syntaxes/vj-markdown-injection.json",
+        "injectTo": [
+          "text.html.markdown"
+        ],
+        "embeddedLanguages": {
+          "meta.embedded.block.vj": "vj"
+        }
+      }
+    ],
+    "snippets": [
+      {
+        "language": "vj",
+        "path": "./snippets/vj.code-snippets"
+      }
+    ],
+    "configuration": {
+      "type": "object",
+      "title": "VJ Language",
+      "properties": {
+        "vj.maxNumberOfProblems": {
+          "scope": "resource",
+          "type": "number",
+          "default": 100,
+          "description": "Maximum number of problems to report"
+        },
+        "vj.trace.server": {
+          "scope": "window",
+          "type": "string",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
+          "default": "off",
+          "description": "Traces the communication between VS Code and the language server"
+        },
+        "vj.compiler.path": {
+          "scope": "resource",
+          "type": "string",
+          "default": "",
+          "description": "Path to the VJ compiler executable"
+        },
+        "vj.vjlsPath": {
+          "scope": "machine",
+          "type": "string",
+          "default": "",
+          "description": "Optional absolute path to a standalone native vjls executable"
+        },
+        "vj.languageServer.backend": {
+          "scope": "machine",
+          "type": "string",
+          "enum": [
+            "typescript",
+            "native"
+          ],
+          "enumDescriptions": [
+            "Use the maintained TypeScript language server (default compatibility path)",
+            "Use the optional native C++20 vjls language server"
+          ],
+          "default": "typescript",
+          "description": "Language-server backend. Native vjls is opt-in until capability parity is complete."
+        },
+        "vj.metadata.path": {
+          "scope": "resource",
+          "type": "string",
+          "default": "",
+          "description": "Path to a compiler-emitted VJ metadata sidecar or .vjbc artifact for canonical type and function identities"
+        },
+        "vj.format.vjfmtPath": {
+          "scope": "resource",
+          "type": "string",
+          "default": "",
+          "description": "Optional path to the vjfmt executable (e.g., 'vjfmt' or '/usr/local/bin/vjfmt')"
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "vj.restartServer",
+        "title": "Restart VJ Language Server",
+        "category": "VJ"
+      }
+    ],
+    "breakpoints": [
+      {
+        "language": "vj"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "vj",
+        "label": "VJ Debug",
+        "program": "./dist/debug/vjDebugAdapter.js",
+        "runtime": "node",
+        "languages": [
+          "vj"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "required": [
+              "program"
+            ],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "Absolute path to the VJ file to debug",
+                "default": "${file}"
+              },
+              "args": {
+                "type": "array",
+                "description": "Command line arguments passed to the program",
+                "items": {
+                  "type": "string"
+                },
+                "default": []
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "description": "Automatically stop after launch",
+                "default": true
+              },
+              "cwd": {
+                "type": "string",
+                "description": "Working directory for the program",
+                "default": "${workspaceFolder}"
+              },
+              "trace": {
+                "type": "boolean",
+                "description": "Enable debug logging",
+                "default": false
+              }
+            }
+          },
+          "attach": {
+            "properties": {
+              "port": {
+                "type": "number",
+                "description": "Port to connect to",
+                "default": 9229
+              },
+              "host": {
+                "type": "string",
+                "description": "Host to connect to",
+                "default": "localhost"
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "vj",
+            "request": "launch",
+            "name": "Debug VJ Program",
+            "program": "${file}",
+            "stopOnEntry": true,
+            "cwd": "${workspaceFolder}"
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "VJ: Launch Program",
+            "description": "Launch and debug a VJ program",
+            "body": {
+              "type": "vj",
+              "request": "launch",
+              "name": "Debug VJ Program",
+              "program": "${file}",
+              "stopOnEntry": true,
+              "cwd": "${workspaceFolder}"
+            }
+          },
+          {
+            "label": "VJ: Launch with Arguments",
+            "description": "Launch and debug a VJ program with arguments",
+            "body": {
+              "type": "vj",
+              "request": "launch",
+              "name": "Debug VJ with Args",
+              "program": "${file}",
+              "args": [
+                "arg1",
+                "arg2"
+              ],
+              "stopOnEntry": false,
+              "cwd": "${workspaceFolder}"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "scripts": {
+    "prepare:vjls": "bash ../scripts/build/tooling/prepare_vscode_vjls_bundle.sh",
+    "vscode:prepublish": "npm run compile:typescript-server && npm run prepare:vjls && npm run esbuild-base -- --production",
+    "esbuild-base": "node esbuild.js",
+    "esbuild": "npm run esbuild-base -- --sourcemap",
+    "esbuild-watch": "npm run esbuild-base -- --sourcemap --watch",
+    "compile": "tsc -b",
+    "compile:typescript-server": "tsc -p server/tsconfig.json",
+    "test:typescript-server": "npm run compile:typescript-server && node server/dist/test/test.js",
+    "test:workflow-fanout": "npm run compile:typescript-server && node ../scripts/tests/editor/test_vscode_typescript_workflow_fanout.js",
+    "test:editor-artifact": "npm run compile:typescript-server && node scripts/verify-editor-artifact.js",
+    "prepare:native-contract": "cd .. && zig build vjls vjfmt",
+    "test:native-contract": "python3 ../scripts/tests/editor/test_vjls_lsp_corpus.py .$VJ_ARTIFACT_ROOT/bin/vjls && python3 ../scripts/tests/editor/test_vjls_analysis.py .$VJ_ARTIFACT_ROOT/bin/vjls && python3 ../scripts/checks/editor/check_vjls_native_diagnostic_parity.py .$VJ_ARTIFACT_ROOT/bin/vjls .$VJ_ARTIFACT_ROOT/bin/vj && python3 ../scripts/checks/editor/check_vjls_formatter_parity.py .$VJ_ARTIFACT_ROOT/bin/vjls .$VJ_ARTIFACT_ROOT/bin/vjfmt && python3 ../scripts/tests/editor/test_vjls_restart.py .$VJ_ARTIFACT_ROOT/bin/vjls && python3 ../scripts/checks/editor/check_vjls_version_closure.py .$VJ_ARTIFACT_ROOT/bin/vjls",
+    "test:grammar-contract": "node scripts/validate-grammar-contract.js",
+    "watch": "tsc -b -w",
+    "lint": "eslint src --ext ts",
+    "test": "npm run compile && npm run test:typescript-server && npm run prepare:native-contract && npm run test:native-contract && npm run test:grammar-contract",
+    "package": "npm run prepare:vjls && npm run esbuild-base -- --production && vsce package",
+    "build:vjls:standalone": "bash ../scripts/build/tooling/build_vjls_standalone.sh",
+    "publish": "npm run esbuild-base -- --production && vsce publish",
+    "dev": "code --extensionDevelopmentPath=\"$(pwd)\"",
+    "cursor:dev": "cursor --extensionDevelopmentPath=\"$(pwd)\"",
+    "vs:local": "npm run package && code --install-extension vj-language-$(node -p \"require('./package.json').version\").vsix --force",
+    "cursor:local": "npm run package && cursor --install-extension vj-language-$(node -p \"require('./package.json').version\").vsix --force"
+  },
+  "dependencies": {
+    "@vscode/debugadapter": "^1.65.0",
+    "@vscode/debugprotocol": "^1.65.0",
+    "vscode-languageclient": "^9.0.1",
+    "vscode-uri": "^3.0.8"
+  },
+  "devDependencies": {
+    "@types/node": "^20.10.0",
+    "@types/vscode": "^1.75.0",
+    "@typescript-eslint/eslint-plugin": "^6.13.0",
+    "@typescript-eslint/parser": "^6.13.0",
+    "@vscode/vsce": "^3.7.1",
+    "esbuild": "^0.20.2",
+    "eslint": "^8.54.0",
+    "typescript": "^5.3.2"
+  }
+}

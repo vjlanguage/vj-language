@@ -1,0 +1,22 @@
+func main() -> int {
+    let name = "World";
+    let count = 42;
+    let pi = 3.14;
+
+    let msg = "Hello, ${name}!";
+    assert(msg == "Hello, World!", "basic string interpolation should substitute a string variable");
+
+    let msg2 = "You have ${count} messages";
+    assert(msg2 == "You have 42 messages", "string interpolation should substitute an integer variable");
+
+    let msg3 = "Sum: ${count + 10}";
+    assert(msg3 == "Sum: 52", "string interpolation should evaluate arithmetic expressions");
+
+    let msg4 = "Pi is ${pi}";
+    assert(msg4 == "Pi is 3.14", "string interpolation should stringify floating-point values");
+
+    let msg5 = "Result: ${count * 2 + 1}";
+    assert(msg5 == "Result: 85", "string interpolation should preserve expression precedence");
+
+    return 0;
+}

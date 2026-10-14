@@ -1,0 +1,58 @@
+/// Regression: app/runtime can consume typed route-match results without relying
+/// on the legacy JSON-only matchRoute transport.
+
+import string from "std/string";
+import { createRouter } from "vj-express/routerCore";
+import { addRouteFn, matchRouteInfo as _matchRouteInfo, allowedMethodsList,
+         matchResultMatched, findMatchingRouteRecord,
+         matchResultDirectHandlerName } from "vj-express/router";
+import { Request } from "vj-express/request";
+import { Response } from "vj-express/response";
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected, label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func directUser(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func directLegacyReplacement(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func main() -> int {
+    let router = createRouter();
+    let router2 = addRouteFn(router, "GET", "/legacy", directLegacyReplacement);
+    let router3 = addRouteFn(router2, "GET", "/users/:id", directUser);
+
+    let directMatch = _matchRouteInfo(router3, "GET", "/users/42");
+    expectTrue("typed direct route matched", matchResultMatched(directMatch));
+    expectTrue("typed direct route flagged", findMatchingRouteRecord(router3, "GET", "/users/42").directIndex >= 0);
+    expectEqual("typed direct route keeps direct handler name", matchResultDirectHandlerName(directMatch), "directUser");
+
+    let secondDirectMatch = _matchRouteInfo(router3, "GET", "/legacy");
+    expectTrue("second typed direct route matched", matchResultMatched(secondDirectMatch));
+    expectTrue("second typed direct route flagged", findMatchingRouteRecord(router3, "GET", "/legacy").directIndex >= 0);
+    expectEqual("second typed direct route keeps direct handler name", matchResultDirectHandlerName(secondDirectMatch), "directLegacyReplacement");
+
+    let missingMatch = _matchRouteInfo(router3, "POST", "/users/42");
+    expectTrue("typed missing route unmatched", !matchResultMatched(missingMatch));
+
+    let allowedMethods = allowedMethodsList(router3, "/users/42");
+    expectEqualInt("typed allowed methods length", len(allowedMethods), 3);
+    expectEqual("typed allowed methods keeps GET", allowedMethods[0], "GET");
+    expectEqual("typed allowed methods keeps synthetic HEAD", allowedMethods[1], "HEAD");
+    expectEqual("typed allowed methods keeps synthetic OPTIONS", allowedMethods[2], "OPTIONS");
+    return 0;
+}

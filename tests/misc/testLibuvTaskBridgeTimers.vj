@@ -1,0 +1,23 @@
+/// LIBUV-001: std.task.timer via libuv submodule (fire / cancel / double-close).
+import task from "std.task"
+import { TaskState } from "std.task"
+
+func main() {
+    let fired: any = task.timer(30)
+    assert(task.isTask(fired), "timer must be a task handle")
+    assert(task.state(fired) == TaskState::Pending, "timer starts pending")
+    let result: any = task.waitFor(fired, 500)
+    assert(result == 1, "timer must resolve to 1")
+    assert(task.isReady(fired), "timer must be ready after fire")
+    assert(task.close(fired), "first close must succeed")
+    assert(!task.close(fired), "double-close must fail closed")
+
+    let cancelled: any = task.timer(5000)
+    assert(task.isTask(cancelled), "cancel fixture is a task")
+    assert(task.cancel(cancelled), "cancel before fire must succeed")
+    assert(task.isCancelled(cancelled), "cancelled timer reports cancelled")
+    assert(task.close(cancelled), "close cancelled timer once")
+    assert(!task.close(cancelled), "double-close cancelled timer fails closed")
+
+    print("LIBUV-001 task timer bridge ok")
+}

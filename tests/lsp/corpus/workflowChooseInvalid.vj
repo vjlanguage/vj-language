@@ -1,0 +1,13 @@
+func decisionCount() -> int {
+    return 1;
+}
+
+activity accepted() effect local {
+    println("accepted");
+}
+
+func release() {
+    choose:
+        when decisionCount():
+            accepted;
+}

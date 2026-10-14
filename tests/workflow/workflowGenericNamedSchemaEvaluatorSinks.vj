@@ -1,0 +1,14 @@
+struct Payload {
+    value: int,
+    tags: [string],
+}
+
+func identity<T>(value: T) -> T {
+    return value;
+}
+
+func release() {
+    output result from identity<Payload>(Payload { value: 41, tags: ["ready"] });
+    publish identity<Payload>(Payload { value: 42, tags: ["published"] }) as published;
+    artifact packaged from identity<Payload>(Payload { value: 43, tags: ["packaged"] });
+}

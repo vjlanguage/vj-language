@@ -1,0 +1,211 @@
+// VJ Language - Debug vs Release Build Configuration
+// Demonstrates compile-time feature flags and debug instrumentation
+
+// Build configuration
+#define DEBUG 1
+#define ENABLE_LOGGING 1
+#define ENABLE_PROFILING 1
+#define ENABLE_ASSERTIONS 1
+#define ENABLE_METRICS 1
+
+// Conditional logging based on build configuration
+#if DEBUG && ENABLE_LOGGING
+    #define LOG_DEBUG(msg) _log_impl("DEBUG", msg, __FILE__, __LINE__)
+    #define LOG_INFO(msg) _log_impl("INFO", msg, __FILE__, __LINE__)
+    #define LOG_WARN(msg) _log_impl("WARN", msg, __FILE__, __LINE__)
+    #define LOG_ERROR(msg) _log_impl("ERROR", msg, __FILE__, __LINE__)
+#else
+    // No-op in release builds - completely removed by preprocessor
+    #define LOG_DEBUG(msg) /* nothing */
+    #define LOG_INFO(msg) /* nothing */
+    #define LOG_WARN(msg) _log_impl("WARN", msg, __FILE__, __LINE__)
+    #define LOG_ERROR(msg) _log_impl("ERROR", msg, __FILE__, __LINE__)
+#endif
+
+// Assertions
+#if DEBUG && ENABLE_ASSERTIONS
+    #define ASSERT(cond, msg) if (!(cond)) { \
+        _panic("Assertion failed: " + msg, __FILE__, __LINE__); \
+    }
+    #define ASSERT_EQ(a, b, msg) ASSERT((a) == (b), msg)
+    #define ASSERT_NOT_NULL(ptr, msg) ASSERT(ptr != null, msg)
+#else
+    #define ASSERT(cond, msg) /* nothing */
+    #define ASSERT_EQ(a, b, msg) /* nothing */
+    #define ASSERT_NOT_NULL(ptr, msg) /* nothing */
+#endif
+
+// Performance profiling
+#if DEBUG && ENABLE_PROFILING
+    #define PROFILE_START(name) let _profile_##name = _profiler_start(name)
+    #define PROFILE_END(name) _profiler_end(_profile_##name)
+#else
+    #define PROFILE_START(name) /* nothing */
+    #define PROFILE_END(name) /* nothing */
+#endif
+
+// Metrics collection
+#if ENABLE_METRICS
+    #define METRIC_INCREMENT(name) _metrics_increment(name)
+    #define METRIC_GAUGE(name, value) _metrics_gauge(name, value)
+#else
+    #define METRIC_INCREMENT(name) /* nothing */
+    #define METRIC_GAUGE(name, value) /* nothing */
+#endif
+
+// Example application with instrumentation
+struct Database {
+    connectionCount: int = 0,
+    
+    fn connect(host: string, port: int) -> bool {
+        LOG_INFO("Connecting to database: " + host + ":" + port);
+        PROFILE_START(db_connect);
+        
+        ASSERT_NOT_NULL(host, "Host cannot be null");
+        ASSERT(port > 0 && port < 65536, "Invalid port number");
+        
+        // Simulate connection
+        let success = _connect_to_db(host, port);
+        
+        if (success) {
+            this.connectionCount += 1;
+            METRIC_INCREMENT("db.connections");
+            METRIC_GAUGE("db.active_connections", this.connectionCount);
+            LOG_INFO("Database connected successfully");
+        } else {
+            LOG_ERROR("Database connection failed");
+        }
+        
+        PROFILE_END(db_connect);
+        return success;
+    }
+    
+    fn query(sql: string) -> Result<Array<Row>, Error> {
+        LOG_DEBUG("Executing query: " + sql);
+        PROFILE_START(db_query);
+        
+        ASSERT_NOT_NULL(sql, "SQL query cannot be null");
+        ASSERT(sql.length() > 0, "SQL query cannot be empty");
+        
+        #if DEBUG
+            // Additional validation in debug builds
+            if (sql.contains("DROP TABLE")) {
+                LOG_WARN("Potentially dangerous query detected: " + sql);
+            }
+        #endif
+        
+        let result = _execute_query(sql);
+        METRIC_INCREMENT("db.queries");
+        
+        PROFILE_END(db_query);
+        return result;
+    }
+}
+
+// Feature flags
+#define FEATURE_CACHING 1
+#define FEATURE_COMPRESSION 0
+#define FEATURE_ENCRYPTION 1
+
+struct DataService {
+    fn processData(data: string) -> string {
+        LOG_INFO("Processing data...");
+        PROFILE_START(data_processing);
+        
+        let result = data;
+        
+        // Conditional feature: Caching
+        #if FEATURE_CACHING
+            LOG_DEBUG("Checking cache...");
+            if (let cached = _cache_get(data)) {
+                LOG_DEBUG("Cache hit!");
+                METRIC_INCREMENT("cache.hits");
+                return cached;
+            }
+            METRIC_INCREMENT("cache.misses");
+        #endif
+        
+        // Conditional feature: Compression
+        #if FEATURE_COMPRESSION
+            LOG_DEBUG("Compressing data...");
+            result = _compress(result);
+            METRIC_INCREMENT("compression.operations");
+        #endif
+        
+        // Conditional feature: Encryption
+        #if FEATURE_ENCRYPTION
+            LOG_DEBUG("Encrypting data...");
+            result = _encrypt(result);
+            METRIC_INCREMENT("encryption.operations");
+        #endif
+        
+        #if FEATURE_CACHING
+            _cache_set(data, result);
+        #endif
+        
+        PROFILE_END(data_processing);
+        return result;
+    }
+}
+
+fn main() {
+    print("=== Debug/Release Configuration Demo ===");
+    
+    // Build information
+    #if DEBUG
+        print("Build: DEBUG");
+        print("Compiled at: " + __DATE__ + " " + __TIME__);
+        print("Source file: " + __FILE__);
+    #else
+        print("Build: RELEASE");
+    #endif
+    
+    // Feature flags
+    print("\nEnabled features:");
+    #if FEATURE_CACHING
+        print("  ✓ Caching");
+    #else
+        print("  ✗ Caching");
+    #endif
+    
+    #if FEATURE_COMPRESSION
+        print("  ✓ Compression");
+    #else
+        print("  ✗ Compression");
+    #endif
+    
+    #if FEATURE_ENCRYPTION
+        print("  ✓ Encryption");
+    #else
+        print("  ✗ Encryption");
+    #endif
+    
+    // Debug instrumentation
+    #if DEBUG
+        print("\nDebug instrumentation:");
+        #if ENABLE_LOGGING
+            print("  ✓ Logging enabled");
+        #endif
+        #if ENABLE_PROFILING
+            print("  ✓ Profiling enabled");
+        #endif
+        #if ENABLE_ASSERTIONS
+            print("  ✓ Assertions enabled");
+        #endif
+        #if ENABLE_METRICS
+            print("  ✓ Metrics enabled");
+        #endif
+    #endif
+    
+    // Example usage
+    LOG_INFO("Starting application");
+    
+    let db = Database {};
+    let connected = db.connect("localhost", 5432);
+    ASSERT(connected, "Failed to connect to database");
+    
+    let service = DataService {};
+    let result = service.processData("test data");
+    
+    LOG_INFO("Application completed successfully");
+}

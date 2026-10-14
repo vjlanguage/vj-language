@@ -1,0 +1,26 @@
+// Initialization module - runs on import
+// File: examples/modules/init.vj
+
+// This module demonstrates side-effect imports
+// When imported with: import "./init"
+// The code in this module will be executed
+
+print("Initializing application...")
+
+// Global configuration
+let configVersion = "1.0.0"
+let configDebug = true
+
+// Initialization function that runs automatically
+func __init__() {
+    print("Module system initialized")
+    print("Version: ${configVersion}")
+    if (configDebug) {
+        print("Debug mode: ENABLED")
+    }
+}
+
+
+
+// Call init
+__init__()

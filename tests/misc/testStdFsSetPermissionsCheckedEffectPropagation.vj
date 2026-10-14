@@ -1,0 +1,13 @@
+/// P3-04 public std.fs.setPermissionsChecked effect propagation: checked permission mutation is blocking.
+
+import std.fs as fs
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-std-fs-set-permissions-checked-effect-", ".tmp")
+    assert(fs.setPermissionsChecked(path, 0x180),
+           "setPermissionsChecked must update a real temporary file")
+    let mode = fs.permissions(path)
+    assert(mode == 0x180, "setPermissionsChecked must apply the requested permission bits")
+    assert(fs.deleteChecked(path), "the temporary file must be removed")
+    return 0
+}

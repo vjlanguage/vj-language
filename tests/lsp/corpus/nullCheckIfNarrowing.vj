@@ -1,0 +1,7 @@
+func readNarrowed(value: int?) -> int {
+    if value != null {
+        let result = value;
+        return result;
+    }
+    return 0;
+}

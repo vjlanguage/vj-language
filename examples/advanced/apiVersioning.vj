@@ -1,0 +1,252 @@
+// VJ Language - API Versioning with Preprocessor
+// Demonstrates maintaining multiple API versions with conditional compilation
+
+// API version configuration
+#define API_VERSION_MAJOR 2
+#define API_VERSION_MINOR 1
+#define API_VERSION_PATCH 0
+
+// Version compatibility flags
+#define SUPPORT_V1_API 1
+#define SUPPORT_V2_API 1
+#define DEFAULT_API_VERSION 2
+
+// Deprecation warnings
+#if SUPPORT_V1_API
+    #define V1_DEPRECATED "[DEPRECATED in v2.0] "
+#endif
+
+// API v1 - Legacy interface
+#if SUPPORT_V1_API
+struct UserV1 {
+    id: int,
+    name: string,
+    email: string,
+    
+    fn toJson() -> string {
+        return "{\"id\":" + this.id + 
+               ",\"name\":\"" + this.name + "\"" +
+               ",\"email\":\"" + this.email + "\"}";
+    }
+}
+
+struct ApiV1 {
+    fn getUser(id: int) -> UserV1? {
+        print(V1_DEPRECATED + "Using v1 API - please upgrade to v2");
+        // Simple flat structure
+        return UserV1 { id: id, name: "John Doe", email: "john@example.com" };
+    }
+    
+    fn createUser(name: string, email: string) -> UserV1 {
+        print(V1_DEPRECATED + "Using v1 API - please upgrade to v2");
+        return UserV1 { id: 1, name: name, email: email };
+    }
+}
+#endif
+
+// API v2 - Current interface with more features
+#if SUPPORT_V2_API
+struct AddressV2 {
+    street: string,
+    city: string,
+    country: string,
+    postalCode: string,
+}
+
+struct UserV2 {
+    id: int,
+    name: string,
+    email: string,
+    phone: string?,           // New field in v2
+    address: AddressV2?,      // New field in v2
+    createdAt: string,       // New field in v2
+    isVerified: bool = false, // New field in v2
+    
+    fn toJson() -> string {
+        let json = "{\"id\":" + this.id + 
+                   ",\"name\":\"" + this.name + "\"" +
+                   ",\"email\":\"" + this.email + "\"";
+        
+        if (let phone = this.phone) {
+            json += ",\"phone\":\"" + phone + "\"";
+        }
+        
+        json += ",\"created_at\":\"" + this.createdAt + "\"";
+        json += ",\"is_verified\":" + this.isVerified;
+        json += "}";
+        
+        return json;
+    }
+    
+    #if SUPPORT_V1_API
+    // Compatibility method: convert v2 to v1
+    fn toV1() -> UserV1 {
+        return UserV1 {
+            id: this.id,
+            name: this.name,
+            email: this.email,
+        };
+    }
+    #endif
+}
+
+struct ApiV2 {
+    fn getUser(id: int) -> UserV2? {
+        // Enhanced structure with more fields
+        return UserV2 {
+            id: id,
+            name: "John Doe",
+            email: "john@example.com",
+            phone: "+1-555-0123",
+            address: AddressV2 {
+                street: "123 Main St",
+                city: "San Francisco",
+                country: "USA",
+                postalCode: "94102",
+            },
+            createdAt: "2026-01-15T10:30:00Z",
+            isVerified: true,
+        };
+    }
+    
+    fn createUser(name: string, email: string, phone: string?) -> UserV2 {
+        return UserV2 {
+            id: 1,
+            name: name,
+            email: email,
+            phone: phone,
+            address: null,
+            createdAt: _current_timestamp(),
+            isVerified: false,
+        };
+    }
+    
+    fn verifyUser(user: UserV2) -> UserV2 {
+        // New method in v2
+        user.isVerified = true;
+        return user;
+    }
+}
+#endif
+
+// Unified API facade with version routing
+struct UnifiedApi {
+    version: int = DEFAULT_API_VERSION,
+    
+    fn setVersion(v: int) {
+        #if SUPPORT_V1_API && SUPPORT_V2_API
+            if (v == 1 || v == 2) {
+                this.version = v;
+                print("API version set to: v" + v);
+            } else {
+                print("Unsupported API version: v" + v);
+            }
+        #elif SUPPORT_V2_API
+            if (v == 2) {
+                this.version = v;
+            } else {
+                print("Only v2 API is supported");
+            }
+        #elif SUPPORT_V1_API
+            if (v == 1) {
+                this.version = v;
+            } else {
+                print("Only v1 API is supported");
+            }
+        #endif
+    }
+    
+    fn getUser(id: int) -> string {
+        #if SUPPORT_V1_API && SUPPORT_V2_API
+            if (this.version == 1) {
+                if (let user = ApiV1{}.getUser(id)) {
+                    return user.toJson();
+                }
+            } else {
+                if (let user = ApiV2{}.getUser(id)) {
+                    return user.toJson();
+                }
+            }
+        #elif SUPPORT_V2_API
+            if (let user = ApiV2{}.getUser(id)) {
+                return user.toJson();
+            }
+        #elif SUPPORT_V1_API
+            if (let user = ApiV1{}.getUser(id)) {
+                return user.toJson();
+            }
+        #endif
+        
+        return "{}";
+    }
+}
+
+fn main() {
+    print("=== API Versioning Demo ===");
+    print("Current API version: " + API_VERSION_MAJOR + "." + 
+          API_VERSION_MINOR + "." + API_VERSION_PATCH);
+    
+    // Show supported versions
+    print("\nSupported API versions:");
+    #if SUPPORT_V1_API
+        print("  ✓ v1 (legacy)");
+    #else
+        print("  ✗ v1 (removed)");
+    #endif
+    
+    #if SUPPORT_V2_API
+        print("  ✓ v2 (current)");
+    #else
+        print("  ✗ v2 (not available)");
+    #endif
+    
+    print("\nDefault version: v" + DEFAULT_API_VERSION);
+    
+    // Test unified API
+    let api = UnifiedApi {};
+    
+    #if SUPPORT_V1_API
+        print("\n--- Testing v1 API ---");
+        api.setVersion(1);
+        let userV1 = api.getUser(123);
+        print("User (v1): " + userV1);
+    #endif
+    
+    #if SUPPORT_V2_API
+        print("\n--- Testing v2 API ---");
+        api.setVersion(2);
+        let userV2 = api.getUser(123);
+        print("User (v2): " + userV2);
+    #endif
+    
+    // Version compatibility demonstration
+    #if SUPPORT_V1_API && SUPPORT_V2_API
+        print("\n--- Version Compatibility ---");
+        let v2Api = ApiV2 {};
+        if (let user = v2Api.getUser(456)) {
+            print("v2 user: " + user.toJson());
+            
+            // Convert to v1 format for legacy clients
+            let v1User = user.toV1();
+            print("Converted to v1: " + v1User.toJson());
+        }
+    #endif
+    
+    // Conditional compilation stats
+    print("\n--- Build Configuration ---");
+    print("Binary includes:");
+    #if SUPPORT_V1_API
+        print("  - V1 API code (for backward compatibility)");
+    #endif
+    #if SUPPORT_V2_API
+        print("  - V2 API code (current version)");
+    #endif
+    
+    #if SUPPORT_V1_API && !SUPPORT_V2_API
+        print("\nWARNING: Only v1 API is compiled. Consider upgrading.");
+    #elif !SUPPORT_V1_API && SUPPORT_V2_API
+        print("\nOptimized build: Only v2 API included (v1 removed).");
+    #elif SUPPORT_V1_API && SUPPORT_V2_API
+        print("\nFull compatibility build with both v1 and v2 APIs.");
+    #endif
+}

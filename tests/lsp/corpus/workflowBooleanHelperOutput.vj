@@ -1,0 +1,7 @@
+func isReady(value: int) -> bool {
+    return value > 0;
+}
+
+func release() {
+    output result from isReady(41);
+}

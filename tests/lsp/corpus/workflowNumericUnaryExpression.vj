@@ -1,0 +1,9 @@
+activity consumeInt(value: int) effect external;
+activity consumeFloat(value: float) effect external;
+
+func release() {
+  input orderId: int
+  input ratio: float
+  consumeInt(-orderId)
+  consumeFloat(-ratio)
+}

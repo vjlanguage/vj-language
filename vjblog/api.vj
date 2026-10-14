@@ -1,0 +1,208 @@
+import fs from "std.fs"
+import env from "std.env"
+import io from "std.io"
+import db from "std.db"
+import { Database } from "std.db"
+import { ServerConfig } from "std.http"
+import httpRouter from "std.httpRouter"
+import crypto from "std.crypto"
+import { VerificationKey } from "std.crypto"
+import routes from "vjblog/src/api/applicationRoutes"
+import { ApplicationServices } from "vjblog/src/api/applicationRoutes"
+import { LoginConfig } from "vjblog/src/api/authLoginRoutes"
+import apiPolicies from "vjblog/src/api/httpPolicies"
+import schema from "vjblog/src/db/schemaTyped"
+import strings from "std.string"
+import clock from "std.clock"
+
+struct RuntimeConfig {
+    rootDir: string,
+    environment: string,
+    port: int,
+    databaseUrl: string,
+}
+
+func configuredValue(name: string, fallback: string) -> string {
+    let value = strings.trim(env.get(name))
+    if value == "" { return fallback; }
+    return value
+}
+
+func parsePositiveInt(value: string, fallback: int) -> int {
+    let raw = strings.trim(value)
+    if raw == "" { return fallback; }
+    mut result = 0
+    mut index = 0
+    while index < strings.len(raw) {
+        let digitText = strings.substring(raw, index, index + 1)
+        let digit = strings.indexOf("0123456789", digitText)
+        if digit < 0 || result > 214748364 || (result == 214748364 && digit > 7) { return fallback; }
+        result = result * 10 + digit
+        index = index + 1
+    }
+    if result <= 0 { return fallback; }
+    return result
+}
+
+func runtimeConfig() -> RuntimeConfig {
+    let entryDir = fs.entryDirectory()
+    let configuredRoot = configuredValue("VJBLOG_ROOT", entryDir)
+    let root = fs.absolutePath(configuredRoot)
+    let environment = strings.toLower(configuredValue("VJ_ENV", "development"))
+    let port = parsePositiveInt(env.get("VJBLOG_PORT"), 3101)
+    return RuntimeConfig {
+        rootDir: root,
+        environment: environment,
+        port: port,
+        databaseUrl: "sqlite:" + root + "/data/vjblog.db",
+    }
+}
+
+func lastSlash(path: string) -> int {
+    mut index = strings.len(path) - 1
+    while index >= 0 {
+        if strings.substring(path, index, index + 1) == "/" { return index; }
+        index = index - 1
+    }
+    return -1
+}
+
+func ensureDirectory(path: string) -> bool {
+    if fs.isDirectory(path) { return true; }
+    let separator = lastSlash(path)
+    if separator > 0 {
+        let parent = strings.substring(path, 0, separator)
+        if parent != path && !ensureDirectory(parent) { return false; }
+    }
+    return fs.createDirectory(path)
+}
+
+func ensureApplicationDirectories(root: string) -> bool {
+    let dataReady = ensureDirectory(root + "/data")
+    let contentReady = ensureDirectory(root + "/content")
+    let uploadsReady = ensureDirectory(root + "/media/uploads")
+    let derivedReady = ensureDirectory(root + "/media/derived")
+    return dataReady && contentReady && uploadsReady && derivedReady
+}
+
+func loginConfigIsReady(environment: string) -> bool {
+    let privateHex = strings.trim(env.get("VJBLOG_JWT_PRIVATE_KEY_HEX"))
+    let publicHex = strings.trim(env.get("VJBLOG_JWT_PUBLIC_KEY_HEX"))
+    if configuredValue("VJBLOG_JWT_ALGORITHM", "EdDSA") != "EdDSA" { return false; }
+    if (privateHex == "") != (publicHex == "") { return false; }
+    let mode = strings.toLower(environment)
+    let allowEphemeral = mode != "production" && mode != "prod" &&
+        strings.toLower(configuredValue("VJBLOG_JWT_ALLOW_EPHEMERAL", "1")) != "0" &&
+        strings.toLower(configuredValue("VJBLOG_JWT_ALLOW_EPHEMERAL", "1")) != "false"
+    if privateHex == "" && !allowEphemeral { return false; }
+    if privateHex != "" && (strings.len(privateHex) != 128 || strings.len(publicHex) != 64) { return false; }
+    let previousKid = strings.trim(env.get("VJBLOG_JWT_PREVIOUS_KID"))
+    let previousHex = strings.trim(env.get("VJBLOG_JWT_PREVIOUS_PUBLIC_KEY_HEX"))
+    if (previousKid == "") != (previousHex == "") { return false; }
+    if previousHex != "" && strings.len(previousHex) != 64 { return false; }
+    let accessTtl = parsePositiveInt(env.get("VJBLOG_JWT_ACCESS_TTL_SECONDS"), 900)
+    if accessTtl < 60 || accessTtl > 3600 { return false; }
+    let refreshTtl = parsePositiveInt(env.get("VJBLOG_JWT_REFRESH_TTL_SECONDS"), 2592000)
+    if refreshTtl < accessTtl || refreshTtl > 31536000 { return false; }
+    let skew = parsePositiveInt(env.get("VJBLOG_JWT_CLOCK_SKEW_SECONDS"), 30)
+    if skew > 300 { return false; }
+    if strings.toLower(environment) == "production" || strings.toLower(environment) == "prod" {
+        if strings.len(privateHex) != 128 { return false; }
+    }
+    return true
+}
+
+func loginConfig(environment: string) -> LoginConfig {
+    mut privateHex = strings.trim(env.get("VJBLOG_JWT_PRIVATE_KEY_HEX"))
+    mut publicHex = strings.trim(env.get("VJBLOG_JWT_PUBLIC_KEY_HEX"))
+    if privateHex == "" && publicHex == "" {
+        let pair = crypto.ed25519KeypairHex()
+        let separator = strings.indexOf(pair, "|")
+        publicHex = strings.substring(pair, 0, separator)
+        privateHex = strings.substring(pair, separator + 1, strings.len(pair))
+    }
+    let previousKid = strings.trim(env.get("VJBLOG_JWT_PREVIOUS_KID"))
+    let previousHex = strings.trim(env.get("VJBLOG_JWT_PREVIOUS_PUBLIC_KEY_HEX"))
+    let activeKey = crypto.loadVerificationKey(publicHex)
+    mut previousKey: VerificationKey = activeKey
+    if previousHex != "" { previousKey = crypto.loadVerificationKey(previousHex); }
+    let accessTtl = parsePositiveInt(env.get("VJBLOG_JWT_ACCESS_TTL_SECONDS"), 900)
+    let refreshTtl = parsePositiveInt(env.get("VJBLOG_JWT_REFRESH_TTL_SECONDS"), 2592000)
+    let skew = parsePositiveInt(env.get("VJBLOG_JWT_CLOCK_SKEW_SECONDS"), 30)
+    return LoginConfig {
+        signingKey: crypto.loadSigningKey(strings.substring(privateHex, 0, 64), publicHex),
+        verificationKey: activeKey,
+        previousVerificationKey: previousKey,
+        issuer: configuredValue("VJBLOG_JWT_ISSUER", "vjblog"),
+        audience: configuredValue("VJBLOG_JWT_AUDIENCE", "vjblog-api"),
+        keyId: configuredValue("VJBLOG_JWT_ACTIVE_KID", "default"),
+        previousKeyId: previousKid,
+        rotationStartedAt: parsePositiveInt(env.get("VJBLOG_JWT_ROTATION_STARTED_AT"), 0),
+        clockSkewSeconds: skew,
+        accessTtlSeconds: accessTtl,
+        refreshTtlSeconds: refreshTtl,
+    }
+}
+
+func shouldListen(environment: string) -> bool {
+    if environment == "test" { return false; }
+    let noListen = strings.toLower(strings.trim(env.get("VJBLOG_NO_LISTEN")))
+    return noListen != "1" && noListen != "true" && noListen != "yes" && noListen != "on"
+}
+
+func startupMark(enabled: bool, phase: string, startedAtMs: int) -> void {
+    if enabled {
+        let elapsedMs = clock.monotonicTimeMilliseconds() - startedAtMs
+        io.print("[VJ_API_STARTUP] phase=" + phase + " elapsed_ms=" + strings.fromInt(elapsedMs))
+    }
+}
+
+async func main() -> int {
+    let traceStartup = strings.trim(env.get("VJ_API_STARTUP_TRACE")) == "1"
+    let startupStartedAtMs = clock.monotonicTimeMilliseconds()
+    startupMark(traceStartup, "begin", startupStartedAtMs)
+    let config = runtimeConfig()
+    startupMark(traceStartup, "runtime_config", startupStartedAtMs)
+    if !ensureApplicationDirectories(config.rootDir) {
+        io.print("VJBlog could not prepare its runtime directories")
+        return 78
+    }
+    startupMark(traceStartup, "runtime_directories", startupStartedAtMs)
+    if !loginConfigIsReady(config.environment) {
+        io.print("VJBlog JWT signing and verification keys are not configured correctly")
+        return 78
+    }
+    startupMark(traceStartup, "login_config_validation", startupStartedAtMs)
+    let configuredLogin = loginConfig(config.environment)
+    startupMark(traceStartup, "login_key_initialization", startupStartedAtMs)
+    let database: Database = await db.open(config.databaseUrl)
+    startupMark(traceStartup, "database_open", startupStartedAtMs)
+    if !(await schema.schemaReady(database)) {
+        await db.close(database)
+        io.print("VJBlog schema is not ready; run vjblog/migrate.vj before starting the API")
+        return 78
+    }
+    startupMark(traceStartup, "schema_validation", startupStartedAtMs)
+    if shouldListen(config.environment) {
+        let services = ApplicationServices {
+            database: database,
+            rootDir: config.rootDir,
+            environment: config.environment,
+            loginConfig: configuredLogin,
+        }
+        let application = routes.applicationRoutes(services)
+        startupMark(traceStartup, "route_table", startupStartedAtMs)
+        startupMark(traceStartup, "http_serve_submit", startupStartedAtMs)
+        await httpRouter.serveWithMiddleware(
+            ServerConfig { host: "0.0.0.0", port: config.port, maxRequestBodyBytes: 67108864 },
+            application,
+            [apiPolicies.apiPolicies(
+                config.environment,
+                strings.trim(env.get("VJBLOG_CORS_ORIGIN")),
+                parsePositiveInt(env.get("VJBLOG_RATE_LIMIT_MAX_REQUESTS"), 100),
+            )],
+        )
+    }
+    await db.close(database)
+    return 0
+}

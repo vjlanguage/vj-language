@@ -1,0 +1,17 @@
+/// Verify that fs.readAsync performs blocking file work on libuv workers and
+/// publishes the managed string only after owner-loop resumption.
+
+import fs from "std.fs"
+import task from "std.task"
+
+async func main() -> int {
+    let readTask: any = fs.readAsync("stdlib/std/fs.vj")
+    assert(task.isTask(readTask), "fs.readAsync must return a task")
+    let content: any = await readTask
+    assert(string.len(content as string) > 0,
+           "fs.readAsync must resolve the file contents")
+    assert(task.close(readTask), "fs.readAsync task must close once")
+    assert(!task.close(readTask), "fs.readAsync task close must be idempotent")
+    println("FS_READ_ASYNC_OK")
+    return 0
+}

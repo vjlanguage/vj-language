@@ -1,0 +1,33 @@
+/// P3-01 filesystem resource boundary: eofResult preserves invalid handles.
+import fs from "std.fs"
+import { Result } from "std.result"
+import json from "std.json"
+
+func assertInvalidHandle(result: Result<bool, object>) {
+    match result {
+        Result::Ok(value) => { assert(false, "invalid handle must not succeed") },
+        Result::Err(error) => {
+            assert(json.objectGetString(error as any, "domain") == "fs", "domain must be fs")
+            assert(json.objectGetString(error as any, "operation") == "eof", "operation must be eof")
+            assert(json.objectGetString(error as any, "code") == "invalidHandle", "code must be invalidHandle")
+        },
+        _ => { assert(false, "eofResult must produce a Result variant") }
+    }
+}
+
+func main() -> int {
+    assertInvalidHandle(fs.eofResult(42))
+    let path = fs.tempFileChecked("vj-eof-invalid-result-", ".tmp")
+    let opened: Result<any, object> = fs.openResult(path, "r")
+    match opened {
+        Result::Ok(handle) => {
+            assert(fs.close(handle), "test handle must close")
+            assertInvalidHandle(fs.eofResult(handle))
+        },
+        Result::Err(error) => { assert(false, "temporary file must open") },
+        _ => { assert(false, "openResult must produce a Result variant") }
+    }
+    assert(fs.deleteChecked(path), "temporary file cleanup must succeed")
+    print("FS_EOF_RESULT_INVALID_OK")
+    return 0
+}

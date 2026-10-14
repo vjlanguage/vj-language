@@ -1,0 +1,9 @@
+activity normalizeStrings(value: any, extra: [string]) -> string effect local {
+    return extra[0];
+}
+
+func release() {
+    input labels: [string];
+    map item in records as normalized:
+        normalizeStrings(item, labels);
+}

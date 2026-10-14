@@ -1,0 +1,61 @@
+import fs from "std.fs"
+import { Result } from "std.result"
+import json from "std.json"
+
+func assertIsDirError(error: any) -> int {
+    assert(json.objectGetString(error, "domain") == "fs", "Result error domain must be stable")
+    assert(json.objectGetString(error, "operation") == "isDir", "Result error operation must be stable")
+    assert(json.objectGetString(error, "code") == "notFound", "missing path must produce notFound Err")
+    return 1
+}
+
+func main() -> int {
+    let directory = fs.tempDirChecked("vj-is-dir-result-")
+    let directoryResult: Result<bool, object> = fs.isDirResult(directory)
+    match directoryResult {
+        Result::Ok(isDir) => {
+            assert(isDir, "temporary directory must produce Result::Ok(true)")
+        },
+        Result::Err(error) => {
+            assert(false, "existing directory must not produce Result::Err")
+        },
+        _ => {
+            assert(false, "isDir must produce a Result variant")
+        }
+    }
+
+    let file = fs.tempFileChecked("vj-is-dir-file-", ".tmp")
+    assert(fs.writeChecked(file, "file"), "temporary file should be written")
+    let fileResult: Result<bool, object> = fs.isDirResult(file)
+    match fileResult {
+        Result::Ok(isDir) => {
+            assert(!isDir, "regular file must produce Result::Ok(false)")
+        },
+        Result::Err(error) => {
+            assert(false, "existing file must not produce Result::Err")
+        },
+        _ => {
+            assert(false, "isDir must produce a Result variant")
+        }
+    }
+
+    assert(fs.deleteChecked(directory), "temporary directory should be deleted")
+    assert(fs.deleteChecked(file), "temporary file should be deleted")
+    let failure: Result<bool, object> = fs.isDirResult("/vj/path/that/does/not/exist")
+    mut failureObserved = false
+    match failure {
+        Result::Ok(isDir) => {
+            assert(false, "missing path must not produce Result::Ok")
+        },
+        Result::Err(error) => {
+            assert(assertIsDirError(error as any) == 1, "isDir Err payload must be inspected")
+            failureObserved = true
+        },
+        _ => {
+            assert(false, "isDir must produce a Result variant")
+        }
+    }
+    assert(failureObserved, "missing path must produce Result::Err")
+    print("FS_IS_DIR_RESULT_OK")
+    return 0
+}

@@ -1,0 +1,12 @@
+import { validateMixed, makeMixed } from "./crossModuleMixedFixedCallableHelper"
+
+func main() -> int {
+    let direct: any = validateMixed;
+    assert(direct(2, 2.5, "mix", true) == 42,
+        "cross-module mixed fixed callable direct call preserves typed arguments")
+
+    let captured: any = makeMixed(10);
+    assert(captured(5, 2.5, "mix", true) == 15,
+        "cross-module mixed fixed callable closure preserves capture and typed arguments")
+    return 0;
+}

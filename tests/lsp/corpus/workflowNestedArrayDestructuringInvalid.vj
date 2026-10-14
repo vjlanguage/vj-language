@@ -1,0 +1,8 @@
+func makeValues() -> [[[int]]] {
+    return [[[7]]];
+}
+
+func release() {
+    let [[[tooDeep]]] = makeValues();
+    output invalid from tooDeep;
+}

@@ -1,0 +1,3 @@
+import { renderHtml } from "std.markdown"
+func unused() -> string { return renderHtml(42); }
+func main() -> int { return 0; }

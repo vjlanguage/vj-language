@@ -1,0 +1,9 @@
+activity process(value: any) effect local {
+}
+
+func release() {
+    foreach item in records:
+        process(item);
+    parallelFor item in records limit 2:
+        process(item);
+}

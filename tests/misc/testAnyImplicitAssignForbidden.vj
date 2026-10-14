@@ -1,0 +1,6 @@
+func main() -> int {
+    // Hard shutoff: implicit any -> concrete is forbidden (Phase 4 gate).
+    let a: any = 1
+    let n: int = a
+    return n
+}

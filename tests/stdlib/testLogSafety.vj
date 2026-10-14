@@ -1,0 +1,48 @@
+import string from "std.string";
+import logSafety from "vj-express/logSafety";
+import middlewareCore from "vj-express/middlewareCore";
+import authTelemetry from "vjblog/src/auth/authTelemetry";
+
+func assertTrue(condition: bool, message: string) -> void {
+    if condition {
+        print(string.concat("[PASS] ", message));
+        return;
+    }
+    print(string.concat("[FAIL] ", message));
+}
+
+func main() {
+    let path = logSafety.redactPath("/api/auth?access_token=jwt-secret&next=%2Fadmin&refresh_token=refresh-secret");
+    assertTrue(!string.contains(path, "jwt-secret"), "access token query value is redacted");
+    assertTrue(!string.contains(path, "refresh-secret"), "refresh token query value is redacted");
+    assertTrue(string.contains(path, "next=%2Fadmin"), "non-sensitive query value is preserved");
+
+    let preview = logSafety.redactPath("/preview/raw-preview-token");
+    assertTrue(!string.contains(preview, "raw-preview-token"), "preview path token is redacted");
+
+    let safe = logSafety.redactErrorText("route not found");
+    assertTrue(safe == "route not found", "ordinary error text is preserved");
+    let sensitive = logSafety.redactErrorText("invalid bearer token secret=abc");
+    assertTrue(!string.contains(sensitive, "abc"), "sensitive error text is redacted");
+
+    let accessLog = middlewareCore.formatAccessLogLine(
+        "GET",
+        "/api/auth/session?token=jwt-secret&refresh_token=refresh-secret",
+        "req-auth-failure",
+        "production",
+        401,
+        1.25,
+        "2026-08-25 00:00:00"
+    );
+    assertTrue(!string.contains(accessLog, "jwt-secret") && !string.contains(accessLog, "refresh-secret"),
+        "representative authentication failure access log contains no raw token");
+
+    let telemetry = authTelemetry.formatFailure("req-auth-failure", "invalid_access_token");
+    assertTrue(telemetry == "[AUTH_FAILURE] req=req-auth-failure reason=invalid_access_token",
+        "authentication telemetry has a stable request-id and reason class");
+    let untrustedReason = authTelemetry.formatFailure("req-safe", "Bearer secret-token");
+    assertTrue(!string.contains(untrustedReason, "secret-token") && string.contains(untrustedReason, "reason=unknown"),
+        "authentication telemetry rejects untrusted reason text");
+}
+
+main();

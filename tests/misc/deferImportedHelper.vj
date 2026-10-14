@@ -1,0 +1,10 @@
+let mut importedCalls = 0;
+
+export func markImported(value: int) -> int {
+    importedCalls = importedCalls + value;
+    return importedCalls;
+}
+
+export func importedCallCount() -> int {
+    return importedCalls;
+}

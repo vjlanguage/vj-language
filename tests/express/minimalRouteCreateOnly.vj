@@ -1,0 +1,9 @@
+/// Minimal fixture: aggregate only createApp.
+
+import { App as _App, createApp as _createApp } from "vj-express/app";
+
+export type App = _App;
+
+export func createApp() -> App {
+    return _createApp();
+}

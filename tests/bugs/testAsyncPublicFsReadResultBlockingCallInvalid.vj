@@ -1,0 +1,10 @@
+import std.fs as fs
+
+async func invalidPublicBlockingCall() -> string {
+    let result = fs.readResult("/tmp/vj-async-read-result-invalid")
+    return "invalid"
+}
+
+func main() -> int {
+    return 0
+}

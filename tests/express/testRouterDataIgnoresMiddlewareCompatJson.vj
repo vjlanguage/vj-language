@@ -1,0 +1,56 @@
+/// Regression: router typed inspection should prefer canonical middleware and
+/// param-handler records over any debug JSON view.
+
+import { createRouter, paramHandlers } from "vj-express/routerCore";
+import { addRouteFn, routerUseMiddleware, setParamHandlerFn } from "vj-express/router";
+import { middlewareEntries } from "vj-express/middlewareChainCore";
+import string from "std/string";
+import { Request } from "vj-express/request";
+import { Response } from "vj-express/response";
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected, label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func passthrough(req: Request, res: Response, next: func() -> void) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    next();
+}
+
+func trackSlug(req: Request, res: Response, value: string, name: string) -> void {
+    let _ = req.originalUrl;
+    let _ = res.serverId;
+    let _ = value;
+    let _ = name;
+}
+
+func showPost(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func main() -> int {
+    let router0 = createRouter();
+    let router1 = addRouteFn(router0, "GET", "/posts/:slug", showPost);
+    let router2 = setParamHandlerFn(router1, "slug", trackSlug);
+    let router3 = routerUseMiddleware(router2, "/api", passthrough);
+    expectEqualInt("typed middleware entry count stays canonical", len(middlewareEntries(router3.middleware)), 1);
+    expectEqualInt("typed param handler count stays canonical", len(paramHandlers(router3)), 1);
+    let middlewareEntry = middlewareEntries(router3.middleware)[0];
+    let paramHandler = paramHandlers(router3)[0];
+
+    expectEqual("typed middleware entry keeps handler name",
+        middlewareEntry.handlerName, "passthrough");
+    expectEqual("typed middleware entry keeps path",
+        middlewareEntry.path, "/api");
+    expectEqual("typed param handler keeps handler name",
+        paramHandler.handlerName, "trackSlug");
+    expectEqual("typed param handler keeps param name",
+        paramHandler.paramName, "slug");
+    return 0;
+}

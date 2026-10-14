@@ -1,0 +1,11 @@
+export struct ImportedUnionBox<T> {
+    value: T | string,
+}
+
+export func makeImportedUnionBoxInt() -> ImportedUnionBox<int> {
+    return ImportedUnionBox { value: 41 };
+}
+
+export func makeImportedUnionBoxString() -> ImportedUnionBox<int> {
+    return ImportedUnionBox { value: "ok" };
+}

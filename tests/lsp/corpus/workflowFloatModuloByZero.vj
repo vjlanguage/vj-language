@@ -1,0 +1,6 @@
+activity consume(value: float) effect external;
+
+func release() {
+    input orderId: float;
+    consume(orderId % 0.0);
+}

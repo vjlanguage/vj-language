@@ -1,0 +1,27 @@
+import { Response as SourceResponse, makeResponse } from "./responseIdentitySource"
+import { Response as ReexportResponse, makeResponse as makeReexportResponse } from "./responseIdentityBarrel"
+import { Response as OtherResponse, makeOtherResponse } from "./responseIdentityOther"
+import reflect from "std.reflect"
+import string from "std/string"
+
+// Check identity across direct, imported, re-exported, and independent constructors.
+
+func main() -> int {
+    let importedDirect: SourceResponse = SourceResponse { value: 4 }
+    let source: SourceResponse = makeResponse(1)
+    let reexported: ReexportResponse = makeReexportResponse(2)
+    let other: OtherResponse = makeOtherResponse(3)
+    let sourceId = reflect.typeId(source)
+    let importedDirectId = reflect.typeId(importedDirect)
+    let reexportId = reflect.typeId(reexported)
+    let otherId = reflect.typeId(other)
+    print("source=" + string.str(sourceId) + " importedDirect=" +
+          string.str(importedDirectId) + " reexport=" + string.str(reexportId) +
+          " other=" + string.str(otherId))
+    assert(sourceId == importedDirectId, "imported construction must retain declaration identity")
+    assert(sourceId == reexportId, "re-export must retain declaration identity")
+    assert(sourceId != otherId, "distinct declarations with the same name must remain distinct")
+    return 0
+}
+
+main()

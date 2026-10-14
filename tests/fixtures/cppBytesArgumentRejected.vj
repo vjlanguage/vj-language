@@ -1,0 +1,9 @@
+import * as bytes from "std.bytes"
+import * as io from "std.io"
+
+func unused() -> int { return bytes.len("text") }
+
+func main() -> int {
+    io.print("MUST_NOT_EXECUTE")
+    return 42
+}

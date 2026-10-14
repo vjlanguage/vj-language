@@ -1,0 +1,73 @@
+/// VJLANG-CWAVE-003.1: product-shaped typed Map/Set iteration via library
+/// entries/values + language for-in (no Map/Set for-in syntax, no typedVec).
+
+import collections from "std/collections";
+
+/// Server-style: aggregate route hit counts, then sum via entries for-in.
+func serverRouteRollup() -> int {
+    let routes = collections.typedMapNew();
+    collections.typedMapSet(routes, "/health", 2);
+    collections.typedMapSet(routes, "/orders", 5);
+    collections.typedMapSet(routes, "/metrics", 1);
+
+    let mut total = 0;
+    let mut routeCount = 0;
+    for entry in collections.typedMapEntries(routes) {
+        let pair = entry as [any];
+        routeCount = routeCount + 1;
+        total = total + (pair[1] as int);
+    }
+    assert(routeCount == 3, "server route entry count");
+    assert(total == 8, "server route hit sum");
+    collections.typedMapFree(routes);
+    return total;
+}
+
+/// Game-style: unique inventory ids via Set values for-in.
+func gameUniqueItems() -> int {
+    let bag = collections.typedSetNew();
+    collections.typedSetAdd(bag, "sword");
+    collections.typedSetAdd(bag, "potion");
+    collections.typedSetAdd(bag, "sword");
+
+    let mut seen = 0;
+    let mut hasSword = false;
+    for value in collections.typedSetValues(bag) {
+        seen = seen + 1;
+        if (value == "sword") {
+            hasSword = true;
+        }
+    }
+    assert(seen == 2 && hasSword, "game set values for-in");
+    assert(collections.typedSetLen(bag) == 2, "game set len");
+    collections.typedSetFree(bag);
+    return seen;
+}
+
+/// Compiler-tool: symbol table walk via Map entries for-in.
+func toolSymbolWalk() -> int {
+    let symbols = collections.typedMapNew();
+    collections.typedMapSet(symbols, "main", "function");
+    collections.typedMapSet(symbols, "counter", "variable");
+    collections.typedMapSet(symbols, "PI", "const");
+
+    let mut functions = 0;
+    for entry in collections.typedMapEntries(symbols) {
+        let pair = entry as [any];
+        if (pair[1] == "function") {
+            functions = functions + 1;
+        }
+    }
+    assert(functions == 1, "tool function symbol count");
+    assert(collections.typedMapLen(symbols) == 3, "tool symbol len");
+    collections.typedMapFree(symbols);
+    return functions;
+}
+
+func main() -> int {
+    assert(serverRouteRollup() == 8, "server rollup");
+    assert(gameUniqueItems() == 2, "game unique");
+    assert(toolSymbolWalk() == 1, "tool symbols");
+    println("TYPED_FOR_IN_LIBRARY_OK");
+    return 0;
+}

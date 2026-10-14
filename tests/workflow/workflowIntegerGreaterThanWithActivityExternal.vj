@@ -1,0 +1,13 @@
+struct Payload {
+    value: int,
+}
+
+func makePayload() -> Payload {
+    return Payload { value: 5 };
+}
+
+activity consume(value: bool) effect external;
+
+func release() {
+    consume() with (makePayload().value > 3);
+}

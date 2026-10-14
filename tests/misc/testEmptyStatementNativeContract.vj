@@ -1,0 +1,49 @@
+;
+;;
+
+func emptyAroundControl() -> int {
+    let mut value = 0
+    while value < 3 {
+        ;
+        value = value + 1
+        if value == 1 {
+            ;
+            continue
+        }
+        if value == 2 {
+            ;
+            break
+        }
+    }
+
+    try {
+        ;
+        value = value + 1
+    }
+    finally {
+        ;
+        value = value + 10
+    }
+    return value
+}
+
+func emptyWithDefer() -> int {
+    let mut value = 0
+    {
+        ;
+        defer {
+            ;
+            value = value + 1
+        }
+        ;
+    }
+    return value
+}
+
+func main() -> int {
+    assert(emptyAroundControl() == 13,
+           "empty statements preserve control-flow behavior")
+    assert(emptyWithDefer() == 1,
+           "empty statements preserve defer behavior")
+    return 0
+}

@@ -1,0 +1,65 @@
+/// @file testPatternMatchingAdvanced.vj
+/// @brief Test advanced pattern matching features: ranges, or patterns
+/// @category Pattern Matching Tests
+// Enum for testing
+enum Status {
+    Active,
+    Paused,
+    Stopped,
+    Error
+}
+
+func testRangePatterns() {
+    print("\n=== Range Patterns ===");
+    // Exclusive range: 1..10 matches 1-9
+    match 5 {
+        0 => print("Zero"),
+        1..10 => print("Between 1 and 9"),
+        _ => print("Other")
+    }// Inclusive range: 1..=10 matches 1-10
+    match 10 {
+        0 => print("Zero"),
+        1..=10 => print("Between 1 and 10 (inclusive)"),
+        _ => print("Other")
+    }// Multiple ranges
+    match 25 {
+        1..10 => print("Single digit"),
+        10..100 => print("Double digit"),
+        _ => print("Large number")
+    }}
+
+func testOrPatterns() {
+    print("\n=== Or Patterns ===");
+    // Or pattern with literals
+    match 2 {
+        1 | 2 | 3 => print("One, two, or three"),
+        4 | 5 | 6 => print("Four, five, or six"),
+        _ => print("Other number")
+    }// Or pattern with enums
+    let status = Status::Stopped;
+    match status {
+        Status::Active | Status::Paused => print("Running or paused"),
+        Status::Stopped | Status::Error => print("Not running")
+    }}
+
+func testCombinedPatterns() {
+    print("\n=== Combined Patterns ===");
+    // Or pattern
+    match 5 {
+        1 | 2 | 3 => print("Small"),
+        4 | 5 | 6 => print("Medium"),
+        _ => print("Large")
+    }// Multiple ranges
+    match 15 {
+        0..10 => print("Single digit"),
+        10..100 => print("Double digit"),
+        _ => print("Large")
+    }}
+
+func main() {
+    print("Advanced Pattern Matching Tests");
+    testRangePatterns();
+    testOrPatterns();
+    testCombinedPatterns();
+    print("\n=== Tests Complete ===");
+}

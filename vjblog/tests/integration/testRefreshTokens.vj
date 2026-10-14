@@ -1,0 +1,54 @@
+import fs from "std.fs";
+import string from "std.string";
+import db from "std.db";
+import schema from "vjblog/src/db/schema";
+import refreshTokens from "vjblog/src/db/repositories/refreshTokens";
+
+func assertTrue(condition: bool, message: string) -> void {
+    if condition {
+        print(string.concat("[PASS] ", message));
+        return;
+    }
+    print(string.concat("[FAIL] ", message));
+}
+
+func main() {
+    let legacyDbPath = fs.absolutePath("/tmp/vjblog-refresh-token-legacy.db");
+    let legacyDbUrl = string.concat("sqlite:", legacyDbPath);
+    let _ = fs.delete(legacyDbPath);
+    let legacyConn = db.connect(legacyDbUrl);
+    assertTrue(legacyConn != -1, "legacy refresh database connects");
+    let legacyCreated = db.exec(legacyConn,
+        "CREATE TABLE refresh_tokens (id INTEGER PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, family_id TEXT NOT NULL, user_id INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, expires_at TEXT NOT NULL, used_at TEXT NOT NULL DEFAULT '', revoked_at TEXT NOT NULL DEFAULT '')");
+    assertTrue(legacyCreated >= 0, "legacy refresh schema is created");
+    db.close(legacyConn);
+    assertTrue(schema.schemaBootstrapForEnvironment(legacyDbUrl, "test", "admin", "admin"), "legacy refresh schema upgrades without rewrite");
+
+    let dbPath = fs.absolutePath("/tmp/vjblog-refresh-token-contract.db");
+    let dbUrl = string.concat("sqlite:", dbPath);
+    let _ = fs.delete(dbPath);
+    assertTrue(schema.schemaBootstrapForEnvironment(dbUrl, "test", "admin", "admin"), "refresh schema bootstraps");
+
+    assertTrue(refreshTokens.create(dbUrl, "refresh-token-one", "family-one", 1, 3600), "refresh token stores by hash");
+    let active = refreshTokens.lookupActive(dbUrl, "refresh-token-one");
+    assertTrue(active != null, "fresh refresh token is active");
+    assertTrue(refreshTokens.lookupActive(dbUrl, "not-the-token") == null, "raw token mismatch is rejected");
+
+    let rotated = refreshTokens.rotate(dbUrl, "refresh-token-one", "refresh-token-two", 3600);
+    assertTrue(rotated != null, "refresh token rotates atomically");
+    assertTrue(refreshTokens.lookupActive(dbUrl, "refresh-token-one") == null, "old refresh token is single-use");
+    assertTrue(refreshTokens.lookupActive(dbUrl, "refresh-token-two") != null, "replacement refresh token is active");
+    assertTrue(refreshTokens.rotate(dbUrl, "refresh-token-one", "refresh-token-three", 3600) == null, "refresh replay is rejected");
+    assertTrue(refreshTokens.lookupActive(dbUrl, "refresh-token-two") == null, "refresh replay revokes the family");
+    assertTrue(refreshTokens.createWithMetadata(dbUrl, "refresh-token-four", "family-two", 1, 3600, "127.0.0.1", "test-agent"), "refresh metadata is stored with the hash");
+    assertTrue(refreshTokens.revokeToken(dbUrl, "refresh-token-four"), "one refresh token revokes");
+    assertTrue(refreshTokens.lookupActive(dbUrl, "refresh-token-four") == null, "revoked token is inactive");
+    assertTrue(refreshTokens.create(dbUrl, "refresh-token-five", "family-two", 1, 3600), "second refresh family token is created");
+    assertTrue(refreshTokens.revokeUser(dbUrl, 1), "all user refresh tokens revoke");
+    assertTrue(refreshTokens.lookupActive(dbUrl, "refresh-token-five") == null, "user revocation is enforced");
+    assertTrue(refreshTokens.revokeFamily(dbUrl, "family-one"), "refresh family revokes");
+    assertTrue(refreshTokens.lookupActive(dbUrl, "refresh-token-two") == null, "revoked family cannot refresh");
+    assertTrue(refreshTokens.purge(dbUrl), "refresh token purge succeeds");
+}
+
+main();

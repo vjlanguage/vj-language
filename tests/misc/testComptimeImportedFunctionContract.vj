@@ -1,0 +1,8 @@
+import { makeImportedValue } from "./comptimeImportedHelper"
+
+func main() -> int {
+    let value = comptime makeImportedValue(9);
+    assert(value.value == 9 && value.nested.label == "imported",
+           "imported comptime function preserves nested aggregate values")
+    return 0;
+}

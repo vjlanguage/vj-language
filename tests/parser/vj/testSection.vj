@@ -1,0 +1,20 @@
+func main() -> int {
+    let first = "Hello";
+    let second = "World";
+    let combined = first + " " + second;
+
+    let word1 = "VJ";
+    let word2 = "is";
+    let word3 = "awesome";
+    let sentence = word1 + " " + word2 + " " + word3 + "!";
+
+    assert(first == "Hello", "first local preserves its string literal");
+    assert(second == "World", "second local preserves its string literal");
+    assert(combined == "Hello World", "simple concatenation preserves spacing and order");
+    assert(word1 == "VJ", "sentence builder preserves first word");
+    assert(word2 == "is", "sentence builder preserves middle word");
+    assert(word3 == "awesome", "sentence builder preserves last word");
+    assert(sentence == "VJ is awesome!", "sentence concatenation preserves final punctuation");
+
+    return 0;
+}

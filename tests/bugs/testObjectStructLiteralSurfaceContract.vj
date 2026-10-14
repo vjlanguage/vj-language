@@ -1,0 +1,28 @@
+struct Point {
+    x: int,
+    y: int,
+}
+
+func pointTotal(point: Point) -> int {
+    return point.x + point.y;
+}
+
+func objectValue(value: any) -> int {
+    return value.nested.value;
+}
+
+func main() -> int {
+    let shorthand = 9;
+    let object = {kind: "object", shorthand: shorthand, nested: {value: 4}, tuple: (1, 2), items: [5, 6]};
+    let point = Point { x: 3, y: 8 };
+    let points: [Point] = [Point { x: 1, y: 2 }, Point { x: 4, y: 5 }];
+    let passed = pointTotal(Point { x: 10, y: 11 });
+    assert(object.kind == "object", "object literal keeps string field");
+    assert(object.shorthand == 9, "object shorthand field keeps binding value");
+    assert(objectValue(object) == 4, "nested object literal keeps dynamic field access");
+    assert(object.items[1] == 6, "object literal keeps nested array value");
+    assert(pointTotal(point) == 11, "typed struct literal keeps field types");
+    assert(points[1].x == 4 && points[1].y == 5, "typed struct literals keep array element ownership");
+    assert(passed == 21, "typed struct literal remains a direct call argument");
+    return 0;
+}

@@ -1,0 +1,10 @@
+struct Tree<T> {
+    value: T?,
+    children: [Tree<T>?]?,
+}
+
+activity produce(value: int) -> Tree<int>? effect external;
+
+func release() {
+    artifact packaged from produce("wrong");
+}

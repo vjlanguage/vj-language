@@ -1,0 +1,16 @@
+type Counter = func() -> int
+
+func makeCounter(start: int) -> Counter {
+    mut value = start
+    return () => { value += 1; return value }
+}
+
+async func tick() -> int { return 1 }
+
+async func main() -> int {
+    let counter = makeCounter(40)
+    let first = counter()
+    let increment = await tick()
+    if first != 41 || increment != 1 { return 0 }
+    return counter()
+}

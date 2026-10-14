@@ -1,0 +1,9 @@
+import { createApp } from "vj-express/app";
+
+func main() -> int {
+    let app = createApp();
+    let env = app.env;
+    assert(env == "development", "cross-module struct field access keeps app env");
+    return 0;
+}
+

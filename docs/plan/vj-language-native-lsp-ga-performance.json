@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "corpus": {
+    "sourceDirectory": "tests/lsp/corpus",
+    "generatedBindingCount": 10000,
+    "iterationsPerCase": 3
+  },
+  "budgets": {
+    "documentSymbolP95Ms": 5000,
+    "maxResidentSetMiB": 512
+  },
+  "measurement": "scripts/benchmarks/measure_vjls_performance.py"
+}

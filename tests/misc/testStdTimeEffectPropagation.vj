@@ -1,0 +1,13 @@
+/// P3-04 public std.time effect propagation: synchronous sleep remains runnable.
+
+import time from "std.time";
+
+func syncSleep() -> int {
+    time.sleep(0)
+    return 0
+}
+
+func main() -> int {
+    assert(syncSleep() == 0, "zero-duration sleep must return normally")
+    return 0
+}

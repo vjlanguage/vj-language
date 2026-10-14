@@ -1,0 +1,33 @@
+import { ImportedBox, buildImportedBox } from "./anyStructArrayBoxingHelper"
+
+struct LocalBox {
+    value: int,
+    label: string,
+}
+
+func main() -> int {
+    let localValues: [any] = [LocalBox { value: 7, label: "local" }];
+    let localItem: any = localValues[0];
+    assert(localItem.value == 7 && localItem.label == "local",
+           "local struct values should survive any array boxing");
+    let mut mutableLocalValues: [any] = [LocalBox { value: 8, label: "mutable" }];
+    let localIndex = 0;
+    let dynamicLocalItem: any = mutableLocalValues[localIndex];
+    assert(dynamicLocalItem.value == 8 && dynamicLocalItem.label == "mutable",
+           "dynamic local array indexing should preserve boxed fields");
+    let importedValues: [any] = [buildImportedBox(11)];
+    let importedItem: any = importedValues[0];
+    assert(importedItem.value == 11 && importedItem.label == "imported",
+           "imported struct values should survive any array boxing");
+    let typedImported: ImportedBox = buildImportedBox(13);
+    let mixedValues: [any] = [typedImported];
+    let mixedItem: any = mixedValues[0];
+    assert(mixedItem.value == 13 && mixedItem.label == "imported",
+           "typed imported structs should survive mixed any arrays");
+    let mut mutableImportedValues: [any] = [buildImportedBox(14)];
+    let importedIndex = 0;
+    let dynamicImportedItem: any = mutableImportedValues[importedIndex];
+    assert(dynamicImportedItem.value == 14 && dynamicImportedItem.label == "imported",
+           "dynamic imported array indexing should preserve boxed fields");
+    return 0;
+}

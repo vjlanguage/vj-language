@@ -1,0 +1,11 @@
+import { Database, Transaction, SqlValue } from "std.db"
+import { query, queryOrNull, execute, executeOrNull, begin, queryTransaction, executeTransaction, executeTransactionOrNull, commit, rollback, close, open } from "std.db"
+
+func parameter() -> SqlValue { return SqlValue::Integer(42) }
+func main() -> int {
+    match parameter() {
+        SqlValue::Integer(value) => { return value; }
+        _ => { return 0; }
+    }
+    return -1
+}

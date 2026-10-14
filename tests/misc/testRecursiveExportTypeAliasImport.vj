@@ -1,0 +1,11 @@
+/// JV-002: importing `export type T = ... | [T]` must not crash.
+import { JsonValue, identity } from "./fixtures/recursiveExportJsonValue";
+
+func main() {
+    let value: JsonValue = 42;
+    let again: JsonValue = identity(value);
+    let _ = again;
+    print("PASS recursive export JsonValue import");
+}
+
+main();

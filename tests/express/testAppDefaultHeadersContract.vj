@@ -1,0 +1,81 @@
+/// Regression: app-level default headers are part of the real response
+/// lifecycle, not settings-only metadata.
+
+import string from "std/string";
+import array from "std.array";
+import net from "std/net";
+import {
+    App, Request, Response, createApp, getRoute
+} from "vj-express/mod";
+import { enableCors } from "vj-express/appRoutes";
+import { dispatchRequest } from "vj-express/appServer";
+import { enableSecurityHeaders, setContentSecurityPolicy } from "vj-express/appSupport";
+import { sendText } from "vj-express/response";
+
+func assertContains(label: string, actual: string, needle: string) -> void {
+    assert(string.indexOf(actual, needle) >= 0, label);
+}
+
+func assertNotContains(label: string, actual: string, needle: string) -> void {
+    assert(string.indexOf(actual, needle) < 0, label);
+}
+
+func assertOccursOnce(label: string, actual: string, needle: string) -> void {
+    let parts = string.split(actual, needle);
+    assert(array.len(parts) == 2, label);
+}
+
+func headersHandler(req: Request, res: Response) -> void {
+    assert(req.path == "/headers", "handler receives canonical request path");
+    assert(res.req.path == "/headers", "response keeps canonical request context");
+    sendText(res, "ok");
+}
+
+func bareHeadersHandler(req: Request, res: Response) -> void {
+    assert(req.path == "/bare", "bare handler receives canonical request path");
+    sendText(res, "bare");
+}
+
+func buildApp() -> App {
+    let app = createApp();
+    let corsApp = enableCors(app);
+    let secureApp = enableSecurityHeaders(corsApp);
+    let cspApp = setContentSecurityPolicy(secureApp, "default-src 'self'");
+    return getRoute(cspApp, "/headers", headersHandler);
+}
+
+func buildBareApp() -> App {
+    return getRoute(createApp(), "/bare", bareHeadersHandler);
+}
+
+func main() -> int {
+    let app = buildApp();
+    assertContains("App caches security header", app.cachedHeaders, "X-Content-Type-Options: nosniff");
+
+    let getEvent = "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"/headers\",\"query\":\"\",\"body\":\"\",\"headers\":{},\"conn_id\":7,\"server_id\":44}";
+    let getDispatched = dispatchRequest(app, getEvent);
+    assert(getDispatched, "GET dispatch succeeds");
+    let getHeaders = net.responseHeaders(44, 7);
+    assertContains("GET response includes CORS origin", getHeaders, "Access-Control-Allow-Origin: *");
+    assertContains("GET response includes security header", getHeaders, "X-Content-Type-Options: nosniff");
+    assertContains("GET response includes CSP header", getHeaders, "Content-Security-Policy: default-src 'self'");
+    assertOccursOnce("GET response does not duplicate security header", getHeaders, "X-Content-Type-Options: nosniff");
+    assertContains("GET response keeps handler content type", getHeaders, "Content-Type: text/plain; charset=utf-8");
+
+    let optionsEvent = "{\"type\":\"http\",\"method\":\"OPTIONS\",\"uri\":\"/headers\",\"query\":\"\",\"body\":\"\",\"headers\":{},\"conn_id\":8,\"server_id\":44}";
+    let optionsDispatched = dispatchRequest(app, optionsEvent);
+    assert(optionsDispatched, "OPTIONS dispatch succeeds");
+    let optionsHeaders = net.responseHeaders(44, 8);
+    assertContains("preflight includes CORS methods", optionsHeaders, "Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS");
+    assertNotContains("204 preflight does not include body framing", optionsHeaders, "Content-Length:");
+
+    let bareApp = buildBareApp();
+    let bareEvent = "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"/bare\",\"query\":\"\",\"body\":\"\",\"headers\":{},\"conn_id\":9,\"server_id\":44}";
+    let bareDispatched = dispatchRequest(bareApp, bareEvent);
+    assert(bareDispatched, "bare GET dispatch succeeds");
+    let bareHeaders = net.responseHeaders(44, 9);
+    assertNotContains("bare response has no CORS origin", bareHeaders, "Access-Control-Allow-Origin:");
+    assertNotContains("bare response has no security header", bareHeaders, "X-Content-Type-Options:");
+    assertNotContains("bare response has no CSP header", bareHeaders, "Content-Security-Policy:");
+    return 0;
+}

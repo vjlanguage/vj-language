@@ -1,0 +1,20 @@
+import arrays from "std.array";
+
+func main() -> int {
+    let numbers = [1, 2];
+    let appended = arrays.push(numbers, 3);
+    assert(len(appended) == 3, "push preserves array shape");
+    assert(arrays.getAt(appended, 2) == 3, "getAt preserves element type");
+
+    let updated = arrays.set(appended, 0, 9);
+    assert(updated[0] == 9, "set accepts the array element type");
+    assert(arrays.contains(updated, 2), "contains finds a compatible element");
+
+    let empty = [];
+    let words = arrays.push(empty, "vj");
+    let first: string = arrays.getAt(words, 0);
+    assert(first == "vj", "push infers a fresh empty array element type");
+    let noValues: [int] = [];
+    assert(arrays.pop(noValues) == null, "pop returns null for an empty array");
+    return 0;
+}

@@ -1,0 +1,10 @@
+import io from "std.io"
+import strings from "std.string"
+func head<T>(values: [T]) -> T { return values[0] }
+func main() -> int {
+    let numbers = head([[41, 42]])
+    let words = head([["ok", "next"]])
+    io.print("GENERIC_ARRAY_INT_" + strings.fromInt(head(numbers)))
+    io.print("GENERIC_ARRAY_STRING_" + head(words))
+    return 0
+}

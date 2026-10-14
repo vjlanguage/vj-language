@@ -1,0 +1,7 @@
+macro statementBody(value) {
+    let result = value
+}
+
+func main() -> int {
+    return @statementBody(1)
+}

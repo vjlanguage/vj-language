@@ -1,0 +1,16 @@
+struct Payload {
+    value: int,
+}
+
+activity mapPayload(value: any) -> Payload effect external;
+
+activity mergePayload(left: Payload, right: Payload) -> Payload effect local {
+    return left;
+}
+
+func release() {
+    map item in records as payloadValues:
+        mapPayload(item);
+    reduce payloadValues with mergePayload as totalPayload
+    artifact invalid from totalPayload.missing;
+}

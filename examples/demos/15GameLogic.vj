@@ -1,0 +1,50 @@
+// Game logic example - Dice game
+// Demonstrates conditionals and functions
+
+// Roll dice outcome
+func checkRoll(roll: int) -> string {
+    if roll == 1 {
+        return "One"
+    } else if roll == 2 {
+        return "Two"
+    } else if roll == 3 {
+        return "Three"
+    } else if roll == 4 {
+        return "Four"
+    } else if roll == 5 {
+        return "Five"
+    } else if roll == 6 {
+        return "Six"
+    }
+    return "Invalid"
+}
+
+// Calculate game score
+func calculateScore(roll1: int, roll2: int) -> int {
+    return roll1 + roll2
+}
+
+// Check if lucky
+func isLucky(score: int) -> bool {
+    return score == 7 || score == 11
+}
+
+// Main game
+func main() {
+    // Test single rolls
+    println(checkRoll(1))
+    println(checkRoll(6))
+    
+    // Test score
+    let score = calculateScore(3, 4)
+    println(score)
+    
+    // Test luck
+    let lucky = isLucky(7)
+    println(lucky)
+    
+    let unlucky = isLucky(10)
+    println(unlucky)
+    
+    println("Completed successfully")
+}

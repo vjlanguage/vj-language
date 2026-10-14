@@ -1,0 +1,31 @@
+/// Regression: template render helpers should accept typed config values,
+/// not only serialized config JSON strings.
+
+import json from "std/json";
+import { createResponse, setLocal } from "vj-express/response";
+import template from "vj-express/template";
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func main() -> int {
+    let config = json.object();
+    let _ = json.objectSet(config, "cache_enabled", false);
+    let _ = json.objectSet(config, "templates_dir", "tests/express/fixtures/views");
+    let _ = json.objectSet(config, "extension", ".tpl");
+
+    let res = setLocal(createResponse(10, 1), "title", "Commercial Ready");
+    let data = template.templateComposeDataValue(json.object(), res.locals, "{\"brand\":\"VJ Express\",\"theme\":\"linen\"}");
+    let result = template.templateRenderFileWithConfigResult(config, "greeting", data);
+
+    expectTrue("templateRenderFileWithConfigResult accepts typed config value", result.ok);
+    expectEqual("typed config value renders expected template", result.body, "<h1>VJ Express</h1><p>Commercial Ready</p><span>linen</span>\n");
+    expectEqual("typed config value resolves configured path", result.resolvedPath, "tests/express/fixtures/views/greeting.tpl");
+
+    return 0;
+}

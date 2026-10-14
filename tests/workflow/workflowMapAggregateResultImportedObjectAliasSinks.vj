@@ -1,0 +1,24 @@
+import { ImportedObjectEnvelope as ObjectEnvelope } from "./importedGenericObjectSchema"
+
+import { ImportedEnvelopeAlias as EnvelopeAlias } from "./importedGenericAliasSchema"
+
+struct Order {
+    id: int,
+}
+
+activity mapObjectEnvelope(value: any) -> ObjectEnvelope<Order> effect external;
+
+activity mapAlias(value: any) -> EnvelopeAlias<Order> effect external;
+
+func release() {
+    map item in records as objectEnvelopeValues:
+        mapObjectEnvelope(item);
+    output mappedImportedObjectEnvelopeAggregate from objectEnvelopeValues;
+    publish objectEnvelopeValues as publishedImportedObjectEnvelopeAggregate;
+    artifact packagedImportedObjectEnvelopeAggregate from objectEnvelopeValues;
+    map item in records as aliasValues:
+        mapAlias(item);
+    output mappedImportedAliasAggregate from aliasValues;
+    publish aliasValues as publishedImportedAliasAggregate;
+    artifact packagedImportedAliasAggregate from aliasValues;
+}

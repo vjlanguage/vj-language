@@ -1,0 +1,13 @@
+func echo(value: int | string) -> int | string {
+    return value
+}
+
+func main() -> int {
+    let text = echo("vj")
+    assert(text == "vj", "inline union preserves the string member")
+    let number = echo(42)
+    assert(number == 42, "inline union preserves the integer member")
+    return 0
+}
+
+main()

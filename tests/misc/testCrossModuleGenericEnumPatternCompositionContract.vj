@@ -1,0 +1,31 @@
+import json from "std.json"
+import { ImportedEnvelope, ImportedLeaf } from "./genericEnumInlineMatchHelper"
+
+func main() -> int {
+    let nested = ImportedEnvelope::Nested(ImportedLeaf::Value(4));
+    let nestedScore = match nested {
+        ImportedEnvelope::Nested(ImportedLeaf::Value(3..=5))
+            if true => 4,
+        ImportedEnvelope::Nested(ImportedLeaf::Value(_)) => 0,
+        _ => -1,
+    };
+    assert(nestedScore == 4, "imported nested range guard mismatch");
+
+    let leaf = ImportedLeaf::Value(2);
+    let leafScore = match leaf {
+        ImportedLeaf::Value(1 | 2)
+            if true => 2,
+        _ => 0,
+    };
+    assert(leafScore == 2, "imported OR guard mismatch");
+
+    let object = ImportedEnvelope::Object({ count: 9, label: "guard" });
+    let objectScore = match object {
+        ImportedEnvelope::Object(value)
+            if json.objectGetInt(value, "count") >= 8 =>
+            json.objectGetInt(value, "count"),
+        _ => 0,
+    };
+    assert(objectScore == 9, "imported dynamic multiline guard mismatch");
+    return 0;
+}

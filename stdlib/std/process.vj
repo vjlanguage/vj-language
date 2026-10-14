@@ -1,0 +1,70 @@
+/// Child-process library.
+///
+/// Creation is argv-only. Shell-string defaults are rejected by contract.
+/// Handles are opaque; callers must wait and/or close them explicitly.
+
+import { Option } from "std.result"
+
+export func spawn(program: string, args: [string]) -> any {
+    return _process_spawn(program, args)
+}
+
+/// Spawn a child with a bidirectional framed message channel on stdin/stdout.
+export func spawnChannel(program: string, args: [string]) -> any {
+    return _process_spawn_channel(program, args)
+}
+
+/// Send one bounded frame through a process channel.
+export func sendFrame(process: any, data: string) -> bool {
+    return _process_channel_send_frame(process, data)
+}
+
+/// Receive one bounded frame, or Option::None on timeout/EOF/invalid framing.
+export func receiveFrame(process: any, timeoutMs: int, maxBytes: int) -> Option<string> {
+    let frame: any = _process_channel_receive_frame(process, timeoutMs, maxBytes)
+    if frame == null {
+        return Option::None
+    }
+    return Option::Some(frame as string)
+}
+
+export func hasChannel(process: any) -> bool {
+    return _process_has_channel(process)
+}
+
+export func run(program: string, args: [string]) -> any {
+    return _process_run(program, args)
+}
+
+export func waitFor(process: any, timeoutMs: int) -> any {
+    return _process_wait_for(process, timeoutMs)
+}
+
+export func close(process: any) -> bool {
+    return _process_close(process)
+}
+
+export func terminate(process: any) -> bool {
+    return _process_terminate(process)
+}
+
+export func kill(process: any) -> bool {
+    return _process_kill(process)
+}
+
+export func isProcess(value: any) -> bool {
+    return _process_is_process(value)
+}
+
+/// Terminate the current process. Does not return.
+/// Exit codes are reduced modulo 256 (CLI exit-code contract).
+export func exit(code: int) -> int {
+    return _process_exit(code)
+}
+
+/// Node-like `process.on('unhandledRejection')`.
+/// When set, the handler receives the rejection reason and the host
+/// suppresses the default fail-closed non-zero exit.
+export func onUnhandledRejection(handler: any) -> bool {
+    return _process_on_unhandled_rejection(handler)
+}

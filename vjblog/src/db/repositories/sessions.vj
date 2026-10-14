@@ -1,0 +1,87 @@
+import db from "std.db";
+import string from "std.string";
+import clock from "std.clock";
+import datetime from "std.datetime";
+
+/// Format a Unix timestamp as UTC "YYYY-MM-DD HH:MM:SS" for SQLite comparisons.
+func formatIso(ts: int) -> string {
+    return datetime.formatUtc(ts, "%Y-%m-%d %H:%M:%S");
+}
+
+/// Persist a new session row. Returns true on success.
+export func create(dbUrl: string, token: string, userId: int, ttlSeconds: int) -> bool {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+
+    let expiresTs = clock.now() + ttlSeconds;
+    let rc = db.execParams(conn,
+        "INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)",
+        [token, userId, formatIso(expiresTs)]);
+
+    db.close(conn);
+    return rc >= 0;
+}
+
+/// Look up an active session by token. Returns the user_id on success, -1 on miss/expired.
+export func lookupUserId(dbUrl: string, token: string) -> int {
+    if string.len(token) == 0 {
+        return -1;
+    }
+
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return -1;
+    }
+
+    let rows = db.queryParams(conn,
+        "SELECT user_id FROM sessions WHERE token = ? AND revoked = 0 AND expires_at > CURRENT_TIMESTAMP LIMIT 1",
+        [token]);
+    if rows == -1 {
+        db.close(conn);
+        return -1;
+    }
+
+    mut userId = -1;
+    if db.next(rows) {
+        userId = db.getInt(rows, 0);
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return userId;
+}
+
+/// Mark a session as revoked. Idempotent on missing tokens.
+export func revoke(dbUrl: string, token: string) -> bool {
+    if string.len(token) == 0 {
+        return true;
+    }
+
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+
+    let rc = db.execParams(conn,
+        "UPDATE sessions SET revoked = 1 WHERE token = ?",
+        [token]);
+
+    db.close(conn);
+    return rc >= 0;
+}
+
+/// Garbage-collect expired or revoked rows. Returns true on success.
+export func purgeExpired(dbUrl: string) -> bool {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+
+    let rc = db.exec(conn,
+        "DELETE FROM sessions WHERE revoked = 1 OR expires_at <= CURRENT_TIMESTAMP");
+
+    db.close(conn);
+    return rc >= 0;
+}

@@ -1,0 +1,3 @@
+interface Left { func ping(value: int) -> int; }
+interface Right { func ping(value: int) -> int; }
+func choose<T: Left + Right>(value: T) -> int { return value.ping(1); }

@@ -1,0 +1,18 @@
+struct Tree<T> {
+    value: T,
+    children: [Tree<T>],
+}
+
+func makeChild() -> Tree<int> {
+    return Tree { value: 40, children: [] };
+}
+
+func makeTree() -> Tree<int> {
+    return Tree { value: 41, children: [makeChild()] };
+}
+
+func release() {
+    output children from makeTree().children;
+    publish makeTree().children as published;
+    artifact packaged from makeTree().children;
+}

@@ -1,0 +1,13 @@
+/// Minimal fixture for re-exported public type identity across three modules.
+
+import { Request as _Request } from "vj-express/request";
+
+export type PublicRequest = _Request;
+
+export func identity(req: PublicRequest) -> PublicRequest {
+    return req;
+}
+
+export func readPath(req: PublicRequest) -> string {
+    return req.path;
+}

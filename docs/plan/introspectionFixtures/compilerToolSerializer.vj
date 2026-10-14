@@ -1,0 +1,29 @@
+// Design fixture for VJLANG-INTROSPECTION-001.
+// A compiler tool should be able to walk public typed data without maintaining
+// a second hand-written field registry for every struct and enum.
+
+import reflect from "std.reflect"
+
+func serializeValue(value: any) -> string {
+    let typeInfo = reflect.typeOf(value)
+
+    if (typeInfo.kind() == "struct") {
+        let parts: [string] = []
+        for field in typeInfo.fields() {
+            if (field.isReadable()) {
+                let fieldValue = field.get(value)
+                if (!fieldValue.isOk()) {
+                    throw fieldValue.error()
+                }
+                parts.push(field.name() + ":" + serializeValue(fieldValue.value()))
+            }
+        }
+        return "{" + parts.join(",") + "}"
+    }
+
+    if (typeInfo.kind() == "enum") {
+        return typeInfo.name()
+    }
+
+    return reflect.typeName(value)
+}

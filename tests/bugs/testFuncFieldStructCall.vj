@@ -1,0 +1,18 @@
+/// Regression: function values stored in structs remain callable through the natural field path.
+
+struct Wrapper {
+    f: func(int) -> int
+}
+
+func double(x: int) -> int {
+    return x * 2;
+}
+
+func main() -> int {
+    let wrapper = Wrapper { f: double };
+    let fieldRef = wrapper.f;
+
+    assert(fieldRef(5) == 10, "struct field keeps function value");
+    assert(wrapper.f(7) == 14, "struct field can be called directly after access");
+    return 0;
+}

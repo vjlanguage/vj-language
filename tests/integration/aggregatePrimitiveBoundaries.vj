@@ -1,0 +1,32 @@
+import io from "std.io"
+struct Packet { value: int }
+async func settle(value: int) -> int { return value }
+async func exercise(value: int) -> int {
+    mut original = [value, value + 1]
+    mut copied = original
+    copied[0] = value + 9
+    copied.append(value + 2)
+    if original[0] != value { return -1 }
+    if original.length != 2 || copied.length != 3 { return -2 }
+    mut packet = Packet { value: value }
+    mut packetCopy = packet
+    packetCopy.value = value + 7
+    if packet.value != value || packetCopy.value != value + 7 { return -3 }
+    let read: func() -> int = () => copied[0]
+    let resumed = await settle(value)
+    if original[1] != resumed + 1 { return -4 }
+    copied[0] = resumed + 11
+    if read() != resumed + 11 { return -5 }
+    if packetCopy.value != resumed + 7 { return -6 }
+    return 0
+}
+async func main() -> int {
+    mut index = 0
+    while index < 96 {
+        let result = await exercise(index)
+        if result != 0 { io.print("FAIL_AGGREGATE_PRIMITIVE"); return result }
+        index = index + 1
+    }
+    io.print("AGGREGATE_PRIMITIVE_PASS")
+    return 0
+}

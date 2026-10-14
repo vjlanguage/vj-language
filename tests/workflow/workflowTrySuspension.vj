@@ -1,0 +1,20 @@
+activity recover() effect external;
+
+activity explode() effect external;
+
+activity recoverRuntime() effect external;
+
+activity cleanup() effect external;
+
+func release() {
+    try {
+        wait for "approval";
+        explode();
+    }
+    catch(error: RuntimeError) {
+        recoverRuntime();
+    }
+    finally {
+        cleanup();
+    }
+}

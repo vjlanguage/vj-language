@@ -1,0 +1,47 @@
+import io from "std.io"
+type MaybeInt = int?
+struct Holder { value: int? }
+mut globalValue: int? = 3
+func optionalResult(value: int) -> int? { return value }
+func consume(value: int?) -> int { return value ?? -1 }
+async func child() -> int? { return 23 }
+async func main() -> int {
+    let grouped: int? = ((5))
+    if consume(grouped) != 5 { io.print("FAIL_GROUP"); return -1 }
+    if consume(7) != 7 { io.print("FAIL_ARGUMENT"); return -2 }
+    if consume(optionalResult(9)) != 9 { io.print("FAIL_RETURN"); return -3 }
+    mut holder = Holder { value: 11 }
+    if consume(holder.value) != 11 { io.print("FAIL_FIELD"); return -4 }
+    mut values: [int?] = [13, null, 17]
+    if consume(values[0]) != 13 { io.print("FAIL_ARRAY_PRESENT"); return -5 }
+    if consume(values[1]) != -1 { io.print("FAIL_ARRAY_ABSENT"); return -6 }
+    mut stored: int? = null
+    let original = (stored = 19)
+    if original + 1 != 20 { io.print("FAIL_ASSIGN_RESULT"); return -7 }
+    if consume(stored) != 19 { io.print("FAIL_ASSIGN_STORAGE"); return -8 }
+    if stored != null {
+        let reinjected: int? = stored
+        if consume(reinjected) != 19 { io.print("FAIL_REINJECT"); return -9 }
+    }
+    globalValue = 29
+    if consume(globalValue) != 29 { io.print("FAIL_GLOBAL"); return -10 }
+    let alias: MaybeInt = 31
+    if consume(alias) != 31 { io.print("FAIL_ALIAS"); return -11 }
+    let pending = child()
+    let resumed = await pending
+    if consume(resumed) != 23 { io.print("FAIL_RESUME"); return -12 }
+    let absent: int? = (stored = null)
+    if consume(stored) != -1 { io.print("FAIL_NULL_ASSIGN_EFFECT"); return -13 }
+    if consume(absent) != -1 { io.print("FAIL_NULL_ASSIGN_RESULT"); return -14 }
+    stored = 41
+    stored = null
+    if consume(stored) != -1 { io.print("FAIL_NULL_STATEMENT"); return -15 }
+    globalValue = null
+    if consume(globalValue) != -1 { io.print("FAIL_NULL_GLOBAL"); return -16 }
+    holder.value = null
+    if consume(holder.value) != -1 { io.print("FAIL_NULL_FIELD"); return -17 }
+    values[0] = null
+    if consume(values[0]) != -1 { io.print("FAIL_NULL_ARRAY"); return -18 }
+    io.print("CONVERSION_BOUNDARIES_PASS")
+    return 0
+}

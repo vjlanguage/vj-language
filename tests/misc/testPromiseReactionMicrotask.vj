@@ -1,0 +1,33 @@
+/// F-P2-03: then body runs after sync, as a microtask (before later macrotasks).
+
+import promise from "std.promise";
+import eventLoop from "std.eventLoop";
+import task from "std.task";
+
+func main() -> int {
+    let p = promise.create((resolve: any, reject: any) => {
+        resolve(1);
+        let _j = reject;
+    });
+
+    promise.then(p, (value: any) => {
+        println("THEN");
+        return value;
+    }, null);
+
+    eventLoop.queueMicrotask(() => {
+        println("MICRO");
+    });
+
+    println("SYNC");
+
+    // Drain microtasks (then + queueMicrotask) before waiting on a timer macrotask.
+    eventLoop.drainOnce();
+    let timer = task.timer(0);
+    let _ = task.waitFor(timer, 200);
+    task.close(timer);
+    println("TIMER");
+
+    println("PROMISE_REACTION_MICROTASK_OK");
+    return 0;
+}

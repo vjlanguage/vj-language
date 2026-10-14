@@ -1,0 +1,100 @@
+import { Request } from "vj-express/request";
+import { Response, createResponse, setHeader, setStatus } from "vj-express/response";
+import { createRouter, routeDirectHandlerNameAt } from "vj-express/routerCore";
+import { addRouteFn, findMatchingRouteRecord, matchRouteInfo, pathExtractParams } from "vj-express/router";
+import json from "std/json";
+
+func headerValue(headers: any, name: string) -> string {
+    if !json.objectHas(headers, name) {
+        return "";
+    }
+    return json.objectGet(headers, name);
+}
+
+func listUsers(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func updateItem(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func testHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func getUser(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func getComment(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected, label);
+}
+
+func main() -> int {
+    let mut rr = createRouter();
+    rr = addRouteFn(rr, "GET", "/users", listUsers);
+    let m1 = matchRouteInfo(rr, "GET", "/users");
+    expectTrue("matchRouteInfo matches the imported GET route", m1.matched);
+    let record = findMatchingRouteRecord(rr, "GET", "/users");
+    expectTrue("findMatchingRouteRecord keeps a direct handler index", record.directIndex >= 0);
+    expectEqual("routeDirectHandlerNameAt keeps the imported handler name", routeDirectHandlerNameAt(rr, 0), "listUsers");
+
+    let mut r2 = createRouter();
+    r2 = addRouteFn(r2, "PATCH", "/items/:id", updateItem);
+    let m2 = matchRouteInfo(r2, "PATCH", "/items/42");
+    expectTrue("matchRouteInfo matches the imported PATCH route", m2.matched);
+    let patchRecord = findMatchingRouteRecord(r2, "PATCH", "/items/42");
+    let patchParams = pathExtractParams(patchRecord.path, "/items/42");
+    expectEqualInt("pathExtractParams returns one PATCH route param", len(patchParams), 1);
+    expectEqual("pathExtractParams keeps the PATCH route id value", patchParams[0].value, "42");
+
+    let mut res = createResponse(1, 1);
+    res = setStatus(res, 200);
+    res = setHeader(res, "X-Test", "works");
+    expectEqualInt("setStatus keeps the response status", res.statusCode, 200);
+    expectEqual("setHeader keeps the response header value", headerValue(res.headers, "X-Test"), "works");
+
+    let mut r3 = createRouter();
+    r3 = addRouteFn(r3, "GET", "/test", testHandler);
+    let m3 = matchRouteInfo(r3, "GET", "/test");
+    expectTrue("response state and router matching coexist", m3.matched);
+
+    let mut r4 = createRouter();
+    r4 = addRouteFn(r4, "GET", "/users/:id", getUser);
+    r4 = addRouteFn(r4, "GET", "/posts/:postId/comments/:commentId", getComment);
+
+    let m4a = matchRouteInfo(r4, "GET", "/users/123");
+    let m4b = matchRouteInfo(r4, "GET", "/posts/5/comments/99");
+    expectTrue("matchRouteInfo matches the first parameterized route", m4a.matched);
+    expectTrue("matchRouteInfo matches the nested parameterized route", m4b.matched);
+
+    let recordA = findMatchingRouteRecord(r4, "GET", "/users/123");
+    let recordB = findMatchingRouteRecord(r4, "GET", "/posts/5/comments/99");
+    let paramsA = pathExtractParams(recordA.path, "/users/123");
+    let paramsB = pathExtractParams(recordB.path, "/posts/5/comments/99");
+    expectEqualInt("first parameterized route keeps one param", len(paramsA), 1);
+    expectEqualInt("nested parameterized route keeps two params", len(paramsB), 2);
+    expectEqual("first parameterized route keeps uid", paramsA[0].value, "123");
+    expectEqual("nested parameterized route keeps postId", paramsB[0].value, "5");
+    expectEqual("nested parameterized route keeps commentId", paramsB[1].value, "99");
+
+    return 0;
+}

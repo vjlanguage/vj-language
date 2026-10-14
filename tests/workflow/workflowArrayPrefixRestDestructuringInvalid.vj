@@ -1,0 +1,8 @@
+func makeValues() -> [[int]] {
+    return [[7, 8, 9]];
+}
+
+func release() {
+    let [[first, ...rest]] = makeValues();
+    output invalid from first;
+}

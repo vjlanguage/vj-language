@@ -1,0 +1,26 @@
+import string from "std.string";
+func stateResult(status: string, publishedAt: string, message: string) -> object {
+    return { status: status, published_at: publishedAt, message: message };
+}
+
+export func normalize(status: string, publishedAt: string) -> object {
+    let normalizedStatus = string.trim(status);
+    let normalizedPublishedAt = string.trim(publishedAt);
+
+    if normalizedStatus == "draft" || normalizedStatus == "archived" {
+        return stateResult(normalizedStatus, "", "");
+    }
+
+    if normalizedStatus == "scheduled" {
+        if string.len(normalizedPublishedAt) == 0 {
+            return stateResult(normalizedStatus, "", "Scheduled posts require a publish timestamp.");
+        }
+        return stateResult(normalizedStatus, normalizedPublishedAt, "");
+    }
+
+    if normalizedStatus == "published" {
+        return stateResult(normalizedStatus, normalizedPublishedAt, "");
+    }
+
+    return stateResult("draft", "", "");
+}

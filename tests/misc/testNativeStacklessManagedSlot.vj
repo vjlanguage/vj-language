@@ -1,0 +1,21 @@
+/// Native stackless continuation regression for a managed value across await.
+
+import eventLoop from "std.eventLoop";
+import promise from "std.promise";
+import task from "std.task";
+
+async func managedProbe() -> string {
+    let message = "NATIVE_STACKLESS_MANAGED_OK";
+    let _ = await task.timer(0);
+    return message;
+}
+
+func main() -> int {
+    let p = managedProbe();
+    assert(promise.isPromise(p), "managed stackless async must return a Promise");
+    eventLoop.drainUntilIdle();
+    assert((promise.result(p) as string) == "NATIVE_STACKLESS_MANAGED_OK",
+           "managed value must survive stackless await");
+    println("NATIVE_STACKLESS_MANAGED_SLOT_OK");
+    return 0;
+}

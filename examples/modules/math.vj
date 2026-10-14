@@ -1,0 +1,36 @@
+// Module: math utilities
+// File: examples/modules/math.vj
+
+// Export individual functions
+export func add(a: int, b: int) -> int {
+    return a + b
+}
+
+export func subtract(a: int, b: int) -> int {
+    return a - b
+}
+
+export func multiply(a: int, b: int) -> int {
+    return a * b
+}
+
+export func divide(a: int, b: int) -> int {
+    if b == 0 {
+        return 0  // Handle division by zero
+    }
+    return a / b
+}
+
+// Export constants
+export let PI = 3.14159265359
+export let E = 2.71828182845
+
+// Private function (not exported)
+func internalHelper(x: int) -> int {
+    return x * 2
+}
+
+// Export a function that uses internal helper
+export func double(x: int) -> int {
+    return internalHelper(x)
+}

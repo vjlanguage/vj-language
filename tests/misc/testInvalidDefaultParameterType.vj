@@ -1,0 +1,7 @@
+func invalid(value: int = "not-an-int") -> int {
+    return value;
+}
+
+func main() -> int {
+    return invalid();
+}

@@ -1,0 +1,11 @@
+[package]
+name = "vj_wasm_runner"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "vj_wasm_runner"
+path = "src/main.rs"
+
+[dependencies]
+wasmer = { path = "../../src/vendor/wasm-runtimes/wasmer/lib/api", features = ["cranelift"] }

@@ -1,0 +1,11 @@
+export struct ModuleBoundaryPayload {
+    value: int
+}
+
+export func moduleBoundaryValue() -> int {
+    return 41
+}
+
+func privateBoundaryValue() -> int {
+    return 99
+}

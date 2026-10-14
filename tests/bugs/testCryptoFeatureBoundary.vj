@@ -1,0 +1,14 @@
+/// Regression: optional crypto backends must preserve the std.crypto value contract.
+
+import crypto from "std/crypto";
+import string from "std/string";
+
+func main() -> int {
+    let keypair = crypto.ed25519KeypairHex();
+    let length = string.len(keypair);
+    assert(length == 0 || length == 193, "Ed25519 keypair must be empty or complete");
+    if length > 0 {
+        assert(string.indexOf(keypair, "|") == 64, "Ed25519 keypair separator");
+    }
+    return 0;
+}

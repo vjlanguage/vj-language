@@ -1,0 +1,5 @@
+func release() {
+    if (true) {
+        artifact packaged from makeValue();
+    }
+}

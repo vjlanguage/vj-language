@@ -1,0 +1,111 @@
+/// Regression: mounted parent and child router params are both visible on the flattened route.
+/// This is intentionally different from Node Express's default `mergeParams = false`
+/// behavior, and VJ documents the flattened contract instead of hiding it behind an option.
+
+import string from "std/string";
+import array from "std/array";
+import { createApp } from "vj-express/app";
+import { appUseRouter } from "vj-express/appRoutes";
+import { dispatchRequest } from "vj-express/appServer";
+import { Request, getParam } from "vj-express/request";
+import { Response } from "vj-express/response";
+import { createRouter, Router } from "vj-express/routerCore";
+import { addRouteFn, setParamHandlerFn, useRouter } from "vj-express/router";
+
+let mut orgParamCalls = 0;
+let mut userParamCalls = 0;
+let mut routeCalls = 0;
+let mut lastOrgParamValue = "";
+let mut lastUserParamValue = "";
+let mut lastOrgSeenInRoute = "";
+let mut lastUserSeenInRoute = "";
+let mut paramCallOrder: [string] = [];
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected, label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func trackOrgParam(req: Request, res: Response, value: string, name: string) -> void {
+    let _ = req.originalUrl;
+    let _ = res.serverId;
+    let _ = name;
+    orgParamCalls = orgParamCalls + 1;
+    lastOrgParamValue = value;
+    paramCallOrder = array.push(paramCallOrder, name);
+}
+
+func trackUserParam(req: Request, res: Response, value: string, name: string) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    let _ = name;
+    userParamCalls = userParamCalls + 1;
+    lastUserParamValue = value;
+    paramCallOrder = array.push(paramCallOrder, name);
+}
+
+func handleMember(req: Request, res: Response) -> void {
+    let _ = res.serverId;
+    routeCalls = routeCalls + 1;
+    lastOrgSeenInRoute = getParam(req, "orgId");
+    lastUserSeenInRoute = getParam(req, "userId");
+}
+
+func makeHttpEvent(path: string) -> string {
+    return "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"" + path + "\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}";
+}
+
+func createMembersRouter() -> Router {
+    let mut router = createRouter();
+    router = setParamHandlerFn(router, "userId", trackUserParam);
+    router = addRouteFn(router, "GET", "/users/:userId", handleMember);
+    return router;
+}
+
+func createParentRouter() -> Router {
+    let mut router = createRouter();
+    let members = createMembersRouter();
+    router = setParamHandlerFn(router, "orgId", trackOrgParam);
+    router = useRouter(router, "/orgs/:orgId", members);
+    return router;
+}
+
+func resetState() -> void {
+    orgParamCalls = 0;
+    userParamCalls = 0;
+    routeCalls = 0;
+    lastOrgParamValue = "";
+    lastUserParamValue = "";
+    lastOrgSeenInRoute = "";
+    lastUserSeenInRoute = "";
+    paramCallOrder = [];
+}
+
+func main() -> int {
+    resetState();
+    let mut app = createApp();
+    app = appUseRouter(app, "/api", createParentRouter());
+
+    let handled = dispatchRequest(app, makeHttpEvent("/api/orgs/acme/users/u42"));
+    expectTrue("nested parent+child param dispatch returns", handled);
+    expectEqualInt("parent org param handler invoked once", orgParamCalls, 1);
+    expectEqualInt("child user param handler invoked once", userParamCalls, 1);
+    expectEqual("parent org param value captured", lastOrgParamValue, "acme");
+    expectEqual("child user param value captured", lastUserParamValue, "u42");
+    expectEqualInt("param call order includes org then user", len(paramCallOrder), 2);
+    if len(paramCallOrder) >= 2 {
+        expectEqual("first param handler is orgId", paramCallOrder[0], "orgId");
+        expectEqual("second param handler is userId", paramCallOrder[1], "userId");
+    }
+    expectEqualInt("nested route executes after both param handlers", routeCalls, 1);
+    expectEqual("route sees parent orgId param", lastOrgSeenInRoute, "acme");
+    expectEqual("route sees child userId param", lastUserSeenInRoute, "u42");
+    return 0;
+}

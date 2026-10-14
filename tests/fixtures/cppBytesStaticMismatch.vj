@@ -1,0 +1,8 @@
+import io from "std.io";
+
+func unused(value: Bytes) -> string { return value; }
+
+func main() -> int {
+    io.print("MUST NOT EXECUTE");
+    return 42;
+}

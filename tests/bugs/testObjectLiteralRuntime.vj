@@ -1,0 +1,20 @@
+import std.json as json
+
+func main() -> int {
+    let payload = {
+        name: "vj",
+        count: 2,
+        nested: { ok: true },
+        items: [1, 2]
+    }
+
+    assert(json.stringify(payload) == "{\"name\":\"vj\",\"count\":2,\"nested\":{\"ok\":true},\"items\":[1,2]}",
+           "object literal serialization preserves fields and order")
+    assert(payload.name == "vj", "object literal member access preserves strings")
+    assert(payload["name"] == "vj", "object literal indexed access preserves strings")
+    assert(payload.items[1] == 2, "object literal nested index access preserves numbers")
+    assert(payload.nested.ok, "object literal nested member access preserves booleans")
+    assert(payload == { name: "vj", count: 2, nested: { ok: true }, items: [1, 2] },
+           "object literal equality compares nested values")
+    return 0
+}

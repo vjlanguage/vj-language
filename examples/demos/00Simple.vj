@@ -1,0 +1,5 @@
+/// Simple test - arithmetic only
+func main() {
+    let x = 1 + 2;
+    println(x);
+}

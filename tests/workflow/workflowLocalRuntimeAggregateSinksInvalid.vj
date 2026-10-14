@@ -1,0 +1,9 @@
+func makeObject() -> object {
+    return {value: 7};
+}
+
+func release() {
+    let localObject = makeObject();
+    localObject.value = {value: 8};
+    output invalid from localObject;
+}

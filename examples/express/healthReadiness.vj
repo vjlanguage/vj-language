@@ -1,0 +1,94 @@
+/// VJ Express - Health & Readiness Example
+///
+/// A production-oriented bootstrap that exposes:
+///   - /health  (liveness)
+///   - /ready   (readiness)
+///   - POST /ready?state=drain|recover (toggle readiness)
+///
+/// Usage:
+///   vj run examples/express/healthReadiness.vj
+///
+/// Expected checks:
+///   curl -i http://localhost:3001/health
+///   curl -i http://localhost:3001/ready
+///   curl -i -X POST "http://localhost:3001/ready?state=drain"
+///   curl -i http://localhost:3001/ready
+///   curl -i -X POST "http://localhost:3001/ready?state=recover"
+
+import json from "std/json";
+import { App, createApp } from "vj-express/app";
+import { getRoute, postRoute } from "vj-express/appRoutes";
+import { Request, getQuery } from "vj-express/request";
+import { run } from "vj-express/appServer";
+import { Response, sendJson, setStatus } from "vj-express/response";
+
+mut isReady = true;
+
+func liveness(req: Request, res: Response) -> void {
+    let body = json.object();
+    let _ = json.objectSet(body, "ok", true);
+    let _ = json.objectSet(body, "status", "alive");
+    sendJson(res, body);
+}
+
+func readiness(req: Request, res: Response) -> void {
+    if isReady {
+        let body = json.object();
+        let _ = json.objectSet(body, "ok", true);
+        let _ = json.objectSet(body, "status", "ready");
+        let _ = json.objectSet(body, "ready", true);
+        sendJson(res, body);
+        return;
+    }
+
+    let body = json.object();
+    let _ = json.objectSet(body, "ok", false);
+    let _ = json.objectSet(body, "status", "not_ready");
+    let _ = json.objectSet(body, "ready", false);
+    let withStatus = setStatus(res, 503);
+    let _ = sendJson(withStatus, body);
+}
+
+func updateReadiness(req: Request, res: Response) -> void {
+    let state = getQuery(req, "state");
+    if state == "drain" {
+        isReady = false;
+    } else if state == "recover" {
+        isReady = true;
+    } else {
+        let body = json.object();
+        let _ = json.objectSet(body, "ok", false);
+        let _ = json.objectSet(body, "error", "invalid state");
+        let _ = json.objectSet(body, "hint", "use ?state=drain or ?state=recover");
+        let bad = setStatus(res, 400);
+        let _ = sendJson(bad, body);
+        return;
+    }
+
+    let body = json.object();
+    let _ = json.objectSet(body, "ok", true);
+    let _ = json.objectSet(body, "status", isReady ? "ready" : "draining");
+    let _ = json.objectSet(body, "ready", isReady);
+    let _ = sendJson(res, body);
+}
+
+func buildApp() -> App {
+    mut app = createApp();
+    app = getRoute(app, "/health", liveness);
+    app = getRoute(app, "/ready", readiness);
+    return postRoute(app, "/ready", updateReadiness);
+}
+
+func main() -> void {
+    print("=== VJ Express - Health and Readiness Demo ===\n");
+    print("Routes:\n");
+    print("  GET  /health          -> liveness\n");
+    print("  GET  /ready           -> readiness\n");
+    print("  POST /ready?state=drain   -> readiness=draining\n");
+    print("  POST /ready?state=recover -> readiness=ready\n");
+    print("\nServer listening at http://localhost:3001\n");
+    print("Press Ctrl+C to stop\n\n");
+    run(buildApp(), 3001);
+}
+
+main();

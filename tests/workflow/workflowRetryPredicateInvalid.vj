@@ -1,0 +1,6 @@
+activity unstable() effect external;
+
+func release() {
+    retry max 2 when true:
+        unstable();
+}

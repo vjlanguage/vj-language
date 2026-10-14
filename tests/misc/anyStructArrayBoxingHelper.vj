@@ -1,0 +1,8 @@
+export struct ImportedBox {
+    value: int,
+    label: string,
+}
+
+export func buildImportedBox(value: int) -> ImportedBox {
+    return ImportedBox { value: value, label: "imported" };
+}

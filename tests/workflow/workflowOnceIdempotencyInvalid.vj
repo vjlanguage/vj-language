@@ -1,0 +1,10 @@
+activity record() effect external;
+
+func makeKey() -> string {
+    return "release:42";
+}
+
+func release() {
+    once with idempotencyKey makeKey():
+        record();
+}

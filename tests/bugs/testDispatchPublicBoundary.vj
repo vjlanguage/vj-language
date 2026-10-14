@@ -1,0 +1,11 @@
+import dispatch from "std.dispatch";
+
+func addOne(value: int) -> int {
+    return value + 1;
+}
+
+func main() -> int {
+    assert(dispatch.tryCall1(addOne, 1), "public dispatch invokes a callable");
+    assert(!dispatch.hasError(), "successful public dispatch leaves no error");
+    return 0;
+}

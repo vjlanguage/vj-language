@@ -1,0 +1,5 @@
+activity produce(value: float) -> float effect external;
+
+func release() {
+    publish produce("wrong") as published;
+}

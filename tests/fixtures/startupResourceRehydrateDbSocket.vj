@@ -1,0 +1,28 @@
+import db from "std.db";
+import socket from "std.socket";
+
+mut preparedValue = 40;
+
+func __vj_prepare() {
+    preparedValue = 41;
+}
+
+func main() {
+    println("source-main");
+}
+
+func __vj_deserialize_main() {
+    let pool: int = db.poolCreate("sqlite::memory:", 1, 2);
+    assert(pool >= 0 && db.isPool(pool), "database pool must be created after restore");
+    let connection: int = db.poolAcquire(pool);
+    assert(connection >= 0, "database pool must acquire after restore");
+    assert(db.exec(connection, "CREATE TABLE restored (value INTEGER)") >= 0,
+           "restored database must accept schema work");
+    let listener: any = socket.listenTcp("127.0.0.1", 0);
+    assert(socket.isListener(listener), "listener must be created after restore");
+    assert(socket.localPort(listener) > 0, "restored listener must bind an ephemeral port");
+    assert(socket.close(listener), "restored listener must close explicitly");
+    assert(db.poolRelease(pool, connection), "restored database connection must release");
+    assert(db.poolDestroy(pool), "restored database pool must close explicitly");
+    println("RESTORED_DB_SOCKET_RESOURCES");
+}

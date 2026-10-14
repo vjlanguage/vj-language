@@ -1,0 +1,14 @@
+enum GuardEnvelope<T> {
+    Value(T),
+}
+
+func main() -> int {
+    let value = GuardEnvelope::Value(5);
+    let score = match value {
+        GuardEnvelope::Value(number)
+            if number >= 3 && number <= 5 => number,
+        _ => 0,
+    };
+    assert(score == 5, "multiline match guard mismatch");
+    return 0;
+}

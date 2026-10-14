@@ -1,0 +1,48 @@
+import fs from "std.fs"
+import { Result } from "std.result"
+import json from "std.json"
+
+func assertPermissionsError(error: any) -> int {
+    assert(json.objectGetString(error, "domain") == "fs", "Result error domain must be stable")
+    assert(json.objectGetString(error, "operation") == "permissions", "Result error operation must be stable")
+    assert(json.objectGetString(error, "code") == "notFound", "missing path must produce notFound Err")
+    return 1
+}
+
+func main() -> int {
+    let temp = fs.tempFileChecked("vj-permissions-result-", ".tmp")
+    let success: Result<int, object> = fs.permissionsResult(temp)
+    mut successObserved = false
+    match success {
+        Result::Ok(mode) => {
+            assert(mode >= 0, "existing file permissions must produce a non-negative mode")
+            successObserved = true
+        },
+        Result::Err(error) => {
+            assert(false, "existing file must not produce Result::Err")
+        },
+        _ => {
+            assert(false, "permission read must produce a Result variant")
+        }
+    }
+    assert(successObserved, "existing file must produce Result::Ok")
+    assert(fs.deleteChecked(temp), "temporary file should be deleted")
+
+    let failure: Result<int, object> = fs.permissionsResult("/vj/path/that/does/not/exist")
+    mut failureObserved = false
+    match failure {
+        Result::Ok(mode) => {
+            assert(false, "missing path must not produce Result::Ok")
+        },
+        Result::Err(error) => {
+            assert(assertPermissionsError(error as any) == 1, "permissions Err payload must be inspected")
+            failureObserved = true
+        },
+        _ => {
+            assert(false, "permission read must produce a Result variant")
+        }
+    }
+    assert(failureObserved, "missing path must produce Result::Err")
+    print("FS_PERMISSIONS_RESULT_OK")
+    return 0
+}

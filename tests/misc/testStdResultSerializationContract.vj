@@ -1,0 +1,20 @@
+/// P3-01 serialization: tagged values use one stable JSON wire shape.
+
+import { Option, Result } from "std.result"
+import json from "std.json"
+
+func main() -> int {
+    let noneText = json.stringifyValue(Option::None)
+    let someText = json.stringifyValue(Option::Some(7))
+    let okText = json.stringifyValue(Result::Ok(7))
+    let errText = json.stringifyValue(Result::Err("retry"))
+
+    assert(noneText == "{\"tag\":\"None\"}", "Option::None JSON shape mismatch")
+    assert(someText == "{\"tag\":\"Some\",\"payload\":7}",
+           "Option::Some JSON shape mismatch")
+    assert(okText == "{\"tag\":\"Ok\",\"payload\":7}",
+           "Result::Ok JSON shape mismatch")
+    assert(errText == "{\"tag\":\"Err\",\"payload\":\"retry\"}",
+           "Result::Err JSON shape mismatch")
+    return 0
+}

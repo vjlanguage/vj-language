@@ -1,0 +1,37 @@
+/// Regression: grouped boolean conditions must parse even when they start with
+/// a grouping expression, and array literals with populated elements must stay
+/// valid in nearby control-flow code.
+
+func sumPair(values: [int]) -> int {
+    return values[0] + values[1];
+}
+
+func main() -> int {
+    let resultNode = 7;
+    let singleton = [resultNode];
+    assert(len(singleton) == 1, "singleton array literal keeps one element");
+    assert(singleton[0] == 7, "singleton array literal preserves value");
+
+    let first = 10;
+    let second = 20;
+    let pair = [first, second];
+    assert(len(pair) == 2, "pair array literal keeps two elements");
+    assert(sumPair(pair) == 30, "pair array literal preserves both values");
+
+    let allowDraft = true;
+    let allowPublished = false;
+    let showEntry = false;
+    if (allowDraft && !allowPublished) || showEntry {
+        assert(true, "grouped if condition parses and executes");
+    } else {
+        assert(false, "grouped if condition should have matched");
+    }
+
+    mut seen = 0;
+    while (seen < 1) && true {
+        seen = seen + 1;
+    }
+    assert(seen == 1, "grouped while condition parses and executes");
+
+    return 0;
+}

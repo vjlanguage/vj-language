@@ -1,0 +1,9 @@
+import { identity } from "./importedGenericWorkflowHelper"
+
+struct Payload {
+    value: int,
+}
+
+func release() {
+    output namedResult from identity<Payload>(Payload { value: "wrong" });
+}

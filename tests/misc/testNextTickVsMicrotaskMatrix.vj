@@ -1,0 +1,32 @@
+/// F-Q2-Q4-01: nextTick vs queueMicrotask vs Promise.then token matrix.
+
+import eventLoop from "std.eventLoop";
+import promise from "std.promise";
+
+func main() -> int {
+    println("SYNC");
+    eventLoop.nextTick(() => {
+        println("TICK_1");
+        eventLoop.queueMicrotask(() => {
+            println("MICRO_FROM_TICK");
+        });
+    });
+    eventLoop.queueMicrotask(() => {
+        println("MICRO_1");
+        eventLoop.nextTick(() => {
+            println("TICK_FROM_MICRO");
+        });
+    });
+    promise.then(promise.resolve(1), (value: any) => {
+        let _ = value;
+        println("THEN");
+        return null;
+    }, null);
+    eventLoop.nextTick(() => {
+        println("TICK_2");
+    });
+
+    eventLoop.drainOnce();
+    println("NEXT_TICK_VS_MICROTASK_OK");
+    return 0;
+}

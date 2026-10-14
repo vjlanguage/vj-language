@@ -1,0 +1,28 @@
+import array from "std.array";
+import json from "std.json";
+
+func main() -> int {
+    let first = json.object();
+    let _ = json.objectSet(first, "title", "Alpha");
+    let second = json.object();
+    let _ = json.objectSet(second, "title", "Beta");
+    let posts = array.push(array.push([], first), second);
+    assert(json.nodeType(posts) == "array", "dynamic array has array node type");
+    assert(json.arrayLength(posts) == 2, "dynamic array has both pushed elements");
+
+    let data = json.object();
+    assert(json.objectSet(data, "posts", posts), "object stores dynamic array field");
+    let recovered = json.objectGet(data, "posts");
+    assert(json.nodeType(recovered) == "array", "object returns dynamic array node type");
+    assert(json.arrayLength(recovered) == 2, "object returns both dynamic array elements");
+    let recoveredFirst = json.arrayGetValue(recovered, 0);
+    assert(json.nodeType(recoveredFirst) == "object", "array returns its object element");
+    assert(json.objectGetString(recoveredFirst, "title") == "Alpha",
+           "array returns the original object value");
+
+    let missing = json.objectGet(data, "missing");
+    assert(json.nodeType(missing) == "null", "missing object field remains null");
+    return 0;
+}
+
+main();

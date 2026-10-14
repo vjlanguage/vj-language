@@ -1,0 +1,101 @@
+/// LT-021.2 gap-fill: server/game/tool users for promoted Stage Two capabilities
+/// that are not already covered by dedicated three-lane fixtures (fs/config/
+/// logging/collections/CLI). Uses only public stdlib — no private duplicates.
+import crypto from "std/crypto"
+
+import db from "std/db"
+
+import process from "std/process"
+
+import socket from "std/socket"
+
+import string from "std/string"
+
+import time from "std/time"
+
+func runEcho(label: string) -> bool {
+    let status: any = process.run("/bin/echo", [label]);
+    let payload = status as object;
+    return (payload.kind as string) == "exited" && (payload.code as int) == 0;
+}
+
+func bindLoopback() -> bool {
+    let listener: any = socket.listenTcp("127.0.0.1", 0);
+    assert(socket.isListener(listener), "loopback listener is opaque handle");
+    let port = socket.localPort(listener);
+    assert(port > 0, "ephemeral port assigned");
+    assert(socket.close(listener), "explicit close releases listener");
+    return true;
+}
+
+func memoryDbRoundTrip(table: string) -> bool {
+    let conn = db.connect("sqlite::memory:");
+    assert(conn >= 0, "db connect");
+    assert(db.exec(conn, "CREATE TABLE " + table + " (id INTEGER)") >= 0, "create");
+    assert(db.exec(conn, "INSERT INTO " + table + " VALUES (1)") >= 0, "insert");
+    let rows = db.query(conn, "SELECT COUNT(*) FROM " + table);
+    assert(rows >= 0, "query");
+    assert(db.next(rows), "row");
+    let count = db.getInt(rows, 0);
+    db.resultFree(rows);
+    assert(db.close(conn), "close connection");
+    return count == 1;
+}
+
+func timeAndIdStamp() -> bool {
+    let wall = time.now();
+    assert(wall > 0, "wall clock");
+    let stamped = time.formatUtc(wall, "%Y");
+    assert(string.len(stamped) == 4, "utc year");
+    let id = crypto.uuid();
+    assert(string.len(id) == 36, "uuid v4 shape");
+    let nano = crypto.nanoid();
+    assert(string.len(nano) == 21, "nanoid shape");
+    return true;
+}
+
+/// CLI vocabulary (020): product shapes share exit/diagnostic constants without
+/// private argv libraries.
+func cliVocabulary(program: string, kind: string, message: string, code: int) -> bool {
+    let diagnostic = program + ": " + kind + ": " + message;
+    assert(string.indexOf(diagnostic, kind) >= 0, "kind present");
+    assert(code >= 0 && code <= 5, "exit vocabulary 0-5");
+    return true;
+}
+
+func serverUsers() -> bool {
+    assert(runEcho("server-helper"), "server process helper");
+    assert(bindLoopback(), "server listenTcp");
+    assert(memoryDbRoundTrip("server_users"), "server db");
+    assert(timeAndIdStamp(), "server time/id");
+    assert(cliVocabulary("server", "usageError", "unknown option '--x'", 2), "server cli vocab");
+    return true;
+}
+
+func gameUsers() -> bool {
+    assert(runEcho("game-cook"), "game process cook step");
+    assert(bindLoopback(), "game local relay bind");
+    assert(memoryDbRoundTrip("game_saves"), "game db");
+    assert(timeAndIdStamp(), "game time/id");
+    assert(cliVocabulary("game", "ioError", "asset missing", 4), "game cli vocab");
+    return true;
+}
+
+func toolUsers() -> bool {
+    assert(runEcho("tool-scan"), "tool process scan helper");
+    assert(bindLoopback(), "tool health bind");
+    assert(memoryDbRoundTrip("tool_symbols"), "tool db");
+    assert(timeAndIdStamp(), "tool time/id");
+    assert(cliVocabulary("vjtool", "configError", "required config missing", 3), "tool cli vocab");
+    return true;
+}
+
+func main() -> int {
+    assert(serverUsers(), "server product users");
+    assert(gameUsers(), "game product users");
+    assert(toolUsers(), "tool product users");
+    print("stage two promoted capability users ok");
+    return 0;
+}
+
+main();

@@ -1,0 +1,14 @@
+enum DynamicEnvelope<T> {
+    Object(T),
+}
+
+func main() -> int {
+    let value = DynamicEnvelope::Object({ count: 4, label: "literal" });
+    let score = match value {
+        DynamicEnvelope::Object(object) if (object.count as int) == 4 =>
+            object.count as int,
+        _ => 0,
+    };
+    assert(score == 4, "direct dynamic object field access mismatch");
+    return 0;
+}

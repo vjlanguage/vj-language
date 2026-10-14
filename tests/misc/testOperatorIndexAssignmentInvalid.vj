@@ -1,0 +1,12 @@
+struct Value {
+    value: int,
+    func operator[](self: Value, index: int) -> int {
+        return self.value + index
+    }
+}
+
+func main() -> int {
+    let mut value = Value { value: 1 }
+    value[0] = 2
+    return 0
+}

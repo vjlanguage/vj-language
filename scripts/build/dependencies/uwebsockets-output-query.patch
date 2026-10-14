@@ -1,0 +1,7 @@
+--- a/src/vendor/uWebSockets/src/HttpResponse.h
++++ b/src/vendor/uWebSockets/src/HttpResponse.h
+@@ -222,1 +222,4 @@
+ public:
++    // Read-only transport output ownership query for graceful drain.
++    unsigned int pendingOutputBytes() { return Super::getBufferedAmount(); }
++

@@ -1,0 +1,19 @@
+import net from "std/net";
+import { createResponse, headersSent, sendText } from "vj-express/response";
+
+func main() -> int {
+    let _ = net.responseReset(12, 34);
+
+    let first = createResponse(12, 34);
+    assert(sendText(first, "hello"), "first response send succeeds");
+    assert(headersSent(first), "first response becomes sent");
+
+    let _ = net.responseReset(12, 35);
+    assert(!net.responseMarkSent(12, 35), "mark sent without response state is rejected");
+    assert(net.lastError() != "", "missing response state leaves a runtime error");
+
+    let second = createResponse(12, 35);
+    assert(!headersSent(second), "createResponse returns a fresh response state");
+    assert(net.lastError() == "", "createResponse reset clears stale runtime response errors");
+    return 0;
+}

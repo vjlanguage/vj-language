@@ -1,0 +1,11 @@
+import * as io from "std.io"
+
+type Transform = func(int) -> int
+func textTransform(value: string) -> int { return 42 }
+func invoke(callback: Transform) -> int { return callback(40) }
+func unused() -> int { return invoke(textTransform) }
+
+func main() -> int {
+    io.print("MUST_NOT_EXECUTE")
+    return 42
+}

@@ -1,0 +1,11 @@
+import array from "std.array";
+
+func main() -> int {
+    mut values: [int] = [];
+    values = array.reserve(values, 64);
+    assert(array.len(values) == 0, "reserve must not change array length");
+    values = array.push(values, 17);
+    assert(array.len(values) == 1, "push after reserve must append one value");
+    assert(values[0] == 17, "push after reserve must preserve the value");
+    return 0;
+}

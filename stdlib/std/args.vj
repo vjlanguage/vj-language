@@ -1,0 +1,534 @@
+/// Process argument vector and declarative CLI parse helpers.
+/// Snapshot + parse/help/subcommands/nested trees/short clusters
+/// (VJLANG-STDLIB-LAYER-002.1, VJLANG-CWAVE-001).
+/// Contracts: docs/plan/vj-language-cli-argument-help-contract-2026-07-30.md,
+/// docs/plan/vj-language-cli-subcommand-env-config-contract-2026-07-30.md,
+/// docs/plan/vj-language-c-class-followup-2026-07-31.md.
+/// Snapshot is immutable from the caller: mutating the returned array does not
+/// change later args() results.
+
+import string from "std.string"
+import array from "std.array"
+import objectUtil from "std.object"
+import json from "std.json"
+
+export func args() -> [string] {
+    return _args_snapshot()
+}
+
+func emptyStringArray() -> [string] {
+    let mut out: [string] = []
+    return out
+}
+
+func fieldStr(obj: object, key: string) -> string {
+    return json.readObjectStringDefault(obj, key, "")
+}
+
+func fieldBool(obj: object, key: string) -> bool {
+    return objectUtil.get(obj, key) == true
+}
+
+func parseIntText(raw: string) -> object {
+    let out = objectUtil.create()
+    let trimmed = string.trim(raw)
+    if string.len(trimmed) == 0 {
+        let _ = objectUtil.set(out, "ok", false)
+        let _ = objectUtil.set(out, "value", 0)
+        return out
+    }
+    let mut i = 0
+    let mut sign = 1
+    let first = string.substring(trimmed, 0, 1)
+    if first == "-" {
+        sign = -1
+        i = 1
+    } else if first == "+" {
+        i = 1
+    }
+    if i >= string.len(trimmed) {
+        let _ = objectUtil.set(out, "ok", false)
+        let _ = objectUtil.set(out, "value", 0)
+        return out
+    }
+    let digits = "0123456789"
+    let mut value = 0
+    let mut sawDigit = false
+    while i < string.len(trimmed) {
+        let ch = string.substring(trimmed, i, i + 1)
+        let digit = string.indexOf(digits, ch)
+        if digit < 0 {
+            let _ = objectUtil.set(out, "ok", false)
+            let _ = objectUtil.set(out, "value", 0)
+            return out
+        }
+        value = value * 10 + digit
+        sawDigit = true
+        i = i + 1
+    }
+    if !sawDigit {
+        let _ = objectUtil.set(out, "ok", false)
+        let _ = objectUtil.set(out, "value", 0)
+        return out
+    }
+    let _ = objectUtil.set(out, "ok", true)
+    let _ = objectUtil.set(out, "value", value * sign)
+    return out
+}
+
+/// Create a root (or child) declarative parser.
+export func parserCreate(summary: string) -> object {
+    let p = objectUtil.create()
+    let _ = objectUtil.set(p, "summary", summary)
+    let _ = objectUtil.set(p, "flags", json.array())
+    let _ = objectUtil.set(p, "options", json.array())
+    let _ = objectUtil.set(p, "positionals", json.array())
+    let _ = objectUtil.set(p, "commands", objectUtil.create())
+    return p
+}
+
+/// Register a boolean flag (`--long` / `-s`).
+export func addFlag(parser: object, name: string, longName: string, shortName: string, help: string) -> bool {
+    if string.len(name) == 0 || string.len(longName) == 0 {
+        return false
+    }
+    if string.len(shortName) > 1 {
+        return false
+    }
+    let flag = objectUtil.create()
+    let _ = objectUtil.set(flag, "name", name)
+    let _ = objectUtil.set(flag, "long", longName)
+    let _ = objectUtil.set(flag, "short", shortName)
+    let _ = objectUtil.set(flag, "help", help)
+    let flags = objectUtil.get(parser, "flags")
+    if !json.arrayPushValue(flags, flag) {
+        return false
+    }
+    return objectUtil.set(parser, "flags", flags)
+}
+
+/// Register a typed option (`kind` is `string` or `int`).
+export func addOption(
+    parser: object,
+    name: string,
+    longName: string,
+    shortName: string,
+    kind: string,
+    required: bool,
+    help: string
+) -> bool {
+    if string.len(name) == 0 || string.len(longName) == 0 {
+        return false
+    }
+    if kind != "string" && kind != "int" {
+        return false
+    }
+    if string.len(shortName) > 1 {
+        return false
+    }
+    let opt = objectUtil.create()
+    let _ = objectUtil.set(opt, "name", name)
+    let _ = objectUtil.set(opt, "long", longName)
+    let _ = objectUtil.set(opt, "short", shortName)
+    let _ = objectUtil.set(opt, "kind", kind)
+    let _ = objectUtil.set(opt, "required", required)
+    let _ = objectUtil.set(opt, "help", help)
+    let options = objectUtil.get(parser, "options")
+    if !json.arrayPushValue(options, opt) {
+        return false
+    }
+    return objectUtil.set(parser, "options", options)
+}
+
+/// Register a positional argument.
+export func addPositional(parser: object, name: string, required: bool, help: string) -> bool {
+    if string.len(name) == 0 {
+        return false
+    }
+    let pos = objectUtil.create()
+    let _ = objectUtil.set(pos, "name", name)
+    let _ = objectUtil.set(pos, "required", required)
+    let _ = objectUtil.set(pos, "help", help)
+    let positionals = objectUtil.get(parser, "positionals")
+    if !json.arrayPushValue(positionals, pos) {
+        return false
+    }
+    return objectUtil.set(parser, "positionals", positionals)
+}
+
+/// Attach a fully configured child parser as a nested subcommand.
+/// Configure flags/options on `child` before attach so mutations are visible
+/// at parse time (object field stores may copy on set).
+export func addCommand(parser: object, name: string, child: object) -> bool {
+    if string.len(name) == 0 {
+        return false
+    }
+    let commands = objectUtil.asObject(objectUtil.get(parser, "commands"))
+    let _ = objectUtil.set(commands, name, child)
+    return objectUtil.set(parser, "commands", commands)
+}
+
+func failResult(message: string) -> object {
+    let out = objectUtil.create()
+    let _ = objectUtil.set(out, "ok", false)
+    let _ = objectUtil.set(out, "helpRequested", false)
+    let _ = objectUtil.set(out, "helpText", "")
+    let _ = objectUtil.set(out, "error", message)
+    let _ = objectUtil.set(out, "commandPath", emptyStringArray())
+    let _ = objectUtil.set(out, "values", objectUtil.create())
+    let _ = objectUtil.set(out, "rest", emptyStringArray())
+    return out
+}
+
+func helpResult(text: string, commandPath: [string]) -> object {
+    let out = objectUtil.create()
+    let _ = objectUtil.set(out, "ok", true)
+    let _ = objectUtil.set(out, "helpRequested", true)
+    let _ = objectUtil.set(out, "helpText", text)
+    let _ = objectUtil.set(out, "error", "")
+    let _ = objectUtil.set(out, "commandPath", commandPath)
+    let _ = objectUtil.set(out, "values", objectUtil.create())
+    let _ = objectUtil.set(out, "rest", emptyStringArray())
+    return out
+}
+
+func okResult(values: object, rest: [string], commandPath: [string]) -> object {
+    let out = objectUtil.create()
+    let _ = objectUtil.set(out, "ok", true)
+    let _ = objectUtil.set(out, "helpRequested", false)
+    let _ = objectUtil.set(out, "helpText", "")
+    let _ = objectUtil.set(out, "error", "")
+    let _ = objectUtil.set(out, "commandPath", commandPath)
+    let _ = objectUtil.set(out, "values", values)
+    let _ = objectUtil.set(out, "rest", rest)
+    return out
+}
+
+/// Generate help text for a parser (usage → summary → options → positionals → commands).
+export func helpText(parser: object) -> string {
+    let summary = string.trim(fieldStr(parser, "summary"))
+    let mut text = "Usage:\n"
+    if string.len(summary) > 0 {
+        text = string.concat(text, "  ")
+        text = string.concat(text, summary)
+        text = string.concat(text, "\n")
+    }
+
+    let flags = objectUtil.get(parser, "flags")
+    let options = objectUtil.get(parser, "options")
+    let flagCount = json.arrayLength(flags)
+    let optionCount = json.arrayLength(options)
+    if flagCount + optionCount > 0 {
+        text = string.concat(text, "\nOptions:\n")
+        for fi in 0..flagCount {
+            let flag = objectUtil.asObject(json.arrayGetValue(flags, fi))
+            let longName = fieldStr(flag, "long")
+            let shortName = fieldStr(flag, "short")
+            let help = fieldStr(flag, "help")
+            text = string.concat(text, "  --")
+            text = string.concat(text, longName)
+            if string.len(shortName) == 1 {
+                text = string.concat(text, ", -")
+                text = string.concat(text, shortName)
+            }
+            if string.len(help) > 0 {
+                text = string.concat(text, "  ")
+                text = string.concat(text, help)
+            }
+            text = string.concat(text, "\n")
+        }
+        for oi in 0..optionCount {
+            let opt = objectUtil.asObject(json.arrayGetValue(options, oi))
+            let longName = fieldStr(opt, "long")
+            let shortName = fieldStr(opt, "short")
+            let help = fieldStr(opt, "help")
+            text = string.concat(text, "  --")
+            text = string.concat(text, longName)
+            text = string.concat(text, " <value>")
+            if string.len(shortName) == 1 {
+                text = string.concat(text, ", -")
+                text = string.concat(text, shortName)
+            }
+            if string.len(help) > 0 {
+                text = string.concat(text, "  ")
+                text = string.concat(text, help)
+            }
+            text = string.concat(text, "\n")
+        }
+    }
+
+    let positionals = objectUtil.get(parser, "positionals")
+    let posCount = json.arrayLength(positionals)
+    if posCount > 0 {
+        text = string.concat(text, "\nPositionals:\n")
+        for pi in 0..posCount {
+            let pos = objectUtil.asObject(json.arrayGetValue(positionals, pi))
+            let name = fieldStr(pos, "name")
+            let help = fieldStr(pos, "help")
+            text = string.concat(text, "  ")
+            text = string.concat(text, name)
+            if string.len(help) > 0 {
+                text = string.concat(text, "  ")
+                text = string.concat(text, help)
+            }
+            text = string.concat(text, "\n")
+        }
+    }
+
+    let commands = objectUtil.asObject(objectUtil.get(parser, "commands"))
+    let commandNames = objectUtil.keys(commands)
+    let commandCount = array.len(commandNames)
+    if commandCount > 0 {
+        text = string.concat(text, "\nCommands:\n")
+        for ci in 0..commandCount {
+            let cmdName = commandNames[ci]
+            let child = objectUtil.asObject(objectUtil.get(commands, cmdName))
+            let childSummary = string.trim(fieldStr(child, "summary"))
+            text = string.concat(text, "  ")
+            text = string.concat(text, cmdName)
+            if string.len(childSummary) > 0 {
+                text = string.concat(text, "  ")
+                text = string.concat(text, childSummary)
+            }
+            text = string.concat(text, "\n")
+        }
+    }
+    return text
+}
+
+func findFlagByLong(parser: object, longName: string) -> object {
+    let flags = objectUtil.get(parser, "flags")
+    let n = json.arrayLength(flags)
+    for i in 0..n {
+        let flag = objectUtil.asObject(json.arrayGetValue(flags, i))
+        if fieldStr(flag, "long") == longName {
+            return flag
+        }
+    }
+    return objectUtil.create()
+}
+
+func findFlagByShort(parser: object, shortName: string) -> object {
+    let flags = objectUtil.get(parser, "flags")
+    let n = json.arrayLength(flags)
+    for i in 0..n {
+        let flag = objectUtil.asObject(json.arrayGetValue(flags, i))
+        if fieldStr(flag, "short") == shortName {
+            return flag
+        }
+    }
+    return objectUtil.create()
+}
+
+func findOptionByLong(parser: object, longName: string) -> object {
+    let options = objectUtil.get(parser, "options")
+    let n = json.arrayLength(options)
+    for i in 0..n {
+        let opt = objectUtil.asObject(json.arrayGetValue(options, i))
+        if fieldStr(opt, "long") == longName {
+            return opt
+        }
+    }
+    return objectUtil.create()
+}
+
+func findOptionByShort(parser: object, shortName: string) -> object {
+    let options = objectUtil.get(parser, "options")
+    let n = json.arrayLength(options)
+    for i in 0..n {
+        let opt = objectUtil.asObject(json.arrayGetValue(options, i))
+        if fieldStr(opt, "short") == shortName {
+            return opt
+        }
+    }
+    return objectUtil.create()
+}
+
+func hasName(obj: object) -> bool {
+    return string.len(fieldStr(obj, "name")) > 0
+}
+
+func bindOptionValue(values: object, opt: object, raw: string) -> string {
+    let name = fieldStr(opt, "name")
+    let kind = fieldStr(opt, "kind")
+    if kind == "int" {
+        let parsed = parseIntText(raw)
+        if !fieldBool(parsed, "ok") {
+            return string.concat("invalid int for --", fieldStr(opt, "long"))
+        }
+        let _ = objectUtil.set(values, name, objectUtil.get(parsed, "value"))
+        return ""
+    }
+    let _ = objectUtil.set(values, name, raw)
+    return ""
+}
+
+func parseAtParser(parser: object, argv: [string], start: int, commandPath: [string]) -> object {
+    let values = objectUtil.create()
+    let mut rest: [string] = []
+    let mut positionals: [string] = []
+    let mut i = start
+    let mut optionsEnded = false
+    let argvLen = array.len(argv)
+
+    while i < argvLen {
+        let token = argv[i]
+        if !optionsEnded && token == "--" {
+            optionsEnded = true
+            i = i + 1
+            while i < argvLen {
+                rest = array.push(rest, argv[i])
+                i = i + 1
+            }
+            break
+        }
+        if !optionsEnded && (token == "-h" || token == "--help") {
+            return helpResult(helpText(parser), commandPath)
+        }
+        if !optionsEnded && string.startsWith(token, "--") {
+            let body = string.substring(token, 2, string.len(token))
+            let eq = string.indexOf(body, "=")
+            let mut longName = body
+            let mut inlineValue = ""
+            let mut hasInline = false
+            if eq >= 0 {
+                longName = string.substring(body, 0, eq)
+                inlineValue = string.substring(body, eq + 1, string.len(body))
+                hasInline = true
+            }
+            let flag = findFlagByLong(parser, longName)
+            if hasName(flag) {
+                if hasInline {
+                    return failResult(string.concat("flag does not take a value: --", longName))
+                }
+                let _ = objectUtil.set(values, fieldStr(flag, "name"), true)
+                i = i + 1
+                continue
+            }
+            let opt = findOptionByLong(parser, longName)
+            if hasName(opt) {
+                let mut raw = ""
+                if hasInline {
+                    raw = inlineValue
+                } else {
+                    i = i + 1
+                    if i >= argvLen {
+                        return failResult(string.concat("missing value for --", longName))
+                    }
+                    raw = argv[i]
+                }
+                let err = bindOptionValue(values, opt, raw)
+                if string.len(err) > 0 {
+                    return failResult(err)
+                }
+                i = i + 1
+                continue
+            }
+            return failResult(string.concat("unknown option: --", longName))
+        }
+        if !optionsEnded && string.startsWith(token, "-") && string.len(token) > 1 {
+            let cluster = string.substring(token, 1, string.len(token))
+            let clusterLen = string.len(cluster)
+            let mut ci = 0
+            while ci < clusterLen {
+                let shortName = string.substring(cluster, ci, ci + 1)
+                let flag = findFlagByShort(parser, shortName)
+                if hasName(flag) {
+                    let _ = objectUtil.set(values, fieldStr(flag, "name"), true)
+                    ci = ci + 1
+                    continue
+                }
+                let opt = findOptionByShort(parser, shortName)
+                if hasName(opt) {
+                    let remainder = string.substring(cluster, ci + 1, clusterLen)
+                    let mut raw = ""
+                    if string.len(remainder) > 0 {
+                        raw = remainder
+                        ci = clusterLen
+                    } else {
+                        i = i + 1
+                        if i >= argvLen {
+                            return failResult(string.concat("missing value for -", shortName))
+                        }
+                        raw = argv[i]
+                        ci = clusterLen
+                    }
+                    let err = bindOptionValue(values, opt, raw)
+                    if string.len(err) > 0 {
+                        return failResult(err)
+                    }
+                    continue
+                }
+                return failResult(string.concat("unknown option: -", shortName))
+            }
+            i = i + 1
+            continue
+        }
+
+        let commands = objectUtil.asObject(objectUtil.get(parser, "commands"))
+        let commandCount = objectUtil.keyCount(commands)
+        if commandCount > 0 && array.len(positionals) == 0 {
+            if objectUtil.has(commands, token) {
+                let child = objectUtil.asObject(objectUtil.get(commands, token))
+                let mut nextPath = commandPath
+                nextPath = array.push(nextPath, token)
+                return parseAtParser(child, argv, i + 1, nextPath)
+            }
+            let posDefs = objectUtil.get(parser, "positionals")
+            if json.arrayLength(posDefs) == 0 {
+                return failResult(string.concat("unknown command: ", token))
+            }
+        }
+
+        positionals = array.push(positionals, token)
+        i = i + 1
+    }
+
+    let posDefs = objectUtil.get(parser, "positionals")
+    let posDefCount = json.arrayLength(posDefs)
+    for pi in 0..posDefCount {
+        let pos = objectUtil.asObject(json.arrayGetValue(posDefs, pi))
+        let name = fieldStr(pos, "name")
+        let required = fieldBool(pos, "required")
+        if pi < array.len(positionals) {
+            let _ = objectUtil.set(values, name, positionals[pi])
+        } else if required {
+            return failResult(string.concat("missing required positional: ", name))
+        }
+    }
+    if array.len(positionals) > posDefCount {
+        let mut extra = posDefCount
+        while extra < array.len(positionals) {
+            rest = array.push(rest, positionals[extra])
+            extra = extra + 1
+        }
+    }
+
+    let optDefs = objectUtil.get(parser, "options")
+    let optionCount = json.arrayLength(optDefs)
+    for oi in 0..optionCount {
+        let opt = objectUtil.asObject(json.arrayGetValue(optDefs, oi))
+        let name = fieldStr(opt, "name")
+        let required = fieldBool(opt, "required")
+        if required && !objectUtil.has(values, name) {
+            return failResult(string.concat("missing required option: --", fieldStr(opt, "long")))
+        }
+    }
+
+    return okResult(values, rest, commandPath)
+}
+
+/// Parse argv with a declarative parser. Index 0 is the program name and is skipped.
+export func parse(parser: object, argv: [string]) -> object {
+    let mut start = 0
+    if array.len(argv) > 0 {
+        start = 1
+    }
+    let mut path: [string] = []
+    return parseAtParser(parser, argv, start, path)
+}
+
+/// Parse the current process argv snapshot.
+export func parseArgs(parser: object) -> object {
+    return parse(parser, args())
+}

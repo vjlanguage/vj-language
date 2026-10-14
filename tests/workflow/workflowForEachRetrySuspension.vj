@@ -1,0 +1,8 @@
+activity explode() effect external;
+
+func release() {
+    foreach item in records:
+        retry max 2:
+            wait for "approval";
+            explode();
+}

@@ -1,0 +1,5 @@
+func main() -> int {
+    let runtimeValue = 41
+    let invalid = comptime (runtimeValue + 1)
+    return invalid
+}

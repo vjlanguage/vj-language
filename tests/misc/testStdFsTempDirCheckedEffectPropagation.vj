@@ -1,0 +1,11 @@
+/// P3-04 public std.fs.tempDirChecked effect propagation: checked creation consumes a resource.
+
+import std.fs as fs
+
+func main() -> int {
+    let path = fs.tempDirChecked("vj-std-fs-temp-dir-checked-effect-")
+    assert(path != "", "tempDirChecked must return a real temporary-directory path")
+    assert(fs.isDir(path), "tempDirChecked must create a real directory entry")
+    assert(fs.deleteChecked(path), "the caller-owned temporary directory must be removed")
+    return 0
+}

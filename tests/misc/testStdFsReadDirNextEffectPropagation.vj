@@ -1,0 +1,31 @@
+/// P3-04 public std.fs.readDirNext effect propagation: directory iteration is blocking.
+
+import std.fs as fs
+import { Option, Result } from "std.result"
+
+func main() -> int {
+    let path = fs.tempDirChecked("vj-std-fs-read-dir-next-effect-")
+    let entryPath = path + "/entry.txt"
+    assert(fs.writeChecked(entryPath, "entry"), "directory iteration entry must be created")
+
+    let opened: Result<any, object> = fs.openDirResult(path)
+    match opened {
+        Result::Ok(handle) => {
+            let entry = fs.readDirNext(handle)
+            assert(match entry {
+                Option::Some(name) => name != "",
+                _ => false,
+            }, "readDirNext must observe the real directory entry")
+            assert(fs.close(handle), "readDirNext fixture handle must close")
+        },
+        Result::Err(error) => {
+            assert(false, "temporary directory must open before readDirNext test")
+        },
+        _ => {
+            assert(false, "openDirResult must produce a Result variant")
+        }
+    }
+    assert(fs.deleteChecked(entryPath), "the temporary directory entry must be removed")
+    assert(fs.deleteChecked(path), "the temporary directory must be removed")
+    return 0
+}

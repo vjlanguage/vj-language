@@ -1,0 +1,13 @@
+type Handler = func(int) -> Task<int>
+struct Route { handler: Handler; }
+
+async func compute(value: int, offset: int) -> int { return value + offset }
+
+func makeRoute(offset: int) -> Route {
+    return Route { handler: (value: int) => compute(value, offset) }
+}
+
+async func main() -> int {
+    let route = makeRoute(2)
+    return await route.handler(40)
+}

@@ -1,0 +1,13 @@
+/// P3-04 public std.fs open effect propagation: handle acquisition is explicit.
+
+import std.fs as fs
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-std-fs-open-effect-", ".tmp")
+    let handle = fs.open(path, "r+")
+    assert(fs.isFileHandle(handle), "open must return a file handle")
+    assert(fs.isOpen(handle), "open must return an open handle")
+    assert(fs.close(handle), "the opened file must close")
+    assert(fs.deleteChecked(path), "the temporary file must be removed")
+    return 0
+}

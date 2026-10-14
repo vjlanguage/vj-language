@@ -1,0 +1,13 @@
+import string from "std.string";
+
+func main() -> int {
+    for i in 0..2000 {
+        assert(string.toLower("Content-TYPE") == "content-type", "content type lower-case result");
+        assert(string.toLower("X-REQUEST-ID") == "x-request-id", "request id lower-case result");
+        assert(string.toLower("Accept-ENCODING") == "accept-encoding", "accept encoding lower-case result");
+        assert(string.toLower("content-type") == "content-type", "unchanged result");
+    }
+    return 0;
+}
+
+main();

@@ -1,0 +1,14 @@
+/// Canonical tagged values for expected absence and recoverable failure.
+///
+/// The enum declaration is the representation: the first field is the stable
+/// discriminant and the optional tuple payload is the sole owned value for
+/// that variant. Operations over these values belong to later P3-01 slices.
+export enum Option<T> {
+    None,
+    Some(T)
+}
+
+export enum Result<T, E> {
+    Ok(T),
+    Err(E)
+}

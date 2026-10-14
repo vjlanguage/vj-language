@@ -1,0 +1,14 @@
+import express from "vj-express";
+import { addRouteBatch } from "vj-express/appRoutes";
+
+func handler(_req: express.Request, _res: express.Response) -> void {
+}
+
+func main() -> void {
+    let app: express.App = addRouteBatch(express.createApp(),
+        ["GET"], ["/signature"], [handler]);
+    assert(app.router.count == 1,
+        "semantic-pack route batch must preserve the App return type");
+}
+
+main();

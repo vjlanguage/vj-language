@@ -1,0 +1,33 @@
+interface Speaker {
+    func speak() -> string;
+}
+
+struct Dog {
+    name: string
+}
+
+struct Cat {
+    name: string
+}
+
+impl Speaker for Dog {
+    func speak(self: Dog) -> string {
+        return "woof"
+    }
+}
+
+func main() -> int {
+    let dog: Speaker = Dog { name: "Milo" }
+    assert(dog.speak() == "woof", "interface call")
+    let boxed: any = dog
+    let again: Speaker = boxed as Speaker
+    assert(again.speak() == "woof", "any as Speaker")
+    // Cat has no Speaker interface value — cast must fail at the `as` site.
+    let cat: any = Cat { name: "Nori" }
+    let bad: Speaker = cat as Speaker
+    print("should not reach")
+    print(bad.speak())
+    return 0
+}
+
+main()

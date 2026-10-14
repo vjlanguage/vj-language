@@ -1,0 +1,16 @@
+import { ImportedError, raiseImported } from "./typedCatchImportedHelper"
+
+func main() -> int {
+    let mut observed = 0;
+    try {
+        raiseImported();
+    }
+    catch(caught: ImportedError) {
+        if caught.code == 9 {
+            observed = 1;
+        }
+    }
+    assert(observed == 1,
+           "imported typed catch selects the imported struct type")
+    return 0;
+}

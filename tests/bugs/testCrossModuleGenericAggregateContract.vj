@@ -1,0 +1,36 @@
+import { GenericEnvelope, buildEnvelope, echoEnvelope } from "./crossModuleGenericAggregateHelper"
+
+import json from "std.json"
+
+type Scalar = int | string;
+
+func main() -> int {
+    let mut envelope: GenericEnvelope<Scalar> = buildEnvelope();
+    assert(envelope.value == "module" && envelope.items[1] == 7 && envelope.kind == "module",
+        "cross-module generic envelope must preserve initial nullable union fields");
+    envelope.value = "entry";
+    envelope.items[0] = "first";
+    envelope.items[1] = 9;
+    envelope.kind = 11;
+    let mut payload: object = envelope.payload as object;
+    let mut nested: [[any]] = payload.nested as [[any]];
+    let mut firstRow: [any] = nested[0];
+    let mut firstObject: object = firstRow[0] as object;
+    firstObject.label = "entry";
+    firstRow[0] = firstObject;
+    firstRow[1] = 12;
+    nested[0] = firstRow;
+    payload.nested = nested;
+    envelope.payload = payload;
+    let returned = echoEnvelope(envelope);
+    assert(returned.value == "entry" && returned.items[0] == "first" && returned.items[1] == 9,
+        "cross-module generic envelope scalar mutations must survive echo");
+    let returnedPayload: object = returned.payload as object;
+    let returnedNested: [[any]] = returnedPayload.nested as [[any]];
+    assert(returned.kind == 11 && (returnedNested[0][0] as object).label == "entry" &&
+        returnedNested[0][1] == 12,
+        "cross-module generic envelope nested any mutations must survive echo");
+    assert(json.stringifyValue(returnedPayload) == "{\"nested\":[[{\"label\":\"entry\"},12]]}",
+        "cross-module generic envelope JSON serialization must preserve nested shape");
+    return 0;
+}

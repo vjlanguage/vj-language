@@ -1,0 +1,42 @@
+import db from "std.db"
+import env from "std.env"
+import socket from "std.socket"
+
+mut preparedValue: int = 0
+
+func __vj_prepare() {
+    preparedValue = 41
+}
+
+func main() {
+    println("source-main")
+}
+
+func __vj_deserialize_main() {
+    let mode: string = env.get("VJ_STARTUP_FAILURE_MODE")
+    if mode == "missing-db" {
+        let connection: int = db.connect(env.get("VJ_STARTUP_DB_URL"))
+        assert(connection >= 0, "startup failure: database unavailable")
+        assert(db.close(connection), "startup failure: database close")
+        return
+    }
+    if mode == "changed-environment" {
+        assert(env.get("VJ_STARTUP_EXPECTED") == "changed",
+               "startup failure: environment was not refreshed")
+        println("STARTUP_CHANGED_ENV_OK")
+        return
+    }
+    if mode == "unavailable-port" {
+        let listener: any = socket.listenTcp("127.0.0.1", 39123)
+        assert(socket.isListener(listener), "startup failure: port unavailable")
+        assert(socket.close(listener), "startup failure: listener close")
+        return
+    }
+    if mode == "interrupted-initialization" {
+        let listener: any = socket.listenTcp("127.0.0.1", 39124)
+        assert(socket.isListener(listener), "startup failure: interruption listener bind")
+        assert(false, "startup failure: interrupted initialization")
+        return
+    }
+    assert(false, "startup failure: unknown injection mode")
+}

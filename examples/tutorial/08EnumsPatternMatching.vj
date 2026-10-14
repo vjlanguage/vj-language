@@ -1,0 +1,132 @@
+/// @file 08EnumsPatternMatching.vj
+/// @brief Enums and pattern matching
+/// @category Basic Examples
+///
+/// This example demonstrates enum definitions and pattern matching.
+/// Simple enum (like C enums)
+enum Color {
+    Red,
+    Green,
+    Blue,
+    Yellow
+}
+
+/// Operation enum
+enum Operation {
+    Add,
+    Subtract,
+    Multiply,
+    Divide
+}
+
+/// Status enum
+enum Status {
+    Pending,
+    Active,
+    Inactive,
+    Error
+}
+
+func main() {
+    // === Simple Enum Pattern Matching ===
+    println("=== Simple Enum Pattern Matching ===");
+    let color = Color::Blue;
+    // Match on simple enum
+    let colorName = match color {
+        Color::Red => "Red",
+        Color::Green => "Green",
+        Color::Blue => "Blue",
+        Color::Yellow => "Yellow"
+    };
+    println("Selected color: " + colorName);
+    // === Operation Pattern Matching ===
+    println("\n=== Operation Pattern Matching ===");
+    let op = Operation::Add;
+    match op {
+        Operation::Add => println("Operation is Add"),
+        Operation::Subtract => println("Operation is Subtract"),
+        Operation::Multiply => println("Operation is Multiply"),
+        Operation::Divide => println("Operation is Divide")
+    }
+
+    // === Status Pattern Matching ===
+    println("\n=== Status Pattern Matching ===");
+    let status = Status::Active;
+    match status {
+        Status::Pending => println("Status is Pending"),
+        Status::Active => println("Status is Active"),
+        Status::Inactive => println("Status is Inactive"),
+        Status::Error => println("Status is Error")
+    }
+
+    // === Multiple Match Tests ===
+    println("\n=== Testing Different Colors ===");
+    let c1 = Color::Red;
+    match c1 {
+        Color::Red => println("Found red"),
+        Color::Green => println("Found green"),
+        Color::Blue => println("Found blue"),
+        Color::Yellow => println("Found yellow")
+    }
+
+    let c2 = Color::Green;
+    match c2 {
+        Color::Red => println("Found red"),
+        Color::Green => println("Found green"),
+        Color::Blue => println("Found blue"),
+        Color::Yellow => println("Found yellow")
+    }
+
+    // === Wildcard Pattern ===
+    println("\n=== Wildcard Patterns ===");
+    let testOp = Operation::Multiply;
+    match testOp {
+        Operation::Add => println("Addition"),
+        _ => println("Not addition")
+    }
+
+    // === Pattern with Variables ===
+    println("\n=== Numeric Pattern Matching ===");
+    let num = 7;
+    match num {
+        0 => println("Zero"),
+        1 => println("One"),
+        2 => println("Two"),
+        _ => println("Other: " + str(num))
+    }
+
+    // === String Pattern Matching ===
+    println("\n=== String Pattern Matching ===");
+    let message = "hello";
+    match message {
+        "hello" => println("Greeting"),
+        "goodbye" => println("Farewell"),
+        "error" => println("Problem"),
+        _ => println("Unknown: " + message)
+    }
+
+    // === Complex Enum Test ===
+    println("\n=== Comprehensive Test ===");
+    let testStatus = Status::Pending;
+    match testStatus {
+        Status::Pending => println("Please wait..."),
+        Status::Active => println("System running"),
+        Status::Inactive => println("System offline"),
+        Status::Error => println("System failed")
+    }
+
+    // === Range-like Pattern ===
+    println("\n=== Numeric Range Patterns ===");
+    let value = 5;
+    match value {
+        0 => println("Zero"),
+        1 => println("One"),
+        2 => println("Two"),
+        3 => println("Three"),
+        4 => println("Four"),
+        5 => println("Five"),
+        _ => println("More than five: " + str(value))
+    }
+
+    println("\n=== Pattern Matching Complete ===");
+}

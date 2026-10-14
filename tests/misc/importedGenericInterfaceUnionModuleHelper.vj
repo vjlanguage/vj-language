@@ -1,0 +1,19 @@
+export interface Transform<T> {
+    func apply(value: T) -> T;
+}
+
+export struct Counter<T> {
+    value: T
+}
+
+impl<T> Transform<T> for Counter<T> {
+    func apply(value: T) -> T {
+        return value;
+    }
+}
+
+export func makeCounter() -> Transform<int> {
+    let concrete: Counter<int> = Counter { value: 42 };
+    let counter: Transform<int> = concrete;
+    return counter;
+}

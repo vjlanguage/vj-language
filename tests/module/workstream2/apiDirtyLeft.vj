@@ -1,0 +1,5 @@
+import { sharedValue } from "./apiDirtyLeaf";
+
+export func leftValue() -> int {
+    return sharedValue() + 1;
+}

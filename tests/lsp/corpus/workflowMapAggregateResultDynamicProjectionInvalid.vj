@@ -1,0 +1,12 @@
+struct Payload {
+    value: int,
+}
+
+activity mapPayload(value: any) -> Payload effect external;
+
+func release() {
+    map item in records as payloadValues:
+        mapPayload(item);
+    input position: int;
+    output invalid from payloadValues[missingPosition].value;
+}

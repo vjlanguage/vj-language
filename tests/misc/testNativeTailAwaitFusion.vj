@@ -1,0 +1,24 @@
+/// Native regression for a tail async call awaited by an async wrapper.
+
+import eventLoop from "std.eventLoop";
+import promise from "std.promise";
+import task from "std.task";
+
+async func child() -> int {
+    let tick = await task.timer(0);
+    return tick as int;
+}
+
+async func wrapper() -> int {
+    let prelude = await task.timer(0);
+    return await child();
+}
+
+func main() -> int {
+    let result = wrapper();
+    eventLoop.drainUntilIdle();
+    assert(promise.state(result) == "fulfilled", "tail await wrapper must fulfill");
+    assert((promise.result(result) as int) == 1, "tail await wrapper result");
+    println("NATIVE_TAIL_AWAIT_FUSION_OK");
+    return 0;
+}

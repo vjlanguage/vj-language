@@ -1,0 +1,9 @@
+let absent: string? = null
+let absentBytes: Bytes? = null
+async func pause() -> int { return 0 }
+async func main() -> int {
+    await pause()
+    if absent != null { return -1 }
+    if absentBytes != null { return -2 }
+    return 42
+}

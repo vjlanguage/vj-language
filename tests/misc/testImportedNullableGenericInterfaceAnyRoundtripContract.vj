@@ -1,0 +1,14 @@
+import { Transform, makeCounter } from "./importedNullableGenericInterfaceModuleHelper"
+
+func main() -> int {
+    let maybe: Transform<int?>? = makeCounter();
+    let dynamic: any = maybe;
+    let recovered: Transform<int?>? = dynamic as Transform<int?>?;
+    if recovered {
+        assert(recovered.apply(null) == null,
+               "imported nullable generic interface should preserve dispatch");
+    } else {
+        assert(false, "imported nullable generic interface should survive any roundtrip");
+    }
+    return 0;
+}

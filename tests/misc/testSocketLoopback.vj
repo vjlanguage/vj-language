@@ -1,0 +1,38 @@
+import socket from "std.socket"
+
+func main() -> int {
+    let listener: any = socket.listenTcp("127.0.0.1", 0)
+    assert(socket.isListener(listener), "listenTcp should return a listener")
+    let port: int = socket.localPort(listener)
+    assert(port > 0, "ephemeral listen port must be assigned")
+
+    let client: any = socket.connectTcp("127.0.0.1", port, 2000)
+    assert(socket.isConnection(client), "connectTcp should return a connection")
+    let serverConn: any = socket.acceptTcp(listener, 2000)
+    assert(socket.isConnection(serverConn), "acceptTcp should return a connection")
+
+    assert(socket.writeTcp(client, "ping") == 4, "client write should send four bytes")
+    let echoed: any = socket.readTcp(serverConn, 16, 2000)
+    assert((echoed as string) == "ping", "server should read client payload")
+
+    assert(socket.writeTcp(serverConn, "pong") == 4, "server write should send four bytes")
+    let reply: any = socket.readTcp(client, 16, 2000)
+    assert((reply as string) == "pong", "client should read server payload")
+
+    assert(socket.shutdownWrite(client), "client half-close should succeed")
+    assert(socket.close(serverConn), "server connection close should succeed")
+    assert(socket.close(client), "client connection close should succeed")
+    assert(socket.close(listener), "listener close should succeed")
+
+    let udpA: any = socket.bindUdp("127.0.0.1", 0)
+    let udpB: any = socket.bindUdp("127.0.0.1", 0)
+    assert(socket.isUdpSocket(udpA) && socket.isUdpSocket(udpB), "bindUdp should return UDP sockets")
+    let portB: int = socket.localPort(udpB)
+    assert(portB > 0, "UDP ephemeral port must be assigned")
+    assert(socket.sendTo(udpA, "hi-udp", "127.0.0.1", portB) == 6, "UDP sendTo should send six bytes")
+    let packet: any = socket.recvFrom(udpB, 32, 2000)
+    let payload = packet as object
+    assert((payload.data as string) == "hi-udp", "UDP recvFrom should return payload")
+    assert(socket.close(udpA) && socket.close(udpB), "UDP close should succeed")
+    return 0
+}

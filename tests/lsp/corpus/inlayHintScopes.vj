@@ -1,0 +1,19 @@
+struct Point {
+    x: int,
+}
+
+func maybePoint() -> Point? {
+    return Point { x: 3 };
+}
+
+func main() -> int {
+    let value = 1;
+    if true {
+        let value = Point { x: 2 };
+        println(value);
+    }
+    if (let point = maybePoint()) {
+        return point.x;
+    }
+    return value;
+}

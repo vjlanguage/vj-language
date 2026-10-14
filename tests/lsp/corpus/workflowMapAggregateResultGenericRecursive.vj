@@ -1,0 +1,26 @@
+struct Order {
+    id: int,
+}
+
+struct Envelope<T> {
+    value: T,
+    history: [T],
+}
+
+struct Tree {
+    value: int,
+    children: [Tree],
+}
+
+activity mapEnvelope(value: any) -> Envelope<Order> effect external;
+
+activity mapTree(value: any) -> Tree effect external;
+
+func release() {
+    map item in records as envelopeValues:
+        mapEnvelope(item);
+    output mappedEnvelope from envelopeValues;
+    map item in records as treeValues:
+        mapTree(item);
+    output mappedTree from treeValues;
+}

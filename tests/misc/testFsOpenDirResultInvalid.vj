@@ -1,0 +1,44 @@
+/// P3-01 filesystem resource boundary: openDirResult preserves open failures.
+import fs from "std.fs"
+import { Result } from "std.result"
+import json from "std.json"
+
+func assertOpenDirError(error: any, expectedCode: string) -> int {
+    assert(json.objectGetString(error, "domain") == "fs", "error domain must be stable")
+    assert(json.objectGetString(error, "operation") == "openDir", "error operation must be stable")
+    assert(json.objectGetString(error, "code") == expectedCode, "error code must be stable")
+    return 1
+}
+
+func main() -> int {
+    let missing: Result<any, object> = fs.openDirResult(
+        "/vj/path/that/does/not/exist/open-dir")
+    match missing {
+        Result::Ok(handle) => {
+            assert(false, "missing directory must not produce Result::Ok")
+        },
+        Result::Err(error) => {
+            assert(assertOpenDirError(error as any, "notFound") == 1,
+                   "missing directory must preserve notFound")
+        },
+        _ => {
+            assert(false, "missing directory must produce a Result variant")
+        }
+    }
+
+    let invalid: Result<any, object> = fs.openDirResult("")
+    match invalid {
+        Result::Ok(handle) => {
+            assert(false, "empty path must not produce Result::Ok")
+        },
+        Result::Err(error) => {
+            assert(assertOpenDirError(error as any, "invalidPath") == 1,
+                   "empty path must preserve invalidPath")
+        },
+        _ => {
+            assert(false, "empty path must produce a Result variant")
+        }
+    }
+    print("FS_OPEN_DIR_RESULT_INVALID_OK")
+    return 0
+}

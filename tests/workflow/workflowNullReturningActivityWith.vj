@@ -1,0 +1,7 @@
+activity produceNull(value: int) -> null effect external;
+
+activity consume(value: null) effect external;
+
+func release() {
+    consume() with produceNull(2);
+}

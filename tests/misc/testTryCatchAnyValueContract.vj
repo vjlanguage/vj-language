@@ -1,0 +1,17 @@
+func main() -> int {
+    let mut observed = 0;
+    try {
+        throw "boom";
+    }
+    catch(err) {
+        assert(err == "boom",
+               "an any catch preserves the thrown string value")
+        observed = 1;
+    }
+    finally {
+        observed = observed + 1;
+    }
+    assert(observed == 2,
+           "finally executes after an any catch")
+    return 0;
+}

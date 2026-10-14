@@ -1,0 +1,15 @@
+import { makeImportedGeneric } from "./comptimeImportedHelper"
+
+func main() -> int {
+    let defaulted = comptime makeImportedGeneric();
+    let explicit = comptime makeImportedGeneric<string>("generic");
+    assert(defaulted.value == 5,
+           "imported comptime generic function applies its default value")
+    assert(defaulted.values[0] == 5,
+           "imported comptime generic function preserves default array values")
+    assert(defaulted.nested.label == "generic-imported",
+           "imported comptime generic function preserves nested fields")
+    assert(explicit.value == "generic" && explicit.values[0] == "generic",
+           "imported comptime generic function accepts explicit type arguments")
+    return 0;
+}

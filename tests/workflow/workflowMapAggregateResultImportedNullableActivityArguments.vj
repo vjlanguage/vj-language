@@ -1,0 +1,54 @@
+import { ImportedEnvelope as Envelope } from "./importedGenericSchema"
+
+import { ImportedTree as Tree } from "./importedRecursiveGenericSchema"
+
+import { ImportedObjectEnvelope as ObjectEnvelope } from "./importedGenericObjectSchema"
+
+import { ImportedEnvelopeAlias as EnvelopeAlias } from "./importedGenericAliasSchema"
+
+struct Order {
+    id: int,
+}
+
+activity mapNullableEnvelope(value: any) -> Envelope<Order>? effect external;
+
+activity mapNullableTree(value: any) -> Tree<int>? effect external;
+
+activity mapNullableObjectEnvelope(value: any) -> ObjectEnvelope<Order>? effect external;
+
+activity mapNullableAlias(value: any) -> EnvelopeAlias<Order>? effect external;
+
+activity consumeEnvelopeDirect(values: [Envelope<Order>?]) effect external;
+
+activity consumeEnvelopeWith(values: [Envelope<Order>?]) effect external;
+
+activity consumeTreeDirect(values: [Tree<int>?]) effect external;
+
+activity consumeTreeWith(values: [Tree<int>?]) effect external;
+
+activity consumeObjectEnvelopeDirect(values: [ObjectEnvelope<Order>?]) effect external;
+
+activity consumeObjectEnvelopeWith(values: [ObjectEnvelope<Order>?]) effect external;
+
+activity consumeAliasDirect(values: [EnvelopeAlias<Order>?]) effect external;
+
+activity consumeAliasWith(values: [EnvelopeAlias<Order>?]) effect external;
+
+func release() {
+    map item in records as envelopeValues:
+        mapNullableEnvelope(item);
+    consumeEnvelopeDirect(envelopeValues);
+    consumeEnvelopeWith() with (envelopeValues);
+    map item in records as treeValues:
+        mapNullableTree(item);
+    consumeTreeDirect(treeValues);
+    consumeTreeWith() with (treeValues);
+    map item in records as objectEnvelopeValues:
+        mapNullableObjectEnvelope(item);
+    consumeObjectEnvelopeDirect(objectEnvelopeValues);
+    consumeObjectEnvelopeWith() with (objectEnvelopeValues);
+    map item in records as aliasValues:
+        mapNullableAlias(item);
+    consumeAliasDirect(aliasValues);
+    consumeAliasWith() with (aliasValues);
+}

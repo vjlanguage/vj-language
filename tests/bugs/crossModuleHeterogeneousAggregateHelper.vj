@@ -1,0 +1,12 @@
+export struct ImportedRow {
+    id: int,
+    label: string,
+}
+
+export func buildAggregate() -> [any] {
+    return [
+        ImportedRow { id: 1, label: "row" },
+        { meta: { count: 2 } },
+        [3, 4],
+    ]
+}

@@ -1,0 +1,11 @@
+/// P3-04 public std.fs append must preserve the blocking diagnostic.
+
+import std.fs as fs
+
+async func invalidPublicBlockingCall() -> bool {
+    return fs.append("/tmp/vj-async-append-effect-invalid", "x")
+}
+
+func main() -> int {
+    return 0
+}

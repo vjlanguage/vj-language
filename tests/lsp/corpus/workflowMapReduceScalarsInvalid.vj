@@ -1,0 +1,13 @@
+activity mapFloat(value: any) -> float effect local {
+    return 1.5;
+}
+
+activity reduceFloat(left: float, right: float) -> float effect local {
+    return left;
+}
+
+func release() {
+    map item in records as floatValues:
+        mapFloat(item);
+    reduce floatValues with missingReducer as invalidResult
+}

@@ -1,0 +1,17 @@
+func makeObject() -> object {
+    return {count: 1};
+}
+
+activity unstable() effect external;
+
+func canRetry() -> bool {
+    return true;
+}
+
+func release() {
+    let mut values = makeObject();
+    retry max 3 backoff exponential 10ms when canRetry():
+        values.count += 1;
+        unstable();
+    output result from values;
+}

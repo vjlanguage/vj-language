@@ -1,0 +1,11 @@
+type Handler = func(int) -> int
+struct Route { handler: Handler; }
+
+func makeRoute(offset: int) -> Route {
+    return Route { handler: (value: int) => value + offset }
+}
+
+func main() -> int {
+    let route = makeRoute(2)
+    return route.handler(40)
+}

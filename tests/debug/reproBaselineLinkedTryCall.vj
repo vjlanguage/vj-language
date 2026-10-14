@@ -1,0 +1,35 @@
+import { addOne, alwaysThrow } from "./reproBaselineLinkedTryHelper";
+
+func guardedDynamic(value: int) -> int {
+    mut result = -1000;
+    try {
+        result = addOne(value);
+    } catch (error) {
+        result = -2000;
+    }
+    return result;
+}
+
+func guardedThrow(value: int) -> int {
+    mut result = -1000;
+    try {
+        result = alwaysThrow(value);
+    } catch (error) {
+        result = 42;
+    }
+    return result;
+}
+
+func main() -> int {
+    mut total = 0;
+    mut index = 0;
+    while index < 200 {
+        total = total + guardedDynamic(index);
+        total = total + guardedThrow(index);
+        index = index + 1;
+    }
+    assert(total == 28500, "baseline linked call inside try must execute once");
+    return 0;
+}
+
+main();

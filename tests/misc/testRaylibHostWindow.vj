@@ -1,0 +1,20 @@
+/// HOST-001: raylib HostWindow + HostGfx from submodule sources.
+/// Uses a hidden window so CI/desktop automation does not pop a surface.
+/// No FPS / hard-real-time claim.
+
+import host from "std.host"
+
+func main() {
+    let window = host.createWindow(320, 240, "vj-host-001", 1)
+    assert(host.isWindow(window), "createWindow must return a live handle")
+    assert(host.pollEvents(window), "pollEvents must succeed on live window")
+    assert(host.beginFrame(window), "beginFrame must succeed")
+    assert(host.clear(window, 30, 30, 40, 255), "clear must succeed")
+    assert(host.endFrame(window), "endFrame must succeed")
+    assert(host.close(window), "first close must succeed")
+    assert(!host.close(window), "double-close must fail closed")
+    assert(!host.isWindow(window), "closed handle is not a live window")
+    assert(!host.beginFrame(window), "use-after-close beginFrame must fail")
+    assert(!host.pollEvents(window), "use-after-close pollEvents must fail")
+    print("HOST-001 raylib window/gfx ok")
+}

@@ -1,0 +1,11 @@
+/// P3-04 public std.fs.deleteChecked effect propagation: checked deletion is mutating and blocking.
+
+import std.fs as fs
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-std-fs-delete-checked-effect-", ".tmp")
+    assert(fs.exists(path), "the temporary file must exist before deletion")
+    assert(fs.deleteChecked(path), "deleteChecked must remove the real temporary file")
+    assert(!fs.exists(path), "deleteChecked must remove the file from the host filesystem")
+    return 0
+}

@@ -1,0 +1,15 @@
+/// P3-05 negative evidence: typed task state cannot be assigned to string.
+
+import task from "std.task"
+
+func work() -> int {
+    return 1
+}
+
+func main() -> int {
+    let handle: any = task.spawn(work)
+    let state: string = task.state(handle)
+    return 0
+}
+
+main()

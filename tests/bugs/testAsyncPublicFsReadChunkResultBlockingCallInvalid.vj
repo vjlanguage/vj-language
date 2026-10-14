@@ -1,0 +1,10 @@
+import { Result, Option } from "std.result"
+import std.fs as fs
+
+async func invalidPublicBlockingCall() -> Result<Option<string>, object> {
+    return fs.readChunkResult(null, 1)
+}
+
+func main() -> int {
+    return 0
+}

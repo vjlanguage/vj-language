@@ -1,0 +1,13 @@
+func main() -> int {
+    let pair = (7, "tuple")
+    assert(pair[0] == 7, "tuple positional integer access preserves value")
+    assert(pair[1] == "tuple", "tuple positional string access preserves value")
+
+    let pairs = [(1, 2), (3, 4)]
+    assert(pairs[0][1] == 2, "array of tuples preserves nested positional access")
+    assert(pairs[1][0] == 3, "array of tuples preserves the second tuple")
+    assert(pair[0] + pairs[1][1] == 11, "tuple positional values preserve arithmetic")
+    return 0
+}
+
+assert(main() == 0, "tuple runtime contract completes successfully")

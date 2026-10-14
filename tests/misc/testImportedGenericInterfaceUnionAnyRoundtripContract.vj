@@ -1,0 +1,16 @@
+import { Transform, makeCounter } from "./importedGenericInterfaceUnionModuleHelper"
+
+type TransformOrInt = Transform<int> | int;
+
+func main() -> int {
+    let unionValue: TransformOrInt = makeCounter();
+    let dynamic: any = unionValue;
+    let recovered: TransformOrInt = dynamic as TransformOrInt;
+    let result = match recovered {
+        Transform(value) => value.apply(9) == 9,
+        int(number) => false,
+        _ => false,
+    };
+    assert(result, "imported generic interface union should dispatch");
+    return 0;
+}

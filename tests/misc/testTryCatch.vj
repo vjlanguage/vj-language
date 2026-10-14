@@ -1,0 +1,122 @@
+/// VJ try/catch/finally regression
+/// Keeps the exception semantics proof path fail-fast for the quick gate.
+
+func testSimpleThrow() -> void {
+    mut caught = false;
+    mut reachedAfterThrow = false;
+
+    try {
+        throw "Test error";
+        reachedAfterThrow = true;
+    } catch (e) {
+        caught = true;
+    }
+
+    assert(caught, "simple throw should enter catch");
+    assert(!reachedAfterThrow, "throw should stop the remaining try body");
+}
+
+func testNoException() -> void {
+    mut result = 0;
+
+    try {
+        result = 42;
+    } catch (e) {
+        result = -1;
+    }
+
+    assert(result == 42, "no-exception path should keep try result");
+}
+
+func testTryFinally() -> void {
+    mut cleanupCalled = false;
+
+    try {
+    } finally {
+        cleanupCalled = true;
+    }
+
+    assert(cleanupCalled, "finally should run without a catch");
+}
+
+func testTryCatchFinally() -> void {
+    mut caught = false;
+    mut finalized = false;
+
+    try {
+        throw "error";
+    } catch (e) {
+        caught = true;
+    } finally {
+        finalized = true;
+    }
+
+    assert(caught, "exception should be caught before finally completes");
+    assert(finalized, "finally should run after catch");
+}
+
+func testNestedTryCatch() -> void {
+    mut innerCaught = false;
+    mut outerCaught = false;
+
+    try {
+        try {
+            throw "inner error";
+        } catch (e) {
+            innerCaught = true;
+        }
+    } catch (e) {
+        outerCaught = true;
+    }
+
+    assert(innerCaught, "inner catch should handle inner throw");
+    assert(!outerCaught, "outer catch should stay idle when inner catch handled the throw");
+}
+
+func throwError() -> void {
+    throw "propagated error";
+}
+
+func testExceptionPropagation() -> void {
+    mut caught = false;
+    mut reachedAfterThrow = false;
+
+    try {
+        throwError();
+        reachedAfterThrow = true;
+    } catch (e) {
+        caught = true;
+    }
+
+    assert(caught, "thrown helper error should propagate into caller catch");
+    assert(!reachedAfterThrow, "propagated throw should skip remaining caller body");
+}
+
+func testFinallyWithThrow() -> void {
+    mut finalized = false;
+    mut caught = false;
+
+    try {
+        try {
+            throw "error";
+        } finally {
+            finalized = true;
+        }
+    } catch (e) {
+        caught = true;
+    }
+
+    assert(finalized, "finally should run before outer catch observes the throw");
+    assert(caught, "outer catch should observe the rethrown error after finally");
+}
+
+func main() -> int {
+    testSimpleThrow();
+    testNoException();
+    testTryFinally();
+    testTryCatchFinally();
+    testNestedTryCatch();
+    testExceptionPropagation();
+    testFinallyWithThrow();
+    return 0;
+}

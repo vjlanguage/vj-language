@@ -1,0 +1,12 @@
+/// P3-04 public std.fs openResult must preserve the blocking diagnostic.
+
+import { Result } from "std.result"
+import std.fs as fs
+
+async func invalidPublicBlockingCall() -> Result<any, object> {
+    return fs.openResult("/tmp/vj-async-open-result-effect-invalid", "r")
+}
+
+func main() -> int {
+    return 0
+}

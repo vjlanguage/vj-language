@@ -1,0 +1,39 @@
+/// Test fixture: cross-module function-type alias repro for compiler-level regression
+
+type Handler = func(string, string) -> string;
+
+func defaultHandler(method: string, path: string) -> string {
+    return "lib:" + method + ":" + path;
+}
+
+export struct HandlerRoute {
+    method: string,
+    path: string,
+    handler: Handler,
+    marker: string
+}
+
+export func createRoute(method: string, path: string, handler: Handler, marker: string) -> HandlerRoute {
+    return HandlerRoute {
+        method: method,
+        path: path,
+        handler: handler,
+        marker: marker
+    };
+}
+
+export func callHandler(handler: Handler, method: string, path: string) -> string {
+    return handler(method, path);
+}
+
+export func callFromRoute(route: HandlerRoute, method: string, path: string) -> string {
+    if route.method == method && route.path == path {
+        return route.handler(method, path);
+    }
+    return "miss:" + route.marker;
+}
+
+export func callDefault() -> string {
+    return callHandler(defaultHandler, "GET", "/default");
+}
+

@@ -1,0 +1,7 @@
+import arrays from "std.array";
+
+func main() -> int {
+    let values = [1, 2, 3];
+    let _ = arrays.getAt(values, 3);
+    return 0;
+}

@@ -1,0 +1,17 @@
+struct Point {
+    x: int,
+    y: int,
+}
+
+struct FixedShape {
+    points: [Point; 2],
+    rows: [[int; 2]; 2],
+}
+
+activity normalizeFixedShape(value: FixedShape) -> FixedShape effect external;
+
+func release() {
+    input payload: FixedShape;
+    map item in records as normalized:
+        normalizeFixedShape(payload);
+}

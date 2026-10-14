@@ -1,0 +1,45 @@
+import { App, createApp } from "vj-express/app";
+import { getRoute, useMiddlewareWithErrorNext, useErrorMiddleware } from "vj-express/appRoutes";
+import { run } from "vj-express/appServer";
+import { createHttpError, HttpError } from "vj-express/middlewareCore";
+import { Request } from "vj-express/request";
+import { Response, sendJson, sendText, setStatus } from "vj-express/response";
+
+mut errorNextCalls = 0;
+
+func hello(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = sendText(res, "hello");
+}
+
+func rejectWithError(req: Request, res: Response, next: func(HttpError) -> void) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    errorNextCalls = errorNextCalls + 1;
+    mut err = createHttpError(429, "rate limited by error-next middleware");
+    err.code = "RATE_LIMITED";
+    next(err);
+}
+
+func inspectError(err: HttpError, req: Request, res: Response) -> void {
+    let _ = req.path;
+    let payload = {
+        status: err.status,
+        code: err.code,
+        message: err.message,
+        errorNextCalls: errorNextCalls,
+    };
+    let _ = sendJson(setStatus(res, err.status), payload);
+}
+
+func buildApp() -> App {
+    let withError = useErrorMiddleware(createApp(), inspectError);
+    let withReject = useMiddlewareWithErrorNext(withError, "/reject", rejectWithError);
+    return getRoute(withReject, "/reject", hello);
+}
+
+func main() -> void {
+    let _ = run(buildApp(), 39230);
+}
+
+main();

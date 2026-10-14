@@ -1,0 +1,9 @@
+// Negative contract: array literal spread requires an array source.
+
+func main() -> void {
+    let notArray = "nope"
+    let merged = [0, ...notArray]
+    return
+}
+
+main()

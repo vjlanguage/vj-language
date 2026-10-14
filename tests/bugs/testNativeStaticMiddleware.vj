@@ -1,0 +1,31 @@
+/// Regression: native static middleware must serve mounted media files.
+
+import fs from "std.fs";
+import string from "std.string";
+import net from "std/net";
+import { createApp } from "vj-express/app";
+import { useMiddleware } from "vj-express/appRoutes";
+import { dispatchRequest } from "vj-express/appServer";
+import { staticMiddleware } from "vj-express/middleware";
+
+func makeHttpEvent(method: string, path: string, body: string, headers: string, serverId: int, connId: int) -> string {
+    return "{\"type\":\"http\",\"method\":\"" + method + "\",\"uri\":\"" + path + "\",\"body\":\"" + body + "\",\"headers\":" + headers + ",\"conn_id\":" + string.str(connId) + ",\"server_id\":" + string.str(serverId) + "}";
+}
+
+func main() -> int {
+    let mediaRoot = "/tmp/vj-native-static-media";
+    let uploadsDir = string.concat(mediaRoot, "/uploads");
+    let _ = fs.mkdir(mediaRoot);
+    let _ = fs.mkdir(uploadsDir);
+    let filePath = string.concat(uploadsDir, "/preview.png");
+    let _ = fs.write(filePath, "png-bytes-for-native-static");
+
+    let app = createApp();
+    let withStatic = useMiddleware(app, "/media", staticMiddleware(mediaRoot));
+
+    let handled = dispatchRequest(withStatic, makeHttpEvent("GET", "/media/uploads/preview.png", "", "{}", 901, 901));
+    assert(handled, "static middleware should handle mounted media GET");
+    assert(net.responseStatus(901, 901) == 200, "mounted media GET should return HTTP 200");
+    assert(net.responseBody(901, 901) == "png-bytes-for-native-static", "mounted media GET should return file bytes");
+    return 0;
+}

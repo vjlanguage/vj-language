@@ -1,0 +1,18 @@
+export {
+    sourceValue as publicValue,
+    ReexportPayload,
+    makePayload,
+    ReexportLimit,
+    ReexportCount,
+    ReexportState,
+    identity
+} from "./reexportContractSource"
+
+export * from "./reexportContractExtra"
+export * as sourceNamespace from "./reexportContractSource"
+
+func localBarrelValue() -> int {
+    return 11
+}
+
+export { localBarrelValue as publicLocalValue }

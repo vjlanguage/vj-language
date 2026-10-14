@@ -1,0 +1,50 @@
+/// P3-01 filesystem resource boundary: closeResult preserves close semantics.
+import fs from "std.fs"
+import { Result } from "std.result"
+
+func main() -> int {
+    let path = fs.tempFileChecked("vj-close-result-", ".tmp")
+    let opened: Result<any, object> = fs.openResult(path, "r+")
+    match opened {
+        Result::Ok(handle) => {
+            let first: Result<bool, object> = fs.closeResult(handle)
+            assert(match first {
+                Result::Ok(closed) => closed,
+                _ => false,
+            }, "open file must close with Result::Ok(true)")
+            let repeated: Result<bool, object> = fs.closeResult(handle)
+            assert(match repeated {
+                Result::Ok(closed) => closed,
+                _ => false,
+            }, "closing an already closed file must remain idempotent")
+        },
+        Result::Err(error) => {
+            assert(false, "temporary file must open before closeResult")
+        },
+        _ => {
+            assert(false, "openResult must produce a Result variant")
+        }
+    }
+
+    let directory = fs.tempDirChecked("vj-close-dir-result-")
+    let openedDirectory: Result<any, object> = fs.openDirResult(directory)
+    match openedDirectory {
+        Result::Ok(handle) => {
+            let closed: Result<bool, object> = fs.closeResult(handle)
+            assert(match closed {
+                Result::Ok(value) => value,
+                _ => false,
+            }, "open directory must close with Result::Ok(true)")
+        },
+        Result::Err(error) => {
+            assert(false, "temporary directory must open before closeResult")
+        },
+        _ => {
+            assert(false, "openDirResult must produce a Result variant")
+        }
+    }
+    assert(fs.deleteChecked(path), "file cleanup must succeed")
+    assert(fs.deleteChecked(directory), "directory cleanup must succeed")
+    print("FS_CLOSE_RESULT_OK")
+    return 0
+}

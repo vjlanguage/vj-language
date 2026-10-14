@@ -1,0 +1,233 @@
+import db from "std.db"
+import { Database, SqlValue } from "std.db"
+import { Header, Request, Response } from "std.http"
+import { JsonField, JsonValue } from "std.jsonValue"
+import json from "std.json"
+import { PathParameter, Route, parameter } from "std.httpRouter"
+import { LoginConfig } from "vjblog/src/api/authLoginRoutes"
+import auth from "vjblog/src/api/authLoginRoutes"
+import blogMarkdown from "vjblog/src/services/replacementMarkdown"
+import strings from "std.string"
+
+const DATABASE_FAILURE_MARKER: string = "__VJ_PAGE_MUTATION_DATABASE_FAILURE__"
+const MAX_SAFE_INTEGER: int = 9007199254740991
+
+struct PageForm {
+    title: string,
+    slug: string,
+    excerpt: string,
+    bodySource: string,
+    status: string,
+    showInNav: int,
+    navOrder: int,
+    navLabel: string,
+    coverMediaId: int,
+    seoTitle: string,
+    seoDescription: string,
+}
+
+func jsonString(key: string, value: string) -> JsonField {
+    return JsonField { key: key, value: JsonValue::String(value) }
+}
+
+func response(status: int, value: JsonValue) -> Response {
+    return Response {
+        status: status,
+        headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
+        body: json.stringifyValue(value),
+    }
+}
+
+func errorResponse(status: int, code: string, message: string) -> Response {
+    return response(status, JsonValue::Object([jsonString("error", code), jsonString("message", message)]))
+}
+
+func isObject(value: JsonValue) -> bool {
+    match value {
+        JsonValue::Object(_) => { return true; }
+        _ => { return false; }
+    }
+}
+
+func bodyString(value: JsonValue, key: string) -> string {
+    match value {
+        JsonValue::Object(fields) => {
+            for field in fields {
+                if field.key == key {
+                    match field.value {
+                        JsonValue::String(text) => { return text; }
+                        _ => { return ""; }
+                    }
+                }
+            }
+            return ""
+        }
+        _ => { return "" }
+    }
+}
+
+func safeInteger(rawValue: string) -> int {
+    let raw = strings.trim(rawValue)
+    if raw == "" { return -1; }
+    mut result = 0
+    mut index = 0
+    while index < strings.len(raw) {
+        let digit = strings.indexOf("0123456789", strings.substring(raw, index, index + 1))
+        if digit < 0 || result > MAX_SAFE_INTEGER / 10 ||
+            (result == MAX_SAFE_INTEGER / 10 && digit > MAX_SAFE_INTEGER - (MAX_SAFE_INTEGER / 10) * 10) {
+            return -1
+        }
+        result = result * 10 + digit
+        index = index + 1
+    }
+    return result
+}
+
+func routeId(raw: string) -> int {
+    let id = safeInteger(raw)
+    if id <= 0 { return 0; }
+    return id
+}
+
+func pageForm(body: JsonValue) -> PageForm {
+    let navOrderValue = safeInteger(bodyString(body, "nav_order"))
+    mut navOrder = 0
+    if navOrderValue >= 0 { navOrder = navOrderValue; }
+    let coverText = strings.trim(bodyString(body, "cover_media_id"))
+    mut coverId = 0
+    if coverText != "" {
+        coverId = safeInteger(coverText)
+        if coverId < 0 { coverId = -1; }
+    }
+    let rawStatus = strings.trim(bodyString(body, "status"))
+    mut status = "draft"
+    if rawStatus == "draft" || rawStatus == "published" { status = rawStatus; }
+    mut showInNav = 0
+    if bodyString(body, "show_in_nav") == "1" { showInNav = 1; }
+    return PageForm {
+        title: strings.trim(bodyString(body, "title")),
+        slug: strings.trim(bodyString(body, "slug")),
+        excerpt: bodyString(body, "excerpt"),
+        bodySource: bodyString(body, "body_source"),
+        status: status,
+        showInNav: showInNav,
+        navOrder: navOrder,
+        navLabel: strings.trim(bodyString(body, "nav_label")),
+        coverMediaId: coverId,
+        seoTitle: bodyString(body, "seo_title"),
+        seoDescription: bodyString(body, "seo_description"),
+    }
+}
+
+func sqlText(value: SqlValue) -> string {
+    match value {
+        SqlValue::String(text) => { return text; }
+        SqlValue::Integer(number) => { return strings.fromInt(number); }
+        _ => { return ""; }
+    }
+}
+
+func failed(rows: [[SqlValue]]) -> bool {
+    return rows.length > 0 && rows[0].length > 0 && sqlText(rows[0][0]) == DATABASE_FAILURE_MARKER
+}
+
+func pagePayload(row: [SqlValue]) -> JsonValue {
+    return JsonValue::Object([
+        jsonString("id", sqlText(row[0])),
+        jsonString("slug", sqlText(row[1])),
+        jsonString("status", sqlText(row[2])),
+    ])
+}
+
+func invalidBody(request: Request) -> bool {
+    return !json.isValid(request.body) || !isObject(json.parseValue(request.body))
+}
+
+async func createPage(database: Database, config: LoginConfig, request: Request) -> Response {
+    let checked = await auth.authenticate(database, config, request)
+    if checked.status != 200 { return checked; }
+    if invalidBody(request) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
+    let form = pageForm(json.parseValue(request.body))
+    if form.title == "" { return errorResponse(400, "validation_error", "Title is required."); }
+    if form.slug == "" { return errorResponse(400, "validation_error", "Slug is required."); }
+    let duplicates = await db.queryOrNull(database, "SELECT id FROM pages WHERE slug = ? LIMIT 1", [SqlValue::String(form.slug)])
+    let checkedDuplicates = duplicates ?? [[SqlValue::String(DATABASE_FAILURE_MARKER)]]
+    if failed(checkedDuplicates) { return errorResponse(500, "internal_error", "The page could not be created."); }
+    if checkedDuplicates.length > 0 { return errorResponse(400, "validation_error", "Slug already in use."); }
+    let created = await db.queryOrNull(database,
+        "INSERT INTO pages (title, slug, excerpt, body_source, body_html, status, show_in_nav, nav_order, nav_label, cover_media_id, seo_title, seo_description, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id, slug, status",
+        [SqlValue::String(form.title), SqlValue::String(form.slug), SqlValue::String(form.excerpt),
+         SqlValue::String(form.bodySource), SqlValue::String(blogMarkdown.renderBodyHtml(form.bodySource)),
+         SqlValue::String(form.status), SqlValue::Integer(form.showInNav), SqlValue::Integer(form.navOrder),
+         SqlValue::String(form.navLabel), SqlValue::Integer(form.coverMediaId), SqlValue::String(form.seoTitle),
+         SqlValue::String(form.seoDescription)])
+    let checkedCreated = created ?? []
+    if checkedCreated.length == 0 || checkedCreated[0].length < 3 {
+        return errorResponse(500, "internal_error", "The page could not be created.")
+    }
+    return response(201, JsonValue::Object([JsonField { key: "page", value: pagePayload(checkedCreated[0]) }]))
+}
+
+async func updatePage(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
+    let checked = await auth.authenticate(database, config, request)
+    if checked.status != 200 { return checked; }
+    let id = routeId(parameter(parameters, "id"))
+    mut existing: [[SqlValue]] = []
+    if id > 0 {
+        existing = await db.queryOrNull(database, "SELECT id FROM pages WHERE id = ? LIMIT 1", [SqlValue::Integer(id)]) ?? [[SqlValue::String(DATABASE_FAILURE_MARKER)]]
+    }
+    if failed(existing) { return errorResponse(500, "internal_error", "The page could not be updated."); }
+    if existing.length == 0 { return errorResponse(404, "not_found", "Page not found."); }
+    if invalidBody(request) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
+    let form = pageForm(json.parseValue(request.body))
+    if form.title == "" { return errorResponse(400, "validation_error", "Title is required."); }
+    if form.slug == "" { return errorResponse(400, "validation_error", "Slug is required."); }
+    let duplicates = await db.queryOrNull(database,
+        "SELECT id FROM pages WHERE slug = ? AND id != ? LIMIT 1",
+        [SqlValue::String(form.slug), SqlValue::Integer(id)])
+    let checkedDuplicates = duplicates ?? [[SqlValue::String(DATABASE_FAILURE_MARKER)]]
+    if failed(checkedDuplicates) { return errorResponse(500, "internal_error", "The page could not be updated."); }
+    if checkedDuplicates.length > 0 { return errorResponse(400, "validation_error", "Slug already in use."); }
+    let saved = await db.executeOrNull(database,
+        "UPDATE pages SET title = ?, slug = ?, excerpt = ?, body_source = ?, body_html = ?, status = ?, show_in_nav = ?, nav_order = ?, nav_label = ?, cover_media_id = ?, seo_title = ?, seo_description = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        [SqlValue::String(form.title), SqlValue::String(form.slug), SqlValue::String(form.excerpt),
+         SqlValue::String(form.bodySource), SqlValue::String(blogMarkdown.renderBodyHtml(form.bodySource)),
+         SqlValue::String(form.status), SqlValue::Integer(form.showInNav), SqlValue::Integer(form.navOrder),
+         SqlValue::String(form.navLabel), SqlValue::Integer(form.coverMediaId), SqlValue::String(form.seoTitle),
+         SqlValue::String(form.seoDescription), SqlValue::Integer(id)])
+    let checkedSaved = saved ?? -1
+    if checkedSaved < 0 { return errorResponse(500, "internal_error", "The page could not be updated."); }
+    let page = await db.queryOrNull(database, "SELECT id, slug, status FROM pages WHERE id = ?", [SqlValue::Integer(id)])
+    let checkedPage = page ?? []
+    if checkedPage.length == 0 || checkedPage[0].length < 3 {
+        return errorResponse(500, "internal_error", "The updated page could not be loaded.")
+    }
+    return response(200, JsonValue::Object([JsonField { key: "page", value: pagePayload(checkedPage[0]) }]))
+}
+
+async func deletePage(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
+    let checked = await auth.authenticate(database, config, request)
+    if checked.status != 200 { return checked; }
+    let id = routeId(parameter(parameters, "id"))
+    mut existing: [[SqlValue]] = []
+    if id > 0 {
+        existing = await db.queryOrNull(database, "SELECT id FROM pages WHERE id = ? LIMIT 1", [SqlValue::Integer(id)]) ?? [[SqlValue::String(DATABASE_FAILURE_MARKER)]]
+    }
+    if failed(existing) { return errorResponse(500, "internal_error", "The page could not be deleted."); }
+    if existing.length == 0 { return errorResponse(404, "not_found", "Page not found."); }
+    let deleted = await db.executeOrNull(database, "DELETE FROM pages WHERE id = ?", [SqlValue::Integer(id)])
+    let checkedDeleted = deleted ?? -1
+    if checkedDeleted < 0 { return errorResponse(500, "internal_error", "The page could not be deleted."); }
+    return response(200, JsonValue::Object([
+        JsonField { key: "ok", value: JsonValue::Bool(true) }, jsonString("id", strings.fromInt(id)),
+    ]))
+}
+
+/// Register the static-page mutation endpoints against typed HTTP and SQLite owners.
+export func pageMutationRoutes(database: Database, config: LoginConfig) -> [Route] {
+    return [
+        Route { method: "POST", pattern: "/api/v1/admin/pages", handler: (request: Request, _parameters: [PathParameter]) => createPage(database, config, request) },
+        Route { method: "PATCH", pattern: "/api/v1/admin/pages/:id", handler: (request: Request, parameters: [PathParameter]) => updatePage(database, config, request, parameters) },
+        Route { method: "DELETE", pattern: "/api/v1/admin/pages/:id", handler: (request: Request, parameters: [PathParameter]) => deletePage(database, config, request, parameters) },
+    ]
+}

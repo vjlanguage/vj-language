@@ -1,0 +1,37 @@
+/// Debug test: struct with function field, cross-module
+
+// Simple version like tiny_router but in its own module
+export struct Data {
+    name: string,
+    callback: func(int) -> int
+}
+
+export struct Container {
+    data: Data,
+    count: int
+}
+
+export func makeData(name: string, cb: func(int) -> int) -> Data {
+    return Data { name: name, callback: cb };
+}
+
+export func makeContainer(data: Data) -> Container {
+    return Container { data: data, count: 1 };
+}
+
+// Direct access version
+export func callDataCallback(data: Data, x: int) -> int {
+    return data.callback(x);
+}
+
+// Nested access version - access via container.data.callback
+export func callContainerCallback(cont: Container, x: int) -> int {
+    // Direct chain
+    return cont.data.callback(x);
+}
+
+// Nested access via intermediate variable
+export func callContainerCallbackV2(cont: Container, x: int) -> int {
+    let d = cont.data;
+    return d.callback(x);
+}

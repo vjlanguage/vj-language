@@ -1,0 +1,12 @@
+struct TypedValue {
+    value: string,
+    enabled: bool,
+}
+
+func main() -> int {
+    let managed: object = {value: "native-string", enabled: true};
+    let typed = TypedValue {value: managed.value, enabled: managed.enabled};
+    assert(typed.value == "native-string", "managed string field must be unboxed for typed native aggregate");
+    assert(typed.enabled, "managed boolean field must be unboxed for typed native aggregate");
+    return 0;
+}

@@ -1,0 +1,60 @@
+/// LT-017.5: NanoID / UUID v4 public string shape contract.
+
+import crypto from "std/crypto";
+import string from "std/string";
+
+const NANOID_ALPHABET: string =
+    "useandom-26T198340PX75pxJACKVERYMINDBUSHWOLF_GQZbfghjklqvwyzrict";
+
+func isHexLower(ch: string) -> bool {
+    return string.indexOf("0123456789abcdef", ch) >= 0;
+}
+
+func assertNanoidShape(id: string) {
+    assert(string.len(id) == 21, "nanoid length is 21");
+    for (let mut i = 0; i < 21; i = i + 1) {
+        let ch = string.substring(id, i, i + 1);
+        assert(string.indexOf(NANOID_ALPHABET, ch) >= 0, "nanoid alphabet");
+    }
+}
+
+func assertUuidV4Shape(id: string) {
+    assert(string.len(id) == 36, "uuid length is 36");
+    assert(id == string.toLower(id), "uuid is lowercase");
+    assert(string.substring(id, 8, 9) == "-", "uuid hyphen 8");
+    assert(string.substring(id, 13, 14) == "-", "uuid hyphen 13");
+    assert(string.substring(id, 18, 19) == "-", "uuid hyphen 18");
+    assert(string.substring(id, 23, 24) == "-", "uuid hyphen 23");
+    assert(string.substring(id, 14, 15) == "4", "uuid version nibble");
+
+    for (let mut i = 0; i < 36; i = i + 1) {
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            continue;
+        }
+        let ch = string.substring(id, i, i + 1);
+        assert(isHexLower(ch), "uuid hex nibble");
+    }
+
+    // RFC variant: clock_seq_hi_and_reserved high bits are 10xx → char in 8..b
+    let variant = string.substring(id, 19, 20);
+    assert(
+        variant == "8" || variant == "9" || variant == "a" || variant == "b",
+        "uuid variant nibble"
+    );
+}
+
+func main() -> int {
+    let nano1 = crypto.nanoid();
+    let nano2 = crypto.nanoid();
+    assertNanoidShape(nano1);
+    assertNanoidShape(nano2);
+    assert(nano1 != nano2, "successive nanoids differ");
+
+    let uuid1 = crypto.uuid();
+    let uuid2 = crypto.uuid();
+    assertUuidV4Shape(uuid1);
+    assertUuidV4Shape(uuid2);
+    assert(uuid1 != uuid2, "successive uuids differ");
+
+    return 0;
+}

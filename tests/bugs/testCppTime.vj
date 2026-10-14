@@ -1,0 +1,39 @@
+/// Regression: the legacy std/time surface should remain usable without the
+/// old debug-only smoke harness.
+
+import time from "std/time";
+
+func main() -> int {
+    let now = time.now();
+    let formatted = time.format(now, "%Y-%m-%d %H:%M:%S");
+    let yearS = time.format(now, "%Y");
+    let monthS = time.format(now, "%m");
+    let dayS = time.format(now, "%d");
+    let hourS = time.format(now, "%H");
+    let minuteS = time.format(now, "%M");
+    let secondS = time.format(now, "%S");
+
+    assert(len(formatted) > 0,
+        "time.format should return a non-empty formatted timestamp");
+    assert(len(yearS) == 4,
+        "year formatting should produce a four-digit year");
+    assert(len(monthS) == 2,
+        "month formatting should produce a two-digit month");
+    assert(len(dayS) == 2,
+        "day formatting should produce a two-digit day");
+    assert(len(hourS) == 2,
+        "hour formatting should produce a two-digit hour");
+    assert(len(minuteS) == 2,
+        "minute formatting should produce a two-digit minute");
+    assert(len(secondS) == 2,
+        "second formatting should produce a two-digit second");
+    assert(now >= 0,
+        "time.now should stay non-negative");
+
+    let parsed = time.parse("2025-01-01", "%Y-%m-%d");
+    assert(parsed > 0,
+        "time.parse should parse a canonical date string");
+    time.sleep(1);
+
+    return 0;
+}

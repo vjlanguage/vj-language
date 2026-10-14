@@ -1,0 +1,1115 @@
+/// Standard library JSON module
+/// Provides JSON parsing and serialization (powered by yyjson).
+/// For open-object CRUD (`set`/`get`/`keys`), prefer `std.object`.
+
+import arrays from "std.array";
+import string from "std.string";
+
+/// Parse a JSON string, returning the normalized representation
+/// Returns empty string if invalid JSON
+/// Example: json.parse('{"name":"VJ"}') -> '{"name":"VJ"}'
+export func parse(json: string) -> string {
+    return _json_parse(json)
+}
+
+/// Stringify a JSON/VJ value to compact form (no whitespace).
+/// String inputs retain the legacy JSON-document behavior.
+/// Example: json.stringify({ x: 1, y: 2 }) -> '{"x":1,"y":2}'
+export func stringify(obj: any) -> string {
+    if isStringValue(obj) {
+        return _json_stringify(text(obj))
+    }
+    return stringifyValue(obj)
+}
+
+/// Pretty print JSON with indentation
+/// Example: json.pretty('{"a":1}') -> '{\n\t"a":\t1\n}'
+export func pretty(json: string) -> string {
+    return _json_pretty(json)
+}
+
+/// Validate if a string is valid JSON
+/// Example: json.isValid('{"a":1}') -> true
+export func isValid(json: string) -> bool {
+    return _json_is_valid(json)
+}
+
+export struct StringField {
+    key: string,
+    value: string
+}
+
+/// Get a value at a path from a JSON string
+/// Supports dot notation and array indices: "key", "key.sub", "arr[0]"
+/// Returns the value as a string (strings unquoted, others as JSON)
+/// Example: json.get('{"a":{"b":1}}', "a.b") -> "1"
+/// Missing paths and JSON null return the text null (see getText for forms).
+export func get(obj: string, path: string) -> string {
+    return _json_get(obj, path)
+}
+
+/// Read an integer from a serialized JSON object.
+export func getInt(obj: string, path: string) -> int {
+    return _json_get_int(obj, path)
+}
+
+/// Set a value at a key in a JSON object
+/// Returns the modified JSON string
+/// Example: json.set('{"a":1}', "b", "2") -> '{"a":1,"b":2}'
+export func set(obj: string, key: string, value: string) -> string {
+    return _json_set(obj, key, value)
+}
+
+/// Check if a key/path exists in a JSON object
+/// Example: json.has('{"a":1}', "a") -> true
+export func has(obj: string, key: string) -> bool {
+    return _json_has(obj, key)
+}
+
+/// Get all keys of a JSON object as a JSON array string
+/// Example: json.keys('{"a":1,"b":2}') -> '["a","b"]'
+export func keys(obj: string) -> string {
+    return _json_keys(obj)
+}
+
+/// Get all values of a JSON object as a JSON array string
+/// Example: json.values('{"a":1,"b":2}') -> '[1,2]'
+export func values(obj: string) -> string {
+    return _json_values(obj)
+}
+
+/// Remove a key from a JSON object
+/// Returns the modified JSON string
+/// Example: json.remove('{"a":1,"b":2}', "a") -> '{"b":2}'
+export func remove(obj: string, key: string) -> string {
+    return _json_remove(obj, key)
+}
+
+/// Get the number of items in a JSON array or object
+/// Example: json.length('[1,2,3]') -> 3
+export func length(json: string) -> int {
+    return _json_length(json)
+}
+
+/// Get the type of a JSON value
+/// Returns: "object", "array", "string", "number", "boolean", "null", or "invalid"
+/// Example: json.typeOf('{"a":1}') -> "object"
+export func typeOf(json: string) -> string {
+    return _json_type(json)
+}
+
+/// Merge two JSON objects (second overrides first for duplicate keys)
+/// Example: json.merge('{"a":1}', '{"b":2}') -> '{"a":1,"b":2}'
+export func merge(a: string, b: string) -> string {
+    return _json_merge(a, b)
+}
+
+/// Get an item from a JSON array by index
+/// Example: json.arrayGet('[10,20,30]', 1) -> "20"
+export func arrayGet(arr: string, index: int) -> string {
+    return _json_array_get(arr, index)
+}
+
+/// Returns true when a serialized JSON string array contains the given text
+/// item. Invalid arrays and out-of-bounds traversal terminate as false.
+export func stringJsonArrayContains(arr: string, value: string) -> bool {
+    mut i = 0;
+    while true {
+        let current = _json_array_get(arr, i);
+        if current == nullString() {
+            return false;
+        }
+        if current == value {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+/// Push a value onto a JSON array
+/// Returns the modified JSON array string
+/// Example: json.arrayPush('[1,2]', "3") -> '[1,2,3]'
+export func arrayPush(arr: string, value: string) -> string {
+    return _json_array_push(arr, value)
+}
+
+/// Set a value at a JSON array index.
+/// Replaces existing entries, appends at length, and fills gaps with null.
+/// Example: json.arraySet('[1,2]', 4, "9") -> '[1,2,null,null,9]'
+export func arraySet(arr: string, index: int, value: string) -> string {
+    return _json_array_set(arr, index, value)
+}
+
+/// Parse a JSON string into native VJ values.
+/// Objects become native JSON handles, arrays become VJ arrays, and primitives
+/// become their corresponding VJ values.
+export func parseValue(json: string) -> any {
+    return _json_parse_value(json)
+}
+
+/// Returns true when the string is valid JSON for `parseValue(...)`.
+export func canParse(raw_json: string) -> bool {
+    return isValid(raw_json);
+}
+
+/// Returns true when a raw JSON ingress string should be treated as empty input
+/// by the native JSON parsing helpers.
+export func isEmptyJsonInput(raw_json: string) -> bool {
+    return string.len(raw_json) == 0 || raw_json == nullString();
+}
+
+/// Canonical serialized JSON null text.
+export func nullString() -> string {
+    return "null";
+}
+
+/// Get a path as human/form display text from serialized JSON.
+/// Missing keys and JSON null become empty string so templates do not render null.
+export func getText(obj: string, path: string) -> string {
+    mut value = _json_get(obj, path);
+    if value == "null" {
+        return "";
+    }
+    return value;
+}
+
+/// Canonical serialized empty JSON object text.
+export func emptyObjectString() -> string {
+    return "{}";
+}
+
+/// Canonical serialized empty JSON array text.
+export func emptyArrayString() -> string {
+    return "[]";
+}
+
+/// Canonical serialized text for a native JSON object value.
+export func objectString() -> string {
+    return stringifyValue(object());
+}
+
+/// Backward-compatible alias for the older internal-facing name.
+/// Canonical serialized text for a native JSON array value.
+export func arrayString() -> string {
+    return stringifyValue(array());
+}
+
+/// Returns true when a serialized JSON object text has no fields after
+/// normalization.
+export func stringJsonObjectHasEntries(raw_json: string) -> bool {
+    return objectKeyCount(parseObject(raw_json)) > 0;
+}
+
+/// Returns true when a serialized JSON array text has at least one element
+/// after normalization.
+export func stringJsonArrayHasEntries(raw_json: string) -> bool {
+    return len(parseArray(raw_json)) > 0;
+}
+
+/// Parse a JSON string into a native value when valid; otherwise keep the
+/// original string unchanged. Useful for loose ingress paths that accept either
+/// raw text or embedded JSON payloads.
+export func parseLoose(raw_json: string) -> any {
+    if !canParse(raw_json) {
+        return raw_json;
+    }
+    return parseValue(raw_json);
+}
+
+/// Normalize a loose ingress value into a stable JSON/VJ value.
+/// - null stays null
+/// - string values are parsed as JSON when valid, otherwise kept as-is
+/// - native JSON values are deep-cloned
+/// - other VJ values pass through unchanged
+export func normalizeLooseValue(value: any) -> any {
+    if isNullValue(value) {
+        return null;
+    }
+    if isStringValue(value) {
+        return parseLoose(text(value));
+    }
+    if isNativeJson(value) {
+        return clone(value);
+    }
+    return value;
+}
+
+/// Normalize a valid JSON document string into canonical compact JSON text.
+/// Invalid JSON ingress returns the empty string.
+export func normalizeJsonText(raw_json: string) -> string {
+    if !canParse(raw_json) {
+        return "";
+    }
+    return stringifyValue(parseValue(raw_json));
+}
+
+/// Narrow any value to an open `object`.
+/// Non-object values become a new empty object.
+export func asObject(value: any) -> object {
+    return _json_as_object(value)
+}
+
+/// Narrow a dynamic array-shaped value to a VJ `[any]` handle.
+/// Callers that only need length/index access should prefer `arrayLength` /
+/// `arrayGetValue` instead of materializing a VJ array.
+/// Non-array values fail at the runtime-checked `as [any]` site.
+/// This is the sole intentional `as [any]` cast in `std.json`; other helpers
+/// route through `asArray` / annotated empty collectors.
+export func asArray(value: any) -> [any] {
+    return value as [any];
+}
+
+/// Narrow a dynamic array-shaped value to a typed `[object]` collector.
+/// Each element is projected through runtime-checked `asObject`.
+/// Prefer this over `value as [object]` so array element identity stays honest.
+export func asObjectArray(value: any) -> [object] {
+    let items = asArray(value);
+    mut out: [object] = [];
+    mut i = 0;
+    while i < arrays.len(items) {
+        out = arrays.push(out, asObject(arrays.getAt(items, i)));
+        i = i + 1;
+    }
+    return out;
+}
+
+func emptyAnyArray() -> [any] {
+    mut empty: [any] = [];
+    return empty;
+}
+
+/// Parse a JSON string into a native JSON object handle.
+/// Invalid JSON, null, and non-object roots return a new empty object.
+export func parseObject(raw_json: string) -> object {
+    if isEmptyJsonInput(raw_json) {
+        return object();
+    }
+    let parsed = parseValue(raw_json);
+    if nodeType(parsed) != "object" {
+        return object();
+    }
+    return asObject(parsed);
+}
+
+/// Normalize an arbitrary value into a native JSON object handle.
+/// - null becomes an empty object
+/// - object-shaped native JSON values are cloned
+/// - string values are parsed through parseObject(...)
+/// - everything else becomes an empty object
+export func normalizeObject(value: any) -> object {
+    let kind = valueType(value);
+    if isNullValue(value) {
+        return object();
+    }
+    if kind == "json" {
+        if nodeType(value) == "object" {
+            return asObject(clone(value));
+        }
+        return object();
+    }
+    if kind == "string" {
+        return parseObject(text(value));
+    }
+    return object();
+}
+
+/// Parse a JSON string into a native/VJ array root.
+/// Invalid JSON, null, and non-array roots return an empty VJ array.
+export func parseArray(raw_json: string) -> [any] {
+    if isEmptyJsonInput(raw_json) {
+        return emptyAnyArray();
+    }
+    let parsed = parseValue(raw_json);
+    if nodeType(parsed) != "array" {
+        return emptyAnyArray();
+    }
+    return asArray(parsed);
+}
+
+/// Parse a JSON string into a typed `[object]` collector.
+/// Invalid JSON, null, and non-array roots return an empty `[object]`.
+export func parseObjectArray(raw_json: string) -> [object] {
+    return asObjectArray(parseArray(raw_json));
+}
+
+/// Deep-clone a native VJ/JSON value so later mutation does not alias the source.
+/// Unsupported callable values and aggregates containing callables return null;
+/// clone never serializes or reconstructs a closure.
+export func clone(value: any) -> any {
+    return _json_clone_value(value)
+}
+
+/// Deep-clone a value and return an open `object` (no call-site `as object`).
+/// Non-object clone results become a new empty object — same honesty as
+/// `mergeObject` / `asObject`, not a soft `any → object` reopen.
+export func cloneObject(value: any) -> object {
+    let cloned = clone(value);
+    if nodeType(cloned) != "object" {
+        return object();
+    }
+    return asObject(cloned);
+}
+
+/// Merge two native JSON object handles into a new native object.
+/// Later keys override earlier ones.
+export func mergeValue(base: any, override_value: any) -> any {
+    return _json_merge_value(base, override_value)
+}
+
+/// Merge two values after normalizing them to JSON objects.
+/// The result is guaranteed to be an object-shaped native JSON value.
+export func mergeObject(base: any, override_value: any) -> object {
+    let merged = mergeValue(normalizeObject(base), normalizeObject(override_value));
+    if nodeType(merged) != "object" {
+        return object();
+    }
+    return asObject(merged);
+}
+
+/// Stringify native VJ values into JSON.
+/// Supports null/bool/number/string, arrays, and native JSON handles.
+export func stringifyValue(value: any) -> string {
+    return _json_stringify_value(value)
+}
+
+/// Convert a native/JSON value into display text.
+/// String values stay unquoted; other values are serialized with
+/// `stringifyValue(...)`.
+export func text(value: any) -> string {
+    if nodeType(value) == "string" {
+        return _json_text_value(value);
+    }
+    return stringifyValue(value);
+}
+
+/// Convert a value into canonical JSON document text.
+/// - native objects/arrays/primitives are serialized with `stringifyValue(...)`
+/// - string values that already contain valid JSON are parsed and re-stringified
+///   so loose ingress can collapse onto one canonical JSON text contract
+/// - ordinary non-JSON strings are serialized as JSON strings
+export func canonicalText(value: any) -> string {
+    if isStringValue(value) {
+        let raw = text(value);
+        if canParse(raw) {
+            return stringifyValue(parseValue(raw));
+        }
+    }
+    return stringifyValue(value);
+}
+
+/// Create an empty native JSON object handle.
+export func object() -> object {
+    return _json_object_new_value()
+}
+
+/// Create an empty native JSON array handle.
+export func array() -> object {
+    return _json_array_new_value()
+}
+
+/// Get the runtime JSON-facing type of a native value.
+export func valueType(value: any) -> string {
+    return _json_value_type(value)
+}
+
+/// Get the effective JSON node kind of a native value.
+/// For JSON handles this returns the wrapped node kind directly.
+/// For plain VJ values it returns the JSON-compatible kind they map to.
+/// Returns: "object", "array", "string", "number", "boolean", "null", or "invalid"
+export func nodeType(value: any) -> string {
+    return _json_node_type(value)
+}
+
+/// Returns true when the value is the JSON/VJ null value.
+export func isNullValue(value: any) -> bool {
+    return valueType(value) == "null";
+}
+
+/// Returns true when the value is present (anything except JSON/VJ null).
+export func hasValue(value: any) -> bool {
+    return !isNullValue(value);
+}
+
+/// Returns true when the value is a native JSON wrapper/handle value.
+export func isNativeJson(value: any) -> bool {
+    return valueType(value) == "json";
+}
+
+/// Returns true when the effective JSON-compatible kind is string.
+export func isStringValue(value: any) -> bool {
+    return nodeType(value) == "string";
+}
+
+/// Returns true when the value is a string with non-empty text content.
+export func hasTextValue(value: any) -> bool {
+    return isStringValue(value) && string.len(text(value)) > 0;
+}
+
+/// Returns true when the effective JSON-compatible kind is number.
+export func isNumberValue(value: any) -> bool {
+    return nodeType(value) == "number";
+}
+
+/// Returns true when the effective JSON-compatible kind is boolean.
+export func isBooleanValue(value: any) -> bool {
+    return nodeType(value) == "boolean";
+}
+
+/// Returns true when the effective JSON-compatible kind is object.
+export func isObjectValue(value: any) -> bool {
+    return nodeType(value) == "object";
+}
+
+/// Returns true when the effective JSON-compatible kind is array.
+export func isArrayValue(value: any) -> bool {
+    return nodeType(value) == "array";
+}
+
+/// Returns true when the value is a native JSON object handle.
+export func isJsonObject(value: any) -> bool {
+    return _json_node_type(value) == "object"
+}
+
+/// Returns true when the value is a native JSON array handle.
+export func isJsonArray(value: any) -> bool {
+    return _json_node_type(value) == "array"
+}
+
+/// Set an object field on a native JSON object handle.
+export func objectSet(obj: any, key: string, value: any) -> bool {
+    return _json_object_set_value(obj, key, value)
+}
+
+/// Get an object field from a native JSON object handle.
+export func objectGet(obj: any, key: string) -> any {
+    return _json_object_get_value(obj, key)
+}
+
+/// Get a string field from a native JSON object handle.
+/// Missing fields and non-string values return the empty string.
+export func objectGetString(obj: any, key: string) -> string {
+    return _json_object_get_string(obj, key)
+}
+
+/// Get a string field from a native JSON object handle with a caller-provided
+/// fallback.
+export func objectGetStringDefault(obj: any, key: string, default_value: string) -> string {
+    return _json_object_get_string_default(obj, key, default_value)
+}
+
+/// Safely read a string field from a maybe-object value.
+/// Non-object roots, missing fields, and non-string values return the empty string.
+export func readObjectString(value: any, key: string) -> string {
+    if nodeType(value) != "object" {
+        return "";
+    }
+    return objectGetString(value, key);
+}
+
+/// Safely read a string field from a maybe-object value with a fallback default.
+/// Missing fields, non-string values, and non-object roots return default_value.
+export func readObjectStringDefault(value: any, key: string, default_value: string) -> string {
+    if !hasObjectField(value, key) {
+        return default_value;
+    }
+    return objectGetString(value, key);
+}
+
+/// Get an integer field from a native JSON object handle.
+/// Missing fields and non-number values return 0.
+export func objectGetInt(obj: any, key: string) -> int {
+    return _json_object_get_int(obj, key)
+}
+
+/// Get an integer field from a native JSON object handle with a caller-provided
+/// fallback.
+export func objectGetIntDefault(obj: any, key: string, default_value: int) -> int {
+    let value = objectGet(obj, key);
+    if nodeType(value) != "number" {
+        return default_value;
+    }
+    return objectGetInt(obj, key);
+}
+
+/// Get an integer field whose key is the two supplied strings joined by one
+/// space, without materializing that composite key in the VJ heap.
+/// Missing fields and non-number values return default_value.
+export func objectGetIntPairDefault(obj: any, first: string, second: string,
+                                    defaultValue: int) -> int {
+    return _json_object_get_int_pair_default(obj, first, second, defaultValue);
+}
+
+func parseDigitsToInt(raw: string) -> int {
+    let trimmed = string.trim(raw);
+    if string.len(trimmed) == 0 {
+        return 0;
+    }
+    let digits = "0123456789";
+    mut parsed = 0;
+    mut i = 0;
+    while i < string.len(trimmed) {
+        let ch = string.substring(trimmed, i, i + 1);
+        let digit = string.indexOf(digits, ch);
+        if digit < 0 {
+            return 0;
+        }
+        parsed = parsed * 10 + digit;
+        i = i + 1;
+    }
+    return parsed;
+}
+
+/// Safely read an integer field from a maybe-object value.
+/// Non-object roots and missing fields return 0. Numeric JSON values and
+/// digit-only strings (common for DB-backed ids) are accepted.
+export func readObjectInt(value: any, key: string) -> int {
+    if nodeType(value) != "object" {
+        return 0;
+    }
+    let field = objectGet(value, key);
+    let kind = nodeType(field);
+    if kind == "number" {
+        return objectGetInt(value, key);
+    }
+    if kind == "string" {
+        return parseDigitsToInt(objectGetString(value, key));
+    }
+    return 0;
+}
+
+/// Safely read an integer field from a maybe-object value with a fallback default.
+/// Missing fields, non-numeric values, and non-object roots return default_value.
+/// Digit-only strings are accepted the same way as readObjectInt.
+export func readObjectIntDefault(value: any, key: string, default_value: int) -> int {
+    if !hasObjectField(value, key) {
+        return default_value;
+    }
+    let field = objectGet(value, key);
+    let kind = nodeType(field);
+    if kind == "number" {
+        return objectGetInt(value, key);
+    }
+    if kind == "string" {
+        let parsed = parseDigitsToInt(objectGetString(value, key));
+        if parsed == 0 && objectGetString(value, key) != "0" {
+            return default_value;
+        }
+        return parsed;
+    }
+    return default_value;
+}
+
+/// Get a boolean field from a native JSON object handle.
+/// Missing fields and non-boolean values return false.
+export func objectGetBool(obj: any, key: string) -> bool {
+    return _json_object_get_bool(obj, key)
+}
+
+/// Get a boolean field from a native JSON object handle with a caller-provided
+/// fallback.
+export func objectGetBoolDefault(obj: any, key: string, default_value: bool) -> bool {
+    let value = objectGet(obj, key);
+    if nodeType(value) != "boolean" {
+        return default_value;
+    }
+    return objectGetBool(obj, key);
+}
+
+/// Safely read a boolean field from a maybe-object value.
+/// Non-object roots, missing fields, and non-boolean values return false.
+export func readObjectBool(value: any, key: string) -> bool {
+    if nodeType(value) != "object" {
+        return false;
+    }
+    return objectGetBool(value, key);
+}
+
+/// Safely read a boolean field from a maybe-object value with a fallback default.
+/// Missing fields, non-boolean values, and non-object roots return default_value.
+export func readObjectBoolDefault(value: any, key: string, default_value: bool) -> bool {
+    if !hasObjectField(value, key) {
+        return default_value;
+    }
+    return objectGetBool(value, key);
+}
+
+/// Safely read any field from a maybe-object value.
+/// Non-object roots and missing fields return null.
+export func readObject(value: any, key: string) -> any {
+    if !hasObjectField(value, key) {
+        return null;
+    }
+    return objectGet(value, key);
+}
+
+/// Safely read any field from a maybe-object value with a caller-provided
+/// fallback.
+export func readObjectDefault(value: any, key: string, default_value: any) -> any {
+    if !hasObjectField(value, key) {
+        return default_value;
+    }
+    return objectGet(value, key);
+}
+
+/// Safely read an object field as display text.
+/// Missing fields and non-object roots return the empty string.
+/// String fields stay unquoted; other JSON-compatible fields stringify.
+export func readObjectText(value: any, key: string) -> string {
+    return _json_object_get_text(value, key);
+}
+
+/// Read an object field as text using ASCII case-insensitive key matching.
+/// Exact keys keep precedence; missing fields return the empty string.
+export func readObjectTextInsensitive(value: any, key: string) -> string {
+    return _json_object_get_text_insensitive(value, key);
+}
+
+/// Safely read an object field as display text with a fallback default.
+export func readObjectTextDefault(value: any, key: string, default_value: string) -> string {
+    if !hasObjectField(value, key) {
+        return default_value;
+    }
+    return text(objectGet(value, key));
+}
+
+/// Get an object field from a native JSON object handle.
+/// Missing fields and non-object values return a new empty object.
+export func objectGetObject(obj: any, key: string) -> object {
+    return _json_object_get_object(obj, key)
+}
+
+/// Safely read an object field from a maybe-object value.
+/// Non-object roots, missing fields, and non-object values return a new empty object.
+export func readObjectObject(value: any, key: string) -> object {
+    if nodeType(value) != "object" {
+        return object();
+    }
+    return objectGetObject(value, key);
+}
+
+/// Safely read an object field from a maybe-object value with a caller-provided
+/// fallback object.
+export func readObjectObjectDefault(value: any, key: string, default_value: object) -> object {
+    if !hasObjectField(value, key) {
+        return default_value;
+    }
+    let found = objectGet(value, key);
+    if nodeType(found) != "object" {
+        return default_value;
+    }
+    return asObject(found);
+}
+
+/// Get an array field from a native JSON object handle.
+/// Missing fields and non-array values return an empty VJ array.
+export func objectGetArray(obj: any, key: string) -> [any] {
+    return _json_object_get_array(obj, key)
+}
+
+/// Get an object-element array field from a native JSON object handle.
+/// Missing fields and non-array values return an empty `[object]`.
+/// Prefer this over `asObjectArray(objectGetArray(...))` at call sites that
+/// already know the field is an object-bag list (template AST children, etc.).
+export func objectGetObjectArray(obj: any, key: string) -> [object] {
+    return asObjectArray(objectGetArray(obj, key));
+}
+
+/// Safely read an array field from a maybe-object value.
+/// Non-object roots, missing fields, and non-array values return an empty VJ array.
+export func readObjectArray(value: any, key: string) -> [any] {
+    if nodeType(value) != "object" {
+        return emptyAnyArray();
+    }
+    return objectGetArray(value, key);
+}
+
+/// Safely read an object-element array field from a maybe-object value.
+export func readObjectObjectArray(value: any, key: string) -> [object] {
+    return asObjectArray(readObjectArray(value, key));
+}
+
+/// Safely read an array field from a maybe-object value with a caller-provided
+/// fallback array.
+export func readObjectArrayDefault(value: any, key: string, default_value: [any]) -> [any] {
+    if !hasObjectField(value, key) {
+        return default_value;
+    }
+    let found = objectGet(value, key);
+    if nodeType(found) != "array" {
+        return default_value;
+    }
+    return asArray(found);
+}
+
+/// List object keys from a native JSON object handle as a typed string array.
+export func objectKeys(obj: any) -> [string] {
+    return _json_object_keys_value(obj);
+}
+
+/// Count object keys from a native JSON object handle.
+export func objectKeyCount(obj: any) -> int {
+    return _json_object_key_count(obj);
+}
+
+/// Read all object fields as a typed `[StringField]` view.
+/// Non-object roots return an empty array. Non-string field values are coerced
+/// through `stringifyValue(...)` so callers get a stable textual projection.
+export func objectStringFields(value: any) -> [StringField] {
+    if nodeType(value) != "object" {
+        mut empty: [StringField] = [];
+        return empty;
+    }
+
+    mut keys = objectKeys(value);
+    mut fields: [StringField] = [];
+    mut i = 0;
+    while i < len(keys) {
+        let key = arrays.getAt(keys, i);
+        fields = arrays.push(fields, StringField {
+            key: key,
+            value: readObjectText(value, key)
+        });
+        i = i + 1;
+    }
+    return fields;
+}
+
+/// Normalize a native/VJ array-like JSON value into a typed string array.
+/// String items stay unchanged; other items stringify into JSON text.
+/// Non-array roots return an empty string array.
+export func stringArray(value: any) -> [string] {
+    if nodeType(value) != "array" {
+        mut empty: [string] = [];
+        return empty;
+    }
+
+    mut items: [string] = [];
+    mut i = 0;
+    let n = arrayLength(value);
+    while i < n {
+        mut item = arrayGetValue(value, i);
+        if nodeType(item) == "string" {
+            items = arrays.push(items, _json_text_value(item));
+        } else {
+            items = arrays.push(items, stringifyValue(item));
+        }
+        i = i + 1;
+    }
+    return items;
+}
+
+/// Check if an object field exists on a native JSON object handle.
+export func objectHas(obj: any, key: string) -> bool {
+    return _json_object_has_value(obj, key)
+}
+
+/// Safely test whether a maybe-object value has a key.
+export func hasObjectField(value: any, key: string) -> bool {
+    if nodeType(value) != "object" {
+        return false;
+    }
+    return objectHas(value, key);
+}
+
+/// Returns true when a maybe-object value exposes at least one key from the
+/// provided candidate list.
+export func hasObjectAnyField(value: any, keys: [string]) -> bool {
+    if nodeType(value) != "object" {
+        return false;
+    }
+
+    mut i = 0;
+    while i < len(keys) {
+        if objectHas(value, arrays.getAt(keys, i)) {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+/// Returns true when a maybe-object value is a JSON object with at least one key.
+export func hasObjectEntries(value: any) -> bool {
+    if nodeType(value) != "object" {
+        return false;
+    }
+    return objectKeyCount(value) > 0;
+}
+
+/// Returns true when the value is an object with at least one field.
+export func hasObjectValue(value: any) -> bool {
+    return hasObjectEntries(value);
+}
+
+/// Returns true when the value is an array with at least one item.
+export func hasArrayValue(value: any) -> bool {
+    return isArrayValue(value) && arrayLength(value) > 0;
+}
+
+/// Remove an object field from a native JSON object handle.
+export func objectRemove(obj: any, key: string) -> bool {
+    return _json_object_remove_value(obj, key)
+}
+
+/// Push a value onto a native JSON array handle.
+export func arrayPushValue(arr: any, value: any) -> bool {
+    return _json_array_push_value(arr, value)
+}
+
+/// Read an item from a native JSON array handle.
+export func arrayGetValue(arr: any, index: int) -> any {
+    return _json_array_get_value(arr, index)
+}
+
+/// Read an item from a native JSON array handle with a caller-provided
+/// fallback.
+export func arrayGetValueDefault(arr: any, index: int, default_value: any) -> any {
+    if nodeType(arr) != "array" {
+        return default_value;
+    }
+    if index < 0 || index >= arrayLength(arr) {
+        return default_value;
+    }
+    return arrayGetValue(arr, index);
+}
+
+/// Read a string item from a native JSON array handle.
+/// Missing entries and non-string values return the empty string.
+export func arrayGetString(arr: any, index: int) -> string {
+    return _json_array_get_string(arr, index)
+}
+
+/// Read a string item from a native JSON array handle with a caller-provided
+/// fallback.
+export func arrayGetStringDefault(arr: any, index: int, default_value: string) -> string {
+    let value = arrayGetValueDefault(arr, index, null);
+    if nodeType(value) != "string" {
+        return default_value;
+    }
+    return arrayGetString(arr, index);
+}
+
+/// Read an integer item from a native JSON array handle.
+/// Missing entries and non-number values return 0.
+export func arrayGetInt(arr: any, index: int) -> int {
+    return _json_array_get_int(arr, index)
+}
+
+/// Read an integer item from a native JSON array handle with a caller-provided
+/// fallback.
+export func arrayGetIntDefault(arr: any, index: int, default_value: int) -> int {
+    let value = arrayGetValueDefault(arr, index, null);
+    if nodeType(value) != "number" {
+        return default_value;
+    }
+    return arrayGetInt(arr, index);
+}
+
+/// Read a boolean item from a native JSON array handle.
+/// Missing entries and non-boolean values return false.
+export func arrayGetBool(arr: any, index: int) -> bool {
+    return _json_array_get_bool(arr, index)
+}
+
+/// Read a boolean item from a native JSON array handle with a caller-provided
+/// fallback.
+export func arrayGetBoolDefault(arr: any, index: int, default_value: bool) -> bool {
+    let value = arrayGetValueDefault(arr, index, null);
+    if nodeType(value) != "boolean" {
+        return default_value;
+    }
+    return arrayGetBool(arr, index);
+}
+
+/// Read an item from a native JSON array handle as display text.
+/// Missing entries and non-array roots return the empty string.
+/// String values stay unquoted; other JSON-compatible values stringify.
+export func arrayGetText(arr: any, index: int) -> string {
+    if nodeType(arr) != "array" {
+        return "";
+    }
+    if index < 0 || index >= arrayLength(arr) {
+        return "";
+    }
+    return text(arrayGetValue(arr, index));
+}
+
+/// Read an item from a native JSON array handle as display text with a custom
+/// fallback for missing entries or non-array roots.
+export func arrayGetTextDefault(arr: any, index: int, default_value: string) -> string {
+    if nodeType(arr) != "array" {
+        return default_value;
+    }
+    if index < 0 || index >= arrayLength(arr) {
+        return default_value;
+    }
+    return text(arrayGetValue(arr, index));
+}
+
+/// Read an object item from a native JSON array handle.
+/// Missing entries and non-object values return a new empty object.
+export func arrayGetObject(arr: any, index: int) -> object {
+    return _json_array_get_object(arr, index)
+}
+
+/// Read an object item from a native JSON array handle with a caller-provided
+/// fallback object.
+export func arrayGetObjectDefault(arr: any, index: int, default_value: object) -> object {
+    if nodeType(arr) != "array" {
+        return default_value;
+    }
+    if index < 0 || index >= arrayLength(arr) {
+        return default_value;
+    }
+    let found = arrayGetValue(arr, index);
+    if nodeType(found) != "object" {
+        return default_value;
+    }
+    return asObject(found);
+}
+
+/// Read an array item from a native JSON array handle.
+/// Missing entries and non-array values return an empty VJ array.
+export func arrayGetArray(arr: any, index: int) -> [any] {
+    return _json_array_get_array(arr, index)
+}
+
+/// Read an array item from a native JSON array handle with a caller-provided
+/// fallback array.
+export func arrayGetArrayDefault(arr: any, index: int, default_value: [any]) -> [any] {
+    if nodeType(arr) != "array" {
+        return default_value;
+    }
+    if index < 0 || index >= arrayLength(arr) {
+        return default_value;
+    }
+    let found = arrayGetValue(arr, index);
+    if nodeType(found) != "array" {
+        return default_value;
+    }
+    return asArray(found);
+}
+
+/// Return the element count of a native JSON array handle or VJ array.
+export func arrayLength(arr: any) -> int {
+    return _json_array_length_value(arr)
+}
+
+/// Set an item on a native JSON array handle.
+export func arraySetValue(arr: any, index: int, value: any) -> bool {
+    return _json_array_set_value(arr, index, value)
+}
+
+/// Read a nested value from a native JSON object/array handle using path syntax.
+export func getValueAt(root: any, path: string) -> any {
+    return _json_get_value_path(root, path)
+}
+
+/// Read a nested value using path syntax with a caller-provided fallback.
+export func getValueAtDefault(root: any, path: string, default_value: any) -> any {
+    let value = getValueAt(root, path);
+    if isNullValue(value) {
+        return default_value;
+    }
+    return value;
+}
+
+/// Read a nested string value using path syntax.
+/// Missing values and non-string nodes return the empty string.
+export func getValueAtString(root: any, path: string) -> string {
+    return _json_get_string_path(root, path)
+}
+
+/// Read a nested string value using path syntax with a caller-provided
+/// fallback.
+export func getValueAtStringDefault(root: any, path: string, default_value: string) -> string {
+    let value = getValueAt(root, path);
+    if nodeType(value) != "string" {
+        return default_value;
+    }
+    return getValueAtString(root, path);
+}
+
+/// Read a nested integer value using path syntax.
+/// Missing values and non-number nodes return 0.
+export func getValueAtInt(root: any, path: string) -> int {
+    return _json_get_int_path(root, path)
+}
+
+/// Read a nested integer value using path syntax with a caller-provided
+/// fallback.
+export func getValueAtIntDefault(root: any, path: string, default_value: int) -> int {
+    let value = getValueAt(root, path);
+    if nodeType(value) != "number" {
+        return default_value;
+    }
+    return getValueAtInt(root, path);
+}
+
+/// Read a nested boolean value using path syntax.
+/// Missing values and non-boolean nodes return false.
+export func getValueAtBool(root: any, path: string) -> bool {
+    return _json_get_bool_path(root, path)
+}
+
+/// Read a nested boolean value using path syntax with a caller-provided
+/// fallback.
+export func getValueAtBoolDefault(root: any, path: string, default_value: bool) -> bool {
+    let value = getValueAt(root, path);
+    if nodeType(value) != "boolean" {
+        return default_value;
+    }
+    return getValueAtBool(root, path);
+}
+
+/// Read a nested value using path syntax as display text.
+/// Missing values return the empty string. String values stay unquoted; other
+/// JSON-compatible values stringify into stable text.
+export func getValueAtText(root: any, path: string) -> string {
+    let value = getValueAt(root, path);
+    if isNullValue(value) {
+        return "";
+    }
+    return text(value);
+}
+
+/// Read a nested value using path syntax as display text with a custom
+/// fallback for missing paths.
+export func getValueAtTextDefault(root: any, path: string, default_value: string) -> string {
+    let value = getValueAt(root, path);
+    if isNullValue(value) {
+        return default_value;
+    }
+    return text(value);
+}
+
+/// Read a nested object value using path syntax.
+/// Missing values and non-object nodes return a new empty object.
+export func getValueAtObject(root: any, path: string) -> object {
+    return _json_get_object_path(root, path)
+}
+
+/// Read a nested object value using path syntax with a caller-provided fallback.
+export func getValueAtObjectDefault(root: any, path: string, default_value: object) -> object {
+    let found = getValueAt(root, path);
+    if nodeType(found) != "object" {
+        return default_value;
+    }
+    return asObject(found);
+}
+
+/// Read a nested array value using path syntax.
+/// Missing values and non-array nodes return an empty VJ array.
+export func getValueAtArray(root: any, path: string) -> [any] {
+    return _json_get_array_path(root, path)
+}
+
+/// Read a nested array value using path syntax with a caller-provided fallback.
+export func getValueAtArrayDefault(root: any, path: string, default_value: [any]) -> [any] {
+    let found = getValueAt(root, path);
+    if nodeType(found) != "array" {
+        return default_value;
+    }
+    return asArray(found);
+}

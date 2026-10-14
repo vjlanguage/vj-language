@@ -1,0 +1,88 @@
+import json from "std/json";
+import string from "std/string";
+import fs from "std/fs";
+import template from "vj-express/template";
+
+func boolText(value: bool) -> string {
+    if value {
+        return "true";
+    }
+    return "false";
+}
+
+func renderSimpleIfTokens(tokens: [template.TemplateToken], data: any, startIndex: int, endIndex: int) -> string {
+    let out = "";
+    let index = startIndex;
+    while index < endIndex {
+        let token = tokens[index];
+        if token.kind == "text" {
+            out = string.concat(out, token.value);
+            index = index + 1;
+            continue;
+        }
+        if token.kind == "control_open" {
+            let header = token.value;
+            let closeIndex = index + 1;
+            while closeIndex < endIndex {
+                let closeToken = tokens[closeIndex];
+                if closeToken.kind == "control_close" {
+                    break;
+                }
+                closeIndex = closeIndex + 1;
+            }
+            if string.startsWith(header, "if ") {
+                let condition = string.trim(string.substring(header, 3, string.len(header)));
+                let shouldRender = false;
+                if condition == "isAdmin" {
+                    shouldRender = true;
+                } else if condition == "status == \"draft\"" {
+                    shouldRender = true;
+                }
+                if shouldRender {
+                    out = string.concat(out, renderSimpleIfTokens(tokens, data, index + 1, closeIndex));
+                }
+            }
+            index = closeIndex + 1;
+            continue;
+        }
+        index = index + 1;
+    }
+    return out;
+}
+
+func main() -> int {
+    let data = json.object();
+    let _ = json.objectSet(data, "isAdmin", true);
+    let _ = json.objectSet(data, "isArchived", false);
+    let _ = json.objectSet(data, "status", "draft");
+    let tokens = template.templateTokenize("<% if isAdmin %>Admin<% end %><% if status == \"draft\" %>Draft<% end %>");
+    print(string.concat("token_count=", string.str(len(tokens))));
+    let i = 0;
+    while i < len(tokens) {
+        let token = tokens[i];
+        print(string.concat(string.concat(string.str(i), ":"), string.concat(token.kind, string.concat("=", token.value))));
+        i = i + 1;
+    }
+
+    print(string.concat("expr_isAdmin=", boolText(template.templateEvaluateExpression(data, "isAdmin"))));
+    print(string.concat("expr_status=", boolText(template.templateEvaluateExpression(data, "status == \"draft\""))));
+
+    let rendered = template.templateRenderVejsString("<% if isAdmin %>Admin<% end %><% if status == \"draft\" %>Draft<% end %>", data);
+    print(string.concat("rendered=", rendered));
+    let simpleRendered = renderSimpleIfTokens(tokens, data, 0, len(tokens));
+    print(string.concat("simple_rendered=", simpleRendered));
+
+    let _ = fs.mkdir("tests/tmp");
+    let _ = fs.mkdir("tests/tmp/native-template-probe");
+    let _ = fs.write("tests/tmp/native-template-probe/if.vejs", "<% if isAdmin %>Admin<% end %><% if status == \"draft\" %>Draft<% end %>");
+    let config = template.templateDefault();
+    config.templatesDir = "tests/tmp/native-template-probe";
+    config.extension = ".vejs";
+    config.cacheEnabled = false;
+    let fileResult = template.templateRenderFileResult(config, "if", data);
+    print(string.concat("file_ok=", boolText(fileResult.ok)));
+    print(string.concat("file_code=", fileResult.errorCode));
+    print(string.concat("file_error=", fileResult.errorMessage));
+    print(string.concat("file_body=", fileResult.body));
+    return 0;
+}

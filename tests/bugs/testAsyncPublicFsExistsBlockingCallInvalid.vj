@@ -1,0 +1,11 @@
+/// P3-04 public std.fs exists must preserve the blocking diagnostic.
+
+import fs from "std.fs";
+
+async func invalidPublicBlockingCall() -> bool {
+    return fs.exists("stdlib/std/fs.vj")
+}
+
+func main() -> int {
+    return 0
+}

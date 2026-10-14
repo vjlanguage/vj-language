@@ -1,0 +1,11 @@
+func main() -> int {
+    mut x = 0;
+    mut label = "before";
+    mut ready = false;
+    x = 1;
+    label = "ready";
+    ready = true;
+    // Break candidate line: richer conditions should see x/label/ready.
+    let probe = x;
+    return x;
+}

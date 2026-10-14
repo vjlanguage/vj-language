@@ -1,0 +1,14 @@
+fmt=11.1.4
+fmt_source=https://github.com/fmtlib/fmt/archive/refs/tags/11.1.4.tar.gz
+fmt_license=MIT
+fmt_mode=header-only (FMT_HEADER_ONLY)
+
+spdlog=1.15.3
+spdlog_source=https://github.com/gabime/spdlog/archive/refs/tags/v1.15.3.tar.gz
+spdlog_license=MIT
+spdlog_mode=header-only (SPDLOG_HEADER_ONLY + SPDLOG_FMT_EXTERNAL)
+
+CLI11=2.4.2
+CLI11_source=https://github.com/CLIUtils/CLI11/releases/download/v2.4.2/CLI11.hpp
+CLI11_license=BSD-3-Clause
+CLI11_mode=single-header

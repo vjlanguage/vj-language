@@ -1,0 +1,45 @@
+/// Regression: a route handler must observe its updated Response header state
+/// before the response send path runs.
+
+import json from "std/json";
+import { createApp } from "vj-express/app";
+import { getRoute } from "vj-express/appRoutes";
+import { dispatchRequest } from "vj-express/appServer";
+import { Request } from "vj-express/request";
+import { Response, getHeader, sendJson, setHeader } from "vj-express/response";
+
+mut observedHeaderValue = "";
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func handler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    mut response = res;
+    response = setHeader(response, "X-Test", "works");
+    observedHeaderValue = getHeader(response, "X-Test");
+    let body = json.object();
+    let _ = json.objectSet(body, "ok", true);
+    sendJson(response, body);
+}
+
+func makeHttpEvent(path: string) -> string {
+    return "{\"type\":\"http\",\"method\":\"GET\",\"uri\":\"" + path + "\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}";
+}
+
+func main() -> int {
+    observedHeaderValue = "";
+
+    let app = createApp();
+    let app2 = getRoute(app, "/ok", handler);
+    let handled = dispatchRequest(app2, makeHttpEvent("/ok"));
+
+    expectTrue("dispatch returns", handled);
+    expectEqual("handler observes updated header before send", observedHeaderValue, "works");
+    return 0;
+}

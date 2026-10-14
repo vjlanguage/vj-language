@@ -1,0 +1,34 @@
+struct Settings {
+    title: string,
+    description: string
+}
+
+func defaults() -> Settings {
+    return Settings { title: "default title", description: "default description" };
+}
+
+func updated() -> Settings {
+    let initial = defaults();
+    mut result = initial;
+    mut index = 0;
+    while index < 2 {
+        if index == 0 {
+            result.title = "stored title";
+        } else {
+            result.description = "stored description";
+        }
+        index = index + 1;
+    }
+    return result;
+}
+
+func main() -> int {
+    let result = updated();
+    print(result.title);
+    print(result.description);
+    assert(result.title == "stored title", "loop update survives returned struct");
+    assert(result.description == "stored description", "second field update survives loop");
+    return 0;
+}
+
+main();

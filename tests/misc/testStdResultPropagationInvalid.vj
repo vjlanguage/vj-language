@@ -1,0 +1,16 @@
+/// Negative P3-01 propagation fixture: match-arm constructors inherit the
+/// enclosing concrete Result return type.
+
+import { Result } from "std.result"
+
+func invalidPropagation(value: Result<int, string>) -> Result<int, string> {
+    return match value {
+        Result::Ok(number) => Result::Ok("not-an-int"),
+        Result::Err(message) => Result::Err(message),
+        _ => Result::Err("unreachable"),
+    }
+}
+
+func main() -> int {
+    return invalidPropagation(Result::Err("bad")) == Result::Err("bad") ? 0 : 1
+}

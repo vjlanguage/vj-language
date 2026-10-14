@@ -1,0 +1,118 @@
+// Banking System Example
+// Demonstrates business logic and state management
+
+struct Account {
+    id: int,
+    balance: int,
+    isActive: bool
+}
+
+func createAccount(id: int, initialBalance: int) -> Account {
+    return Account {
+        id: id,
+        balance: initialBalance,
+        isActive: true
+    }
+}
+
+func deposit(account: Account, amount: int) -> Account {
+    if amount <= 0 {
+        println("Invalid deposit amount")
+        return account
+    }
+    
+    return Account {
+        id: account.id,
+        balance: account.balance + amount,
+        isActive: account.isActive
+    }
+}
+
+func withdraw(account: Account, amount: int) -> Account {
+    if amount <= 0 {
+        println("Invalid withdrawal amount")
+        return account
+    }
+    
+    if amount > account.balance {
+        println("Insufficient funds")
+        return account
+    }
+    
+    return Account {
+        id: account.id,
+        balance: account.balance - amount,
+        isActive: account.isActive
+    }
+}
+
+func transferFunds(source: Account, dest: Account, amount: int) -> bool {
+    if amount <= 0 {
+        println("Invalid transfer amount")
+        return false
+    }
+    
+    if !dest.isActive {
+        println("Destination account is inactive")
+        return false
+    }
+    
+    if amount > source.balance {
+        println("Insufficient funds for transfer")
+        return false
+    }
+    
+    return true
+}
+
+func getAccountStatus(account: Account) -> string {
+    if account.isActive == false {
+        return "Inactive"
+    }
+    
+    if account.balance < 0 {
+        return "Overdrawn"
+    } elif account.balance == 0 {
+        return "Empty"
+    } elif account.balance < 1000 {
+        return "Low Balance"
+    } else {
+        return "Active"
+    }
+}
+
+func main() {
+    println("Banking System Demo")
+    println("")
+    
+    // Create accounts
+    let mut account1 = createAccount(1001, 5000)
+    let mut account2 = createAccount(1002, 1000)
+    
+    println(account1.id)
+    println(account1.balance)
+    println(getAccountStatus(account1))
+    println("")
+    
+    // Deposit
+    account1 = deposit(account1, 500)
+    println(account1.balance)
+    println("")
+    
+    // Withdraw
+    account1 = withdraw(account1, 200)
+    println(account1.balance)
+    println("")
+    
+    // Try invalid withdrawal
+    account2 = withdraw(account2, 2000)
+    println(account2.balance)
+    println("")
+    
+    // Transfer test
+    let canTransfer = transferFunds(account1, account2, 1000)
+    println(canTransfer)
+    
+    println("")
+    println("Completed successfully")
+}

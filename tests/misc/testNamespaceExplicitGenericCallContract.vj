@@ -1,0 +1,9 @@
+import genericModule from "./genericFunctionDefaultModuleHelper"
+
+func main() -> int {
+    let first: any = genericModule.importedDefault<int>();
+    let second: any = genericModule.importedConstrained<int>();
+    assert(first == 5, "namespace explicit generic default call preserves its value")
+    assert(second == 6, "namespace explicit constrained generic call preserves its value")
+    return 0;
+}

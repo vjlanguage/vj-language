@@ -1,0 +1,25 @@
+func guardedValue(value: int) -> int {
+    try {
+        if value < 0 {
+            throw "negative"
+        }
+        return value + 1
+    } catch (error) {
+        return 0
+    }
+}
+
+func warmAndThrow(value: int, remaining: int) -> int {
+    if remaining <= 0 {
+        return guardedValue(-1)
+    }
+    return guardedValue(value) + warmAndThrow(value, remaining - 1)
+}
+
+func main() -> int {
+    let result = warmAndThrow(0, 33)
+    if result != 33 {
+        return 1
+    }
+    return 0
+}

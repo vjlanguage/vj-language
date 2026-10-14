@@ -1,0 +1,39 @@
+import net from "std.net";
+import string from "std.string";
+
+func assert(condition: bool, message: string) {
+    if !condition {
+        throw message;
+    }
+}
+
+func main() -> int {
+    let primary = net.listen("ws://127.0.0.1:39381");
+    assert(primary >= 0, "WebSocket primary listen succeeds");
+    let second = net.listen("ws://127.0.0.1:39382");
+    let third = net.listen("ws://127.0.0.1:39383");
+    let fourth = net.listen("ws://127.0.0.1:39384");
+    let fifth = net.listen("ws://127.0.0.1:39385");
+    let sixth = net.listen("ws://127.0.0.1:39386");
+    let seventh = net.listen("ws://127.0.0.1:39387");
+    let eighth = net.listen("ws://127.0.0.1:39388");
+    assert(second >= 0 && third >= 0 && fourth >= 0 && fifth >= 0 &&
+        sixth >= 0 && seventh >= 0 && eighth >= 0,
+        "WebSocket provider admits its bounded server capacity");
+
+    let blocked = net.listen("ws://127.0.0.1:39389");
+    assert(blocked < 0, "WebSocket capacity overflow fails closed");
+    assert(string.indexOf(net.lastError(), "WebSocket listen failed") >= 0,
+        "capacity overflow publishes structured backend failure text");
+
+    assert(net.serverStop(primary), "WebSocket primary stop succeeds");
+    assert(net.serverStop(second), "WebSocket second stop succeeds");
+    assert(net.serverStop(third), "WebSocket third stop succeeds");
+    assert(net.serverStop(fourth), "WebSocket fourth stop succeeds");
+    assert(net.serverStop(fifth), "WebSocket fifth stop succeeds");
+    assert(net.serverStop(sixth), "WebSocket sixth stop succeeds");
+    assert(net.serverStop(seventh), "WebSocket seventh stop succeeds");
+    assert(net.serverStop(eighth), "WebSocket eighth stop succeeds");
+    assert(!net.serverStop(primary), "WebSocket duplicate stop is rejected");
+    return 0;
+}

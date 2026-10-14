@@ -1,0 +1,11 @@
+/// P3-04 public std.fs.tempDir effect propagation: host temporary-directory creation consumes a resource.
+
+import std.fs as fs
+
+func main() -> int {
+    let path = fs.tempDir("vj-std-fs-temp-dir-effect-")
+    assert(path != "", "tempDir must return a real temporary-directory path")
+    assert(fs.isDir(path), "tempDir must create a real directory entry")
+    assert(fs.deleteChecked(path), "the caller-owned temporary directory must be removed")
+    return 0
+}

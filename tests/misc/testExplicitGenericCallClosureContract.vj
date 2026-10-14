@@ -1,0 +1,17 @@
+func identity<T>(value: T) -> T {
+    return value;
+}
+
+func makeReader() -> func(int) -> int {
+    return (value: int) => identity<int>(value);
+}
+
+func main() -> int {
+    let direct = (value: int) => identity<int>(value + 1);
+    let reader = makeReader();
+    assert(direct(41) == 42,
+           "a direct closure preserves an explicit generic call")
+    assert(reader(42) == 42,
+           "a returned closure preserves an explicit generic call")
+    return 0;
+}

@@ -1,0 +1,24 @@
+/// P4-03 regression: dynamic calls must validate typed parameters
+/// before entering the callee, in both VM and native artifacts.
+func main() -> int {
+    mut entries = 0;
+    let target = (value: string) => {
+        entries = entries + 1;
+        return 42;
+    };
+    let invoke: any = target;
+    assert(invoke("valid") == 42, "valid dynamic argument reaches typed callee");
+    assert(entries == 1, "valid invocation executes exactly once");
+    mut caught = false;
+    try {
+        invoke(7);
+    } catch (error) {
+        caught = true;
+    }
+    assert(entries == 1, "invalid dynamic argument must not enter the typed callee");
+    assert(caught, "invalid dynamic argument must raise a catchable error");
+    assert(invoke("still valid") == 42, "a rejected call must not poison later calls");
+    assert(entries == 2, "recovery executes exactly one valid call");
+    return 0;
+}
+main();

@@ -1,0 +1,7 @@
+func buildValue() -> int {
+    return 77
+}
+
+export func exposeCallback() -> func() -> int {
+    return buildValue
+}

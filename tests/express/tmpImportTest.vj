@@ -1,0 +1,7 @@
+import { registerImportedRoute } from "./importedRouteModuleRegistrationHelper";
+import { createApp } from "vj-express/app";
+func main() -> int {
+    let app = registerImportedRoute(createApp());
+    assert(app != null, "imported route registration returns an app");
+    return 0;
+}

@@ -1,0 +1,9 @@
+import std.fs as fs
+
+async func invalidPublicBlockingCall() -> int {
+    return fs.permissions("/tmp/vj-async-permissions-invalid")
+}
+
+func main() -> int {
+    return 0
+}

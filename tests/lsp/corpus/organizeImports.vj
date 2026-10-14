@@ -1,0 +1,6 @@
+import { answer } from "./validModule";
+import { otherAnswer } from "./anotherModule";
+func useImports() {
+    println(answer);
+    println(otherAnswer);
+}

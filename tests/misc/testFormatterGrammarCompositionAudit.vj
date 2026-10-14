@@ -1,0 +1,64 @@
+/// Canonical formatter composition audit fixture.
+/// This fixture intentionally combines retained VJ syntax families in one AST.
+
+import { value as importedValue } from "./formatter-dependency";
+
+type Maybe<T = int> = T?;
+
+interface Renderable {
+    func render(value: int) -> int;
+}
+
+struct Box<T> {
+    value: T;
+}
+
+impl<T> Renderable for Box<T> {
+    func render(value: int) -> int {
+        return value;
+    }
+}
+
+enum Result<T> {
+    Ok(T),
+    Err { message: string },
+}
+
+macro identity(value) {
+    value
+}
+
+mod nested {
+    func twice(value: int) -> int {
+        return value * 2;
+    }
+}
+
+func compose<T>(callback: func(value: T) -> T, value: T) -> T {
+    return callback(value);
+}
+
+func main() -> int {
+    let source = [1, 2];
+    let combined = [...source, 3];
+    let object = { ...{"left-key": 1}, right: 2 };
+    let [first, ...rest] = combined;
+    let selected = match first {
+        1 | 2 => first,
+        _ if first > 0 => first,
+        _ => 0,
+    };
+    let closure = (value: int) => identity(value + selected);
+
+    parallel:
+        nested::twice(first)
+        compose<int>(closure, first)
+    retry max 2:
+        closure(first)
+    timeout 100ms body:
+        closure(first)
+    onTimeout:
+        closure(0)
+
+    return object.right + rest[0] + importedValue;
+}

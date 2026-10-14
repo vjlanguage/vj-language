@@ -1,0 +1,18 @@
+struct Header {
+    name: string;
+}
+
+struct Response {
+    headers: [Header];
+}
+
+func mark(value: int) -> int {
+    return value;
+}
+
+func main() -> int {
+    let values = [mark(5), mark(1), mark(4), mark(2), mark(3)];
+    let empty: [string] = [];
+    let response = Response { headers: [] };
+    return values[0];
+}

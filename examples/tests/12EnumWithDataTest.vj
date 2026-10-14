@@ -1,0 +1,25 @@
+/// @file 12EnumWithDataTest.vj
+/// @brief Test enum variants with data
+/// @category Basic Examples
+
+enum FileError {
+    NotFound(string),
+    PermissionDenied(string),
+    IoError(int)
+}
+
+enum Option {
+    Some(int),
+    None
+}
+
+func main() {
+    println("=== Enum Variants with Data Test ===\n")
+    
+    println("✅ Parser: Enum variants with tuple data")
+    println("   NotFound(string), Some(int), IoError(int)")
+    println("")
+    println("⏳ TODO: IR generation for variant construction")
+    println("⏳ TODO: Pattern matching to extract data")
+    println("⏳ TODO: Runtime tagged union representation")
+}

@@ -1,0 +1,41 @@
+/** C ABI facade for the C++20 constant-folding implementation. */
+
+#include "vj/constant_fold.hpp"
+#include "vj/constant_fold_impl.hpp"
+
+#define CF(ret, name, args, call) ret name args { return vj::codegen::name##_impl call; }
+CF(ConstFoldConfig, const_fold_default_config, (void), ())
+CF(ConstFoldConfig, const_fold_aggressive_config, (void), ())
+CF(ConstFoldConfig, const_fold_conservative_config, (void), ())
+CF(bool, const_fold_function, (IRFunction* f, const ConstFoldConfig* c, ConstFoldStats* s), (f, c, s))
+CF(bool, const_fold_module, (IRModule* m, const ConstFoldConfig* c, ConstFoldStats* s), (m, c, s))
+CF(size_t, const_fold_iterative, (IRFunction* f, const ConstFoldConfig* c, size_t n), (f, c, n))
+CF(bool, const_fold_instruction, (IRInstruction* i, const ConstFoldConfig* c, IRValue** r), (i, c, r))
+CF(bool, const_fold_is_foldable, (IRInstruction* i), (i))
+CF(bool, const_fold_int_binop, (IROpcode o, int64_t l, int64_t r, IRTypeKind t, ConstFoldResult* out), (o, l, r, t, out))
+CF(bool, const_fold_float_binop, (IROpcode o, double l, double r, bool d, ConstFoldResult* out), (o, l, r, d, out))
+CF(bool, const_fold_comparison, (IROpcode o, int64_t l, int64_t r, bool s, ConstFoldResult* out), (o, l, r, s, out))
+CF(bool, const_fold_float_comparison, (IROpcode o, double l, double r, ConstFoldResult* out), (o, l, r, out))
+CF(bool, const_fold_int_unop, (IROpcode o, int64_t v, IRTypeKind t, ConstFoldResult* out), (o, v, t, out))
+CF(bool, const_fold_float_unop, (IROpcode o, double v, bool d, ConstFoldResult* out), (o, v, d, out))
+CF(bool, const_fold_type_conversion, (IROpcode o, const ConstFoldResult* v, IRTypeKind f, IRTypeKind t, ConstFoldResult* out), (o, v, f, t, out))
+CF(bool, const_fold_itof, (int64_t v, bool s, IRTypeKind t, ConstFoldResult* out), (v, s, t, out))
+CF(bool, const_fold_ftoi, (double v, IRTypeKind t, ConstFoldResult* out), (v, t, out))
+CF(bool, const_fold_trunc, (int64_t v, IRTypeKind t, ConstFoldResult* out), (v, t, out))
+CF(bool, const_fold_extend, (int64_t v, IRTypeKind f, IRTypeKind t, bool s, ConstFoldResult* out), (v, f, t, s, out))
+CF(bool, const_fold_bitwise, (IROpcode o, uint64_t l, uint64_t r, int w, ConstFoldResult* out), (o, l, r, w, out))
+CF(bool, const_fold_branch, (IRInstruction* i, const ConstFoldConfig* c), (i, c))
+CF(bool, const_fold_phi, (IRInstruction* i, IRValue** out), (i, out))
+CF(bool, const_fold_get_int, (IRValue* v, int64_t* out), (v, out))
+CF(bool, const_fold_get_uint, (IRValue* v, uint64_t* out), (v, out))
+CF(bool, const_fold_get_float, (IRValue* v, double* out), (v, out))
+CF(bool, const_fold_get_bool, (IRValue* v, bool* out), (v, out))
+CF(bool, const_fold_is_constant, (IRValue* v), (v))
+CF(IRValue*, const_fold_result_to_value, (const ConstFoldResult* r), (r))
+CF(IRValue*, const_fold_make_int, (int64_t v, IRTypeKind t), (v, t))
+CF(IRValue*, const_fold_make_float, (double v, IRTypeKind t), (v, t))
+CF(IRValue*, const_fold_make_bool, (bool v), (v))
+CF(size_t, const_fold_replace_uses, (IRValue* old_v, IRValue* new_v, IRFunction* f), (old_v, new_v, f))
+CF(bool, const_fold_verify, (IROpcode o, const ConstFoldResult* ops, size_t n, const ConstFoldResult* e), (o, ops, n, e))
+CF(void, const_fold_print_stats, (const ConstFoldStats* s), (s))
+#undef CF

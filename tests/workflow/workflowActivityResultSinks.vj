@@ -1,0 +1,7 @@
+activity normalize(value: int) -> int effect external;
+
+func release() {
+    output produced from normalize(2);
+    publish normalize(2) as published;
+    artifact packaged from normalize(2);
+}

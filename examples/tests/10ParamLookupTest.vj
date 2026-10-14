@@ -1,0 +1,21 @@
+/// @file 10ParamLookupTest.vj
+/// @brief Test parameter lookup type
+/// @category Basic Examples
+struct Point {
+    x: float
+    y: float
+}
+
+func test(p: Point) {
+    // Can we use p directly in arithmetic?
+    let r1 = p.x - 1;
+    println(str(r1));
+}
+
+func main() {
+    let p = Point {
+        x: 3.0,
+        y: 4.0
+    };
+    test(p);
+}

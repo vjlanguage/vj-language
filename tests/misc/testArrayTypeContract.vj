@@ -1,0 +1,23 @@
+func first<T>(values: [T]) -> T {
+    return values[0]
+}
+
+func main() -> int {
+    let fixed: [int; 3] = [1, 2, 3]
+    let dynamic: [int] = [4, 5]
+    let nested: [[int]] = [[6, 7], [8, 9]]
+    let nullable: [int?] = [10, null, 12]
+    let heterogeneous = [13, "array", true]
+    let genericValues = first<string>(["generic", "array"] as [string])
+
+    assert(len(fixed) == 3, "fixed array type preserves declared length")
+    assert(dynamic[1] == 5, "dynamic array type preserves element access")
+    assert(nested[1][0] == 8, "nested array type preserves element arrays")
+    assert(nullable[0] == 10 && nullable[1] == null, "nullable array element type preserves null")
+    assert(heterogeneous[0] == 13 && heterogeneous[1] == "array" && heterogeneous[2] == true,
+           "heterogeneous array inference preserves union elements")
+    assert(genericValues == "generic", "generic array type flows through function boundary")
+    return 0
+}
+
+main()

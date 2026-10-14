@@ -1,0 +1,7 @@
+type IntReference = &int;
+type IntPointer = *int;
+
+func main() -> int {
+    assert(true, "reference and pointer type aliases compile")
+    return 0
+}

@@ -1,0 +1,7 @@
+func normalize(value: float) -> float {
+    return value + 1.5;
+}
+
+func release() {
+    publish normalize("wrong") as published;
+}

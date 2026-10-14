@@ -1,0 +1,195 @@
+import crypto from "std.crypto"
+import { Header, Handler, Request, Response } from "std.http"
+import http from "std.http"
+import { Middleware } from "std.httpRouter"
+import strings from "std.string"
+
+const SAFE_REQUEST_ID_CHARS: string = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ._-"
+
+struct ApiRequestMetadata {
+    requestId: string,
+    origin: string,
+    host: string,
+}
+
+func safeRequestId(value: string) -> bool {
+    if value == "" || strings.len(value) > 128 { return false; }
+    mut index = 0
+    while index < strings.len(value) {
+        if strings.indexOf(SAFE_REQUEST_ID_CHARS, strings.substring(value, index, index + 1)) < 0 { return false; }
+        index = index + 1
+    }
+    return true
+}
+
+func requestMetadata(request: Request) -> ApiRequestMetadata {
+    mut suppliedId = ""
+    mut hasSuppliedId = false
+    mut correlationId = ""
+    mut hasCorrelationId = false
+    mut origin = ""
+    mut hasOrigin = false
+    mut host = ""
+    mut hasHost = false
+    for header in request.headers {
+        let name = header.name
+        if name == "x-request-id" && !hasSuppliedId {
+            suppliedId = strings.trim(header.value)
+            hasSuppliedId = true
+        } else if name == "x-correlation-id" && !hasCorrelationId {
+            correlationId = strings.trim(header.value)
+            hasCorrelationId = true
+        } else if name == "origin" && !hasOrigin {
+            origin = strings.trim(header.value)
+            hasOrigin = true
+        } else if name == "host" && !hasHost {
+            host = strings.trim(header.value)
+            hasHost = true
+        }
+    }
+    mut id = ""
+    if safeRequestId(suppliedId) {
+        id = suppliedId
+    } else if safeRequestId(correlationId) {
+        id = correlationId
+    } else {
+        id = crypto.uuid()
+    }
+    return ApiRequestMetadata { requestId: id, origin: origin, host: host }
+}
+
+func isLocalHost(value: string) -> bool {
+    let host = strings.toLower(strings.trim(value))
+    return host == "localhost" || strings.startsWith(host, "localhost:") ||
+        host == "127.0.0.1" || strings.startsWith(host, "127.0.0.1:") ||
+        host == "::1" || host == "[::1]" || strings.startsWith(host, "[::1]:")
+}
+
+func isLocalDevelopmentOrigin(value: string) -> bool {
+    let origin = strings.toLower(strings.trim(value))
+    return origin == "http://localhost" || origin == "http://127.0.0.1" ||
+        origin == "http://[::1]" || strings.startsWith(origin, "http://localhost:") ||
+        strings.startsWith(origin, "http://127.0.0.1:") || strings.startsWith(origin, "http://[::1]:")
+}
+
+func errorResponse(status: int, code: string, message: string) -> Response {
+    return Response {
+        status: status,
+        headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
+        body: "{\"error\":\"" + code + "\",\"message\":\"" + message + "\"}",
+    }
+}
+
+func isPolicyResponseHeader(name: string, production: bool, corsEnabled: bool) -> bool {
+    if name == "x-request-id" || name == "cache-control" ||
+        name == "x-content-type-options" || name == "x-frame-options" ||
+        name == "referrer-policy" || name == "permissions-policy" {
+        return true
+    }
+    if production && name == "strict-transport-security" {
+        return true
+    }
+    if corsEnabled && (name == "access-control-allow-origin" ||
+        name == "access-control-allow-methods" || name == "access-control-allow-headers" ||
+        name == "access-control-max-age" || name == "vary") {
+        return true
+    }
+    return false
+}
+
+// Canonical response names avoid a temporary normalization allocation. Names
+// supplied by callers may still use arbitrary casing and retain the generic
+// case-insensitive fallback below.
+func isPolicyResponseHeaderInput(name: string, production: bool, corsEnabled: bool) -> bool {
+    if name == "content-type" { return false }
+    return isPolicyResponseHeader(strings.toLower(name), production, corsEnabled)
+}
+
+func appendHeader(headers: [Header], name: string, value: string) -> [Header] {
+    mut result: [Header] = []
+    for header in headers {
+        result.append(header)
+    }
+    result.append(Header { name: name, value: value })
+    return result
+}
+
+func withPolicies(response: Response, environment: string, origin: string, corsOrigin: string, id: string) -> Response {
+    let production = environment == "production" || environment == "prod"
+    let corsEnabled = corsOrigin != "" && origin == corsOrigin
+    mut headers: [Header] = []
+    for header in response.headers {
+        if !isPolicyResponseHeaderInput(header.name, production, corsEnabled) {
+            headers.append(header)
+        }
+    }
+    headers.append(Header { name: "x-request-id", value: id })
+    headers.append(Header { name: "cache-control", value: "no-store, max-age=0, must-revalidate" })
+    headers.append(Header { name: "x-content-type-options", value: "nosniff" })
+    headers.append(Header { name: "x-frame-options", value: "SAMEORIGIN" })
+    headers.append(Header { name: "referrer-policy", value: "strict-origin-when-cross-origin" })
+    headers.append(Header { name: "permissions-policy", value: "camera=(), microphone=(), geolocation=()" })
+    if production {
+        headers.append(Header { name: "strict-transport-security", value: "max-age=31536000; includeSubDomains" })
+    }
+    if corsEnabled {
+        headers.append(Header { name: "access-control-allow-origin", value: corsOrigin })
+        headers.append(Header { name: "access-control-allow-methods", value: "GET, POST, PATCH, DELETE, OPTIONS" })
+        headers.append(Header { name: "access-control-allow-headers", value: "Accept, Content-Type, Authorization, X-Request-ID" })
+        headers.append(Header { name: "access-control-max-age", value: "86400" })
+        headers.append(Header { name: "vary", value: "Origin" })
+    }
+    return Response { status: response.status, headers: headers, body: response.body }
+}
+
+async func applyApiPolicies(next: Handler, request: Request, environment: string, corsOrigin: string, rateLimitMaximum: int) -> Response {
+    let metadata = requestMetadata(request)
+    let id = metadata.requestId
+    let origin = metadata.origin
+    let isProduction = environment == "production" || environment == "prod"
+    let originAllowed = origin == "" || (corsOrigin != "" && origin == corsOrigin) ||
+        (corsOrigin == "" && !isProduction && isLocalDevelopmentOrigin(origin))
+    mut response: Response
+    if !originAllowed {
+        response = errorResponse(403, "origin_not_allowed", "The request origin is not allowed.")
+    } else if isProduction && !request.isSecure && !isLocalHost(metadata.host) {
+        response = errorResponse(400, "https_required", "HTTPS is required for API requests outside localhost.")
+    } else {
+        let decision = http.rateLimitConsume("vjblog-api", request.remoteAddress, 60000, rateLimitMaximum)
+        if !decision.allowed {
+            let retrySeconds = (decision.retryAfterMilliseconds + 999) / 1000
+            let denied = errorResponse(429, "rate_limited", "Too many requests, please try again later")
+            response = Response {
+                status: denied.status,
+                headers: appendHeader(denied.headers, "retry-after", strings.fromInt(retrySeconds)),
+                body: denied.body,
+            }
+        } else if request.method == "OPTIONS" && corsOrigin != "" && origin == corsOrigin {
+            response = Response { status: 204, headers: [], body: "" }
+        } else {
+            let routed = await next(request)
+            // The generic router owns transport-level misses and returns a
+            // plain-text sentinel. The API boundary exposes one JSON error
+            // contract for every application response, including misses that
+            // never reach a VJ route handler.
+            if routed.status == 404 && routed.body == "not found" {
+                response = errorResponse(404, "not_found", "The requested resource was not found.")
+            } else if routed.status == 405 && routed.body == "method not allowed" {
+                response = errorResponse(405, "method_not_allowed", "The request method is not allowed for this resource.")
+            } else {
+                response = routed
+            }
+        }
+    }
+    return withPolicies(response, environment, origin, corsOrigin, id)
+}
+
+func wrapApiPolicies(next: Handler, environment: string, corsOrigin: string, rateLimitMaximum: int) -> Handler {
+    return (request: Request) => applyApiPolicies(next, request, environment, corsOrigin, rateLimitMaximum)
+}
+
+/// Apply process-wide VJBlog transport policy around matched routes and router errors.
+export func apiPolicies(environment: string, corsOrigin: string, rateLimitMaximum: int) -> Middleware {
+    let normalizedEnvironment = strings.toLower(environment)
+    return (next: Handler) => wrapApiPolicies(next, normalizedEnvironment, corsOrigin, rateLimitMaximum)
+}

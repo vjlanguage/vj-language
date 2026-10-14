@@ -1,0 +1,21 @@
+import { setEnvironmentVariable, getEnvironmentVariable, removeEnvironmentVariable } from "intrinsic.env"
+
+func configureEnvironment() {
+    setEnvironmentVariable("VJ_CPP_PRODUCT_VOID_FIRST", "first")
+    setEnvironmentVariable("VJ_CPP_PRODUCT_VOID_SECOND", "second")
+    setEnvironmentVariable("VJ_CPP_PRODUCT_VOID_FIRST", "replaced")
+}
+
+func main() -> int {
+    configureEnvironment()
+    let current = getEnvironmentVariable("VJ_CPP_PRODUCT_VOID_FIRST")
+    if removeEnvironmentVariable("VJ_CPP_PRODUCT_VOID_FIRST") {
+        if removeEnvironmentVariable("VJ_CPP_PRODUCT_VOID_SECOND") {
+            if removeEnvironmentVariable("VJ_CPP_PRODUCT_VOID_FIRST") {
+                return 0
+            }
+            return 42
+        }
+    }
+    return 0
+}

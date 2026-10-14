@@ -1,0 +1,12 @@
+struct Tree {
+    value: int?,
+    children: [Tree?]?,
+}
+
+func makeTree() -> Tree {
+    return Tree { value: "wrong", children: null };
+}
+
+func release() {
+    output selected from makeTree();
+}

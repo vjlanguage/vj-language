@@ -1,0 +1,19 @@
+struct Order {
+    id: int,
+}
+
+struct Wrong {
+    id: string,
+}
+
+struct Envelope<T> {
+    value: T,
+    history: [T],
+}
+
+activity consume(payload: Envelope<Order>) effect external;
+
+func release() {
+    input payload: Envelope<Wrong>;
+    consume() with payload;
+}

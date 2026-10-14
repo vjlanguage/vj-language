@@ -1,0 +1,380 @@
+import db from "std.db";
+import string from "std.string";
+
+func openConn(dbUrl: string) -> int {
+    return db.connect(dbUrl);
+}
+
+func rowToMedia(rows: int) -> object {
+    return {
+        id: string.str(db.getInt(rows, 0)),
+        storage_path: db.getStr(rows, 1),
+        original_name: db.getStr(rows, 2),
+        mime_type: db.getStr(rows, 3),
+        size_bytes: string.str(db.getInt(rows, 4)),
+        alt_text: db.getStr(rows, 5),
+        created_at: db.getStr(rows, 6),
+    };
+}
+
+func pushUsageReference(refs: [object], usageKind: string, usageLabel: string, targetTitle: string, adminPath: string, publicPath: string) -> [object] {
+    mut result = refs;
+    result.append({
+        usage_kind: usageKind,
+        usage_label: usageLabel,
+        target_title: targetTitle,
+        admin_path: adminPath,
+        public_path: publicPath,
+    });
+    return result;
+}
+
+func mediaSearchPattern(searchQuery: string) -> string {
+    let term = string.trim(searchQuery);
+    if string.len(term) == 0 {
+        return "";
+    }
+    return string.concat("%", string.concat(term, "%"));
+}
+
+func mediaKindFilter(kindFilter: string) -> string {
+    let kind = string.toLower(string.trim(kindFilter));
+    if kind == "image" || kind == "file" {
+        return kind;
+    }
+    return "";
+}
+
+func mediaAltFilter(altFilter: string) -> string {
+    let alt = string.toLower(string.trim(altFilter));
+    if alt == "missing" || alt == "present" {
+        return alt;
+    }
+    return "";
+}
+
+func mediaSortOrder(sortOrder: string) -> string {
+    let sort = string.toLower(string.trim(sortOrder));
+    if sort == "oldest" || sort == "name" || sort == "size_desc" || sort == "size_asc" {
+        return sort;
+    }
+    return "newest";
+}
+
+func buildFilterWhere(searchQuery: string, kindFilter: string, altFilter: string) -> string {
+    let pattern = mediaSearchPattern(searchQuery);
+    let kind = mediaKindFilter(kindFilter);
+    let alt = mediaAltFilter(altFilter);
+    mut whereSql = "";
+    if string.len(pattern) > 0 {
+        whereSql = " WHERE (original_name LIKE ? OR mime_type LIKE ? OR storage_path LIKE ? OR alt_text LIKE ?)";
+    }
+    if string.len(kind) > 0 {
+        mut clause = "mime_type NOT LIKE 'image/%'";
+        if kind == "image" {
+            clause = "mime_type LIKE 'image/%'";
+        }
+        if string.len(whereSql) > 0 {
+            whereSql = string.concat(whereSql, " AND ");
+        } else {
+            whereSql = " WHERE ";
+        }
+        whereSql = string.concat(whereSql, clause);
+    }
+    if string.len(alt) > 0 {
+        mut clause = "TRIM(COALESCE(alt_text, '')) != ''";
+        if alt == "missing" {
+            clause = "TRIM(COALESCE(alt_text, '')) = ''";
+        }
+        if string.len(whereSql) > 0 {
+            whereSql = string.concat(whereSql, " AND ");
+        } else {
+            whereSql = " WHERE ";
+        }
+        whereSql = string.concat(whereSql, clause);
+    }
+    return whereSql;
+}
+
+func buildFilterParams(searchQuery: string, kindFilter: string, altFilter: string) -> [any] {
+    let pattern = mediaSearchPattern(searchQuery);
+    let kind = mediaKindFilter(kindFilter);
+    let alt = mediaAltFilter(altFilter);
+    mut params = [];
+    if string.len(pattern) > 0 {
+        mut i = 0;
+        while i < 4 {
+            params.append(pattern);
+            i = i + 1;
+        }
+    }
+    let _ = kind;
+    let _ = alt;
+    return params;
+}
+
+func buildSortClause(sortOrder: string) -> string {
+    let sort = mediaSortOrder(sortOrder);
+    if sort == "oldest" {
+        return " ORDER BY datetime(created_at) ASC, id ASC";
+    }
+    if sort == "name" {
+        return " ORDER BY original_name COLLATE NOCASE ASC, id ASC";
+    }
+    if sort == "size_desc" {
+        return " ORDER BY size_bytes DESC, id DESC";
+    }
+    if sort == "size_asc" {
+        return " ORDER BY size_bytes ASC, id ASC";
+    }
+    return " ORDER BY datetime(created_at) DESC, id DESC";
+}
+
+export func listAll(dbUrl: string) -> [object] {
+    return listFilteredPage(dbUrl, "", "", "", "newest", 1000000, 0);
+}
+
+export func listFiltered(dbUrl: string, searchQuery: string, kindFilter: string, altFilter: string, sortOrder: string) -> [object] {
+    return listFilteredPage(dbUrl, searchQuery, kindFilter, altFilter, sortOrder, 1000000, 0);
+}
+
+export func listFilteredPage(dbUrl: string, searchQuery: string, kindFilter: string, altFilter: string, sortOrder: string, limit: int, offset: int) -> [object] {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return [];
+    }
+
+    let sql = "SELECT id, storage_path, original_name, mime_type, size_bytes, alt_text, created_at FROM media";
+    let filteredSql = string.concat(sql, buildFilterWhere(searchQuery, kindFilter, altFilter));
+    let finalSql = string.concat(string.concat(filteredSql, buildSortClause(sortOrder)), " LIMIT ? OFFSET ?");
+    mut params = buildFilterParams(searchQuery, kindFilter, altFilter);
+    params.append(limit);
+    params.append(offset);
+    let rows = db.queryParams(conn, finalSql, params);
+    if rows == -1 {
+        db.close(conn);
+        return [];
+    }
+
+    mut media: [object] = [];
+    while db.next(rows) {
+        media.append(rowToMedia(rows));
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return media;
+}
+
+export func countFiltered(dbUrl: string, searchQuery: string, kindFilter: string, altFilter: string) -> int {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return 0;
+    }
+
+    let sql = "SELECT COUNT(*) FROM media";
+    let finalSql = string.concat(sql, buildFilterWhere(searchQuery, kindFilter, altFilter));
+    let rows = db.queryParams(conn, finalSql, buildFilterParams(searchQuery, kindFilter, altFilter));
+    if rows == -1 {
+        db.close(conn);
+        return 0;
+    }
+
+    mut count = 0;
+    if db.next(rows) {
+        count = db.getInt(rows, 0);
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return count;
+}
+
+export func findById(dbUrl: string, mediaId: int) -> object? {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return null;
+    }
+
+    let rows = db.queryParams(conn,
+        "SELECT id, storage_path, original_name, mime_type, size_bytes, alt_text, created_at " +
+        "FROM media WHERE id = ? LIMIT 1",
+        [mediaId]
+    );
+    if rows == -1 {
+        db.close(conn);
+        return null;
+    }
+
+    mut media: object? = null;
+    if db.next(rows) {
+        media = rowToMedia(rows);
+    }
+
+    db.resultFree(rows);
+    db.close(conn);
+    return media;
+}
+
+export func listUsageReferences(dbUrl: string, mediaId: int) -> [object] {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return [];
+    }
+
+    mut refs: [object] = [];
+    let mediaIdParam = [mediaId];
+    let mediaIdTextParam = [string.str(mediaId)];
+
+    let postRows = db.queryParams(
+        conn,
+        "SELECT id, title, slug FROM posts WHERE cover_media_id = ? ORDER BY datetime(updated_at) DESC, id DESC",
+        mediaIdParam
+    );
+    if postRows != -1 {
+        while db.next(postRows) {
+            let postId = string.str(db.getInt(postRows, 0));
+            let title = db.getStr(postRows, 1);
+            let slug = db.getStr(postRows, 2);
+            refs = pushUsageReference(
+                refs,
+                "post_cover",
+                "Post cover",
+                title,
+                string.concat("/admin/posts/", postId),
+                string.concat("/post/", slug)
+            );
+        }
+        db.resultFree(postRows);
+    }
+
+    let pageRows = db.queryParams(
+        conn,
+        "SELECT id, title, slug FROM pages WHERE cover_media_id = ? ORDER BY datetime(updated_at) DESC, id DESC",
+        mediaIdParam
+    );
+    if pageRows != -1 {
+        while db.next(pageRows) {
+            let pageId = string.str(db.getInt(pageRows, 0));
+            let title = db.getStr(pageRows, 1);
+            let slug = db.getStr(pageRows, 2);
+            refs = pushUsageReference(
+                refs,
+                "page_cover",
+                "Static page cover",
+                title,
+                string.concat("/admin/pages/", pageId),
+                string.concat("/page/", slug)
+            );
+        }
+        db.resultFree(pageRows);
+    }
+
+    let settingsRows = db.queryParams(
+        conn,
+        "SELECT key FROM site_settings WHERE value = ? AND key IN ('site_logo_media_id', 'site_favicon_media_id') ORDER BY key ASC",
+        mediaIdTextParam
+    );
+    if settingsRows != -1 {
+        while db.next(settingsRows) {
+            let key = db.getStr(settingsRows, 0);
+            mut usageLabel = "Site logo";
+            if key == "site_favicon_media_id" {
+                usageLabel = "Site favicon";
+            }
+            refs = pushUsageReference(
+                refs,
+                key,
+                usageLabel,
+                "Site settings",
+                "/admin/settings",
+                "/"
+            );
+        }
+        db.resultFree(settingsRows);
+    }
+
+    db.close(conn);
+    return refs;
+}
+
+export func createRow(dbUrl: string, storagePath: string, originalName: string, mimeType: string, sizeBytes: int, altText: string) -> int {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return -1;
+    }
+
+    let rc = db.execParams(conn,
+        "INSERT INTO media (storage_path, original_name, mime_type, size_bytes, alt_text) VALUES (?, ?, ?, ?, ?)",
+        [storagePath, originalName, mimeType, sizeBytes, altText]
+    );
+    if rc < 0 {
+        db.close(conn);
+        return -1;
+    }
+
+    let id = db.lastInsertId(conn);
+    db.close(conn);
+    return id;
+}
+
+export func deleteById(dbUrl: string, mediaId: int) -> bool {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+
+    let mediaIdParam = [mediaId];
+    let mediaIdTextParam = [string.str(mediaId)];
+    let clearPostCover = db.execParams(conn, "UPDATE posts SET cover_media_id = 0, updated_at = CURRENT_TIMESTAMP WHERE cover_media_id = ?", mediaIdParam);
+    let clearPageCover = db.execParams(conn, "UPDATE pages SET cover_media_id = 0, updated_at = CURRENT_TIMESTAMP WHERE cover_media_id = ?", mediaIdParam);
+    let clearUserAvatar = db.execParams(conn,
+        "UPDATE users SET avatar_media_id = 0 WHERE avatar_media_id = ?",
+        mediaIdParam
+    );
+    let clearPostRevisionCover = db.execParams(conn,
+        "UPDATE post_revisions SET cover_media_id = 0 WHERE cover_media_id = ?",
+        mediaIdParam
+    );
+    let clearPageRevisionCover = db.execParams(conn,
+        "UPDATE page_revisions SET cover_media_id = 0 WHERE cover_media_id = ?",
+        mediaIdParam
+    );
+    let clearLogo = db.execParams(conn,
+        "UPDATE site_settings SET value = '0', updated_at = CURRENT_TIMESTAMP " +
+        "WHERE key = 'site_logo_media_id' AND value = ?",
+        mediaIdTextParam
+    );
+    let clearFavicon = db.execParams(conn,
+        "UPDATE site_settings SET value = '0', updated_at = CURRENT_TIMESTAMP " +
+        "WHERE key = 'site_favicon_media_id' AND value = ?",
+        mediaIdTextParam
+    );
+    let rc = db.execParams(conn, "DELETE FROM media WHERE id = ?", mediaIdParam);
+    db.close(conn);
+    return clearPostCover >= 0 && clearPageCover >= 0 && clearUserAvatar >= 0 &&
+           clearPostRevisionCover >= 0 && clearPageRevisionCover >= 0 &&
+           clearLogo >= 0 && clearFavicon >= 0 && rc >= 0;
+}
+
+export func updateAltText(dbUrl: string, mediaId: int, altText: string) -> bool {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+
+    let rc = db.execParams(conn, "UPDATE media SET alt_text = ? WHERE id = ?", [altText, mediaId]);
+    db.close(conn);
+    return rc >= 0;
+}
+
+export func updateAltTextAndSize(dbUrl: string, mediaId: int, altText: string, sizeBytes: int) -> bool {
+    let conn = openConn(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+
+    let rc = db.execParams(conn, "UPDATE media SET alt_text = ?, size_bytes = ? WHERE id = ?", [altText, sizeBytes, mediaId]);
+    db.close(conn);
+    return rc >= 0;
+}

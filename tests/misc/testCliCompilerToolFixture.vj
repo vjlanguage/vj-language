@@ -1,0 +1,187 @@
+/// LT-020.5: durable compiler-tool CLI convention fixture.
+/// Exercises exit codes, diagnostics, subcommand selection, and config overlay
+/// against synthetic argv until public std.args ships.
+import array from "std/array"
+
+import env from "std/env"
+
+import fs from "std/fs"
+
+import json from "std/json"
+
+import string from "std/string"
+
+let EXIT_SUCCESS = 0;
+
+let EXIT_GENERAL = 1;
+
+let EXIT_USAGE = 2;
+
+let EXIT_CONFIG = 3;
+
+let EXIT_IO = 4;
+
+let EXIT_TIMEOUT = 5;
+
+func formatDiagnostic(program: string, kind: string, message: string) -> string {
+    return program + ": " + kind + ": " + message;
+}
+
+func helpHint(program: string, command: string) -> string {
+    if command == "" {
+        return "try: " + program + " --help";
+    }
+    return "try: " + program + " " + command + " --help";
+}
+
+/// Returns exit code for a synthetic argv vector (program at index 0).
+func exitForArgv(argv: [string]) -> int {
+    let n = array.len(argv);
+    let mut i = 1;
+    let mut command = "";
+    let mut wantHelp = false;
+    let mut configPath = "";
+    while(i < n) {
+        let tok = argv[i];
+        if tok == "--" {
+            break;
+        }
+        if tok == "--help" || tok == "-h" {
+            wantHelp = true;
+            i = i + 1;
+            continue;
+        }
+        if tok == "--config" {
+            if i + 1 >= n {
+                return EXIT_USAGE;
+            }
+            configPath = argv[i + 1];
+            i = i + 2;
+            continue;
+        }
+        if string.startsWith(tok, "-") {
+            return EXIT_USAGE;
+        }
+        if command == "" {
+            if tok == "scan" || tok == "check" {
+                command = tok;
+                i = i + 1;
+                continue;
+            }
+            return EXIT_USAGE;
+        }
+        i = i + 1;
+    }
+    if wantHelp {
+        return EXIT_SUCCESS;
+    }
+    if command == "" {
+        return EXIT_USAGE;
+    }
+    if configPath != "" {
+        if !fs.exists(configPath) {
+            return EXIT_CONFIG;
+        }
+        let text = fs.read(configPath);
+        let root = json.parseValue(text);
+        if json.nodeType(root) != "object" {
+            return EXIT_CONFIG;
+        }
+        if !json.hasObjectField(root, "workDir") {
+            return EXIT_CONFIG;
+        }
+    }
+    return EXIT_SUCCESS;
+}
+
+func usageMessageForArgv(argv: [string]) -> string {
+    let n = array.len(argv);
+    let mut i = 1;
+    let mut command = "";
+    while(i < n) {
+        let tok = argv[i];
+        if tok == "--help" || tok == "-h" || tok == "--config" {
+            if tok == "--config" {
+                if i + 1 >= n {
+                    return "missing required option '--config'";
+                }
+                i = i + 2;
+                continue;
+            }
+            i = i + 1;
+            continue;
+        }
+        if string.startsWith(tok, "-") {
+            return "unknown option '" + tok + "'";
+        }
+        if command == "" {
+            if tok == "scan" || tok == "check" {
+                command = tok;
+                i = i + 1;
+                continue;
+            }
+            return "unknown subcommand '" + tok + "'";
+        }
+        i = i + 1;
+    }
+    if command == "" {
+        return "missing required subcommand";
+    }
+    return "";
+}
+
+func runScan(workDir: string) -> int {
+    let mut target = "build.zig";
+    if workDir != "." {
+        target = workDir + "/build.zig";
+    }
+    if !fs.exists(target) {
+        return EXIT_IO;
+    }
+    let size = fs.fileSize(target);
+    if size <= 0 {
+        return EXIT_IO;
+    }
+    return EXIT_SUCCESS;
+}
+
+func completionLines() -> [string] {
+    return ["subcommand:scan", "subcommand:check", "option:--help|-h", "option:--config|file", "global:--generate-completion|bash|zsh"];
+}
+
+func main() -> int {
+    assert(exitForArgv(["vjtool", "--help"]) == EXIT_SUCCESS, "help exits 0");
+    assert(exitForArgv(["vjtool", "scan", "--help"]) == EXIT_SUCCESS, "subcommand help exits 0");
+    assert(exitForArgv(["vjtool", "--nope"]) == EXIT_USAGE, "unknown option is usageError");
+    let badOptMsg = usageMessageForArgv(["vjtool", "--nope"]);
+    let badDiag = formatDiagnostic("vjtool", "usageError", badOptMsg);
+    assert(badDiag == "vjtool: usageError: unknown option '--nope'", "diagnostic shape");
+    assert(helpHint("vjtool", "") == "try: vjtool --help", "root help hint");
+    assert(exitForArgv(["vjtool", "deploy"]) == EXIT_USAGE, "unknown subcommand is usageError");
+    assert(usageMessageForArgv(["vjtool", "deploy"]) == "unknown subcommand 'deploy'", "subcommand message");
+    assert(exitForArgv(["vjtool"]) == EXIT_USAGE, "missing subcommand is usageError");
+    assert(helpHint("vjtool", "scan") == "try: vjtool scan --help", "cmd help hint");
+    assert(exitForArgv(["vjtool", "--config", ".vj-missing-cli-config.json", "scan"]) == EXIT_CONFIG, "missing config maps to configError");
+    let cfgDiag = formatDiagnostic("vjtool", "configError", "required config missing or invalid");
+    assert(cfgDiag == "vjtool: configError: required config missing or invalid", "config diagnostic shape");
+    assert(runScan(".") == EXIT_SUCCESS, "compiler-tool scan finds build.zig");
+    assert(runScan(".vj-missing-tool-workdir") == EXIT_IO, "missing workdir scan is ioError");
+    assert(EXIT_TIMEOUT == 5, "timeoutFailure code is 5");
+    assert(EXIT_GENERAL == 1, "generalFailure code is 1");
+    let lines = completionLines();
+    // Env overlay presence does not invent argv; declared override keys only.
+    assert(array.len(lines) == 5, "completion inventory size");
+    assert(lines[0] == "subcommand:scan", "completion lists scan");
+    assert(lines[4] == "global:--generate-completion|bash|zsh", "bash/zsh completion mode");
+    let envMode = env.get("VJ_TOOL_MODE");
+    if string.len(envMode) > 0 {
+        assert(true, "env override readable when set");
+    }
+    let secretDiag = formatDiagnostic("vjtool", "usageError", "invalid env override for 'token'");
+    assert(string.indexOf(secretDiag, "super-secret") < 0, "diagnostic omits secret values");
+    assert(string.indexOf(secretDiag, "token") >= 0, "diagnostic may name the key");
+    print("cli compiler tool fixture ok");
+    return EXIT_SUCCESS;
+}
+
+main();

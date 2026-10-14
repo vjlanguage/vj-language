@@ -1,0 +1,8 @@
+// Negative contract: identifier and quoted object keys normalize to the same key.
+
+func main() -> void {
+    let payload = { name: 1, "name": 2 }
+    return
+}
+
+main()

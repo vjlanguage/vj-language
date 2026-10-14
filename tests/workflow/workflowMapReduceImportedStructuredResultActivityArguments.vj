@@ -1,0 +1,74 @@
+import { ImportedEnvelope as Envelope } from "./importedGenericSchema"
+
+import { ImportedTree as Tree } from "./importedRecursiveGenericSchema"
+
+import { ImportedObjectEnvelope as ObjectEnvelope } from "./importedGenericObjectSchema"
+
+import { ImportedEnvelopeAlias as EnvelopeAlias } from "./importedGenericAliasSchema"
+
+struct Order {
+    id: int,
+}
+
+activity mapImportedEnvelope(value: any) -> Envelope<Order> effect external;
+
+activity mapImportedTree(value: any) -> Tree<int> effect external;
+
+activity mapImportedObjectEnvelope(value: any) -> ObjectEnvelope<Order> effect external;
+
+activity mapImportedAlias(value: any) -> EnvelopeAlias<Order> effect external;
+
+activity mergeImportedEnvelope(left: Envelope<Order>, right: Envelope<Order>) -> Envelope<Order> effect local {
+    return left;
+}
+
+activity mergeImportedTree(left: Tree<int>, right: Tree<int>) -> Tree<int> effect local {
+    return left;
+}
+
+activity mergeImportedObjectEnvelope(left: ObjectEnvelope<Order>, right: ObjectEnvelope<Order>) -> ObjectEnvelope<Order> effect local {
+    return left;
+}
+
+activity mergeImportedAlias(left: EnvelopeAlias<Order>, right: EnvelopeAlias<Order>) -> EnvelopeAlias<Order> effect local {
+    return left;
+}
+
+activity consumeImportedEnvelope(value: Envelope<Order>) effect external;
+
+activity consumeImportedEnvelopeWith(value: Envelope<Order>) effect external;
+
+activity consumeImportedTree(value: Tree<int>) effect external;
+
+activity consumeImportedTreeWith(value: Tree<int>) effect external;
+
+activity consumeImportedObjectEnvelope(value: ObjectEnvelope<Order>) effect external;
+
+activity consumeImportedObjectEnvelopeWith(value: ObjectEnvelope<Order>) effect external;
+
+activity consumeImportedAlias(value: EnvelopeAlias<Order>) effect external;
+
+activity consumeImportedAliasWith(value: EnvelopeAlias<Order>) effect external;
+
+func release() {
+    map item in records as envelopeValues:
+        mapImportedEnvelope(item);
+    reduce envelopeValues with mergeImportedEnvelope as totalEnvelope
+    consumeImportedEnvelope(totalEnvelope);
+    consumeImportedEnvelopeWith() with (totalEnvelope);
+    map item in records as treeValues:
+        mapImportedTree(item);
+    reduce treeValues with mergeImportedTree as totalTree
+    consumeImportedTree(totalTree);
+    consumeImportedTreeWith() with (totalTree);
+    map item in records as objectEnvelopeValues:
+        mapImportedObjectEnvelope(item);
+    reduce objectEnvelopeValues with mergeImportedObjectEnvelope as totalObjectEnvelope
+    consumeImportedObjectEnvelope(totalObjectEnvelope);
+    consumeImportedObjectEnvelopeWith() with (totalObjectEnvelope);
+    map item in records as aliasValues:
+        mapImportedAlias(item);
+    reduce aliasValues with mergeImportedAlias as totalAlias
+    consumeImportedAlias(totalAlias);
+    consumeImportedAliasWith() with (totalAlias);
+}

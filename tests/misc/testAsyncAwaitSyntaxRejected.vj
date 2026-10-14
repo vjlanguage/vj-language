@@ -1,0 +1,9 @@
+/// Historical before-state fixture for VJLANG-PROP-2026-07-31-async-await.
+/// Keywords now ship; see `testAsyncAwaitOutsideAsync.vj` (negative) and
+/// `testAsyncAwaitServerPipeline.vj` (positive). Kept so proposal archaeology
+/// still resolves this path.
+
+func main() -> int {
+    println("ASYNC_AWAIT_SYNTAX_HISTORICAL_OK");
+    return 0;
+}

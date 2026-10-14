@@ -1,0 +1,44 @@
+/// Regression: Router returned by `useRouter(...)` must keep direct-handler
+/// arrays accessible after mount flattening.
+
+import string from "std/string";
+import { createApp } from "vj-express/app";
+import { createRouter, routeDirectHandlerNameAt, routeRecordAt } from "vj-express/routerCore";
+import { addRouteFn, useRouter } from "vj-express/router";
+import { Request } from "vj-express/request";
+import { Response } from "vj-express/response";
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected, label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func handle(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.serverId;
+}
+
+func handleNamedReplacement(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+}
+
+func main() -> int {
+    let child0 = createRouter();
+    let child1 = addRouteFn(child0, "GET", "/named", handleNamedReplacement);
+    let child = addRouteFn(child1, "GET", "/fn", handle);
+
+    let app = createApp();
+    let merged = useRouter(app.router, "/api", child);
+
+    expectEqualInt("merged direct_handlers len accessible", len(merged.directHandlers), 2);
+    expectEqualInt("merged direct_handler_names len accessible", len(merged.directHandlerNames), 2);
+    expectEqualInt("merged route_records len accessible", len(merged.routeRecords), 2);
+    expectEqualInt("first merged route has direct index", routeRecordAt(merged, 0).directIndex, 0);
+    expectEqualInt("second merged route has direct index", routeRecordAt(merged, 1).directIndex, 1);
+    assert(routeDirectHandlerNameAt(merged, 0) == "handleNamedReplacement",
+           "first merged route keeps cached handler name");
+    assert(routeDirectHandlerNameAt(merged, 1) == "handle",
+           "second merged route keeps cached handler name");
+
+    return 0;
+}

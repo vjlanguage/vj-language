@@ -1,0 +1,13 @@
+/// P3-04 public std.fs.mkdir effect propagation: legacy directory creation is mutating and blocking.
+
+import std.fs as fs
+
+func main() -> int {
+    let parent = fs.tempDirChecked("vj-std-fs-mkdir-effect-")
+    let child = parent + "/child"
+    assert(fs.mkdir(child), "mkdir must create the child directory")
+    assert(fs.isDir(child), "mkdir must create a real directory")
+    assert(fs.deleteChecked(child), "the child directory must be removed")
+    assert(fs.deleteChecked(parent), "the temporary parent directory must be removed")
+    return 0
+}

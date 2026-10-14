@@ -1,0 +1,7 @@
+activity prepare() effect external;
+
+func release() {
+    once with idempotencyKey "release:42":
+        prepare();
+        cancel currentScope;
+}

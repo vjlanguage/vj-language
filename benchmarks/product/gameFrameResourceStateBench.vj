@@ -1,0 +1,107 @@
+/// Stage Three game product benchmark (VJLANG-LT-022.3).
+/// Three host-local lanes: frame pump, resource load, state update.
+/// Wall-clock timing is external (/usr/bin/time -p); do not claim FPS.
+
+import task from "std.task"
+
+const FRAME_ITERS = 96
+const RESOURCE_ITERS = 32
+const STATE_ITERS = 64
+
+func loadLevelPayload() -> any {
+    return [4, 5]
+}
+
+func loadUnusedPayload() -> int {
+    return 99
+}
+
+func benchFrames() -> int {
+    mut frame = 0
+    mut pumps = 0
+    while frame < FRAME_ITERS {
+        let unused: any = task.spawn(loadUnusedPayload)
+        assert(task.cancel(unused), "frame lane cancels unused work")
+        assert(task.pump(1) == 1, "frame lane pump drains cancelled work")
+        assert(task.close(unused), "frame lane closes cancelled handle")
+        pumps = pumps + 1
+        frame = frame + 1
+    }
+    return pumps
+}
+
+func benchResourceLoads() -> int {
+    mut i = 0
+    mut ready = 0
+    while i < RESOURCE_ITERS {
+        let load: any = task.spawn(loadLevelPayload)
+        mut attempts = 0
+        mut values: [int] = [0, 0]
+        mut got = false
+        while attempts < 8 && !got {
+            let resource: any = task.waitFor(load, 0)
+            if resource != 0 {
+                values = resource as [int]
+                got = true
+            } else {
+                assert(task.pump(1) >= 0, "resource lane pump advances load")
+            }
+            attempts = attempts + 1
+        }
+        assert(got, "resource lane load becomes ready")
+        assert(values[0] == 4 && values[1] == 5, "resource lane payload")
+        assert(task.close(load), "resource lane closes load")
+        ready = ready + 1
+        i = i + 1
+    }
+    return ready
+}
+
+func benchStateUpdates() -> int {
+    let load: any = task.spawn(loadLevelPayload)
+    mut resourceReady = false
+    mut score = 0
+    mut frame = 0
+    mut updates = 0
+    while frame < STATE_ITERS {
+        if !resourceReady {
+            let resource: any = task.waitFor(load, 0)
+            if resource != 0 {
+                let values: [int] = resource as [int]
+                score = values[0] + values[1]
+                resourceReady = true
+            } else {
+                assert(task.pump(1) >= 0, "state lane pump advances load")
+            }
+        }
+        if resourceReady {
+            score = score + 1
+            updates = updates + 1
+        }
+        frame = frame + 1
+    }
+    assert(resourceReady, "state lane resource ready before end")
+    assert(updates > 0, "state lane performed updates")
+    assert(score == 9 + updates, "state lane score is deterministic")
+    assert(task.close(load), "state lane closes load")
+    return updates
+}
+
+func main() -> int {
+    let frames = benchFrames()
+    assert(frames == FRAME_ITERS, "frame lane iteration count")
+    println("GAME_BENCH_FRAMES=" + str(frames))
+
+    let resources = benchResourceLoads()
+    assert(resources == RESOURCE_ITERS, "resource lane iteration count")
+    println("GAME_BENCH_RESOURCES=" + str(resources))
+
+    let updates = benchStateUpdates()
+    assert(updates > 0 && updates <= STATE_ITERS, "state lane update count")
+    println("GAME_BENCH_STATE=" + str(updates))
+
+    println("GAME_BENCH_OK")
+    return 0
+}
+
+main()

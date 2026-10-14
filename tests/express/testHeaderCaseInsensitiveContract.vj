@@ -1,0 +1,24 @@
+/// Regression: request and response headers should be case-insensitive in the
+/// canonical Express contract.
+
+import json from "std/json";
+import { createRequest, getHeader as getRequestHeader } from "vj-express/request";
+import { createResponse, getHeader as responseHeader, setHeader } from "vj-express/response";
+
+func main() -> int {
+    let req = createRequest(json.parseObject("{\"method\":\"GET\",\"uri\":\"/demo\",\"body\":\"\",\"headers\":{\"Host\":\"example.com:3000\",\"Content-Type\":\"application/json\",\"X-Request-Id\":\"abc-123\",\"Cookie\":\"sid=abc123; theme=dark%20mode\"},\"conn_id\":1,\"server_id\":1}"));
+    assert(getRequestHeader(req, "content-type") == "application/json", "request header lookup is case-insensitive");
+    assert(req.hostname == "example.com", "request header lookup keeps host parsing");
+    assert(getRequestHeader(req, "COOKIE") == "sid=abc123; theme=dark%20mode", "request header lookup keeps cookies parsing");
+
+    let res0 = createResponse(1, 1);
+    let res1 = setHeader(res0, "Content-Type", "application/json");
+    let res2 = setHeader(res1, "content-type", "text/plain");
+    let fields = json.objectStringFields(res2.headers);
+
+    assert(responseHeader(res2, "CONTENT-TYPE") == "text/plain", "response header lookup is case-insensitive");
+    assert(len(fields) == 1, "response header dedupe keeps one canonical entry");
+    assert(fields[0].value == "text/plain", "response header retains latest value");
+
+    return 0;
+}

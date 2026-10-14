@@ -1,0 +1,407 @@
+import db from "std.db";
+import string from "std.string";
+
+func rowToComment(rows: int) -> object {
+    return {
+        id: string.str(db.getInt(rows, 0)),
+        post_id: string.str(db.getInt(rows, 1)),
+        parent_comment_id: string.str(db.getInt(rows, 2)),
+        author_name: db.getStr(rows, 3),
+        author_email: db.getStr(rows, 4),
+        author_url: db.getStr(rows, 5),
+        author_ip: db.getStr(rows, 6),
+        body: db.getStr(rows, 7),
+        status: db.getStr(rows, 8),
+        created_at: db.getStr(rows, 9),
+    };
+}
+
+func rowToAdminComment(rows: int) -> object {
+    return {
+        id: string.str(db.getInt(rows, 0)),
+        post_id: string.str(db.getInt(rows, 1)),
+        parent_comment_id: string.str(db.getInt(rows, 2)),
+        author_name: db.getStr(rows, 3),
+        author_email: db.getStr(rows, 4),
+        author_url: db.getStr(rows, 5),
+        author_ip: db.getStr(rows, 6),
+        body: db.getStr(rows, 7),
+        status: db.getStr(rows, 8),
+        created_at: db.getStr(rows, 9),
+        post_title: db.getStr(rows, 10),
+        post_slug: db.getStr(rows, 11),
+        parent_author_name: db.getStr(rows, 12),
+        parent_body: db.getStr(rows, 13),
+    };
+}
+
+export func createRow(dbUrl: string, postId: int, parentCommentId: int, authorName: string, authorEmail: string, authorUrl: string, authorIp: string, body: string) -> int {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return -1;
+    }
+
+    let rc = db.execParams(
+        conn,
+        "INSERT INTO comments (post_id, parent_comment_id, author_name, author_email, author_url, author_ip, body, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [postId, parentCommentId, authorName, authorEmail, authorUrl, authorIp, body, "pending"]
+    );
+    if rc < 0 {
+        db.close(conn);
+        return -1;
+    }
+
+    let id = db.lastInsertId(conn);
+    db.close(conn);
+    return id;
+}
+
+export func listForPostId(dbUrl: string, postId: int) -> [object] {
+    return listForPostIdPage(dbUrl, postId, 1000000, 0);
+}
+
+export func listForPostIdPage(dbUrl: string, postId: int, limit: int, offset: int) -> [object] {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return [];
+    }
+
+    mut rows = db.queryParams(
+        conn,
+        "SELECT id, post_id, parent_comment_id, author_name, author_email, author_url, author_ip, body, status, created_at " +
+        "FROM comments WHERE post_id = ? AND status = 'approved' ORDER BY created_at ASC, id ASC LIMIT ? OFFSET ?",
+        [postId, limit, offset]
+    );
+    if rows == -1 {
+        db.close(conn);
+        return [];
+    }
+
+    mut out: [object] = [];
+    while db.next(rows) {
+        out.append(rowToComment(rows));
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return out;
+}
+
+export func countApprovedForPostId(dbUrl: string, postId: int) -> int {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return 0;
+    }
+
+    mut rows = db.queryParams(
+        conn,
+        "SELECT COUNT(*) FROM comments WHERE post_id = ? AND status = 'approved'",
+        [postId]
+    );
+    if rows == -1 {
+        db.close(conn);
+        return 0;
+    }
+
+    mut count = 0;
+    if db.next(rows) {
+        count = db.getInt(rows, 0);
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return count;
+}
+
+export func listTopLevelApprovedForPostIdPage(dbUrl: string, postId: int, limit: int, offset: int) -> [object] {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return [];
+    }
+
+    mut rows = db.queryParams(
+        conn,
+        "SELECT id, post_id, parent_comment_id, author_name, author_email, author_url, author_ip, body, status, created_at " +
+        "FROM comments WHERE post_id = ? AND status = 'approved' AND parent_comment_id = 0 ORDER BY created_at ASC, id ASC LIMIT ? OFFSET ?",
+        [postId, limit, offset]
+    );
+    if rows == -1 {
+        db.close(conn);
+        return [];
+    }
+
+    mut out: [object] = [];
+    while db.next(rows) {
+        out.append(rowToComment(rows));
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return out;
+}
+
+export func countTopLevelApprovedForPostId(dbUrl: string, postId: int) -> int {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return 0;
+    }
+
+    mut rows = db.queryParams(
+        conn,
+        "SELECT COUNT(*) FROM comments WHERE post_id = ? AND status = 'approved' AND parent_comment_id = 0",
+        [postId]
+    );
+    if rows == -1 {
+        db.close(conn);
+        return 0;
+    }
+
+    mut count = 0;
+    if db.next(rows) {
+        count = db.getInt(rows, 0);
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return count;
+}
+
+export func listAdmin(dbUrl: string) -> [object] {
+    return listAdminFiltered(dbUrl, "", "");
+}
+
+export func listAdminFiltered(dbUrl: string, statusFilter: string, searchQuery: string) -> [object] {
+    return listAdminFilteredPage(dbUrl, statusFilter, searchQuery, 1000000, 0);
+}
+
+export func listAdminFilteredPage(dbUrl: string, statusFilter: string, searchQuery: string, limit: int, offset: int) -> [object] {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return [];
+    }
+
+    let trimmedStatus = string.trim(statusFilter);
+    let trimmedSearch = string.trim(searchQuery);
+    mut rows = -1;
+    let baseSelect = "SELECT comments.id, comments.post_id, comments.parent_comment_id, comments.author_name, comments.author_email, comments.author_url, comments.author_ip, comments.body, comments.status, comments.created_at, " +
+        "COALESCE(posts.title, ''), COALESCE(posts.slug, ''), COALESCE(parent_comments.author_name, ''), COALESCE(parent_comments.body, '') " +
+        "FROM comments LEFT JOIN posts ON posts.id = comments.post_id " +
+        "LEFT JOIN comments AS parent_comments ON parent_comments.id = comments.parent_comment_id";
+    mut hasStatus = false;
+    if trimmedStatus == "pending" || trimmedStatus == "approved" {
+        hasStatus = true;
+    }
+
+    if hasStatus {
+        if string.len(trimmedSearch) > 0 {
+            let pattern = string.concat("%", string.concat(trimmedSearch, "%"));
+            rows = db.queryParams(conn,
+                baseSelect +
+                " WHERE comments.status = ? AND (" +
+                "comments.author_name LIKE ? OR comments.author_email LIKE ? OR comments.author_url LIKE ? OR comments.body LIKE ? OR " +
+                "COALESCE(posts.title, '') LIKE ? OR COALESCE(posts.slug, '') LIKE ?)" +
+                "ORDER BY comments.created_at DESC, comments.id DESC LIMIT ? OFFSET ?",
+                [trimmedStatus, pattern, pattern, pattern, pattern, pattern, pattern, limit, offset]
+            );
+        } else {
+            rows = db.queryParams(conn,
+                baseSelect +
+                " WHERE comments.status = ? " +
+                "ORDER BY comments.created_at DESC, comments.id DESC LIMIT ? OFFSET ?",
+                [trimmedStatus, limit, offset]
+            );
+        }
+    } else if string.len(trimmedSearch) > 0 {
+        let pattern = string.concat("%", string.concat(trimmedSearch, "%"));
+        rows = db.queryParams(conn,
+            baseSelect +
+            " WHERE comments.author_name LIKE ? OR comments.author_email LIKE ? OR comments.author_url LIKE ? OR comments.body LIKE ? OR " +
+            "COALESCE(posts.title, '') LIKE ? OR COALESCE(posts.slug, '') LIKE ? " +
+            "ORDER BY comments.created_at DESC, comments.id DESC LIMIT ? OFFSET ?",
+            [pattern, pattern, pattern, pattern, pattern, pattern, limit, offset]
+        );
+    } else {
+        rows = db.queryParams(conn, baseSelect + " ORDER BY comments.created_at DESC, comments.id DESC LIMIT ? OFFSET ?", [limit, offset]);
+    }
+    if rows == -1 {
+        db.close(conn);
+        return [];
+    }
+
+    mut out: [object] = [];
+    while db.next(rows) {
+        out.append(rowToAdminComment(rows));
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return out;
+}
+
+export func countAdminFiltered(dbUrl: string, statusFilter: string, searchQuery: string) -> int {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return 0;
+    }
+
+    let trimmedStatus = string.trim(statusFilter);
+    let trimmedSearch = string.trim(searchQuery);
+    mut rows = -1;
+    let baseCount = "SELECT COUNT(*) FROM comments LEFT JOIN posts ON posts.id = comments.post_id";
+    mut hasStatus = false;
+    if trimmedStatus == "pending" || trimmedStatus == "approved" {
+        hasStatus = true;
+    }
+
+    if hasStatus {
+        if string.len(trimmedSearch) > 0 {
+            let pattern = string.concat("%", string.concat(trimmedSearch, "%"));
+            rows = db.queryParams(conn,
+                baseCount +
+                " WHERE comments.status = ? AND (" +
+                "comments.author_name LIKE ? OR comments.author_email LIKE ? OR comments.author_url LIKE ? OR comments.body LIKE ? OR " +
+                "COALESCE(posts.title, '') LIKE ? OR COALESCE(posts.slug, '') LIKE ?)",
+                [trimmedStatus, pattern, pattern, pattern, pattern, pattern, pattern]
+            );
+        } else {
+            rows = db.queryParams(conn, baseCount + " WHERE comments.status = ?", [trimmedStatus]);
+        }
+    } else if string.len(trimmedSearch) > 0 {
+        let pattern = string.concat("%", string.concat(trimmedSearch, "%"));
+        rows = db.queryParams(conn,
+            baseCount +
+            " WHERE comments.author_name LIKE ? OR comments.author_email LIKE ? OR comments.author_url LIKE ? OR comments.body LIKE ? OR " +
+            "COALESCE(posts.title, '') LIKE ? OR COALESCE(posts.slug, '') LIKE ?",
+            [pattern, pattern, pattern, pattern, pattern, pattern]
+        );
+    } else {
+        rows = db.query(conn, baseCount);
+    }
+    if rows == -1 {
+        db.close(conn);
+        return 0;
+    }
+
+    mut count = 0;
+    if db.next(rows) {
+        count = db.getInt(rows, 0);
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return count;
+}
+
+export func countAll(dbUrl: string) -> int {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return 0;
+    }
+
+    mut rows = db.query(conn, "SELECT COUNT(*) FROM comments");
+    if rows == -1 {
+        db.close(conn);
+        return 0;
+    }
+
+    mut count = 0;
+    if db.next(rows) {
+        count = db.getInt(rows, 0);
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return count;
+}
+
+export func countPending(dbUrl: string) -> int {
+    return countByStatus(dbUrl, "pending");
+}
+
+export func countByStatus(dbUrl: string, status: string) -> int {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return 0;
+    }
+
+    mut rows = db.queryParams(conn, "SELECT COUNT(*) FROM comments WHERE status = ?", [status]);
+    if rows == -1 {
+        db.close(conn);
+        return 0;
+    }
+
+    mut count = 0;
+    if db.next(rows) {
+        count = db.getInt(rows, 0);
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return count;
+}
+
+export func findApprovedForPostCommentId(dbUrl: string, postId: int, commentId: int) -> object? {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return null;
+    }
+
+    mut rows = db.queryParams(
+        conn,
+        "SELECT id, post_id, parent_comment_id, author_name, author_email, author_url, author_ip, body, status, created_at " +
+        "FROM comments WHERE id = ? AND post_id = ? AND status = 'approved' LIMIT 1",
+        [commentId, postId]
+    );
+    if rows == -1 {
+        db.close(conn);
+        return null;
+    }
+
+    mut out: object? = null;
+    if db.next(rows) {
+        out = rowToComment(rows);
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return out;
+}
+
+export func countRecentByAuthor(dbUrl: string, authorEmail: string, authorIp: string, windowSeconds: int) -> int {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return 0;
+    }
+
+    let modifier = string.concat("-", string.concat(string.str(windowSeconds), " seconds"));
+    mut rows = db.queryParams(
+        conn,
+        "SELECT COUNT(*) FROM comments WHERE (author_email = ? OR author_ip = ?) AND created_at >= datetime('now', ?)",
+        [authorEmail, authorIp, modifier]
+    );
+    if rows == -1 {
+        db.close(conn);
+        return 0;
+    }
+
+    mut count = 0;
+    if db.next(rows) {
+        count = db.getInt(rows, 0);
+    }
+    db.resultFree(rows);
+    db.close(conn);
+    return count;
+}
+
+export func approveById(dbUrl: string, commentId: int) -> bool {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+
+    let rc = db.execParams(conn, "UPDATE comments SET status = 'approved' WHERE id = ?", [commentId]);
+    db.close(conn);
+    return rc >= 0;
+}
+
+export func deleteById(dbUrl: string, commentId: int) -> bool {
+    let conn = db.connect(dbUrl);
+    if conn == -1 {
+        return false;
+    }
+
+    let rc = db.execParams(conn, "DELETE FROM comments WHERE id = ?", [commentId]);
+    db.close(conn);
+    return rc >= 0;
+}

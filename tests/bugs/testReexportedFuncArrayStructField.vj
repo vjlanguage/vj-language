@@ -1,0 +1,13 @@
+/// Regression: re-exported imported struct aliases must preserve function-array
+/// field signatures across module boundaries.
+
+import { Req, Res } from "./reexported_func_array_struct_core";
+import { createPayload } from "./reexported_func_array_struct_alias";
+
+func main() -> int {
+    let payload = createPayload();
+    let handlers: [func(Req, Res) -> void] = payload.directHandlers;
+    assert(len(handlers) == 0,
+        "re-exported alias preserves function-array field type");
+    return 0;
+}

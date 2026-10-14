@@ -1,0 +1,18 @@
+struct Address {
+    city: string,
+}
+
+struct Customer {
+    id: int,
+    active: bool,
+    address: Address,
+    tags: [string],
+}
+
+activity normalizeCustomers(value: [Customer]) -> [Customer] effect external;
+
+func release() {
+    input customers: [Customer];
+    map item in records as normalized:
+        normalizeCustomers(customers);
+}

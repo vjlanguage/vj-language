@@ -1,0 +1,178 @@
+/// Regression: mounted routers should expose an Express-like req.baseUrl
+/// derived from typed router mount ancestry rather than compatibility JSON.
+
+import array from "std/array";
+import string from "std/string";
+import { App, createApp } from "vj-express/app";
+import { appUseRouter, getRoute, useGlobalMiddleware } from "vj-express/appRoutes";
+import { dispatchRequest } from "vj-express/appServer";
+import { Request } from "vj-express/request";
+import { Response } from "vj-express/response";
+import { Router, createRouter } from "vj-express/routerCore";
+import { addRouteFn, useRouter } from "vj-express/router";
+
+mut rootCalls = 0;
+mut rootBaseUrl = "";
+mut globalCalls = 0;
+mut globalBaseUrl = "";
+mut globalRoutePath = "";
+mut globalRouteMethod = "";
+mut globalRouteDirect = false;
+mut globalParamCount = 0;
+mut haltCalls = 0;
+mut haltRouteCalls = 0;
+mut apiCalls = 0;
+mut apiBaseUrl = "";
+mut usersCalls = 0;
+mut usersBaseUrl = "";
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func expectEqualInt(label: string, actual: int, expected: int) -> void {
+    assert(actual == expected, label + " expected=" + string.str(expected) + " actual=" + string.str(actual));
+}
+
+func resetState() -> void {
+    rootCalls = 0;
+    rootBaseUrl = "";
+    globalCalls = 0;
+    globalBaseUrl = "";
+    globalRoutePath = "";
+    globalRouteMethod = "";
+    globalRouteDirect = false;
+    globalParamCount = 0;
+    haltCalls = 0;
+    haltRouteCalls = 0;
+    apiCalls = 0;
+    apiBaseUrl = "";
+    usersCalls = 0;
+    usersBaseUrl = "";
+}
+
+func rootHandler(req: Request, res: Response) -> void {
+    let _ = res.connId;
+    rootCalls = rootCalls + 1;
+    rootBaseUrl = req.baseUrl;
+}
+
+func globalPreRoutingMiddleware(req: Request, res: Response, next: func() -> void) -> void {
+    let _ = res.connId;
+    globalCalls = globalCalls + 1;
+    globalBaseUrl = req.baseUrl;
+    globalRoutePath = req.routePath;
+    globalRouteMethod = req.route.method;
+    globalRouteDirect = req.route.direct;
+    globalParamCount = array.len(req.params);
+    next();
+}
+
+func haltMiddleware(req: Request, res: Response, next: func() -> void) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    let _ = next;
+    haltCalls = haltCalls + 1;
+}
+
+func haltRouteHandler(req: Request, res: Response) -> void {
+    let _ = req.path;
+    let _ = res.connId;
+    haltRouteCalls = haltRouteCalls + 1;
+}
+
+func apiHealthHandler(req: Request, res: Response) -> void {
+    let _ = res.connId;
+    apiCalls = apiCalls + 1;
+    apiBaseUrl = req.baseUrl;
+}
+
+func userShowHandler(req: Request, res: Response) -> void {
+    let _ = res.connId;
+    usersCalls = usersCalls + 1;
+    usersBaseUrl = req.baseUrl;
+}
+
+func makeHttpEvent(method: string, path: string) -> string {
+    return "{\"type\":\"http\",\"method\":\"" + method + "\",\"uri\":\"" + path + "\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}";
+}
+
+func createUsersRouter() -> Router {
+    let router = createRouter();
+    return addRouteFn(router, "GET", "/:id", userShowHandler);
+}
+
+func createApiRouter() -> Router {
+    let router = createRouter();
+    let users = createUsersRouter();
+    let router2 = addRouteFn(router, "GET", "/health", apiHealthHandler);
+    return useRouter(router2, "/users", users);
+}
+
+func buildApp() -> App {
+    let app = useGlobalMiddleware(createApp(), globalPreRoutingMiddleware);
+    let app2 = getRoute(app, "/root", rootHandler);
+    return appUseRouter(app2, "/api", createApiRouter());
+}
+
+func buildHaltApp() -> App {
+    let app = useGlobalMiddleware(createApp(), haltMiddleware);
+    return getRoute(app, "/halt", haltRouteHandler);
+}
+
+func testGlobalMiddlewareReusesPreRoutingRequestContext() -> void {
+    resetState();
+    let handled = dispatchRequest(buildApp(), makeHttpEvent("GET", "/root"));
+    expectTrue("global middleware dispatch returns", handled);
+    expectEqualInt("global middleware runs once", globalCalls, 1);
+    expectEqual("global middleware keeps empty base_url", globalBaseUrl, "");
+    expectEqual("global middleware keeps empty route_path", globalRoutePath, "");
+    expectEqual("global middleware keeps empty route method", globalRouteMethod, "");
+    expectTrue("global middleware keeps non-direct route metadata", !globalRouteDirect);
+    expectEqualInt("global middleware keeps empty params", globalParamCount, 0);
+}
+
+func testGlobalMiddlewareWithoutNextStopsRoute() -> void {
+    resetState();
+    let handled = dispatchRequest(buildHaltApp(), makeHttpEvent("GET", "/halt"));
+    expectTrue("middleware halt dispatch returns", handled);
+    expectEqualInt("middleware without next runs once", haltCalls, 1);
+    expectEqualInt("route stays skipped after middleware without next", haltRouteCalls, 0);
+}
+
+func testRootRouteKeepsEmptyBaseUrl() -> void {
+    resetState();
+    let handled = dispatchRequest(buildApp(), makeHttpEvent("GET", "/root"));
+    expectTrue("root route dispatch returns", handled);
+    expectEqualInt("root route handler runs once", rootCalls, 1);
+    expectEqual("root route base_url stays empty", rootBaseUrl, "");
+}
+
+func testDirectChildRouterRouteUsesMountPrefix() -> void {
+    resetState();
+    let handled = dispatchRequest(buildApp(), makeHttpEvent("GET", "/api/health"));
+    expectTrue("child router route dispatch returns", handled);
+    expectEqualInt("child router route handler runs once", apiCalls, 1);
+    expectEqual("child router route base_url keeps app mount prefix", apiBaseUrl, "/api");
+}
+
+func testNestedChildRouterRouteUsesCumulativeMountPrefix() -> void {
+    resetState();
+    let handled = dispatchRequest(buildApp(), makeHttpEvent("GET", "/api/users/42"));
+    expectTrue("nested child router route dispatch returns", handled);
+    expectEqualInt("nested child router route handler runs once", usersCalls, 1);
+    expectEqual("nested child router route base_url keeps cumulative prefix", usersBaseUrl, "/api/users");
+}
+
+func main() -> int {
+    testGlobalMiddlewareReusesPreRoutingRequestContext();
+    testGlobalMiddlewareWithoutNextStopsRoute();
+    testRootRouteKeepsEmptyBaseUrl();
+    testDirectChildRouterRouteUsesMountPrefix();
+    testNestedChildRouterRouteUsesCumulativeMountPrefix();
+    return 0;
+}

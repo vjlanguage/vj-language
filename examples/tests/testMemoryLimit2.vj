@@ -1,0 +1,24 @@
+// Test memory limit enforcement - version 2
+// This program accumulates memory to trigger the 100MB limit
+func recursiveAllocate(depth) {
+    if depth > 10000 {
+        println("ERROR: Should not reach here!");
+    }
+    // Allocate and keep references to prevent GC
+    let data1 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
+    let data2 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
+    let data3 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
+    let data4 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
+    let data5 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
+    if depth % 100 == 0 {
+        println("Depth reached");
+    }
+    // Recursive call keeps previous allocations alive on the stack
+    recursiveAllocate(depth + 1);
+}
+
+func main() {
+    println("Testing memory limit with recursive allocation...");
+    println("Memory limit: 100 MB");
+    recursiveAllocate(0);
+}

@@ -1,0 +1,6 @@
+activity notify(value: string) effect external;
+
+func release() {
+    let message = "ready";
+    notify(message);
+}

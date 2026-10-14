@@ -1,0 +1,38 @@
+interface Mapper<T> {
+    func map(value: T) -> T;
+}
+
+struct Box<T> {
+    value: T
+}
+
+impl<T> Mapper<T> for Box<T> {
+    func map(value: T) -> T {
+        return value;
+    }
+
+    func convert<U: Comparable = int>(value: U = 7) -> U {
+        return value;
+    }
+
+    func defaultValue<U: Comparable = int>() -> int {
+        return 7;
+    }
+}
+
+func applyConverted(callback: func(value: int) -> int, value: int) -> int {
+    return callback(value);
+}
+
+func main() -> int {
+    let box: Box<int> = Box { value: 7 };
+    assert(box.map(42) == 42, "generic impl map preserves the mapped value")
+    assert(box.convert<int>(7) == 7, "generic impl explicit method type preserves the value")
+    assert(box.convert() == 7, "generic impl default method type preserves the value")
+    assert(box.defaultValue() == 7, "generic impl default method argument preserves the value")
+    let convertInt = (value: int) => box.convert<int>(value);
+    assert(convertInt(7) == 7, "generic impl closure preserves the converted value")
+    assert(applyConverted(convertInt, 7) == 7,
+           "generic impl callback preserves the converted value")
+    return 0;
+}

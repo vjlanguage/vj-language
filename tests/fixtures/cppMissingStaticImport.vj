@@ -1,0 +1,7 @@
+import io from "std.io";
+import missing from "./cppMissingStaticImportDependency";
+
+func main() -> int {
+    io.print("SHOULD_NOT_WRITE");
+    return 42;
+}

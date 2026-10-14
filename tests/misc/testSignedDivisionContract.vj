@@ -1,0 +1,16 @@
+func quotient(value: int, divisor: int) -> int {
+    return value / divisor
+}
+
+func main() -> int {
+    assert(quotient(8, 3) == 2, "positive integer division truncates")
+    assert(quotient(-8, 3) == -2, "negative dividend truncates toward zero")
+    assert(quotient(8, -3) == -2, "negative divisor truncates toward zero")
+    assert(quotient(-8, -3) == 2, "negative operands produce positive quotient")
+    assert(quotient(0, 3) == 0, "zero dividend")
+    assert(quotient(9, 3) == 3, "exact integer division")
+    assert(quotient(-8, -1) == 8, "minus one divisor")
+    assert(quotient(-140737488355328, -1) == 140737488355328,
+           "division can require a boxed result")
+    return 0
+}

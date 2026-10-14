@@ -1,0 +1,15 @@
+func makeEnvelope() -> object {
+    return {payload: [{value: 10}, {value: 20}], label: "ready"};
+}
+
+func makeMatrix() -> [object] {
+    return [{payload: {value: 10}}, {payload: {value: 20}}];
+}
+
+func release() {
+    let envelope = makeEnvelope();
+    envelope.payload[1] = {value: 7};
+    let matrix = makeMatrix();
+    matrix[0].payload = {value: 7};
+    output invalid from envelope;
+}

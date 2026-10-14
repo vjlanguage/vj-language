@@ -1,0 +1,11 @@
+/// P3-04 public std.fs.tempFile effect propagation: host temporary-file creation consumes a resource.
+
+import std.fs as fs
+
+func main() -> int {
+    let path = fs.tempFile("vj-std-fs-temp-file-effect-", ".tmp")
+    assert(path != "", "tempFile must return a real temporary-file path")
+    assert(fs.exists(path), "tempFile must create a real filesystem entry")
+    assert(fs.deleteChecked(path), "the caller-owned temporary file must be removed")
+    return 0
+}

@@ -1,0 +1,19 @@
+import { ImportedEnvelope as Envelope } from "./importedGenericSchema"
+
+import { ImportedTree as Tree } from "./importedRecursiveGenericSchema"
+
+struct Order {
+    id: int,
+}
+
+activity mapEnvelope(value: any) -> Envelope<Order> effect external;
+
+activity mapTree(value: any) -> Tree<int> effect external;
+
+activity consumeEnvelope(values: [Envelope<Order>]) effect external;
+
+func release() {
+    map item in records as treeValues:
+        mapTree(item);
+    consumeEnvelope() with (treeValues);
+}

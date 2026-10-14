@@ -1,0 +1,36 @@
+// Simplified traits test  
+// (Actual traits/interfaces require syntax support)
+
+// Define printable struct
+struct Printable {
+    value: string
+}
+
+// Define comparable struct
+struct Comparable {
+    value: int
+}
+
+// Function for printable objects
+func display(p: Printable) -> string {
+    return "Value: " + p.value
+}
+
+// Function for comparing
+func isGreater(c1: Comparable, c2: Comparable) -> bool {
+    return c1.value > c2.value
+}
+
+// Main demo
+func main() {
+    let p = Printable { value: "Hello" }
+    let displayResult = display(p)
+    println(displayResult)
+    
+    let c1 = Comparable { value: 10 }
+    let c2 = Comparable { value: 5 }
+    let isGreaterResult = isGreater(c1, c2)
+    println(isGreaterResult)
+    
+    println("Completed successfully")
+}

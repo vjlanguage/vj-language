@@ -1,0 +1,9 @@
+/// P3-04 public std.net effect propagation: synchronous HTTP GET is explicit.
+
+import std.net as net
+
+func main() -> int {
+    let body = net.httpGet("http://127.0.0.1:18127/body")
+    assert(body == "network-effect-body", "synchronous HTTP GET must preserve the body")
+    return 0
+}

@@ -1,0 +1,12 @@
+/// @file 13BasicModuleImportSmoke.vj
+/// @brief Minimal shipped-artifact smoke for stdlib module imports
+/// @category Basic Examples
+
+import std.io as io
+import math from "std/math"
+
+func main() -> int {
+    assert(math.abs(-7) == 7, "basic module import smoke keeps std/math callable")
+    io.println("basic module import smoke")
+    return 0
+}

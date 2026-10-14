@@ -1,0 +1,25 @@
+/// LIBUV-003: std.task TCP/UDP loopback probes via libuv submodule.
+/// Resolves to 1; cancel/close fail-closed. Not a full socket product API.
+
+import task from "std.task"
+
+func main() {
+    let tcp: any = task.tcpLoopback()
+    assert(task.isTask(tcp), "tcpLoopback is a task")
+    assert(task.waitFor(tcp, 2000) == 1, "tcp loopback resolves to 1")
+    assert(task.close(tcp), "tcp close once")
+    assert(!task.close(tcp), "tcp double-close fails closed")
+
+    let udp: any = task.udpLoopback()
+    assert(task.isTask(udp), "udpLoopback is a task")
+    assert(task.waitFor(udp, 2000) == 1, "udp loopback resolves to 1")
+    assert(task.close(udp), "udp close once")
+    assert(!task.close(udp), "udp double-close fails closed")
+
+    let cancelled: any = task.tcpLoopback()
+    assert(task.cancel(cancelled), "tcp cancel before settle")
+    assert(task.isCancelled(cancelled), "cancelled tcp reports cancelled")
+    assert(task.close(cancelled), "close cancelled tcp")
+
+    print("LIBUV-003 task tcp/udp loopback ok")
+}

@@ -1,0 +1,23 @@
+import { ImportedBox, raiseImportedGeneric } from "./typedCatchImportedGenericHelper"
+
+func main() -> int {
+    let mut observed = 0;
+    try {
+        raiseImportedGeneric();
+    }
+    catch (other: ImportedBox<string>) {
+        assert(false, "typed catch selected the mismatched imported generic payload")
+        observed = 10;
+    }
+    catch (caught: ImportedBox<int>) {
+        assert(caught.value == 9,
+               "typed catch preserves the imported generic payload value")
+        observed = 20;
+    }
+    catch (fallback) {
+        assert(false, "typed catch fell through to the fallback payload")
+        observed = 30;
+    }
+    assert(observed == 20, "typed catch selects the imported generic branch")
+    return 0;
+}

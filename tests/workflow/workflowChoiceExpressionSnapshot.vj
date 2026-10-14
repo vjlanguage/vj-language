@@ -1,0 +1,7 @@
+func release() {
+    choose:
+        when 1 < 2 && !false:
+            wait for "approval";
+        else:
+            wait for "fallback";
+}

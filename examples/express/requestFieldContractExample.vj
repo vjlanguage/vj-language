@@ -1,0 +1,37 @@
+/// VJ Express - request field contract example
+/// Shows realistic handler code using native request helpers only.
+
+import json from "std/json";
+import { App, createApp } from "vj-express/app";
+import { postRoute } from "vj-express/appRoutes";
+import { Request } from "vj-express/request";
+import { sendJson } from "vj-express/response";
+import { getBodyValue as requestGetBodyValue, getCookie as requestGetCookie, getHeader as requestGetHeader, getQuery as requestGetQuery } from "vj-express/request";
+import { Response } from "vj-express/response";
+
+func requestFieldHandler(req: Request, res: Response) -> void {
+    let query = requestGetQuery(req, "q");
+    let ctype = requestGetHeader(req, "content-type");
+    let sid = requestGetCookie(req, "sid");
+
+    let bodyValue = requestGetBodyValue(req);
+    let name = json.objectGetString(bodyValue, "name");
+
+    let response = json.object();
+    let _ = json.objectSet(response, "query", query);
+    let _ = json.objectSet(response, "contentType", ctype);
+    let _ = json.objectSet(response, "sid", sid);
+    let _ = json.objectSet(response, "name", name);
+
+    let _ = sendJson(res, response);
+}
+
+func buildApp() -> App {
+    let app = createApp();
+    return postRoute(app, "/users", requestFieldHandler);
+}
+
+func main() -> void {
+    let _ = buildApp();
+    print("requestFieldContractExample ready");
+}

@@ -1,0 +1,55 @@
+// DESIGN-ONLY PROTOTYPE: std.task is not implemented yet.
+// This file validates the proposed VJ source shape; it is not a runnable example.
+
+import task from "std/task"
+import string from "std/string"
+
+struct ServerConfig {
+    timeoutMs: int
+}
+
+func handleRequest(config: ServerConfig) -> string {
+    return "ok"
+}
+
+func serverRequest(config: ServerConfig) -> string {
+    let requestTask: task.Task<string> = task.spawn(() => handleRequest(config))
+    defer task.close(requestTask)
+    return task.waitFor(requestTask, config.timeoutMs)
+}
+
+func loadTexture(path: string) -> string {
+    return path
+}
+
+func updateGameFrame(path: string) -> string {
+    let loadTask: task.Task<string> = task.spawn(() => loadTexture(path))
+    defer task.close(loadTask)
+    if task.isReady(loadTask) {
+        return task.wait(loadTask)
+    }
+    task.cancel(loadTask)
+    return "cancelled"
+}
+
+func compileFile(path: string) -> int {
+    return string.len(path)
+}
+
+func compileBatch(files: [string]) -> int {
+    let config = task.ExecutorConfig { workerCount: 2, queueLimit: 32 }
+    let executor = task.createExecutor(config)
+    let jobs: [task.Task<int>] = []
+    for file in files {
+        jobs.push(task.spawnOn(executor, () => compileFile(file)))
+    }
+
+    let total = 0
+    for job in jobs {
+        total = total + task.wait(job)
+        task.close(job)
+    }
+    task.shutdown(executor)
+    task.closeExecutor(executor)
+    return total
+}

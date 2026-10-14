@@ -1,0 +1,184 @@
+{
+  "timestamp": "2026-03-03",
+  "platform": "macOS ARM64",
+  "compiler": "zig 0.16.0 (ReleaseFast)",
+  "benchmarks": {
+    "creation_destruction": {
+      "create_and_destroy_10k": {
+        "total_ms": 12.13,
+        "per_iter_ms": 0.0012,
+        "ops_per_sec": 824131
+      }
+    },
+    "configuration": {
+      "set_output_path_100k": {
+        "total_ms": 6.80,
+        "per_iter_ms": 0.0001,
+        "ops_per_sec": 14714538
+      },
+      "set_boolean_flags_100k": {
+        "total_ms": 0.32,
+        "per_iter_ms": 0.0000,
+        "ops_per_sec": 317460317
+      },
+      "set_lto_mode_100k": {
+        "total_ms": 52.31,
+        "per_iter_ms": 0.0005,
+        "ops_per_sec": 1911680
+      },
+      "set_debug_info_100k": {
+        "total_ms": 64.10,
+        "per_iter_ms": 0.0006,
+        "ops_per_sec": 1560087
+      }
+    },
+    "add_operations": {
+      "add_object_50k": {
+        "total_ms": 3.67,
+        "per_iter_ms": 0.0001,
+        "ops_per_sec": 13623978
+      },
+      "add_library_50k": {
+        "total_ms": 3.68,
+        "per_iter_ms": 0.0001,
+        "ops_per_sec": 13586957
+      },
+      "add_library_path_50k": {
+        "total_ms": 3.59,
+        "per_iter_ms": 0.0001,
+        "ops_per_sec": 13943112
+      },
+      "add_rpath_50k": {
+        "total_ms": 3.64,
+        "per_iter_ms": 0.0001,
+        "ops_per_sec": 13740038
+      }
+    },
+    "scaling_objects": {
+      "10_objects_ms": 0.01,
+      "50_objects_ms": 0.02,
+      "100_objects_ms": 0.03,
+      "500_objects_ms": 0.14,
+      "1000_objects_ms": 0.26,
+      "5000_objects_ms": 1.34,
+      "notes": "Linear O(n) scaling, ~0.0003ms per object"
+    },
+    "scaling_libraries": {
+      "10_libraries_ms": 0.01,
+      "50_libraries_ms": 0.01,
+      "100_libraries_ms": 0.03,
+      "500_libraries_ms": 0.12,
+      "1000_libraries_ms": 0.30,
+      "notes": "Linear O(n) scaling, ~0.0003ms per library"
+    },
+    "scaling_paths": {
+      "10_paths_ms": 0.02,
+      "50_paths_ms": 0.01,
+      "100_paths_ms": 0.03,
+      "500_paths_ms": 0.12,
+      "notes": "Linear O(n) scaling, ~0.0003ms per path"
+    },
+    "lto_impact": {
+      "lto_off_ms": 0.03,
+      "lto_full_ms": 0.03,
+      "lto_thin_ms": 0.03,
+      "notes": "No overhead from LTO mode selection alone"
+    },
+    "debug_info_impact": {
+      "debug_none_ms": 0.03,
+      "debug_line_ms": 0.03,
+      "debug_full_ms": 0.03,
+      "notes": "No overhead from debug level selection alone"
+    },
+    "security_impact": {
+      "baseline_ms": 0.03,
+      "all_security_features_ms": 0.03,
+      "overhead_ms": 0.00,
+      "overhead_pct": 0.0,
+      "notes": "Security flags add no measurable configuration overhead"
+    },
+    "diagnostics_creation": {
+      "create_linker_error_50k": {
+        "total_ms": 10.21,
+        "per_iter_ms": 0.0002,
+        "ops_per_sec": 4898119
+      },
+      "create_symbol_report_10k": {
+        "total_ms": 3.58,
+        "per_iter_ms": 0.0004,
+        "ops_per_sec": 2789400
+      },
+      "create_link_map_10k": {
+        "total_ms": 4.35,
+        "per_iter_ms": 0.0004,
+        "ops_per_sec": 2296739
+      },
+      "create_statistics_10k": {
+        "total_ms": 0.67,
+        "per_iter_ms": 0.0001,
+        "ops_per_sec": 14858841
+      }
+    },
+    "diagnostics_operations": {
+      "add_error_context_100k": {
+        "total_ms": 13.94,
+        "per_iter_ms": 0.0001,
+        "ops_per_sec": 7175660
+      },
+      "add_error_suggestion_100k": {
+        "total_ms": 15.10,
+        "per_iter_ms": 0.0002,
+        "ops_per_sec": 6623394
+      },
+      "add_symbol_to_report_50k": {
+        "total_ms": 8.49,
+        "per_iter_ms": 0.0002,
+        "ops_per_sec": 5886508
+      },
+      "add_section_to_map_50k": {
+        "total_ms": 13.31,
+        "per_iter_ms": 0.0003,
+        "ops_per_sec": 3757139
+      },
+      "add_symbol_to_map_50k": {
+        "total_ms": 13.45,
+        "per_iter_ms": 0.0003,
+        "ops_per_sec": 3717749
+      }
+    },
+    "real_world_scenario": {
+      "description": "500 objects, 20 libraries, full features (LTO thin, debug full, security, GC sections, PIE)",
+      "total_ms": 0.20,
+      "per_object_avg_ms": 0.0004
+    },
+    "memory_estimates": {
+      "per_object_bytes": 72,
+      "per_library_bytes": 40,
+      "per_search_path_bytes": 264,
+      "real_world_500obj_total_bytes": 38632,
+      "real_world_500obj_total_kb": 37.7
+    }
+  },
+  "analysis": {
+    "highlights": [
+      "Object/library add operations achieve ~13.7M ops/sec (fastest category)",
+      "Boolean flag set operations achieve ~317M ops/sec (negligible overhead)",
+      "Linker creation/destruction: ~824K ops/sec",
+      "Object scaling is linear O(n): ~0.0003ms per object",
+      "Real-world scenario (500 objects, 20 libs, full features): 0.20ms total",
+      "Security features add 0% configuration overhead",
+      "37.7 KB memory for 500-object project"
+    ],
+    "bottlenecks": [
+      "LTO mode setting: 1.9M ops/sec (slower due to printf logging)",
+      "Debug info setting: 1.56M ops/sec (slower due to printf logging)",
+      "Link map symbol additions: 3.7M ops/sec"
+    ],
+    "conclusions": [
+      "Linker configuration overhead is negligible for realistic workloads",
+      "Linear scaling means no algorithmic complexity concerns up to 5000+ objects",
+      "Memory footprint is very modest: ~37.7 KB for 500-object project",
+      "Diagnostics operations are fast enough for production use"
+    ]
+  }
+}

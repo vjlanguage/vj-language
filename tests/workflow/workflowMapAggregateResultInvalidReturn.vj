@@ -1,0 +1,11 @@
+struct Payload {
+    value: int,
+}
+
+activity mapInvalid(value: any) -> Payload effect external;
+
+func release() {
+    map item in records as invalidValues:
+        mapInvalid(item);
+    output invalidValues from invalidValues;
+}

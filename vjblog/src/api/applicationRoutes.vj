@@ -1,0 +1,47 @@
+import { Database } from "std.db"
+import { Route } from "std.httpRouter"
+import { LoginConfig } from "vjblog/src/api/authLoginRoutes"
+import auth from "vjblog/src/api/authLoginRoutes"
+import admin from "vjblog/src/api/adminReadRoutes"
+import taxonomyMutations from "vjblog/src/api/taxonomyMutationRoutes"
+import settingsMutations from "vjblog/src/api/settingsMutationRoutes"
+import publicRoutes from "vjblog/src/api/publicApplicationRoutes"
+import pageMutations from "vjblog/src/api/pageMutationRoutes"
+import postMutations from "vjblog/src/api/postMutationRoutes"
+import mediaMutations from "vjblog/src/api/mediaMutationRoutes"
+
+/// Immutable dependencies owned by the application process for its full lifetime.
+export struct ApplicationServices {
+    database: Database,
+    rootDir: string,
+    environment: string,
+    loginConfig: LoginConfig,
+}
+
+/// Build one route table for the migrated public and authentication domains.
+/// The caller owns these services and serves the returned routes with one listener.
+export func applicationRoutes(services: ApplicationServices) -> [Route] {
+    mut routes = publicRoutes.publicApplicationRoutes(services.database, services.rootDir, services.environment)
+    for route in auth.authLoginRoutes(services.database, services.loginConfig) {
+        routes.append(route)
+    }
+    for route in admin.adminReadRoutes(services.database, services.loginConfig) {
+        routes.append(route)
+    }
+    for route in taxonomyMutations.taxonomyMutationRoutes(services.database, services.loginConfig) {
+        routes.append(route)
+    }
+    for route in settingsMutations.settingsMutationRoutes(services.database, services.loginConfig) {
+        routes.append(route)
+    }
+    for route in pageMutations.pageMutationRoutes(services.database, services.loginConfig) {
+        routes.append(route)
+    }
+    for route in postMutations.postMutationRoutes(services.database, services.loginConfig) {
+        routes.append(route)
+    }
+    for route in mediaMutations.mediaMutationRoutes(services.database, services.rootDir, services.loginConfig) {
+        routes.append(route)
+    }
+    return routes
+}

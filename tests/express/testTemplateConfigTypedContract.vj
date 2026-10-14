@@ -1,0 +1,41 @@
+/// Regression: template config should use native value ingress and shared
+/// std/json default-reading helpers rather than framework-local objectHas branches.
+
+import json from "std/json";
+import { templateConfigFromValue } from "vj-express/template";
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func main() -> int {
+    let defaultConfig = json.object();
+    let defaulted = templateConfigFromValue(defaultConfig);
+    expectTrue("missing cache_enabled keeps default true", defaulted.cacheEnabled);
+    expectEqual("missing templates_dir keeps default", defaulted.templatesDir, "./views");
+    expectEqual("missing extension keeps default", defaulted.extension, ".html");
+
+    let configuredConfig = json.object();
+    let _ = json.objectSet(configuredConfig, "cache_enabled", false);
+    let _ = json.objectSet(configuredConfig, "templates_dir", "views/custom");
+    let _ = json.objectSet(configuredConfig, "extension", ".tpl");
+    let configured = templateConfigFromValue(configuredConfig);
+    expectTrue("explicit cache_enabled overrides default", !configured.cacheEnabled);
+    expectEqual("explicit templates_dir overrides default", configured.templatesDir, "views/custom");
+    expectEqual("explicit extension overrides default", configured.extension, ".tpl");
+
+    let nativeConfig = json.object();
+    let _ = json.objectSet(nativeConfig, "cache_enabled", false);
+    let _ = json.objectSet(nativeConfig, "templates_dir", "views/native");
+    let _ = json.objectSet(nativeConfig, "extension", ".native");
+    let nativeValue = templateConfigFromValue(nativeConfig);
+    expectTrue("typed config value overrides cache_enabled", !nativeValue.cacheEnabled);
+    expectEqual("typed config value overrides templates_dir", nativeValue.templatesDir, "views/native");
+    expectEqual("typed config value overrides extension", nativeValue.extension, ".native");
+
+    return 0;
+}

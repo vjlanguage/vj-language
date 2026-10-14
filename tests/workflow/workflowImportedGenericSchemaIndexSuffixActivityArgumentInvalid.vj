@@ -1,0 +1,16 @@
+import { ImportedEnvelope as Envelope } from "./importedGenericSchema"
+
+struct Order {
+    id: int,
+}
+
+func makeEnvelope() -> Envelope<Order> {
+    return Envelope { value: Order { id: 41 }, history: [Order { id: 42 }] };
+}
+
+activity consume(value: any) effect external;
+
+func release() {
+    input field: string;
+    consume() with (makeEnvelope().history[field].id as any);
+}

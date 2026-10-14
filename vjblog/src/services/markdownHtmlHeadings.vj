@@ -1,0 +1,53 @@
+import json from "std.json";
+import string from "std.string";
+import { MarkdownRenderResult } from "vjblog/src/services/markdownTemplateSupport";
+import markdownTagScanner from "vjblog/src/services/markdownTagScanner";
+import markdownTemplateSupport from "vjblog/src/services/markdownTemplateSupport";
+import sliceSupport from "vjblog/src/services/markdownHtmlSliceSupport";
+import { JsonValue } from "std.jsonValue";
+
+func slugifyHeadingId(value: string) -> string {
+    let lower = string.toLower(string.trim(value));
+    mut slug = "";
+    mut i = 0;
+    while i < string.len(lower) {
+        let ch = string.substring(lower, i, i + 1);
+        if string.indexOf("abcdefghijklmnopqrstuvwxyz0123456789", ch) >= 0 {
+            slug = string.concat(slug, ch);
+        } else if ch == " " || ch == "-" || ch == "_" {
+            if string.len(slug) > 0 && string.substring(slug, string.len(slug) - 1, string.len(slug)) != "-" {
+                slug = string.concat(slug, "-");
+            }
+        }
+        i = i + 1;
+    }
+    while string.len(slug) > 0 && string.substring(slug, string.len(slug) - 1, string.len(slug)) == "-" {
+        slug = string.substring(slug, 0, string.len(slug) - 1);
+    }
+    if string.len(slug) == 0 {
+        return "section";
+    }
+    return slug;
+}
+
+func rewriteHeadingSlice(heading: JsonValue) -> MarkdownRenderResult {
+    let contentHtml = sliceSupport.sliceInnerHtml(heading);
+    mut slug = slugifyHeadingId(contentHtml);
+    return markdownTemplateSupport.renderMarkdownHeadingTagResult(json.objectGetString(heading, "tagName"), slug, contentHtml);
+}
+
+export func injectHeadingIds(html: string) -> string {
+    mut out = "";
+    mut i = 0;
+    while i < string.len(html) {
+        let heading = markdownTagScanner.nextHeadingTagSlice(html, i);
+        if !sliceSupport.sliceFound(heading) {
+            out = sliceSupport.appendRemainder(out, html, i);
+            break;
+        }
+        out = sliceSupport.appendPrefixBeforeSlice(out, html, i, heading);
+        out = sliceSupport.appendTemplateResultOrFullSlice(out, rewriteHeadingSlice(heading), heading);
+        i = sliceSupport.advancePastSlice(heading);
+    }
+    return out;
+}

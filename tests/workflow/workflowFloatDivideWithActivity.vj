@@ -1,0 +1,8 @@
+activity consume(value: float) effect local {
+    println("workflow-float-divide-with=${value}");
+}
+
+func release() {
+    input ratio: float;
+    consume() with (ratio / 2.0);
+}

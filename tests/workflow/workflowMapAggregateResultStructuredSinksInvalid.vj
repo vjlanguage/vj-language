@@ -1,0 +1,8 @@
+activity mapValue(value: any) -> int effect external;
+
+func release() {
+    input field: string;
+    map item in records as values:
+        mapValue(item);
+    publish values[field] as publishedInvalid;
+}

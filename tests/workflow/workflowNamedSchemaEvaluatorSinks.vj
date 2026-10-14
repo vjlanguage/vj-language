@@ -1,0 +1,14 @@
+struct Payload {
+    value: int,
+    tags: [string],
+}
+
+func makePayload() -> Payload {
+    return Payload { value: 41, tags: ["ready"] };
+}
+
+func release() {
+    output result from makePayload();
+    publish makePayload() as published;
+    artifact packaged from makePayload();
+}

@@ -1,0 +1,179 @@
+// ============================================================================
+// VJ Extension Test File
+// Tests syntax highlighting, completion, diagnostics, and more
+// ============================================================================
+
+// --- Test 1: Comments ---
+// Single line comment
+/* Multi-line
+   comment */
+
+// --- Test 2: Keywords & Control Flow ---
+func testControlFlow() {
+    if true {
+        return
+    }
+    
+    for i in range(10) {
+        if i == 5 {
+            break
+        }
+        if i == 3 {
+            continue
+        }
+        while i > 0 {
+            i = i - 1
+        }
+    }
+    
+    try {
+        throw "error"
+    } catch(e) {
+        print(e)
+    } finally {
+        print("done")
+    }
+}
+
+// --- Test 3: Variable Declarations ---
+let immutable = 42
+let mut mutable = "hello"
+const CONSTANT = 3.14159
+
+let typedInt: int = 100
+let typedStr: string = "test"
+let typedBool: bool = true
+let typedFloat: float = 1.5
+
+// --- Test 4: Number Literals ---
+let decimal = 123456
+let hex = 0xFF00
+let binary = 0b1010
+let octal = 0o755
+let floatNum = 3.14
+let scientific = 1.5e10
+
+// --- Test 5: String Literals ---
+let single = 'single quotes'
+let double = "double quotes"
+let escaped = "hello\nworld\ttab\\slash"
+let unicode = "\u0041\u{1F600}"
+
+// --- Test 6: Function Declarations ---
+func simpleFunc() {
+    print("simple")
+}
+
+func withParams(a: int, b: string) {
+    print(a, b)
+}
+
+func withReturn(x: int) -> int {
+    return x * 2
+}
+
+func generic<T>(value: T) -> T {
+    return value
+}
+
+// --- Test 7: Struct Declaration ---
+struct Point {
+    x: int
+    y: int
+    
+    func distance(other: Point) -> float {
+        let dx = self.x - other.x
+        let dy = self.y - other.y
+        return sqrt(dx*dx + dy*dy)
+    }
+}
+
+struct GenericBox<T> {
+    value: T
+}
+
+// --- Test 8: Enum Declaration ---
+enum Color {
+    Red,
+    Green,
+    Blue,
+    RGB(int, int, int)
+}
+
+// --- Test 9: Interface Declaration ---
+interface Printable {
+    func print();
+}
+
+interface Comparable<T> {
+    func compare(other: T) -> int;
+}
+
+// --- Test 10: Import/Export ---
+import math from "std/math"
+import { sin, cos } from "std/math"
+export func publicFunc() {}
+
+// --- Test 11: Operators ---
+let arithmetic = 1 + 2 - 3 * 4 / 5 % 6
+let comparison = 1 == 2 && 3 != 4 || 5 < 6
+let logical = true && false || !true
+let bitwise = 0xFF & 0x0F | 0xF0 ^ 0x55
+
+// --- Test 12: Type Keywords ---
+let t1: int = 0
+let t2: float = 0.0
+let t3: string = ""
+let t4: bool = false
+let t5: string = "null"
+let t6: int = 0
+
+// --- Test 13: Pattern Matching ---
+func matchTest(value: Color) {
+    match value {
+        Color::Red => println("red"),
+        Color::Green => println("green"),
+        Color::Blue => println("blue"),
+        Color::RGB(r, g, b) => println(r, g, b),
+        _ => println("unknown")
+    }
+}
+
+// --- Test 14: Lambda/Closures ---
+let add = (a: int, b: int) => a + b
+let mapper = (x) => x * 2
+let filter = (x) => x > 0
+
+// --- Test 15: Array and Struct Literals ---
+let array = [1, 2, 3, 4, 5]
+let p1 = Point { x: 5, y: 10 }
+let p2 = Point { x: 0, y: 0 }
+
+// --- Test 16: Type Annotations ---
+func withTypes(
+    a: int,
+    b: string,
+    c: float,
+    d: bool
+) -> int {
+    return 42
+}
+
+// --- Test 17: Error Example (for diagnostics) ---
+// Uncomment to test error highlighting:
+// let undefinedVariable
+// func missingBody()
+// let x: int = "wrong type"
+
+// --- Main Entry Point ---
+func main() {
+    testControlFlow()
+    
+    let p = Point { x: 10, y: 20 }
+    println(p.distance(Point { x: 0, y: 0 }))
+    
+    matchTest(Color::Red)
+    
+    let result = withTypes(1, "hello", 3.14, true)
+    println(result)
+}

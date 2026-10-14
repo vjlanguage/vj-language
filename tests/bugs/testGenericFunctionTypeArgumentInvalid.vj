@@ -1,0 +1,6 @@
+// Negative contract: function types used as generic arguments require a return arrow and type.
+struct CallbackBox<T> {
+    value: T
+}
+
+let invalid: CallbackBox<fn(int)> = CallbackBox { value: null }

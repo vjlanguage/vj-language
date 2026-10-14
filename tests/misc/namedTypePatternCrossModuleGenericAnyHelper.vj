@@ -1,0 +1,52 @@
+export struct ImportedAnyBox<T> {
+    value: any,
+}
+
+export struct ImportedAnyPayload {
+    count: int,
+    label: string,
+}
+
+export func makeImportedAnyBoxInt() -> ImportedAnyBox<int> {
+    return ImportedAnyBox { value: 41 };
+}
+
+export func makeImportedAnyBoxString() -> ImportedAnyBox<int> {
+    return ImportedAnyBox { value: "ok" };
+}
+
+export func makeImportedAnyBoxNull() -> ImportedAnyBox<int> {
+    return ImportedAnyBox { value: null };
+}
+
+export func makeImportedAnyBoxObject() -> ImportedAnyBox<int> {
+    return ImportedAnyBox { value: {
+        count: 7,
+        label: "object",
+        nested: { active: true, count: 6 },
+    } };
+}
+
+export func makeImportedAnyBoxArray() -> ImportedAnyBox<int> {
+    return ImportedAnyBox { value: [3, { count: 4 }, null] };
+}
+
+export func makeImportedAnyBoxStruct() -> ImportedAnyBox<int> {
+    return ImportedAnyBox {
+        value: ImportedAnyPayload { count: 8, label: "typed" },
+    };
+}
+
+export func makeImportedAnyBoxClosure(offset: int) -> ImportedAnyBox<int> {
+    let callback = (value: int) => value + offset;
+    return ImportedAnyBox { value: callback };
+}
+
+export func makeImportedAnyBoxComptimeClosure(offset: int) -> ImportedAnyBox<int> {
+    let callback = (value: int) => value + offset;
+    return ImportedAnyBox { value: callback };
+}
+
+export func echoImportedAnyBox(value: ImportedAnyBox<int>) -> ImportedAnyBox<int> {
+    return value;
+}

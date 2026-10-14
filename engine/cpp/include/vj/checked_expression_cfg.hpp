@@ -1,0 +1,4001 @@
+#ifndef VJ_CHECKED_EXPRESSION_CFG_HPP
+#define VJ_CHECKED_EXPRESSION_CFG_HPP
+
+#include "vj/checked_function_tables.hpp"
+#include "vj/checked_instance_type_view.hpp"
+#include "vj/checked_program_literals.hpp"
+#include "vj/ast.hpp"
+#include "vj/symbol_table.hpp"
+#include "vj/type.hpp"
+#include "vj/checked_source_type.hpp"
+#include "vj/checked_typed_body.hpp"
+#include "vj/compiler_host_contract.hpp"
+#include "vj/value_store.hpp"
+#include "vj/record_runtime.hpp"
+#include "vj/array_runtime.hpp"
+#include "vj/optional_runtime.hpp"
+#include "vj/variant_runtime.hpp"
+#include "vj/integer_runtime.hpp"
+#include "vj/component_string_contract.hpp"
+#include "vj/language_runtime.hpp"
+#include <bit>
+#include <array>
+#include <cstring>
+#include <functional>
+#include <limits>
+#include <optional>
+#include <span>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <unordered_set>
+
+namespace vj::engine::cpp {
+
+// Initial direct producer component, not a complete source-function compiler.
+// Input expression and parameter bindings must come from successful checking.
+// Unsupported syntax rejects; this producer never invokes generic IR lowering.
+class CheckedExpressionCfg final {
+public:
+    using FunctionIdentities = std::unordered_map<const Symbol*, uint32_t>;
+    using TypeIdentities = std::unordered_map<const Type*, uint32_t>;
+    using HostTypes = std::unordered_map<uint32_t, const Type*>;
+    using GlobalIdentities = std::unordered_map<const Symbol*, uint32_t>;
+    using LambdaIdentities = std::unordered_map<const ASTLambdaExpr*, uint32_t>;
+    using RecordLayouts = std::unordered_map<const Type*, uint32_t>;
+    struct VariantPayload {
+        std::uint32_t layout = 0;
+        std::vector<const Type*> fields;
+        std::vector<std::string> names;
+    };
+    using VariantPayloads = std::unordered_map<const Type*, std::vector<VariantPayload>>;
+    static std::optional<uint32_t> storage_type(const Type* type, const RecordLayouts* layouts) {
+        std::string error;
+        CheckedExpressionCfg producer(error); producer.layouts_ = layouts;
+        return producer.value_type(type);
+    }
+    static std::optional<CheckedFunctionTables> lower(
+        const ASTExpr& expression, std::span<const Symbol* const> parameters,
+        std::string& error) {
+        error.clear();
+        if (parameters.size() > UINT32_MAX) {
+            error = "direct CFG parameter table exceeds ABI limits";
+            return std::nullopt;
+        }
+        CheckedExpressionCfg producer(error);
+        for (const auto* symbol : parameters) {
+            const auto type = scalar(symbol ? symbol->type : nullptr);
+            if (!type || *type == VJ_CPP_SCALAR_VOID || !symbol || producer.bindings_.contains(symbol)) {
+                error = "direct CFG requires unique checked scalar parameters";
+                return std::nullopt;
+            }
+            const auto id = producer.value();
+            if (!id) return std::nullopt;
+            producer.bindings_.emplace(symbol, *id);
+            producer.tables_.parameters.push_back({*id, *type,
+                static_cast<uint32_t>(producer.tables_.parameters.size())});
+        }
+        const auto result = producer.expression(&expression, 0);
+        const auto type = scalar(expression.inferred_type);
+        if (!result || !type) return std::nullopt;
+        producer.blocks_[producer.active_].terminator =
+            {VJ_CPP_TERMINATOR_RETURN, *result, 0, 0, *type, 0};
+        producer.next_local_ = static_cast<uint32_t>(parameters.size());
+        return producer.finish(*type);
+    }
+
+    static std::optional<CheckedFunctionTables> lower_function(
+        const ASTFuncDecl& function, const Type& signature, std::string& error,
+        const FunctionIdentities* functions = nullptr, CheckedProgramLiterals* literals = nullptr,
+        const RecordLayouts* layouts = nullptr,
+        std::span<const ASTCapture> captures = {},
+        const LambdaIdentities* lambdas = nullptr, std::vector<VjCppScalarCfgCapture>* capture_table = nullptr,
+        const GlobalIdentities* globals = nullptr, const HostTypes* host_types = nullptr,
+        const TypeIdentities* type_identities = nullptr, const VariantPayloads* variant_payloads = nullptr,
+        std::vector<uint32_t>* capture_types = nullptr, CheckedInstanceTypeView* instance_types = nullptr,
+        const CheckedTypedBody* typed_body = nullptr, const ASTFuncDecl* typed_owner = nullptr,
+        const ASTStmt* synthetic_return = nullptr,
+        std::optional<std::size_t> synthetic_return_expression_id = std::nullopt,
+        std::optional<std::size_t> sealed_root_statement_id = std::nullopt) {
+        error.clear();
+        if (signature.kind != TypeKind::TYPE_FUNCTION ||
+            (function.type_param_count && !instance_types) || function.is_variadic || function.is_activity || !function.body ||
+            signature.as.function.type_param_count || signature.as.function.is_variadic ||
+            !function.checked_formals_published ||
+            signature.as.function.param_count != function.checked_formal_count ||
+            function.checked_formal_count > UINT32_MAX ||
+            (function.checked_formal_count && (!function.checked_formals || !signature.as.function.param_types))) {
+            error = "direct CFG requires a checked source function";
+            return std::nullopt;
+        }
+        if (typed_body && typed_body->owner != &function && typed_body->owner != typed_owner) {
+            error = "direct CFG typed body owner does not match the function being lowered";
+            return std::nullopt;
+        }
+        CheckedExpressionCfg producer(error);
+        producer.instance_types_ = instance_types;
+        producer.typed_body_ = typed_body;
+        producer.synthetic_return_ = synthetic_return;
+        producer.synthetic_return_expression_id_ = synthetic_return_expression_id;
+        producer.functions_ = functions;
+        producer.globals_ = globals; producer.host_types_ = host_types; producer.type_identities_ = type_identities;
+        producer.lambdas_ = lambdas; producer.capture_table_ = capture_table; producer.capture_types_ = capture_types;
+        producer.literals_ = literals;
+        producer.layouts_ = layouts; producer.variant_payloads_ = variant_payloads;
+        const auto* completion = signature.as.function.return_type;
+        if (function.is_async) {
+            if (!completion || completion->kind != TypeKind::TYPE_TASK || !completion->as.task.result_type) {
+                error = "direct CFG async function requires a checked Task result"; return std::nullopt;
+            }
+            completion = completion->as.task.result_type;
+        }
+        producer.tables_.descriptor.asynchronous = function.is_async ? 1U : 0U;
+        const auto result_type = producer.value_type(completion);
+        if (!result_type) { error = "direct CFG function completion type is not implemented"; return std::nullopt; }
+        producer.result_type_ = *result_type;
+        producer.completion_type_ = completion;
+        for (size_t index = 0; index < function.checked_formal_count; ++index) {
+            const auto& formal = function.checked_formals[index];
+            const auto* binding = formal.binding;
+            const auto type = producer.value_type(binding ? binding->type : nullptr);
+            if (!type || *type == VJ_CPP_SCALAR_VOID || !producer.same_checked_type(signature.as.function.param_types[index], producer.resolve_type(formal.type)) ||
+                !producer.same_checked_type(producer.resolve_type(formal.type), producer.resolve_type(binding->type)) ||
+                producer.locals_.contains(binding)) {
+                error = "direct CFG parameter lacks a unique matching checked identity at index " +
+                    std::to_string(index) + " (binding kind=" +
+                    (binding && binding->type ? std::to_string(static_cast<unsigned>(binding->type->kind)) : "absent") +
+                    ", signature kind=" + (signature.as.function.param_types[index] ?
+                    std::to_string(static_cast<unsigned>(signature.as.function.param_types[index]->kind)) : "absent") + ")";
+                char binding_text[512] = {}, signature_text[512] = {};
+                if (binding && binding->type) type_to_string(binding->type, binding_text, sizeof(binding_text));
+                if (signature.as.function.param_types[index]) type_to_string(
+                    signature.as.function.param_types[index], signature_text, sizeof(signature_text));
+                error += " binding_type=";
+                error += binding_text;
+                error += " signature_type=";
+                error += signature_text;
+                return std::nullopt;
+            }
+            const auto slot = producer.next_local_++;
+            producer.locals_.emplace(binding, slot);
+            if (formal.alias && (!type_equal(producer.resolve_type(formal.alias->type), producer.resolve_type(formal.type)) ||
+                !producer.locals_.emplace(formal.alias, slot).second)) {
+                error = "direct CFG formal alias lacks unique matching storage identity";
+                return std::nullopt;
+            }
+            producer.tables_.parameters.push_back({UINT32_MAX, *type, slot});
+            const auto formal_source = producer.source_type(producer.resolve_type(formal.type));
+            if (formal_source && !formal_source->nullable &&
+                (formal_source->type->kind == TypeKind::TYPE_ARRAY ||
+                 (formal_source->type->kind == TypeKind::TYPE_STRUCT &&
+                  !formal_source->type->as.structure.enum_declaration))) {
+                producer.aggregate_parameter_slots_.push_back(static_cast<uint32_t>(index));
+            }
+        }
+        if (captures.size() > UINT32_MAX - producer.next_local_) {
+            error = "direct CFG capture slots exceed ABI limits"; return std::nullopt;
+        }
+        for (const auto& capture : captures) {
+            const auto* binding = capture.checked_binding;
+            if (binding && globals && globals->contains(binding)) {
+                ++producer.next_local_;
+                continue;
+            }
+            const auto type = producer.value_type(binding ? binding->type : nullptr);
+            if (!binding || !type || *type == VJ_CPP_SCALAR_VOID || producer.locals_.contains(binding)) {
+                error = "direct CFG capture requires a unique checked value identity";
+                return std::nullopt;
+            }
+            const auto slot = producer.next_local_++;
+            producer.locals_.emplace(binding, slot);
+            producer.capture_slots_.push_back(slot);
+            // Declare every environment slot, including captures used only by nested code.
+            VjCppScalarCfgInstruction load{};
+            load.opcode = VJ_CPP_OPCODE_LOAD_LOCAL; load.result_type = *type; load.local_slot = slot;
+            const auto loaded = producer.emit(load);
+            if (!loaded) return std::nullopt;
+            if (producer.type_identities_) {
+                const auto found = producer.type_identities_->find(binding->type);
+                if (found == producer.type_identities_->end()) { error = "direct CFG capture load lacks an owned canonical type anchor"; return std::nullopt; }
+                if (*loaded >= producer.tables_.value_type_roots.size()) producer.tables_.value_type_roots.resize(*loaded + 1);
+                producer.tables_.value_type_roots[*loaded] = found->second;
+            }
+        }
+        for (size_t index = 0; index < function.checked_formal_count; ++index) {
+            const auto* type = signature.as.function.param_types[index];
+            if (producer.value_type(type) != VJ_CPP_SCALAR_HANDLE) continue;
+            VjCppScalarCfgInstruction load{};
+            load.opcode = VJ_CPP_OPCODE_LOAD_LOCAL; load.result_type = VJ_CPP_SCALAR_HANDLE;
+            load.local_slot = static_cast<uint32_t>(index);
+            const auto input = producer.emit(load);
+            if (!input) return std::nullopt;
+            if (producer.type_identities_) {
+                const auto found = producer.type_identities_->find(type);
+                if (found == producer.type_identities_->end()) { error = "direct CFG parameter load lacks an owned canonical type anchor"; return std::nullopt; }
+                if (*input >= producer.tables_.value_type_roots.size()) producer.tables_.value_type_roots.resize(*input + 1);
+                producer.tables_.value_type_roots[*input] = found->second;
+            }
+            const auto copied = producer.copy_local_value(type, *input);
+            if (!copied) return std::nullopt;
+            producer.store(static_cast<uint32_t>(index), VJ_CPP_SCALAR_HANDLE, *copied);
+        }
+        if (!producer.statement(function.body, 0, sealed_root_statement_id)) return std::nullopt;
+        producer.elide_readonly_aggregate_parameter_copies();
+        if (!producer.terminated_ && *result_type == VJ_CPP_SCALAR_VOID) {
+            producer.blocks_[producer.active_].terminator =
+                {VJ_CPP_TERMINATOR_RETURN, UINT32_MAX, 0, 0, VJ_CPP_SCALAR_VOID, 0};
+            producer.terminated_ = true;
+        }
+        if (!producer.terminated_) {
+            if (error.empty()) error = "direct CFG scalar function has no return";
+            return std::nullopt;
+        }
+        if (instance_types && instance_types->failed()) {
+            error = "direct CFG instance type resolution failed"; return std::nullopt;
+        }
+        return producer.finish(*result_type);
+    }
+
+    static std::optional<CheckedFunctionTables> lower_global_initializer(
+        const Symbol& global, const CheckedBodySummary& summary, std::string& error,
+        const GlobalIdentities& globals,
+        const FunctionIdentities* functions, CheckedProgramLiterals* literals,
+        const RecordLayouts* layouts,
+        const LambdaIdentities* lambdas, std::vector<VjCppScalarCfgCapture>* captures,
+        const HostTypes* host_types = nullptr, const TypeIdentities* type_identities = nullptr,
+        const VariantPayloads* variant_payloads = nullptr, std::vector<uint32_t>* capture_types = nullptr, CheckedInstanceTypeView* instance_types = nullptr) {
+        error.clear();
+        CheckedExpressionCfg producer(error);
+        producer.instance_types_ = instance_types;
+        if (!global.declaration || global.declaration->type != ASTDeclType::DECL_VARIABLE ||
+            !summary.execution_structure_validated || !summary.root_expression ||
+            summary.root_expression_index == UINT32_MAX ||
+            summary.root_expression_index >= summary.expression_order.size() ||
+            summary.expression_order[summary.root_expression_index] != summary.root_expression ||
+            summary.expression_structures.size() != summary.expression_order.size() ||
+            summary.expression_order_keys.size() != summary.expression_order.size() ||
+            summary.expression_structure_keys.size() != summary.expression_structures.size() ||
+            summary.expression_structures[summary.root_expression_index].expression !=
+                summary.root_expression ||
+            !globals.contains(&global) ||
+            !type_equal(producer.resolve_type(global.type), producer.expression_type(summary.root_expression))) {
+            error = "direct CFG global initializer lacks a checked storage identity"; return std::nullopt;
+        }
+        producer.instance_types_ = instance_types;
+        producer.globals_ = &globals; producer.functions_ = functions; producer.host_types_ = host_types;
+        producer.type_identities_ = type_identities; producer.variant_payloads_ = variant_payloads;
+        producer.literals_ = literals;
+        producer.layouts_ = layouts; producer.lambdas_ = lambdas; producer.capture_table_ = captures; producer.capture_types_ = capture_types;
+        const auto type = producer.value_type(global.type);
+        if (!type || *type == VJ_CPP_SCALAR_VOID) {
+            error = "direct CFG global initializer has no storable type"; return std::nullopt;
+        }
+        const auto input = producer.expression(summary.root_expression, 0);
+        if (!input) return std::nullopt;
+        const auto copied = producer.copy_local_value(global.type, *input, true);
+        if (!copied) return std::nullopt;
+        VjCppScalarCfgInstruction write{};
+        write.opcode = VJ_CPP_OPCODE_STORE_GLOBAL; write.result = UINT32_MAX;
+        write.result_type = *type; write.left = *copied; write.local_slot = globals.at(&global);
+        producer.blocks_[producer.active_].instructions.push_back(write);
+        producer.blocks_[producer.active_].terminator =
+            {VJ_CPP_TERMINATOR_RETURN, UINT32_MAX, 0, 0, VJ_CPP_SCALAR_VOID, 0};
+        return producer.finish(VJ_CPP_SCALAR_VOID);
+    }
+
+    static std::optional<CheckedFunctionTables> lower_lambda(
+        const ASTLambdaExpr& lambda, std::string& error,
+        const FunctionIdentities* functions = nullptr, CheckedProgramLiterals* literals = nullptr,
+        const RecordLayouts* layouts = nullptr,
+        const LambdaIdentities* lambdas = nullptr, std::vector<VjCppScalarCfgCapture>* capture_table = nullptr,
+        const GlobalIdentities* globals = nullptr, const HostTypes* host_types = nullptr,
+        const TypeIdentities* type_identities = nullptr, const VariantPayloads* variant_payloads = nullptr,
+        std::vector<uint32_t>* capture_types = nullptr, CheckedInstanceTypeView* instance_types = nullptr,
+        const CheckedTypedBody* typed_body = nullptr, const ASTFuncDecl* typed_owner = nullptr) {
+        if ((!typed_body && (!lambda.checked_scope || !lambda.inferred_type)) ||
+            (!typed_body && lambda.capture_count && !lambda.captures)) {
+            error = "direct CFG lambda requires complete checked ownership";
+            return std::nullopt;
+        }
+        ASTStmt completion{};
+        completion.type = ASTStmtType::STMT_RETURN;
+        ASTFuncDecl body{};
+        std::vector<ASTCheckedFormal> sealed_formals;
+        const ASTExpr* body_expression = typed_body ? nullptr : lambda.body_expr;
+        const ASTStmt* body_block = typed_body ? nullptr : lambda.body_block;
+        bool is_expression = typed_body ? false : lambda.is_expression;
+        size_t parameter_count = typed_body ? 0 : lambda.param_count;
+        const CheckedExpressionStructure* sealed_structure = nullptr;
+        std::optional<std::size_t> lambda_body_expression_id;
+        std::optional<std::size_t> lambda_body_statement_id;
+        if (typed_body) {
+            const auto structure_index = typed_body->lambda_structure_index.find(&lambda);
+            if (structure_index == typed_body->lambda_structure_index.end() ||
+                structure_index->second >= typed_body->expression_structures.size()) {
+                error = "direct CFG lambda has no sealed body metadata"; return std::nullopt;
+            }
+            sealed_structure = &typed_body->expression_structures[structure_index->second];
+            is_expression = sealed_structure->lambda_is_expression;
+            parameter_count = sealed_structure->lambda_parameter_count;
+            if (is_expression) {
+                if (sealed_structure->lambda_body_expression_index == UINT32_MAX ||
+                    sealed_structure->lambda_body_expression_index >= typed_body->expressions.size()) {
+                    error = "direct CFG lambda has no sealed body expression identity"; return std::nullopt;
+                }
+                lambda_body_expression_id = sealed_structure->lambda_body_expression_index;
+            } else {
+                if (sealed_structure->lambda_body_statement_index == UINT32_MAX ||
+                    sealed_structure->lambda_body_statement_index >= typed_body->statements.size()) {
+                    error = "direct CFG lambda has no sealed body statement identity"; return std::nullopt;
+                }
+                lambda_body_statement_id = sealed_structure->lambda_body_statement_index;
+                body_block = typed_body->statements[*lambda_body_statement_id].source;
+            }
+            sealed_formals.reserve(sealed_structure->lambda_formals.size());
+            for (const auto& formal : sealed_structure->lambda_formals)
+                sealed_formals.push_back({formal.binding, formal.type, formal.alias});
+        }
+        completion.as.return_stmt.value = const_cast<ASTExpr*>(body_expression);
+        body.param_count = parameter_count;
+        body.checked_formals = typed_body ? sealed_formals.data() : lambda.checked_formals;
+        body.checked_formal_count = typed_body ? sealed_formals.size() : lambda.checked_formal_count;
+        body.checked_formals_published = true;
+        body.body = is_expression ? &completion : const_cast<ASTStmt*>(body_block);
+        if ((is_expression && !body_expression && !lambda_body_expression_id) || (!is_expression && !body_block)) {
+            error = "direct CFG lambda body is missing"; return std::nullopt;
+        }
+        const Type* lambda_type = typed_body ? sealed_structure->checked_type : lambda.inferred_type;
+        const auto* signature = instance_types ? instance_types->resolve(lambda_type) : lambda_type;
+        if (!signature) { error = "direct CFG lambda instance type resolution failed"; return std::nullopt; }
+        std::vector<ASTCapture> sealed_captures;
+        std::span<const ASTCapture> captures = {};
+        if (!typed_body) captures = {lambda.captures, lambda.capture_count};
+        if (typed_body) {
+            if (!sealed_structure) {
+                error = "direct CFG lambda has no sealed body metadata";
+                return std::nullopt;
+            }
+            sealed_captures.reserve(sealed_structure->captures.size());
+            for (size_t index = 0; index < sealed_structure->captures.size(); ++index) {
+                ASTCapture capture{};
+                capture.checked_binding = sealed_structure->captures[index].binding;
+                capture.is_mutable = sealed_structure->captures[index].is_mutable;
+                capture.index = static_cast<uint32_t>(index);
+                sealed_captures.push_back(capture);
+            }
+            captures = sealed_captures;
+        }
+        return lower_function(body, *signature, error, functions, literals,
+            layouts, captures, lambdas, capture_table, globals, host_types, type_identities, variant_payloads, capture_types, instance_types,
+            typed_body, typed_owner, is_expression ? &completion : nullptr, lambda_body_expression_id,
+            lambda_body_statement_id);
+    }
+
+private:
+    struct Block {
+        std::vector<VjCppScalarCfgInstruction> instructions;
+        VjCppScalarCfgTerminator terminator{};
+    };
+    explicit CheckedExpressionCfg(std::string& error) : error_(error), blocks_(1) {}
+    void elide_readonly_aggregate_parameter_copies() {
+        if (aggregate_parameter_slots_.empty()) return;
+        const std::unordered_set<uint32_t> parameter_slots(
+            aggregate_parameter_slots_.begin(), aggregate_parameter_slots_.end());
+        struct Candidate { size_t block = 0, copy = 0, load = 0, store = 0; };
+        std::vector<Candidate> candidates;
+        std::unordered_set<uint32_t> matched;
+        std::unordered_set<uint32_t> parameter_values;
+        for (const auto& block : blocks_)
+            for (const auto& instruction : block.instructions)
+                if (instruction.opcode == VJ_CPP_OPCODE_LOAD_LOCAL &&
+                    parameter_slots.contains(instruction.local_slot))
+                    parameter_values.insert(instruction.result);
+        const auto argument_uses_parameter = [&](const VjCppScalarCfgInstruction& instruction) {
+            if (instruction.first_call_argument > tables_.call_arguments.size() ||
+                instruction.call_argument_count > tables_.call_arguments.size() - instruction.first_call_argument)
+                return true;
+            for (std::uint32_t offset = 0; offset < instruction.call_argument_count; ++offset)
+                if (parameter_values.contains(
+                        tables_.call_arguments[instruction.first_call_argument + offset].value)) return true;
+            return false;
+        };
+        bool safe = true;
+        for (size_t block_index = 0; block_index < blocks_.size() && safe; ++block_index) {
+            auto& instructions = blocks_[block_index].instructions;
+            for (size_t index = 0; index < instructions.size(); ++index) {
+                const auto& instruction = instructions[index];
+                const bool aggregate_copy =
+                    (instruction.opcode == VJ_CPP_OPCODE_RECORD_PRIMITIVE ||
+                     instruction.opcode == VJ_CPP_OPCODE_ARRAY_PRIMITIVE) &&
+                    instruction.immediate == 4 && instruction.call_argument_count == 1;
+                if (aggregate_copy) {
+                    if (index == 0 || index + 1 >= instructions.size()) { safe = false; break; }
+                    const auto& load = instructions[index - 1];
+                    const auto& store = instructions[index + 1];
+                    if (load.opcode != VJ_CPP_OPCODE_LOAD_LOCAL ||
+                        instruction.first_call_argument >= tables_.call_arguments.size() ||
+                        tables_.call_arguments[instruction.first_call_argument].value != load.result ||
+                        !parameter_slots.contains(load.local_slot) ||
+                        store.opcode != VJ_CPP_OPCODE_STORE_LOCAL ||
+                        store.local_slot != load.local_slot || store.left != instruction.result) { safe = false; break;
+                    }
+                    matched.insert(load.local_slot);
+                    candidates.push_back({block_index, index, index - 1, index + 1});
+                    continue;
+                }
+                // A borrowed parameter is valid only while the function stays in
+                // the read-only, synchronous subset. Writes, closure/global
+                // escapes, indirect calls, and suspension would require an
+                // ownership transfer and therefore retain the defensive copy.
+                switch (instruction.opcode) {
+                case VJ_CPP_OPCODE_RECORD_PRIMITIVE:
+                    if (!argument_uses_parameter(instruction)) break;
+                    if (instruction.immediate != static_cast<int64_t>(RecordOperation::Read) &&
+                        instruction.immediate != static_cast<int64_t>(RecordOperation::BorrowRead)) { safe = false; }
+                    break;
+                case VJ_CPP_OPCODE_ARRAY_PRIMITIVE:
+                    if (!argument_uses_parameter(instruction)) break;
+                    if (instruction.immediate != static_cast<int64_t>(ArrayOperation::Read) &&
+                        instruction.immediate != static_cast<int64_t>(ArrayOperation::BorrowRead) &&
+                        instruction.immediate != static_cast<int64_t>(ArrayOperation::Length)) { safe = false; }
+                    break;
+                case VJ_CPP_OPCODE_CALL_HOST:
+                    if (!argument_uses_parameter(instruction)) break;
+                    if (!ComponentStringContract::supports(
+                            static_cast<VJCompilerHostIdentity>(instruction.host_function_ordinal)) ||
+                        ComponentStringContract::allocates(
+                            static_cast<VJCompilerHostIdentity>(instruction.host_function_ordinal))) { safe = false; }
+                    break;
+                case VJ_CPP_OPCODE_STORE_LOCAL:
+                    // Scalar loop/state stores are harmless. A store back to
+                    // an aggregate parameter would mutate the borrowed value;
+                    // the normalization candidate above is handled before
+                    // this switch and is therefore still rewritable.
+                    if (parameter_slots.contains(instruction.local_slot) &&
+                        !(index > 0 &&
+                          (instructions[index - 1].opcode == VJ_CPP_OPCODE_RECORD_PRIMITIVE ||
+                           instructions[index - 1].opcode == VJ_CPP_OPCODE_ARRAY_PRIMITIVE) &&
+                          instructions[index - 1].immediate == 4 &&
+                          instructions[index - 1].result == instruction.left)) { safe = false;
+                    }
+                    if (!parameter_slots.contains(instruction.local_slot) &&
+                        parameter_values.contains(instruction.left)) { safe = false; }
+                    break;
+                case VJ_CPP_OPCODE_CALL_INDIRECT:
+                    if (!argument_uses_parameter(instruction)) break; safe = false; break;
+                case VJ_CPP_OPCODE_MAKE_CLOSURE:
+                case VJ_CPP_OPCODE_LOAD_GLOBAL:
+                case VJ_CPP_OPCODE_STORE_GLOBAL:
+                case VJ_CPP_OPCODE_RESUME_VALUE:
+                    if (argument_uses_parameter(instruction) ||
+                        parameter_values.contains(instruction.left) ||
+                        parameter_values.contains(instruction.right)) { safe = false; }
+                    break;
+                default: break;
+                }
+            }
+            const auto kind = blocks_[block_index].terminator.kind;
+            if (kind == VJ_CPP_TERMINATOR_SUSPEND || kind == VJ_CPP_TERMINATOR_FAILURE) { safe = false; }
+            if (kind == VJ_CPP_TERMINATOR_RETURN && parameter_values.contains(blocks_[block_index].terminator.value)) { safe = false; }
+        }
+        if (!safe || matched.size() != parameter_slots.size() ||
+            candidates.size() != aggregate_parameter_slots_.size()) { return; }
+        for (auto it = candidates.rbegin(); it != candidates.rend(); ++it) {
+            auto& instructions = blocks_[it->block].instructions;
+            auto& copy = instructions[it->copy];
+            fresh_owned_values_.erase(copy.result);
+            copy.opcode = VJ_CPP_OPCODE_LOAD_LOCAL;
+            copy.result_type = VJ_CPP_SCALAR_HANDLE;
+            copy.local_slot = instructions[it->load].local_slot;
+            copy.left = copy.right = UINT32_MAX;
+            copy.first_call_argument = copy.call_argument_count = 0;
+            instructions[it->store].left = copy.result;
+        }
+    }
+    bool validate_local_initialization() {
+        // Forward must analysis: a local is initialized at a merge only when
+        // every reachable predecessor initializes it. Stores generate facts;
+        // loop back edges and suspension use the same graph edges as execution.
+        using State = std::vector<uint64_t>;
+        const auto words = (static_cast<size_t>(next_local_) + 63) / 64;
+        const auto mark = [](State& state, uint32_t slot) { state[slot / 64] |= uint64_t{1} << (slot % 64); };
+        const auto contains = [](const State& state, uint32_t slot) { return (state[slot / 64] & (uint64_t{1} << (slot % 64))) != 0; };
+        std::vector<std::vector<uint32_t>> successors(blocks_.size()), predecessors(blocks_.size());
+        for (uint32_t block = 0; block < blocks_.size(); ++block) {
+            const auto& term = blocks_[block].terminator;
+            const auto edge = [&](uint32_t target) {
+                if (target >= blocks_.size()) return false;
+                successors[block].push_back(target); predecessors[target].push_back(block); return true;
+            };
+            if (term.kind == VJ_CPP_TERMINATOR_BRANCH || term.kind == VJ_CPP_TERMINATOR_SUSPEND) {
+                if (!edge(term.first_block)) { fail("direct CFG initialization edge is invalid"); return false; }
+            } else if (term.kind == VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH) {
+                if (!edge(term.first_block) || !edge(term.second_block)) { fail("direct CFG initialization edge is invalid"); return false; }
+            } else if (term.kind != VJ_CPP_TERMINATOR_RETURN && term.kind != VJ_CPP_TERMINATOR_FAILURE) {
+                fail("direct CFG initialization terminator is invalid"); return false;
+            }
+        }
+        std::vector<uint8_t> reachable(blocks_.size());
+        std::vector<uint32_t> queue{0}; reachable[0] = 1;
+        for (size_t cursor = 0; cursor < queue.size(); ++cursor)
+            for (auto target : successors[queue[cursor]])
+                if (!reachable[target]) { reachable[target] = 1; queue.push_back(target); }
+        State entry(words, 0);
+        for (const auto& parameter : tables_.parameters) mark(entry, parameter.local_slot);
+        for (auto slot : capture_slots_) mark(entry, slot);
+        std::vector<State> inputs(blocks_.size(), State(words, UINT64_MAX)), outputs = inputs;
+        auto work = queue;
+        auto pending = reachable;
+        for (size_t cursor = 0; cursor < work.size(); ++cursor) {
+            const auto block = work[cursor]; pending[block] = 0;
+            State input(words, UINT64_MAX);
+            if (block == 0) input = entry;
+            for (auto predecessor : predecessors[block]) if (reachable[predecessor])
+                for (size_t word = 0; word < words; ++word) input[word] &= outputs[predecessor][word];
+            State output = input;
+            for (const auto& instruction : blocks_[block].instructions)
+                if (instruction.opcode == VJ_CPP_OPCODE_STORE_LOCAL) {
+                    if (instruction.local_slot >= next_local_) { fail("direct CFG initialization store slot is invalid"); return false; }
+                    mark(output, instruction.local_slot);
+                }
+            inputs[block] = std::move(input);
+            if (output != outputs[block]) {
+                outputs[block] = std::move(output);
+                for (auto successor : successors[block]) if (!pending[successor]) {
+                    pending[successor] = 1; work.push_back(successor);
+                }
+            }
+        }
+        for (auto block : queue) {
+            auto state = inputs[block];
+            for (const auto& instruction : blocks_[block].instructions) {
+                if (instruction.opcode == VJ_CPP_OPCODE_LOAD_LOCAL &&
+                    (instruction.local_slot >= next_local_ || !contains(state, instruction.local_slot))) {
+                    fail("direct CFG local read is not definitely initialized"); return false;
+                }
+                if (instruction.opcode == VJ_CPP_OPCODE_MAKE_CLOSURE) {
+                    if (!capture_table_ || instruction.reserved > capture_table_->size() ||
+                        instruction.reserved2 > capture_table_->size() - instruction.reserved) {
+                        fail("direct CFG initialization capture table is invalid"); return false;
+                    }
+                    for (uint32_t i = 0; i < instruction.reserved2; ++i) {
+                        const auto slot = (*capture_table_)[instruction.reserved + i].source_local_slot;
+                        if (slot >= next_local_ || !contains(state, slot)) {
+                            fail("direct CFG closure capture is not definitely initialized"); return false;
+                        }
+                    }
+                }
+                if (instruction.opcode == VJ_CPP_OPCODE_STORE_LOCAL) mark(state, instruction.local_slot);
+            }
+        }
+        return true;
+    }
+    std::optional<CheckedFunctionTables> finish(uint32_t type) {
+        if (!validate_local_initialization()) return std::nullopt;
+        for (uint32_t id = 0; id < blocks_.size(); ++id) {
+            const auto& block = blocks_[id];
+            if (block.instructions.size() > UINT32_MAX - tables_.instructions.size()) {
+                error_ = "direct CFG instruction table exceeds ABI limits";
+                return std::nullopt;
+            }
+            tables_.blocks.push_back({id,
+                static_cast<uint32_t>(tables_.instructions.size()),
+                static_cast<uint32_t>(block.instructions.size()), block.terminator});
+            tables_.instructions.insert(tables_.instructions.end(),
+                block.instructions.begin(), block.instructions.end());
+        }
+        tables_.value_type_roots.resize(next_value_);
+        tables_.local_type_roots.resize(next_local_);
+        if (type_identities_) {
+            // Constants and other scalar producer instructions do not carry a
+            // source Type pointer through expression(). Their frame slots still
+            // need the same admitted canonical root as every other SSA value;
+            // derive it once from the published scalar kind instead of leaving
+            // an unshaped zero root for the runtime to discover later.
+            const auto scalar_root = [&](std::uint32_t scalar) -> std::uint32_t {
+                TypeKind expected = TypeKind::TYPE_UNKNOWN;
+                switch (scalar) {
+                    case VJ_CPP_SCALAR_BOOL: expected = TypeKind::TYPE_BOOL; break;
+                    case VJ_CPP_SCALAR_INT: expected = TypeKind::TYPE_INT; break;
+                    case VJ_CPP_SCALAR_FLOAT: expected = TypeKind::TYPE_FLOAT; break;
+                    case VJ_CPP_SCALAR_STRING: expected = TypeKind::TYPE_STRING; break;
+                    case VJ_CPP_SCALAR_VOID: expected = TypeKind::TYPE_VOID; break;
+                    default: break;
+                }
+                if (expected == TypeKind::TYPE_UNKNOWN) return 0;
+                // Primitive roots are structural identities, not nominal
+                // declarations.  Deferred lowering can see several checked
+                // Bool/Int/etc. nodes from different source arenas; treating
+                // those equivalent primitive roots as an ambiguity leaves
+                // compiler-produced results (for example variant `Is`) with
+                // root zero and no executable frame shape.  Select the stable
+                // lowest admitted identity for the primitive kind.  Nominal
+                // and aggregate values still require their exact owner/layout
+                // identity through the source-type path below.
+                std::uint32_t found = 0;
+                for (const auto& [source, identity] : *type_identities_) {
+                    const auto address = reinterpret_cast<std::uintptr_t>(source);
+                    if (!source || address < alignof(Type) || address % alignof(Type) != 0) {
+                        error_ = "direct CFG type identity table contains an invalid semantic type pointer";
+                        return 0;
+                    }
+                    const auto checked = source_type(source);
+                    if (!checked || checked->nullable || !checked->type ||
+                        checked->type->kind != expected) continue;
+                    if (!found || identity < found) found = identity;
+                }
+                return found;
+            };
+            for (const auto& instruction : tables_.instructions) {
+                if (instruction.result == UINT32_MAX ||
+                    instruction.result >= tables_.value_type_roots.size() ||
+                    tables_.value_type_roots[instruction.result]) continue;
+                tables_.value_type_roots[instruction.result] = scalar_root(instruction.result_type);
+                if (!error_.empty()) return std::nullopt;
+            }
+            for (const auto& [value, source] : value_source_types_) {
+                if (value >= tables_.value_type_roots.size() || !source) continue;
+                auto found = type_identities_->find(resolve_type(source));
+                if (found == type_identities_->end()) {
+                    auto match = type_identities_->end();
+                    for (auto candidate = type_identities_->begin(); candidate != type_identities_->end(); ++candidate) {
+                        if (!type_equal(resolve_type(candidate->first), resolve_type(source))) continue;
+                        if (match != type_identities_->end()) { match = type_identities_->end(); break; }
+                        match = candidate;
+                    }
+                    found = match;
+                }
+                if (found != type_identities_->end()) tables_.value_type_roots[value] = found->second;
+                else {
+                    char name[256]{};
+                    type_to_string(resolve_type(source), name, sizeof(name));
+                    error_ = std::string("direct CFG host result lacks an admitted type root: ") + name;
+                    return std::nullopt;
+                }
+            }
+            for (const auto& [binding, slot] : locals_) {
+                const auto found = type_identities_->find(resolve_type(binding->type));
+                if (found == type_identities_->end()) {
+                    error_ = "direct CFG local lacks an owned canonical type anchor";
+                    return std::nullopt;
+                }
+                tables_.local_type_roots[slot] = found->second;
+            }
+            // Scoped bindings (if-let and loop patterns) are intentionally
+            // removed from `locals_` when their lexical region ends. Their
+            // physical slots still exist in the frame, so retain the exact
+            // root carried by the value stored into each slot.
+            for (const auto& instruction : tables_.instructions) {
+                if (instruction.opcode != VJ_CPP_OPCODE_STORE_LOCAL ||
+                    instruction.local_slot >= tables_.local_type_roots.size() ||
+                    instruction.left >= tables_.value_type_roots.size()) continue;
+                const auto root = tables_.value_type_roots[instruction.left];
+                if (root) tables_.local_type_roots[instruction.local_slot] = root;
+            }
+            for (const auto& instruction : tables_.instructions) {
+                if (instruction.result != UINT32_MAX && instruction.result < tables_.value_type_roots.size() &&
+                    instruction.result_type != VJ_CPP_SCALAR_VOID && !tables_.value_type_roots[instruction.result]) {
+                    error_ = "direct CFG result root missing after scalar derivation (result=" +
+                        std::to_string(instruction.result) + ", type=" + std::to_string(instruction.result_type) +
+                        ", identities=" + std::to_string(type_identities_->size()) + ")";
+                    return std::nullopt;
+                }
+            }
+        }
+        tables_.descriptor.value_count = next_value_;
+        tables_.descriptor.local_count = next_local_;
+        // A finished CFG always starts at the producer's entry block. The
+        // lazy declaration uses VJ_CPP_LAZY_FUNCTION_ENTRY explicitly; leaving
+        // this field at its zero-initialized sentinel would publish a real
+        // lowered body as lazy and make the next function-plan gate reject it.
+        tables_.descriptor.entry_block = 0;
+        tables_.descriptor.result_type = type;
+        return std::move(tables_);
+    }
+    bool statement(const ASTStmt* node, size_t depth,
+                   std::optional<std::size_t> sealed_id = std::nullopt) {
+        if ((!node && !(typed_body_ && sealed_id)) || depth > 512) {
+            fail("direct CFG statement is missing or too deeply nested"); return false;
+        }
+        if (terminated_) return true; // Full source checking precedes executable lowering.
+        const bool synthetic_return = node && node == synthetic_return_ && node->type == ASTStmtType::STMT_RETURN;
+        const auto* sealed_statement = synthetic_return ? nullptr
+            : (typed_body_ && sealed_id ? typed_statement_structure(*sealed_id)
+                : typed_statement_structure(node));
+        if (typed_body_ && !synthetic_return && !sealed_statement) {
+            return fail("direct CFG typed body is missing a sealed statement topology (kind=" +
+                (node ? std::to_string(static_cast<unsigned>(node->type)) : "unknown") + ", line=" +
+                (node ? std::to_string(node->location.line) : "0") + ", column=" +
+                (node ? std::to_string(node->location.column) : "0") + ", offset=" +
+                (node ? std::to_string(node->location.offset) : "0") + ", has_value=" +
+                std::to_string(node && node->type == ASTStmtType::STMT_RETURN &&
+                    node->as.return_stmt.value ? 1 : 0) + ", owner=" +
+                std::string(typed_body_->owner && typed_body_->owner->name
+                    ? typed_body_->owner->name : "<unknown>",
+                    typed_body_->owner ? typed_body_->owner->name_length : 0) + ")"), false;
+        }
+        using enum ASTStmtType;
+        if (sealed_statement && node && node->type != sealed_statement->kind) {
+            fail("direct CFG statement kind disagrees with its sealed topology");
+            return false;
+        }
+        const auto statement_kind = sealed_statement ? sealed_statement->kind : node->type;
+        switch (statement_kind) {
+            case STMT_BLOCK:
+                if (!sealed_statement && (node->as.block.workflow_control != ASTWorkflowControlKind::AST_WORKFLOW_CONTROL_NONE ||
+                    (node->as.block.count && !node->as.block.statements))) {
+                    fail("direct CFG workflow or malformed block is not implemented"); return false;
+                }
+                if (const auto* structure = sealed_statement) {
+                    if (structure->kind != STMT_BLOCK) {
+                        fail("direct CFG block topology kind mismatch"); return false;
+                    }
+                    for (size_t index = 0; index < structure->child_statement_indices.size(); ++index) {
+                        const auto child_index = structure->child_statement_indices[index];
+                        if (child_index == UINT32_MAX || child_index >= typed_body_->statements.size()) {
+                            fail("direct CFG block child index is invalid"); return false;
+                        }
+                        if (!statement(nullptr, depth + 1, child_index)) return false;
+                    }
+                } else {
+                    for (size_t index = 0; index < node->as.block.count; ++index)
+                        if (!statement(node->as.block.statements[index], depth + 1)) return false;
+                }
+                return true;
+            case STMT_EMPTY: return true;
+            case STMT_EXPRESSION: {
+                const auto* expression_node = sealed_statement ? nullptr : node->as.expression.expr;
+                std::optional<std::size_t> expression_id;
+                if (const auto* structure = sealed_statement) {
+                    if (structure->kind != STMT_EXPRESSION || !structure->primary_expression) {
+                        fail("direct CFG expression statement topology is incomplete"); return false;
+                    }
+                    expression_node = typed_statement_expression(structure, structure->primary_expression_index);
+                    expression_id = sealed_expression_id(structure->primary_expression_index);
+                    if (!expression_id) {
+                        fail("direct CFG expression statement lacks its sealed expression identity"); return false;
+                    }
+                }
+                return expression_id ? sealed_expression(*expression_id, depth + 1).has_value()
+                    : expression(expression_node, depth + 1).has_value();
+            }
+            case STMT_DECL: {
+                const auto* structure = sealed_statement;
+                const auto* declaration = structure ? structure->declaration : node->as.decl_stmt.decl;
+                if (structure) {
+                    if (structure->kind != STMT_DECL || !structure->declaration) {
+                        fail("direct CFG declaration statement topology is incomplete"); return false;
+                    }
+                }
+                if (!declaration || (structure ? structure->declaration_kind != ASTDeclType::DECL_VARIABLE
+                                                : declaration->type != ASTDeclType::DECL_VARIABLE)) {
+                    fail("direct CFG local declaration is not implemented"); return false;
+                }
+                const auto* variable = structure ? nullptr : &declaration->as.var;
+                const auto* binding = structure ? structure->declaration_binding : variable->checked_binding;
+                const auto* declared_type = structure ? structure->declaration_type : (binding ? binding->type : nullptr);
+                const auto* initializer = structure ? nullptr : variable->initializer;
+                if (structure) initializer = typed_statement_expression(structure, structure->declaration_initializer_expression_index);
+                const auto initializer_id = structure
+                    ? sealed_expression_id(structure->declaration_initializer_expression_index) : std::nullopt;
+                const auto type = value_type(declared_type);
+                const auto* initializer_type = structure && initializer_id
+                    ? sealed_expression_type(*initializer_id) : expression_type(initializer);
+                if (!type || *type == VJ_CPP_SCALAR_VOID || locals_.contains(binding) ||
+                    ((initializer_id || initializer) && !same_checked_type(initializer_type, declared_type)) || next_local_ == UINT32_MAX) {
+                    fail("direct CFG local lacks a unique checked identity and initializer"); return false;
+                }
+                if (!initializer) {
+                    locals_.emplace(binding, next_local_++);
+                    return true;
+                }
+                const auto initial = initializer_id ? sealed_expression(*initializer_id, depth + 1)
+                    : expression(initializer, depth + 1);
+                if (!initial) return false;
+                const auto slot = next_local_++;
+                locals_.emplace(binding, slot);
+                const auto copied = copy_local_value(binding->type, *initial, true);
+                if (!copied) return false;
+                store(slot, *type, *copied);
+                return true;
+            }
+            case STMT_IF: {
+                const auto* branch = sealed_statement ? nullptr : &node->as.if_stmt;
+                const auto* condition_node = sealed_statement ? nullptr : branch->condition;
+                const auto* binding_value_node = sealed_statement ? nullptr : branch->binding_value;
+                std::optional<std::size_t> condition_id;
+                std::optional<std::size_t> binding_value_id;
+                const ASTStmt* then_branch_node = sealed_statement ? nullptr : branch->then_branch;
+                const ASTStmt* else_branch_node = sealed_statement ? nullptr : branch->else_branch;
+                if (const auto* structure = sealed_statement) {
+                    if (structure->kind != STMT_IF || structure->children.empty()) {
+                        fail("direct CFG if statement topology is incomplete"); return false;
+                    }
+                    condition_node = structure->conditional_has_binding ? nullptr :
+                        typed_statement_expression(structure, structure->primary_expression_index);
+                    binding_value_node = structure->conditional_has_binding
+                        ? typed_statement_expression(structure, structure->secondary_expression_index) : nullptr;
+                    condition_id = structure->conditional_has_binding ? std::nullopt
+                        : sealed_expression_id(structure->primary_expression_index);
+                    binding_value_id = structure->conditional_has_binding
+                        ? sealed_expression_id(structure->secondary_expression_index) : std::nullopt;
+                    then_branch_node = nullptr;
+                    else_branch_node = nullptr;
+                }
+                const auto outer_locals = locals_;
+                std::optional<uint32_t> condition;
+                std::optional<uint32_t> binding_slot;
+                const Symbol* if_let_binding = nullptr;
+                const Type* if_let_type = nullptr;
+                std::optional<uint32_t> if_let_value;
+                std::optional<uint32_t> if_let_identity;
+                const bool has_binding = sealed_statement ? sealed_statement->conditional_has_binding : branch->binding_name != nullptr;
+                if (has_binding || binding_value_node) {
+                    const auto* binding = sealed_statement ? sealed_statement->conditional_binding : branch->checked_binding;
+                    const auto* optional = binding_value_id ? sealed_expression_type(*binding_value_id)
+                        : expression_type(binding_value_node);
+                    const auto resolved = source_type(optional);
+                    const auto resolved_binding = source_type(binding ? binding->type : nullptr);
+                    const auto binding_type = value_type(binding ? binding->type : nullptr);
+                    if (!has_binding || (!binding_value_node && !binding_value_id) ||
+                        (!then_branch_node && !(sealed_statement && statement_child_id(sealed_statement, 0))) ||
+                        !binding || !optional || !resolved || !resolved_binding || !resolved->nullable ||
+                        !binding_type || *binding_type == VJ_CPP_SCALAR_VOID ||
+                        resolved_binding->type->kind != resolved->type->kind ||
+                        resolved_binding->type->id != resolved->type->id || resolved_binding->nullable ||
+                        locals_.contains(binding) ||
+                        next_local_ == UINT32_MAX) {
+                        fail("direct CFG if-let lacks a checked optional binding"); return false;
+                    }
+                    const auto identity = optional_identity(optional);
+                    if (!identity) return false;
+                    const auto value = binding_value_id ? sealed_expression(*binding_value_id, depth + 1)
+                        : expression(binding_value_node, depth + 1);
+                    if (!value) return false;
+                    const uint32_t present_args[]{*value};
+                    condition = aggregate_call(static_cast<uint32_t>(OptionalOperation::HasValue),
+                        *identity, VJ_CPP_SCALAR_BOOL, present_args, optional_runtime_module);
+                    if (!condition) return false;
+                    if_let_binding = binding;
+                    if_let_type = binding->type;
+                    if_let_value = value;
+                    if_let_identity = identity;
+                } else {
+                    const auto* condition_type = condition_id ? sealed_expression_type(*condition_id)
+                        : expression_type(condition_node);
+                    if ((!condition_node && !condition_id) || scalar(condition_type) != VJ_CPP_SCALAR_BOOL) {
+                        fail("direct CFG if requires a checked boolean condition"); return false;
+                    }
+                    condition = condition_id ? sealed_expression(*condition_id, depth + 1)
+                        : expression(condition_node, depth + 1);
+                    if (!condition) return false;
+                }
+                const auto then_block = new_block();
+                const auto else_block = new_block();
+                if (!then_block || !else_block) return false;
+                blocks_[active_].terminator = {VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH,
+                    *condition, *then_block, *else_block, VJ_CPP_SCALAR_VOID, 0};
+                active_ = *then_block;
+                terminated_ = false;
+                if (if_let_binding) {
+                    const auto binding_type = value_type(if_let_type);
+                    if (!binding_type) {
+                        fail("direct CFG if-let binding lost its checked value type"); return false;
+                    }
+                    const uint32_t unwrap_args[]{*if_let_value};
+                    const auto unwrapped = aggregate_call(static_cast<uint32_t>(OptionalOperation::Unwrap),
+                        *if_let_identity, *binding_type, unwrap_args, optional_runtime_module);
+                    if (!unwrapped) return false;
+                    binding_slot = next_local_++;
+                    locals_.emplace(if_let_binding, *binding_slot);
+                    VjCppScalarCfgInstruction store_value{};
+                    store_value.opcode = VJ_CPP_OPCODE_STORE_LOCAL;
+                    store_value.result = UINT32_MAX;
+                    store_value.result_type = *binding_type;
+                    store_value.left = *unwrapped;
+                    store_value.local_slot = *binding_slot;
+                    blocks_[active_].instructions.push_back(store_value);
+                }
+                if (!statement(then_branch_node, depth + 1,
+                        sealed_statement ? statement_child_id(sealed_statement, 0) : std::nullopt)) return false;
+                const auto then_exit = active_;
+                const bool then_terminated = terminated_;
+                active_ = *else_block;
+                terminated_ = false;
+                locals_ = outer_locals;
+                if ((else_branch_node || (sealed_statement && statement_child_id(sealed_statement, 1))) && !statement(else_branch_node, depth + 1,
+                        sealed_statement ? statement_child_id(sealed_statement, 1) : std::nullopt)) return false;
+                const auto else_exit = active_;
+                const bool else_terminated = terminated_;
+                if (then_terminated && else_terminated) { terminated_ = true; return true; }
+                const auto merge = new_block();
+                if (!merge) return false;
+                if (!then_terminated) jump(then_exit, *merge);
+                if (!else_terminated) jump(else_exit, *merge);
+                active_ = *merge;
+                terminated_ = false;
+                locals_ = outer_locals;
+                return true;
+            }
+            case STMT_FOR: {
+                const auto* loop = sealed_statement ? nullptr : &node->as.for_stmt;
+                const auto* condition_node = sealed_statement ? nullptr : loop->condition;
+                const auto* increment_node = sealed_statement ? nullptr : loop->increment;
+                std::optional<std::size_t> condition_id;
+                std::optional<std::size_t> increment_id;
+                const ASTStmt* init_node = sealed_statement ? nullptr : loop->init;
+                const ASTStmt* body_node = sealed_statement ? nullptr : loop->body;
+                std::optional<std::size_t> init_id;
+                std::optional<std::size_t> body_id;
+                if (const auto* structure = sealed_statement) {
+                    if (structure->kind != STMT_FOR || structure->children.empty()) {
+                        fail("direct CFG for statement topology is incomplete"); return false;
+                    }
+                    condition_node = typed_statement_expression(structure, structure->primary_expression_index);
+                    increment_node = typed_statement_expression(structure, structure->secondary_expression_index);
+                    condition_id = sealed_expression_id(structure->primary_expression_index);
+                    increment_id = sealed_expression_id(structure->secondary_expression_index);
+                    init_id = structure->child_statement_indices.size() > 1
+                        ? statement_child_id(sealed_statement, 0) : std::nullopt;
+                    body_id = statement_child_id(sealed_statement, structure->child_statement_indices.size() - 1);
+                }
+                const auto* condition_type = condition_id ? sealed_expression_type(*condition_id)
+                    : expression_type(condition_node);
+                if ((!body_node && !body_id) || (condition_node && scalar(condition_type) != VJ_CPP_SCALAR_BOOL)) {
+                    fail("direct CFG C-style for requires a checked boolean condition");
+                    return false;
+                }
+                const auto outer_locals = locals_;
+                if ((init_node || init_id) && !statement(init_node, depth + 1, init_id)) return false;
+                const auto loop_locals = locals_;
+                const auto header = new_block(), body = new_block(), latch = new_block(), exit = new_block();
+                if (!header || !body || !latch || !exit) return false;
+                jump(active_, *header);
+                active_ = *header;
+                std::optional<uint32_t> condition;
+                if (condition_node) {
+                    condition = condition_id ? sealed_expression(*condition_id, depth + 1)
+                        : expression(condition_node, depth + 1);
+                } else {
+                    VjCppScalarCfgInstruction truth{};
+                    truth.opcode = VJ_CPP_OPCODE_BOOL_CONSTANT;
+                    truth.result_type = VJ_CPP_SCALAR_BOOL;
+                    truth.immediate = 1;
+                    condition = emit(truth);
+                }
+                if (!condition) return false;
+                blocks_[active_].terminator = {VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH,
+                    *condition, *body, *exit, VJ_CPP_SCALAR_VOID, 0};
+                active_ = *body;
+                terminated_ = false;
+                locals_ = loop_locals;
+                loops_.push_back({*latch, *exit});
+                if (!statement(body_node, depth + 1, body_id)) return false;
+                if (!terminated_) jump(active_, *latch);
+                loops_.pop_back();
+                locals_ = loop_locals;
+                active_ = *latch;
+                terminated_ = false;
+                if (increment_id ? !sealed_expression(*increment_id, depth + 1)
+                    : (increment_node && !expression(increment_node, depth + 1))) return false;
+                jump(active_, *header);
+                active_ = *exit;
+                terminated_ = false;
+                locals_ = outer_locals;
+                return true;
+            }
+            case STMT_FOR_IN: {
+                using enum ASTPatternKind;
+                const auto* loop = sealed_statement ? nullptr : &node->as.for_in;
+                const ASTExpr* range_start = sealed_statement ? nullptr : loop->iterable;
+                const ASTExpr* range_end = sealed_statement ? nullptr : loop->range_end;
+                std::optional<std::size_t> range_start_id;
+                std::optional<std::size_t> range_end_id;
+                const ASTPattern* pattern_node = sealed_statement ? nullptr : loop->pattern;
+                const ASTStmt* body_node = sealed_statement ? nullptr : loop->body;
+                std::optional<std::size_t> body_id;
+                if (const auto* structure = sealed_statement) {
+                    if (structure->kind != STMT_FOR_IN || structure->children.empty() || !structure->pattern) {
+                        fail("direct CFG for-in statement topology is incomplete"); return false;
+                    }
+                    range_start = typed_statement_expression(structure, structure->range_start_expression_index);
+                    range_end = typed_statement_expression(structure, structure->range_end_expression_index);
+                    range_start_id = sealed_expression_id(structure->range_start_expression_index);
+                    range_end_id = sealed_expression_id(structure->range_end_expression_index);
+                    pattern_node = structure->pattern;
+                    body_id = statement_child_id(sealed_statement, 0);
+                }
+                const auto* sealed_pattern = typed_body_ ? typed_pattern(pattern_node) : nullptr;
+                if (typed_body_ && !sealed_pattern) {
+                    fail("direct CFG for-in statement lacks its sealed pattern"); return false;
+                }
+                const auto pattern_kind = typed_body_ ? sealed_pattern->kind :
+                    (pattern_node ? pattern_node->kind : PATTERN_WILDCARD);
+                bool range_inclusive = sealed_statement ? sealed_statement->range_inclusive : loop->range_inclusive;
+                if (!sealed_statement && !range_end && range_start && range_start->type == ASTExprType::EXPR_BINARY &&
+                    (range_start->as.binary.op == ASTTokenKind::DOT_DOT ||
+                     range_start->as.binary.op == ASTTokenKind::DOT_DOT_EQ)) {
+                    range_end = range_start->as.binary.right;
+                    range_inclusive = range_start->as.binary.op == ASTTokenKind::DOT_DOT_EQ;
+                    range_start = range_start->as.binary.left;
+                }
+                if (range_end) {
+                    const auto start_type = scalar(range_start_id ? sealed_expression_type(*range_start_id)
+                        : (range_start ? expression_type(range_start) : nullptr));
+                    const auto end_type = scalar(range_end_id ? sealed_expression_type(*range_end_id)
+                        : expression_type(range_end));
+                    const auto* pattern = pattern_node;
+                    const auto* binding = pattern ? pattern_binding(pattern) : nullptr;
+                    const auto item_type = value_type(pattern ? pattern_type(pattern) : nullptr);
+                    if ((!range_start && !range_start_id) || (!body_node && !body_id) || !pattern || !start_type || !end_type ||
+                        *start_type != VJ_CPP_SCALAR_INT || *end_type != VJ_CPP_SCALAR_INT ||
+                        !item_type || *item_type != VJ_CPP_SCALAR_INT ||
+                        (pattern_kind != PATTERN_IDENTIFIER && pattern_kind != PATTERN_WILDCARD) ||
+                        (pattern_kind == PATTERN_IDENTIFIER &&
+                            (!binding || locals_.contains(binding) ||
+                             !same_checked_type(binding->type, pattern_type(pattern)))) ||
+                        next_local_ > UINT32_MAX - 2) {
+                        fail("direct CFG integer range iteration lacks a checked binding contract");
+                        return false;
+                    }
+                    const auto start = range_start_id ? sealed_expression(*range_start_id, depth + 1)
+                        : expression(range_start, depth + 1);
+                    const auto end = range_end_id ? sealed_expression(*range_end_id, depth + 1)
+                        : expression(range_end, depth + 1);
+                    if (!start || !end) return false;
+                    const uint32_t index_slot = next_local_++;
+                    const uint32_t item_slot = next_local_++;
+                    store(index_slot, VJ_CPP_SCALAR_INT, *start);
+                    VjCppScalarCfgInstruction one{};
+                    one.opcode = VJ_CPP_OPCODE_INT_CONSTANT;
+                    one.result_type = VJ_CPP_SCALAR_INT;
+                    one.immediate = 1;
+                    const auto increment = emit(one);
+                    if (!increment) return false;
+                    const auto header = new_block(), body = new_block(), latch = new_block(), exit = new_block();
+                    if (!header || !body || !latch || !exit) return false;
+                    jump(active_, *header);
+                    active_ = *header;
+                    VjCppScalarCfgInstruction load{};
+                    load.opcode = VJ_CPP_OPCODE_LOAD_LOCAL;
+                    load.result_type = VJ_CPP_SCALAR_INT;
+                    load.local_slot = index_slot;
+                    const auto index = emit(load);
+                    if (!index) return false;
+                    VjCppScalarCfgInstruction compare{};
+                    compare.opcode = VJ_CPP_OPCODE_LESS_THAN_INT;
+                    compare.result_type = VJ_CPP_SCALAR_BOOL;
+                    if (range_inclusive) {
+                        compare.left = *end;
+                        compare.right = *index;
+                    } else {
+                        compare.left = *index;
+                        compare.right = *end;
+                    }
+                    auto condition = emit(compare);
+                    if (!condition) return false;
+                    if (range_inclusive) {
+                        VjCppScalarCfgInstruction negate{};
+                        negate.opcode = VJ_CPP_OPCODE_NOT_BOOL;
+                        negate.result_type = VJ_CPP_SCALAR_BOOL;
+                        negate.left = *condition;
+                        condition = emit(negate);
+                        if (!condition) return false;
+                    }
+                    blocks_[active_].terminator = {VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH,
+                        *condition, *body, *exit, VJ_CPP_SCALAR_VOID, 0};
+                    const auto outer_locals = locals_;
+                    active_ = *body;
+                    terminated_ = false;
+                    if (binding) {
+                        locals_.emplace(binding, item_slot);
+                        VjCppScalarCfgInstruction current{};
+                        current.opcode = VJ_CPP_OPCODE_LOAD_LOCAL;
+                        current.result_type = VJ_CPP_SCALAR_INT;
+                        current.local_slot = index_slot;
+                        const auto value = emit(current);
+                        if (!value) return false;
+                        store(item_slot, VJ_CPP_SCALAR_INT, *value);
+                    }
+                    loops_.push_back({*latch, *exit});
+                    if (!statement(body_node, depth + 1, body_id)) return false;
+                    if (!terminated_) jump(active_, *latch);
+                    loops_.pop_back();
+                    locals_ = outer_locals;
+                    active_ = *latch;
+                    VjCppScalarCfgInstruction current{};
+                    current.opcode = VJ_CPP_OPCODE_LOAD_LOCAL;
+                    current.result_type = VJ_CPP_SCALAR_INT;
+                    current.local_slot = index_slot;
+                    const auto value = emit(current);
+                    if (!value) return false;
+                    VjCppScalarCfgInstruction add{};
+                    add.opcode = VJ_CPP_OPCODE_ADD_INT;
+                    add.result_type = VJ_CPP_SCALAR_INT;
+                    add.left = *value;
+                    add.right = *increment;
+                    const auto updated = emit(add);
+                    if (!updated) return false;
+                    store(index_slot, VJ_CPP_SCALAR_INT, *updated);
+                    jump(active_, *header);
+                    active_ = *exit;
+                    terminated_ = false;
+                    return true;
+                }
+                const auto* collection_checked_type = range_start_id ? sealed_expression_type(*range_start_id)
+                    : (range_start ? expression_type(range_start) : nullptr);
+                const auto collection_type = source_type(collection_checked_type);
+                const auto* pattern = pattern_node;
+                const auto* binding = pattern ? pattern_binding(pattern) : nullptr;
+                const auto item_type = value_type(pattern ? pattern_type(pattern) : nullptr);
+                if (range_end || (!body_node && !body_id) || !collection_type || collection_type->nullable ||
+                    collection_type->type->kind != TypeKind::TYPE_ARRAY || !pattern || !item_type ||
+                    *item_type == VJ_CPP_SCALAR_VOID || !same_checked_type(pattern_type(pattern), collection_type->type->as.array.element_type) ||
+                    (pattern_kind != PATTERN_IDENTIFIER && pattern_kind != PATTERN_WILDCARD) ||
+                    (pattern_kind == PATTERN_IDENTIFIER && (!binding || locals_.contains(binding) ||
+                        !same_checked_type(binding->type, pattern_type(pattern)))) || next_local_ > UINT32_MAX - 2 ||
+                    !layouts_ || !layouts_->contains(collection_checked_type)) {
+                    fail("direct CFG array iteration lacks checked collection or binding identities"); return false;
+                }
+                const auto collection = range_start_id ? sealed_expression(*range_start_id, depth + 1)
+                    : expression(range_start, depth + 1); if (!collection) return false;
+                const auto snapshot = copy_local_value(collection_checked_type, *collection, true); if (!snapshot) return false;
+                const uint32_t collection_args[]{*snapshot};
+                const auto layout = layouts_->at(collection_checked_type);
+                const auto length = aggregate_call(static_cast<uint32_t>(ArrayOperation::Length), layout,
+                    VJ_CPP_SCALAR_INT, collection_args, array_runtime_module); if (!length) return false;
+                VjCppScalarCfgInstruction constant{};
+                constant.opcode = VJ_CPP_OPCODE_INT_CONSTANT; constant.result_type = VJ_CPP_SCALAR_INT;
+                const auto zero = emit(constant); if (!zero) return false;
+                constant.immediate = 1; const auto one = emit(constant); if (!one) return false;
+                const auto index_slot = next_local_++, item_slot = next_local_++;
+                store(index_slot, VJ_CPP_SCALAR_INT, *zero);
+                const auto header = new_block(), body = new_block(), latch = new_block(), exit = new_block();
+                if (!header || !body || !latch || !exit) return false;
+                jump(active_, *header); active_ = *header;
+                VjCppScalarCfgInstruction load{};
+                load.opcode = VJ_CPP_OPCODE_LOAD_LOCAL; load.result_type = VJ_CPP_SCALAR_INT; load.local_slot = index_slot;
+                const auto index = emit(load); if (!index) return false;
+                VjCppScalarCfgInstruction compare{};
+                compare.opcode = VJ_CPP_OPCODE_LESS_THAN_INT; compare.result_type = VJ_CPP_SCALAR_BOOL;
+                compare.left = *index; compare.right = *length;
+                const auto condition = emit(compare); if (!condition) return false;
+                blocks_[active_].terminator = {VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH, *condition, *body, *exit, VJ_CPP_SCALAR_VOID, 0};
+                const auto outer_locals = locals_;
+                active_ = *body; terminated_ = false;
+                if (binding) {
+                    const uint32_t arguments[]{*snapshot, *index};
+                    const auto item = publish_checked_root(aggregate_call(static_cast<uint32_t>(ArrayOperation::Read), layout,
+                        *item_type, arguments, array_runtime_module), binding->type); if (!item) return false;
+                    locals_.emplace(binding, item_slot); store(item_slot, *item_type, *item);
+                }
+                loops_.push_back({*latch, *exit});
+                if (!statement(body_node, depth + 1, body_id)) return false;
+                if (!terminated_) jump(active_, *latch);
+                loops_.pop_back(); locals_ = outer_locals;
+                active_ = *latch;
+                const auto current = emit(load); if (!current) return false;
+                VjCppScalarCfgInstruction increment{};
+                increment.opcode = VJ_CPP_OPCODE_ADD_INT; increment.result_type = VJ_CPP_SCALAR_INT;
+                increment.left = *current; increment.right = *one;
+                const auto updated = emit(increment); if (!updated) return false;
+                store(index_slot, VJ_CPP_SCALAR_INT, *updated); jump(active_, *header);
+                active_ = *exit; terminated_ = false;
+                return true;
+            }
+            case STMT_WHILE: {
+                const auto* loop = sealed_statement ? nullptr : &node->as.while_stmt;
+                const auto* condition_node = sealed_statement ? nullptr : loop->condition;
+                std::optional<std::size_t> condition_id;
+                const ASTStmt* body_node = sealed_statement ? nullptr : loop->body;
+                std::optional<std::size_t> body_id;
+                if (const auto* structure = sealed_statement) {
+                    if (structure->kind != STMT_WHILE || structure->children.empty() || !structure->primary_expression) {
+                        fail("direct CFG while statement topology is incomplete"); return false;
+                    }
+                    condition_node = typed_statement_expression(structure, structure->primary_expression_index);
+                    condition_id = sealed_expression_id(structure->primary_expression_index);
+                    body_id = statement_child_id(sealed_statement, 0);
+                }
+                const auto* condition_type = condition_id ? sealed_expression_type(*condition_id)
+                    : expression_type(condition_node);
+                if ((!condition_node && !condition_id) || (!body_node && !body_id) || scalar(condition_type) != VJ_CPP_SCALAR_BOOL) {
+                    fail("direct CFG while requires a checked boolean condition"); return false;
+                }
+                const auto header = new_block();
+                const auto body = new_block();
+                const auto exit = new_block();
+                if (!header || !body || !exit) return false;
+                jump(active_, *header);
+                active_ = *header;
+                const auto condition = condition_id ? sealed_expression(*condition_id, depth + 1)
+                    : expression(condition_node, depth + 1);
+                if (!condition) return false;
+                blocks_[active_].terminator = {VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH,
+                    *condition, *body, *exit, VJ_CPP_SCALAR_VOID, 0};
+                loops_.push_back({*header, *exit});
+                active_ = *body;
+                terminated_ = false;
+                if (!statement(body_node, depth + 1, body_id)) return false;
+                if (!terminated_) jump(active_, *header);
+                loops_.pop_back();
+                active_ = *exit;
+                terminated_ = false;
+                return true;
+            }
+            case STMT_BREAK:
+            case STMT_CONTINUE:
+                if (loops_.empty()) { fail("direct CFG loop control has no loop owner"); return false; }
+                jump(active_, statement_kind == STMT_BREAK ? loops_.back().exit : loops_.back().header);
+                terminated_ = true;
+                return true;
+            case STMT_RETURN: {
+                const auto* returning = sealed_statement || !node ? nullptr : &node->as.return_stmt;
+                const auto* return_value = returning ? returning->value : nullptr;
+                std::optional<std::size_t> return_value_id;
+                if (synthetic_return && synthetic_return_expression_id_) {
+                    return_value_id = synthetic_return_expression_id_;
+                    return_value = typed_body_ && *return_value_id < typed_body_->expressions.size()
+                        ? typed_body_->expressions[*return_value_id].source : nullptr;
+                }
+                if (const auto* structure = sealed_statement) {
+                    if (structure->kind != STMT_RETURN) {
+                        fail("direct CFG return statement topology kind mismatch"); return false;
+                    }
+                    return_value = typed_statement_expression(structure, structure->primary_expression_index);
+                    return_value_id = sealed_expression_id(structure->primary_expression_index);
+                }
+                const bool workflow_output = sealed_statement ? sealed_statement->return_is_workflow_output : returning->is_workflow_output;
+                const bool workflow_publish = sealed_statement ? sealed_statement->return_is_workflow_publish : returning->is_workflow_publish;
+                const bool workflow_artifact = sealed_statement ? sealed_statement->return_is_workflow_artifact : returning->is_workflow_artifact;
+                if (!return_value && result_type_ == VJ_CPP_SCALAR_VOID &&
+                    !workflow_output && !workflow_publish && !workflow_artifact) {
+                    blocks_[active_].terminator = {VJ_CPP_TERMINATOR_RETURN, UINT32_MAX, 0, 0, VJ_CPP_SCALAR_VOID, 0};
+                    terminated_ = true;
+                    return true;
+                }
+                const auto* return_type = sealed_statement && return_value_id
+                    ? sealed_expression_type(*return_value_id) : expression_type(return_value);
+                if (workflow_output || workflow_publish || workflow_artifact ||
+                    (!return_value && !return_value_id) || !same_checked_type(return_type, completion_type_)) {
+                    fail("direct CFG return lacks a matching checked completion type"); return false;
+                }
+                const auto value = return_value_id ? sealed_expression(*return_value_id, depth + 1)
+                    : expression(return_value, depth + 1);
+                if (!value) return false;
+                const auto copied = copy_local_value(completion_type_, *value, true);
+                if (!copied) return false;
+                blocks_[active_].terminator = {VJ_CPP_TERMINATOR_RETURN, *copied, 0, 0, result_type_, 0};
+                terminated_ = true;
+                return true;
+            }
+            case STMT_THROW: {
+                const auto* thrown = sealed_statement ? nullptr : node->as.throw_stmt.value;
+                std::optional<std::size_t> thrown_id;
+                if (const auto* structure = sealed_statement) {
+                    if (structure->kind != STMT_THROW) {
+                        fail("direct CFG throw statement topology kind mismatch"); return false;
+                    }
+                    thrown = typed_statement_expression(structure, structure->primary_expression_index);
+                    thrown_id = sealed_expression_id(structure->primary_expression_index);
+                }
+                const auto* thrown_type = thrown_id ? sealed_expression_type(*thrown_id) : expression_type(thrown);
+                const auto type = value_type((thrown || thrown_id) ? thrown_type : nullptr);
+                if ((!thrown && !thrown_id) || !type || *type == VJ_CPP_SCALAR_VOID) {
+                    fail("direct CFG throw requires a checked non-void value");
+                    return false;
+                }
+                const auto value = thrown_id ? sealed_expression(*thrown_id, depth + 1)
+                    : expression(thrown, depth + 1);
+                if (!value) return false;
+                blocks_[active_].terminator = {
+                    VJ_CPP_TERMINATOR_FAILURE, *value, 0, 0, *type, 0};
+                terminated_ = true;
+                return true;
+            }
+            default: fail("direct CFG statement kind is not implemented"); return false;
+        }
+    }
+    std::optional<uint32_t> new_block() {
+        if (blocks_.size() == UINT32_MAX) return fail("direct CFG block table exceeds ABI limits");
+        const auto id = static_cast<uint32_t>(blocks_.size());
+        blocks_.emplace_back();
+        return id;
+    }
+    void jump(uint32_t from, uint32_t to) {
+        blocks_[from].terminator = {VJ_CPP_TERMINATOR_BRANCH, 0, to, 0, VJ_CPP_SCALAR_VOID, 0};
+    }
+    void store(uint32_t slot, uint32_t type, uint32_t input) {
+        VjCppScalarCfgInstruction instruction{};
+        instruction.opcode = VJ_CPP_OPCODE_STORE_LOCAL;
+        instruction.result = UINT32_MAX;
+        instruction.result_type = type;
+        instruction.left = input;
+        instruction.local_slot = slot;
+        blocks_[active_].instructions.push_back(instruction);
+    }
+    static std::optional<CheckedSourceType> source_type(const Type* type) {
+        return resolve_checked_source_type(type);
+    }
+    static bool same_enum_decl(const ASTEnumDecl* left, const ASTEnumDecl* right) {
+        if (left == right) return true;
+        if (!left || !right || left->name_length != right->name_length ||
+            std::memcmp(left->name, right->name, left->name_length) != 0 ||
+            left->variant_count != right->variant_count) return false;
+        for (size_t index = 0; index < left->variant_count; ++index) {
+            const auto& a = left->variants[index]; const auto& b = right->variants[index];
+            if (a.name_length != b.name_length || std::memcmp(a.name, b.name, a.name_length) != 0 ||
+                a.is_struct_variant != b.is_struct_variant ||
+                a.field_count != b.field_count || a.tuple_type_count != b.tuple_type_count) return false;
+        }
+        return true;
+    }
+    bool matches_host_type(const Type* type, VJCompilerHostType identity) const {
+        const auto* node = vj_compiler_host_type_node(identity);
+        const auto resolved = source_type(type);
+        if (!resolved || !node) return false;
+        type = resolved->type;
+        const bool nullable = resolved->nullable;
+        if (node->kind == VJCompilerHostTypeKind::Nullable) {
+            if (!nullable) return false;
+            Type inner = *type;
+            inner.flags &= ~static_cast<uint32_t>(TypeFlags::TYPE_FLAG_NULLABLE);
+            return matches_host_type(&inner, node->child);
+        }
+        if (nullable) return false;
+        switch (node->kind) {
+            case VJCompilerHostTypeKind::String: return type->kind == TypeKind::TYPE_STRING;
+            case VJCompilerHostTypeKind::Bool: return type->kind == TypeKind::TYPE_BOOL;
+            case VJCompilerHostTypeKind::Void: return type->kind == TypeKind::TYPE_VOID;
+            case VJCompilerHostTypeKind::Int: return type->kind == TypeKind::TYPE_INT;
+            case VJCompilerHostTypeKind::Bytes: return type->kind == TypeKind::TYPE_BYTES;
+            case VJCompilerHostTypeKind::Any: return type->kind == TypeKind::TYPE_ANY;
+            case VJCompilerHostTypeKind::Array:
+                return type->kind == TypeKind::TYPE_ARRAY && type->as.array.size == -1 &&
+                    matches_host_type(type->as.array.element_type, node->child);
+            case VJCompilerHostTypeKind::Task:
+                return type->kind == TypeKind::TYPE_TASK &&
+                    matches_host_type(type->as.task.result_type, node->child);
+            case VJCompilerHostTypeKind::Function:
+                if (type->kind != TypeKind::TYPE_FUNCTION || type->as.function.type_param_count ||
+                    type->as.function.is_variadic || type->as.function.param_count != node->parameters.size() ||
+                    (type->as.function.param_count && !type->as.function.param_types) ||
+                    !matches_host_type(type->as.function.return_type, node->child)) return false;
+                for (size_t i = 0; i < node->parameters.size(); ++i)
+                    if (!matches_host_type(type->as.function.param_types[i], node->parameters.begin()[i])) return false;
+                return true;
+            case VJCompilerHostTypeKind::Nominal:
+            case VJCompilerHostTypeKind::Enum: {
+                if (host_types_) {
+                    const auto found = host_types_->find(static_cast<uint32_t>(identity));
+                    if (found != host_types_->end() && same_checked_type(type, found->second)) return true;
+                }
+                // Promoted semantic interfaces can legitimately retain a
+                // distinct arena Type pointer from the host nominal resolver.
+                // The host contract's module/name pair is the canonical
+                // nominal identity; use it when pointer-local capture did not
+                // retain a host_types entry.
+                const auto& nominal = type->as.structure;
+                if (!node->owner_module || !node->nominal_name ||
+                    type->kind != TypeKind::TYPE_STRUCT || !nominal.name ||
+                    nominal.name_length != std::strlen(node->nominal_name) ||
+                    std::memcmp(nominal.name, node->nominal_name, nominal.name_length) != 0)
+                    return false;
+                return node->kind == VJCompilerHostTypeKind::Enum
+                    ? type->as.structure.enum_declaration != nullptr
+                    : type->as.structure.enum_declaration == nullptr;
+            }
+            case VJCompilerHostTypeKind::Nullable: return false;
+        }
+        return false;
+    }
+    static std::optional<uint32_t> host_scalar(VJCompilerHostType type) {
+        if (type == VJCompilerHostType::Int) return VJ_CPP_SCALAR_INT;
+        if (type == VJCompilerHostType::Bool) return VJ_CPP_SCALAR_BOOL;
+        if (type == VJCompilerHostType::String) return VJ_CPP_SCALAR_STRING;
+        return std::nullopt;
+    }
+    static std::optional<uint32_t> scalar(const Type* type) {
+        const auto resolved = source_type(type);
+        if (!resolved || resolved->nullable) return std::nullopt;
+        type = resolved->type;
+        if (type->kind == TypeKind::TYPE_INT) return VJ_CPP_SCALAR_INT;
+        if (type->kind == TypeKind::TYPE_FLOAT) return VJ_CPP_SCALAR_FLOAT;
+        if (type->kind == TypeKind::TYPE_BOOL) return VJ_CPP_SCALAR_BOOL;
+        if (type->kind == TypeKind::TYPE_STRING) return VJ_CPP_SCALAR_STRING;
+        if (type->kind == TypeKind::TYPE_VOID) return VJ_CPP_SCALAR_VOID;
+        if (type->kind == TypeKind::TYPE_FUNCTION) return VJ_CPP_SCALAR_FUNCTION;
+        if (type->kind == TypeKind::TYPE_TASK && type->as.task.result_type) return VJ_CPP_SCALAR_TASK;
+        return std::nullopt;
+    }
+    std::optional<uint32_t> value_type(const Type* type) const {
+        type = resolve_type(type);
+        const auto resolved = source_type(type);
+        if (!resolved) return std::nullopt;
+        const auto* inner = resolved->type;
+        if (inner->kind == TypeKind::TYPE_NULL) return VJ_CPP_SCALAR_NULLABLE_HANDLE;
+        if (resolved->nullable && (inner->kind == TypeKind::TYPE_INT || inner->kind == TypeKind::TYPE_BOOL ||
+                inner->kind == TypeKind::TYPE_STRING || inner->kind == TypeKind::TYPE_BYTES))
+            return VJ_CPP_SCALAR_NULLABLE_HANDLE;
+        if (resolved->nullable && inner->kind == TypeKind::TYPE_ARRAY && layouts_ && layouts_->contains(type))
+            return VJ_CPP_SCALAR_NULLABLE_HANDLE;
+        if (auto primitive = scalar(type)) return primitive;
+        if (!resolved->nullable && inner->kind == TypeKind::TYPE_BYTES) return VJ_CPP_SCALAR_HANDLE;
+        if (!resolved->nullable && (inner->kind == TypeKind::TYPE_ARRAY || inner->kind == TypeKind::TYPE_STRUCT) && layouts_ && layouts_->contains(type))
+            return VJ_CPP_SCALAR_HANDLE;
+        return std::nullopt;
+    }
+    std::optional<uint32_t> optional_identity(const Type* type) {
+        type = resolve_type(type);
+        const auto resolved = source_type(type);
+        if (!resolved || !resolved->nullable || value_type(type) != VJ_CPP_SCALAR_NULLABLE_HANDLE)
+            return fail("direct CFG optional lacks a supported checked inner type");
+        switch (resolved->type->kind) {
+            case TypeKind::TYPE_BOOL: return 1;
+            case TypeKind::TYPE_INT: return 2;
+            case TypeKind::TYPE_STRING: return 4;
+            case TypeKind::TYPE_BYTES: return 5;
+            case TypeKind::TYPE_ARRAY:
+                if (layouts_ && layouts_->contains(type) && layouts_->at(type) <= UINT32_MAX - 6)
+                    return layouts_->at(type) + 6;
+                return fail("direct CFG optional array lacks its checked layout identity");
+            default: return fail("direct CFG optional inner type is unsupported");
+        }
+    }
+    std::optional<uint32_t> function_value(const Symbol* binding, const Type* checked_type, const ASTExpr* use) {
+        const auto* reference = instance_types_ ? instance_types_->reference(use) : nullptr;
+        if (reference && (!binding || reference->declaration != binding->declaration ||
+            !same_checked_type(reference->signature, checked_type)))
+            return fail("direct CFG callable instance disagrees with its checked use");
+        if (!binding || binding->kind != SYMBOL_FUNCTION || (!reference && !same_checked_type(binding->type, checked_type)))
+            return fail("direct CFG callable lacks a checked declaration identity");
+        VjCppScalarCfgInstruction instruction{};
+        instruction.result_type = VJ_CPP_SCALAR_FUNCTION;
+        const auto host_identity = static_cast<VJCompilerHostIdentity>(binding->compiler_host_identity);
+        if (host_identity != VJCompilerHostIdentity::None) {
+            const auto* host = vj_compiler_host_contract(host_identity);
+            const auto* signature = binding->type;
+            if (!host || !signature || signature->kind != TypeKind::TYPE_FUNCTION ||
+                signature->as.function.type_param_count || signature->as.function.is_variadic ||
+                signature->as.function.param_count != host->arity || host->parameters.size() != host->arity ||
+                !matches_host_type(signature->as.function.return_type, host->result) ||
+                (host->arity && !signature->as.function.param_types))
+                return fail("direct CFG host callable lacks a checked contract");
+            for (size_t index = 0; index < host->arity; ++index)
+                if (!matches_host_type(signature->as.function.param_types[index], host->parameters.begin()[index]))
+                    return fail("direct CFG host callable parameter type mismatch");
+            instruction.opcode = VJ_CPP_OPCODE_HOST_FUNCTION_ID;
+            instruction.host_module_index = host->module;
+            instruction.host_function_ordinal = binding->compiler_host_identity;
+            return emit(instruction);
+        }
+        const auto find_identity = [&](const Symbol* symbol) -> std::optional<std::uint32_t> {
+            if (!functions_ || !symbol) return std::nullopt;
+            if (const auto found = functions_->find(symbol); found != functions_->end()) return found->second;
+            for (const auto& [candidate, identity] : *functions_)
+                if (candidate && candidate->declaration == symbol->declaration) return identity;
+            return std::nullopt;
+        };
+        const auto direct_identity = find_identity(binding);
+        if (!reference && !direct_identity) {
+            std::string detail = "direct CFG function value is outside the checked program";
+            if (binding && binding->name) {
+                detail += ": "; detail += binding->name;
+                if (binding->module_path) { detail += " ("; detail += binding->module_path; detail += ")"; }
+            }
+            return fail(detail.c_str());
+        }
+        instruction.opcode = VJ_CPP_OPCODE_FUNCTION_ID;
+        instruction.target_function = reference ? reference->identity : *direct_identity;
+        instruction.immediate = instruction.target_function;
+        const auto result = emit(instruction);
+        if (!result || !type_identities_) return result;
+        const auto type_identity = type_identities_->find(checked_type);
+        if (type_identity == type_identities_->end())
+            return fail("direct CFG function value lacks an owned canonical type anchor");
+        if (*result >= tables_.value_type_roots.size()) tables_.value_type_roots.resize(*result + 1);
+        auto& root = tables_.value_type_roots[*result];
+        if (root && root != type_identity->second)
+            return fail("direct CFG function value has a conflicting canonical type anchor");
+        root = type_identity->second;
+        return result;
+    }
+    std::optional<uint32_t> copy_local_value(const Type* type, uint32_t value,
+        bool consume_temporary = false) {
+        // Bytes and optional scalar boxes are immutable runtime values.
+        type = resolve_type(type);
+        const auto publish_root_for = [&](std::optional<uint32_t> result, const Type* root_type) -> std::optional<uint32_t> {
+            if (!result || !type_identities_) return result;
+            const auto resolved_root = source_type(root_type);
+            std::optional<std::uint32_t> produced_scalar;
+            for (const auto& block : blocks_)
+                for (const auto& instruction : block.instructions)
+                    if (instruction.result == *result) produced_scalar = instruction.result_type;
+            if (resolved_root && resolved_root->nullable && resolved_root->type && produced_scalar) {
+                for (const auto& [candidate_type, candidate_identity] : *type_identities_) {
+                    const auto candidate = source_type(candidate_type);
+                    if (!candidate || candidate->nullable || !candidate->type ||
+                        candidate->type->kind != resolved_root->type->kind ||
+                        value_type(candidate->type) != produced_scalar) continue;
+                    if (produced_scalar == VJ_CPP_SCALAR_HANDLE && layouts_ &&
+                        (!layouts_->contains(candidate->type) || !layouts_->contains(resolved_root->type) ||
+                         layouts_->at(candidate->type) != layouts_->at(resolved_root->type))) continue;
+                    root_type = candidate_type;
+                    break;
+                }
+            }
+            auto found = type_identities_->find(resolve_type(root_type));
+            if (found == type_identities_->end() && root_type) {
+                auto match = type_identities_->end();
+                for (auto candidate = type_identities_->begin(); candidate != type_identities_->end(); ++candidate) {
+                    if (!type_equal(candidate->first, root_type)) continue;
+                    if (match != type_identities_->end()) { match = type_identities_->end(); break; }
+                    match = candidate;
+                }
+                found = match;
+            }
+            if (found == type_identities_->end() && root_type && layouts_ && layouts_->contains(resolve_type(root_type))) {
+                const auto layout = layouts_->at(resolve_type(root_type));
+                auto match = type_identities_->end();
+                for (auto candidate = type_identities_->begin(); candidate != type_identities_->end(); ++candidate) {
+                    if (!candidate->first || !layouts_->contains(candidate->first) || layouts_->at(candidate->first) != layout)
+                        continue;
+                    const auto source = source_type(candidate->first);
+                    if (!source || !source->type || source->type->kind != resolve_type(root_type)->kind) continue;
+                    if (match != type_identities_->end()) { match = type_identities_->end(); break; }
+                    match = candidate;
+                }
+                found = match;
+            }
+            if (found == type_identities_->end() && root_type) {
+                char requested[256]{};
+                type_to_string(resolve_type(root_type), requested, sizeof(requested));
+                auto match = type_identities_->end();
+                for (auto candidate = type_identities_->begin(); candidate != type_identities_->end(); ++candidate) {
+                    char candidate_name[256]{};
+                    type_to_string(resolve_type(candidate->first), candidate_name, sizeof(candidate_name));
+                    if (std::strcmp(requested, candidate_name) != 0) continue;
+                    if (match != type_identities_->end()) { match = type_identities_->end(); break; }
+                    match = candidate;
+                }
+                found = match;
+            }
+            if (found == type_identities_->end()) {
+                char type_name[256]{};
+                type_to_string(resolve_type(root_type), type_name, sizeof(type_name));
+                return fail((std::string("direct CFG copied aggregate lacks an owned canonical type anchor (kind=")+
+                    std::to_string(root_type ? static_cast<unsigned>(root_type->kind) : 0U)+
+                    ", name="+type_name+", identities="+std::to_string(type_identities_->size())+
+                    ", has_layout="+(layouts_ && layouts_->contains(resolve_type(root_type)) ? "1" : "0")+")").c_str());
+            }
+            if (*result >= tables_.value_type_roots.size()) tables_.value_type_roots.resize(*result + 1);
+            auto& root = tables_.value_type_roots[*result];
+            if (root && root != found->second) return fail("direct CFG copied aggregate has a conflicting canonical type anchor");
+            root = found->second;
+            return result;
+        };
+        const auto publish_root = [&](std::optional<uint32_t> result) -> std::optional<uint32_t> {
+            return publish_root_for(std::move(result), type);
+        };
+        const auto publish_copy_root = [&](std::optional<uint32_t> result, std::uint32_t source) -> std::optional<uint32_t> {
+            if (result && source < tables_.value_type_roots.size() && tables_.value_type_roots[source]) {
+                if (*result >= tables_.value_type_roots.size()) tables_.value_type_roots.resize(*result + 1);
+                auto& root = tables_.value_type_roots[*result];
+                if (root && root != tables_.value_type_roots[source]) return fail("direct CFG copied aggregate has a conflicting canonical type anchor");
+                root = tables_.value_type_roots[source];
+                return result;
+            }
+            return publish_root_for(std::move(result), type);
+        };
+        const auto resolved = source_type(type);
+        if (!resolved) return fail("direct CFG copy has an unresolved source type");
+        // Only immediate transfers consume this capability. Assignment expressions
+        // keep their original input observable independently of the stored copy.
+        if (consume_temporary && !resolved->nullable &&
+            (resolved->type->kind == TypeKind::TYPE_ARRAY ||
+             (resolved->type->kind == TypeKind::TYPE_STRUCT &&
+              !resolved->type->as.structure.enum_declaration)) &&
+            fresh_owned_values_.erase(value)) return value;
+        if (resolved->nullable && resolved->type->kind == TypeKind::TYPE_ARRAY) {
+            if (!layouts_ || !layouts_->contains(type) || layouts_->at(type) > UINT32_MAX - 6)
+                return fail("direct CFG optional array copy lacks its checked layout");
+            const auto layout = layouts_->at(type), identity = layout + 6;
+            const uint32_t arguments[]{value};
+            const auto present = aggregate_call(static_cast<uint32_t>(OptionalOperation::HasValue), identity,
+                VJ_CPP_SCALAR_BOOL, arguments, optional_runtime_module); if (!present) return std::nullopt;
+            const auto some = new_block(), none = new_block(), merge = new_block();
+            if (!some || !none || !merge) return std::nullopt;
+            blocks_[active_].terminator = {VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH, *present, *some, *none, VJ_CPP_SCALAR_VOID, 0};
+            active_ = *some;
+            // The unwrap result has the same admitted array layout as the
+            // optional source. Keep the source's canonical root; constructing
+            // a stack Type with nullable stripped would create an identity
+            // that was never admitted into the checked type graph.
+            const auto unwrapped = publish_root_for(aggregate_call(static_cast<uint32_t>(OptionalOperation::Unwrap), identity,
+                VJ_CPP_SCALAR_HANDLE, arguments, optional_runtime_module), type); if (!unwrapped) return std::nullopt;
+            const uint32_t copy_args[]{*unwrapped};
+            const auto copied = publish_copy_root(aggregate_call(static_cast<uint32_t>(ArrayOperation::Copy), layout,
+                VJ_CPP_SCALAR_HANDLE, copy_args, array_runtime_module), *unwrapped); if (!copied) return std::nullopt;
+            const uint32_t wrap_args[]{*copied};
+            const auto wrapped = publish_root_for(aggregate_call(static_cast<uint32_t>(OptionalOperation::Wrap), identity,
+                VJ_CPP_SCALAR_NULLABLE_HANDLE, wrap_args, optional_runtime_module), type); if (!wrapped) return std::nullopt;
+            const auto some_exit = active_; jump(some_exit, *merge); jump(*none, *merge); active_ = *merge;
+            if (tables_.phi_inputs.size() > UINT32_MAX - 2) return fail("direct CFG optional copy phi exceeds ABI limits");
+            VjCppScalarCfgInstruction phi{};
+            phi.opcode = VJ_CPP_OPCODE_PHI; phi.result_type = VJ_CPP_SCALAR_NULLABLE_HANDLE;
+            phi.first_phi_input = static_cast<uint32_t>(tables_.phi_inputs.size()); phi.phi_input_count = 2;
+            tables_.phi_inputs.push_back({some_exit, *wrapped}); tables_.phi_inputs.push_back({*none, value});
+            return publish_root(emit(phi));
+        }
+        if (value_type(type) != VJ_CPP_SCALAR_HANDLE || resolved->type->kind == TypeKind::TYPE_BYTES) return value;
+        const uint32_t arguments[]{value};
+        if (resolved->type->kind == TypeKind::TYPE_STRUCT && resolved->type->as.structure.enum_declaration)
+            return publish_root(aggregate_call(static_cast<uint32_t>(VariantOperation::Copy), layouts_->at(type),
+                VJ_CPP_SCALAR_HANDLE, arguments, variant_runtime_module));
+        return publish_copy_root(aggregate_call(resolved->type->kind == TypeKind::TYPE_ARRAY
+                ? static_cast<uint32_t>(ArrayOperation::Copy) : static_cast<uint32_t>(RecordOperation::Copy),
+            layouts_->at(type), VJ_CPP_SCALAR_HANDLE, arguments,
+            resolved->type->kind == TypeKind::TYPE_ARRAY ? array_runtime_module : record_runtime_module), value);
+    }
+    bool same_checked_type(const Type* left, const Type* right) const {
+        struct TypePair {
+            const Type* left;
+            const Type* right;
+            bool left_nullable;
+            bool right_nullable;
+            bool operator==(const TypePair& other) const noexcept {
+                return left == other.left && right == other.right &&
+                    left_nullable == other.left_nullable && right_nullable == other.right_nullable;
+            }
+        };
+        struct TypePairHash {
+            std::size_t operator()(const TypePair& pair) const noexcept {
+                auto hash = std::hash<const void*>{}(pair.left) ^
+                    (std::hash<const void*>{}(pair.right) << 1);
+                hash ^= static_cast<std::size_t>(pair.left_nullable) << 2;
+                hash ^= static_cast<std::size_t>(pair.right_nullable) << 3;
+                return hash;
+            }
+        };
+        std::unordered_set<TypePair, TypePairHash> seen;
+        std::function<bool(const Type*, const Type*)> equal = [&](const Type* raw_left, const Type* raw_right) {
+            const auto a = source_type(resolve_type(raw_left));
+            const auto b = source_type(resolve_type(raw_right));
+            if (!a || !b || a->nullable != b->nullable) return false;
+            if (a->type == b->type) return true;
+            const TypePair pair{a->type, b->type, a->nullable, b->nullable};
+            if (!seen.emplace(pair).second) return true;
+            if (a->type->kind != b->type->kind) return false;
+            const auto flags_without_inferred_and_nullable =
+                ~(static_cast<uint32_t>(TypeFlags::TYPE_FLAG_INFERRED) |
+                  static_cast<uint32_t>(TypeFlags::TYPE_FLAG_NULLABLE));
+            if ((a->type->flags & flags_without_inferred_and_nullable) !=
+                (b->type->flags & flags_without_inferred_and_nullable)) return false;
+            switch (a->type->kind) {
+            case TypeKind::TYPE_FUNCTION:
+                if (a->type->as.function.param_count != b->type->as.function.param_count ||
+                    a->type->as.function.min_arity != b->type->as.function.min_arity ||
+                    a->type->as.function.is_variadic != b->type->as.function.is_variadic ||
+                    a->type->as.function.type_param_count != b->type->as.function.type_param_count ||
+                    !equal(a->type->as.function.return_type, b->type->as.function.return_type)) return false;
+                for (size_t i = 0; i < a->type->as.function.param_count; ++i)
+                    if (!equal(a->type->as.function.param_types[i], b->type->as.function.param_types[i])) return false;
+                return true;
+            case TypeKind::TYPE_TASK:
+                return equal(a->type->as.task.result_type, b->type->as.task.result_type);
+            case TypeKind::TYPE_ARRAY:
+                return a->type->as.array.size == b->type->as.array.size &&
+                    equal(a->type->as.array.element_type, b->type->as.array.element_type);
+            case TypeKind::TYPE_STRUCT: {
+                if (type_identities_) {
+                    const auto first = type_identities_->find(a->type), second = type_identities_->find(b->type);
+                    if (first != type_identities_->end() && second != type_identities_->end())
+                        return first->second == second->second;
+                }
+                return vj::semantic::type_struct_same_declaration(a->type, b->type) ||
+                    (!a->type->as.structure.definition_declaration &&
+                     !b->type->as.structure.definition_declaration &&
+                     !a->type->as.structure.defining_module_path &&
+                     !b->type->as.structure.defining_module_path &&
+                     type_equal(a->type, b->type));
+            }
+            default:
+                return type_equal(a->type, b->type);
+            }
+        };
+        return equal(left, right);
+    }
+    bool same_representation(const Type* left, const Type* right) {
+        left = resolve_type(left); right = resolve_type(right);
+        if (!type_identities_ || !type_identities_->contains(left) || !type_identities_->contains(right) ||
+            type_identities_->at(left) != type_identities_->at(right)) return false;
+        const auto a = value_type(left), b = value_type(right);
+        if (!a || !b || *a != *b) return false;
+        if (*a == VJ_CPP_SCALAR_HANDLE || *a == VJ_CPP_SCALAR_NULLABLE_HANDLE)
+            return layouts_ && layouts_->contains(left) && layouts_->contains(right) &&
+                layouts_->at(left) == layouts_->at(right);
+        return true;
+    }
+    std::optional<uint32_t> fail(const char* message) {
+        error_ = message;
+        return std::nullopt;
+    }
+    std::optional<uint32_t> fail(std::string message) {
+        error_ = std::move(message);
+        return std::nullopt;
+    }
+    std::optional<uint32_t> value() {
+        if (next_value_ == UINT32_MAX) return fail("direct CFG value table exceeds ABI limits");
+        return next_value_++;
+    }
+    std::optional<uint32_t> emit(VjCppScalarCfgInstruction instruction) {
+        if (instruction.result_type == VJ_CPP_SCALAR_VOID) {
+            instruction.result = UINT32_MAX;
+            blocks_[active_].instructions.push_back(instruction);
+            return UINT32_MAX;
+        }
+        const auto result = value();
+        if (!result) return std::nullopt;
+        instruction.result = *result;
+        blocks_[active_].instructions.push_back(instruction);
+        return result;
+    }
+    const VariantPayload* variant_payload(const Type* type, const Symbol* variant) const {
+        if (!variant_payloads_ || !variant || !variant->enum_decl || !variant->enum_variant) return nullptr;
+        const auto found = variant_payloads_->find(type);
+        if (found == variant_payloads_->end()) return nullptr;
+        const auto index = variant->enum_discriminant;
+        if (index >= found->second.size() || index >= variant->enum_decl->variant_count ||
+            !variant->enum_decl->variants || &variant->enum_decl->variants[index] != variant->enum_variant) return nullptr;
+        return &found->second[index];
+    }
+    std::optional<uint32_t> publish_checked_root(std::optional<uint32_t> value, const Type* type) {
+        if (!value || !type_identities_) return value;
+        auto found = type_identities_->find(resolve_type(type));
+        if (found == type_identities_->end()) {
+            auto match = type_identities_->end();
+            for (auto candidate = type_identities_->begin(); candidate != type_identities_->end(); ++candidate) {
+                if (!type_equal(resolve_type(candidate->first), resolve_type(type))) continue;
+                if (match != type_identities_->end()) { match = type_identities_->end(); break; }
+                match = candidate;
+            }
+            found = match;
+        }
+        if (found == type_identities_->end()) return fail("direct CFG generated value lacks an owned canonical type anchor");
+        if (*value >= tables_.value_type_roots.size()) tables_.value_type_roots.resize(*value + 1);
+        auto& root = tables_.value_type_roots[*value];
+        if (root && root != found->second) return fail("direct CFG generated aggregate has a conflicting canonical type anchor");
+        root = found->second;
+        return value;
+    }
+    bool bind_payload_identifier(const ASTPattern* pattern, const Type* expected, std::uint32_t value) {
+        if (pattern && pattern->kind == ASTPatternKind::PATTERN_WILDCARD) return true;
+        const auto* binding = pattern ? pattern_binding(pattern) : nullptr;
+        const auto type = value_type(expected);
+        if (!pattern || pattern->kind != ASTPatternKind::PATTERN_IDENTIFIER || !binding || !type ||
+            *type == VJ_CPP_SCALAR_VOID || !same_checked_type(pattern_type(pattern), expected) ||
+            !same_checked_type(binding->type, expected) || locals_.contains(binding) || next_local_ == UINT32_MAX) {
+            fail("direct CFG enum payload projection lacks its checked binding"); return false;
+        }
+        const auto slot = next_local_++; locals_.emplace(binding, slot);
+        store(slot, *type, value); return true;
+    }
+    bool bind_payload_identifier(const CheckedTypedBody::Pattern& pattern, const Type* expected, std::uint32_t value) {
+        if (pattern.kind == ASTPatternKind::PATTERN_WILDCARD) return true;
+        const auto* binding = pattern.binding;
+        const auto type = value_type(expected);
+        if (pattern.kind != ASTPatternKind::PATTERN_IDENTIFIER || !binding || !type ||
+            *type == VJ_CPP_SCALAR_VOID || !same_checked_type(pattern.type, expected) ||
+            !same_checked_type(binding->type, expected) || locals_.contains(binding) || next_local_ == UINT32_MAX) {
+            fail("direct CFG enum payload projection lacks its sealed checked binding"); return false;
+        }
+        const auto slot = next_local_++; locals_.emplace(binding, slot);
+        store(slot, *type, value); return true;
+    }
+    bool bind_variant_payload(const ASTPattern& inner, const Type* type, const Symbol* variant,
+        std::span<const uint32_t> arguments) {
+        const auto* descriptor = variant_payload(type, variant);
+        if (!descriptor || !descriptor->layout) {
+            const auto payload_type = value_type(pattern_type(&inner));
+            if (!payload_type || *payload_type == VJ_CPP_SCALAR_VOID) {
+                fail("direct CFG enum payload runtime type is unsupported"); return false;
+            }
+            const auto payload = publish_checked_root(aggregate_call(static_cast<uint32_t>(VariantOperation::Payload), layouts_->at(type),
+                *payload_type, arguments, variant_runtime_module), pattern_type(&inner));
+            return payload && bind_payload_identifier(&inner, pattern_type(&inner), *payload);
+        }
+        std::vector<std::pair<const ASTPattern*, size_t>> projections;
+        if (inner.kind == ASTPatternKind::PATTERN_TUPLE && !variant->enum_variant->is_struct_variant) {
+            if (inner.as.array.element_count != descriptor->fields.size() || !inner.as.array.elements || inner.as.array.rest) {
+                fail("direct CFG enum tuple pattern has an incompatible payload schema"); return false;
+            }
+            for (size_t i = 0; i < descriptor->fields.size(); ++i) projections.emplace_back(inner.as.array.elements[i], i);
+        } else if (inner.kind == ASTPatternKind::PATTERN_STRUCT && variant->enum_variant->is_struct_variant) {
+            if ((inner.as.struct_pattern.field_count && !inner.as.struct_pattern.fields) || inner.as.struct_pattern.rest) {
+                fail("direct CFG enum record pattern has incomplete payload fields"); return false;
+            }
+            std::unordered_set<size_t> selected;
+            for (size_t i = 0; i < inner.as.struct_pattern.field_count; ++i) {
+                const auto& field = inner.as.struct_pattern.fields[i];
+                if (!field.name || !field.pattern) {
+                    fail("direct CFG enum record pattern lacks checked field binding"); return false;
+                }
+                const auto found = std::find(descriptor->names.begin(), descriptor->names.end(),
+                    std::string_view(field.name, field.name_length));
+                const auto index = static_cast<size_t>(found - descriptor->names.begin());
+                if (found == descriptor->names.end() || !selected.insert(index).second) {
+                    fail("direct CFG enum record pattern has an invalid field identity"); return false;
+                }
+                projections.emplace_back(field.pattern, index);
+            }
+        } else {
+            fail("direct CFG enum aggregate pattern form is not implemented"); return false;
+        }
+        const auto payload = publish_checked_root(aggregate_call(static_cast<uint32_t>(VariantOperation::Payload), layouts_->at(type),
+            VJ_CPP_SCALAR_HANDLE, arguments, variant_runtime_module), pattern_type(&inner));
+        if (!payload) return false;
+        for (const auto& [pattern, index] : projections) {
+            if (pattern && pattern->kind == ASTPatternKind::PATTERN_WILDCARD) continue;
+            const auto field_type = value_type(descriptor->fields[index]); if (!field_type) return false;
+            VjCppScalarCfgInstruction position{};
+            position.opcode = VJ_CPP_OPCODE_INT_CONSTANT; position.result_type = VJ_CPP_SCALAR_INT;
+            position.immediate = static_cast<int64_t>(index);
+            const auto field = emit(position); if (!field) return false;
+            const uint32_t read[]{*payload, *field};
+            const auto value = publish_checked_root(aggregate_call(static_cast<uint32_t>(RecordOperation::Read), descriptor->layout,
+                *field_type, read, record_runtime_module), descriptor->fields[index]);
+            if (!value || !bind_payload_identifier(pattern, descriptor->fields[index], *value)) return false;
+        }
+        return true;
+    }
+    bool bind_variant_payload(const CheckedTypedBody::Pattern& inner, const Type* type, const Symbol* variant,
+        std::span<const uint32_t> arguments) {
+        const auto* descriptor = variant_payload(type, variant);
+        if (!descriptor || !descriptor->layout) {
+            const auto payload_type = value_type(inner.type);
+            if (!payload_type || *payload_type == VJ_CPP_SCALAR_VOID) {
+                fail("direct CFG enum payload runtime type is unsupported"); return false;
+            }
+            const auto payload = publish_checked_root(aggregate_call(static_cast<uint32_t>(VariantOperation::Payload), layouts_->at(type),
+                *payload_type, arguments, variant_runtime_module), inner.type);
+            return payload && bind_payload_identifier(inner, inner.type, *payload);
+        }
+        std::vector<std::pair<const CheckedTypedBody::Pattern*, size_t>> projections;
+        if (inner.kind == ASTPatternKind::PATTERN_TUPLE && !variant->enum_variant->is_struct_variant) {
+            if (inner.variant_element_indices.size() != descriptor->fields.size() || inner.variant_inner_has_rest) {
+                fail("direct CFG enum tuple pattern has an incompatible sealed payload schema"); return false;
+            }
+            for (size_t index = 0; index < descriptor->fields.size(); ++index) {
+                const auto pattern_index = inner.variant_element_indices[index];
+                if (pattern_index >= typed_body_->patterns.size()) {
+                    fail("direct CFG enum tuple pattern has an invalid sealed child identity"); return false;
+                }
+                projections.emplace_back(&typed_body_->patterns[pattern_index], index);
+            }
+        } else if (inner.kind == ASTPatternKind::PATTERN_STRUCT && variant->enum_variant->is_struct_variant) {
+            if (inner.variant_inner_has_rest || inner.variant_field_pattern_indices.size() != inner.variant_field_names.size()) {
+                fail("direct CFG enum record pattern has incomplete sealed payload fields"); return false;
+            }
+            std::unordered_set<size_t> selected;
+            for (size_t index = 0; index < inner.variant_field_patterns.size(); ++index) {
+                const auto& name = inner.variant_field_names[index];
+                const auto found = std::find(descriptor->names.begin(), descriptor->names.end(), std::string_view(name));
+                const auto field_index = static_cast<size_t>(found - descriptor->names.begin());
+                const auto pattern_index = inner.variant_field_pattern_indices[index];
+                if (found == descriptor->names.end() || !selected.insert(field_index).second ||
+                    pattern_index >= typed_body_->patterns.size()) {
+                    fail("direct CFG enum record pattern has an invalid sealed field identity"); return false;
+                }
+                projections.emplace_back(&typed_body_->patterns[pattern_index], field_index);
+            }
+        } else {
+            fail("direct CFG enum aggregate pattern form is not implemented"); return false;
+        }
+        const auto payload = publish_checked_root(aggregate_call(static_cast<uint32_t>(VariantOperation::Payload), layouts_->at(type),
+            VJ_CPP_SCALAR_HANDLE, arguments, variant_runtime_module), inner.type);
+        if (!payload) return false;
+        for (const auto& [pattern, index] : projections) {
+            if (!pattern) { fail("direct CFG enum payload pattern is outside the sealed product"); return false; }
+            if (pattern->kind == ASTPatternKind::PATTERN_WILDCARD) continue;
+            const auto field_type = value_type(descriptor->fields[index]); if (!field_type) return false;
+            VjCppScalarCfgInstruction position{};
+            position.opcode = VJ_CPP_OPCODE_INT_CONSTANT; position.result_type = VJ_CPP_SCALAR_INT;
+            position.immediate = static_cast<int64_t>(index);
+            const auto field = emit(position); if (!field) return false;
+            const uint32_t read[]{*payload, *field};
+            const auto value = publish_checked_root(aggregate_call(static_cast<uint32_t>(RecordOperation::Read), descriptor->layout,
+                *field_type, read, record_runtime_module), descriptor->fields[index]);
+            if (!value || !bind_payload_identifier(*pattern, descriptor->fields[index], *value)) return false;
+        }
+        return true;
+    }
+    std::optional<uint32_t> construct_variant(const Symbol* variant, const Type* result_type,
+        std::span<const uint32_t> payload) {
+        const auto owner = source_type(result_type);
+        if (!variant || !variant->enum_variant ||
+            (variant->kind != SYMBOL_ENUM_MEMBER && !variant->enum_decl))
+            return fail("direct CFG enum constructor lacks its checked variant");
+        if (!owner || owner->nullable || owner->type->kind != TypeKind::TYPE_STRUCT)
+            return fail("direct CFG enum constructor lacks a non-null checked nominal type");
+        if (!same_enum_decl(variant->enum_decl, owner->type->as.structure.enum_declaration))
+            return fail("direct CFG enum constructor declaration differs from its checked result owner");
+        if (!layouts_ || !layouts_->contains(result_type))
+            return fail("direct CFG enum constructor result type lacks a bound layout");
+        if (variant->enum_discriminant > INT64_MAX ||
+            payload.size() != (variant->enum_variant->is_struct_variant ?
+                variant->enum_variant->field_count : variant->enum_variant->tuple_type_count))
+            return fail("direct CFG enum constructor tag or payload disagrees with its checked variant");
+        VjCppScalarCfgInstruction tag{};
+        tag.opcode = VJ_CPP_OPCODE_INT_CONSTANT; tag.result_type = VJ_CPP_SCALAR_INT;
+        tag.immediate = static_cast<int64_t>(variant->enum_discriminant);
+        const auto tag_value = emit(tag); if (!tag_value) return std::nullopt;
+        std::vector<uint32_t> arguments{*tag_value};
+        if (variant->enum_variant->is_struct_variant || payload.size() > 1) {
+            const auto* descriptor = variant_payload(result_type, variant);
+            if (!descriptor || !descriptor->layout || descriptor->fields.size() != payload.size())
+                return fail("direct CFG enum aggregate payload lacks its bound schema");
+            const auto record = aggregate_call(static_cast<uint32_t>(RecordOperation::Construct), descriptor->layout,
+                VJ_CPP_SCALAR_HANDLE, payload, record_runtime_module);
+            if (!record) return std::nullopt;
+            arguments.push_back(*record);
+        } else arguments.insert(arguments.end(), payload.begin(), payload.end());
+        return aggregate_call(static_cast<uint32_t>(VariantOperation::Construct), layouts_->at(result_type),
+            VJ_CPP_SCALAR_HANDLE, arguments, variant_runtime_module);
+    }
+    // A borrowed receiver may only be consumed by the next checked access.
+    // Index evaluation cannot call user code, mutate values, or suspend.
+    static bool borrowable_access_chain(const ASTExpr* node, size_t depth = 0) {
+        using enum ASTExprType;
+        if (!node || depth > 256) return false;
+        if (node->type == EXPR_IDENTIFIER) return true;
+        if (node->type == EXPR_MEMBER)
+            return borrowable_access_chain(node->as.member.object, depth + 1);
+        if (node->type == EXPR_INDEX) {
+            const auto* index = node->as.index.index;
+            return index && (index->type == EXPR_INTEGER || index->type == EXPR_IDENTIFIER) &&
+                borrowable_access_chain(node->as.index.array, depth + 1);
+        }
+        return false;
+    }
+
+    bool checked_borrowable_access_chain(const ASTExpr* node) {
+        if (!typed_body_) return borrowable_access_chain(node);
+        const auto* structure = typed_structure(node);
+        if (!structure || !structure->borrowable_access_chain_complete) {
+            fail("direct CFG borrowability lacks sealed expression metadata");
+            return false;
+        }
+        return structure->borrowable_access_chain;
+    }
+
+    struct PlaceProjection {
+        uint32_t layout;
+        uint32_t index;
+        uint32_t module;
+        const Type* type;
+    };
+    struct Place {
+        uint32_t slot;
+        bool global;
+        const Type* root_type;
+        const Type* type;
+        std::vector<PlaceProjection> projections;
+    };
+    std::optional<Place> checked_place(const ASTExpr* target, size_t depth) {
+        using enum ASTExprType;
+        if (!target || depth > 256) { fail("direct CFG Place path exceeds its checked depth"); return std::nullopt; }
+        const auto* target_structure = typed_body_ ? typed_structure(target) : nullptr;
+        const auto target_kind = target_structure ? target_structure->kind : target->type;
+        if (target_kind == EXPR_IDENTIFIER) {
+            const auto* binding = target_structure ? target_structure->binding : target->as.identifier.checked_binding;
+            if (!binding || !(binding->flags & SYMBOL_FLAG_MUTABLE) ||
+                !same_checked_type(expression_type(target), binding->type) || !value_type(binding->type)) {
+                fail("direct CFG Place requires a checked mutable storage root"); return std::nullopt;
+            }
+            if (globals_ && globals_->contains(binding))
+                return Place{globals_->at(binding), true, resolve_type(binding->type), resolve_type(binding->type), {}};
+            if (locals_.contains(binding))
+                return Place{locals_.at(binding), false, resolve_type(binding->type), resolve_type(binding->type), {}};
+            fail("direct CFG Place root is outside canonical storage"); return std::nullopt;
+        }
+        const bool member = target_kind == EXPR_MEMBER;
+        if (!member && target_kind != EXPR_INDEX) {
+            fail("direct CFG Place requires field or array projections"); return std::nullopt;
+        }
+        const auto* receiver = target_structure ? typed_operand(target, 0)
+            : (member ? target->as.member.object : target->as.index.array);
+        auto place = checked_place(receiver, depth + 1);
+        if (!place) return std::nullopt;
+        const auto* receiver_type = target_structure ? operand_type(target, 0, target_structure)
+            : expression_type(receiver);
+        const auto owner = source_type(receiver_type);
+        if (!owner || owner->nullable || !same_checked_type(place->type, receiver_type) ||
+            !layouts_ || !layouts_->contains(receiver_type)) {
+            fail("direct CFG Place projection lacks a checked aggregate layout"); return std::nullopt;
+        }
+        std::optional<uint32_t> index;
+        const Type* selected = nullptr;
+        if (member) {
+            if (owner->type->kind != TypeKind::TYPE_STRUCT || owner->type->as.structure.enum_declaration) {
+                fail("direct CFG Place field requires a checked record"); return std::nullopt;
+            }
+            const auto* access_structure = target_structure;
+            const std::string_view member_name = access_structure && !access_structure->member_name.empty()
+                ? std::string_view(access_structure->member_name)
+                : std::string_view(target->as.member.member ? target->as.member.member : "", target->as.member.member_length);
+            const auto& record = owner->type->as.structure;
+            size_t field = 0;
+            while (field < record.field_count && std::string_view(record.fields[field].name,
+                record.fields[field].name_length) != member_name) ++field;
+            if (field == record.field_count || record.fields[field].is_readonly || field > INT64_MAX) {
+                fail("direct CFG Place field is absent or readonly"); return std::nullopt;
+            }
+            selected = record.fields[field].type;
+            VjCppScalarCfgInstruction ordinal{};
+            ordinal.opcode = VJ_CPP_OPCODE_INT_CONSTANT; ordinal.result_type = VJ_CPP_SCALAR_INT;
+            ordinal.immediate = static_cast<int64_t>(field); index = emit(ordinal);
+        } else {
+            const auto* expression_index = target_structure ? typed_operand(target, 1) : target->as.index.index;
+            if (owner->type->kind != TypeKind::TYPE_ARRAY || !expression_index ||
+                scalar(target_structure ? operand_type(target, 1, target_structure) : expression_type(expression_index)) != VJ_CPP_SCALAR_INT) {
+                fail("direct CFG Place index requires a checked array and integer"); return std::nullopt;
+            }
+            selected = owner->type->as.array.element_type;
+            index = expression(expression_index, depth + 1);
+        }
+        if (!index || !selected || !same_checked_type(selected, expression_type(target))) {
+            fail("direct CFG Place projection has a mismatched checked type"); return std::nullopt;
+        }
+        place->projections.push_back({layouts_->at(receiver_type), *index,
+            member ? record_runtime_module : array_runtime_module, selected});
+        place->type = selected;
+        return place;
+    }
+    std::optional<std::vector<uint32_t>> load_place(const Place& place, size_t count) {
+        const auto root_type = value_type(place.root_type);
+        if (!root_type || *root_type == VJ_CPP_SCALAR_VOID || count > place.projections.size()) {
+            fail("direct CFG Place load has an invalid storage type or path"); return std::nullopt;
+        }
+        VjCppScalarCfgInstruction load{};
+        load.opcode = place.global ? VJ_CPP_OPCODE_LOAD_GLOBAL : VJ_CPP_OPCODE_LOAD_LOCAL;
+        load.local_slot = place.slot; load.result_type = *root_type;
+        const auto root = publish_checked_root(emit(load), place.root_type); if (!root) return std::nullopt;
+        std::vector<uint32_t> values{*root};
+        for (size_t index = 0; index < count; ++index) {
+            const auto& projection = place.projections[index];
+            const auto type = value_type(projection.type); if (!type) return std::nullopt;
+            const uint32_t arguments[]{values.back(), projection.index};
+            const auto child = publish_checked_root(aggregate_call(projection.module == record_runtime_module
+                    ? static_cast<uint32_t>(RecordOperation::Read) : static_cast<uint32_t>(ArrayOperation::Read),
+                projection.layout, *type, arguments, projection.module), projection.type);
+            if (!child) return std::nullopt;
+            values.push_back(*child);
+        }
+        return values;
+    }
+    bool commit_place(const Place& place, std::span<const uint32_t> parents, uint32_t value) {
+        if (parents.size() != place.projections.size()) {
+            fail("direct CFG Place commit has an incomplete receiver path"); return false;
+        }
+        for (size_t index = place.projections.size(); index > 0; --index) {
+            const auto& projection = place.projections[index - 1];
+            const uint32_t arguments[]{parents[index - 1], projection.index, value};
+            const auto updated = publish_checked_root(aggregate_call(projection.module == record_runtime_module
+                    ? static_cast<uint32_t>(RecordOperation::Write) : static_cast<uint32_t>(ArrayOperation::Write),
+                projection.layout, VJ_CPP_SCALAR_HANDLE, arguments, projection.module),
+                index == 1 ? place.root_type : place.projections[index - 2].type);
+            if (!updated) return false;
+            value = *updated;
+        }
+        const auto type = value_type(place.root_type); if (!type) return false;
+        if (place.global) {
+            VjCppScalarCfgInstruction write{};
+            write.opcode = VJ_CPP_OPCODE_STORE_GLOBAL; write.result = UINT32_MAX;
+            write.result_type = *type; write.left = value; write.local_slot = place.slot;
+            blocks_[active_].instructions.push_back(write);
+        } else store(place.slot, *type, value);
+        return true;
+    }
+
+    const Type* resolve_type(const Type* type) const {
+        return instance_types_ ? instance_types_->resolve(type) : type;
+    }
+    const CheckedTypedBody::Expression* typed_expression(const ASTExpr* node) const {
+        if (!typed_body_ || !node) return nullptr;
+        const auto found = typed_body_->expression_index.find(node);
+        return found == typed_body_->expression_index.end()
+            ? nullptr : &typed_body_->expressions[found->second];
+    }
+    ASTExprType expression_kind(const ASTExpr* node) const {
+        if (const auto* fact = typed_expression(node)) return fact->kind;
+        return node ? node->type : ASTExprType::EXPR_INTEGER;
+    }
+    const CheckedExpressionStructure* typed_structure(const ASTExpr* node) const {
+        if (!typed_body_ || !node) return nullptr;
+        const auto found = typed_body_->expression_structure_index.find(node);
+        return found == typed_body_->expression_structure_index.end()
+            ? nullptr : &typed_body_->expression_structures[found->second];
+    }
+    const CheckedExpressionStructure* typed_structure(std::size_t expression_id) const {
+        if (!typed_body_ || expression_id >= typed_body_->expression_structure_indices.size()) return nullptr;
+        const auto structure_id = typed_body_->expression_structure_indices[expression_id];
+        return structure_id == UINT32_MAX || structure_id >= typed_body_->expression_structures.size()
+            ? nullptr : &typed_body_->expression_structures[structure_id];
+    }
+    const ASTExpr* typed_operand(const ASTExpr* node, std::size_t index) const {
+        const auto* structure = typed_structure(node);
+        if (!structure || index >= structure->operand_expression_indices.size()) return nullptr;
+        const auto expression_index = structure->operand_expression_indices[index];
+        return expression_index < typed_body_->expressions.size()
+            ? typed_body_->expressions[expression_index].source : nullptr;
+    }
+    const ASTExpr* operand_source(const ASTExpr* node, std::size_t index,
+                                  const CheckedExpressionStructure* structure) const {
+        const auto* owner = structure ? structure : typed_structure(node);
+        if (!owner || index >= owner->operand_expression_indices.size()) return nullptr;
+        const auto expression_index = owner->operand_expression_indices[index];
+        return typed_body_ && expression_index < typed_body_->expressions.size()
+            ? typed_body_->expressions[expression_index].source : nullptr;
+    }
+    std::optional<std::uint32_t> typed_operand_index(const ASTExpr* node, std::size_t index) const {
+        const auto* structure = typed_structure(node);
+        if (!structure || index >= structure->operand_expression_indices.size()) return std::nullopt;
+        return structure->operand_expression_indices[index];
+    }
+    const Type* sealed_expression_type(std::uint32_t expression_id) const {
+        if (!typed_body_ || expression_id >= typed_body_->expressions.size()) return nullptr;
+        const auto& expression = typed_body_->expressions[expression_id];
+        const auto* structure = typed_structure(expression_id);
+        // The semantic fact stores the source result type.  A checked
+        // contextual conversion (for example int -> int?) changes the type
+        // consumed by the enclosing operation and must remain visible to the
+        // typed lowerer; otherwise a valid return is rejected even though the
+        // conversion chain is already sealed in the body product.
+        if (structure && !structure->conversions.empty())
+            return resolve_type(structure->conversions.back().target_type);
+        return resolve_type(expression.type);
+    }
+    const Type* operand_type(const ASTExpr* node, std::size_t index,
+                            const CheckedExpressionStructure* structure = nullptr) const {
+        const auto* owner = structure ? structure : typed_structure(node);
+        if (typed_body_ && owner && index < owner->operand_expression_indices.size())
+            return sealed_expression_type(owner->operand_expression_indices[index]);
+        return expression_type(typed_operand(node, index));
+    }
+    const CheckedTypedBody::Pattern* typed_pattern(const ASTPattern* node) const {
+        if (!typed_body_ || !node) return nullptr;
+        const auto found = typed_body_->pattern_index.find(node);
+        return found == typed_body_->pattern_index.end()
+            ? nullptr : &typed_body_->patterns[found->second];
+    }
+    const CheckedTypedBody::Pattern* sealed_pattern(const ASTPattern* node) const {
+        return typed_pattern(node);
+    }
+    const CheckedStatementStructure* typed_statement_structure(const ASTStmt* node) const {
+        if (!typed_body_ || !node) return nullptr;
+        const auto found = typed_body_->statement_structure_index.find(node);
+        return found == typed_body_->statement_structure_index.end()
+            ? nullptr : &typed_body_->statement_structures[found->second];
+    }
+    const CheckedStatementStructure* typed_statement_structure(std::size_t statement_id) const {
+        if (!typed_body_ || statement_id >= typed_body_->statement_structure_indices.size()) return nullptr;
+        const auto structure_id = typed_body_->statement_structure_indices[statement_id];
+        return structure_id == UINT32_MAX || structure_id >= typed_body_->statement_structures.size()
+            ? nullptr : &typed_body_->statement_structures[structure_id];
+    }
+    std::optional<std::uint32_t> typed_statement_child_index(const ASTStmt* node, std::size_t index) const {
+        const auto* structure = typed_statement_structure(node);
+        if (!structure || index >= structure->child_statement_indices.size()) return std::nullopt;
+        const auto statement_index = structure->child_statement_indices[index];
+        if (statement_index == UINT32_MAX || statement_index >= typed_body_->statements.size() ||
+            !typed_body_->statements[statement_index].source) return std::nullopt;
+        return statement_index;
+    }
+    const ASTStmt* typed_statement_child(const ASTStmt* node, std::size_t index) const {
+        const auto statement_index = typed_statement_child_index(node, index);
+        return statement_index ? typed_body_->statements[*statement_index].source : nullptr;
+    }
+    const ASTStmt* statement_child_source(const CheckedStatementStructure* structure,
+                                          std::size_t index) const {
+        if (!typed_body_ || !structure || index >= structure->child_statement_indices.size()) return nullptr;
+        const auto statement_index = structure->child_statement_indices[index];
+        return statement_index < typed_body_->statements.size()
+            ? typed_body_->statements[statement_index].source : nullptr;
+    }
+    std::optional<std::size_t> statement_child_id(const CheckedStatementStructure* structure,
+                                                   std::size_t index) const {
+        if (!structure || index >= structure->child_statement_indices.size()) return std::nullopt;
+        const auto statement_index = structure->child_statement_indices[index];
+        if (!typed_body_ || statement_index >= typed_body_->statements.size() ||
+            !typed_body_->statements[statement_index].source) return std::nullopt;
+        return static_cast<std::size_t>(statement_index);
+    }
+    const ASTExpr* typed_statement_expression(const CheckedStatementStructure* structure,
+                                              std::uint32_t expression_index) const {
+        if (!typed_body_ || !structure || expression_index == UINT32_MAX ||
+            expression_index >= typed_body_->expressions.size()) return nullptr;
+        return typed_body_->expressions[expression_index].source;
+    }
+    std::optional<std::size_t> sealed_expression_id(std::uint32_t expression_index) const {
+        if (!typed_body_ || expression_index == UINT32_MAX ||
+            expression_index >= typed_body_->expressions.size()) return std::nullopt;
+        return static_cast<std::size_t>(expression_index);
+    }
+    const Type* pattern_type(const ASTPattern* node) const {
+        if (typed_body_) {
+            const auto* fact = typed_pattern(node);
+            return fact && fact->type ? resolve_type(fact->type) : nullptr;
+        }
+        if (const auto* fact = typed_pattern(node); fact && fact->type) return resolve_type(fact->type);
+        return node ? resolve_type(node->checked_type) : nullptr;
+    }
+    const Symbol* pattern_binding(const ASTPattern* node) const {
+        if (typed_body_) {
+            const auto* fact = typed_pattern(node);
+            return fact ? fact->binding : nullptr;
+        }
+        if (const auto* fact = typed_pattern(node); fact && fact->binding) return fact->binding;
+        return node ? node->checked_binding : nullptr;
+    }
+    const Symbol* binding_for(const ASTExpr* node) const {
+        if (const auto* fact = typed_expression(node); fact && fact->binding) return fact->binding;
+        if (!node || typed_body_) return nullptr;
+        switch (expression_kind(node)) {
+            case ASTExprType::EXPR_IDENTIFIER: return node->as.identifier.checked_binding;
+            case ASTExprType::EXPR_MEMBER: return node->as.member.checked_binding;
+            case ASTExprType::EXPR_SCOPE_ACCESS: return node->as.scope.checked_binding;
+            default: return nullptr;
+        }
+    }
+    const Symbol* call_target_for(const ASTExpr* node) const {
+        if (const auto* fact = typed_expression(node); fact && fact->call_target) return fact->call_target;
+        return !typed_body_ && node && node->type == ASTExprType::EXPR_CALL ? node->as.call.checked_target : nullptr;
+    }
+    const Type* call_signature_for(const ASTExpr* node) const {
+        if (const auto* fact = typed_expression(node); fact && fact->call_signature)
+            return resolve_type(fact->call_signature);
+        return !typed_body_ && node && node->type == ASTExprType::EXPR_CALL
+            ? resolve_type(node->as.call.checked_signature) : nullptr;
+    }
+    const Type* expression_type(const ASTExpr* node) const {
+        if (!node) return nullptr;
+        if (const auto* structure = typed_structure(node); structure && !structure->conversions.empty())
+            return resolve_type(structure->conversions.back().target_type);
+        if (!typed_body_ && node->checked_conversion) return resolve_type(node->checked_conversion->target_type);
+        if (const auto* fact = typed_expression(node); fact && fact->type)
+            return resolve_type(fact->type);
+        return instance_types_ ? instance_types_->expression(node) : node->inferred_type;
+    }
+    const Type* expression_input_type(const ASTExpr* node) const {
+        if (!node) return nullptr;
+        if (const auto* structure = typed_structure(node); structure && !structure->conversions.empty())
+            return resolve_type(structure->conversions.front().source_type);
+        if (typed_body_) {
+            const auto* fact = typed_expression(node);
+            return fact ? resolve_type(fact->type) : nullptr;
+        }
+        const auto* record = node->checked_conversion;
+        if (!record) {
+            if (const auto* fact = typed_expression(node); fact && fact->type)
+                return resolve_type(fact->type);
+            return instance_types_ ? instance_types_->expression(node) : node->inferred_type;
+        }
+        size_t count = 0;
+        while (record->previous) {
+            if (++count >= 64) return nullptr;
+            record = record->previous;
+        }
+        return resolve_type(record->source_type);
+    }
+    const Type* assignment_storage_type(const ASTAssignExpr& assignment) const {
+        return assignment.checked_storage_conversion ? resolve_type(assignment.checked_storage_conversion->target_type)
+            : expression_type(assignment.value);
+    }
+    const Type* assignment_storage_type(const ASTExpr* node) const {
+        if (const auto* structure = typed_structure(node); structure && !structure->storage_conversions.empty())
+            return resolve_type(structure->storage_conversions.back().target_type);
+        if (typed_body_ && node && node->type == ASTExprType::EXPR_ASSIGNMENT) {
+            // A plain assignment has no conversion chain. Its storage contract
+            // is the checked type of the sealed target, not an absent type.
+            const auto* target = typed_operand(node, 0);
+            return target ? expression_type(target) : nullptr;
+        }
+        return node && !typed_body_ && node->type == ASTExprType::EXPR_ASSIGNMENT
+            ? assignment_storage_type(node->as.assign) : nullptr;
+    }
+    std::optional<uint32_t> convert_checked_value(uint32_t value, const Type* input,
+        const ASTCheckedConversion* final_record, const Symbol* storage) {
+        if (!final_record) return value;
+        std::array<const ASTCheckedConversion*, 64> records{};
+        size_t count = 0;
+        for (auto* record = final_record; record; record = record->previous) {
+            if (count == records.size()) return fail("direct CFG checked conversion chain exceeds limits");
+            records[count++] = record;
+        }
+        while (count) {
+            const auto& record = *records[--count];
+            if (!record.source_type || !record.target_type || !same_checked_type(input, record.source_type))
+                return fail("direct CFG checked conversion source mismatch");
+            const auto source = source_type(resolve_type(record.source_type));
+            const auto target = source_type(resolve_type(record.target_type));
+            if (!source || !target) return fail("direct CFG checked conversion type is unresolved");
+            const uint32_t arguments[]{value};
+            std::optional<uint32_t> converted;
+            if (source->type && target->type && source->type->kind == TypeKind::TYPE_INT &&
+                target->type->kind == TypeKind::TYPE_FLOAT &&
+                record.kind == ASTCheckedConversionKind::Contextual) {
+                VjCppScalarCfgInstruction cast{};
+                cast.opcode = VJ_CPP_OPCODE_INT_TO_FLOAT;
+                cast.result_type = VJ_CPP_SCALAR_FLOAT;
+                cast.left = value;
+                converted = emit(cast);
+            } else if (record.kind == ASTCheckedConversionKind::Contextual &&
+                same_representation(record.source_type, record.target_type)) {
+                converted = value;
+            } else if (record.kind == ASTCheckedConversionKind::FlowNarrowing) {
+                if (!storage || record.storage_binding != storage || !same_checked_type(storage->type, record.source_type) ||
+                    !source->nullable || target->nullable)
+                    return fail("direct CFG narrowing lacks matching checked storage evidence");
+                Type inner = *source->type;
+                inner.flags &= ~static_cast<uint32_t>(TypeFlags::TYPE_FLAG_NULLABLE);
+                if (!same_checked_type(&inner, target->type)) return fail("direct CFG checked narrowing representation is unsupported");
+                const auto identity = optional_identity(record.source_type);
+                const auto result = value_type(record.target_type);
+                if (!identity || !result) return std::nullopt;
+                converted = aggregate_call(static_cast<uint32_t>(OptionalOperation::Unwrap), *identity,
+                    *result, arguments, optional_runtime_module);
+            } else if (record.kind == ASTCheckedConversionKind::Contextual && target->nullable) {
+                const auto identity = optional_identity(record.target_type);
+                if (!identity) return std::nullopt;
+                if (source->type->kind == TypeKind::TYPE_NULL) {
+                    // Canonical absence already has the optional representation.
+                    converted = value;
+                } else {
+                    Type inner = *target->type;
+                    inner.flags &= ~static_cast<uint32_t>(TypeFlags::TYPE_FLAG_NULLABLE);
+                    Type supplied = *source->type;
+                    supplied.flags &= ~static_cast<uint32_t>(TypeFlags::TYPE_FLAG_NULLABLE);
+                    if (!same_checked_type(&inner, &supplied)) return fail("direct CFG checked injection representation is unsupported");
+                    if (source->nullable) {
+                        const auto source_identity = optional_identity(record.source_type);
+                        if (!source_identity || *source_identity != *identity)
+                            return fail("direct CFG checked optional identity mismatch");
+                        converted = value;
+                    } else {
+                        converted = aggregate_call(static_cast<uint32_t>(OptionalOperation::Wrap), *identity,
+                            VJ_CPP_SCALAR_NULLABLE_HANDLE, arguments, optional_runtime_module);
+                    }
+                }
+            } else return fail("direct CFG checked conversion representation is not implemented");
+            if (!converted) return std::nullopt;
+            value = *converted;
+            input = record.target_type;
+        }
+        return value;
+    }
+    std::optional<uint32_t> convert_checked_value(uint32_t value, const Type* input,
+        std::span<const CheckedConversionRecord> records, const Symbol* storage) {
+        for (const auto& record : records) {
+            if (!record.source_type || !record.target_type || !same_checked_type(input, record.source_type))
+                return fail("direct CFG checked conversion source mismatch");
+            const auto source = source_type(resolve_type(record.source_type));
+            const auto target = source_type(resolve_type(record.target_type));
+            if (!source || !target) return fail("direct CFG checked conversion type is unresolved");
+            const uint32_t arguments[]{value};
+            std::optional<uint32_t> converted;
+            if (source->type && target->type && source->type->kind == TypeKind::TYPE_INT &&
+                target->type->kind == TypeKind::TYPE_FLOAT &&
+                record.kind == ASTCheckedConversionKind::Contextual) {
+                VjCppScalarCfgInstruction cast{};
+                cast.opcode = VJ_CPP_OPCODE_INT_TO_FLOAT;
+                cast.result_type = VJ_CPP_SCALAR_FLOAT;
+                cast.left = value;
+                converted = emit(cast);
+            } else if (record.kind == ASTCheckedConversionKind::Contextual &&
+                same_representation(record.source_type, record.target_type)) {
+                converted = value;
+            } else if (record.kind == ASTCheckedConversionKind::FlowNarrowing) {
+                if (!storage || record.storage_binding != storage || !same_checked_type(storage->type, record.source_type) ||
+                    !source->nullable || target->nullable)
+                    return fail("direct CFG narrowing lacks matching checked storage evidence");
+                Type inner = *source->type;
+                inner.flags &= ~static_cast<uint32_t>(TypeFlags::TYPE_FLAG_NULLABLE);
+                if (!same_checked_type(&inner, target->type)) return fail("direct CFG checked narrowing representation is unsupported");
+                const auto identity = optional_identity(record.source_type);
+                const auto result = value_type(record.target_type);
+                if (!identity || !result) return std::nullopt;
+                converted = aggregate_call(static_cast<uint32_t>(OptionalOperation::Unwrap), *identity,
+                    *result, arguments, optional_runtime_module);
+            } else if (record.kind == ASTCheckedConversionKind::Contextual && target->nullable) {
+                const auto identity = optional_identity(record.target_type);
+                if (!identity) return std::nullopt;
+                if (source->type->kind == TypeKind::TYPE_NULL) converted = value;
+                else {
+                    Type inner = *target->type;
+                    inner.flags &= ~static_cast<uint32_t>(TypeFlags::TYPE_FLAG_NULLABLE);
+                    Type supplied = *source->type;
+                    supplied.flags &= ~static_cast<uint32_t>(TypeFlags::TYPE_FLAG_NULLABLE);
+                    if (!same_checked_type(&inner, &supplied)) return fail("direct CFG checked injection representation is unsupported");
+                    if (source->nullable) {
+                        const auto source_identity = optional_identity(record.source_type);
+                        if (!source_identity || *source_identity != *identity)
+                            return fail("direct CFG checked optional identity mismatch");
+                        converted = value;
+                    } else converted = aggregate_call(static_cast<uint32_t>(OptionalOperation::Wrap), *identity,
+                        VJ_CPP_SCALAR_NULLABLE_HANDLE, arguments, optional_runtime_module);
+                }
+            } else return fail("direct CFG checked conversion representation is not implemented");
+            if (!converted) return std::nullopt;
+            value = *converted;
+            input = record.target_type;
+        }
+        return value;
+    }
+    std::optional<uint32_t> sealed_expression(std::size_t expression_id, size_t depth,
+                                              bool borrowed_receiver = false) {
+        if (!typed_body_ || expression_id >= typed_body_->expressions.size())
+            return fail("direct CFG sealed expression identity is outside the typed body");
+        const auto* source = typed_body_->expressions[expression_id].source;
+        if (!source) return fail("direct CFG sealed expression lacks provenance");
+        return expression(source, depth, borrowed_receiver, expression_id);
+    }
+    std::optional<uint32_t> expression(const ASTExpr* node, size_t depth,
+                                       bool borrowed_receiver = false,
+                                       std::optional<std::size_t> sealed_id = std::nullopt) {
+        if (!node || depth > 512) {
+            if (node && depth > 512) {
+                error_ = "direct CFG expression recursion exceeded at source offset " +
+                    std::to_string(node->location.offset) + " (expression=" +
+                    std::to_string(static_cast<unsigned>(node->type)) + ", depth=" +
+                    std::to_string(depth) + ")";
+            }
+            return std::nullopt;
+        }
+        const CheckedExpressionStructure* sealed_structure = nullptr;
+        if (typed_body_) {
+            if (sealed_id) {
+                if (*sealed_id >= typed_body_->expressions.size() ||
+                    typed_body_->expressions[*sealed_id].source != node)
+                    return fail("direct CFG expression sealed identity does not match its source");
+                sealed_structure = typed_structure(*sealed_id);
+            } else {
+                if (!typed_expression(node)) return fail("direct CFG expression is outside the sealed typed body");
+                sealed_structure = typed_structure(node);
+            }
+            const auto* structure = sealed_structure;
+            if (!structure || structure->operand_expression_indices.size() != structure->operands.size())
+                return fail("direct CFG expression lacks sealed operand indices");
+            for (const auto operand_index : structure->operand_expression_indices)
+                if (operand_index >= typed_body_->expressions.size())
+                    return fail("direct CFG expression operand index exceeds the sealed body");
+        }
+        const std::optional<std::size_t> typed_expression_id = [&]() -> std::optional<std::size_t> {
+            if (!typed_body_) return std::nullopt;
+            if (sealed_id) {
+                if (*sealed_id >= typed_body_->expressions.size() ||
+                    typed_body_->expressions[*sealed_id].source != node)
+                    return std::nullopt;
+                return sealed_id;
+            }
+            const auto found = typed_body_->expression_index.find(node);
+            if (found == typed_body_->expression_index.end()) return std::nullopt;
+            return found->second;
+        }();
+        struct ActiveExpressionGuard final {
+            std::unordered_set<const ASTExpr*>* pointer_set;
+            std::vector<unsigned char>* typed_ids;
+            const ASTExpr* node;
+            std::size_t typed_id;
+            bool typed;
+            ~ActiveExpressionGuard() {
+                if (typed) (*typed_ids)[typed_id] = 0;
+                else pointer_set->erase(node);
+            }
+        } guard{&active_expression_nodes_, &active_typed_expression_ids_, node,
+                typed_expression_id.value_or(0), typed_expression_id.has_value()};
+        if (typed_expression_id) {
+            if (*typed_expression_id >= active_typed_expression_ids_.size())
+                active_typed_expression_ids_.resize(*typed_expression_id + 1, 0);
+            if (active_typed_expression_ids_[*typed_expression_id] != 0) {
+                error_ = "direct CFG expression graph contains a cycle at source offset " +
+                    std::to_string(node->location.offset) + " (expression=" +
+                    std::to_string(static_cast<unsigned>(node->type)) + ", depth=" +
+                    std::to_string(depth) + ")";
+                return std::nullopt;
+            }
+            active_typed_expression_ids_[*typed_expression_id] = 1;
+        } else if (!typed_body_ && !active_expression_nodes_.insert(node).second) {
+            error_ = "direct CFG expression graph contains a cycle at source offset " +
+                std::to_string(node->location.offset) + " (expression=" +
+                std::to_string(static_cast<unsigned>(node->type)) + ", depth=" +
+                std::to_string(depth) + ")";
+            return std::nullopt;
+        } else if (typed_body_) {
+            return fail("direct CFG expression is outside the sealed typed body");
+        }
+        std::optional<uint32_t> result;
+        const auto* structure = typed_body_ && typed_expression_id
+            ? sealed_structure : typed_structure(node);
+        if ((!typed_body_ && !node->checked_conversion) ||
+            (typed_body_ && (!structure || structure->conversions.empty())))
+            result = expression_raw(node, depth, borrowed_receiver, structure);
+        else {
+            const auto* input = typed_body_ && structure
+                ? (!structure->conversions.empty()
+                    ? resolve_type(structure->conversions.front().source_type)
+                    : resolve_type(structure->checked_type))
+                : expression_input_type(node);
+            if (!input) return fail("direct CFG checked conversion chain is invalid");
+            const auto value = expression_raw(node, depth, false, structure);
+            if (!value) return std::nullopt;
+            const auto* storage = (typed_body_ && structure
+                ? structure->kind : expression_kind(node)) == ASTExprType::EXPR_IDENTIFIER
+                ? (typed_body_ && structure ? structure->binding : binding_for(node)) : nullptr;
+            if (typed_body_ && structure)
+                result = convert_checked_value(*value, input, structure->conversions, storage);
+            else result = convert_checked_value(*value, input, node->checked_conversion, storage);
+        }
+        if (!result) {
+            if (error_.empty()) {
+                error_ = "direct CFG expression lowering returned no result (kind=" +
+                    std::to_string(static_cast<unsigned>(node->type)) + ", line=" +
+                    std::to_string(node->location.line) + ", column=" +
+                    std::to_string(node->location.column) + ", offset=" +
+                    std::to_string(node->location.offset) + ")";
+            }
+            return std::nullopt;
+        }
+        if (*result == UINT32_MAX || !type_identities_) return result;
+        const auto* checked_type = typed_body_ && structure
+            ? (!structure->conversions.empty()
+                ? resolve_type(structure->conversions.back().target_type)
+                : resolve_type(structure->checked_type))
+            : expression_type(node);
+        const Type* root_type = checked_type;
+        const auto resolved_root = source_type(checked_type);
+        std::optional<std::uint32_t> produced_scalar;
+        for (const auto& block : blocks_)
+            for (const auto& instruction : block.instructions)
+                if (instruction.result == *result) produced_scalar = instruction.result_type;
+        if (resolved_root && resolved_root->nullable && resolved_root->type && produced_scalar &&
+            value_type(resolved_root->type) == produced_scalar) root_type = resolved_root->type;
+        auto found = type_identities_->find(root_type);
+        if (found == type_identities_->end() && root_type) {
+            // A checked expression can retain a structurally identical type
+            // object from a contextual or imported semantic owner. Admission
+            // owns the canonical graph identity, so accept one unambiguous
+            // structural match instead of requiring AST pointer identity.
+            auto match = type_identities_->end();
+            for (auto candidate = type_identities_->begin(); candidate != type_identities_->end(); ++candidate) {
+                if (!type_equal(candidate->first, root_type)) continue;
+                if (match != type_identities_->end()) { match = type_identities_->end(); break; }
+                match = candidate;
+            }
+            found = match;
+        }
+        if (found == type_identities_->end()) {
+            std::string detail = "direct CFG expression lacks an owned canonical type anchor at source offset ";
+            detail += std::to_string(node->location.offset);
+            detail += " (expression=";
+            detail += std::to_string(static_cast<unsigned>(node->type));
+            detail += ", type=";
+            const auto* type = expression_type(node);
+            detail += type ? std::to_string(static_cast<unsigned>(type->kind)) : "null";
+            detail += ", type_ptr=";
+            detail += std::to_string(reinterpret_cast<std::uintptr_t>(type));
+            detail += ", inferred_ptr=";
+            detail += std::to_string(reinterpret_cast<std::uintptr_t>(node->inferred_type));
+            detail += ", identities=";
+            detail += std::to_string(type_identities_->size());
+            detail += ")";
+            error_ = std::move(detail);
+            return std::nullopt;
+        }
+        if (*result >= tables_.value_type_roots.size()) tables_.value_type_roots.resize(*result + 1);
+        auto& identity = tables_.value_type_roots[*result];
+        if (identity && identity != found->second) return fail("direct CFG SSA value has conflicting checked type anchors");
+        identity = found->second;
+        return result;
+    }
+
+    std::optional<uint32_t> lower_operand(const ASTExpr* owner, std::size_t operand_index,
+                                          size_t depth, bool borrowed_receiver = false) {
+        if (!typed_body_) return expression(typed_operand(owner, operand_index), depth,
+                                            borrowed_receiver);
+        const auto index = typed_operand_index(owner, operand_index);
+        if (!index) return fail("direct CFG operand lacks its sealed expression identity");
+        return sealed_expression(*index, depth, borrowed_receiver);
+    }
+
+    std::optional<uint32_t> expression_raw(const ASTExpr* node, size_t depth,
+                                           bool borrowed_receiver,
+                                           const CheckedExpressionStructure* sealed_structure = nullptr) {
+        if (!node || depth > 512) {
+            if (node && depth > 512) {
+                error_ = "direct CFG expression recursion exceeded at source offset " +
+                    std::to_string(node->location.offset) + " (expression=" +
+                    std::to_string(static_cast<unsigned>(node->type)) + ", depth=" +
+                    std::to_string(depth) + ")";
+            }
+            return std::nullopt;
+        }
+        const auto* current_input_type = [&]() -> const Type* {
+            if (!sealed_structure) return expression_input_type(node);
+            if (!sealed_structure->conversions.empty())
+                return resolve_type(sealed_structure->conversions.front().source_type);
+            return resolve_type(sealed_structure->checked_type);
+        }();
+        const auto type = value_type(current_input_type);
+        if (!type) {
+            const auto* source = current_input_type;
+            std::string detail = "direct CFG expression lacks a supported checked type at source offset ";
+            detail += std::to_string(node->location.offset);
+            detail += " (expression=";
+            detail += std::to_string(static_cast<unsigned>(node->type));
+            detail += ", type=";
+            detail += source ? std::to_string(static_cast<unsigned>(source->kind)) : "null";
+            detail += ")";
+            error_ = std::move(detail);
+            return std::nullopt;
+        }
+        VjCppScalarCfgInstruction instruction{};
+        instruction.result_type = *type;
+        using enum ASTExprType;
+        using enum ASTTokenKind;
+        switch (sealed_structure ? sealed_structure->kind : expression_kind(node)) {
+            case EXPR_NULL:
+                return aggregate_call(static_cast<uint32_t>(OptionalOperation::None), 0,
+                    VJ_CPP_SCALAR_NULLABLE_HANDLE, {}, optional_runtime_module);
+            case EXPR_ARRAY: {
+                if (*type != VJ_CPP_SCALAR_HANDLE || current_input_type->kind != TypeKind::TYPE_ARRAY)
+                    return fail("direct CFG array requires a bound checked layout");
+                const auto* literal = typed_body_ ? nullptr : &node->as.array;
+                const auto* structure = sealed_structure ? sealed_structure : typed_structure(node);
+                const auto element_count = structure
+                    ? structure->operand_expression_indices.size() : literal->count;
+                if (element_count > UINT32_MAX || (element_count && !structure && !literal->elements))
+                    return fail("direct CFG array element table is invalid");
+                if (typed_body_ && (!structure || structure->operands.size() != element_count))
+                    return fail("direct CFG array lacks its sealed operand topology");
+                const auto& array = current_input_type->as.array;
+                if (array.size >= 0 && static_cast<uint64_t>(array.size) != element_count)
+                    return fail("direct CFG fixed array extent mismatch");
+                std::vector<uint32_t> arguments;
+                bool has_spread = false;
+                for (size_t index = 0; index < element_count; ++index) {
+                    const auto* element = operand_source(node, index, sealed_structure);
+                    if (!element && !typed_body_) element = literal->elements[index];
+                    const bool spread = typed_body_
+                        ? structure->operand_is_spread[index]
+                        : (literal->is_spread && literal->is_spread[index]);
+                    const auto* element_type = element ? operand_type(node, index, sealed_structure) : nullptr;
+                    const auto* spread_element_type = spread && element_type &&
+                        element_type->kind == TypeKind::TYPE_ARRAY
+                        ? element_type->as.array.element_type : nullptr;
+                    if (!element || !element_type ||
+                        (!spread && !same_checked_type(element_type, array.element_type)) ||
+                        (spread && (!spread_element_type ||
+                            !same_checked_type(spread_element_type, array.element_type))))
+                        return fail("direct CFG array element type is unsupported");
+                    const auto value = lower_operand(node, index, depth + 1);
+                    if (!value) return std::nullopt;
+                    if (spread) has_spread = true;
+                    arguments.push_back(*value);
+                }
+                const auto layout = layouts_->at(current_input_type);
+                if (!has_spread)
+                    return aggregate_call(static_cast<uint32_t>(ArrayOperation::Construct), layout,
+                        *type, arguments, array_runtime_module);
+                auto result = aggregate_call(static_cast<uint32_t>(ArrayOperation::Construct), layout,
+                    *type, {}, array_runtime_module);
+                if (!result) return std::nullopt;
+                for (size_t index = 0; index < arguments.size(); ++index) {
+                    const bool spread = typed_body_ ? structure->operand_is_spread[index]
+                        : (literal->is_spread && literal->is_spread[index]);
+                    const uint32_t call_arguments[]{*result, arguments[index]};
+                    const auto operation = spread ? ArrayOperation::Extend : ArrayOperation::Append;
+                    auto next = aggregate_call(static_cast<uint32_t>(operation), layout, *type,
+                        call_arguments, array_runtime_module);
+                    if (!next) return std::nullopt;
+                    result = *next;
+                }
+                return result;
+            }
+            case EXPR_INDEX: {
+                const auto* array_operand = operand_source(node, 0, sealed_structure);
+                const auto* index_operand = operand_source(node, 1, sealed_structure);
+                if (!array_operand && !typed_body_) array_operand = node->as.index.array;
+                if (!index_operand && !typed_body_) index_operand = node->as.index.index;
+                if (typed_body_ && (!array_operand || !index_operand))
+                    return fail("direct CFG array index lacks its sealed operand topology");
+                const auto* owner = operand_type(node, 0, sealed_structure);
+                if (!owner || owner->kind != TypeKind::TYPE_ARRAY || !layouts_ || !layouts_->contains(owner) ||
+                    scalar(operand_type(node, 1, sealed_structure)) != VJ_CPP_SCALAR_INT ||
+                    !same_checked_type(current_input_type, owner->as.array.element_type))
+                    return fail("direct CFG array index requires matching checked types");
+                const auto array = lower_operand(node, 0, depth + 1,
+                    checked_borrowable_access_chain(node));
+                if (!array) return std::nullopt;
+                const auto index = lower_operand(node, 1, depth + 1);
+                if (!index) return std::nullopt;
+                const uint32_t arguments[]{*array, *index};
+                return publish_checked_root(aggregate_call(static_cast<uint32_t>(borrowed_receiver
+                    ? ArrayOperation::BorrowRead : ArrayOperation::Read), layouts_->at(owner), *type, arguments, array_runtime_module),
+                    current_input_type);
+            }
+            case EXPR_STRUCT: {
+                if (*type != VJ_CPP_SCALAR_HANDLE || current_input_type->kind != TypeKind::TYPE_STRUCT)
+                    return fail("direct CFG record requires a bound checked layout");
+                const auto* literal = typed_body_ ? nullptr : &node->as.struct_lit;
+                const auto& record = current_input_type->as.structure;
+                const auto* structure = sealed_structure ? sealed_structure : typed_structure(node);
+                const auto field_count = structure ? structure->operand_expression_indices.size() : literal->field_count;
+                if (field_count != record.field_count ||
+                    (!structure && literal->field_count && (!literal->fields || !record.fields)) ||
+                    (typed_body_ && (!structure || structure->field_names.size() != field_count ||
+                        structure->field_is_spread.size() != field_count)))
+                    return fail("direct CFG record requires complete fields");
+                std::vector<uint32_t> arguments(record.field_count, UINT32_MAX);
+                for (size_t source = 0; source < field_count; ++source) {
+                    const bool spread = structure ? structure->field_is_spread[source] : literal->fields[source].is_spread;
+                    const std::string_view field_name = structure
+                        ? std::string_view(structure->field_names[source])
+                        : std::string_view(literal->fields[source].name ? literal->fields[source].name : "",
+                            literal->fields[source].name_length);
+                    if (spread || (!structure && (!literal->fields[source].name || !literal->fields[source].value)))
+                        return fail("direct CFG record spread is not implemented");
+                    size_t target = 0;
+                    while (target < record.field_count && std::string_view(record.fields[target].name,
+                        record.fields[target].name_length) != field_name) ++target;
+                    if (target == record.field_count || arguments[target] != UINT32_MAX)
+                        return fail("direct CFG record field identity mismatch");
+                    const auto* field_value = operand_source(node, source, sealed_structure);
+                    if (!field_value && !typed_body_) field_value = literal->fields[source].value;
+                    if (!field_value || !same_checked_type(operand_type(node, source, sealed_structure), record.fields[target].type))
+                        return fail("direct CFG record initializer type mismatch");
+                    const auto value = lower_operand(node, source, depth + 1);
+                    if (!value) return std::nullopt;
+                    arguments[target] = *value;
+                }
+                return aggregate_call(static_cast<uint32_t>(RecordOperation::Construct), layouts_->at(current_input_type), *type, arguments);
+            }
+            case EXPR_MEMBER: {
+                const auto* member_structure = sealed_structure ? sealed_structure : typed_structure(node);
+                if (typed_body_ && !member_structure)
+                    return fail("direct CFG member is outside the sealed typed body");
+                const auto member_operation = member_structure
+                    ? member_structure->member_operation : node->as.member.checked_operation;
+                const std::string_view member_name = member_structure
+                    ? std::string_view(member_structure->member_name)
+                    : std::string_view(node->as.member.member ? node->as.member.member : "",
+                        node->as.member.member_length);
+                const auto* object_operand = operand_source(node, 0, sealed_structure);
+                if (!object_operand && !typed_body_) object_operand = node->as.member.object;
+                if (typed_body_ && !object_operand) {
+                    std::string detail = "direct CFG member lacks its sealed operand topology (line=";
+                    detail += std::to_string(node->location.line);
+                    detail += ", column=";
+                    detail += std::to_string(node->location.column);
+                    detail += ", offset=";
+                    detail += std::to_string(node->location.offset);
+                    detail += ", binding_kind=";
+                    const auto* binding = binding_for(node);
+                    detail += binding
+                        ? std::to_string(static_cast<unsigned>(binding->kind))
+                        : "255";
+                    detail += ", operation=";
+                    detail += std::to_string(static_cast<unsigned>(member_operation));
+                    detail += ")";
+                    return fail(std::move(detail));
+                }
+                if (member_operation == ASTMemberOperation::ArrayLength) {
+                    const auto owner = source_type(operand_type(node, 0, sealed_structure));
+                    if (!owner || owner->nullable || owner->type->kind != TypeKind::TYPE_ARRAY ||
+                        *type != VJ_CPP_SCALAR_INT || !layouts_ || !layouts_->contains(operand_type(node, 0, sealed_structure)))
+                        return fail("direct CFG array length lacks its checked receiver");
+                    const auto array = lower_operand(node, 0, depth + 1,
+                        checked_borrowable_access_chain(object_operand)); if (!array) return std::nullopt;
+                    const uint32_t arguments[]{*array};
+                    return aggregate_call(static_cast<uint32_t>(ArrayOperation::Length), layouts_->at(operand_type(node, 0, sealed_structure)),
+                        VJ_CPP_SCALAR_INT, arguments, array_runtime_module);
+                }
+                if (*type == VJ_CPP_SCALAR_FUNCTION && binding_for(node))
+                    return function_value(binding_for(node), current_input_type, node);
+                const auto* owner = operand_type(node, 0, sealed_structure);
+                if (!owner || owner->kind != TypeKind::TYPE_STRUCT || owner->as.structure.enum_declaration ||
+                    !layouts_ || !layouts_->contains(owner) || member_name.empty())
+                    return fail("direct CFG member requires a bound checked record");
+                const auto& record = owner->as.structure;
+                if (record.field_count && !record.fields)
+                    return fail("direct CFG record member metadata is incomplete");
+                size_t field = 0;
+                while (field < record.field_count && std::string_view(record.fields[field].name,
+                    record.fields[field].name_length) != member_name) ++field;
+                if (field == record.field_count) return fail("direct CFG member identity mismatch");
+                if (!same_checked_type(current_input_type, record.fields[field].type))
+                    return fail("direct CFG record member type mismatch");
+                const auto object = lower_operand(node, 0, depth + 1,
+                    checked_borrowable_access_chain(object_operand));
+                if (!object) return std::nullopt;
+                VjCppScalarCfgInstruction index{};
+                index.opcode = VJ_CPP_OPCODE_INT_CONSTANT; index.result_type = VJ_CPP_SCALAR_INT;
+                index.immediate = static_cast<int64_t>(field);
+                const auto index_value = emit(index);
+                if (!index_value) return std::nullopt;
+                const uint32_t arguments[]{*object, *index_value};
+                return aggregate_call(static_cast<uint32_t>(borrowed_receiver
+                    ? RecordOperation::BorrowRead : RecordOperation::Read), layouts_->at(owner), *type, arguments);
+            }
+            case EXPR_INTEGER:
+                if (*type != VJ_CPP_SCALAR_INT) return fail("direct CFG integer type mismatch");
+                instruction.opcode = VJ_CPP_OPCODE_INT_CONSTANT;
+                if (sealed_structure && sealed_structure->has_literal_value)
+                    instruction.immediate = sealed_structure->integer_value;
+                else instruction.immediate = node->as.integer_lit.value;
+                return emit(instruction);
+            case EXPR_FLOAT:
+                if (*type != VJ_CPP_SCALAR_FLOAT) return fail("direct CFG float type mismatch");
+                instruction.opcode = VJ_CPP_OPCODE_FLOAT_CONSTANT;
+                if (sealed_structure && sealed_structure->has_literal_value)
+                    instruction.immediate = std::bit_cast<std::int64_t>(sealed_structure->float_value);
+                else instruction.immediate = std::bit_cast<std::int64_t>(node->as.float_lit.value);
+                return emit(instruction);
+            case EXPR_STRING: {
+                const auto string_value = sealed_structure && sealed_structure->has_literal_value
+                    ? std::string_view(sealed_structure->string_value)
+                    : std::string_view(node->as.string_lit.value ? node->as.string_lit.value : "",
+                        node->as.string_lit.length);
+                if (*type != VJ_CPP_SCALAR_STRING || !literals_ ||
+                    (string_value.empty() && (!sealed_structure || !sealed_structure->has_literal_value) && node->as.string_lit.length))
+                    return fail("direct CFG string constant requires its program literal owner");
+                const auto literal = literals_->append(string_value, error_);
+                if (!literal) return std::nullopt;
+                instruction.opcode = VJ_CPP_OPCODE_STRING_CONSTANT;
+                instruction.immediate = static_cast<int64_t>(*literal);
+                return emit(instruction);
+            }
+            case EXPR_BOOL:
+                if (*type != VJ_CPP_SCALAR_BOOL) return fail("direct CFG boolean type mismatch");
+                instruction.opcode = VJ_CPP_OPCODE_BOOL_CONSTANT;
+                if (sealed_structure && sealed_structure->has_literal_value)
+                    instruction.immediate = sealed_structure->bool_value;
+                else instruction.immediate = node->as.bool_lit.value;
+                return emit(instruction);
+            case EXPR_IDENTIFIER: {
+                const auto* binding = binding_for(node);
+                // Program storage remains authoritative even when the source checker
+                // includes a global identity in a lambda's capture metadata.
+                if (binding && globals_ && globals_->contains(binding)) {
+                    if (!same_checked_type(binding->type, current_input_type))
+                        return fail("direct CFG global read has a mismatched checked type");
+                    instruction.opcode = VJ_CPP_OPCODE_LOAD_GLOBAL;
+                    instruction.local_slot = globals_->at(binding);
+                    return emit(instruction);
+                }
+                const auto local = locals_.find(binding);
+                if (binding && local != locals_.end() && value_type(binding->type) == type) {
+                    instruction.opcode = VJ_CPP_OPCODE_LOAD_LOCAL;
+                    instruction.local_slot = local->second;
+                    return emit(instruction);
+                }
+                if (binding && binding->kind == SYMBOL_FUNCTION && *type == VJ_CPP_SCALAR_FUNCTION)
+                    return function_value(binding, current_input_type, node);
+                const auto found = bindings_.find(binding);
+                if (!binding || found == bindings_.end() || value_type(binding->type) != type)
+                    return fail("direct CFG identifier has no matching checked parameter identity");
+                return found->second;
+            }
+            case EXPR_LAMBDA: {
+                const auto* structure = sealed_structure ? sealed_structure : typed_structure(node);
+                const auto* lambda = structure && structure->lambda_identity
+                    ? structure->lambda_identity : &node->as.lambda;
+                const auto capture_count = structure ? structure->captures.size() : lambda->capture_count;
+                const auto parameter_count = structure ? structure->lambda_parameter_count : lambda->param_count;
+                if (*type != VJ_CPP_SCALAR_FUNCTION || !lambdas_ || !capture_table_ ||
+                    !lambdas_->contains(lambda) || (!structure && !lambda->checked_scope) ||
+                    (!structure && lambda->capture_count && !lambda->captures) ||
+                    capture_count > UINT32_MAX - capture_table_->size())
+                    return fail("direct CFG closure lacks checked program ownership");
+                instruction.opcode = VJ_CPP_OPCODE_MAKE_CLOSURE;
+                instruction.target_function = lambdas_->at(lambda);
+                instruction.reserved = static_cast<uint32_t>(capture_table_->size());
+                instruction.reserved2 = static_cast<uint32_t>(capture_count);
+                for (size_t index = 0; index < capture_count; ++index) {
+                    const auto* binding = structure ? structure->captures[index].binding : lambda->captures[index].checked_binding;
+                    const bool is_mutable = structure ? structure->captures[index].is_mutable : lambda->captures[index].is_mutable;
+                    if (binding && globals_ && globals_->contains(binding)) continue;
+                    const auto found = locals_.find(binding);
+                    const auto captured_type = value_type(binding ? binding->type : nullptr);
+                    if (found == locals_.end() || !captured_type || *captured_type == VJ_CPP_SCALAR_VOID ||
+                        index > UINT32_MAX - parameter_count)
+                        return fail("direct CFG capture has no enclosing checked local slot");
+                    if (capture_types_) {
+                        if (!type_identities_ || capture_types_->size() != capture_table_->size() ||
+                            !type_identities_->contains(resolve_type(binding->type)))
+                            return fail("direct CFG capture lacks an owned canonical type identity");
+                        capture_types_->push_back(type_identities_->at(resolve_type(binding->type)));
+                    }
+                    if (index > UINT32_MAX - parameter_count)
+                        return fail("direct CFG capture parameter slot exceeds ABI limits");
+                    capture_table_->push_back({found->second, static_cast<uint32_t>(parameter_count + index),
+                        *captured_type, is_mutable ? VJ_CPP_CAPTURE_SHARED_CELL : VJ_CPP_CAPTURE_VALUE});
+                }
+                instruction.reserved2 = static_cast<uint32_t>(capture_table_->size()) - instruction.reserved;
+                return emit(instruction);
+            }
+            case EXPR_SCOPE_ACCESS:
+                if (binding_for(node) && binding_for(node)->kind == SYMBOL_FUNCTION)
+                    return function_value(binding_for(node), current_input_type, node);
+                return construct_variant(binding_for(node), current_input_type, {});
+            case EXPR_CALL: {
+                const ASTCallExpr* call = typed_body_ ? nullptr : &node->as.call;
+                const auto* call_structure = sealed_structure ? sealed_structure : typed_structure(node);
+                if (typed_body_ && !call_structure)
+                    return fail("direct CFG call is outside the sealed typed body");
+                const auto call_type_arg_count = call_structure
+                    ? (call_structure->call_has_type_arguments ? 1U : 0U)
+                    : static_cast<std::uint32_t>(call->type_arg_count);
+                const auto call_receiver_parameter_count = call_structure
+                    ? call_structure->call_receiver_parameter_count
+                    : static_cast<std::uint32_t>(call->checked_receiver_parameter_count);
+                const auto call_argument_count = call_structure
+                    ? call_structure->call_argument_count
+                    : static_cast<std::uint32_t>(call->arg_count);
+                const auto call_checked_argument_count = call_structure
+                    ? call_structure->call_checked_argument_count
+                    : static_cast<std::uint32_t>(call->checked_argument_count);
+                const bool call_has_workflow_input = call_structure
+                    ? call_structure->call_has_workflow_input : call->workflow_with_expr != nullptr;
+                const auto* target = sealed_structure
+                    ? sealed_structure->call_target : call_target_for(node);
+                const auto* checked_signature = sealed_structure
+                    ? resolve_type(sealed_structure->call_signature) : call_signature_for(node);
+                const bool has_sealed_callee = typed_body_ && call_structure
+                    ? call_structure->call_has_callee_operand
+                    :
+                    (call->callee && call->callee->type == EXPR_MEMBER && target &&
+                        call->callee->as.member.checked_operation != ASTMemberOperation::None &&
+                        target->kind == SYMBOL_FUNCTION && target->declaration &&
+                        !(call->callee->as.member.checked_binding &&
+                          call->callee->as.member.checked_binding->enum_variant) &&
+                        !(call->callee->as.member.object &&
+                          call->callee->as.member.object->inferred_type &&
+                          type_resolve(call->callee->as.member.object->inferred_type) &&
+                          type_resolve(call->callee->as.member.object->inferred_type)->kind == TypeKind::TYPE_STRUCT &&
+                          type_resolve(call->callee->as.member.object->inferred_type)->as.structure.enum_declaration) &&
+                        !(call->callee->as.member.object &&
+                          call->callee->as.member.object->type == EXPR_IDENTIFIER &&
+                          call->callee->as.member.object->as.identifier.checked_binding &&
+                          call->callee->as.member.object->as.identifier.checked_binding->kind == SYMBOL_ENUM)) ||
+                    (!target && call->callee && call->callee->type != EXPR_SCOPE_ACCESS &&
+                     (call->callee->type != EXPR_MEMBER ||
+                      !(call->callee->as.member.checked_binding &&
+                        (call->callee->as.member.checked_binding->enum_variant ||
+                         call->callee->as.member.checked_binding->enum_decl))));
+                const auto* callee_operand = has_sealed_callee ? operand_source(node, 0, sealed_structure) : nullptr;
+                if (!callee_operand && !typed_body_) callee_operand = call->callee;
+                if (typed_body_ && has_sealed_callee && !callee_operand)
+                    return fail("direct CFG call lacks its sealed callee topology");
+                const auto argument_operand = [this, call, node, call_argument_count,
+                                               has_sealed_callee, sealed_structure](size_t index) {
+                    const auto* operand = operand_source(node, index + (has_sealed_callee ? 1 : 0), sealed_structure);
+                    if (!operand && !typed_body_ && index < call_argument_count && call->arguments)
+                        operand = call->arguments[index];
+                    return operand;
+                };
+                const auto call_operand_type = [this, node, &argument_operand,
+                                                has_sealed_callee](size_t index) -> const Type* {
+                    if (typed_body_) {
+                        const auto operand_index = typed_operand_index(node,
+                            index + (has_sealed_callee ? 1 : 0));
+                        return operand_index ? sealed_expression_type(*operand_index) : nullptr;
+                    }
+                    return expression_type(argument_operand(index));
+                };
+                const auto lower_call_operand = [this, node, &argument_operand,
+                                                 has_sealed_callee](size_t index,
+                                                                    size_t child_depth) -> std::optional<uint32_t> {
+                    if (!typed_body_)
+                        return expression(argument_operand(index), child_depth);
+                    const auto operand_index = typed_operand_index(node,
+                        index + (has_sealed_callee ? 1 : 0));
+                    if (!operand_index)
+                        return fail("direct CFG call operand lacks a sealed expression identity");
+                    return sealed_expression(*operand_index, child_depth);
+                };
+                const auto* callee_structure = [&]() -> const CheckedExpressionStructure* {
+                    if (typed_body_ && has_sealed_callee) {
+                        const auto callee_index = typed_operand_index(node, 0);
+                        return callee_index ? typed_structure(*callee_index) : nullptr;
+                    }
+                    return typed_structure(callee_operand);
+                }();
+                const auto callee_operation = callee_structure
+                    ? callee_structure->member_operation
+                    : (callee_operand && callee_operand->type == EXPR_MEMBER
+                        ? callee_operand->as.member.checked_operation : ASTMemberOperation::None);
+                if (callee_operand && callee_operand->type == EXPR_MEMBER &&
+                    callee_operation == ASTMemberOperation::ArrayAppend) {
+                    const auto* receiver = typed_operand(callee_operand, 0);
+                    if (!receiver && !typed_body_) receiver = callee_operand->as.member.object;
+                    const auto* receiver_type = receiver
+                        ? operand_type(callee_operand, 0, callee_structure) : nullptr;
+                    const auto owner = source_type(receiver_type);
+                    const auto* signature = checked_signature;
+                    if (!owner || owner->nullable || owner->type->kind != TypeKind::TYPE_ARRAY ||
+                        owner->type->as.array.size >= 0 || !layouts_ || !layouts_->contains(receiver_type) ||
+                        *type != VJ_CPP_SCALAR_VOID || !signature || signature->kind != TypeKind::TYPE_FUNCTION ||
+                        signature->as.function.param_count != 1 || !signature->as.function.param_types ||
+                        signature->as.function.is_variadic || signature->as.function.type_param_count ||
+                        call_type_arg_count || call_receiver_parameter_count || call_has_workflow_input ||
+                        call_argument_count != 1 || !argument_operand(0) ||
+                        !same_checked_type(signature->as.function.return_type, current_input_type) ||
+                        !same_checked_type(signature->as.function.param_types[0], owner->type->as.array.element_type) ||
+                        !same_checked_type(call_operand_type(0), owner->type->as.array.element_type))
+                        return fail("direct CFG array append lacks its checked receiver and argument contract");
+                    const auto place = checked_place(receiver, depth + 1); if (!place) return std::nullopt;
+                    const auto item = lower_call_operand(0, depth + 1); if (!item) return std::nullopt;
+                    const auto loaded = load_place(*place, place->projections.size()); if (!loaded) return std::nullopt;
+                    const uint32_t arguments[]{loaded->back(), *item};
+                    const auto updated = publish_checked_root(aggregate_call(static_cast<uint32_t>(ArrayOperation::Append), layouts_->at(receiver_type),
+                        VJ_CPP_SCALAR_HANDLE, arguments, array_runtime_module), receiver_type);
+                    if (!updated || !commit_place(*place, std::span(*loaded).first(place->projections.size()), *updated)) return std::nullopt;
+                    return UINT32_MAX;
+                }
+                const auto* variant = typed_body_ && call_structure
+                    ? call_structure->call_variant
+                    : (target && target->kind == SYMBOL_ENUM_MEMBER ? target :
+                        (callee_operand && callee_operand->type == EXPR_SCOPE_ACCESS
+                            ? callee_operand->as.scope.checked_binding
+                            : (call->callee && call->callee->type == EXPR_MEMBER
+                                ? call->callee->as.member.checked_binding : nullptr)));
+                if (variant && (variant->kind == SYMBOL_ENUM_MEMBER || variant->enum_variant)) {
+                    const auto* signature = checked_signature;
+                    if (!signature || signature->kind != TypeKind::TYPE_FUNCTION || call_type_arg_count ||
+                        call_receiver_parameter_count || call_has_workflow_input || signature->as.function.is_variadic ||
+                        signature->as.function.type_param_count || call_argument_count != signature->as.function.param_count ||
+                        !same_checked_type(signature->as.function.return_type, current_input_type) ||
+                        (call_argument_count && (!call_structure || !signature->as.function.param_types)))
+                        return fail("direct CFG enum constructor lacks a checked callable signature");
+                    std::vector<uint32_t> payload;
+                    for (size_t i = 0; i < call_argument_count; ++i) {
+                        const auto* argument_operand_value = argument_operand(i);
+                        if (!argument_operand_value || !same_checked_type(call_operand_type(i), signature->as.function.param_types[i]))
+                            return fail("direct CFG enum constructor argument type mismatch");
+                        const auto argument = lower_call_operand(i, depth + 1); if (!argument) return std::nullopt;
+                        payload.push_back(*argument);
+                    }
+                    return construct_variant(variant, current_input_type, payload);
+                }
+                const auto* signature = checked_signature;
+                const auto normalized_argument = [this, call, call_structure](size_t index) -> const ASTExpr* {
+                    if (call_structure) {
+                        if (index >= call_structure->checked_argument_expression_indices.size()) return nullptr;
+                        const auto expression_index = call_structure->checked_argument_expression_indices[index];
+                        return expression_index < typed_body_->expressions.size()
+                            ? typed_body_->expressions[expression_index].source : nullptr;
+                    }
+                    return index < call->checked_argument_count && call->checked_arguments
+                        ? call->checked_arguments[index] : nullptr;
+                };
+                const auto lower_normalized_argument = [this, &normalized_argument, call_structure](
+                        size_t index, size_t child_depth) -> std::optional<uint32_t> {
+                    if (!call_structure)
+                        return expression(normalized_argument(index), child_depth);
+                    if (index >= call_structure->checked_argument_expression_indices.size())
+                        return fail("direct CFG call lacks a sealed normalized argument identity");
+                    const auto expression_index = call_structure->checked_argument_expression_indices[index];
+                    return sealed_expression(expression_index, child_depth);
+                };
+                if ((call_checked_argument_count && !call_structure && !call->checked_arguments) ||
+                    call_receiver_parameter_count > 1 ||
+                    call_argument_count > SIZE_MAX - call_receiver_parameter_count ||
+                    call_checked_argument_count != call_argument_count + call_receiver_parameter_count)
+                    return fail("direct CFG call lacks normalized checked operands");
+                if (!target || target->kind != SYMBOL_FUNCTION) {
+                    if (!callee_operand || !signature || signature->kind != TypeKind::TYPE_FUNCTION ||
+                        call_type_arg_count || call_receiver_parameter_count || call_has_workflow_input ||
+                        signature->as.function.type_param_count || signature->as.function.is_variadic ||
+                        call_argument_count != signature->as.function.param_count ||
+                        !same_checked_type(operand_type(node, 0, sealed_structure), signature) ||
+                        !same_checked_type(signature->as.function.return_type, current_input_type) ||
+                        (call_argument_count && (!call_structure || !signature->as.function.param_types)))
+                        return fail(std::string("direct CFG indirect call lacks a checked signature") +
+                            " (line=" + std::to_string(node ? node->location.line : 0) +
+                            ", column=" + std::to_string(node ? node->location.column : 0) +
+                            ", offset=" + std::to_string(node ? node->location.offset : 0) +
+                            ", callee_kind=" + std::to_string(callee_operand ? static_cast<unsigned>(callee_operand->type) : 255U) +
+                            ", has_signature=" + (signature ? "1" : "0") + ")");
+                    std::optional<uint32_t> callee;
+                    if (typed_body_ && has_sealed_callee) {
+                        const auto callee_index = typed_operand_index(node, 0);
+                        if (!callee_index)
+                            return fail("direct CFG indirect call lacks a sealed callee identity");
+                        callee = sealed_expression(*callee_index, depth + 1);
+                    } else {
+                        callee = expression(callee_operand, depth + 1);
+                    }
+                    if (!callee) return std::nullopt;
+                    std::vector<uint32_t> arguments;
+                    for (size_t index = 0; index < call_checked_argument_count; ++index) {
+                        const auto* argument = normalized_argument(index);
+                        if (!argument || !same_checked_type(call_operand_type(index),
+                                signature->as.function.param_types[index]))
+                            return fail("direct CFG indirect argument type mismatch");
+                        const auto value = lower_normalized_argument(index, depth + 1);
+                        if (!value) return std::nullopt;
+                        arguments.push_back(*value);
+                    }
+                    if (arguments.size() > UINT32_MAX - tables_.call_arguments.size())
+                        return fail("direct CFG indirect argument table exceeds ABI limits");
+                    switch (*type) {
+                        case VJ_CPP_SCALAR_INT: instruction.host_result_type_index = static_cast<uint32_t>(VJCompilerHostType::Int); break;
+                        case VJ_CPP_SCALAR_BOOL: instruction.host_result_type_index = static_cast<uint32_t>(VJCompilerHostType::Bool); break;
+                        case VJ_CPP_SCALAR_STRING: instruction.host_result_type_index = static_cast<uint32_t>(VJCompilerHostType::String); break;
+                        case VJ_CPP_SCALAR_VOID: instruction.host_result_type_index = static_cast<uint32_t>(VJCompilerHostType::Void); break;
+                        default:
+                            for (uint32_t identity = 1; identity <= std::size(vj_compiler_host_type_nodes); ++identity) {
+                                if (!matches_host_type(current_input_type, static_cast<VJCompilerHostType>(identity))) continue;
+                                if (instruction.host_result_type_index && instruction.host_result_type_index != identity)
+                                    return fail("direct CFG indirect host completion identity is ambiguous");
+                                instruction.host_result_type_index = identity;
+                            }
+                            break;
+                    }
+                    if (instruction.host_result_type_index) {
+                        const auto completion_identity = host_completion_identity(
+                            static_cast<VJCompilerHostType>(instruction.host_result_type_index), current_input_type);
+                        if (!completion_identity) return std::nullopt;
+                        instruction.host_result_type_index = *completion_identity;
+                    }
+                    if (node->location.offset > UINT32_MAX) return fail("direct CFG indirect source offset exceeds ABI limits");
+                    instruction.source_start = static_cast<uint32_t>(node->location.offset);
+                    instruction.source_end = instruction.source_start;
+                    instruction.opcode = VJ_CPP_OPCODE_CALL_INDIRECT; instruction.left = *callee;
+                    instruction.first_call_argument = static_cast<uint32_t>(tables_.call_arguments.size());
+                    instruction.call_argument_count = static_cast<uint32_t>(arguments.size());
+                    for (auto argument : arguments) tables_.call_arguments.push_back({argument});
+                    return emit(instruction);
+                }
+                CheckedInstanceTypeView::FunctionReference sealed_reference{};
+                const auto* reference_structure = typed_body_
+                    ? (sealed_structure ? sealed_structure : typed_structure(node)) : nullptr;
+                const bool needs_instance_reference = target && target->kind == SYMBOL_FUNCTION &&
+                    target->compiler_host_identity == static_cast<std::uint32_t>(VJCompilerHostIdentity::None);
+                if (typed_body_ && needs_instance_reference &&
+                    (!reference_structure || !reference_structure->has_reference))
+                    return fail("direct CFG call lacks its sealed instance reference");
+                if (reference_structure) {
+                    sealed_reference = {reference_structure->reference_declaration,
+                        reference_structure->reference_identity, reference_structure->reference_signature};
+                }
+                const auto* reference = reference_structure && reference_structure->has_reference
+                    ? &sealed_reference
+                    : (typed_body_ ? nullptr : (instance_types_ ? instance_types_->reference(node) : nullptr));
+                const auto* target_signature = reference ? reference->signature : resolve_type(target ? target->type : nullptr);
+                if (reference && (!target || reference->declaration != target->declaration))
+                    return fail("direct CFG instance reference disagrees with its checked declaration");
+                if (!target || target->kind != SYMBOL_FUNCTION || !signature ||
+                    signature->kind != TypeKind::TYPE_FUNCTION || !target_signature ||
+                    target_signature->kind != TypeKind::TYPE_FUNCTION || (call_type_arg_count && !reference) ||
+                    call_has_workflow_input ||
+                    signature->as.function.type_param_count || signature->as.function.is_variadic ||
+                    call_checked_argument_count != signature->as.function.param_count ||
+                    call_checked_argument_count != target_signature->as.function.param_count ||
+                    !same_checked_type(signature->as.function.return_type, current_input_type) ||
+                    !same_checked_type(target_signature->as.function.return_type, current_input_type) ||
+                    (call_checked_argument_count && ((!call_structure && !call->checked_arguments) || !signature->as.function.param_types ||
+                        !target_signature->as.function.param_types)))
+                    return fail("direct CFG call lacks a supported checked target and signature");
+                const auto host_identity = static_cast<VJCompilerHostIdentity>(target->compiler_host_identity);
+                const auto* host = host_identity == VJCompilerHostIdentity::None ? nullptr :
+                    vj_compiler_host_contract(host_identity);
+                std::optional<uint32_t> selected;
+                if (host_identity != VJCompilerHostIdentity::None) {
+                    if (!host || host->arity != call_checked_argument_count ||
+                        !matches_host_type(signature->as.function.return_type, host->result) || host->parameters.size() != call_checked_argument_count)
+                    {
+                        return fail("direct CFG host call does not match the compiler contract");
+                    }
+                } else {
+                    if (reference) selected = reference->identity;
+                    else {
+                    if (!functions_) return fail("direct CFG call has no program identity owner");
+                    const auto found = functions_->find(target);
+                    if (found != functions_->end()) selected = found->second;
+                    else for (const auto& [candidate, identity] : *functions_)
+                        if (candidate && candidate->declaration == target->declaration) {
+                            selected = identity; break;
+                        }
+                    if (!selected) return fail("direct CFG call target is outside the program owner");
+                    }
+                }
+                std::vector<uint32_t> arguments;
+                for (size_t index = 0; index < call_checked_argument_count; ++index) {
+                    const auto* argument = normalized_argument(index);
+                    const auto expected = value_type(signature->as.function.param_types[index]);
+                    if (!argument || !expected || !same_checked_type(call_operand_type(index), signature->as.function.param_types[index]) ||
+                        (host && !matches_host_type(call_operand_type(index), host->parameters.begin()[index])))
+                        return fail((std::string("direct CFG call argument lacks a matching checked type: target=") +
+                            (target->name ? target->name : "<unnamed>") + " argument=" + std::to_string(index) +
+                            " representation=" + std::to_string(expected.has_value()) +
+                            " argumentMatch=" + std::to_string(argument && same_checked_type(call_operand_type(index), signature->as.function.param_types[index])) +
+                            " declarationMatch=" + std::to_string(same_checked_type(target_signature->as.function.param_types[index], signature->as.function.param_types[index])) +
+                            " argumentIdentity=" + std::to_string(argument && type_identities_ && type_identities_->contains(call_operand_type(index)) ? type_identities_->at(call_operand_type(index)) : 0) +
+                            " parameterIdentity=" + std::to_string(type_identities_ && type_identities_->contains(signature->as.function.param_types[index]) ? type_identities_->at(signature->as.function.param_types[index]) : 0) +
+                            " argumentLayout=" + std::to_string(argument && layouts_ && layouts_->contains(call_operand_type(index)) ? layouts_->at(call_operand_type(index)) : 0) +
+                            " parameterLayout=" + std::to_string(layouts_ && layouts_->contains(signature->as.function.param_types[index]) ? layouts_->at(signature->as.function.param_types[index]) : 0)).c_str());
+                    const auto value = lower_normalized_argument(index, depth + 1);
+                    if (!value) return std::nullopt;
+                    arguments.push_back(*value);
+                }
+                if (arguments.size() > UINT32_MAX - tables_.call_arguments.size())
+                    return fail("direct CFG call argument table exceeds ABI limits");
+                instruction.first_call_argument = static_cast<uint32_t>(tables_.call_arguments.size());
+                instruction.call_argument_count = static_cast<uint32_t>(arguments.size());
+                for (const auto argument : arguments) tables_.call_arguments.push_back({argument});
+                if (host) {
+                    if (node->location.offset > UINT32_MAX)
+                        return fail("direct CFG host source offset exceeds ABI limits");
+                    instruction.opcode = VJ_CPP_OPCODE_CALL_HOST;
+                    instruction.host_module_index = host->module;
+                    instruction.host_function_ordinal = target->compiler_host_identity;
+                    instruction.host_result_type_index = static_cast<uint32_t>(host->result);
+                    const auto completion_identity = host_completion_identity(host->result, current_input_type);
+                    if (!completion_identity) return std::nullopt;
+                    instruction.host_result_type_index = *completion_identity;
+                    instruction.source_start = static_cast<uint32_t>(node->location.offset);
+                    instruction.source_end = instruction.source_start;
+                    const auto result = emit(instruction);
+                    if (result && current_input_type)
+                        value_source_types_[*result] = current_input_type;
+                    return result;
+                }
+                VjCppScalarCfgInstruction identity{};
+                identity.opcode = VJ_CPP_OPCODE_FUNCTION_ID;
+                identity.result_type = VJ_CPP_SCALAR_FUNCTION;
+                identity.immediate = *selected;
+                identity.target_function = *selected;
+                const auto function_value = emit(identity);
+                if (!function_value) return std::nullopt;
+                if (type_identities_) {
+                    // The emitted function value is the target declaration's
+                    // runtime callable. Use its authenticated declaration
+                    // signature for the canonical root; a call-site alias or
+                    // generic substitution may be structurally equivalent
+                    // while carrying a different storage identity.
+                    const auto type_identity = type_identities_->find(target_signature);
+                    if (type_identity == type_identities_->end())
+                        return fail("direct CFG call target lacks an owned canonical type anchor");
+                    if (*function_value >= tables_.value_type_roots.size())
+                        tables_.value_type_roots.resize(*function_value + 1);
+                    auto& root = tables_.value_type_roots[*function_value];
+                    if (root && root != type_identity->second)
+                        return fail("direct CFG call target has a conflicting canonical type anchor");
+                    root = type_identity->second;
+                }
+                instruction.opcode = VJ_CPP_OPCODE_CALL_DIRECT;
+                instruction.left = *function_value;
+                instruction.target_function = *selected;
+                return emit(instruction);
+            }
+            case EXPR_ASSIGNMENT: {
+                const ASTAssignExpr* assignment = typed_body_ ? nullptr : &node->as.assign;
+                const auto assignment_operation = [this, node, assignment, sealed_structure] {
+                    if (const auto* structure = sealed_structure ? sealed_structure : typed_structure(node); structure &&
+                        structure->operation != static_cast<ASTTokenKind>(-1)) return structure->operation;
+                    return assignment->op;
+                }();
+                const auto* assignment_target = operand_source(node, 0, sealed_structure);
+                const auto* assignment_value = operand_source(node, 1, sealed_structure);
+                if (!assignment_target && !typed_body_) assignment_target = assignment->target;
+                if (!assignment_value && !typed_body_) assignment_value = assignment->value;
+                if (typed_body_ && (!assignment_target || !assignment_value))
+                    return fail("direct CFG assignment lacks its sealed operand topology");
+                const bool compound_add = assignment_operation == ASTTokenKind::PLUS_ASSIGN;
+                const bool compound_subtract = assignment_operation == ASTTokenKind::MINUS_ASSIGN;
+                const bool compound_multiply = assignment_operation == ASTTokenKind::STAR_ASSIGN;
+                const bool compound_divide = assignment_operation == ASTTokenKind::SLASH_ASSIGN;
+                const bool compound_modulo = assignment_operation == ASTTokenKind::MODULO_ASSIGN;
+                const bool compound = compound_add || compound_subtract || compound_multiply ||
+                    compound_divide || compound_modulo;
+                if (!(assignment_operation == ASTTokenKind::ASSIGN || compound) || !assignment_value ||
+                    (!compound && !same_checked_type(current_input_type, operand_type(node, 1, sealed_structure))))
+                    return fail("direct CFG assignment lacks a checked value and Place contract");
+                const auto place = checked_place(assignment_target, depth + 1);
+                if (!place || !same_checked_type(place->type, typed_body_
+                    ? assignment_storage_type(node) : assignment_storage_type(*assignment)))
+                    return fail("direct CFG assignment Place or storage type is not admitted");
+                if (compound && !same_checked_type(place->type, operand_type(node, 1, sealed_structure)))
+                    return fail("direct CFG compound assignment operands lack a matching checked type");
+                const auto input = lower_operand(node, 1, depth + 1);
+                if (!input) return std::nullopt;
+                if (compound) {
+                    const auto current = load_place(*place, place->projections.size());
+                    if (!current || current->empty() ||
+                        (*type != VJ_CPP_SCALAR_INT && *type != VJ_CPP_SCALAR_FLOAT))
+                        return fail("direct CFG compound assignment requires a scalar Place");
+                    if (compound_modulo && *type != VJ_CPP_SCALAR_INT)
+                        return fail("direct CFG remainder assignment requires an integer Place");
+                    std::optional<uint32_t> updated;
+                    if (*type == VJ_CPP_SCALAR_INT && (compound_divide || compound_modulo)) {
+                        const uint32_t arguments[]{current->back(), *input};
+                        const auto operation = compound_divide ? IntegerOperation::Divide : IntegerOperation::Remainder;
+                        updated = aggregate_call(static_cast<uint32_t>(operation), VJ_CPP_SCALAR_INT,
+                            VJ_CPP_SCALAR_INT, arguments, integer_runtime_module);
+                    } else {
+                        if (*type == VJ_CPP_SCALAR_INT) {
+                            instruction.opcode = compound_add ? VJ_CPP_OPCODE_ADD_INT :
+                                compound_subtract ? VJ_CPP_OPCODE_SUBTRACT_INT : VJ_CPP_OPCODE_MULTIPLY_INT;
+                        } else {
+                            instruction.opcode = compound_add ? VJ_CPP_OPCODE_ADD_FLOAT :
+                                compound_subtract ? VJ_CPP_OPCODE_SUBTRACT_FLOAT :
+                                compound_multiply ? VJ_CPP_OPCODE_MULTIPLY_FLOAT : VJ_CPP_OPCODE_DIVIDE_FLOAT;
+                        }
+                        instruction.left = current->back();
+                        instruction.right = *input;
+                        updated = emit(instruction);
+                    }
+                    if (!updated) return std::nullopt;
+                    if (!commit_place(*place, std::span(*current).first(place->projections.size()), *updated))
+                        return std::nullopt;
+                    return updated;
+                }
+                const auto* assignment_structure = sealed_structure ? sealed_structure : typed_structure(node);
+                const auto stored = typed_body_ && assignment_structure
+                    ? convert_checked_value(*input, operand_type(node, 1, sealed_structure),
+                        assignment_structure->storage_conversions, nullptr)
+                    : convert_checked_value(*input, operand_type(node, 1, sealed_structure),
+                        assignment->checked_storage_conversion, nullptr);
+                if (!stored) return fail("direct CFG assignment conversion did not produce a stored value");
+                if (place->projections.empty()) {
+                    const auto copied = copy_local_value(place->type, *stored);
+                    if (!copied || !commit_place(*place, {}, *copied))
+                        return fail("direct CFG assignment could not commit its local place");
+                } else {
+                    const auto parents = load_place(*place, place->projections.size() - 1);
+                    if (!parents || !commit_place(*place, *parents, *stored))
+                        return fail("direct CFG assignment could not commit its projected place");
+                }
+                return input;
+            }
+            case EXPR_GROUPING: {
+                const auto* operand = operand_source(node, 0, sealed_structure);
+                if (!operand && !typed_body_) operand = node->as.grouping.expr;
+                if (typed_body_ && !operand) return fail("direct CFG grouping lacks its sealed operand topology");
+                if (!operand || !same_checked_type(operand_type(node, 0, sealed_structure), current_input_type))
+                    return fail("direct CFG grouping type mismatch");
+                return lower_operand(node, 0, depth + 1);
+            }
+            case EXPR_UNARY: {
+                const ASTUnaryExpr* unary = typed_body_ ? nullptr : &node->as.unary;
+                const auto unary_operation = [this, node, unary, sealed_structure] {
+                    if (const auto* structure = sealed_structure ? sealed_structure : typed_structure(node); structure &&
+                        structure->operation != static_cast<ASTTokenKind>(-1)) return structure->operation;
+                    return unary->op;
+                }();
+                const auto* unary_operand = operand_source(node, 0, sealed_structure);
+                if (!unary_operand && !typed_body_) unary_operand = unary->operand;
+                if (typed_body_ && !unary_operand) return fail("direct CFG unary lacks its sealed operand topology");
+                if (unary_operation == ASTTokenKind::KW_AWAIT) {
+                    const auto* task_type = unary_operand ? operand_type(node, 0, sealed_structure) : nullptr;
+                    if (!tables_.descriptor.asynchronous || !task_type || task_type->kind != TypeKind::TYPE_TASK ||
+                        !same_checked_type(task_type->as.task.result_type, current_input_type) ||
+                        !type_identities_ || !type_identities_->contains(current_input_type))
+                        return fail("direct CFG await requires an async checked Task completion identity");
+                    // The value produced by await is the task completion, not
+                    // the source expression's provisional scalar classification.
+                    // Derive the ABI result slot directly from the authenticated
+                    // Task result type so a completion value cannot be emitted
+                    // as Void and leave its frame shape unresolved.
+                    const auto completion_value = value_type(task_type->as.task.result_type);
+                    if (!completion_value) return fail("direct CFG await completion has no supported value representation");
+                    instruction.result_type = *completion_value;
+                    const auto task = lower_operand(node, 0, depth + 1);
+                    if (!task) return std::nullopt;
+                    const auto resume = new_block(); if (!resume) return std::nullopt;
+                    blocks_[active_].terminator = {VJ_CPP_TERMINATOR_SUSPEND, *task, *resume, 0,
+                        *type, type_identities_->at(current_input_type)};
+                    active_ = *resume;
+                    instruction.opcode = VJ_CPP_OPCODE_RESUME_VALUE;
+                    return emit(instruction);
+                }
+                if (!unary_operand || scalar(operand_type(node, 0, sealed_structure)) != type)
+                    return fail("direct CFG unary type mismatch");
+                if (unary_operation == ASTTokenKind::INCREMENT || unary_operation == ASTTokenKind::DECREMENT) {
+                    if (*type != VJ_CPP_SCALAR_INT && *type != VJ_CPP_SCALAR_FLOAT)
+                        return fail("direct CFG increment/decrement requires an integer or float Place");
+                    const auto place = checked_place(unary_operand, depth + 1);
+                    if (!place) return std::nullopt;
+                    const auto current = load_place(*place, place->projections.size());
+                    if (!current || current->empty()) return std::nullopt;
+                    VjCppScalarCfgInstruction one{};
+                    one.result_type = *type;
+                    if (*type == VJ_CPP_SCALAR_INT) {
+                        one.opcode = VJ_CPP_OPCODE_INT_CONSTANT;
+                        one.immediate = 1;
+                    } else {
+                        one.opcode = VJ_CPP_OPCODE_FLOAT_CONSTANT;
+                        one.immediate = std::bit_cast<std::int64_t>(1.0);
+                    }
+                    const auto unit = emit(one);
+                    if (!unit) return std::nullopt;
+                    instruction.opcode = unary_operation == ASTTokenKind::INCREMENT
+                        ? (*type == VJ_CPP_SCALAR_INT ? VJ_CPP_OPCODE_ADD_INT : VJ_CPP_OPCODE_ADD_FLOAT)
+                        : (*type == VJ_CPP_SCALAR_INT ? VJ_CPP_OPCODE_SUBTRACT_INT : VJ_CPP_OPCODE_SUBTRACT_FLOAT);
+                    instruction.left = current->back();
+                    instruction.right = *unit;
+                    const auto updated = emit(instruction);
+                    if (!updated) return std::nullopt;
+                    if (!commit_place(*place, std::span(*current).first(place->projections.size()), *updated))
+                        return std::nullopt;
+                    return unary->prefix ? updated : current->back();
+                }
+                if (unary_operation == ASTTokenKind::MINUS && *type == VJ_CPP_SCALAR_INT)
+                    instruction.opcode = VJ_CPP_OPCODE_NEGATE_INT;
+                else if (unary_operation == ASTTokenKind::MINUS && *type == VJ_CPP_SCALAR_FLOAT)
+                    instruction.opcode = VJ_CPP_OPCODE_NEGATE_FLOAT;
+                else if (unary_operation == ASTTokenKind::NOT && *type == VJ_CPP_SCALAR_BOOL)
+                    instruction.opcode = VJ_CPP_OPCODE_NOT_BOOL;
+                else return fail("direct CFG unary operator is not implemented");
+                const auto operand = lower_operand(node, 0, depth + 1);
+                if (!operand) return std::nullopt;
+                instruction.left = *operand;
+                return emit(instruction);
+            }
+            case EXPR_BINARY: {
+                const ASTBinaryExpr* binary = typed_body_ ? nullptr : &node->as.binary;
+                const auto lower_left = [this, node](size_t child_depth) {
+                    return lower_operand(node, 0, child_depth);
+                };
+                const auto lower_right = [this, node](size_t child_depth) {
+                    return lower_operand(node, 1, child_depth);
+                };
+                const auto binary_operation = [this, node, binary, sealed_structure] {
+                    if (const auto* structure = sealed_structure ? sealed_structure : typed_structure(node); structure &&
+                        structure->operation != static_cast<ASTTokenKind>(-1)) return structure->operation;
+                    return binary->op;
+                }();
+                const auto* left_operand = operand_source(node, 0, sealed_structure);
+                const auto* right_operand = operand_source(node, 1, sealed_structure);
+                if (!left_operand && !typed_body_) left_operand = binary->left;
+                if (!right_operand && !typed_body_) right_operand = binary->right;
+                if (typed_body_ && (!left_operand || !right_operand))
+                    return fail("direct CFG binary lacks its sealed operand topology");
+                if (binary_operation == ast_token_kind(TOKEN_QUESTION_QUESTION)) {
+                    const auto* optional = left_operand ? operand_type(node, 0, sealed_structure) : nullptr;
+                    if (!optional || !right_operand || value_type(optional) != VJ_CPP_SCALAR_NULLABLE_HANDLE ||
+                        !same_checked_type(operand_type(node, 1, sealed_structure), current_input_type))
+                        return fail("direct CFG coalesce requires a supported checked optional");
+                    const auto resolved_optional = source_type(optional);
+                    if (!resolved_optional || !resolved_optional->nullable)
+                        return fail("direct CFG coalesce lacks a resolved nullable type");
+                    Type inner = *resolved_optional->type;
+                    inner.flags &= ~static_cast<uint32_t>(TypeFlags::TYPE_FLAG_NULLABLE);
+                    if (!same_checked_type(&inner, current_input_type))
+                        return fail("direct CFG coalesce completion differs from its checked inner type");
+                    const auto identity = optional_identity(optional); if (!identity) return std::nullopt;
+                    const auto left = lower_left(depth + 1); if (!left) return std::nullopt;
+                    const uint32_t args[]{*left};
+                    const auto present = aggregate_call(static_cast<uint32_t>(OptionalOperation::HasValue), *identity,
+                        VJ_CPP_SCALAR_BOOL, args, optional_runtime_module); if (!present) return std::nullopt;
+                    const auto some = new_block(), none = new_block(), merge = new_block();
+                    if (!some || !none || !merge) return std::nullopt;
+                    blocks_[active_].terminator = {VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH, *present, *some, *none, VJ_CPP_SCALAR_VOID, 0};
+                    active_ = *some;
+                    const auto unwrapped = publish_checked_root(aggregate_call(static_cast<uint32_t>(OptionalOperation::Unwrap), *identity,
+                        *type, args, optional_runtime_module), current_input_type); if (!unwrapped) return std::nullopt;
+                    const auto some_exit = active_; jump(some_exit, *merge);
+                    active_ = *none;
+                    const auto fallback = lower_right(depth + 1); if (!fallback) return std::nullopt;
+                    const auto none_exit = active_; jump(none_exit, *merge);
+                    active_ = *merge;
+                    if (tables_.phi_inputs.size() > UINT32_MAX - 2) return fail("direct CFG coalesce phi table exceeds ABI limits");
+                    instruction.opcode = VJ_CPP_OPCODE_PHI;
+                    instruction.first_phi_input = static_cast<uint32_t>(tables_.phi_inputs.size()); instruction.phi_input_count = 2;
+                    tables_.phi_inputs.push_back({some_exit, *unwrapped}); tables_.phi_inputs.push_back({none_exit, *fallback});
+                    return emit(instruction);
+                }
+                if (*type == VJ_CPP_SCALAR_BOOL &&
+                    (binary_operation == ASTTokenKind::EQUAL || binary_operation == ast_token_kind(TOKEN_NOT_EQUAL))) {
+                    const auto is_null = [this](const ASTExpr* expression, std::size_t operand_index,
+                                                const CheckedExpressionStructure* structure) {
+                        if (typed_body_ && structure) {
+                            const auto index = structure->operand_expression_indices[operand_index];
+                            return index < typed_body_->expressions.size() &&
+                                typed_body_->expressions[index].kind == ASTExprType::EXPR_NULL;
+                        }
+                        size_t nesting = 0;
+                        while (expression && expression->type == ASTExprType::EXPR_GROUPING && nesting++ < 512)
+                            expression = expression->as.grouping.expr;
+                        const auto resolved = source_type(expression ? expression_type(expression) : nullptr);
+                        return expression && expression->type == ASTExprType::EXPR_NULL && resolved &&
+                            resolved->type->kind == TypeKind::TYPE_NULL;
+                    };
+                    const bool left_null = is_null(left_operand, 0, sealed_structure);
+                    const bool right_null = is_null(right_operand, 1, sealed_structure);
+                    if (left_null && right_null) {
+                        instruction.opcode = VJ_CPP_OPCODE_BOOL_CONSTANT;
+                        instruction.immediate = binary_operation == ASTTokenKind::EQUAL ? 1 : 0;
+                        return emit(instruction);
+                    }
+                    if (left_null != right_null) {
+                        const auto* optional = left_null ? right_operand : left_operand;
+                        const auto identity = optional_identity(optional
+                            ? operand_type(node, left_null ? 1 : 0, sealed_structure) : nullptr);
+                        if (!identity) return std::nullopt;
+                        // A checked null literal has no effects. Evaluate the other operand once.
+                        const auto value = left_null ? lower_right(depth + 1) : lower_left(depth + 1);
+                        if (!value) return std::nullopt;
+                        const uint32_t arguments[]{*value};
+                        const auto present = aggregate_call(static_cast<uint32_t>(OptionalOperation::HasValue), *identity,
+                            VJ_CPP_SCALAR_BOOL, arguments, optional_runtime_module); if (!present) return std::nullopt;
+                        if (binary_operation == ast_token_kind(TOKEN_NOT_EQUAL)) return present;
+                        instruction.opcode = VJ_CPP_OPCODE_NOT_BOOL; instruction.left = *present;
+                        return emit(instruction);
+                    }
+                }
+                const auto left_type = scalar(left_operand ? operand_type(node, 0, sealed_structure) : nullptr);
+                const auto right_type = scalar(right_operand ? operand_type(node, 1, sealed_structure) : nullptr);
+                if (!left_type || left_type != right_type)
+                    return fail("direct CFG binary operands lack matching checked types");
+                if ((binary_operation == ASTTokenKind::AND || binary_operation == ASTTokenKind::OR) &&
+                    *left_type == VJ_CPP_SCALAR_BOOL && *type == VJ_CPP_SCALAR_BOOL) {
+                    const auto left = lower_left(depth + 1);
+                    if (!left) return std::nullopt;
+                    const auto evaluate = new_block();
+                    const auto skip = new_block();
+                    const auto merge = new_block();
+                    if (!evaluate || !skip || !merge) return std::nullopt;
+                    const bool conjunction = binary_operation == ASTTokenKind::AND;
+                    blocks_[active_].terminator = {VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH,
+                        *left, conjunction ? *evaluate : *skip,
+                        conjunction ? *skip : *evaluate, VJ_CPP_SCALAR_VOID, 0};
+                    active_ = *evaluate;
+                    const auto right = lower_right(depth + 1);
+                    if (!right) return std::nullopt;
+                    const auto right_exit = active_;
+                    jump(right_exit, *merge);
+                    jump(*skip, *merge);
+                    active_ = *merge;
+                    if (tables_.phi_inputs.size() > UINT32_MAX - 2)
+                        return fail("direct CFG short-circuit phi table exceeds ABI limits");
+                    instruction.opcode = VJ_CPP_OPCODE_PHI;
+                    instruction.first_phi_input = static_cast<uint32_t>(tables_.phi_inputs.size());
+                    instruction.phi_input_count = 2;
+                    tables_.phi_inputs.push_back({right_exit, *right});
+                    tables_.phi_inputs.push_back({*skip, *left});
+                    return emit(instruction);
+                }
+                const bool integer = *left_type == VJ_CPP_SCALAR_INT;
+                const bool floating = *left_type == VJ_CPP_SCALAR_FLOAT;
+                const bool equal = binary_operation == ASTTokenKind::EQUAL;
+                const bool unequal = binary_operation == ast_token_kind(TOKEN_NOT_EQUAL);
+                const bool greater = binary_operation == ast_token_kind(TOKEN_GREATER);
+                const bool less_equal = binary_operation == ast_token_kind(TOKEN_LESS_EQUAL);
+                const bool greater_equal = binary_operation == ast_token_kind(TOKEN_GREATER_EQUAL);
+                bool reverse = false, invert = false;
+                if (*left_type == VJ_CPP_SCALAR_STRING && *type == VJ_CPP_SCALAR_BOOL &&
+                    (binary_operation == ASTTokenKind::LESS || greater || less_equal || greater_equal)) {
+                    const auto left = lower_left(depth + 1); if (!left) return std::nullopt;
+                    const auto right = lower_right(depth + 1); if (!right) return std::nullopt;
+                    const auto* contract = vj_compiler_host_contract(VJCompilerHostIdentity::StringCompare);
+                    if (!contract) return fail("direct CFG string ordering lacks its compiler contract");
+                    const uint32_t arguments[]{*left, *right};
+                    const auto order = aggregate_call(static_cast<uint32_t>(contract->identity), static_cast<uint32_t>(contract->result),
+                        VJ_CPP_SCALAR_INT, arguments, contract->module); if (!order) return std::nullopt;
+                    VjCppScalarCfgInstruction zero{};
+                    zero.opcode = VJ_CPP_OPCODE_INT_CONSTANT; zero.result_type = VJ_CPP_SCALAR_INT;
+                    const auto origin = emit(zero); if (!origin) return std::nullopt;
+                    instruction.opcode = VJ_CPP_OPCODE_LESS_THAN_INT;
+                    instruction.left = greater || less_equal ? *origin : *order;
+                    instruction.right = greater || less_equal ? *order : *origin;
+                    const auto result = emit(instruction); if (!result) return std::nullopt;
+                    if (!less_equal && !greater_equal) return result;
+                    VjCppScalarCfgInstruction negate{};
+                    negate.opcode = VJ_CPP_OPCODE_NOT_BOOL; negate.result_type = VJ_CPP_SCALAR_BOOL; negate.left = *result;
+                    return emit(negate);
+                }
+                const bool string_concat = binary_operation == ASTTokenKind::PLUS && *type == VJ_CPP_SCALAR_STRING;
+                if (*left_type == VJ_CPP_SCALAR_STRING && (string_concat || ((equal || unequal) && *type == VJ_CPP_SCALAR_BOOL))) {
+                    const auto left = lower_left(depth + 1); if (!left) return std::nullopt;
+                    const auto right = lower_right(depth + 1); if (!right) return std::nullopt;
+                    const uint32_t arguments[]{*left, *right};
+                    const auto* contract = vj_compiler_host_contract(string_concat ? VJCompilerHostIdentity::StringConcat :
+                        equal ? VJCompilerHostIdentity::StringEqual : VJCompilerHostIdentity::StringNotEqual);
+                    if (!contract) return fail("direct CFG string operator lacks its compiler host contract");
+                    return aggregate_call(static_cast<uint32_t>(contract->identity), static_cast<uint32_t>(contract->result),
+                        *type, arguments, contract->module);
+                }
+                if (integer && *type == VJ_CPP_SCALAR_INT &&
+                    (binary_operation == ast_token_kind(TOKEN_SLASH) || binary_operation == ast_token_kind(TOKEN_MODULO))) {
+                    const auto left = lower_left(depth + 1); if (!left) return std::nullopt;
+                    const auto right = lower_right(depth + 1); if (!right) return std::nullopt;
+                    const uint32_t arguments[]{*left, *right};
+                    const auto operation = binary_operation == ast_token_kind(TOKEN_SLASH)
+                        ? IntegerOperation::Divide : IntegerOperation::Remainder;
+                    return aggregate_call(static_cast<uint32_t>(operation), VJ_CPP_SCALAR_INT,
+                        VJ_CPP_SCALAR_INT, arguments, integer_runtime_module);
+                }
+                if (binary_operation == ASTTokenKind::PLUS && integer && *type == VJ_CPP_SCALAR_INT)
+                    instruction.opcode = VJ_CPP_OPCODE_ADD_INT;
+                else if (binary_operation == ASTTokenKind::MINUS && integer && *type == VJ_CPP_SCALAR_INT)
+                    instruction.opcode = VJ_CPP_OPCODE_SUBTRACT_INT;
+                else if (binary_operation == ASTTokenKind::STAR && integer && *type == VJ_CPP_SCALAR_INT)
+                    instruction.opcode = VJ_CPP_OPCODE_MULTIPLY_INT;
+                else if ((binary_operation == ASTTokenKind::LESS || greater || less_equal || greater_equal) &&
+                    integer && *type == VJ_CPP_SCALAR_BOOL) {
+                    instruction.opcode = VJ_CPP_OPCODE_LESS_THAN_INT;
+                    reverse = greater || less_equal;
+                    invert = less_equal || greater_equal;
+                } else if ((equal || unequal) && *type == VJ_CPP_SCALAR_BOOL &&
+                    (integer || *left_type == VJ_CPP_SCALAR_BOOL)) {
+                    instruction.opcode = integer ? VJ_CPP_OPCODE_EQUAL_INT : VJ_CPP_OPCODE_EQUAL_BOOL;
+                    invert = unequal;
+                } else if (binary_operation == ASTTokenKind::PLUS && floating && *type == VJ_CPP_SCALAR_FLOAT)
+                    instruction.opcode = VJ_CPP_OPCODE_ADD_FLOAT;
+                else if (binary_operation == ASTTokenKind::MINUS && floating && *type == VJ_CPP_SCALAR_FLOAT)
+                    instruction.opcode = VJ_CPP_OPCODE_SUBTRACT_FLOAT;
+                else if (binary_operation == ASTTokenKind::STAR && floating && *type == VJ_CPP_SCALAR_FLOAT)
+                    instruction.opcode = VJ_CPP_OPCODE_MULTIPLY_FLOAT;
+                else if (binary_operation == ast_token_kind(TOKEN_SLASH) && floating && *type == VJ_CPP_SCALAR_FLOAT)
+                    instruction.opcode = VJ_CPP_OPCODE_DIVIDE_FLOAT;
+                else if ((binary_operation == ASTTokenKind::LESS || greater || less_equal || greater_equal) &&
+                    floating && *type == VJ_CPP_SCALAR_BOOL) {
+                    instruction.opcode = VJ_CPP_OPCODE_LESS_THAN_FLOAT;
+                    reverse = greater || less_equal;
+                    invert = less_equal || greater_equal;
+                } else if ((equal || unequal) && floating && *type == VJ_CPP_SCALAR_BOOL) {
+                    instruction.opcode = VJ_CPP_OPCODE_EQUAL_FLOAT;
+                    invert = unequal;
+                } else return fail("direct CFG binary operator is not implemented");
+                // Evaluate source operands left to right even when comparison uses
+                // reversed SSA operands. This preserves calls and suspension effects.
+                const auto left = lower_left(depth + 1);
+                if (!left) return std::nullopt;
+                const auto right = lower_right(depth + 1);
+                if (!right) return std::nullopt;
+                instruction.left = reverse ? *right : *left;
+                instruction.right = reverse ? *left : *right;
+                const auto result = emit(instruction);
+                if (!result || !invert) return result;
+                VjCppScalarCfgInstruction negation{};
+                negation.opcode = VJ_CPP_OPCODE_NOT_BOOL;
+                negation.result_type = VJ_CPP_SCALAR_BOOL;
+                negation.left = *result;
+                return emit(negation);
+            }
+            case EXPR_MATCH: {
+                using enum ASTPatternKind;
+                const ASTMatchExpr* match = typed_body_ ? nullptr : &node->as.match;
+                const auto* match_structure = sealed_structure ? sealed_structure : typed_structure(node);
+                const auto match_arm_count = match_structure
+                    ? match_structure->match_pattern_indices.size() : match->arm_count;
+                const auto pattern_at = [&](size_t index) -> const ASTPattern* {
+                    if (!match_structure) return index < match->arm_count && match->arms ? match->arms[index].pattern : nullptr;
+                    return nullptr;
+                };
+                const auto sealed_pattern_at = [&](size_t index) -> const CheckedTypedBody::Pattern* {
+                    if (!match_structure || index >= match_structure->match_pattern_indices.size()) return nullptr;
+                    const auto pattern_index = match_structure->match_pattern_indices[index];
+                    return pattern_index < typed_body_->patterns.size() ? &typed_body_->patterns[pattern_index] : nullptr;
+                };
+                const auto value_at = [&](size_t index) -> const ASTExpr* {
+                    if (!match_structure) return index < match->arm_count && match->arms ? match->arms[index].value : nullptr;
+                    return nullptr;
+                };
+                const auto body_at = [&](size_t index) -> const ASTStmt* {
+                    if (!match_structure) return index < match->arm_count && match->arms ? match->arms[index].body : nullptr;
+                    return nullptr;
+                };
+                const auto is_block_at = [&](size_t index) {
+                    return match_structure ? match_structure->match_is_block[index] : match->arms[index].is_block;
+                };
+                const auto* subject_operand = operand_source(node, 0, sealed_structure);
+                if (!subject_operand && !typed_body_) subject_operand = match->subject;
+                if (typed_body_ && (!match_structure || !match_arm_count || !subject_operand))
+                    return fail("direct CFG match lacks its sealed subject topology");
+                const auto subject_type = source_type(subject_operand ? operand_type(node, 0, sealed_structure) : nullptr);
+                if (!subject_type || subject_type->nullable || subject_type->type->kind != TypeKind::TYPE_STRUCT ||
+                    !subject_type->type->as.structure.enum_declaration || !layouts_ ||
+                    !layouts_->contains(operand_type(node, 0, sealed_structure)) || !match_arm_count ||
+                    (!match_structure && !pattern_at(match_arm_count - 1)))
+                    return fail("direct CFG enum match requires a checked subject and arms");
+                const auto* final_source_pattern = pattern_at(match_arm_count - 1);
+                const auto* final_sealed_pattern = sealed_pattern_at(match_arm_count - 1);
+                const bool final_wildcard = typed_body_
+                    ? (final_sealed_pattern && final_sealed_pattern->kind == PATTERN_WILDCARD)
+                    : (final_source_pattern && final_source_pattern->kind == PATTERN_WILDCARD);
+                if (!final_wildcard) {
+                    const auto* declaration = subject_type->type->as.structure.enum_declaration;
+                    std::vector<bool> covered(declaration->variant_count, false);
+                    for (size_t i = 0; i < match_arm_count; ++i) {
+                        const auto* pattern = pattern_at(i);
+                        const auto* sealed_pattern = sealed_pattern_at(i);
+                        const auto* variant = typed_body_ ? (sealed_pattern ? sealed_pattern->variant : nullptr) :
+                            (pattern ? pattern->checked_variant : nullptr);
+                        const bool is_type_pattern = typed_body_ ?
+                            (!sealed_pattern || sealed_pattern->variant_is_type_pattern) :
+                            (pattern && pattern->as.variant.is_type_pattern);
+                        if ((!typed_body_ && !pattern) || (typed_body_ && !sealed_pattern) ||
+                            (typed_body_ ? sealed_pattern->kind : pattern->kind) != PATTERN_VARIANT || is_type_pattern ||
+                            !variant || !same_enum_decl(variant->enum_decl, declaration) || !variant->enum_variant ||
+                            variant->enum_discriminant >= covered.size() || covered[variant->enum_discriminant])
+                            return fail("direct CFG exhaustive match lacks unique checked alternatives");
+                        covered[variant->enum_discriminant] = true;
+                    }
+                    if (std::find(covered.begin(), covered.end(), false) != covered.end())
+                        return fail("direct CFG match does not cover every checked enum alternative");
+                }
+                const auto subject = lower_operand(node, 0, depth + 1); if (!subject) return std::nullopt;
+                const auto layout = layouts_->at(operand_type(node, 0, sealed_structure));
+                const auto outer_locals = locals_;
+                std::vector<VjCppScalarCfgPhiInput> exits;
+                std::optional<uint32_t> merge;
+                for (size_t i = 0; i < match_arm_count; ++i) {
+                    const auto* pattern = pattern_at(i);
+                    const auto* sealed_pattern = sealed_pattern_at(i);
+                    if (typed_body_ && !sealed_pattern) {
+                        fail("direct CFG match arm lacks its sealed pattern"); return std::nullopt;
+                    }
+                    const auto* arm_pattern_type = typed_body_
+                        ? (sealed_pattern ? sealed_pattern->type : nullptr) : pattern_type(pattern);
+                    if ((!typed_body_ && !pattern) || !arm_pattern_type ||
+                        !same_checked_type(arm_pattern_type, operand_type(node, 0, sealed_structure)))
+                        return fail("direct CFG match pattern lacks its checked subject identity");
+                    std::optional<uint32_t> next;
+                    std::optional<uint32_t> tag;
+                    if ((typed_body_ ? sealed_pattern->kind : pattern->kind) == PATTERN_VARIANT) {
+                        const auto* variant = typed_body_ ? (sealed_pattern ? sealed_pattern->variant : nullptr) :
+                            pattern->checked_variant;
+                        const bool is_type_pattern = typed_body_ ?
+                            (!sealed_pattern || sealed_pattern->variant_is_type_pattern) : pattern->as.variant.is_type_pattern;
+                        if (is_type_pattern || !variant || !variant->enum_variant ||
+                            !same_enum_decl(variant->enum_decl, subject_type->type->as.structure.enum_declaration) ||
+                            variant->enum_discriminant > INT64_MAX)
+                            return fail("direct CFG match variant lacks its checked enum identity");
+                        VjCppScalarCfgInstruction discriminant{};
+                        discriminant.opcode = VJ_CPP_OPCODE_INT_CONSTANT; discriminant.result_type = VJ_CPP_SCALAR_INT;
+                        discriminant.immediate = static_cast<int64_t>(variant->enum_discriminant);
+                        tag = emit(discriminant); if (!tag) return std::nullopt;
+                        const uint32_t arguments[]{*subject, *tag};
+                        if (final_wildcard || i + 1 != match_arm_count) {
+                            const auto condition = aggregate_call(static_cast<uint32_t>(VariantOperation::Is), layout,
+                                VJ_CPP_SCALAR_BOOL, arguments, variant_runtime_module); if (!condition) return std::nullopt;
+                            const auto selected = new_block(); next = new_block(); if (!selected || !next) return std::nullopt;
+                            blocks_[active_].terminator = {VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH, *condition, *selected, *next,
+                                VJ_CPP_SCALAR_VOID, 0};
+                            active_ = *selected;
+                        }
+                        if (typed_body_) {
+                            const auto* inner_fact = sealed_pattern && sealed_pattern->variant_inner_index != UINT32_MAX &&
+                                sealed_pattern->variant_inner_index < typed_body_->patterns.size()
+                                ? &typed_body_->patterns[sealed_pattern->variant_inner_index] : nullptr;
+                            if (sealed_pattern && sealed_pattern->variant_inner && !inner_fact) {
+                                fail("direct CFG match variant payload lacks its sealed pattern"); return std::nullopt;
+                            }
+                            if (inner_fact && inner_fact->kind != PATTERN_WILDCARD &&
+                                !bind_variant_payload(*inner_fact, operand_type(node, 0, sealed_structure), variant, arguments))
+                                return std::nullopt;
+                        } else {
+                            const auto* inner = pattern->as.variant.inner;
+                            if (inner && inner->kind != PATTERN_WILDCARD &&
+                                !bind_variant_payload(*inner, operand_type(node, 0, sealed_structure), variant, arguments))
+                                return std::nullopt;
+                        }
+                    } else if ((typed_body_ ? sealed_pattern->kind : pattern->kind) != PATTERN_WILDCARD || i + 1 != match_arm_count)
+                        return fail("direct CFG match pattern form is not implemented");
+                    terminated_ = false;
+                    std::optional<uint32_t> arm_value;
+                    if (is_block_at(i)) {
+                        const auto* body = body_at(i);
+                        const auto body_id = match_structure && i < match_structure->match_body_statement_indices.size()
+                            ? std::optional<std::size_t>(match_structure->match_body_statement_indices[i])
+                            : std::nullopt;
+                        if ((!body && !body_id) || !statement(body, depth + 1, body_id)) return std::nullopt;
+                        if (!terminated_ && *type != VJ_CPP_SCALAR_VOID)
+                            return fail("direct CFG value match block has no checked value");
+                    } else {
+                        const auto* arm_operand = value_at(i);
+                        const auto value_index = match_structure
+                            ? match_structure->match_value_expression_indices[i] : UINT32_MAX;
+                        if (typed_body_ && value_index == UINT32_MAX)
+                            return fail("direct CFG match arm result lacks a sealed expression identity");
+                        const auto* arm_type = typed_body_ ? sealed_expression_type(value_index)
+                            : (arm_operand ? expression_type(arm_operand) : nullptr);
+                        if ((!typed_body_ && !arm_operand) || !arm_type || !same_checked_type(arm_type, current_input_type))
+                            return fail("direct CFG match arm result has a mismatched checked type");
+                        arm_value = typed_body_
+                            ? sealed_expression(value_index, depth + 1)
+                            : expression(arm_operand, depth + 1);
+                        if (!arm_value) return std::nullopt;
+                    }
+                    if (!terminated_) {
+                        if (!merge) merge = new_block(); if (!merge) return std::nullopt;
+                        if (*type != VJ_CPP_SCALAR_VOID) exits.push_back({active_, *arm_value});
+                        jump(active_, *merge);
+                    }
+                    locals_ = outer_locals;
+                    if (next) { active_ = *next; terminated_ = false; }
+                }
+                if (!merge) { terminated_ = true; return UINT32_MAX; }
+                active_ = *merge; terminated_ = false;
+                if (*type == VJ_CPP_SCALAR_VOID) return UINT32_MAX;
+                if (exits.size() > UINT32_MAX - tables_.phi_inputs.size())
+                    return fail("direct CFG match phi inputs exceed ABI limits");
+                instruction.opcode = VJ_CPP_OPCODE_PHI;
+                instruction.first_phi_input = static_cast<uint32_t>(tables_.phi_inputs.size());
+                instruction.phi_input_count = static_cast<uint32_t>(exits.size());
+                tables_.phi_inputs.insert(tables_.phi_inputs.end(), exits.begin(), exits.end());
+                return emit(instruction);
+            }
+            case EXPR_TERNARY: {
+                const ASTTernaryExpr* conditional = typed_body_ ? nullptr : &node->as.ternary;
+                const auto* condition_operand = operand_source(node, 0, sealed_structure);
+                const auto* then_operand = operand_source(node, 1, sealed_structure);
+                const auto* else_operand = typed_operand(node, 2);
+                if (!condition_operand && !typed_body_) condition_operand = conditional->condition;
+                if (!then_operand && !typed_body_) then_operand = conditional->then_expr;
+                if (!else_operand && !typed_body_) else_operand = conditional->else_expr;
+                if (typed_body_ && (!condition_operand || !then_operand || !else_operand))
+                    return fail("direct CFG conditional lacks its sealed operand topology");
+                if (*type == VJ_CPP_SCALAR_VOID || !condition_operand || !then_operand || !else_operand ||
+                    scalar(operand_type(node, 0, sealed_structure)) != VJ_CPP_SCALAR_BOOL ||
+                    !same_checked_type(operand_type(node, 1, sealed_structure), current_input_type) ||
+                    !same_checked_type(operand_type(node, 2, sealed_structure), current_input_type))
+                    return fail("direct CFG conditional lacks matching checked types");
+                const auto condition = lower_operand(node, 0, depth + 1);
+                if (!condition) return std::nullopt;
+                if (blocks_.size() > UINT32_MAX - 3 || tables_.phi_inputs.size() > UINT32_MAX - 2)
+                    return fail("direct CFG conditional tables exceed ABI limits");
+                const auto first = static_cast<uint32_t>(blocks_.size());
+                blocks_.resize(blocks_.size() + 3);
+                blocks_[active_].terminator = {VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH,
+                    *condition, first, first + 1, VJ_CPP_SCALAR_VOID, 0};
+                active_ = first;
+                const auto then_value = lower_operand(node, 1, depth + 1);
+                if (!then_value) return std::nullopt;
+                const auto then_exit = active_;
+                blocks_[active_].terminator = {VJ_CPP_TERMINATOR_BRANCH, 0, first + 2, 0, VJ_CPP_SCALAR_VOID, 0};
+                active_ = first + 1;
+                const auto else_value = lower_operand(node, 2, depth + 1);
+                if (!else_value) return std::nullopt;
+                const auto else_exit = active_;
+                blocks_[active_].terminator = {VJ_CPP_TERMINATOR_BRANCH, 0, first + 2, 0, VJ_CPP_SCALAR_VOID, 0};
+                active_ = first + 2;
+                instruction.opcode = VJ_CPP_OPCODE_PHI;
+                if (tables_.phi_inputs.size() > UINT32_MAX - 2)
+                    return fail("direct CFG phi table exceeds ABI limits");
+                instruction.first_phi_input = static_cast<uint32_t>(tables_.phi_inputs.size());
+                instruction.phi_input_count = 2;
+                tables_.phi_inputs.push_back({then_exit, *then_value});
+                tables_.phi_inputs.push_back({else_exit, *else_value});
+                return emit(instruction);
+            }
+            default: return fail("direct CFG expression kind is not implemented");
+        }
+    }
+    CheckedProgramLiterals* literals_ = nullptr;
+    std::optional<uint32_t> host_completion_identity(VJCompilerHostType identity, const Type* type) {
+        const auto* contract = vj_compiler_host_type_node(identity);
+        if (!contract) return fail("direct CFG host completion lacks a compiler contract");
+        if (contract->kind == VJCompilerHostTypeKind::Array ||
+            contract->kind == VJCompilerHostTypeKind::Nominal ||
+            contract->kind == VJCompilerHostTypeKind::Enum) {
+            if (!layouts_ || !layouts_->contains(type))
+                return fail("direct CFG aggregate host completion lacks a checked layout");
+            return layouts_->at(type);
+        }
+        return static_cast<uint32_t>(identity);
+    }
+
+    std::optional<uint32_t> aggregate_call(uint32_t operation, uint32_t layout,
+        uint32_t type, std::span<const uint32_t> arguments, uint32_t module = record_runtime_module) {
+        if (arguments.size() > UINT32_MAX - tables_.call_arguments.size())
+            return fail("direct CFG record argument table exceeds ABI limits");
+        VjCppScalarCfgInstruction call{};
+        call.result_type = type;
+        if (module == record_runtime_module || module == array_runtime_module) {
+            call.opcode = module == record_runtime_module
+                ? VJ_CPP_OPCODE_RECORD_PRIMITIVE : VJ_CPP_OPCODE_ARRAY_PRIMITIVE;
+            call.immediate = operation;
+            call.local_slot = layout;
+        } else {
+            call.opcode = VJ_CPP_OPCODE_CALL_HOST;
+            call.host_module_index = module;
+            call.host_function_ordinal = operation;
+            call.host_result_type_index = layout;
+        }
+        call.first_call_argument = static_cast<uint32_t>(tables_.call_arguments.size());
+        call.call_argument_count = static_cast<uint32_t>(arguments.size());
+        for (auto argument : arguments) tables_.call_arguments.push_back({argument});
+        if (type == VJ_CPP_SCALAR_VOID) {
+            call.result = UINT32_MAX;
+            blocks_[active_].instructions.push_back(call);
+            return UINT32_MAX;
+        }
+        const auto result = emit(call);
+        if (result && type == VJ_CPP_SCALAR_HANDLE && layouts_ && type_identities_ &&
+            ((module == array_runtime_module &&
+              (operation == static_cast<uint32_t>(ArrayOperation::Construct) ||
+               operation == static_cast<uint32_t>(ArrayOperation::Copy) ||
+               operation == static_cast<uint32_t>(ArrayOperation::Write) ||
+               operation == static_cast<uint32_t>(ArrayOperation::Extend))) ||
+             (module == record_runtime_module &&
+              (operation == static_cast<uint32_t>(RecordOperation::Construct) ||
+               operation == static_cast<uint32_t>(RecordOperation::Copy) ||
+               operation == static_cast<uint32_t>(RecordOperation::Write))) ||
+             (module == variant_runtime_module &&
+              (operation == static_cast<uint32_t>(VariantOperation::Construct) ||
+               operation == static_cast<uint32_t>(VariantOperation::Copy))))) {
+            auto candidate = type_identities_->end();
+            for (auto it = type_identities_->begin(); it != type_identities_->end(); ++it) {
+                if (!it->first || !layouts_->contains(it->first) || layouts_->at(it->first) != layout) continue;
+                const auto kind = source_type(it->first);
+                if (!kind ||
+                    (module == array_runtime_module && kind->type->kind != TypeKind::TYPE_ARRAY) ||
+                    (module == record_runtime_module && kind->type->kind != TypeKind::TYPE_STRUCT) ||
+                    (module == variant_runtime_module && kind->type->kind != TypeKind::TYPE_STRUCT)) continue;
+                if (candidate != type_identities_->end()) { candidate = type_identities_->end(); break; }
+                candidate = it;
+            }
+            if (candidate != type_identities_->end()) {
+                if (*result >= tables_.value_type_roots.size()) tables_.value_type_roots.resize(*result + 1);
+                tables_.value_type_roots[*result] = candidate->second;
+            }
+        }
+        if (result && type == VJ_CPP_SCALAR_HANDLE &&
+            ((module == record_runtime_module &&
+              (operation == static_cast<uint32_t>(RecordOperation::Construct) ||
+               operation == static_cast<uint32_t>(RecordOperation::Read))) ||
+             (module == array_runtime_module &&
+              (operation == static_cast<uint32_t>(ArrayOperation::Construct) ||
+               operation == static_cast<uint32_t>(ArrayOperation::Read) ||
+               operation == static_cast<uint32_t>(ArrayOperation::Extend)))))
+            fresh_owned_values_.insert(*result);
+        return result;
+    }
+    const RecordLayouts* layouts_ = nullptr;
+    std::unordered_map<std::uint32_t, const Type*> value_source_types_;
+    const FunctionIdentities* functions_ = nullptr;
+    const GlobalIdentities* globals_ = nullptr;
+    const HostTypes* host_types_ = nullptr;
+    const TypeIdentities* type_identities_ = nullptr;
+    const VariantPayloads* variant_payloads_ = nullptr;
+    const LambdaIdentities* lambdas_ = nullptr;
+    std::vector<VjCppScalarCfgCapture>* capture_table_ = nullptr;
+    std::vector<uint32_t>* capture_types_ = nullptr;
+    CheckedInstanceTypeView* instance_types_ = nullptr;
+    const CheckedTypedBody* typed_body_ = nullptr;
+    // Expression-bodied lambdas are lowered through a compiler-created return
+    // statement. It has no source identity and therefore cannot appear in the
+    // enclosing function's sealed statement topology. Admit only this exact
+    // synthetic node; every source statement still requires sealed metadata.
+    const ASTStmt* synthetic_return_ = nullptr;
+    std::optional<std::size_t> synthetic_return_expression_id_;
+    std::string& error_;
+    CheckedFunctionTables tables_;
+    std::vector<Block> blocks_;
+    std::unordered_map<const Symbol*, uint32_t> bindings_;
+    std::unordered_map<const Symbol*, uint32_t> locals_;
+    std::unordered_set<const ASTExpr*> active_expression_nodes_;
+    // Sealed bodies already assign every expression a stable integer identity.
+    // Use that identity for cycle detection instead of hashing the source AST
+    // pointer on every recursive lowering step. The pointer set above remains
+    // the compatibility path for unsealed legacy callers.
+    std::vector<unsigned char> active_typed_expression_ids_;
+    std::unordered_set<uint32_t> fresh_owned_values_;
+    std::vector<uint32_t> aggregate_parameter_slots_;
+    std::vector<uint32_t> capture_slots_;
+    uint32_t next_local_ = 0;
+    const Type* completion_type_ = nullptr;
+    uint32_t result_type_ = VJ_CPP_SCALAR_VOID;
+    struct Loop { uint32_t header, exit; };
+    std::vector<Loop> loops_;
+    bool terminated_ = false;
+    uint32_t active_ = 0;
+    uint32_t next_value_ = 0;
+};
+
+} // namespace vj::engine::cpp
+#endif

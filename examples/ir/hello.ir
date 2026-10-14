@@ -1,0 +1,68 @@
+; VJ IR Module: examples/hello.vj
+; Functions: 1
+
+define main {
+  entry:
+    ; opcode 24
+    ; opcode 23
+    ; opcode 24
+    ; opcode 23
+    ; opcode 24
+    ; opcode 23
+    ; opcode 24
+    ; opcode 23
+    ; opcode 22
+    ; opcode 17
+    ; opcode 27
+  if.then:
+    ; opcode 28
+    ; opcode 26
+  if.else:
+    ; opcode 28
+    ; opcode 26
+  if.end:
+    ; opcode 24
+    ; opcode 23
+    ; opcode 24
+    ; opcode 23
+    ; opcode 24
+    ; opcode 23
+    ; opcode 24
+    ; opcode 23
+    ; opcode 24
+    ; opcode 23
+    ; opcode 24
+    ; opcode 22
+    ; opcode 0
+    ; opcode 23
+    ; opcode 24
+    ; opcode 22
+    ; opcode 2
+    ; opcode 23
+    ; opcode 22
+    ; opcode 0
+    ; opcode 23
+    ; opcode 22
+    ; opcode 61
+    ; opcode 0
+    ; opcode 23
+    ; opcode 24
+    ; opcode 23
+    ; opcode 26
+  forin.cond:
+    ; opcode 22
+    ; opcode 15
+    ; opcode 27
+  forin.body:
+    ; opcode 22
+    ; opcode 28
+    ; opcode 26
+  forin.inc:
+    ; opcode 22
+    ; opcode 0
+    ; opcode 23
+    ; opcode 26
+  forin.end:
+    ; opcode 31
+}
+

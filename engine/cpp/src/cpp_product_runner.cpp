@@ -1,0 +1,185 @@
+#include "vj/cpp_product_runner.h"
+#include "vj/component_product_session.hpp"
+#include "cpp_product_diagnostics.hpp"
+
+#include <exception>
+#include <new>
+
+using vj::engine::cpp::product_detail::set_error;
+using vj::engine::cpp::product_detail::StartupPhaseTimer;
+using vj::engine::cpp::ComponentProductSession;
+using vj::engine::cpp::ComponentProductResult;
+using vj::engine::cpp::CheckedComponentProgram;
+using vj::engine::cpp::CheckedSourceProgram;
+
+// Allocate the opaque publication slot before effects; sealing is a noexcept move.
+class VjCppProductResult final {
+public:
+    std::optional<ComponentProductResult> value;
+    const std::thread::id thread=std::this_thread::get_id();
+};
+
+// Source and artifacts share one canonical component execution owner.
+class VjCppProductSession final {
+    VjCppStartupTraceEventFn startup_trace_event;
+    void* startup_trace_context;
+    bool standalone_=false,busy_=false;
+    const std::thread::id thread_=std::this_thread::get_id();
+    std::unique_ptr<ComponentProductSession> execution_;
+    struct Busy { bool& flag; explicit Busy(bool& value):flag(value){flag=true;} ~Busy(){flag=false;} };
+public:
+    VjCppProductSession(VjCppStartupTraceEventFn trace, void* context)
+        :startup_trace_event(trace),startup_trace_context(context){}
+    ~VjCppProductSession(){if(thread_!=std::this_thread::get_id() || busy_)std::terminate();}
+    VjCppProductSession(const VjCppProductSession&)=delete;
+    VjCppProductSession& operator=(const VjCppProductSession&)=delete;
+    bool owner(char* buffer,std::size_t size) const {
+        if(thread_!=std::this_thread::get_id() || busy_ || !execution_){
+            set_error(buffer,size,"C++ product operation requires its idle live owner thread");return false;
+        }
+        return true;
+    }
+    bool initialize(std::shared_ptr<const vj::engine::cpp::CheckedSourceProgram> source,
+        const char* path,char* buffer,std::size_t size,bool standalone,VjCppSqliteProfile storage,std::FILE* output,bool aot_package){
+        if(!source || !path || !*path || !output || !vj::engine::cpp::sqlite_storage_policy(storage)){
+            set_error(buffer,size,"C++ product requires admitted code, source identity, output and SQLite profile");return false;
+        }
+        Busy guard(busy_);standalone_=standalone;
+        StartupPhaseTimer phase(startup_trace_event,startup_trace_context,"cpp.component-session-admission");
+        std::string error;
+        const CheckedSourceProgram::LoweringProfile profile{startup_trace_event,startup_trace_context};
+        auto program=CheckedComponentProgram::freeze(std::move(source),16*1024*1024,error,&profile);
+        if(program)execution_=ComponentProductSession::create(std::move(program),65536,16*1024*1024,error,
+            {storage,100},output,path,startup_trace_event,startup_trace_context,aot_package);
+        set_error(buffer,size,error);return static_cast<bool>(execution_);
+    }
+    bool initialize_component(std::shared_ptr<const vj::engine::cpp::CheckedComponentProgram> program,
+        const char* path,char* buffer,std::size_t size,bool standalone,VjCppSqliteProfile storage,
+        std::FILE* output,bool aot_package,
+        std::shared_ptr<const vj::engine::cpp::ComponentNativeImage> native_image){
+        if(!program || !path || !*path || !output || !vj::engine::cpp::sqlite_storage_policy(storage)){
+            set_error(buffer,size,"C++ product requires an authenticated component image, source identity, output and SQLite profile");return false;
+        }
+        Busy guard(busy_);standalone_=standalone;
+        std::string error;
+        execution_=ComponentProductSession::create(std::move(program),65536,16*1024*1024,error,
+            {storage,100},output,path,startup_trace_event,startup_trace_context,aot_package,std::move(native_image));
+        set_error(buffer,size,error);return static_cast<bool>(execution_);
+    }
+    VjCppProductResultOwner drive(std::optional<unsigned> function,char* buffer,std::size_t size){
+        if(!owner(buffer,size))return {};
+        Busy guard(busy_);
+        VjCppProductResultOwner result(new VjCppProductResult);
+        // A standalone server keeps this call alive for its entire event-loop
+        // lifetime. Recording that lifetime as a startup phase would fold
+        // request waiting and shutdown into startup evidence. Short-lived
+        // products still get the execution phase timer.
+        std::optional<StartupPhaseTimer> phase;
+        if(!standalone_)
+            phase.emplace(startup_trace_event,startup_trace_context,"cpp.component-scheduler-drive");
+        std::string error;auto completed=function?execution_->submit(*function,error,standalone_):execution_->execute(error,standalone_);
+        if(!completed){set_error(buffer,size,error);return {};}
+        result->value.emplace(std::move(*completed));set_error(buffer,size,{});return result;
+    }
+    int close(char* buffer,std::size_t size){
+        if(!owner(buffer,size))return 1;
+        Busy guard(busy_);std::string error;const bool closed=execution_->close(error);
+        set_error(buffer,size,error);return closed?0:1;
+    }
+};
+
+void VjCppProductSessionDeleter::operator()(VjCppProductSession* session) const noexcept {delete session;}
+void VjCppProductResultDeleter::operator()(VjCppProductResult* result) const noexcept {
+    if(result && result->value && result->thread!=std::this_thread::get_id())std::terminate();
+    delete result;
+}
+const ComponentProductResult* vj_cpp_product_result_value(const VjCppProductResult* result,char* buffer,std::size_t size){
+    if(!result || result->thread!=std::this_thread::get_id() || !result->value){
+        set_error(buffer,size,"C++ result access requires its retained owner thread");return nullptr;
+    }
+    set_error(buffer,size,{});return &*result->value;
+}
+
+VjCppProductSessionOwner vj_cpp_product_session_create(
+    std::shared_ptr<const vj::engine::cpp::CheckedSourceProgram> checked_program,
+    const char* entry_source_path,char* buffer,std::size_t size,
+    VjCppStartupTraceEventFn trace,void* context,bool standalone,VjCppSqliteProfile storage,std::FILE* output,bool aot_package) try {
+    VjCppProductSessionOwner session(new VjCppProductSession(trace,context));
+    if(!session->initialize(std::move(checked_program),entry_source_path,buffer,size,standalone,storage,output,aot_package))return {};
+    return session;
+}catch(const std::bad_alloc&){set_error(buffer,size,"C++ session allocation failed");return {};}
+catch(const std::exception& exception){set_error(buffer,size,exception.what());return {};}
+catch(...){set_error(buffer,size,"unexpected C++ session creation exception");return {};}
+
+VjCppProductSessionOwner vj_cpp_product_session_create_component(
+    std::shared_ptr<const vj::engine::cpp::CheckedComponentProgram> checked_program,
+    const char* entry_source_path,char* buffer,std::size_t size,
+    VjCppStartupTraceEventFn trace,void* context,bool standalone,VjCppSqliteProfile storage,
+    std::FILE* output,bool aot_package,
+    std::shared_ptr<const vj::engine::cpp::ComponentNativeImage> native_image) try {
+    VjCppProductSessionOwner session(new VjCppProductSession(trace,context));
+    if(!session->initialize_component(std::move(checked_program),entry_source_path,buffer,size,
+        standalone,storage,output,aot_package,std::move(native_image)))return {};
+    return session;
+}catch(const std::bad_alloc&){set_error(buffer,size,"C++ session allocation failed");return {};}
+catch(const std::exception& exception){set_error(buffer,size,exception.what());return {};}
+catch(...){set_error(buffer,size,"unexpected C++ component session creation exception");return {};}
+
+namespace {
+template<class Operation>
+VjCppProductResultOwner result_operation(VjCppProductSession* session,char* buffer,std::size_t size,Operation&& operation) noexcept {
+    if(!session){set_error(buffer,size,"C++ session owner is null");return {};}
+    try{return operation(*session);}
+    catch(const std::bad_alloc&){set_error(buffer,size,"C++ session allocation failed");}
+    catch(const std::exception& exception){set_error(buffer,size,exception.what());}
+    catch(...){set_error(buffer,size,"unexpected C++ session operation exception");}
+    return {};
+}
+}
+VjCppProductResultOwner vj_cpp_product_session_execute(VjCppProductSession* session,char* buffer,std::size_t size){
+    return result_operation(session,buffer,size,[&](auto& owner){return owner.drive({},buffer,size);});
+}
+VjCppProductResultOwner vj_cpp_product_session_submit(VjCppProductSession* session,unsigned function,char* buffer,std::size_t size){
+    return result_operation(session,buffer,size,[&](auto& owner){return owner.drive(function,buffer,size);});
+}
+int vj_cpp_product_session_close(VjCppProductSession* session,char* buffer,std::size_t size) try {
+    if(!session){set_error(buffer,size,"C++ session owner is null");return 1;}
+    return session->close(buffer,size);
+}catch(const std::exception& exception){set_error(buffer,size,exception.what());return 1;}
+catch(...){set_error(buffer,size,"unexpected C++ session close exception");return 1;}
+
+VjCppProductResultOwner vj_cpp_product_run(
+    std::shared_ptr<const vj::engine::cpp::CheckedSourceProgram> program,const char* path,
+    char* buffer,std::size_t size,VjCppStartupTraceEventFn trace,void* context,bool standalone,VjCppSqliteProfile storage,bool aot_package){
+    auto session=vj_cpp_product_session_create(std::move(program),path,buffer,size,trace,context,standalone,storage,stdout,aot_package);
+    if(!session)return {};
+    if(trace)trace(context,"vm.execute.begin",0.0);
+    auto result=vj_cpp_product_session_execute(session.get(),buffer,size);
+    char shutdown_error[512]{};const int status=vj_cpp_product_session_close(session.get(),shutdown_error,sizeof(shutdown_error));
+    if(trace)trace(context,"vm.execute.end",0.0);
+    if(!result){
+        if(status && buffer && size){const std::string primary(buffer);set_error(buffer,size,primary+"; close: "+shutdown_error);}
+        return {};
+    }
+    if(status){set_error(buffer,size,shutdown_error);return {};}
+    return result;
+}
+
+VjCppProductResultOwner vj_cpp_product_run_component(
+    std::shared_ptr<const vj::engine::cpp::CheckedComponentProgram> program,const char* path,
+    char* buffer,std::size_t size,VjCppStartupTraceEventFn trace,void* context,bool standalone,
+    VjCppSqliteProfile storage,bool aot_package,
+    std::shared_ptr<const vj::engine::cpp::ComponentNativeImage> native_image){
+    auto session=vj_cpp_product_session_create_component(std::move(program),path,buffer,size,trace,context,
+        standalone,storage,stdout,aot_package,std::move(native_image));
+    if(!session)return {};
+    if(trace)trace(context,"vm.execute.begin",0.0);
+    auto result=vj_cpp_product_session_execute(session.get(),buffer,size);
+    char shutdown_error[512]{};const int status=vj_cpp_product_session_close(session.get(),shutdown_error,sizeof(shutdown_error));
+    if(trace)trace(context,"vm.execute.end",0.0);
+    if(!result){
+        if(status && buffer && size){const std::string primary(buffer);set_error(buffer,size,primary+"; close: "+shutdown_error);}
+        return {};
+    }
+    if(status){set_error(buffer,size,shutdown_error);return {};} return result;
+}

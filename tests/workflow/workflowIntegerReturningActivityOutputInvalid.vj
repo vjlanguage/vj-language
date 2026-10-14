@@ -1,0 +1,5 @@
+activity produce(value: int) -> int effect external;
+
+func release() {
+    output result from produce("wrong");
+}

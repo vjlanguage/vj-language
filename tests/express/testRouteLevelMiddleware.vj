@@ -1,0 +1,179 @@
+/// Regression: route-level middleware runs with the route before the handler.
+
+import { createApp } from "vj-express/app";
+import {
+    getRouteWithMiddleware, getRouteWithNextMiddleware,
+    postRouteWithMiddleware, postRouteWithNextMiddleware,
+    putRouteWithMiddleware, putRouteWithNextMiddleware,
+    deleteRouteWithMiddleware, deleteRouteWithNextMiddleware,
+    patchRouteWithMiddleware, patchRouteWithNextMiddleware,
+    optionsRouteWithMiddleware
+} from "vj-express/appRoutes";
+import { dispatchRequest } from "vj-express/appServer";
+import { getParam, Request } from "vj-express/request";
+import { Response, sendText } from "vj-express/response";
+
+mut standardMiddlewareCalls = 0;
+mut nextCalled = 0;
+mut handlerCalls = 0;
+mut handlerPathId = "";
+
+func resetState() -> void {
+    standardMiddlewareCalls = 0;
+    nextCalled = 0;
+    handlerCalls = 0;
+    handlerPathId = "";
+}
+
+func trackStandard(req: Request, res: Response, next: func() -> void) -> void {
+    let _ = req.path;
+    let _ = res.serverId;
+    standardMiddlewareCalls = standardMiddlewareCalls + 1;
+    next();
+}
+
+func trackNext(req: Request, res: Response, next: func() -> void) -> void {
+    let _ = req.path;
+    let _ = res.serverId;
+    nextCalled = nextCalled + 1;
+    next();
+}
+
+func trackOptions(req: Request, res: Response, next: func() -> void) -> void {
+    let _ = req.method;
+    let _ = res.connId;
+    standardMiddlewareCalls = standardMiddlewareCalls + 1;
+    next();
+}
+
+func trackNextBlocked(req: Request, res: Response, next: func() -> void) -> void {
+    let _ = req.path;
+    let _ = next;
+    nextCalled = nextCalled + 1;
+    sendText(res, "blocked");
+}
+
+func handleRoute(req: Request, res: Response) -> void {
+    let _ = res.connId;
+    handlerCalls = handlerCalls + 1;
+    handlerPathId = getParam(req, "id");
+}
+
+func makeHttpEvent(method: string, path: string) -> string {
+    return "{\"type\":\"http\",\"method\":\"" + method + "\",\"uri\":\"" + path + "\",\"body\":\"\",\"headers\":{},\"conn_id\":1,\"server_id\":1}";
+}
+
+func testGetRouteLevelExplicitNextMiddleware() -> void {
+    resetState();
+    mut app = createApp();
+    app = getRouteWithMiddleware(app, "/users/:id", handleRoute, trackStandard);
+    let handled = dispatchRequest(app, makeHttpEvent("GET", "/users/42"));
+    assert(handled, "explicit-next route-level middleware dispatch returns");
+    assert(standardMiddlewareCalls == 1, "explicit-next route-level middleware runs once");
+    assert(handlerCalls == 1, "route handler runs with explicit-next route middleware");
+    assert(handlerPathId == "42", "handler sees param");
+}
+
+func testGetRouteLevelNextMiddleware() -> void {
+    resetState();
+    mut app = createApp();
+    app = getRouteWithNextMiddleware(app, "/users/:id", handleRoute, trackNext);
+    let handled = dispatchRequest(app, makeHttpEvent("GET", "/users/99"));
+    assert(handled, "next route-level middleware dispatch returns");
+    assert(nextCalled == 1, "next route-level middleware runs once");
+    assert(handlerCalls == 1, "route handler runs after next");
+    assert(handlerPathId == "99", "handler sees param from next middleware request");
+}
+
+func testGetRouteLevelNextWithoutNextSkipsRoute() -> void {
+    resetState();
+    mut app = createApp();
+    app = getRouteWithNextMiddleware(app, "/users/:id", handleRoute, trackNextBlocked);
+    let handled = dispatchRequest(app, makeHttpEvent("GET", "/users/13"));
+    assert(handled, "blocked route-level middleware dispatch returns");
+    assert(nextCalled == 1, "blocked route-level middleware runs once");
+    assert(handlerCalls == 0, "route handler skipped when next omitted");
+}
+
+func testOtherMethodsWithRouteLevelMiddleware() -> void {
+    resetState();
+    mut appPutStandard = createApp();
+    appPutStandard = putRouteWithMiddleware(appPutStandard, "/items/:id", handleRoute, trackStandard);
+    assert(dispatchRequest(appPutStandard, makeHttpEvent("PUT", "/items/1")), "PUT with explicit-next route-level middleware dispatch returns");
+    assert(standardMiddlewareCalls == 1, "PUT explicit-next route-level middleware runs");
+    assert(nextCalled == 0, "PUT next-style middleware not used");
+    assert(handlerCalls == 1, "PUT route handler runs with explicit-next middleware");
+    assert(handlerPathId == "1", "PUT route param captured");
+
+    resetState();
+    mut appPutNext = createApp();
+    appPutNext = putRouteWithNextMiddleware(appPutNext, "/items/:id", handleRoute, trackNext);
+    assert(dispatchRequest(appPutNext, makeHttpEvent("PUT", "/items/2")), "PUT with next route-level middleware dispatch returns");
+    assert(nextCalled == 1, "PUT next route-level middleware runs");
+    assert(handlerCalls == 1, "PUT route handler runs with next middleware");
+    assert(handlerPathId == "2", "PUT next route param captured");
+
+    resetState();
+    mut appPostStandard = createApp();
+    appPostStandard = postRouteWithMiddleware(appPostStandard, "/items/:id", handleRoute, trackStandard);
+    assert(dispatchRequest(appPostStandard, makeHttpEvent("POST", "/items/3")), "POST with explicit-next route-level middleware dispatch returns");
+    assert(standardMiddlewareCalls == 1, "POST explicit-next route-level middleware runs");
+    assert(handlerCalls == 1, "POST route handler runs with explicit-next middleware");
+    assert(handlerPathId == "3", "POST route param captured");
+
+    resetState();
+    mut appPostNext = createApp();
+    appPostNext = postRouteWithNextMiddleware(appPostNext, "/items/:id", handleRoute, trackNext);
+    assert(dispatchRequest(appPostNext, makeHttpEvent("POST", "/items/4")), "POST with next route-level middleware dispatch returns");
+    assert(nextCalled == 1, "POST next route-level middleware runs");
+    assert(handlerCalls == 1, "POST route handler runs with next middleware");
+    assert(handlerPathId == "4", "POST next route param captured");
+
+    resetState();
+    mut appDeleteStandard = createApp();
+    appDeleteStandard = deleteRouteWithMiddleware(appDeleteStandard, "/items/:id", handleRoute, trackStandard);
+    assert(dispatchRequest(appDeleteStandard, makeHttpEvent("DELETE", "/items/5")), "DELETE with explicit-next route-level middleware dispatch returns");
+    assert(standardMiddlewareCalls == 1, "DELETE explicit-next route-level middleware runs");
+    assert(handlerCalls == 1, "DELETE route handler runs with explicit-next middleware");
+    assert(handlerPathId == "5", "DELETE route param captured");
+
+    resetState();
+    mut appDeleteNext = createApp();
+    appDeleteNext = deleteRouteWithNextMiddleware(appDeleteNext, "/items/:id", handleRoute, trackNext);
+    assert(dispatchRequest(appDeleteNext, makeHttpEvent("DELETE", "/items/6")), "DELETE with next route-level middleware dispatch returns");
+    assert(nextCalled == 1, "DELETE next route-level middleware runs");
+    assert(handlerCalls == 1, "DELETE route handler runs with next middleware");
+    assert(handlerPathId == "6", "DELETE next route param captured");
+
+    resetState();
+    mut appPatchStandard = createApp();
+    appPatchStandard = patchRouteWithMiddleware(appPatchStandard, "/items/:id", handleRoute, trackStandard);
+    assert(dispatchRequest(appPatchStandard, makeHttpEvent("PATCH", "/items/7")), "PATCH with explicit-next route-level middleware dispatch returns");
+    assert(standardMiddlewareCalls == 1, "PATCH explicit-next route-level middleware runs");
+    assert(handlerCalls == 1, "PATCH route handler runs with explicit-next middleware");
+    assert(handlerPathId == "7", "PATCH route param captured");
+
+    resetState();
+    mut appPatchNext = createApp();
+    appPatchNext = patchRouteWithNextMiddleware(appPatchNext, "/items/:id", handleRoute, trackNext);
+    assert(dispatchRequest(appPatchNext, makeHttpEvent("PATCH", "/items/8")), "PATCH with next route-level middleware dispatch returns");
+    assert(nextCalled == 1, "PATCH next route-level middleware runs");
+    assert(handlerCalls == 1, "PATCH route handler runs with next middleware");
+    assert(handlerPathId == "8", "PATCH next route param captured");
+
+    resetState();
+    mut appOptions = createApp();
+    appOptions = optionsRouteWithMiddleware(appOptions, "/items/:id", handleRoute, trackOptions);
+    assert(dispatchRequest(appOptions, makeHttpEvent("OPTIONS", "/items/9")), "OPTIONS with explicit-next route-level middleware dispatch returns");
+    assert(standardMiddlewareCalls == 1, "OPTIONS explicit-next route-level middleware runs");
+    assert(handlerCalls == 1, "OPTIONS route handler runs with explicit-next middleware");
+    assert(handlerPathId == "9", "OPTIONS route param captured");
+}
+
+func main() -> int {
+    testGetRouteLevelExplicitNextMiddleware();
+    testGetRouteLevelNextMiddleware();
+    testGetRouteLevelNextWithoutNextSkipsRoute();
+    testOtherMethodsWithRouteLevelMiddleware();
+    return 0;
+}

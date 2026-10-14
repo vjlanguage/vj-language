@@ -1,0 +1,11 @@
+export func validatePermutation(first: int, label: string, ratio: float, enabled: bool) -> int {
+    if label != "perm" { return -1; }
+    if ratio != 3.5 { return -2; }
+    if !enabled { return -3; }
+    return first + 40;
+}
+
+export func makePermutation(offset: int) -> any {
+    return (first: int, label: string, ratio: float, enabled: bool) =>
+        label == "perm" && ratio == 3.5 && enabled ? offset + first : -1;
+}

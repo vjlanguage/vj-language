@@ -1,0 +1,88 @@
+/// Regression: template rendering should consume app.locals and response.locals
+/// through a single precedence rule.
+
+import template from "vj-express/template";
+import json from "std/json";
+import net from "std/net";
+import { createApp, getAppLocal, setAppLocal } from "vj-express/app";
+import { createResponse } from "vj-express/response";
+import { setLocal } from "vj-express/response";
+
+func expectTrue(label: string, value: bool) -> void {
+    assert(value, label);
+}
+
+func expectEqual(label: string, actual: string, expected: string) -> void {
+    assert(actual == expected, label + " expected=" + expected + " actual=" + actual);
+}
+
+func testTemplateComposeDataPrecedence() -> void {
+    let app = setAppLocal(setAppLocal(createApp(), "brand", "AppBrand"), "theme", "light");
+    let res = setLocal(setLocal(createResponse(9, 1), "brand", "ResponseBrand"), "title", "ResponseTitle");
+    let merged = template.templateComposeDataValue(app.locals, res.locals, "{\"brand\":\"DataBrand\",\"title\":\"DataTitle\"}");
+    let rendered = template.templateRenderString("{{brand}}|{{title}}|{{theme}}", merged);
+
+    expectEqual("template compose keeps app local when not overridden", getAppLocal(app, "theme"), "light");
+    expectEqual("template compose precedence is data > response > app", rendered, "DataBrand|DataTitle|light");
+}
+
+func testTemplateComposeDataAcceptsNativeObjectData() -> void {
+    let app = setAppLocal(setAppLocal(createApp(), "brand", "AppBrand"), "theme", "light");
+    let res = setLocal(setLocal(createResponse(9, 2), "brand", "ResponseBrand"), "title", "ResponseTitle");
+    let data = json.object();
+    let _ = json.objectSet(data, "brand", "NativeBrand");
+    let _ = json.objectSet(data, "title", "NativeTitle");
+    let merged = template.templateComposeDataValue(app.locals, res.locals, data);
+    let rendered = template.templateRenderString("{{brand}}|{{title}}|{{theme}}", merged);
+
+    expectEqual("template compose accepts native object data", rendered, "NativeBrand|NativeTitle|light");
+}
+
+func testTemplateComposeDataValueKeepsNativeObjectContract() -> void {
+    let app = setAppLocal(setAppLocal(createApp(), "brand", "AppBrand"), "theme", "light");
+    let res = setLocal(setLocal(createResponse(9, 4), "brand", "ResponseBrand"), "title", "ResponseTitle");
+    let merged = template.templateComposeDataValue(app.locals, res.locals, "{\"brand\":\"DataBrand\",\"title\":\"DataTitle\"}");
+
+    expectEqual(
+        "templateComposeDataValue returns native object data with precedence",
+        template.templateRenderString("{{brand}}|{{title}}|{{theme}}", merged),
+        "DataBrand|DataTitle|light"
+    );
+    expectEqual("templateComposeDataValue exposes merged string field", json.objectGetString(merged, "brand"), "DataBrand");
+}
+
+func testTemplateRenderStringifiesNonStringValues() -> void {
+    let data = json.object();
+    let _ = json.objectSet(data, "count", 7);
+    let _ = json.objectSet(data, "ready", true);
+    let meta = json.object();
+    let _ = json.objectSet(meta, "kind", "child");
+    let _ = json.objectSet(data, "meta", meta);
+
+    expectEqual(
+        "template render stringifies non-string values through std json text contract",
+        template.templateRenderString("{{count}}|{{ready}}|{{meta}}", data),
+        "7|true|{\"kind\":\"child\"}"
+    );
+}
+
+func testTemplateStringRendersWithMergedLocals() -> void {
+    let _ = net.responseReset(2, 3);
+    let app = setAppLocal(setAppLocal(createApp(), "brand", "AppBrand"), "theme", "light");
+    let res = setLocal(setLocal(createResponse(2, 3), "brand", "ResponseBrand"), "title", "ResponseTitle");
+    let merged = template.templateComposeDataValue(app.locals, res.locals, "{\"brand\":\"DataBrand\"}");
+
+    expectTrue(
+        "template compose + renderString emits app+response locals precedence",
+        template.templateRenderString("{{brand}}|{{title}}|{{theme}}", merged) == "DataBrand|ResponseTitle|light"
+    );
+}
+
+func main() -> int {
+    testTemplateComposeDataPrecedence();
+    testTemplateComposeDataAcceptsNativeObjectData();
+    testTemplateComposeDataValueKeepsNativeObjectContract();
+    testTemplateRenderStringifiesNonStringValues();
+    testTemplateStringRendersWithMergedLocals();
+    return 0;
+}

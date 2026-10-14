@@ -1,0 +1,36 @@
+#include "vj/llstar_parser.hpp"
+#include "vj/parser/llstar_rule_impl.hpp"
+
+#define VJ_LLSTAR_RULE_BRIDGE(name) \
+    ASTNode* name(LLStarParser* parser) { return vj::parser::name##_impl(parser); }
+
+VJ_LLSTAR_RULE_BRIDGE(llstar_rule_parse_array_literal)
+VJ_LLSTAR_RULE_BRIDGE(llstar_rule_parse_tuple_literal)
+VJ_LLSTAR_RULE_BRIDGE(llstar_rule_parse_struct_literal)
+VJ_LLSTAR_RULE_BRIDGE(llstar_rule_parse_object_literal)
+VJ_LLSTAR_RULE_BRIDGE(llstar_rule_parse_for_stmt)
+VJ_LLSTAR_RULE_BRIDGE(llstar_rule_parse_grouping_expr)
+VJ_LLSTAR_RULE_BRIDGE(llstar_rule_parse_lambda_expr)
+VJ_LLSTAR_RULE_BRIDGE(llstar_rule_parse_interpolated_string)
+VJ_LLSTAR_RULE_BRIDGE(llstar_rule_parse_match_expr)
+VJ_LLSTAR_RULE_BRIDGE(llstar_rule_parse_comptime_expr)
+VJ_LLSTAR_RULE_BRIDGE(llstar_rule_parse_macro_call)
+VJ_LLSTAR_RULE_BRIDGE(llstar_rule_parse_type_expr)
+VJ_LLSTAR_RULE_BRIDGE(llstar_rule_parse_pattern)
+VJ_LLSTAR_RULE_BRIDGE(llstar_rule_parse_postfix)
+VJ_LLSTAR_RULE_BRIDGE(llstar_rule_parse_enum_decl)
+VJ_LLSTAR_RULE_BRIDGE(llstar_rule_parse_struct_decl)
+VJ_LLSTAR_RULE_BRIDGE(llstar_rule_parse_import_decl)
+VJ_LLSTAR_RULE_BRIDGE(llstar_rule_parse_export_decl)
+VJ_LLSTAR_RULE_BRIDGE(llstar_rule_parse_macro_decl)
+VJ_LLSTAR_RULE_BRIDGE(llstar_rule_parse_try_stmt)
+VJ_LLSTAR_RULE_BRIDGE(llstar_rule_parse_defer_stmt)
+VJ_LLSTAR_RULE_BRIDGE(llstar_rule_parse_generic_params)
+VJ_LLSTAR_RULE_BRIDGE(llstar_rule_parse_generic_args)
+VJ_LLSTAR_RULE_BRIDGE(llstar_rule_parse_impl_item)
+VJ_LLSTAR_RULE_BRIDGE(llstar_rule_parse_qualified_name)
+VJ_LLSTAR_RULE_BRIDGE(llstar_rule_parse_enum_variant)
+VJ_LLSTAR_RULE_BRIDGE(llstar_rule_parse_param)
+VJ_LLSTAR_RULE_BRIDGE(llstar_rule_parse_param_list)
+
+#undef VJ_LLSTAR_RULE_BRIDGE

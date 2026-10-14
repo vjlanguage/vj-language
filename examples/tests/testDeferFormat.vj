@@ -1,0 +1,4 @@
+func test() {
+    defer print("cleanup");
+    print("hello");
+}

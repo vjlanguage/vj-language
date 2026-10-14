@@ -1,0 +1,50 @@
+/// Regression: function values stay callable after being repushed through arrays.
+
+import arrays from "std.array";
+
+mut calls = 0;
+mut last_value = "";
+
+func handle(value: string) -> void {
+    calls = calls + 1;
+    last_value = value;
+    print("handle=" + value);
+}
+
+struct Box {
+    handlers: [func(string) -> void]
+}
+
+func main() -> int {
+    let box = Box {
+        handlers: []
+    };
+
+    let handlers1 = arrays.push(box.handlers, handle);
+    let box1 = Box {
+        handlers: handlers1
+    };
+
+    assert(len(box1.handlers) == 1, "first push keeps handler stored");
+
+    let direct = box1.handlers[0];
+    direct("direct");
+    assert(calls == 1, "direct call reached stored handler");
+    assert(last_value == "direct", "direct call captured value");
+
+    let copied = Box {
+        handlers: []
+    };
+    let handlers2 = arrays.push(copied.handlers, box1.handlers[0]);
+    let box2 = Box {
+        handlers: handlers2
+    };
+
+    assert(len(box2.handlers) == 1, "repush keeps handler stored");
+
+    let copiedHandler = box2.handlers[0];
+    copiedHandler("copied");
+    assert(calls == 2, "copied call reached stored handler");
+    assert(last_value == "copied", "copied call captured value");
+    return 0;
+}

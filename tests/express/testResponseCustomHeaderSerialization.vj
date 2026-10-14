@@ -1,0 +1,31 @@
+/// Regression: response serialization must preserve custom header values
+/// without changing their display-text coercion contract.
+
+import json from "std/json";
+import net from "std/net";
+import string from "std/string";
+import { createResponse, sendJson, setHeader } from "vj-express/response";
+
+func expectContains(label: string, actual: string, expected: string) -> void {
+    assert(string.indexOf(actual, expected) >= 0,
+        label + " expected=" + expected + " actual=" + actual);
+}
+
+func main() -> int {
+    let _ = net.responseReset(52, 17);
+    let response0 = createResponse(52, 17);
+    let response1 = setHeader(response0, "X-Test", "works");
+    let response2 = setHeader(response1, "X-Count", "42");
+    let response3 = setHeader(response2, "X-Flag", "true");
+    let response4 = setHeader(response3, "X-Null", "null");
+    let payload = json.object();
+    let _ = json.objectSet(payload, "ok", true);
+
+    assert(sendJson(response4, payload), "custom header response sends");
+    let headers = net.responseHeaders(52, 17);
+    expectContains("string header survives serialization", headers, "X-Test: works\r\n");
+    expectContains("second string header survives serialization", headers, "X-Count: 42\r\n");
+    expectContains("third string header survives serialization", headers, "X-Flag: true\r\n");
+    expectContains("fourth string header survives serialization", headers, "X-Null: null\r\n");
+    return 0;
+}

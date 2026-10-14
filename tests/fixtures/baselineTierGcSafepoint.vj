@@ -1,0 +1,18 @@
+func allocateInLoop(value: int) -> int {
+    mut total = 0
+    mut index = 0
+    while index < 10000 {
+        let temporary = [value, index]
+        total = total + temporary[0]
+        index = index + 1
+    }
+    return total
+}
+
+func main() -> int {
+    let result = allocateInLoop(1)
+    if result != 10000 {
+        return 1
+    }
+    return 0
+}

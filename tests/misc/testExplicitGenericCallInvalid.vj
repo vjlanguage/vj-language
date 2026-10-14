@@ -1,0 +1,15 @@
+func identity<T>(value: T) -> T {
+    return value;
+}
+
+func plain(value: int) -> int {
+    return value;
+}
+
+func main() -> int {
+    let invalid: int = plain<int>(1);
+    let tooMany: int = identity<int, string>(1);
+    return invalid + tooMany;
+}
+
+main();

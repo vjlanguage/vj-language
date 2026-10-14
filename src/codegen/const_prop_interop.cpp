@@ -1,0 +1,40 @@
+/** C ABI facade for the C++20 constant-propagation implementation. */
+
+#include "vj/const_prop.hpp"
+#include "vj/const_prop_impl.hpp"
+
+#define CP(ret, name, args, call) ret name args { return vj::codegen::name##_impl call; }
+CP(ConstPropConfig, const_prop_default_config, (void), ())
+CP(ConstPropConfig, const_prop_aggressive_config, (void), ())
+CP(bool, const_prop_function, (IRFunction* f, const ConstPropConfig* c, ConstPropStats* s), (f, c, s))
+CP(bool, const_prop_module, (IRModule* m, const ConstPropConfig* c, ConstPropStats* s), (m, c, s))
+CP(size_t, const_prop_iterative, (IRFunction* f, size_t n), (f, n))
+CP(ConstPropState*, const_prop_state_create, (IRFunction* f), (f))
+CP(void, const_prop_state_destroy, (ConstPropState* s), (s))
+CP(void, const_prop_state_reset, (ConstPropState* s, IRFunction* f), (s, f))
+CP(LatticeValue, lattice_top, (void), ())
+CP(LatticeValue, lattice_bottom, (void), ())
+CP(LatticeValue, lattice_const_int, (int64_t v, IRTypeKind t), (v, t))
+CP(LatticeValue, lattice_const_float, (double v, IRTypeKind t), (v, t))
+CP(LatticeValue, lattice_from_ir_value, (IRValue* v), (v))
+CP(LatticeValue, lattice_meet, (const LatticeValue* a, const LatticeValue* b), (a, b))
+CP(bool, lattice_equal, (const LatticeValue* a, const LatticeValue* b), (a, b))
+CP(bool, lattice_is_constant, (const LatticeValue* v), (v))
+CP(IRValue*, lattice_to_ir_value, (const LatticeValue* l), (l))
+CP(LatticeValue, const_prop_get_value, (ConstPropState* s, IRValue* v), (s, v))
+CP(bool, const_prop_set_value, (ConstPropState* s, IRValue* v, const LatticeValue* l), (s, v, l))
+CP(bool, const_prop_is_reachable, (ConstPropState* s, IRBasicBlock* b), (s, b))
+CP(bool, const_prop_mark_reachable, (ConstPropState* s, IRBasicBlock* b), (s, b))
+CP(LatticeValue, const_prop_eval_instruction, (IRInstruction* i, ConstPropState* s), (i, s))
+CP(LatticeValue, const_prop_eval_phi, (IRInstruction* i, ConstPropState* s), (i, s))
+CP(void, const_prop_eval_branch, (IRInstruction* i, ConstPropState* s, bool* t, bool* f), (i, s, t, f))
+CP(void, const_prop_add_to_ssa_worklist, (ConstPropState* s, IRValue* v), (s, v))
+CP(void, const_prop_add_to_cfg_worklist, (ConstPropState* s, IRBasicBlock* b), (s, b))
+CP(bool, const_prop_process_ssa_worklist, (ConstPropState* s), (s))
+CP(bool, const_prop_process_cfg_worklist, (ConstPropState* s), (s))
+CP(size_t, const_prop_apply_results, (ConstPropState* s, ConstPropStats* stats), (s, stats))
+CP(size_t, const_prop_replace_uses, (IRValue* old_v, IRValue* constant, IRFunction* f), (old_v, constant, f))
+CP(void, const_prop_print_state, (const ConstPropState* s), (s))
+CP(void, const_prop_print_stats, (const ConstPropStats* s), (s))
+CP(bool, const_prop_verify, (const ConstPropState* s), (s))
+#undef CP

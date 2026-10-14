@@ -1,0 +1,34 @@
+struct KeywordBox {
+    readonly value: int,
+
+    func get(self: KeywordBox) -> int {
+        return self.value
+    }
+
+    func set(self: KeywordBox, next: int) -> KeywordBox {
+        return KeywordBox { value: next }
+    }
+
+    func new(self: KeywordBox) -> int {
+        return self.value
+    }
+
+    func delete(self: KeywordBox) -> int {
+        return self.value
+    }
+
+    func operator+(self: KeywordBox, other: KeywordBox) -> KeywordBox {
+        return KeywordBox { value: self.value + other.value }
+    }
+}
+
+func main() -> int {
+    let left = KeywordBox { value: 19 }
+    let right = KeywordBox { value: 23 }
+    let combined = left + right
+    assert(left.get() == 19 && left.new() == 19 && left.delete() == 19,
+           "keyword-named struct members should remain callable");
+    assert(left.set(42).value == 42 && combined.value == 42,
+           "readonly fields and operator members should preserve values");
+    return 0
+}

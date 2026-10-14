@@ -1,0 +1,11 @@
+import io from "std.io"
+import strings from "std.string"
+func descend<T>(value: T, remaining: int) -> T {
+    io.print("GENERIC_STEP_" + strings.fromInt(remaining))
+    if remaining == 0 { return value }
+    return descend(value, remaining - 1)
+}
+func main() -> int {
+    io.print("GENERIC_RECURSION_" + strings.fromInt(descend(41, 8)))
+    return 0
+}

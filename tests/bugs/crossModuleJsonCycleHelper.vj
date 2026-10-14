@@ -1,0 +1,25 @@
+import json from "std.json"
+
+export func makeObjectCycle() -> any {
+    let mut value: any = {};
+    value.self = value;
+    return value;
+}
+
+export func makeArrayCycle() -> any {
+    let mut value: any = [];
+    json.arrayPushValue(value, value);
+    return value;
+}
+
+export func makeObjectHandleCycleCandidate() -> any {
+    let value: any = json.object();
+    json.objectSet(value, "self", value);
+    return value;
+}
+
+export func makeArrayHandleCycleCandidate() -> any {
+    let value: any = json.array();
+    json.arrayPushValue(value, value);
+    return value;
+}

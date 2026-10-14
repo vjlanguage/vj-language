@@ -1,0 +1,5 @@
+*.ll
+*.out
+calc*
+*.wasm
+*.o

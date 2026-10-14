@@ -1,0 +1,246 @@
+/// @file 10PatternMatchingFinal.vj
+/// @brief Final pattern matching demonstration (all working features)
+/// @category Advanced Examples
+enum Status {
+    Active,
+    Paused,
+    Stopped,
+    Error
+}
+
+enum Level {
+    Low,
+    Medium,
+    High,
+    Critical
+}
+
+enum Response {
+    Success,
+    NotFound,
+    ServerError,
+    Unauthorized
+}
+
+func main() {
+    println("╔═══════════════════════════════════════════════╗");
+    println("║   VJ Language Pattern Matching Showcase      ║");
+    println("╚═══════════════════════════════════════════════╝\n");
+    // ═══════════════════════════════════════
+    // 1. Status Enum Pattern Matching
+    // ═══════════════════════════════════════
+    println("📊 Status Pattern Matching");
+    println("───────────────────────────────────────────────");
+    let activeMsg = match Status::Active {
+        Status::Active => "System is running",
+        Status::Paused => "System is paused",
+        Status::Stopped => "System is stopped",
+        Status::Error => "System error occurred"
+    };
+    let pausedMsg = match Status::Paused {
+        Status::Active => "System is running",
+        Status::Paused => "System is paused",
+        Status::Stopped => "System is stopped",
+        Status::Error => "System error occurred"
+    };
+    let stoppedMsg = match Status::Stopped {
+        Status::Active => "System is running",
+        Status::Paused => "System is paused",
+        Status::Stopped => "System is stopped",
+        Status::Error => "System error occurred"
+    };
+    let errorMsg = match Status::Error {
+        Status::Active => "System is running",
+        Status::Paused => "System is paused",
+        Status::Stopped => "System is stopped",
+        Status::Error => "System error occurred"
+    };
+    println("Active:  " + activeMsg);
+    println("Paused:  " + pausedMsg);
+    println("Stopped: " + stoppedMsg);
+    println("Error:   " + errorMsg);
+    println("");
+    // ═══════════════════════════════════════
+    // 2. Level Enum with Integer Returns
+    // ═══════════════════════════════════════
+    println("📈 Level Pattern Matching (Returns Int)");
+    println("───────────────────────────────────────────────");
+    let lowVal = match Level::Low {
+        Level::Low => 1,
+        Level::Medium => 2,
+        Level::High => 3,
+        Level::Critical => 4
+    };
+    let mediumVal = match Level::Medium {
+        Level::Low => 1,
+        Level::Medium => 2,
+        Level::High => 3,
+        Level::Critical => 4
+    };
+    let highVal = match Level::High {
+        Level::Low => 1,
+        Level::Medium => 2,
+        Level::High => 3,
+        Level::Critical => 4
+    };
+    let criticalVal = match Level::Critical {
+        Level::Low => 1,
+        Level::Medium => 2,
+        Level::High => 3,
+        Level::Critical => 4
+    };
+    println("Low:      " + str(lowVal));
+    println("Medium:   " + str(mediumVal));
+    println("High:     " + str(highVal));
+    println("Critical: " + str(criticalVal));
+    println("");
+    // ═══════════════════════════════════════
+    // 3. HTTP Response Codes
+    // ═══════════════════════════════════════
+    println("🌐 HTTP Response Pattern Matching");
+    println("───────────────────────────────────────────────");
+    let successCode = match Response::Success {
+        Response::Success => 200,
+        Response::NotFound => 404,
+        Response::ServerError => 500,
+        Response::Unauthorized => 401
+    };
+    let notfoundCode = match Response::NotFound {
+        Response::Success => 200,
+        Response::NotFound => 404,
+        Response::ServerError => 500,
+        Response::Unauthorized => 401
+    };
+    let serverCode = match Response::ServerError {
+        Response::Success => 200,
+        Response::NotFound => 404,
+        Response::ServerError => 500,
+        Response::Unauthorized => 401
+    };
+    let unauthCode = match Response::Unauthorized {
+        Response::Success => 200,
+        Response::NotFound => 404,
+        Response::ServerError => 500,
+        Response::Unauthorized => 401
+    };
+    println("Success:      " + str(successCode));
+    println("NotFound:     " + str(notfoundCode));
+    println("ServerError:  " + str(serverCode));
+    println("Unauthorized: " + str(unauthCode));
+    println("");
+    // ═══════════════════════════════════════
+    // 4. Integer Literal Patterns
+    // ═══════════════════════════════════════
+    println("🔢 Integer Literal Pattern Matching");
+    println("───────────────────────────────────────────────");
+    let cat0 = match 0 {
+        0 => "zero",
+        1 => "one",
+        2 => "two",
+        10 => "ten",
+        100 => "hundred",
+        _ => "other"
+    };
+    let cat1 = match 1 {
+        0 => "zero",
+        1 => "one",
+        2 => "two",
+        10 => "ten",
+        100 => "hundred",
+        _ => "other"
+    };
+    let cat2 = match 2 {
+        0 => "zero",
+        1 => "one",
+        2 => "two",
+        10 => "ten",
+        100 => "hundred",
+        _ => "other"
+    };
+    let cat10 = match 10 {
+        0 => "zero",
+        1 => "one",
+        2 => "two",
+        10 => "ten",
+        100 => "hundred",
+        _ => "other"
+    };
+    let cat100 = match 100 {
+        0 => "zero",
+        1 => "one",
+        2 => "two",
+        10 => "ten",
+        100 => "hundred",
+        _ => "other"
+    };
+    let cat999 = match 999 {
+        0 => "zero",
+        1 => "one",
+        2 => "two",
+        10 => "ten",
+        100 => "hundred",
+        _ => "other"
+    };
+    println("0:   " + cat0);
+    println("1:   " + cat1);
+    println("2:   " + cat2);
+    println("10:  " + cat10);
+    println("100: " + cat100);
+    println("999: " + cat999);
+    println("");
+    // ═══════════════════════════════════════
+    // 5. Nested Match Expressions
+    // ═══════════════════════════════════════
+    println("🎯 Nested Pattern Matching");
+    println("───────────────────────────────────────────────");
+    let priority = match Status::Active {
+        Status::Active => match Level::High {
+            Level::Critical => "URGENT",
+            Level::High => "Important",
+            Level::Medium => "Normal",
+            Level::Low => "Low priority"
+        },
+        Status::Paused => "On hold",
+        Status::Stopped => "Inactive",
+        Status::Error => "Needs attention"
+    };
+    println("Status: Active, Level: High");
+    println("Priority: " + priority);
+    println("");
+    // ═══════════════════════════════════════
+    // 6. Wildcard Patterns
+    // ═══════════════════════════════════════
+    println("🌟 Wildcard Pattern Matching");
+    println("───────────────────────────────────────────────");
+    let special1 = match 42 {
+        0 => "zero",
+        1 => "one",
+        42 => "the answer",
+        _ => "something else"
+    };
+    let special2 = match 999 {
+        0 => "zero",
+        1 => "one",
+        42 => "the answer",
+        _ => "something else"
+    };
+    println("42:  " + special1);
+    println("999: " + special2);
+    println("");
+    // ═══════════════════════════════════════
+    // Summary
+    // ═══════════════════════════════════════
+    println("╔═══════════════════════════════════════════════╗");
+    println("║           ✨ Feature Summary ✨               ║");
+    println("╠═══════════════════════════════════════════════╣");
+    println("║  ✓ Enum pattern matching (all variants)      ║");
+    println("║  ✓ Integer literal patterns                  ║");
+    println("║  ✓ Wildcard patterns (_)                     ║");
+    println("║  ✓ Match expressions return values           ║");
+    println("║  ✓ Nested match expressions                  ║");
+    println("║  ✓ Multiple enum types in same program       ║");
+    println("║  ✓ Correct discriminant values (0,1,2,3...)  ║");
+    println("╚═══════════════════════════════════════════════╝");
+    println("");
+    println("🎉 All pattern matching features working!");
+}

@@ -1,0 +1,17 @@
+import { rateLimitConsume } from "intrinsic.http"
+
+func main() -> int {
+    let first = rateLimitConsume("source", "127.0.0.1", 60000, 2)
+    if !first.allowed { return -1 }
+    if first.remaining != 1 { return -2 }
+    let second = rateLimitConsume("source", "127.0.0.1", 60000, 2)
+    if !second.allowed { return -3 }
+    if second.remaining != 0 { return -4 }
+    let denied = rateLimitConsume("source", "127.0.0.1", 60000, 2)
+    if denied.allowed { return -5 }
+    if denied.retryAfterMilliseconds <= 0 { return -6 }
+    let isolated = rateLimitConsume("other", "127.0.0.1", 60000, 2)
+    if !isolated.allowed { return -7 }
+    if isolated.remaining != 1 { return -8 }
+    return 42
+}

@@ -1,0 +1,51 @@
+/// VJ - Closure clone boundary contract
+/// Closures are not JSON values. Cloning them or aggregates containing them
+/// returns null without destroying the original callable identity.
+
+import json from "std/json"
+import { makeAdder, makePayload } from "./crossModuleDynamicCallableHelper"
+
+func main() -> int {
+    let localClosure = (value: int) => value + 1
+    let localClone: any = json.clone(localClosure)
+    if localClone != null {
+        return 1
+    }
+    if localClosure(4) != 5 {
+        return 2
+    }
+
+    let localPayload = {
+        callback: localClosure,
+        callbacks: [localClosure],
+    }
+    let payloadClone: any = json.clone(localPayload)
+    if payloadClone != null {
+        return 3
+    }
+    if localPayload.callback(5) != 6 || localPayload.callbacks[0](6) != 7 {
+        return 4
+    }
+
+    let importedClosure: any = makeAdder(7)
+    let importedClone: any = json.clone(importedClosure)
+    if importedClone != null {
+        return 5
+    }
+    if importedClosure(5) != 12 {
+        return 6
+    }
+
+    let importedPayload: object = makePayload(10)
+    let importedPayloadClone: any = json.clone(importedPayload)
+    if importedPayloadClone != null {
+        return 7
+    }
+    if importedPayload.callback(2) != 12 || importedPayload.nested.callback(3) != 13 {
+        return 8
+    }
+
+    return 0
+}
+
+assert(main() == 0, "closure clone boundary preserves callable identity")

@@ -1,0 +1,25 @@
+/// Response consumption must preserve nested request-scope ownership.
+import dispatch from "std/dispatch";
+import net from "std/net";
+import { createResponse, sendJson } from "vj-express/response";
+
+func main() -> int {
+    let _ = net.responseReset(83, 1);
+    assert(dispatch.requestScopeBegin(), "outer scope begins");
+    let payload = { items: [] };
+    assert(dispatch.requestScopeBegin(), "middle scope begins");
+    let retained = [42];
+    assert(dispatch.requestScopeBegin(), "inner scope begins");
+    let temporary = [7];
+    assert(temporary[0] == 7, "inner allocation remains readable");
+    let response = createResponse(83, 1);
+    assert(sendJson(response, payload), "nested response commits");
+    assert(dispatch.requestScopeEnd(), "inner scope ends");
+    assert(retained[0] == 42, "middle allocation survives inner scope cleanup");
+    assert(dispatch.requestScopeEnd(), "middle scope ends");
+    assert(dispatch.requestScopeEnd(), "outer scope ends");
+    assert(net.responseBody(83, 1) == "{\"items\":[]}", "response bytes survive cleanup");
+    return 0;
+}
+
+main();

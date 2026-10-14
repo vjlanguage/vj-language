@@ -1,0 +1,4 @@
+func main() -> int {
+    let values = 1..3
+    return 0
+}

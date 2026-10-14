@@ -1,0 +1,25 @@
+func main() -> int {
+    let v1 = "one";
+    let v2 = "two";
+    let v3 = "three";
+    let v4 = "four";
+    let v5 = "five";
+    let v6 = "six";
+    let v7 = "seven";
+    let v8 = "eight";
+    let v9 = "nine";
+    let v10 = "ten";
+    let v11 = "eleven";
+    let v12 = "twelve";
+    let v13 = "thirteen";
+
+    assert(v1 == "one", "first local should preserve its literal before later declarations");
+    assert(v7 == "seven", "middle local should preserve its literal before later declarations");
+    assert(v12 == "twelve", "twelfth local should preserve its literal before the final local");
+    assert(v13 == "thirteen", "thirteenth local should preserve its literal at the end of the local chain");
+
+    let sentence = v1 + " " + v12 + " " + v13;
+    assert(sentence == "one twelve thirteen", "locals concatenation should preserve the final sentence result");
+
+    return 0;
+}

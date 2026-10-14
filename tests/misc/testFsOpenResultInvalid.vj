@@ -1,0 +1,45 @@
+/// P3-01 filesystem resource boundary: openResult preserves open failures.
+import fs from "std.fs"
+import { Result } from "std.result"
+import json from "std.json"
+
+func assertOpenError(error: any, expectedCode: string) -> int {
+    assert(json.objectGetString(error, "domain") == "fs", "error domain must be stable")
+    assert(json.objectGetString(error, "operation") == "open", "error operation must be stable")
+    assert(json.objectGetString(error, "code") == expectedCode, "error code must be stable")
+    return 1
+}
+
+func main() -> int {
+    let missing: Result<any, object> = fs.openResult(
+        "/vj/path/that/does/not/exist/open.txt", "r")
+    match missing {
+        Result::Ok(handle) => {
+            assert(false, "missing path must not produce Result::Ok")
+        },
+        Result::Err(error) => {
+            assert(assertOpenError(error as any, "notFound") == 1,
+                   "missing path must preserve notFound")
+        },
+        _ => {
+            assert(false, "missing path must produce a Result variant")
+        }
+    }
+
+    let invalidMode: Result<any, object> = fs.openResult(
+        "/tmp/vj-open-result-invalid-mode", "invalid")
+    match invalidMode {
+        Result::Ok(handle) => {
+            assert(false, "invalid mode must not produce Result::Ok")
+        },
+        Result::Err(error) => {
+            assert(assertOpenError(error as any, "invalidMode") == 1,
+                   "invalid mode must preserve invalidMode")
+        },
+        _ => {
+            assert(false, "invalid mode must produce a Result variant")
+        }
+    }
+    print("FS_OPEN_RESULT_INVALID_OK")
+    return 0
+}

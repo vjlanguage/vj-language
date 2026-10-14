@@ -1,0 +1,47 @@
+/// VJ - Closure serialization boundary contract
+/// Closures are dynamic callable values, not JSON values. Serialization must
+/// reject them without destroying their callable identity.
+
+import json from "std/json"
+import { makeAdder, makePayload } from "./crossModuleDynamicCallableHelper"
+
+func main() -> int {
+    let localClosure = (value: int) => value + 1
+    if json.stringifyValue(localClosure) != "" {
+        return 1
+    }
+    if localClosure(4) != 5 {
+        return 2
+    }
+
+    let localPayload = {
+        callback: localClosure,
+        callbacks: [localClosure],
+    }
+    if json.stringifyValue(localPayload) != "" {
+        return 3
+    }
+    if localPayload.callback(5) != 6 || localPayload.callbacks[0](6) != 7 {
+        return 4
+    }
+
+    let importedClosure: any = makeAdder(7)
+    if json.stringifyValue(importedClosure) != "" {
+        return 5
+    }
+    if importedClosure(5) != 12 {
+        return 6
+    }
+
+    let importedPayload: object = makePayload(10)
+    if json.stringifyValue(importedPayload) != "" {
+        return 7
+    }
+    if importedPayload.callback(2) != 12 || importedPayload.nested.callback(3) != 13 {
+        return 8
+    }
+
+    return 0
+}
+
+assert(main() == 0, "closure serialization boundary preserves callable identity")

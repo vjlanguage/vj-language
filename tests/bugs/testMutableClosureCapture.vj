@@ -1,0 +1,10 @@
+func main() -> int {
+    let mut total = 0
+    let add = (value: int) => {
+        total = total + value
+        return total
+    }
+    assert(add(2) == 2, "mutable capture should update its binding")
+    assert(add(3) == 5, "mutable capture should retain closure state")
+    return 0
+}

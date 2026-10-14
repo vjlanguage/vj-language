@@ -1,0 +1,9 @@
+func makeEnvelope() -> object {
+    return {payload: [{count: 10, ratio: 1.5, enabled: false, text: "old", empty: null}]};
+}
+
+func release() {
+    let envelope = makeEnvelope();
+    envelope.payload[0].count = 7;
+    output invalid from envelope;
+}

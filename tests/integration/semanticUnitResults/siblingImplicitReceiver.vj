@@ -1,0 +1,16 @@
+import io from "std.io"
+import strings from "std.string"
+func main() -> int {
+    let counter = Counter { value: 41 }
+    io.print("SIBLING_RECEIVER_" + strings.fromInt(counter.read()))
+    return 0
+}
+struct Counter {
+    value: int
+    func read(self: Counter) {
+        return self.leaf()
+    }
+    func leaf(self: Counter) {
+        return self.value
+    }
+}

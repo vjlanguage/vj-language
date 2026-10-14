@@ -1,0 +1,28 @@
+func makeObject() -> object {
+    return {count: 10};
+}
+
+func isApproved() -> bool {
+    return true;
+}
+
+activity approved() -> object effect external;
+
+activity fallback() -> object effect external;
+
+func release() {
+    let mut values = makeObject();
+    choose as selected:
+        when isApproved():
+            values.count = 7;
+            values.count += 1;
+            values.count -= 2;
+            values.count *= 3;
+            values.count /= 2;
+            values.count %= 3;
+            approved();
+        else:
+            values.count = 99;
+            fallback();
+    output result from selected;
+}

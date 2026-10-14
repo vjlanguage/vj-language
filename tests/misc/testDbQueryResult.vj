@@ -1,0 +1,68 @@
+import { Result } from "std.result"
+import db from "std.db"
+import json from "std.json"
+
+func assertDbQueryError(error: any, expectedCode: string) -> int {
+    assert(json.objectGetString(error, "domain") == "db", "Result error domain must be stable")
+    assert(json.objectGetString(error, "operation") == "query", "Result error operation must be stable")
+    assert(json.objectGetString(error, "code") == expectedCode, "query error code must be stable")
+    assert(json.objectGetString(error, "message") != "", "query error message must be present")
+    return 1
+}
+
+func main() -> int {
+    let connection_result = db.connectResult("sqlite::memory:")
+    let conn = match connection_result {
+        Result::Ok(handle) => handle,
+        Result::Err(error) => -1,
+        _ => -1
+    }
+    assert(conn >= 0, "query result connection failed")
+
+    let query_result = db.queryResult(conn, "SELECT 7 AS answer")
+    match query_result {
+        Result::Ok(result) => {
+            if !db.next(result) {
+                assert(false, "query result did not produce a row")
+            }
+            assert(db.getInt(result, 0) == 7, "query result returned the wrong value")
+            assert(db.resultFree(result), "query result was not released")
+        }
+        Result::Err(error) => {
+            assert(false, "valid query must not produce Result::Err")
+        }
+        _ => {
+            assert(false, "query must produce a Result variant")
+        }
+    }
+
+    match db.queryResult(conn, "SELCT 1") {
+        Result::Ok(result) => {
+            assert(false, "malformed query unexpectedly succeeded")
+        }
+        Result::Err(error) => {
+            assert(assertDbQueryError(error as any, "queryFailed") == 1,
+                   "malformed query must produce a structured query Err")
+        }
+        _ => {
+            assert(false, "failed query must produce a Result variant")
+        }
+    }
+
+    match db.queryResult(-1, "SELECT 1") {
+        Result::Ok(result) => {
+            assert(false, "invalid connection unexpectedly succeeded")
+        }
+        Result::Err(error) => {
+            assert(assertDbQueryError(error as any, "invalidConnection") == 1,
+                   "invalid connection must produce invalidConnection")
+        }
+        _ => {
+            assert(false, "invalid connection must produce a Result variant")
+        }
+    }
+
+    assert(db.close(conn), "query result connection was not closed")
+    println("DB_QUERY_RESULT_OK")
+    return 0
+}

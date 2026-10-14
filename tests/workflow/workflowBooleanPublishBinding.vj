@@ -1,0 +1,4 @@
+func release() {
+    input enabled: bool;
+    publish enabled as published;
+}

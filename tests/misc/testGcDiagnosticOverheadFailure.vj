@@ -1,0 +1,54 @@
+import gc from "std.gc"
+import string from "std.string"
+
+func assertFailSoftMetrics() {
+    assert(gc.metric(-1) == -1, "negative metric is -1")
+    assert(gc.metric(0) == -1, "zero metric is -1")
+    assert(gc.metric(99) == -1, "out-of-range metric is -1")
+    assert(gc.metric(1000) == -1, "large metric is -1")
+}
+
+func assertExportShape(report: string) {
+    assert(string.len(report) > 2, "export non-empty")
+    assert(string.contains(report, "\"schema\":\"vj.gc.diagnostic.v1\""), "schema present")
+    assert(string.startsWith(report, "{"), "export object start")
+    assert(string.endsWith(report, "}"), "export object end")
+    assert(report != "{}", "successful export is not empty-object failure sentinel")
+}
+
+func main() -> int {
+    assertFailSoftMetrics()
+
+    let beforeCollecting = gc.isCollecting()
+    assert(!beforeCollecting, "not collecting before diagnostic load")
+
+    mut i = 0
+    while i < 64 {
+        let heap = gc.heapBytes()
+        let live = gc.liveObjects()
+        let roots = gc.rootCount()
+        assert(heap >= 0, "heapBytes fail-soft")
+        assert(live >= 0, "liveObjects fail-soft")
+        assert(roots >= 0, "rootCount fail-soft")
+        assert(gc.metric(-5) == -1, "invalid stays -1 under load")
+        assert(!gc.isCollecting(), "metric reads do not start collection")
+
+        let report = gc.exportReport()
+        assertExportShape(report)
+        assert(!gc.isCollecting(), "export does not start collection")
+        i = i + 1
+    }
+
+    let finalReport = gc.exportReport()
+    assertExportShape(finalReport)
+    assert(gc.metric(1) >= 0, "valid heap metric after load")
+    assert(gc.metric(21) >= 0, "valid finalizer metric after load")
+    assert(!gc.isCollecting(), "still not collecting after load")
+
+    println("GC_OH_LOOPS=64")
+    println("GC_OH_FAILSOFT=1")
+    println("GC_OH_OK")
+    return 0
+}
+
+main()

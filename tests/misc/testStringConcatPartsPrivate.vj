@@ -1,0 +1,7 @@
+// Expected semantic rejection: compiler-owned string operations are private.
+func main() -> int {
+    let result = _string_concat_parts([]);
+    return 0;
+}
+
+main();

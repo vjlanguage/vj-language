@@ -1,0 +1,12 @@
+/// @file 10ModulesMinimalFix.vj
+/// @brief Minimal test for module patterns
+
+func helper(x: int) -> int {
+    return x * 2;
+}
+
+func main() {
+    println("Testing...");
+    let result = helper(21);
+    println("Result: " + str(result));
+}

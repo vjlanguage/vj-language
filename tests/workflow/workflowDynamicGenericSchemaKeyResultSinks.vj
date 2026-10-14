@@ -1,0 +1,19 @@
+struct Order {
+    id: int,
+}
+
+struct Envelope<T> {
+    value: T,
+    payload: object,
+}
+
+func makeEnvelope() -> Envelope<Order> {
+    return Envelope { value: Order { id: 41 }, payload: {ready: {id: 42, label: "ready"}} };
+}
+
+func release() {
+    input field: string;
+    output selected from makeEnvelope().payload[field];
+    publish makeEnvelope().payload[field] as published;
+    artifact packaged from makeEnvelope().payload[field];
+}

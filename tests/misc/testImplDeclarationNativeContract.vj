@@ -1,0 +1,33 @@
+interface Transform<T> {
+    func apply(value: T) -> T;
+}
+
+struct Counter<T> {
+    value: T,
+}
+
+impl<T> Counter<T> {
+    func get(self: Counter<T>) -> T {
+        return this.value;
+    }
+
+    func map<U>(self: Counter<T>, value: U) -> U {
+        return value;
+    }
+}
+
+impl<T> Transform<T> for Counter<T> {
+    func apply(value: T) -> T {
+        return value;
+    }
+}
+
+func main() -> int {
+    let counter: Counter<int> = Counter { value: 42 };
+    assert(counter.get() == 42, "inherent impl receiver contract")
+    assert(counter.map<string>("mapped") == "mapped", "generic impl method contract")
+    assert(counter.apply(7) == 7, "interface impl target contract")
+    return 0
+}
+
+main()

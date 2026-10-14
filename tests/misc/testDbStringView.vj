@@ -1,0 +1,26 @@
+import db from "std.db";
+import string from "std/string";
+
+func testVmDbGetStrUsesLengthDelimitedText() -> void {
+    let conn = db.connect("sqlite::memory:");
+    assert(conn >= 0, "sqlite memory connection opens");
+
+    let rows = db.query(conn, "SELECT CAST(X'610062' AS TEXT), '', NULL");
+    assert(rows >= 0, "string-view query opens");
+    assert(db.next(rows), "string-view query returns one row");
+
+    let embedded = db.getStr(rows, 0);
+    assert(string.len(embedded) == 3, "db.getStr preserves embedded NUL length");
+    assert(string.substring(embedded, 0, 1) == "a", "db.getStr preserves bytes before NUL");
+    assert(string.substring(embedded, 2, 3) == "b", "db.getStr preserves bytes after NUL");
+    assert(string.len(db.getStr(rows, 1)) == 0, "db.getStr preserves empty text");
+    assert(db.getStr(rows, 2) == "", "db.getStr keeps SQL NULL as empty text");
+
+    db.resultFree(rows);
+    db.close(conn);
+}
+
+func main() -> int {
+    testVmDbGetStrUsesLengthDelimitedText();
+    return 0;
+}

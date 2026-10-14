@@ -1,0 +1,20 @@
+/// @file 10DebugVariableType.vj
+/// @brief Debug variable type
+/// @category Basic Examples
+
+struct Point {
+    x: float,
+    y: float
+}
+
+func test(p: Point) {
+    let val = p.x;
+    println("Got value");
+    // Try using just the variable - should this print the float?
+    println(str(val));
+}
+
+func main() {
+    let p = Point { x: 3.0, y: 4.0 };
+    test(p);
+}

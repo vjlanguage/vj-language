@@ -1,0 +1,26 @@
+/// VJ - Function-returning closure contract
+/// Covers a returned callable value flowing through a local and a struct field.
+
+struct ClosureFactoryBox {
+    callback: func(int) -> int
+}
+
+func makeIncrementer() -> func(int) -> int {
+    return (value: int) => value + 1;
+}
+
+func makeFactoryBox() -> ClosureFactoryBox {
+    return ClosureFactoryBox {
+        callback: (value: int) => value + 1
+    };
+}
+
+func main() -> int {
+    let callback = makeIncrementer();
+    assert(callback(4) == 5, "returned closure remains callable after local binding");
+
+    let box = makeFactoryBox();
+    let fieldCallback = box.callback;
+    assert(fieldCallback(8) == 9, "returned closure remains callable through a struct field");
+    return 0;
+}
