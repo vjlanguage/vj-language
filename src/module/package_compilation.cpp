@@ -1,4 +1,9 @@
 #include "vj/package_compilation.hpp"
+#include "vj/checked_declaration_identity.hpp"
+#include "vj/semantic_body_store.hpp"
+#include <charconv>
+#include "vj/checked_compilation_graph.hpp"
+#include "package_resolver.hpp"
 #include "vj/semantic_analyzer.hpp"
 #include "vj/symbol_table_impl.hpp"
 #include "vj/type_impl.hpp"
@@ -8,6 +13,10 @@
 #include <cstring>
 #include <algorithm>
 #include <functional>
+#include <filesystem>
+#include <map>
+#include <set>
+#include "../vendor/libsodium/src/libsodium/include/sodium/crypto_hash_sha256.h"
 #include <unordered_map>
 #include <unordered_set>
 
@@ -436,16 +445,11 @@ VJModule* PackageCompilationSession::admit_module(std::string_view canonical_pat
         }
     }
     if (module) {
-        // The admitted module is itself the canonical owner.  Looking it up
-        // again through the loader is only a compatibility lookup for source
-        // hydration and may legitimately return no implementation entry.  A
-        // successful package admission must never leave the package owner
-        // index empty just because that secondary map has not been populated.
-        VJModule* owner = module_loader_get_definition_owner(loader_, module->resolved_path);
-        // The compatibility map may point at a semantic-only view retained
-        // for source hydration.  That view is not a package definition owner;
-        // prefer the module just admitted when it is the complete owner.
-        if (!owner || !module_is_body_complete_owner(owner)) owner = module;
+        // Admission above authenticates this module as the package's complete
+        // executable owner.  Publish that owner directly; consulting the
+        // loader's secondary definition map here would reintroduce a legacy
+        // source-hydration authority into the checked package path.
+        VJModule* owner = module;
         if (!module_is_body_complete_owner(owner)) {
             error_ = "Package admission resolved a non-body-complete definition owner: " + key;
             admitted_module_index_[key] = nullptr;
@@ -465,10 +469,44 @@ VJModule* PackageCompilationSession::admit_module(std::string_view canonical_pat
     return module;
 }
 
+bool PackageCompilationSession::seal_typed_product() {
+    if (!typed_product_) { error_ = "typed package product is missing"; return false; }
+    if (typed_product_->sealed()) return true;
+    const auto modules = typed_product_->modules();
+    const auto entry = std::find_if(modules.begin(), modules.end(), [&](const auto& module) {
+        return !module.external && module.canonical_path == entry_path_;
+    });
+    if (entry == modules.end() || !entry->analyzer) {
+        error_ = "typed package sealing requires its admitted entry module"; return false;
+    }
+    // Reserved modules enter through checked semantic edges rather than the
+    // application resolver's discovery queue. Seal the actual executable
+    // closure, including those owners, before assigning package membership.
+    auto graph = semantic::CheckedCompilationGraph::admit(*entry->analyzer, error_);
+    if (!graph) return false;
+    for (const auto& node : graph->nodes()) {
+        if (!node.definition_owner) continue; // The entry is already published.
+        auto* owner = const_cast<VJModule*>(node.definition_owner);
+        if (!owner->resolved_path || !owner->resolved_path[0]) {
+            error_ = "checked package closure contains an owner without a canonical path"; return false;
+        }
+        const bool published = node.external_executable_owner
+            ? typed_product_->publish_external_module(owner->resolved_path, owner)
+            : typed_product_->publish_module(owner->resolved_path, owner);
+        if (!published) {
+            error_ = typed_product_->error() ? typed_product_->error() : "checked closure publication failed";
+            return false;
+        }
+    }
+    if (typed_product_->seal(loader_, entry_path_)) return true;
+    error_ = typed_product_->error() ? typed_product_->error() : "typed package product sealing failed";
+    return false;
+}
+
 VJModule* PackageCompilationSession::definition_owner(
     std::string_view canonical_path) const noexcept {
     if (!admission_active_ && !admission_sealed_) return nullptr;
-    const auto found = definition_owner_index_.find(std::string(canonical_path));
+    const auto found = definition_owner_index_.find(canonical_path);
     return found == definition_owner_index_.end() ? nullptr : found->second;
 }
 
@@ -644,6 +682,30 @@ std::string export_index_key(std::size_t module_index, const char* name,
 
 } // namespace
 
+std::array<std::uint8_t, 32> checked_declaration_identity(
+    std::string_view canonical_module, std::string_view checked_context,
+    std::uint32_t kind, std::uint64_t source_offset) {
+    crypto_hash_sha256_state state{};
+    crypto_hash_sha256_init(&state);
+    const auto feed = [&](std::string_view bytes) {
+        std::array<unsigned char, 8> length{};
+        for (unsigned i = 0; i < 8; ++i)
+            length[i] = static_cast<unsigned char>(std::uint64_t(bytes.size()) >> (i * 8));
+        crypto_hash_sha256_update(&state, length.data(), length.size());
+        crypto_hash_sha256_update(&state, reinterpret_cast<const unsigned char*>(bytes.data()), bytes.size());
+    };
+    const auto number = [&](std::uint64_t value) {
+        std::array<char, 24> buffer{};
+        const auto result = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
+        feed(std::string_view(buffer.data(), static_cast<std::size_t>(result.ptr - buffer.data())));
+    };
+    feed("vj-checked-declaration/v2"); feed(canonical_module); feed(checked_context);
+    number(kind); number(source_offset);
+    std::array<std::uint8_t, 32> identity{};
+    crypto_hash_sha256_final(&state, identity.data());
+    return identity;
+}
+
 bool PackageTypedProduct::validate_body_summaries(const SemanticAnalyzer* analyzer) {
     if (!analyzer || !analyzer->analysis_complete || analyzer->has_errors) {
         error_ = "typed package product contains an unanalyzed semantic owner";
@@ -688,6 +750,9 @@ bool PackageTypedProduct::validate_body_summaries(const SemanticAnalyzer* analyz
                     declaration->as.export_decl->kind == EXPORT_DECLARATION
                     ? visit_decl(declaration->as.export_decl->as.decl.declaration)
                     : true;
+            case ASTDeclType::DECL_STRUCT:
+                return visit_decls(declaration->as.struct_decl.methods,
+                                   declaration->as.struct_decl.method_count);
             case ASTDeclType::DECL_IMPL:
                 return visit_decls(declaration->as.impl.methods, declaration->as.impl.method_count);
             case ASTDeclType::DECL_MODULE:
@@ -722,84 +787,381 @@ bool PackageTypedProduct::validate_body_summaries(const SemanticAnalyzer* analyz
     return true;
 }
 
-bool PackageTypedProduct::compute_identity() {
-    std::vector<const ModuleProduct*> ordered;
+bool PackageTypedProduct::compute_identity(VJModuleLoader* loader, std::string_view entry_path) {
+    VjResolutionInputs inputs;
+    if (entry_path.empty() || !module_loader_resolution_inputs(loader, inputs)) {
+        error_ = "typed closure identity requires admitted resolution inputs and an entry";
+        return false;
+    }
+    std::vector<std::size_t> ordered;
     ordered.reserve(modules_.size());
-    for (const auto& module : modules_) ordered.push_back(&module);
-    std::sort(ordered.begin(), ordered.end(), [](const auto* left, const auto* right) {
-        return left->canonical_path < right->canonical_path;
+    for (std::size_t index = 0; index < modules_.size(); ++index) ordered.push_back(index);
+    std::sort(ordered.begin(), ordered.end(), [&](auto left, auto right) {
+        return modules_[left].canonical_path < modules_[right].canonical_path;
     });
-
-    // This is a deterministic package-input identity, not an authentication
-    // token. Artifact authentication remains the semantic-pack envelope's
-    // responsibility until the typed product gains its versioned writer.
-    std::array<std::uint64_t, 4> lanes{
-        1469598103934665603ULL, 1099511628211ULL ^ 0x9e3779b97f4a7c15ULL,
-        1469598103934665603ULL ^ 0xd6e8feb86659fd93ULL,
-        1099511628211ULL ^ 0xa0761d6478bd642fULL};
-    const auto update = [&lanes](const unsigned char* bytes, std::size_t length) {
-        if (!bytes) return;
-        for (std::size_t index = 0; index < length; ++index) {
-            for (std::size_t lane = 0; lane < lanes.size(); ++lane) {
-                lanes[lane] ^= static_cast<std::uint64_t>(bytes[index]) + lane * 17U;
-                lanes[lane] *= 1099511628211ULL + lane * 2U;
-            }
+    std::vector<const VJModule*> context_owners;
+    context_owners.reserve(modules_.size());
+    for (const auto& module : modules_) {
+        if (!module.owner->resolved_path || module.canonical_path != module.owner->resolved_path) {
+            error_ = "typed module generation requires its exact canonical owner path";
+            return false;
         }
+        context_owners.push_back(module.owner);
+    }
+    std::vector<std::string> contexts;
+    if (!module_loader_checked_context_identities(loader, context_owners, contexts, error_)) return false;
+    // Length-delimited SHA256 input identities are compiler generation keys;
+    // they are not signatures or remote artifact authentication.
+    auto feed = [](crypto_hash_sha256_state& state, std::string_view bytes) {
+        std::array<unsigned char, 8> length{};
+        const auto count = static_cast<std::uint64_t>(bytes.size());
+        for (std::size_t index = 0; index < length.size(); ++index)
+            length[index] = static_cast<unsigned char>(count >> (index * 8));
+        crypto_hash_sha256_update(&state, length.data(), length.size());
+        crypto_hash_sha256_update(&state,
+            reinterpret_cast<const unsigned char*>(bytes.data()), bytes.size());
     };
-    const auto update_length = [&update](std::size_t length) {
-        std::uint64_t value = static_cast<std::uint64_t>(length);
-        unsigned char encoded[sizeof(value)]{};
-        for (std::size_t index = 0; index < sizeof(value); ++index)
-            encoded[index] = static_cast<unsigned char>(value >> (index * 8));
-        update(encoded, sizeof(encoded));
+    auto hex = [](const auto& digest) {
+        constexpr char alphabet[] = "0123456789abcdef";
+        std::string result;
+        result.reserve(digest.size() * 2);
+        for (const auto byte : digest) { result += alphabet[byte >> 4]; result += alphabet[byte & 15]; }
+        return result;
     };
-    static constexpr char domain[] = "vj-typed-package-product/v1";
-    update(reinterpret_cast<const unsigned char*>(domain), sizeof(domain) - 1);
-    for (const auto* module : ordered) {
-        const unsigned char separator = 0;
-        update(&separator, 1);
-        update_length(module->canonical_path.size());
-        update(reinterpret_cast<const unsigned char*>(module->canonical_path.data()),
-               module->canonical_path.size());
-        const unsigned char external = module->external ? 1 : 0;
-        update(&external, 1);
-        if (module->external) {
-            const char* interface_fingerprint = module->owner->interface_fingerprint;
-            const char* dependency_fingerprint = module->owner->dependency_interface_fingerprint;
-            if (interface_fingerprint) {
-                update_length(std::strlen(interface_fingerprint));
-                update(reinterpret_cast<const unsigned char*>(interface_fingerprint),
-                       std::strlen(interface_fingerprint));
-            } else {
-                update_length(0);
-            }
-            update(&separator, 1);
-            if (dependency_fingerprint) {
-                update_length(std::strlen(dependency_fingerprint));
-                update(reinterpret_cast<const unsigned char*>(dependency_fingerprint),
-                       std::strlen(dependency_fingerprint));
-            } else {
-                update_length(0);
-            }
-        } else if (module->owner->source && module->owner->source_length != 0) {
-            update_length(module->owner->source_length);
-            update(reinterpret_cast<const unsigned char*>(module->owner->source),
-                   module->owner->source_length);
+    auto contains = [](const std::filesystem::path& root, const std::filesystem::path& source) {
+        auto current = source.begin();
+        for (auto component = root.begin(); component != root.end(); ++component, ++current)
+            if (current == source.end() || *component != *current) return false;
+        return true;
+    };
+    crypto_hash_sha256_state closure_state{};
+    crypto_hash_sha256_init(&closure_state);
+    feed(closure_state, "vj-checked-input-closure/v2");
+    feed(closure_state, entry_path);
+    feed(closure_state, "manifests");
+    feed(closure_state, std::to_string(inputs.manifests.size()));
+    for (const auto& [root, manifest] : inputs.manifests) {
+        feed(closure_state, "manifest");
+        feed(closure_state, root);
+        feed(closure_state, manifest->source_path);
+        feed(closure_state, manifest->source_bytes);
+    }
+    feed(closure_state, "resolution-edges");
+    feed(closure_state, std::to_string(inputs.edges.size()));
+    for (const auto& edge : inputs.edges) {
+        feed(closure_state, "edge");
+        feed(closure_state, edge.project_root);
+        feed(closure_state, edge.importer);
+        feed(closure_state, edge.specifier);
+        feed(closure_state, edge.target);
+    }
+    std::map<std::string, PackageProduct> staged_by_location;
+    feed(closure_state, "modules");
+    feed(closure_state, std::to_string(ordered.size()));
+    for (const auto index : ordered) {
+        feed(closure_state, "module");
+        const auto& module = modules_[index];
+        feed(closure_state, module.canonical_path);
+        feed(closure_state, module.external ? "external" : "source");
+        if (module.external) {
+            feed(closure_state, module.owner->checked_context_identity ? module.owner->checked_context_identity : "");
+            feed(closure_state, module.owner->interface_fingerprint ? module.owner->interface_fingerprint : "");
+            feed(closure_state, module.owner->dependency_interface_fingerprint ? module.owner->dependency_interface_fingerprint : "");
         } else {
-            update_length(0);
+            feed(closure_state, std::string_view(module.owner->source ? module.owner->source : "",
+                                                module.owner->source ? module.owner->source_length : 0));
+        }
+        std::string root;
+        std::shared_ptr<const VjPackageManifest> nearest;
+        if (module.external) {
+            const auto* store = module.owner->checked_body_store;
+            const auto* manifest_path = module.owner->checked_manifest_identity;
+            const auto* manifest_digest = module.owner->checked_manifest_digest;
+            if (!store || !manifest_path || !manifest_digest) {
+                error_ = "external package namespace has no authenticated manifest witness"; return false;
+            }
+            nearest = store->manifest;
+            if (nearest) {
+                std::array<std::uint8_t, 32> digest{};
+                crypto_hash_sha256(digest.data(), reinterpret_cast<const unsigned char*>(nearest->source_bytes.data()),
+                                   nearest->source_bytes.size());
+                root = std::filesystem::path(nearest->source_path).parent_path().string();
+                if (nearest->source_path != manifest_path || hex(digest) != manifest_digest ||
+                    root.empty() || !contains(root, module.canonical_path)) {
+                    error_ = "external package namespace changes its authenticated manifest witness"; return false;
+                }
+            } else if (manifest_path[0] || manifest_digest[0]) {
+                error_ = "external package namespace lost its authenticated manifest snapshot"; return false;
+            }
+        } else {
+            for (const auto& [candidate, manifest] : inputs.manifests) {
+                if (candidate.size() > root.size() && contains(candidate, module.canonical_path)) {
+                    root = candidate;
+                    nearest = manifest;
+                }
+            }
+        }
+        const bool named = nearest && !nearest->name.empty();
+        // Reserved concrete providers retain their linked namespace. Named
+        // declared dependencies also publish construction declarations below.
+        if (module.external && !named) continue;
+        const auto location = named ? root : module.canonical_path;
+        const auto key = std::string(named ? "manifest:" : "source:") + location;
+        auto [found, inserted] = staged_by_location.try_emplace(key);
+        auto& package = found->second;
+        if (inserted) {
+            package.canonical_location = location;
+            if (named) {
+                package.name = nearest->name;
+                package.version = nearest->version;
+                package.manifest = nearest;
+            }
+        }
+        package.modules.push_back(index);
+    }
+    if (staged_by_location.empty()) {
+        error_ = "typed closure has no local source package";
+        return false;
+    }
+    std::array<std::uint8_t, 32> closure_identity{};
+    crypto_hash_sha256_final(&closure_state, closure_identity.data());
+    std::vector<PackageProduct> staged;
+    std::vector<std::size_t> assignments(modules_.size(), std::numeric_limits<std::size_t>::max());
+    staged.reserve(staged_by_location.size());
+    for (auto& [key, package] : staged_by_location) {
+        crypto_hash_sha256_state package_state{};
+        crypto_hash_sha256_init(&package_state);
+        // A package identity is an owner identity, not merely an install
+        // location. Source packages bind their own source snapshots in a
+        // canonical path order. Authenticated external packages retain their
+        // manifest namespace so independently built providers can compose;
+        // importer-specific checked context generations must not enter this
+        // identity because they describe incoming context, not the owner.
+        const bool manifest_namespace = package.manifest && !package.name.empty();
+        const bool authenticated_external = manifest_namespace || std::any_of(
+            package.modules.begin(), package.modules.end(),
+            [&](const auto index) { return modules_[index].external; });
+        feed(package_state, "vj-checked-package-namespace/v3");
+        // External providers (including the reserved std modules, which have
+        // no vj.json) are portable namespaces. Their physical installation
+        // root is only a loader location and must not alter linked identities.
+        // A named manifest package is one namespace even when an importer
+        // materializes only an exported module subset; checked module
+        // generations remain freshness/authentication facts below. Reserved
+        // providers without a manifest still derive their namespace from
+        // authenticated module generations and interface fingerprints.
+        if (authenticated_external) {
+            if (manifest_namespace) {
+                // Do not hash package.modules here: an importer may retain
+                // only a public export while the provider contains private or
+                // entry-only modules. Manifest name/version/bytes below are
+                // the stable namespace authority.
+                feed(package_state, "manifest-namespace");
+            } else {
+                feed(package_state, "external-namespace");
+                auto namespace_modules = package.modules;
+                std::sort(namespace_modules.begin(), namespace_modules.end(), [&](const auto left, const auto right) {
+                    return modules_[left].owner->checked_context_identity <
+                        modules_[right].owner->checked_context_identity;
+                });
+                feed(package_state, std::to_string(namespace_modules.size()));
+                for (const auto index : namespace_modules) {
+                    const auto& module = modules_[index];
+                    feed(package_state, module.owner->checked_context_identity
+                        ? module.owner->checked_context_identity : "");
+                    feed(package_state, module.owner->interface_fingerprint
+                        ? module.owner->interface_fingerprint : "");
+                    feed(package_state, module.owner->dependency_interface_fingerprint
+                        ? module.owner->dependency_interface_fingerprint : "");
+                }
+            }
+        } else {
+            feed(package_state, key);
+        }
+        feed(package_state, package.name);
+        feed(package_state, package.version);
+        feed(package_state,package.manifest?package.manifest->source_bytes:std::string_view{});
+        auto package_modules = package.modules;
+        std::sort(package_modules.begin(), package_modules.end(), [&](const auto left, const auto right) {
+            return modules_[left].canonical_path < modules_[right].canonical_path;
+        });
+        if (!authenticated_external) {
+            feed(package_state, std::to_string(package_modules.size()));
+            for (const auto index : package_modules) {
+                const auto& module = modules_[index];
+                feed(package_state, module.canonical_path);
+                feed(package_state, "source");
+                feed(package_state, std::string_view(module.owner->source ? module.owner->source : "",
+                                                     module.owner->source ? module.owner->source_length : 0));
+                assignments[index] = staged.size();
+            }
+            std::unordered_set<std::string> owned_paths;
+            for (const auto index : package_modules) owned_paths.insert(modules_[index].canonical_path);
+            std::vector<const VjResolutionEdge*> outgoing;
+            for (const auto& edge : inputs.edges)
+                if (owned_paths.contains(edge.importer)) outgoing.push_back(&edge);
+            std::sort(outgoing.begin(), outgoing.end(), [](const auto* left, const auto* right) {
+                return std::tie(left->importer,left->specifier,left->target) <
+                    std::tie(right->importer,right->specifier,right->target);
+            });
+            feed(package_state, "outgoing-dependencies");
+            feed(package_state, std::to_string(outgoing.size()));
+            for (const auto* edge : outgoing) {
+                feed(package_state, edge->importer);
+                feed(package_state, edge->specifier);
+                feed(package_state, edge->target);
+                const auto dependency = std::find_if(modules_.begin(), modules_.end(),
+                    [&](const auto& module) { return module.canonical_path == edge->target; });
+                if (dependency == modules_.end()) {
+                    error_ = "typed package identity has an unresolved outgoing dependency";
+                    return false;
+                }
+                feed(package_state, dependency->external ? "external" : "source");
+                if (dependency->external) {
+                    feed(package_state, dependency->owner->checked_context_identity
+                        ? dependency->owner->checked_context_identity : "");
+                    feed(package_state, dependency->owner->interface_fingerprint
+                        ? dependency->owner->interface_fingerprint : "");
+                    feed(package_state, dependency->owner->dependency_interface_fingerprint
+                        ? dependency->owner->dependency_interface_fingerprint : "");
+                } else {
+                    feed(package_state, std::string_view(dependency->owner->source ? dependency->owner->source : "",
+                                                         dependency->owner->source ? dependency->owner->source_length : 0));
+                }
+            }
+        } else {
+            for (const auto index : package_modules) assignments[index] = staged.size();
+        }
+        crypto_hash_sha256_final(&package_state, package.identity.data());
+        package.identity_hex = hex(package.identity);
+        if (std::any_of(staged.begin(), staged.end(), [&](const auto& prior) {
+                return prior.identity == package.identity;
+            })) {
+            error_ = "typed package identity collides across distinct package namespaces";
+            return false;
+        }
+        staged.push_back(std::move(package));
+    }
+    std::vector<DeclarationProduct> declarations;
+    std::unordered_map<const ASTDecl*, std::size_t> declaration_index;
+    std::set<std::array<std::uint8_t, 32>> declaration_keys;
+    for (const auto module_index : ordered) {
+        const auto& module = modules_[module_index];
+        if (module.external) {
+            const auto* store = module.owner->checked_body_store;
+            if (!store) continue; // Concrete installed owners need no template inventory.
+            if (assignments[module_index] >= staged.size()) continue;
+            if (!store->bindings) {
+                error_ = "external declaration inventory has no admitted bindings"; return false;
+            }
+            std::vector<const ASTDecl*> pointers(store->catalogue.declarations.size());
+            std::vector<const Symbol*> symbols(pointers.size());
+            for (const auto& [pointer, ref] : store->declarations) {
+                if (!pointer || ref.empty() || ref.value > pointers.size() || pointers[ref.value-1]) {
+                    error_ = "external declaration inventory has ambiguous membership"; return false;
+                }
+                pointers[ref.value-1] = pointer;
+            }
+            for (const auto& [symbol, ref] : store->symbols) {
+                if (!symbol || ref.empty() || ref.value > store->catalogue.symbols.size()) {
+                    error_ = "external declaration inventory has invalid symbol membership"; return false;
+                }
+                const auto& s = store->catalogue.symbols[ref.value-1];
+                if (s.declaration.empty() || !symbol->declaration) continue;
+                const auto i = s.declaration.value-1;
+                if (i >= pointers.size() || pointers[i] != symbol->declaration ||
+                    symbol->definition_owner != module.owner || symbols[i]) {
+                    error_ = "external declaration inventory changes its canonical binding"; return false;
+                }
+                symbols[i] = symbol;
+            }
+            for (std::size_t i=0; i<pointers.size(); ++i) {
+                if (!pointers[i] || !symbols[i]) continue;
+                const auto& row = store->catalogue.declarations[i];
+                const auto path = store->bindings->module_paths.find(row.module);
+                if (path == store->bindings->module_paths.end()) {
+                    error_ = "external declaration inventory has no admitted module path"; return false;
+                }
+                if (path->second != module.canonical_path) continue;
+                std::string generation;
+                constexpr char digits[] = "0123456789abcdef";
+                for (const auto byte : row.generation) {generation += digits[byte>>4]; generation += digits[byte&15];}
+                if (generation != contexts[module_index] || row.kind != static_cast<std::uint32_t>(pointers[i]->type) ||
+                    row.signature.empty() || row.signature.value > store->bindings->types.size() ||
+                    store->bindings->types[row.signature.value-1] != symbols[i]->type ||
+                    declaration_index.contains(pointers[i]) || !declaration_keys.insert(row.identity).second) {
+                    error_ = "external declaration inventory changes its admitted generation or signature"; return false;
+                }
+                const auto parent = row.enclosing.empty() ? nullptr : pointers[row.enclosing.value-1];
+                DeclarationProduct record{pointers[i],parent,module_index,assignments[module_index],row.identity,symbols[i]};
+                const auto index=declarations.size();declaration_index.emplace(pointers[i],index);declarations.push_back(record);
+                auto& package=staged[record.package_index];package.declarations.push_back(index);
+                if (pointers[i]->type==ASTDeclType::DECL_VARIABLE) package.global_declarations.push_back(index);
+            }
+            continue;
+        }
+        const auto* program = module.analyzer->checked_module_program;
+        if (!program || program != module.owner->ast ||
+            assignments[module_index] >= staged.size() ||
+            (program->decl_count && !program->declarations)) {
+            error_ = "declaration construction requires its exact checked module program"; return false;
+        }
+        struct Pending { const ASTDecl* declaration; const ASTDecl* enclosing; };
+        std::vector<Pending> pending;
+        const auto append = [&](ASTDecl* const* children, std::size_t count, const ASTDecl* enclosing) {
+            if (count && !children) return false;
+            for (std::size_t i=count;i>0;--i) pending.push_back({children[i-1],enclosing});
+            return true;
+        };
+        if (!append(program->declarations,program->decl_count,nullptr)) return false;
+        while (!pending.empty()) {
+            const auto item=pending.back();pending.pop_back();
+            const auto* declaration=item.declaration;
+            if (!declaration || declaration_index.contains(declaration)) {
+                error_ = "declaration construction has a null or repeated canonical owner"; return false;
+            }
+            DeclarationProduct record{declaration,item.enclosing,module_index,assignments[module_index]};
+            if (const auto* checked=module.analyzer->declarations.find(declaration)) record.canonical_binding=checked->symbol;
+            record.identity = checked_declaration_identity(module.canonical_path, contexts[module_index],
+                static_cast<std::uint32_t>(declaration->type), declaration->location.offset);
+            if (!declaration_keys.insert(record.identity).second) {
+                error_ = "declaration construction repeats a generation-bound identity"; return false;
+            }
+            const auto index=declarations.size();
+            declaration_index.emplace(declaration,index);declarations.push_back(record);
+            auto& package=staged[record.package_index];package.declarations.push_back(index);
+            if (declaration->type==ASTDeclType::DECL_VARIABLE) package.global_declarations.push_back(index);
+            bool valid=true;
+            switch (declaration->type) {
+                case ASTDeclType::DECL_STRUCT:
+                    valid=append(declaration->as.struct_decl.methods,declaration->as.struct_decl.method_count,declaration);break;
+                case ASTDeclType::DECL_IMPL:
+                    valid=append(declaration->as.impl.methods,declaration->as.impl.method_count,declaration);break;
+                case ASTDeclType::DECL_MODULE:
+                    valid=append(declaration->as.module.declarations,declaration->as.module.decl_count,declaration);break;
+                case ASTDeclType::DECL_EXPORT:
+                    valid=declaration->as.export_decl!=nullptr;
+                    if (valid && declaration->as.export_decl->kind==EXPORT_DECLARATION)
+                        pending.push_back({declaration->as.export_decl->as.decl.declaration,item.enclosing});
+                    break;
+                default:break;
+            }
+            if (!valid) {
+                error_ = "declaration construction has malformed nested declaration storage"; return false;
+            }
         }
     }
-    for (std::size_t lane = 0; lane < lanes.size(); ++lane) {
-        for (std::size_t byte = 0; byte < sizeof(std::uint64_t); ++byte)
-            identity_[lane * sizeof(std::uint64_t) + byte] =
-                static_cast<std::uint8_t>(lanes[lane] >> (byte * 8));
+    auto closure_hex = hex(closure_identity);
+    // All allocations complete before publishing the catalog and back-links.
+    declarations_=std::move(declarations);
+    declaration_index_=std::move(declaration_index);
+    packages_ = std::move(staged);
+    for (std::size_t index = 0; index < modules_.size(); ++index) {
+        modules_[index].package_index = assignments[index];
+        modules_[index].checked_context_identity = std::move(contexts[index]);
     }
-    identity_hex_.assign(64, '0');
-    static constexpr char hex[] = "0123456789abcdef";
-    for (std::size_t index = 0; index < identity_.size(); ++index) {
-        identity_hex_[index * 2] = hex[identity_[index] >> 4];
-        identity_hex_[index * 2 + 1] = hex[identity_[index] & 0x0f];
-    }
+    identity_ = closure_identity;
+    identity_hex_ = std::move(closure_hex);
     return true;
 }
 
@@ -1050,6 +1412,53 @@ void PackageCompilationSession::index_export_record(std::size_t record_index) {
     }
 }
 
+bool PackageCompilationSession::admit_checked_provider(const char* canonical_path) {
+    VjResolutionInputs inputs;
+    if (!module_loader_resolution_inputs(loader_, inputs)) return false;
+    const auto owner = [&](const std::string& path) {
+        std::string nearest;
+        for (const auto& [root, manifest] : inputs.manifests) {
+            const auto relative = std::filesystem::path(path).lexically_relative(root);
+            if (!relative.empty() && *relative.begin() != ".." && root.size() > nearest.size()) nearest = root;
+        }
+        return nearest;
+    };
+    const auto root = owner(canonical_path);
+    if (root.empty() || root == owner(entry_path_)) return true;
+    const auto& manifest = *inputs.manifests.at(root);
+    if (manifest.checked_interface.empty()) return true;
+    const auto prior = checked_provider_roots_.find(root);
+    if (prior != checked_provider_roots_.end()) {
+        if (prior->second && module_is_authenticated_executable_owner(
+                module_loader_get_cached(loader_, canonical_path))) return true;
+        error_ = "Declared checked provider rejected before execution: " + root;
+        admission_failed_ = true;
+        return false;
+    }
+    checked_provider_roots_.emplace(root, false);
+    std::string interface_path, program_path;
+    if (checked_provider_fingerprint_.empty() ||
+        !vj_package_checked_paths(root, manifest, interface_path, program_path) ||
+        !module_semantic_pack_load_for_entry(loader_, semantic_type_context(), interface_path.c_str(),
+            checked_provider_fingerprint_.c_str(), canonical_path, nullptr,
+            root.c_str(), program_path.c_str()) ||
+        !module_is_authenticated_executable_owner(module_loader_get_cached(loader_, canonical_path))) {
+        error_ = "Declared checked provider rejected before execution: " + root;
+        admission_failed_ = true;
+        return false;
+    }
+    checked_provider_roots_[root] = true;
+    if (startup_trace_event_) {
+        unsigned char digest[crypto_hash_sha256_BYTES];
+        crypto_hash_sha256(digest, reinterpret_cast<const unsigned char*>(root.data()), root.size());
+        constexpr char hex[] = "0123456789abcdef";
+        std::string phase = "cpp.package.checked-provider.admitted.";
+        for (const auto byte : digest) { phase += hex[byte >> 4]; phase += hex[byte & 15]; }
+        startup_trace_event_(startup_trace_context_, phase.c_str(), 0.0);
+    }
+    return true;
+}
+
 bool PackageCompilationSession::visit_imports(std::size_t module_index) {
     if (module_index >= modules_.size() || !modules_[module_index].program) {
         error_ = "Package discovery encountered an invalid module index";
@@ -1058,7 +1467,6 @@ bool PackageCompilationSession::visit_imports(std::size_t module_index) {
     const std::string importer_path = modules_[module_index].canonical_path;
     ASTProgram* program = modules_[module_index].program;
     VJModuleLoader* resolver = discovery_loader_ ? discovery_loader_ : loader_;
-    const std::size_t import_count = program->import_count;
     modules_[module_index].import_begin = imports_.size();
     modules_[module_index].import_count = 0;
 
@@ -1080,6 +1488,7 @@ bool PackageCompilationSession::visit_imports(std::size_t module_index) {
                 error_ = "Package discovery has no module loader";
                 return false;
             }
+            if (!admit_checked_provider(canonical)) return false;
             const bool previous_parse_only = resolver->parse_only;
             resolver->parse_only = true;
             VJModule* imported = module_loader_load(resolver, path.c_str(), importer_path.c_str());
@@ -1095,24 +1504,20 @@ bool PackageCompilationSession::visit_imports(std::size_t module_index) {
         return true;
     };
 
-    for (std::size_t index = 0; index < import_count; ++index) {
-        const VJImportDecl* import = program->imports[index];
-        if (!import || !import->module_path || import->module_path_length == 0) continue;
-        // Installed standard-library and intrinsic providers already have an
-        // authenticated owner (semantic pack or host registry). They are not
-        // application package nodes and must not be reparsed into the source
-        // cache during package discovery.
-        const bool is_std_import = import->module_path_length >= 4 &&
-            std::memcmp(import->module_path, "std.", 4) == 0;
-        const bool is_intrinsic_import = import->module_path_length >= 10 &&
-            std::memcmp(import->module_path, "intrinsic.", 10) == 0;
-        if (is_std_import || is_intrinsic_import) continue;
-        std::size_t imported_index = modules_.size();
-        if (!ensure_module(import->module_path, import->module_path_length, &imported_index)) {
-            return false;
-        }
-        std::string spelling(import->module_path, import->module_path_length);
-        imports_.push_back(ImportEdge{module_index, imported_index, std::move(spelling)});
+    for (std::size_t index=0;index<program->decl_count;++index) {
+        const auto* declaration=program->declarations[index];
+        if (!declaration) {error_="Package discovery encountered a null declaration";return false;}
+        std::size_t length=0;
+        const char* spelling=semantic_static_module_specifier(*declaration,length);
+        if (!spelling || !length) continue;
+        // Reserved providers already have an authenticated semantic/host owner.
+        // Every application static edge, including re-exports, belongs to the
+        // same package discovery and declaration-index transaction.
+        const std::string_view path(spelling,length);
+        if (path.starts_with("std.") || path.starts_with("intrinsic.")) continue;
+        std::size_t imported_index=modules_.size();
+        if (!ensure_module(spelling,length,&imported_index)) return false;
+        imports_.push_back(ImportEdge{module_index,imported_index,std::string(path)});
         ++modules_[module_index].import_count;
     }
 
@@ -1127,6 +1532,7 @@ bool PackageCompilationSession::discover(const char* entry_path, ASTProgram* ent
         return false;
     }
     modules_.clear();
+    checked_provider_roots_.clear();
     module_index_.clear();
     import_path_index_.clear();
     admitted_module_index_.clear();
@@ -1165,7 +1571,9 @@ bool PackageCompilationSession::discover(const char* entry_path, ASTProgram* ent
     char canonical[1024] = {};
     if (!module_loader_resolve_canonical_path(loader_, entry_path, nullptr, canonical,
                                               sizeof(canonical))) {
-        std::snprintf(canonical, sizeof(canonical), "%s", entry_path);
+        error_ = "Package discovery rejected the source entry identity";
+        restore_loader_policy();
+        return false;
     }
     entry_path_ = canonical;
     if (!add_module(canonical, entry_program, nullptr)) {
@@ -1267,12 +1675,12 @@ bool PackageCompilationSession::index_reexports() {
                 const std::size_t source_module =
                     source_entry == module_index_.end() ? modules_.size() : source_entry->second;
                 if (source_module == modules_.size()) {
-                    // Re-export source discovery remains owned by the
-                    // canonical module loader until its package dependency
-                    // edge is represented in the session graph. Keep this
-                    // index optional rather than changing loader ownership.
-                    continue;
+                    const std::string_view spelling(source_path,source_length);
+                    if (spelling.starts_with("std.") || spelling.starts_with("intrinsic.")) continue;
+                    error_="Package re-export source is outside its discovered static graph";
+                    return false;
                 }
+
                 if (export_decl->kind == EXPORT_NAMED) {
                     for (std::size_t spec_index = 0;
                          spec_index < export_decl->as.named.specifier_count; ++spec_index) {

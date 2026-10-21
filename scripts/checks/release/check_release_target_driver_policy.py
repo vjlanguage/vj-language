@@ -86,7 +86,7 @@ def main() -> int:
         main_exe_slice = extract_slice(
             build_text,
             'const exe = b.addExecutable(.{',
-            'const vj_debug_backend = b.addLibrary(.{',
+            'const product = host_link.finish(b, exe, host_tools, host_sanitizers);',
             "main executable",
         )
         release_wrapper_slice = (repo_root / "build/release.zig").read_text(
@@ -157,7 +157,8 @@ def main() -> int:
     for wrapper, target in required_make_wrappers:
         print(f"required_make_wrapper={wrapper}->{target}")
         wrapper_pattern = re.compile(
-            rf"^{re.escape(wrapper)}:\n(?:\t[^\n]*\n)*\t@(?:\$\(ZIG\)|zig) build {re.escape(target)}$",
+            rf"^{re.escape(wrapper)}:\n(?:\t[^\n]*\n)*\t@(?:\$\(ZIG\)|zig) build {re.escape(target)}$|"
+            rf"^{re.escape(wrapper)}:\n(?:\t[^\n]*\n)*\t@\$\(VJ_BUILD\) {re.escape(target)}$",
             re.MULTILINE,
         )
         if not wrapper_pattern.search(makefile_text):

@@ -1,9 +1,9 @@
 import { sqliteProfileRequest, sqliteProfileArguments, qualifySqliteProfile, prepareSqliteFixture } from "./sqlite_profile_contract.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { ClientLoadDiagnostics } from "./client_load_diagnostics.mjs";
-import { accessSync, mkdirSync, readFileSync } from "node:fs";
+import { accessSync, constants as fsConstants, mkdirSync, readFileSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import http from "node:http";
@@ -98,13 +98,6 @@ const arrayFastPathAb = process.env.BENCHMARK_ARRAY_FAST_PATH_AB === "1";
 const midTierAb = process.env.BENCHMARK_MID_TIER_AB === "1";
 const nodeDatabaseAb = process.env.BENCHMARK_NODE_DB_AB === "1";
 const benchmarkLane = process.env.BENCHMARK_VJBLOG_LANE ?? "default";
-// Persist the runtime tier policy in every report.  The policy is part of the
-// measured product configuration, not an implicit shell detail that readers
-// should have to reconstruct from an external command.
-const componentTierPolicy = process.env.VJ_COMPONENT_TIER_POLICY ?? "full";
-if (!["full", "typed-slot", "native-baseline", "tiered-jit", "trace"].includes(componentTierPolicy)) {
-  throw new Error("VJ_COMPONENT_TIER_POLICY must be full, typed-slot, native-baseline, tiered-jit, or trace");
-}
 const sqliteProfile = sqliteProfileRequest(process.env.BENCHMARK_SQLITE_PROFILE);
 sqliteProfileArguments(sqliteProfile, benchmarkLane, app);
 const expectedVjSqliteConnections = process.env.BENCHMARK_EXPECTED_VJ_SQLITE_CONNECTIONS === undefined
@@ -145,6 +138,12 @@ const arrayFastPathClosures = process.env.BENCHMARK_ARRAY_FAST_PATH_CLOSURES ?? 
 // them opt-in so performance measurements do not include diagnostic file I/O;
 // set BENCHMARK_TIER_TRACE=1 when collecting compiler evidence.
 const captureTierTrace = process.env.BENCHMARK_TIER_TRACE === "1";
+// Cost profiles are emitted once at process shutdown.  They retain tier
+// publication counters without writing diagnostic events on the measured
+// request path, so an opt-in profile can authenticate trace performance rows
+// without turning the benchmark into an instrumented file-I/O run.
+const tierCostProfileRoot = process.env.BENCHMARK_TIER_COST_PROFILE_ROOT
+  ? resolve(process.env.BENCHMARK_TIER_COST_PROFILE_ROOT) : null;
 // The ordinary comparison must validate the same deterministic application
 // state, response bodies, and headers for both runtimes.
 const populatedFixture = process.env.BENCHMARK_POPULATED_FIXTURE !== "0";
@@ -157,6 +156,20 @@ if (configuredRunRoot && process.env.BENCHMARK_RUN_ROOT_PARENT) {
   throw new Error("Select a configured run root or a fresh run-root parent");
 }
 const promotionDrainMs = Number(process.env.BENCHMARK_PROMOTION_DRAIN_MS ?? 0);
+// Optional promotion settling window between route qualification and the
+// measured load.  This keeps promoted steady-state separate from source cold
+// and ordinary artifact-start measurements; the wait is excluded from load
+// throughput, latency, CPU, and response timing.
+const promotionPreloadMs = Number(process.env.BENCHMARK_PROMOTION_PRELOAD_MS ?? 0);
+const tracePerformanceRequested = process.env.BENCHMARK_TRACE_PERFORMANCE === "1";
+const diagnosticAdmission = Boolean(tierCostProfileRoot);
+const validatedPromotionPreload = process.env.BENCHMARK_VALIDATED_PROMOTION_PRELOAD === "1";
+if (tracePerformanceRequested && !tierCostProfileRoot) {
+  throw new Error("BENCHMARK_TRACE_PERFORMANCE requires BENCHMARK_TIER_COST_PROFILE_ROOT");
+}
+if (tracePerformanceRequested && benchmarkLane === "node-equivalent") {
+  throw new Error("BENCHMARK_TRACE_PERFORMANCE requires a VJ source, program, or aot lane");
+}
 const inlineAbSeed = Number(process.env.BENCHMARK_INLINE_AB_SEED ?? 20260828);
 if ([compareNode, inlineAb, functionBridgeAb, nativeForwardingAb, wideCallsAb, closuresAb, arrayFastPathAb, midTierAb, nodeDatabaseAb].filter(Boolean).length > 1) {
   throw new Error("Select only one baseline A/B feature per benchmark run");
@@ -199,7 +212,10 @@ function inspectAotArtifact(path) {
   }
   const version = bytes.readUInt32LE(4);
   const flags = bytes.readUInt32LE(8);
-  if (![11, 13].includes(version) || (flags & 1) !== 1) {
+  // Keep this admission check aligned with include/vj/checked_artifact_format.hpp.
+  // Version 23 is the current complete-unit/root-initialization package; older
+  // versions are historical formats and cannot establish current AOT evidence.
+  if (version !== 23 || (flags & 1) !== 1) {
     throw new Error(`AOT artifact is not an authenticated AOT package: ${path}`);
   }
   return {
@@ -222,7 +238,8 @@ const vjBuildInfo = JSON.parse(execFileSync(vjBinary, ["build-info"], {
 // remain supported without a wrapper.
 const schemaMigrationCommand = (() => {
   try {
-    accessSync(schemaMigrator, 1);
+    accessSync(schemaMigrator, fsConstants.X_OK);
+    if ((statSync(schemaMigrator).mode & 0o111) === 0) throw new Error("schema migrator is not executable");
     return { executable: schemaMigrator, args: [] };
   } catch {
     return { executable: vjBinary, args: ["run", schemaMigrator] };
@@ -513,13 +530,14 @@ function abOrder(pair) {
   return (state >>> 0) % 2 === 0 ? modes : modes.reverse();
 }
 
-async function readBaselineTrace(tracePath) {
+async function readBaselineTrace(tracePath, expectedProcessId = null) {
   if (!tracePath) return null;
   try {
     const events = (await readFile(tracePath, "utf8"))
       .split("\n")
       .filter(Boolean)
       .map(line => JSON.parse(line));
+    if (events.length === 0) return null;
     const eventCounts = {};
     let totalCompileMs = 0;
     let midTierCompileMs = 0;
@@ -551,6 +569,11 @@ async function readBaselineTrace(tracePath) {
       }
       if (event.event === "deoptimized") deoptCount += 1;
     }
+    if (expectedProcessId != null &&
+        (tracePids.size === 0 || [...tracePids].some(pid => pid !== Number(expectedProcessId)) ||
+         events.some(event => Number(event.trace_pid) !== Number(expectedProcessId)))) {
+      return null;
+    }
     return {
       eventCounts,
       totalCompileMs,
@@ -559,6 +582,37 @@ async function readBaselineTrace(tracePath) {
       tracePids: [...tracePids],
       traceGenerations: [...traceGenerations],
       events,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function readTierCostProfile(profilePath, processId) {
+  if (!profilePath) return null;
+  try {
+    const records = (await readFile(profilePath, "utf8"))
+      .split("\n")
+      .filter(Boolean)
+      .map(line => JSON.parse(line));
+    if (records.length !== 1) return null;
+    const record = records[0];
+    if (Number(record.processId) !== Number(processId) || record.schema !== "vj-component-cost/v5") return null;
+    const execution = record.execution ?? {};
+    const attempts = execution.rootedNativeEntryAttempts ?? {};
+    return {
+      path: profilePath,
+      processId: Number(record.processId),
+      schema: record.schema ?? null,
+      performanceScoresExcluded: record.performanceScoresExcluded === true,
+      measurementMode: record.measurementMode ?? null,
+      clockReads: Number(record.clockReads ?? 0),
+      nativeRuns: Number(execution.nativeRuns ?? 0),
+      jitEntryAttempts: Number(attempts.jit ?? 0),
+      traceInstructions: Number(execution.nativeTraceCompletedInstructions ?? 0),
+      deoptCount: Object.prototype.hasOwnProperty.call(execution, "nativeDeoptCount")
+        ? Number(execution.nativeDeoptCount) : null,
+      recordCount: records.length,
     };
   } catch {
     return null;
@@ -690,10 +744,25 @@ function responseContractEntries(responseBodies, paths) {
       }
       return pairs;
     }, []).sort((left, right) => left[0].localeCompare(right[0]) || left[1].localeCompare(right[1]));
+    let contractBody = entry.body;
+    if (path === "/health") {
+      try {
+        const health = JSON.parse(entry.body);
+        const runtimeRoot = "<runtime-root>";
+        if (health?.app && health?.database && typeof health.app.root_dir === "string" &&
+            typeof health.database.url === "string") {
+          health.app.root_dir = runtimeRoot;
+          health.database.url = `sqlite:${runtimeRoot}/data/vjblog.db`;
+          contractBody = JSON.stringify(health);
+        }
+      } catch {
+        // Readiness validation already owns malformed health bodies.
+      }
+    }
     return {
       path,
       status: entry.status,
-      bodySha256: createHash("sha256").update(entry.body).digest("hex"),
+      bodySha256: createHash("sha256").update(contractBody).digest("hex"),
       headers,
     };
   }).sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
@@ -766,6 +835,13 @@ async function runRound(round, runRoot, options = {}) {
   const baselineTracePath = captureTierTrace
     ? resolve(runRoot, `${runtimeLabel}-${round}.baseline.jsonl`)
     : null;
+  const tierCostProfilePath = tierCostProfileRoot && roundLane !== "node-equivalent"
+    ? resolve(tierCostProfileRoot, `${runtimeLabel}-c${concurrency}-r${round}.jsonl`)
+    : null;
+  if (tierCostProfilePath) {
+    await mkdir(dirname(tierCostProfilePath), { recursive: true });
+    await writeFile(tierCostProfilePath, "");
+  }
   const startupTracePath = captureStartupTrace
     ? resolve(runRoot, `${runtimeLabel}-${round}.startup.jsonl`)
     : null;
@@ -784,8 +860,11 @@ async function runRound(round, runRoot, options = {}) {
   const parentStartedUnixUs = Date.now() * 1000;
   const programArtifact = options.programArtifact ?? null;
   const aotArtifact = options.aotArtifact ?? null;
-  const [command, arguments_] = roundLane === "program" || roundLane === "aot"
-    ? [vjBinary, ["run", roundLane === "aot" ? aotArtifact : programArtifact]]
+  const artifactRunArguments = roundLane === "program" || roundLane === "aot"
+    ? ["run", ...(sqliteProfile === null ? [] : [`--sqlite-profile=${sqliteProfile}`]), roundLane === "aot" ? aotArtifact : programArtifact]
+    : null;
+  const [command, arguments_] = artifactRunArguments
+    ? [vjBinary, artifactRunArguments]
     : roundLane === "linked"
     ? [vjBinary, ["run", linkedApiArtifact]]
     : roundLane === "prepared"
@@ -815,6 +894,30 @@ async function runRound(round, runRoot, options = {}) {
       ...(roundLane === "node-equivalent" ? {
         VJBLOG_NODE_DB_MODE: selectedNodeDatabaseMode,
         VJBLOG_SQLITE_PROFILE: sqliteProfile ?? "rollback-full",
+      } : {
+        // Source lanes receive the profile through the ordinary CLI option;
+        // checked-program and AOT lanes receive no source CLI options, so the
+        // same package-owned profile must cross their artifact environment
+        // boundary explicitly. Without this, artifact provider comparisons
+        // silently fall back to rollback-full.
+        VJBLOG_SQLITE_PROFILE: sqliteProfile ?? "rollback-full",
+      }),
+      ...(roundLane !== "node-equivalent" ? {
+        VJBLOG_SQLITE_DIAGNOSTIC: "1",
+      } : {}),
+      ...((tracePerformanceRequested || validatedPromotionPreload) && roundLane !== "node-equivalent" ? {
+        VJ_VM_MID_TIER: "1",
+      } : {}),
+      ...(tierCostProfilePath ? {
+        ...(tracePerformanceRequested && !captureTierTrace
+          ? {
+            VJ_COMPONENT_COST_PROFILE_FILE: tierCostProfilePath,
+            VJ_COMPONENT_TIER_COUNTER_ONLY: "1",
+          }
+          : { VJ_COMPONENT_COST_PROFILE_FILE: tierCostProfilePath }),
+      } : {}),
+      ...(process.env.BENCHMARK_VALUE_FLOW_PROFILE_FILE ? {
+        VJ_CPP_VALUE_FLOW_PROFILE_FILE: resolve(process.env.BENCHMARK_VALUE_FLOW_PROFILE_FILE),
       } : {}),
       VJBLOG_REQUEST_LOG: process.env.VJBLOG_REQUEST_LOG ?? "0",
       // Permit an explicit baseline-tier control run without changing the
@@ -994,6 +1097,47 @@ async function runRound(round, runRoot, options = {}) {
     }
     const timeToAllPathsReadyMs = elapsedMs(started);
     const allPathsResources = observeResources("allPathsReady", timeToAllPathsReadyMs);
+    // Promotion preload is real validated product traffic, not a passive sleep.
+    // Both VJ and the Node control execute the same warmup sequence. A VJ-only
+    // warmup would measure a different thermal state and cannot establish a
+    // promoted-runtime comparison.
+    // Mutation workloads use the same authenticated, persisted request
+    // contract as the measured phase.  They must participate in promotion
+    // warmup so a representative PATCH workload can be measured after the
+    // runtime publishes native/JIT tiers.
+    const promotionWarmupRequired = promotionPreloadMs > 0 &&
+      (options.midTier === "1" || tracePerformanceRequested || validatedPromotionPreload);
+    let promotionWarmupRequests = 0;
+    if (promotionWarmupRequired) {
+      const preloadStartedAt = Date.now();
+      const warmupBatches = Math.max(1, Math.min(16, Math.ceil(concurrency / 4)));
+      for (let batch = 0; batch < warmupBatches; batch += 1) {
+        for (let client = 0; client < paths.length; client += 1) {
+          const path = paths[client];
+          const spec = mutationWorkload || postMutationWorkload
+            ? (mutationWorkload ? mutationRequest : postMutationRequest)(client, 0) : null;
+          const response = await requestOnce(port, path, agent, null,
+            spec ? mutationOptions(spec) : adminReadWorkload ? authenticatedReadOptions : {});
+          if (spec) {
+            validateMutationResponse(spec, response, false);
+            if (postMutationWorkload) validatePostMutationBody(spec, response.body, response.statusCode);
+          } else if (adminReadWorkload) {
+            validateAdminReadResponse(path, response.body, response.statusCode, response.rawHeaders);
+          } else if (populatedFixture) {
+            validateFixtureStatus(path, response.statusCode);
+            validateFixtureHeaders(path, response.rawHeaders);
+            validateFixtureResponse(path, response.body, response.statusCode);
+          } else if (response.statusCode < 200 || response.statusCode >= 300) {
+            throw new Error(`unexpected promotion warmup status ${response.statusCode} for ${path}`);
+          }
+          promotionWarmupRequests += 1;
+        }
+      }
+      const remainingPreloadMs = promotionPreloadMs - (Date.now() - preloadStartedAt);
+      if (remainingPreloadMs > 0) await new Promise(resolveDelay => setTimeout(resolveDelay, remainingPreloadMs));
+    } else if (promotionPreloadMs > 0) {
+      await new Promise(resolveDelay => setTimeout(resolveDelay, promotionPreloadMs));
+    }
     const latencies = [];
     const statusCodes = {};
     const responseBodies = populatedFixture ? new Array(requests) : null;
@@ -1003,6 +1147,7 @@ async function runRound(round, runRoot, options = {}) {
     let next = 0;
     let failure = null;
     let completed = 0;
+    let timeToFirstValidResponseMs = null;
     async function worker(client) {
       const limit = mutationWorkload || postMutationWorkload ? Math.floor(requests / concurrency) + (client < requests % concurrency ? 1 : 0) : Infinity;
       for (let version = 1; version <= limit; version++) {
@@ -1031,6 +1176,7 @@ async function runRound(round, runRoot, options = {}) {
           } else if (response.statusCode < 200 || response.statusCode >= 300) {
             throw new Error(`unexpected status ${response.statusCode}`);
           }
+          if (timeToFirstValidResponseMs === null) timeToFirstValidResponseMs = elapsedMs(started);
           latencies.push(response.latencyMs);
           if (responseBodies) responseBodies[index] = {
             body: response.body, status: response.statusCode, rawHeaders: response.rawHeaders,
@@ -1106,19 +1252,49 @@ async function runRound(round, runRoot, options = {}) {
     const preShutdownResources = observeResources("beforeShutdown", elapsedMs(started));
     const shutdownStarted = nowNs();
     const shutdown = await stopChild(child);
+    const tierCostProfile = await readTierCostProfile(tierCostProfilePath, child.pid);
+    const baselineTierTrace = await readBaselineTrace(baselineTracePath, child.pid);
+    if (tierCostProfile) tierCostProfile.deoptCount = baselineTierTrace?.deoptCount ?? null;
+    const comparativeAdmission = tracePerformanceRequested && !captureTierTrace;
+    const traceCaptureAdmission = tracePerformanceRequested && captureTierTrace;
+    const tierAdmissionCommon = tierCostProfile &&
+      Number.isSafeInteger(tierCostProfile.processId) &&
+      Number.isSafeInteger(tierCostProfile.nativeRuns) &&
+      Number.isSafeInteger(tierCostProfile.jitEntryAttempts) &&
+      Number.isSafeInteger(tierCostProfile.traceInstructions) &&
+      tierCostProfile.nativeRuns > 0 &&
+      tierCostProfile.jitEntryAttempts > 0 &&
+      tierCostProfile.traceInstructions > 0 &&
+      tierCostProfile.recordCount === 1 &&
+      tierCostProfile.processId === child.pid;
+    // Comparative runs must use the zero-clock counter-only profile. Trace
+    // capture runs are diagnostic by definition and therefore use the
+    // inclusive CPU profile; treating the two formats as interchangeable
+    // previously rejected valid same-process trace evidence.
+    const tierAdmissionMode = comparativeAdmission
+      ? tierAdmissionCommon && tierCostProfile.performanceScoresExcluded === false &&
+        tierCostProfile.measurementMode === "counter-only-admission" && tierCostProfile.clockReads === 0
+      : traceCaptureAdmission
+        ? tierAdmissionCommon && tierCostProfile.performanceScoresExcluded === true &&
+          tierCostProfile.measurementMode === "inclusive-phases" && tierCostProfile.clockReads > 0
+        : false;
+    if (tracePerformanceRequested && roundLane !== "node-equivalent" && (!tierAdmissionMode ||
+        (captureTierTrace && (!baselineTierTrace ||
+          !Number.isSafeInteger(baselineTierTrace.deoptCount) || baselineTierTrace.deoptCount !== 0)))) {
+      throw new Error(`Trace performance admission failed for ${runtimeLabel} c${concurrency} r${round}`);
+    }
     if (mutationWorkload || postMutationWorkload) mutationPersistenceAfterShutdown = postMutationWorkload
       ? validatePostMutationPersistence(mutationDatabasePath, finalMutationItems)
       : validateMutationPersistence(mutationDatabasePath, finalMutationItems);
     const sqliteStorage = qualifySqliteProfile(sqliteProfile, stderr,
       roundLane === "node-equivalent"
-        ? selectedNodeDatabaseMode === "workers" ? Number(process.env.VJBLOG_DB_WORKERS ?? 8) + 1 : 1
+        ? Number(process.env.VJBLOG_DB_READ_CONNECTIONS ?? 7) + 1
         : expectedVjSqliteConnections);
     // The server producer is deliberately detached and must outlive the
     // listener. Wait for its atomic publication boundary before starting the
     // next benchmark round or deleting this isolated run root; otherwise a
     // requested warm round races the producer and silently recompiles source.
     const publicationWaitMs = await waitForBackgroundPrewarm(stdout);
-    const baselineTierTrace = await readBaselineTrace(baselineTracePath);
     const startupTrace = startupTracePath
       ? await readStartupTrace(startupTracePath)
       : null;
@@ -1216,6 +1392,7 @@ async function runRound(round, runRoot, options = {}) {
       !sourceFrontendExecuted && (actualPreparedImage || selectedLinkedArtifact || runCacheSelection);
     return {
       runtime: runtimeLabel,
+      tierCostProfile,
       invocation: { command, arguments: arguments_ },
       sqliteStorage,
       sqliteFixture,
@@ -1272,6 +1449,7 @@ async function runRound(round, runRoot, options = {}) {
       readinessContract: readiness.contract,
       readinessResponse: readiness.response,
       timeToAllPathsReadyMs,
+      timeToFirstValidResponseMs,
       warmupRequests: paths.length,
       authPreparationRequests,
       workloadProfile,
@@ -1301,6 +1479,10 @@ async function runRound(round, runRoot, options = {}) {
       peakRssBytesBeforeShutdown: preShutdownResources?.peakResidentSetBytes ?? null,
       loadDurationMs,
       promotionDrainMs,
+      promotionPreloadMs,
+      promotionWarmupRequired,
+      promotionWarmupRequests,
+      promotionWarmupValidated: !promotionWarmupRequired || promotionWarmupRequests > 0,
       clientLoadDiagnostics,
       cpuProcessTimeMs: cpu.processTimeMs,
       cpuMsPerValidatedResponse: cpu.processTimeMs === null || !responseBodies
@@ -1350,8 +1532,8 @@ async function main() {
   if (!Number.isInteger(requests) || requests <= 0 || !Number.isInteger(rounds) || rounds <= 0) {
     throw new Error("BENCHMARK_REQUESTS and BENCHMARK_ROUNDS must be positive integers");
   }
-  if ((mutationWorkload || postMutationWorkload || adminReadWorkload) && (!populatedFixture || configuredRunRoot ||
-      !["source", "program", "aot", "node-equivalent"].includes(benchmarkLane) || process.env.BENCHMARK_WORKLOAD_PATHS)) {
+  if ((mutationWorkload || postMutationWorkload || adminReadWorkload) && (!populatedFixture || !configuredRunRoot ||
+      !["source", "program", "aot", "node-equivalent"].includes(benchmarkLane) || !process.env.BENCHMARK_WORKLOAD_PATHS)) {
     throw new Error("Authenticated VJ Blog workloads require a populated, harness-owned run root, source/program/AOT/Node lane and contract-owned paths");
   }
   if (benchmarkLane === "native") {
@@ -1462,7 +1644,9 @@ async function main() {
   } catch (error) {
     failure = error;
   }
-  const pairedSummary = compareNode && !captureClientDiagnostics ? Object.fromEntries(concurrencies.flatMap(concurrency => {
+  const comparativeTraceRun = tracePerformanceRequested && !captureTierTrace;
+  const pairedSummary = compareNode && !captureClientDiagnostics &&
+    (!diagnosticAdmission || comparativeTraceRun) ? Object.fromEntries(concurrencies.flatMap(concurrency => {
     const pairedResults = results.filter(result => result.concurrency === concurrency);
     const byPair = new Map();
     for (const result of pairedResults) {
@@ -1513,6 +1697,11 @@ async function main() {
         metrics: {
           timeToReadyMs: summarizeMetric("timeToReadyMs", row => row.timeToReadyMs, row => row.timeToReadyMs),
           timeToAllPathsReadyMs: summarizeMetric("timeToAllPathsReadyMs", row => row.timeToAllPathsReadyMs, row => row.timeToAllPathsReadyMs),
+          // Keep the first response after readiness as an independently
+          // scored startup metric.  This is recorded on every round after
+          // status/body/header validation and must remain separate from
+          // listener readiness and all-path warmup timing.
+          timeToFirstValidResponseMs: summarizeMetric("timeToFirstValidResponseMs", row => row.timeToFirstValidResponseMs, row => row.timeToFirstValidResponseMs),
           throughputRequestsPerSecond: summarizeMetric("throughputRequestsPerSecond", row => row.throughputRequestsPerSecond, row => row.throughputRequestsPerSecond),
           latencyP95Ms: summarizeMetric("latencyP95Ms", row => row.latencyMs?.p95, row => row.latencyMs?.p95),
           cpuMsPerValidatedResponse: summarizeMetric("cpuMsPerValidatedResponse", row => row.cpuMsPerValidatedResponse, row => row.cpuMsPerValidatedResponse),
@@ -1531,8 +1720,12 @@ async function main() {
     processObserverAdmission,
     schema: "vjblog-api-baseline/v1",
     sqliteProfile,
-    acquisitionKind: captureClientDiagnostics ? "instrumented-client-diagnostic" : "comparative-benchmark",
-    performanceScoringEnabled: !captureClientDiagnostics,
+    acquisitionKind: captureClientDiagnostics ? "instrumented-client-diagnostic"
+      : tracePerformanceRequested && !captureTierTrace ? "trace-performance-comparative"
+      : diagnosticAdmission ? "trace-admission-diagnostic"
+      : "comparative-benchmark",
+    performanceScoringEnabled: !captureClientDiagnostics &&
+      (!diagnosticAdmission || (tracePerformanceRequested && !captureTierTrace)),
     applicationObserver: applicationObserverLibrary ? {
       library: resolve(applicationObserverLibrary),
       prefix: resolve(applicationObserverPrefix),
@@ -1575,8 +1768,14 @@ async function main() {
         : populatedFixture ? "exact fixture status per path (including expected 404)" : "2xx only",
     },
     lane: benchmarkLane,
-    componentTierPolicy,
     compareNode,
+    promotionControls: {
+      baselineTier: process.env.VJ_VM_BASELINE_TIER ?? null,
+      midTier: process.env.VJ_VM_MID_TIER ?? null,
+      tracePerformanceRequested,
+      validatedPromotionPreload,
+      traceRequested: Boolean(process.env.BENCHMARK_TIER_TRACE === "1"),
+    },
     sampling: {
       requestedPairsPerConcurrency: rounds,
       bootstrapSamples,
@@ -1589,6 +1788,12 @@ async function main() {
         : "not compared",
     },
     pairedSummary,
+    performanceSummarySuppressed: diagnosticAdmission &&
+      !(tracePerformanceRequested && !captureTierTrace),
+    performanceSummarySuppressionReason: diagnosticAdmission &&
+      !(tracePerformanceRequested && !captureTierTrace)
+      ? "cost-profile instrumentation is admission-only unless trace performance runs keep tier trace I/O disabled"
+      : null,
     nodeDatabaseMode: benchmarkLane !== "node-equivalent" ? null
       : nodeDatabaseAb ? "counterbalanced-sync-workers"
       : nodeDatabaseMode,

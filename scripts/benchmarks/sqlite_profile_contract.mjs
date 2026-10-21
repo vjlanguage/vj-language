@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import storagePolicy from "../../benchmarks/http/sqliteStoragePolicy.cjs";
 
 const { getStoragePolicy, formatStorageDiagnostic } = storagePolicy;
-const lanes = new Set(["default", "source", "program", "node-equivalent"]);
+const lanes = new Set(["default", "source", "program", "aot", "node-equivalent"]);
 
 export function sqliteProfileRequest(value) {
   if (value === undefined) return null;
@@ -12,7 +12,7 @@ export function sqliteProfileRequest(value) {
 export function sqliteProfileArguments(profile, lane, app) {
   if (profile !== null) getStoragePolicy(profile);
   if (profile !== null && !lanes.has(lane)) {
-    throw new Error("Explicit SQLite comparison requires an ordinary source, checked-program, or Node application lane");
+    throw new Error("Explicit SQLite comparison requires an ordinary source, checked-program, AOT, or Node application lane");
   }
   return ["run", ...(profile === null ? [] : [`--sqlite-profile=${profile}`]), app];
 }

@@ -13,6 +13,9 @@
 // fields and the sealed structural indexes instead of re-running semantic
 // discovery.
 struct CheckedTypedBody final {
+    // Package materialization owns projected compiler symbol metadata here.
+    // Types still borrow the retained loader/TypeContext generation.
+    std::shared_ptr<const void> metadata_owner;
     struct Expression final {
         const ASTExpr* source = nullptr;
         ASTExprType kind = ASTExprType::EXPR_INTEGER;
@@ -26,6 +29,14 @@ struct CheckedTypedBody final {
         const ASTStmt* parent = nullptr;
         ASTStmtType kind = ASTStmtType::STMT_EMPTY;
         std::uint32_t ordinal = 0;
+        std::uint32_t parent_index = UINT32_MAX;
+    };
+    struct CleanupRegion final {
+        // All identities are indices into this sealed body; no source pointer
+        // is needed by a lowering or runtime consumer.
+        std::uint32_t statement_index = UINT32_MAX;
+        std::uint32_t body_statement_index = UINT32_MAX;
+        std::uint32_t parent_statement_index = UINT32_MAX;
     };
     struct Pattern final {
         const ASTPattern* source = nullptr;
@@ -48,12 +59,27 @@ struct CheckedTypedBody final {
         std::vector<std::string> variant_field_names;
     };
 
+    struct Lambda final {
+        const ASTLambdaExpr* identity = nullptr;
+        std::size_t source_offset = 0;
+        std::uint32_t expression_index = UINT32_MAX;
+    };
+    std::vector<const Type*> discovery_roots;
+    std::vector<const Symbol*> discovery_bindings;
+    std::unordered_map<unsigned, const Type*> host_signatures;
+    std::vector<std::uint32_t> callable_expression_indices;
+    std::vector<Lambda> discovery_lambdas;
+
     const ASTFuncDecl* owner = nullptr;
+    CheckedFunctionEntry function_entry;
+    const ASTDecl* initializer_owner = nullptr;
+    std::uint32_t root_expression_index = UINT32_MAX;
     std::vector<Expression> expressions;
     std::unordered_map<const ASTExpr*, std::size_t> expression_index;
     // Stable semantic order, retained separately from the fact storage order
     // because facts may include declarations and patterns.
     std::vector<const ASTExpr*> expression_order;
+    std::vector<std::uint32_t> expression_order_indices;
     std::unordered_map<const ASTExpr*, std::size_t> expression_order_index;
     std::vector<CheckedExpressionStructure> expression_structures;
     std::unordered_map<const ASTExpr*, std::size_t> expression_structure_index;
@@ -64,6 +90,10 @@ struct CheckedTypedBody final {
     std::vector<Statement> statements;
     std::vector<CheckedStatementStructure> statement_structures;
     std::unordered_map<const ASTStmt*, std::size_t> statement_structure_index;
+    // Canonical lexical cleanup registrations, emitted in sealed statement
+    // order. Artifact/runtime transport must preserve this vector before
+    // cleanup execution can be admitted.
+    std::vector<CleanupRegion> cleanup_regions;
     // Direct checked statement identity used by recursive lowering.
     std::vector<std::uint32_t> statement_structure_indices;
     std::vector<Pattern> patterns;
@@ -73,9 +103,10 @@ struct CheckedTypedBody final {
         const ASTFuncDecl* owner,
         const CheckedBodySummary& summary,
         std::span<const CheckedBodyFact> facts,
-        std::string& error) {
+        std::string& error, const ASTDecl* initializer_owner = nullptr) {
         error.clear();
-        if (!owner || summary.statements.size() != summary.control_flow.size() ||
+        if ((owner == nullptr) == (initializer_owner == nullptr) ||
+            summary.initializer_owner != initializer_owner || summary.statements.size() != summary.control_flow.size() ||
             summary.statement_keys.size() != summary.statements.size()) {
             error = "typed body seal requires a complete checked statement index";
             return {};
@@ -103,6 +134,7 @@ struct CheckedTypedBody final {
         }
         auto result = std::make_shared<CheckedTypedBody>();
         result->owner = owner;
+        result->initializer_owner = initializer_owner;
         result->expression_order.reserve(summary.expression_order.size());
         std::unordered_set<const ASTExpr*> expression_set;
         expression_set.reserve(summary.expression_order.size());
@@ -121,7 +153,7 @@ struct CheckedTypedBody final {
                 return {};
             }
         }
-        if (summary.expression_structure_keys.size() != summary.expression_structures.size()) {
+        if (summary.expression_structure_index.size() != summary.expression_structures.size()) {
             error = "typed body seal requires a complete expression structure index";
             return {};
         }
@@ -140,9 +172,11 @@ struct CheckedTypedBody final {
             }
             result->expression_structure_index.emplace(expression, index);
         }
-        for (const auto* expression : summary.expression_structure_keys) {
-            if (!expression_structure_set.contains(expression)) {
-                error = "typed body seal found an expression structure key outside the sealed structures";
+        for (const auto& [expression, index] : summary.expression_structure_index) {
+            if (index >= summary.expression_structures.size() ||
+                summary.expression_structures[index].expression != expression ||
+                !expression_structure_set.contains(expression)) {
+                error = "typed body seal found an invalid expression structure index";
                 return {};
             }
         }
@@ -154,7 +188,37 @@ struct CheckedTypedBody final {
             if (index > UINT32_MAX || !result->statements[index].source) continue;
             statement_ids.emplace(result->statements[index].source, static_cast<std::uint32_t>(index));
         }
+        for (auto& statement : result->statements) {
+            if (!statement.parent) continue;
+            const auto parent = statement_ids.find(statement.parent);
+            if (parent == statement_ids.end()) {
+                error = "typed body seal found an absent statement parent"; return {};
+            }
+            statement.parent_index = parent->second;
+        }
+        if (owner) {
+            const auto& entry = summary.function_entry;
+            const auto root = statement_ids.find(entry.root);
+            if (!entry.published || entry.owner != owner || !entry.signature ||
+                entry.signature->kind != TypeKind::TYPE_FUNCTION ||
+                entry.signature->as.function.param_count != entry.formals.size() || root == statement_ids.end() ||
+                result->statements[root->second].parent || entry.formals.size() > UINT32_MAX) {
+                error = "typed body seal requires a declaration-owned checked callable entry";
+                return {};
+            }
+            std::unordered_set<const Symbol*> bindings;
+            for (const auto& formal : entry.formals) {
+                if (!formal.binding || !formal.type || !bindings.insert(formal.binding).second ||
+                    (formal.alias && !bindings.insert(formal.alias).second)) {
+                    error = "typed body seal requires unique checked callable formals";
+                    return {};
+                }
+            }
+            result->function_entry = entry;
+            result->function_entry.root_statement_index = root->second;
+        }
         result->statement_structures = summary.statement_structures;
+        result->cleanup_regions.clear();
         std::unordered_set<const ASTStmt*> statement_structure_set;
         statement_structure_set.reserve(result->statement_structures.size());
         for (std::size_t index = 0; index < result->statement_structures.size(); ++index) {
@@ -178,6 +242,29 @@ struct CheckedTypedBody final {
                     return {};
                 }
                 structure.child_statement_indices.push_back(found->second);
+            }
+            // Defer is a cleanup registration, so its body must be captured
+            // as exactly one checked child before any lowering backend sees
+            // the product.  Keeping this invariant at the checked-product
+            // boundary prevents a backend from guessing cleanup ownership or
+            // consulting the source AST again.
+            if (structure.kind == ASTStmtType::STMT_DEFER &&
+                structure.child_statement_indices.size() != 1) {
+                error = "typed body seal requires a defer statement with exactly one checked cleanup body";
+                return {};
+            }
+            if (structure.kind == ASTStmtType::STMT_DEFER) {
+                const auto owner_id = statement_ids.find(structure.statement);
+                const auto child_id = structure.child_statement_indices.front();
+                if (owner_id == statement_ids.end() || child_id >= result->statements.size() ||
+                    result->statements[child_id].parent_index != owner_id->second ||
+                    child_id == owner_id->second || index > UINT32_MAX) {
+                    error = "typed body seal requires a defer cleanup body owned by its defer statement";
+                    return {};
+                }
+                result->cleanup_regions.push_back({
+                    static_cast<std::uint32_t>(index), child_id,
+                    result->statements[owner_id->second].parent_index});
             }
         }
         if (summary.statement_structure_keys.size() != summary.statement_structures.size()) {
@@ -275,7 +362,16 @@ struct CheckedTypedBody final {
                 return {};
             }
         }
+        for (const auto* expression : result->expression_order) {
+            const auto id = result->expression_index.at(expression);
+            if (id > UINT32_MAX) { error = "typed body expression order exceeds index limits"; return {}; }
+            result->expression_order_indices.push_back(static_cast<std::uint32_t>(id));
+        }
         for (auto& structure : result->expression_structures) {
+            if (structure.kind == ASTExprType::EXPR_CALL && !structure.valid_call_instantiation()) {
+                error = "typed body seal found an incomplete checked call instantiation";
+                return {};
+            }
             const auto expression = result->expression_index.find(structure.expression);
             if (expression == result->expression_index.end() ||
                 result->expressions[expression->second].kind != structure.kind) {
@@ -285,6 +381,7 @@ struct CheckedTypedBody final {
             // The copied type anchor is part of the immutable lowering
             // product; consumers must not recover it from the source node.
             structure.checked_type = result->expressions[expression->second].type;
+            structure.source_offset = structure.expression->location.offset;
             const auto validate_conversions = [&](const std::vector<CheckedConversionRecord>& conversions) {
                 for (const auto& conversion : conversions)
                     if (!conversion.source_type || !conversion.target_type)
@@ -301,7 +398,7 @@ struct CheckedTypedBody final {
                 if (!operand || !result->expression_index.contains(operand)) {
                     error = "typed body seal found an operand without a published semantic fact";
                     error += " (owner=";
-                    if (owner->name) error.append(owner->name, owner->name_length);
+                    if (owner && owner->name) error.append(owner->name, owner->name_length);
                     error += ", expression=" + std::to_string(reinterpret_cast<std::uintptr_t>(structure.expression));
                     error += ", operand=" + std::to_string(reinterpret_cast<std::uintptr_t>(operand));
                     if (operand) {
@@ -520,7 +617,7 @@ struct CheckedTypedBody final {
                     structure.declaration_kind != ASTDeclType::DECL_VARIABLE) {
                     error = "typed body seal found an incomplete declaration product";
                     error += " (owner=";
-                    if (owner->name) error.append(owner->name, owner->name_length);
+                    if (owner && owner->name) error.append(owner->name, owner->name_length);
                     error += ", kind=" + std::to_string(static_cast<unsigned>(structure.declaration_kind));
                     if (structure.declaration && structure.declaration->type == ASTDeclType::DECL_VARIABLE &&
                         structure.declaration->as.var.name) {
@@ -559,9 +656,14 @@ struct CheckedTypedBody final {
                     return {};
                 }
             }
-            if (structure.pattern && !result->pattern_index.contains(structure.pattern)) {
-                error = "typed body seal found a statement pattern without a published semantic fact";
-                return {};
+            structure.pattern_index = UINT32_MAX;
+            if (structure.pattern) {
+                const auto pattern = result->pattern_index.find(structure.pattern);
+                if (pattern == result->pattern_index.end() || pattern->second > UINT32_MAX) {
+                    error = "typed body seal found a statement pattern without a published semantic fact";
+                    return {};
+                }
+                structure.pattern_index = static_cast<std::uint32_t>(pattern->second);
             }
         }
         result->statement_structure_indices.assign(result->statements.size(), UINT32_MAX);
@@ -603,6 +705,69 @@ struct CheckedTypedBody final {
             error = "typed body seal lost a checked expression structure entry";
             return {};
         }
+        result->discovery_roots = summary.roots;
+        result->host_signatures = summary.host_signatures;
+        std::unordered_set<const Symbol*> bindings;
+        const auto binding = [&](const Symbol* value) {
+            if (value && bindings.insert(value).second) result->discovery_bindings.push_back(value);
+        };
+        for (const auto& fact : facts) { binding(fact.binding); binding(fact.call_target); }
+        for (const auto& structure : result->expression_structures) {
+            binding(structure.binding); binding(structure.call_target);
+            for (const auto& capture : structure.captures) binding(capture.binding);
+        }
+        std::unordered_set<std::uint32_t> callable_ids;
+        for (const auto* use : summary.callable_uses) {
+            const auto found = result->expression_structure_index.find(use);
+            const auto expression = result->expression_index.find(use);
+            if (!use || found == result->expression_structure_index.end() || found->second > UINT32_MAX ||
+                expression == result->expression_index.end() || expression->second > UINT32_MAX ||
+                !result->expression_structures[found->second].binding ||
+                !callable_ids.insert(static_cast<std::uint32_t>(found->second)).second) {
+                error = "typed body seal found an invalid callable discovery identity";
+                return {};
+            }
+            result->callable_expression_indices.push_back(static_cast<std::uint32_t>(expression->second));
+        }
+        std::unordered_set<const ASTLambdaExpr*> lambdas;
+        for (const auto* identity : summary.lambda_bodies) {
+            const auto found = result->lambda_structure_index.find(identity);
+            if (!identity || found == result->lambda_structure_index.end() || !lambdas.insert(identity).second) {
+                error = "typed body seal found an invalid lambda discovery identity";
+                return {};
+            }
+            const auto& structure = result->expression_structures[found->second];
+            const auto use = result->expression_index.find(structure.expression);
+            if (use == result->expression_index.end() || use->second > UINT32_MAX) {
+                error = "typed body seal found a lambda without an expression identity"; return {};
+            }
+            result->discovery_lambdas.push_back({identity, structure.source_offset,
+                static_cast<std::uint32_t>(use->second)});
+        }
+        return result;
+    }
+
+    static std::shared_ptr<const CheckedTypedBody> seal_initializer(
+        const ASTDecl* owner, const CheckedBodySummary& summary, std::string& error) {
+        error.clear();
+        if (!owner || owner->type != ASTDeclType::DECL_VARIABLE || summary.initializer_owner != owner ||
+            !summary.execution_structure_validated || !summary.root_expression ||
+            summary.root_expression_index >= summary.expression_order.size() ||
+            summary.expression_order[summary.root_expression_index] != summary.root_expression) {
+            error = "typed initializer seal requires a complete declaration and checked root";
+            return {};
+        }
+        auto sealed = seal(nullptr, summary, summary.facts(), error, owner);
+        if (!sealed) return {};
+        const auto root = sealed->expression_index.find(summary.root_expression);
+        if (root == sealed->expression_index.end() || root->second >= UINT32_MAX) {
+            error = "typed initializer seal lacks its indexed root expression";
+            return {};
+        }
+        // Publication is still private. This is the final indexed root before
+        // the immutable body is handed to collection or deferred lowering.
+        auto result = std::const_pointer_cast<CheckedTypedBody>(sealed);
+        result->root_expression_index = static_cast<std::uint32_t>(root->second);
         return result;
     }
 };

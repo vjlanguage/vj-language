@@ -1,6 +1,6 @@
 #include "vj/component_job_scheduler.hpp"
 #include "vj/component_collection.hpp"
-#include <cassert>
+#include "support/require.hpp"
 #include <cstdlib>
 #include <iostream>
 #include <new>
@@ -24,7 +24,7 @@ static std::shared_ptr<const CheckedComponentProgram> program(bool fault_body=fa
     auto graph = CheckedTypeGraph::admit_owned({node(IR_TYPE_STRUCT, {1, 2}), node(IR_TYPE_I64), node(IR_TYPE_STRING),
         node(IR_TYPE_TASK, {0}), node(IR_TYPE_FUNCTION, {3, 0}), node(IR_TYPE_FUNCTION, {1}),
         node(IR_TYPE_FUNCTION, {1, 0}), node(IR_TYPE_VOID), node(IR_TYPE_TASK, {7}),
-        node(IR_TYPE_FUNCTION, {8, 11}), node(IR_TYPE_FUNCTION, {1, 11}), node(IR_TYPE_STRUCT)}, {4,5,6,9,10}, error); assert(graph);
+        node(IR_TYPE_FUNCTION, {8, 11}), node(IR_TYPE_FUNCTION, {1, 11}), node(IR_TYPE_STRUCT)}, {4,5,6,9,10}, error); VJ_TEST_REQUIRE(graph);
     CheckedProgramTables tables;
     tables.function_signatures_ = {*graph->identity(5), *graph->identity(6), *graph->identity(4), *graph->identity(10), *graph->identity(9)};
     tables.function_results_ = {*graph->identity(1), *graph->identity(1), *graph->identity(0), *graph->identity(1), *graph->identity(7)};
@@ -83,9 +83,9 @@ static std::shared_ptr<const CheckedComponentProgram> program(bool fault_body=fa
     awaitedVoid.blocks={{.instruction_count=2,.terminator={.kind=VJ_CPP_TERMINATOR_SUSPEND,.value=2,.first_block=1,.result_type=VJ_CPP_SCALAR_VOID,.result_type_index=*tables.checked_types_.identity(7)}},
         {.id=1,.first_instruction=2,.instruction_count=1,.terminator={.kind=VJ_CPP_TERMINATOR_RETURN,.value=UINT32_MAX,.result_type=VJ_CPP_SCALAR_VOID}}};
     auto source = CheckedSourceProgram::publish_tables(std::move(tables), error);
-    if (!source) std::cerr << error << '\n'; assert(source);
+    if (!source) std::cerr << error << '\n'; VJ_TEST_REQUIRE(source);
     auto result = CheckedComponentProgram::freeze(source, 4096, error);
-    if (!result) std::cerr << error << '\n'; assert(result); return result;
+    if (!result) std::cerr << error << '\n'; VJ_TEST_REQUIRE(result); return result;
 }
 struct Context {
     std::shared_ptr<const CheckedComponentProgram> program;
@@ -113,71 +113,71 @@ struct Context {
 };
 static void run(bool nothing,std::uint64_t quantum,bool exhausted=false,int budget=-1,int fault=0){
     auto p=program(fault!=0);std::string error;error.reserve(1024);
-    assert(p->ensure_function_plan(nothing ? 3u : 1u, error));
-    assert(p->ensure_function_plan(nothing ? 4u : 2u, error));
+    VJ_TEST_REQUIRE(p->ensure_function_plan(nothing ? 3u : 1u, error));
+    VJ_TEST_REQUIRE(p->ensure_function_plan(nothing ? 4u : 2u, error));
     ComponentCodePolicy codePolicy{p,[](const void* raw,VjValue value,std::string& detail){
         const auto& program=*static_cast<const CheckedComponentProgram*>(raw);
         if(value.tag!=VJ_VALUE_FUNCTION_ID || value.payload>=program.functions().size()){detail="foreign immutable code root";return false;}return true;
     }};
     auto heap=std::make_shared<ComponentHeap>(p->shapes(),128,4096,ComponentNativePolicy{},std::move(codePolicy));
-    auto tasks=ComponentTaskStore::create(p->shapes(),128,error);assert(tasks);
+    auto tasks=ComponentTaskStore::create(p->shapes(),128,error);VJ_TEST_REQUIRE(tasks);
     auto context=std::make_shared<Context>(Context{p,heap,tasks});
     auto refs=std::make_shared<const ComponentReferenceOwner>(ComponentReferenceOwner{heap->arena_id(),tasks->arena_id(),context,Context::validate});
-    assert(heap->bind_references(refs,error) && tasks->bind_references(refs,error));auto roots=std::make_shared<ConstructionRoots>(refs);
+    VJ_TEST_REQUIRE(heap->bind_references(refs,error) && tasks->bind_references(refs,error));auto roots=std::make_shared<ConstructionRoots>(refs);
     const unsigned limit=exhausted?1:2;ComponentJobScheduler scheduler(p,refs,roots,tasks,limit,4096,128);
     ComponentJobFrames parent(p->shapes(),refs,4096,128);const unsigned function=nothing?3:1;
-    auto caller=parent.push(p->functions()[function].executable->frame,error);assert(caller);std::optional<VjValue> text;
-    if(nothing)assert(parent.publish(*caller,0,{},error));
-    else{text=heap->make_string(*p->shapes()->graph().identity(2),"nested async result",error);assert(text);
-        const std::uint64_t words[]{42,text->payload};assert(parent.publish(*caller,0,words,error));}
+    auto caller=parent.push(p->functions()[function].executable->frame,error);VJ_TEST_REQUIRE(caller);std::optional<VjValue> text;
+    if(nothing)VJ_TEST_REQUIRE(parent.publish(*caller,0,{},error));
+    else{text=heap->make_string(*p->shapes()->graph().identity(2),"nested async result",error);VJ_TEST_REQUIRE(text);
+        const std::uint64_t words[]{42,text->payload};VJ_TEST_REQUIRE(parent.publish(*caller,0,words,error));}
 #ifdef VJ_TEST_JOB_BASELINE
-    auto code=ComponentBaselineCode::compile(p,error);assert(code);assert(parent.bind_execution(*caller,p,function,error,code));
+    auto code=ComponentBaselineCode::compile(p,error);VJ_TEST_REQUIRE(code);VJ_TEST_REQUIRE(parent.bind_execution(*caller,p,function,error,code));
 #else
-    assert(parent.bind_execution(*caller,p,function,error));
+    VJ_TEST_REQUIRE(parent.bind_execution(*caller,p,function,error));
 #endif
-    assert(parent.bind_tasks(tasks,error));auto boundary=parent.advance(*caller,32,error);assert(boundary && boundary->action==ComponentJobFrames::Action::Effect);
-    auto reservation=scheduler.reserve(error);assert(reservation && scheduler.prepare(*reservation,parent,*caller,error));
-    auto id=scheduler.commit(*reservation,parent,error);assert(id);
-    VjValue output{VJ_VALUE_TASK_HANDLE,tasks->arena_id(),0};assert(parent.with_value(*caller,2,[&](auto words){output.payload=words[0];return true;},error));
-    boundary=parent.advance(*caller,32,error);assert(boundary && boundary->action==ComponentJobFrames::Action::Return);assert(parent.pop(*caller,error));
+    VJ_TEST_REQUIRE(parent.bind_tasks(tasks,error));auto boundary=parent.advance(*caller,32,error);VJ_TEST_REQUIRE(boundary && boundary->action==ComponentJobFrames::Action::Effect);
+    auto reservation=scheduler.reserve(error);VJ_TEST_REQUIRE(reservation && scheduler.prepare(*reservation,parent,*caller,error));
+    auto id=scheduler.commit(*reservation,parent,error);VJ_TEST_REQUIRE(id);
+    VjValue output{VJ_VALUE_TASK_HANDLE,tasks->arena_id(),0};VJ_TEST_REQUIRE(parent.with_value(*caller,2,[&](auto words){output.payload=words[0];return true;},error));
+    boundary=parent.advance(*caller,32,error);VJ_TEST_REQUIRE(boundary && boundary->action==ComponentJobFrames::Action::Return);VJ_TEST_REQUIRE(parent.pop(*caller,error));
     auto globals=roots->root_source();const RootSource consumer{&globals,&output,[](const void* raw,RootSink sink,void* opaque,std::string& detail){return sink(opaque,std::span(static_cast<const VjValue*>(raw),1),detail);}};
     auto scheduled=scheduler.root_source(&consumer);unsigned finished=0,rejected=0,awaits=0;bool injected=false;
     context->function_fault=fault;
     for(unsigned attempt=0;attempt<128;++attempt){
-        {ComponentJobScheduler::CollectionLease frozen_jobs(scheduler);auto frozen=ConstructionRoots::freeze(roots,error);assert(frozen && ComponentCollector::collect(*heap,tasks.get(),&scheduled,error));}
-        assert(scheduler.pump_notifications(error));auto ready=scheduler.pop(error);
-        if(!ready){assert(tasks->state(output,error)!=ComponentTaskStore::State::Pending);break;}
+        {ComponentJobScheduler::CollectionLease frozen_jobs(scheduler);auto frozen=ConstructionRoots::freeze(roots,error);VJ_TEST_REQUIRE(frozen && ComponentCollector::collect(*heap,tasks.get(),&scheduled,error));}
+        VJ_TEST_REQUIRE(scheduler.pump_notifications(error));auto ready=scheduler.pop(error);
+        if(!ready){VJ_TEST_REQUIRE(tasks->state(output,error)!=ComponentTaskStore::State::Pending);break;}
         // With quantum1 the first parent quantum only publishes FunctionId.
         // Injection targets the subsequent actual async call/preparation boundary.
         const bool inject=budget>=0 && !injected && (quantum>1 || attempt==1);
         if(inject){allocation_budget=budget;injected=true;}
-        auto step=scheduler.advance(*ready,quantum,error);allocation_budget=-1;assert(step);
-        if(!step->boundary){++rejected;assert(step->failure!=ComponentTaskStore::FailureKind::None);continue;}
-        assert(step->boundary->steps<=quantum);
-        if(step->boundary->action==ComponentJobFrames::Action::Return){assert(scheduler.finish(*ready,error)==ComponentTaskStore::FailureKind::None);++finished;}
+        auto step=scheduler.advance(*ready,quantum,error);allocation_budget=-1;VJ_TEST_REQUIRE(step);
+        if(!step->boundary){++rejected;VJ_TEST_REQUIRE(step->failure!=ComponentTaskStore::FailureKind::None);continue;}
+        VJ_TEST_REQUIRE(step->boundary->steps<=quantum);
+        if(step->boundary->action==ComponentJobFrames::Action::Return){VJ_TEST_REQUIRE(scheduler.finish(*ready,error)==ComponentTaskStore::FailureKind::None);++finished;}
         else if(step->boundary->action==ComponentJobFrames::Action::Await)++awaits;
-        else assert(step->boundary->action==ComponentJobFrames::Action::Yield);
+        else VJ_TEST_REQUIRE(step->boundary->action==ComponentJobFrames::Action::Yield);
     }
-    assert(!scheduler.pop(error));const auto state=tasks->state(output,error);assert(state && *state!=ComponentTaskStore::State::Pending);
+    VJ_TEST_REQUIRE(!scheduler.pop(error));const auto state=tasks->state(output,error);VJ_TEST_REQUIRE(state && *state!=ComponentTaskStore::State::Pending);
     if(exhausted && *state==ComponentTaskStore::State::Fulfilled){
         // Fused async activation consumes no additional scheduler slot; the
         // slot limit therefore does not reject a semantically valid fused job.
-        assert(finished>=1 && awaits==1 && !rejected);
-    }else if(exhausted || (fault && fault!=2)){const auto kind=tasks->failure_kind(output,error);assert(*state==ComponentTaskStore::State::Rejected && kind && *kind==ComponentTaskStore::FailureKind::Execution);assert(rejected>0);}
-    else if(fault==2){const auto kind=tasks->failure_kind(output,error);assert(*state==ComponentTaskStore::State::Rejected && kind && *kind==ComponentTaskStore::FailureKind::OutOfMemory);assert(rejected>0);}
-    else if(*state==ComponentTaskStore::State::Rejected){const auto kind=tasks->failure_kind(output,error);assert(budget>=0 && kind==ComponentTaskStore::FailureKind::OutOfMemory);assert(rejected>0);}
+        VJ_TEST_REQUIRE(finished>=1 && awaits==1 && !rejected);
+    }else if(exhausted || (fault && fault!=2)){const auto kind=tasks->failure_kind(output,error);VJ_TEST_REQUIRE(*state==ComponentTaskStore::State::Rejected && kind && *kind==ComponentTaskStore::FailureKind::Execution);VJ_TEST_REQUIRE(rejected>0);}
+    else if(fault==2){const auto kind=tasks->failure_kind(output,error);VJ_TEST_REQUIRE(*state==ComponentTaskStore::State::Rejected && kind && *kind==ComponentTaskStore::FailureKind::OutOfMemory);VJ_TEST_REQUIRE(rejected>0);}
+    else if(*state==ComponentTaskStore::State::Rejected){const auto kind=tasks->failure_kind(output,error);VJ_TEST_REQUIRE(budget>=0 && kind==ComponentTaskStore::FailureKind::OutOfMemory);VJ_TEST_REQUIRE(rejected>0);}
     else{
         // The nested async body may be fused into its scheduler-owned parent;
         // completion count is therefore an implementation detail. The
         // observable contract is one successful completion and one await.
-        assert(*state==ComponentTaskStore::State::Fulfilled && finished>=1 && awaits==1 && !rejected);
-        assert(tasks->borrow_result(output,[&](auto words,std::string& detail){if(nothing)return words.empty();
+        VJ_TEST_REQUIRE(*state==ComponentTaskStore::State::Fulfilled && finished>=1 && awaits==1 && !rejected);
+        VJ_TEST_REQUIRE(tasks->borrow_result(output,[&](auto words,std::string& detail){if(nothing)return words.empty();
             return words[0]==42 && heap->string({VJ_VALUE_HEAP_HANDLE,heap->arena_id(),words[1]},detail)=="nested async result";},error));}
-    {auto frozen=ConstructionRoots::freeze(roots,error);assert(frozen && ComponentCollector::collect(*heap,tasks.get(),&consumer,error));}
-    if(text && *state==ComponentTaskStore::State::Rejected)assert(!heap->string(*text,error));
+    {auto frozen=ConstructionRoots::freeze(roots,error);VJ_TEST_REQUIRE(frozen && ComponentCollector::collect(*heap,tasks.get(),&consumer,error));}
+    if(text && *state==ComponentTaskStore::State::Rejected)VJ_TEST_REQUIRE(!heap->string(*text,error));
     std::vector<ComponentJobScheduler::Reservation> free;
-    for(unsigned i=0;i<limit;++i){auto available=scheduler.reserve(error);assert(available);free.push_back(std::move(*available));}
-    assert(!scheduler.reserve(error));
+    for(unsigned i=0;i<limit;++i){auto available=scheduler.reserve(error);VJ_TEST_REQUIRE(available);free.push_back(std::move(*available));}
+    VJ_TEST_REQUIRE(!scheduler.reserve(error));
 }
 int main(){for(bool nothing:{false,true}){
     run(nothing,1);run(nothing,32);run(nothing,32,true);

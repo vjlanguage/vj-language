@@ -195,15 +195,15 @@ Release artifacts are published as an unpacked bundle whose root is the release 
 The bundle layout is the same across supported platforms so users and release scripts can rely on one contract.
 
 Every published `<release-identity>/` bundle root must expose the same public paths: `bin/`, `lib/`, `stdlib/`, `docs/`, `CHANGELOG.md`, `VERSION`, and `VERSION-NOTES.md`.
-The stable tool suite lives only under `bin/`; it must not be duplicated at the bundle root, hidden under an extra target-named subdirectory, or wrapped in a second nested archive root.
-The bundled `docs/` directory is the only public documentation subtree inside each target-specific archive.
+The shipped `vj` executable lives only under `bin/`; it must not be duplicated at the bundle root, hidden under an extra target-named subdirectory, or wrapped in a second nested archive root.
+The bundled `docs/` directory is the only public documentation subtree inside each target-specific archive. Retained acquisition evidence under `docs/plan/evidence/` is excluded from the bundle; it is repository evidence, not a shipped release payload.
 `SHA256SUMS` is a release-publication companion file that lives beside the published `vj-<version>-<target>.<ext>` assets, not inside every target-specific bundle root.
-The required stable tools are `vj`, `vjc`, `vjbuild`, `vjfmt`, and `vjdoc`.
+The required shipped executable is `vj` on Unix-like targets and `vj.exe` on Windows targets.
 `vjpm` is not a release artifact and must remain absent from `bin/`.
 
 | Path | Bundle contract |
 | --- | --- |
-| `bin/vj`, `bin/vjc`, `bin/vjbuild`, `bin/vjfmt`, `bin/vjdoc` | Required stable tool paths inside the target-specific bundle |
+| `bin/vj` (or `bin/vj.exe`) | Required shipped executable path inside the target-specific bundle |
 | `lib/` | Required native-build runtime assets; dependency-closure and loader-path proof remains mandatory before publication |
 | `stdlib/std/`, `stdlib/express/` | Required public standard-library surface; fixture and experimental root modules are forbidden |
 | `docs/` | Required bundled documentation subtree; do not create parallel target-specific doc roots elsewhere in the archive |
@@ -4312,7 +4312,7 @@ Before claiming any native-host or cross-built release packaging evidence, the m
 
 - Zig `0.16.0` or later must be installed and callable as `zig`, because every documented `release-*` wrapper runs through `zig build`.
 - A working C++20 toolchain path for Zig's C/C++ compile steps must be available on that host, because the shipped `vj` artifact is built from `src/main.cpp` and the shared compiler core rather than from a prebuilt binary blob.
-- The archive/checksum tools used by the documented packaging examples must be present on the validation host: `tar` for non-Windows archive staging, `zip` for Windows archive staging, and `shasum -a 256` for the `SHA256SUMS` manifest generation and verification contract.
+- The archive/checksum tools used by the documented packaging examples must be present on the validation host: `tar` for non-Windows archive staging, `zip` for Windows archive staging, `rsync` for filtered documentation staging, and `shasum -a 256` for the `SHA256SUMS` manifest generation and verification contract.
 - The release checkout must contain the checked-in payload inputs that the current bundle and smoke contracts package directly: `examples/`, `docs/`, `CHANGELOG.md`, `VERSION`, and `VERSION-NOTES.md`.
 
 These are the minimum host prerequisites for any release packaging claim at all; later host-family sections may add stricter SDK or native-runtime requirements for specific targets, but they do not replace this shared baseline.
@@ -5216,7 +5216,7 @@ jobs:
           release_id="vj-${{ github.ref_name }}-${{ matrix.target }}"
           mkdir -p "release/${release_id}/bin" "release/${release_id}/docs"
           cp zig-out/${{ matrix.target }}/bin/* "release/${release_id}/bin/"
-          cp -R docs/. "release/${release_id}/docs/"
+          rsync -a --exclude=plan/evidence/ docs/ "release/${release_id}/docs/"
           cp CHANGELOG.md "release/${release_id}/CHANGELOG.md"
           cp VERSION "release/${release_id}/VERSION"
           cp VERSION-NOTES.md "release/${release_id}/VERSION-NOTES.md"

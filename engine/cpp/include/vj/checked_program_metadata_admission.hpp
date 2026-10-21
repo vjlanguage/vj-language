@@ -19,9 +19,15 @@ namespace vj::engine::cpp {
         tables.captures_.size() > UINT32_MAX || tables.literals_.strings().size() > UINT32_MAX ||
         tables.global_types_.size() != tables.globals_.size() ||
         tables.capture_types_.size() != tables.captures_.size() ||
-        tables.entry_ >= tables.functions_.size() ||
+        (tables.entry_ != UINT32_MAX && tables.entry_ >= tables.functions_.size()) ||
         tables.function_names_.size() != tables.functions_.size())
         return reject("owned program catalogue counts or entry are invalid");
+    if (!tables.global_bindings_.empty() && tables.global_bindings_.size() != tables.globals_.size())
+        return reject("owned global binding dimensions differ from their type views");
+    std::unordered_set<CheckedGlobalId, CheckedGlobalIdHash> globals;
+    for (const auto& binding : tables.global_bindings_)
+        if (binding.role > CheckedGlobalRole::Import || !globals.insert(binding.id).second)
+            return reject("owned global bindings have an invalid role or repeated declaration");
     for (const auto& name : tables.function_names_)
         if (name.empty() || name.find('\0') != std::string::npos)
             return reject("owned program callable name is empty or contains a null byte");

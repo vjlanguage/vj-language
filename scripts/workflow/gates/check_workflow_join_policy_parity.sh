@@ -23,7 +23,7 @@ done
 
 echo "[1/7] source lowering, runtime, and durable snapshot"
 "$repo_root/scripts/maintenance/vj_build.sh" test-workflow-source-lowering test-workflow-join-any-runtime \
-    test-workflow-join-any-snapshot -Dsingle_file_native=true --summary all
+    test-workflow-join-any-snapshot --summary all
 
 echo "[2/7] positive VM source"
 "$vj" run --workflow release "$repo_root/tests/workflow/workflowJoinAny.vj"

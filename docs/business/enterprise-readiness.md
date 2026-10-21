@@ -16,6 +16,8 @@ It answers three practical questions:
 
 ## Context
 
+For shipped GA `release-*` artifacts, the canonical public support list is the [Supported GA Platform Matrix](../project/RELEASE.md#supported-ga-platform-matrix).
+
 VJ is not trying to win first as a mass-market hobby language.
 
 The practical business path is:

@@ -34,7 +34,6 @@ pub fn isolateDefaultPrefix(
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
     llvm_available: bool,
-    single_file_native: bool,
     use_asan: bool,
     use_ubsan: bool,
     use_tsan: bool,
@@ -51,7 +50,7 @@ pub fn isolateDefaultPrefix(
     const triple = target.result.zigTriple(b.allocator) catch
         @panic("unable to resolve target triple for artifact layout");
     const codegen = if (llvm_available) "llvm" else "no-llvm";
-    const linkage = if (single_file_native) "static" else "dynamic";
+    const linkage = "static";
     const sanitizer = if (use_asan) "asan" else if (use_ubsan) "ubsan" else if (use_tsan) "tsan" else "none";
     const variant = b.fmt("{s}-{s}-{s}-{s}-{s}-{s}-{s}", .{
         @tagName(optimize),

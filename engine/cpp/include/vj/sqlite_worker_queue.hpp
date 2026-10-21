@@ -28,6 +28,7 @@ public:
         bool classify_writes = false;
         bool busy_budget_exhausted = false;
         bool account_turn = false;
+        std::shared_ptr<std::atomic<bool>> cancellation;
     };
     struct Completion {
         std::uint64_t id;
@@ -76,14 +77,22 @@ private:
                 std::chrono::steady_clock::time_point{};
             if (request.observe_timing) result.timing.start = DatabaseTaskTimeline::monotonic();
             const auto cpu_start = request.observe_timing ? DatabaseTaskTimeline::thread_cpu() : 0;
+            bool needs_writer = false;
+            // Request may move into a parked/deferred completion. Keep the
+            // callback token alive independently until the scope is removed.
+            const auto cancellation = request.cancellation;
             try {
-                if (request.operation == Operation::Open)
+                auto scope = result.lease ? result.lease->cancellation_scope(cancellation.get()) :
+                    SqliteConnection::CancellationScope{};
+                if (cancellation && cancellation->load(std::memory_order_relaxed))
+                    result.error = {9, "native database operation cancelled"};
+                else if (request.operation == Operation::Open)
                     result.pool = SqlitePool::open(request.open->filename,
                     request.open->connections, request.open->storage, *request.open->cleanup, result.error);
                 else if(request.transaction && !result.lease->transaction_active())
                     result.error={21,"SQLite transaction is no longer active"};
                 else if (request.operation == Operation::Query) {
-                    bool needs_writer = false, admission_wait = false;
+                    bool admission_wait = false;
                     if (result.lease->has_query() || result.lease->start_query(request.sql,
                         request.parameters, result.error, !request.classify_writes, needs_writer, &admission_wait)) {
                         const auto progress = result.lease->poll_query(result.error, result.rows);
@@ -100,11 +109,6 @@ private:
                         result.parked_at = std::chrono::steady_clock::now();
                         result.parked_read.emplace(std::move(request));
                     }
-                    if (needs_writer) {
-                        result.lease.reset();
-                        request.classify_writes = false;
-                        result.deferred_write.emplace(std::move(request));
-                    }
                 }
                 else if(request.operation==Operation::Execute)
                     result.affected = result.lease->execute(request.sql, request.parameters, result.error);
@@ -117,6 +121,12 @@ private:
                 result.error.code = 7; result.error.message.clear();
             } catch (...) {
                 result.error.code = 1; result.error.message.clear();
+            }
+            // The callback must be gone before lease retirement can begin.
+            if (needs_writer) {
+                result.lease.reset();
+                request.classify_writes = false;
+                result.deferred_write.emplace(std::move(request));
             }
             try { if(result.lease)result.transaction_active=result.lease->transaction_active(); }
             catch(...) {result.error.code=1;result.error.message.clear();}

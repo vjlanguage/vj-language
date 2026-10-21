@@ -88,16 +88,15 @@ pub fn addSteps(context: *const Context) void {
             const candidate_target_enabled = same_host_os_family and
                 !(ct.os == .macos and ct.arch == .x86_64);
 
-        // Release servers use a self-contained application image.  Passing
-        // this explicitly is important: without it vj-server links the
-        // application runtime dynamically and cold startup pays a second
-        // image load plus @rpath resolution.
-        const release_cmd = b.addSystemCommand(&.{
-            b.graph.zig_exe,
-            "build",
-            "-Doptimize=ReleaseFast",
-            "-Dsingle_file_native=true",
-        });
+            // Release servers use a self-contained application image.  Passing
+            // this explicitly is important: without it vj-server links the
+            // application runtime dynamically and cold startup pays a second
+            // image load plus @rpath resolution.
+            const release_cmd = b.addSystemCommand(&.{
+                b.graph.zig_exe,
+                "build",
+                "-Doptimize=ReleaseFast",
+            });
             release_cmd.addArg(b.fmt("-Drelease_subpath={s}", .{ct.name}));
             if (!host_matches or ct.os == .macos) {
                 release_cmd.addArg(b.fmt("-Dtarget={s}", .{ct.triple}));

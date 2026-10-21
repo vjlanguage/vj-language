@@ -97,6 +97,17 @@ export function validateMutationPublicRead(response, expectedItems) {
 }
 
 const firstPostEditId = 30000;
+const postAssociationCount = Number(process.env.BENCHMARK_POST_ASSOCIATION_COUNT ?? 0);
+const postTagAssociationCount = Number(process.env.BENCHMARK_POST_TAG_ASSOCIATION_COUNT ?? postAssociationCount);
+const postAssociationValueMode = process.env.BENCHMARK_POST_ASSOCIATION_VALUES ?? "string";
+if (![postAssociationCount, postTagAssociationCount].every(value => Number.isSafeInteger(value) && value >= 0 && value <= 40000)) {
+  throw new Error("post association counts must be integers from 0 through 40000");
+}
+if (!["string", "number"].includes(postAssociationValueMode)) {
+  throw new Error("BENCHMARK_POST_ASSOCIATION_VALUES must be string or number");
+}
+const associationIds = count => Array.from({ length: count }, (_, index) =>
+  postAssociationValueMode === "number" ? 70000 + index : String(70000 + index));
 
 export function postMutationRequest(client, version) {
   assert.ok(Number.isSafeInteger(client) && client >= 0);
@@ -111,11 +122,15 @@ export function postMutationRequest(client, version) {
     method: "PATCH",
     body: JSON.stringify({ title, slug, excerpt: `Excerpt ${version}`, body_source: bodySource,
       status: "published", published_at: "2020-02-03 00:00:00", cover_media_id: 9001,
-      seo_title: `SEO ${version}`, seo_description: `Description ${version}`, category_ids: [], tag_ids: [] }),
+      seo_title: `SEO ${version}`, seo_description: `Description ${version}`,
+      category_ids: associationIds(postAssociationCount), tag_ids: associationIds(postTagAssociationCount) }),
     expected: { post: { id, slug, status: "published" }, persistence: {
       id, title, slug, excerpt: `Excerpt ${version}`, body_source: bodySource,
       status: "published", published_at: "2020-02-03 00:00:00", cover_media_id: "0",
       seo_title: `SEO ${version}`, seo_description: `Description ${version}`,
+      ...((postAssociationCount > 0 || postTagAssociationCount > 0) ? {
+        categoryAssociationCount: postAssociationCount, tagAssociationCount: postTagAssociationCount,
+      } : {}),
     } },
   };
 }
@@ -132,6 +147,17 @@ export function resetPostMutationFixture(databasePath, clients) {
       .run(fixturePasswordHash, admin.id);
     db.prepare("DELETE FROM refresh_tokens WHERE user_id = ?").run(admin.id);
     db.prepare("DELETE FROM posts WHERE id >= ? AND id < ?").run(firstPostEditId, firstPostEditId + 65536);
+    db.prepare("DELETE FROM post_categories WHERE post_id >= ? AND post_id < ?").run(firstPostEditId, firstPostEditId + 65536);
+    db.prepare("DELETE FROM post_tags WHERE post_id >= ? AND post_id < ?").run(firstPostEditId, firstPostEditId + 65536);
+    if (postAssociationCount > 0 || postTagAssociationCount > 0) {
+      const category = db.prepare("INSERT OR IGNORE INTO categories (id, name, slug, description) VALUES (?, ?, ?, '')");
+      const tag = db.prepare("INSERT OR IGNORE INTO tags (id, name, slug) VALUES (?, ?, ?)");
+      for (const rawId of associationIds(Math.max(postAssociationCount, postTagAssociationCount))) {
+        const id = Number(rawId);
+        if (id < 70000 + postAssociationCount) category.run(id, `batch-category-${id}`, `batch-category-${id}`);
+        if (id < 70000 + postTagAssociationCount) tag.run(id, `batch-tag-${id}`, `batch-tag-${id}`);
+      }
+    }
     const insert = db.prepare(`INSERT INTO posts
       (id, title, slug, excerpt, body_source, body_html, status, cover_media_id, seo_title, seo_description, published_at, author_id, created_at, updated_at)
       VALUES (?, ?, ?, '', '', '', 'draft', 9001, '', '', NULL, ?, '2020-01-01 00:00:00', '2020-01-01 00:00:00')`);
@@ -161,8 +187,25 @@ export function validatePostMutationPersistence(databasePath, expectedItems) {
     const observed = [];
     for (const expected of expectedItems) {
       const actual = read.get(Number(expected.id));
-      assert.deepStrictEqual(actual && { ...actual }, expected, `Committed post ${expected.id}`);
-      observed.push({ ...actual });
+      const { categoryAssociationCount, tagAssociationCount, ...expectedPost } = expected;
+      assert.deepStrictEqual(actual && { ...actual }, expectedPost, `Committed post ${expected.id}`);
+      if (expected.categoryAssociationCount || expected.tagAssociationCount) {
+        const categoryCount = db.prepare("SELECT COUNT(*) AS count FROM post_categories WHERE post_id = ?").get(Number(expected.id));
+        const tagCount = db.prepare("SELECT COUNT(*) AS count FROM post_tags WHERE post_id = ?").get(Number(expected.id));
+        assert.equal(Number(categoryCount?.count), expected.categoryAssociationCount, `Committed categories ${expected.id}`);
+        assert.equal(Number(tagCount?.count), expected.tagAssociationCount, `Committed tags ${expected.id}`);
+      }
+      const revision = db.prepare(`SELECT COALESCE(category_ids_csv, '') AS category_ids_csv,
+        COALESCE(tag_ids_csv, '') AS tag_ids_csv FROM post_revisions
+        WHERE post_id = ? ORDER BY created_at DESC, id DESC LIMIT 1`).get(Number(expected.id));
+      assert.ok(revision, `Committed revision ${expected.id}`);
+      assert.equal(revision.category_ids_csv,
+        associationIds(postAssociationCount).join(","), `Revision categories ${expected.id}`);
+      assert.equal(revision.tag_ids_csv,
+        associationIds(postTagAssociationCount).join(","), `Revision tags ${expected.id}`);
+      observed.push({ ...actual, ...(expected.categoryAssociationCount || expected.tagAssociationCount ? {
+        categoryAssociationCount: expected.categoryAssociationCount, tagAssociationCount: expected.tagAssociationCount,
+      } : {}) });
     }
     return { schema: "committed-post-state/v1", items: observed };
   } finally { db.close(); }

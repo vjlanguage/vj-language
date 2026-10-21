@@ -1,0 +1,23 @@
+{
+  "date": "2026-10-22",
+  "removed": [
+    ".zig-cache contents"
+  ],
+  "beforeAllocatedBytes": 25294483456,
+  "freeBytesBefore": 38834192384,
+  "freeBytesAfter": 73883099136,
+  "gitIndexUnchanged": true,
+  "buildRun": false,
+  "preserved": "Active VJ service, installed producers and experiment evidence pending lifecycle inspection.",
+  "transparentCompression": {
+    "counts": {
+      "verified": 1709
+    },
+    "savedAllocatedBytes": 10884890624,
+    "ledger": "docs/completed/storage-compression-2026-10-22.jsonl",
+    "exclusions": "open files, input snapshots, source workspaces, recent files, hard links"
+  },
+  "finalFreeBytes": 73841696768,
+  "cacheEntryCountAfter": 0,
+  "compressionTemporaryDirectoryRemoved": true
+}

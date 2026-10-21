@@ -266,6 +266,14 @@ assert_body '"not_found"' "admin page detail has a stable missing error"
 
 post_body='{"title":"Live route post","slug":"live-route-post","excerpt":"listener route","body_source":"# Live route","status":"draft","category_ids":[],"tag_ids":[]}'
 code="$(request -H "Authorization: Bearer $access_token" -H 'Content-Type: application/json' \
+    -X POST --data '{' "$BASE/api/v1/admin/posts")"
+assert_code "$code" 400 "admin post create rejects malformed JSON"
+assert_body '"invalid_request"' "malformed post create has a stable error"
+code="$(request -H "Authorization: Bearer $access_token" -H 'Content-Type: application/json' \
+    -X POST --data '[]' "$BASE/api/v1/admin/posts")"
+assert_code "$code" 400 "admin post create rejects a non-object JSON value"
+assert_body '"invalid_request"' "non-object post create has a stable error"
+code="$(request -H "Authorization: Bearer $access_token" -H 'Content-Type: application/json' \
     -X POST --data "$post_body" "$BASE/api/v1/admin/posts")"
 assert_code "$code" 201 "admin post create over the real listener"
 post_id="$(json_nested_field post id)"
@@ -273,6 +281,14 @@ post_id="$(json_nested_field post id)"
 pass "admin post create returns a persisted id"
 
 post_update='{"title":"Live route post updated","slug":"live-route-post","excerpt":"updated listener route","body_source":"# Updated route","status":"published","category_ids":[],"tag_ids":[]}'
+code="$(request -H "Authorization: Bearer $access_token" -H 'Content-Type: application/json' \
+    -X PATCH --data '{' "$BASE/api/v1/admin/posts/$post_id")"
+assert_code "$code" 400 "admin post update rejects malformed JSON"
+assert_body '"invalid_request"' "malformed post update has a stable error"
+code="$(request -H "Authorization: Bearer $access_token" -H 'Content-Type: application/json' \
+    -X PATCH --data '[]' "$BASE/api/v1/admin/posts/$post_id")"
+assert_code "$code" 400 "admin post update rejects a non-object JSON value"
+assert_body '"invalid_request"' "non-object post update has a stable error"
 code="$(request -H "Authorization: Bearer $access_token" -H 'Content-Type: application/json' \
     -X PATCH --data "$post_update" "$BASE/api/v1/admin/posts/$post_id")"
 assert_code "$code" 200 "admin post update over the real listener"

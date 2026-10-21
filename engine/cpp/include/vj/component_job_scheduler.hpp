@@ -51,6 +51,12 @@ private:
         std::shared_ptr<ComponentReadyQueue::Token> wait;
         std::size_t older=SIZE_MAX,newer=SIZE_MAX;
         bool queued=false;
+        bool deferred_effect=false;
+        std::optional<ComponentTaskStore::FailureKind> pending_cleanup_failure;
+        std::string pending_cleanup_diagnostic;
+        std::optional<std::size_t> pending_cleanup_owner;
+        bool pending_cancellation=false;
+        ComponentTaskStore::Scope scope;
     };
     struct State {
         ArenaIdentity identity;
@@ -119,14 +125,15 @@ private:
         }
         void release(std::size_t index)noexcept{
             auto& slot=slots[index];if(slot.queued)unlink(index);
-            slot.wait.reset();slot.preparation.reset();
+            slot.wait.reset();slot.preparation.reset();slot.deferred_effect=false;
+            slot.pending_cleanup_failure.reset();slot.pending_cleanup_diagnostic.clear();slot.pending_cleanup_owner.reset();slot.pending_cancellation=false;
             if(slot.job && slot.job->reusable() &&
                 slot.job->retained_words()<=reusable_job_words_limit &&
                 slot.job->retained_record_capacity()<=reusable_job_records_limit &&
                 reusable_jobs.size()<reusable_jobs.capacity())
                 reusable_jobs.push_back(std::move(slot.job));
             else slot.job.reset();
-            slot.root.reset();
+            slot.root.reset();slot.scope.reset();
             slot.synchronous_result.reset();slot.synchronous_shape=UINT32_MAX;
             if(slot.generation==UINT64_MAX){slot.phase=Phase::Retired;return;}
             ++slot.generation;slot.phase=Phase::Free;free.push_back(index);
@@ -154,16 +161,83 @@ private:
     }
     std::optional<ComponentTaskStore::FailureKind> settle_failure(std::size_t index,ComponentTaskStore::FailureKind kind,std::string& error){
         auto& slot=state_->slots[index];
-        if(slot.synchronous_result){
-            state_->release(index);return kind;
+        // The OOM boundary must itself be allocation-free.  In particular,
+        // the test allocator deliberately rejects every allocation while the
+        // scheduler is converting bad_alloc into a typed failure.  Building a
+        // fallback diagnostic here would throw a second bad_alloc and bypass
+        // the scheduler's failure contract.
+        if (kind!=ComponentTaskStore::FailureKind::OutOfMemory && error.empty()) {
+            error = "scheduler execution failure without diagnostic";
+            if (slot.job) {
+                error += "; frames=" + std::to_string(slot.job->frames_.size());
+                if (!slot.job->frames_.empty()) {
+                    const auto& frame = slot.job->frames_.back();
+                    error += "; phase=" + std::to_string(static_cast<unsigned>(frame.phase));
+                    if (frame.execution && frame.execution->cleanup_cursor)
+                        error += "; cleanup_cursor=active";
+                }
+            }
         }
-        std::string diagnostic=error;
+        if(slot.synchronous_result){
+            // A failed synchronous result may still own a live frame (for
+            // example when checked cleanup could not be retired).  Preserve
+            // that frame for the caller's retry/retirement turn; State::release
+            // resets the job and would make ComponentJobFrames terminate.
+            if(!slot.job || slot.job->reusable())state_->release(index);
+            else if(error.empty())error="failed synchronous job frame remains owned for retirement";
+            return kind;
+        }
         std::string settlement_error;
-        const bool settled=kind==ComponentTaskStore::FailureKind::OutOfMemory
-            ?slot.job->reject_failed_producer_out_of_memory(*slot.root,settlement_error)
-            :slot.job->reject_failed_producer(*slot.root,std::move(diagnostic),settlement_error);
+        if(slot.job && slot.root && std::any_of(slot.job->frames_.begin(),slot.job->frames_.end(),[](const auto& frame){
+                return frame.execution && !frame.execution->cleanup.empty();
+            })){
+            slot.pending_cleanup_failure=kind;
+            slot.pending_cleanup_diagnostic=error;
+            for(std::size_t frame=slot.job->frames_.size();frame;--frame){
+                if(slot.job->frames_[frame-1].execution && !slot.job->frames_[frame-1].execution->cleanup.empty()){
+                    slot.pending_cleanup_owner=frame-1;
+                    break;
+                }
+            }
+            if(slot.phase==Phase::Running){
+                slot.phase=Phase::Ready;
+                state_->enqueue(index);
+            }
+            return ComponentTaskStore::FailureKind::None;
+        }
+        bool settled=false;
+        if(kind==ComponentTaskStore::FailureKind::OutOfMemory){
+            settled=slot.job->reject_failed_producer_out_of_memory(*slot.root,settlement_error);
+        }else{
+            std::string diagnostic=error;
+            settled=slot.job->reject_failed_producer(*slot.root,std::move(diagnostic),settlement_error);
+        }
         if(!settled)return {};
-        state_->release(index);return kind;
+        // Producer rejection marks the frame Failed but does not pop it.  Do
+        // not release a frame that still owns cleanup or nested call state.
+        // A plain failed root has no continuation left, however, so retire it
+        // in this same scheduler turn and return its capacity immediately.
+        if(slot.job && slot.root){
+            std::string retirement_error;
+            bool plain_failed_frames=true;
+            for(const auto& frame:slot.job->frames_){
+                if(frame.execution && !frame.execution->cleanup.empty()){plain_failed_frames=false;break;}
+            }
+            while(plain_failed_frames && slot.job->frames_.size()>1){
+                auto& child=slot.job->frames_.back();
+                if(child.producer && !child.producer->settled){
+                    if(!child.producer->resolver->cancel(retirement_error)){plain_failed_frames=false;break;}
+                    child.producer->settled=true;
+                }
+                slot.job->retire(active(slot));
+            }
+            if(plain_failed_frames && slot.job->pop(*slot.root,retirement_error) && slot.job->reusable()){
+                state_->release(index);return kind;
+            }
+        }
+        if(!slot.job || slot.job->reusable())state_->release(index);
+        else if(error.empty())error="failed producer frame remains owned for retirement";
+        return kind;
     }
     std::optional<ComponentTaskStore::FailureKind> settle_exception(std::size_t index,const char* diagnostic,std::string& error){
         try{error=diagnostic;}catch(const std::bad_alloc&){return settle_failure(index,ComponentTaskStore::FailureKind::OutOfMemory,error);}
@@ -192,9 +266,20 @@ private:
         const auto boundary=*step->boundary;
         if(boundary.steps>remaining)std::terminate();
         remaining-=boundary.steps;consumed+=boundary.steps;
+        // An inline child cannot service its yielded Effect while its parent
+        // owns this turn. Preserve the pending instruction and let the ordinary
+        // queue deliver it to the quiescent pump (including collection requests).
+        if(boundary.action==ComponentJobFrames::Action::Effect){
+            auto& slot=state_->slots[child.slot_];
+            if(slot.phase!=Phase::Running)std::terminate();
+            slot.deferred_effect=true;
+            slot.phase=Phase::Ready;state_->enqueue(child.slot_);
+        }
         return true;
     }
     std::optional<Id> reserve_slot(std::string& error){
+        if(state_->free.empty() && state_->slots.size()>=state_->slot_limit){error="scheduler execution capacity exhausted";return {};}
+        auto scope=state_->tasks->execution_scope(error);if(!scope)return {};
         std::size_t index;
         if(state_->free.empty()){
             if(state_->slots.size()>=state_->slot_limit){error="scheduler execution capacity exhausted";return {};}
@@ -209,7 +294,7 @@ private:
         }else{
             index=state_->free.back();state_->free.pop_back();
         }
-        auto& slot=state_->slots[index];slot.phase=Phase::Reserved;
+        auto& slot=state_->slots[index];slot.scope=std::move(scope);slot.phase=Phase::Reserved;
         return Id(state_->identity.id(),index,slot.generation);
     }
     std::unique_ptr<ComponentJobFrames> acquire_job(){
@@ -249,6 +334,7 @@ private:
         }
         const auto id=reserve_slot(error);if(!id)return {};
         auto& slot=state_->slots[id->slot_];
+        ComponentTaskStore::ScopeLease scope(*state_->tasks,slot.scope);
         bool retained=false;
         try{
             auto job=acquire_job();
@@ -276,8 +362,6 @@ private:
             if(state_->inline_host && !job->bind_inline_host(state_->inline_host,error))
                 throw std::runtime_error(error);
             if(operations && !job->bind_operations(std::move(operations),error))throw std::runtime_error(error);
-            if(!job->finalize_native_admission(error))
-                throw std::runtime_error(error);
             if(closure.payload){
                 {ComponentJobFrames::Busy guard(job->busy_);
                     const bool installed = prepared_closure
@@ -442,9 +526,9 @@ public:
     ComponentJobScheduler& operator=(const ComponentJobScheduler&)=delete;
     ~ComponentJobScheduler(){
         if(state_->thread!=std::this_thread::get_id() || state_->busy || state_->collecting || state_->enumerating)std::terminate();
+        std::string error;
+        if(!shutdown(error))std::terminate();
         state_->stopped=true;
-        for(std::size_t i=0;i<state_->slots.size();++i)if(state_->slots[i].phase!=Phase::Free && state_->slots[i].phase!=Phase::Retired)state_->release(i);
-        if(state_->count || state_->first!=SIZE_MAX || state_->last!=SIZE_MAX)std::terminate();
     }
     std::optional<Reservation> reserve(std::string& error){
         error.clear();if(!state_->enter(error))return {};Busy guard(state_->busy);
@@ -599,7 +683,16 @@ private:
         if(!quantum){error="scheduler execution requires a positive quantum";return {};}
         std::optional<Busy> guard;if(!allow_busy)guard.emplace(state_->busy);
         auto& slot=state_->slots[id.slot_];
+        ComponentTaskStore::ScopeLease scope(*state_->tasks,slot.scope);
         try{
+            if(slot.deferred_effect){
+                const auto& execution=slot.job->frames_.back().execution;
+                if(!execution || !execution->pending || execution->pending->action!=ComponentJobFrames::Action::Effect)
+                    std::terminate();
+                auto boundary=*execution->pending;boundary.steps=0;
+                slot.deferred_effect=false;
+                return Step{boundary,ComponentTaskStore::FailureKind::None};
+            }
             if(slot.wait){
                 ComponentCostProfile::Scope await_scope(state_->cost_profile,ComponentCostProfile::Phase::Await);
                 if(!slot.job->complete_await(active(slot),slot.wait,error)){
@@ -610,6 +703,111 @@ private:
             }
             std::uint64_t remaining=quantum,consumed=0;
             while(remaining){
+                if(slot.pending_cancellation && !slot.job->frames_.empty()){
+                    const auto current=active(slot);
+                    auto& current_frame=slot.job->frames_[current.slot_];
+                    const bool cleanup_owned_child = current_frame.incoming &&
+                        current_frame.incoming->parent.slot_ < slot.job->frames_.size() &&
+                        slot.job->frames_[current_frame.incoming->parent.slot_].execution &&
+                        slot.job->frames_[current_frame.incoming->parent.slot_].execution->cleanup_cursor;
+                    if(current_frame.execution && !current_frame.execution->cleanup.empty() &&
+                       !current_frame.execution->cleanup_cursor){
+                        current_frame.phase=ComponentJobFrames::Phase::Running;
+                        if(!slot.job->begin_cleanup(current,error)){
+                            current_frame.phase=ComponentJobFrames::Phase::Failed;
+                            return {};
+                        }
+                    }else if(!cleanup_owned_child && !current_frame.producer && current_frame.execution && current_frame.incoming && slot.job->frames_.size()>1 &&
+                             !current_frame.execution->cleanup_cursor){
+                        // Cancellation can leave a callee frame deepest while
+                        // its caller owns the registered cleanup. Retire that
+                        // cancelled call in the same scheduler turn so the
+                        // cleanup owner becomes deepest before unwind starts.
+                        if(!slot.job->cancel_call(current,error,true)){
+                            current_frame.phase=ComponentJobFrames::Phase::Failed;
+                            auto kind=settle_failure(id.slot_,ComponentTaskStore::FailureKind::Execution,error);
+                            if(!kind)return {};
+                            return Step{{},*kind};
+                        }
+                        continue;
+                    }else if(!cleanup_owned_child && current_frame.producer && current_frame.execution &&
+                             slot.job->frames_.size()>1 && !current_frame.execution->cleanup_cursor){
+                        // A fused async child may be the deepest frame while
+                        // its caller owns the registered cleanup. Cancel the
+                        // child Task publication before exposing that owner.
+                        if(!slot.job->cancel_producer_child(current,error,true)){
+                            current_frame.phase=ComponentJobFrames::Phase::Failed;
+                            auto kind=settle_failure(id.slot_,ComponentTaskStore::FailureKind::Execution,error);
+                            if(!kind)return {};
+                            return Step{{},*kind};
+                        }
+                        continue;
+                    }
+                    const bool cleanup_pending=std::any_of(slot.job->frames_.begin(),slot.job->frames_.end(),[](const auto& frame){
+                        return frame.execution && (!frame.execution->cleanup.empty() || frame.execution->cleanup_cursor);
+                    });
+                    if(!cleanup_pending && slot.job->frames_.size()==1){
+                        const bool cleanup_failed=std::any_of(slot.job->frames_.begin(),slot.job->frames_.end(),[](const auto& frame){
+                            return frame.execution && frame.execution->cleanup.state()==ComponentCleanupStack::State::Failed;
+                        });
+                        if(cleanup_failed){
+                            slot.pending_cancellation=false;
+                            slot.job->frames_.back().phase=ComponentJobFrames::Phase::Failed;
+                            if(error.empty())error="cleanup failed during cancellation";
+                            auto kind=settle_failure(id.slot_,ComponentTaskStore::FailureKind::Execution,error);
+                            if(!kind)return {};
+                            return Step{{},*kind};
+                        }
+                        if(state_->inline_host && !state_->inline_host->cancel_scope(slot.scope,error))return {};
+                        if(!slot.job->cancel_producer(*slot.root,error))return {};
+                        if(!state_->tasks->cancel_execution(slot.scope,error))return {};
+                        if(!slot.job->pop(*slot.root,error))return {};
+                        slot.pending_cancellation=false;
+                        const auto scope=slot.scope;
+                        state_->release(id.slot_);
+                        (void)scope;
+                        return Step{{},ComponentTaskStore::FailureKind::None,true};
+                    }
+                }
+                if(slot.pending_cleanup_failure && slot.pending_cleanup_owner &&
+                   *slot.pending_cleanup_owner<slot.job->frames_.size()){
+                    const auto owner=*slot.pending_cleanup_owner;
+                    if(owner+1!=slot.job->frames_.size()){
+                        // A cleanup body has an active child frame. Let the
+                        // ordinary call/return machinery retire it before
+                        // re-entering the owner cleanup cursor.
+                    }else{
+                        auto cleanup_handle=active(slot);
+                        auto& cleanup_frame=slot.job->frames_[owner];
+                        if(cleanup_frame.execution && !cleanup_frame.execution->cleanup.empty() &&
+                           !cleanup_frame.execution->cleanup_cursor){
+                            cleanup_frame.phase=ComponentJobFrames::Phase::Running;
+                            if(!slot.job->begin_cleanup(cleanup_handle,error)){
+                                cleanup_frame.phase=ComponentJobFrames::Phase::Failed;
+                                auto kind=settle_failure(id.slot_,ComponentTaskStore::FailureKind::Execution,error);
+                                if(!kind)return {};
+                                return Step{{},*kind};
+                            }
+                        }
+                    }
+                }
+                if(slot.pending_cleanup_failure && slot.pending_cleanup_owner &&
+                   *slot.pending_cleanup_owner<slot.job->frames_.size() &&
+                   *slot.pending_cleanup_owner+1==slot.job->frames_.size() &&
+                   slot.job->frames_[*slot.pending_cleanup_owner].execution &&
+                   !slot.job->frames_[*slot.pending_cleanup_owner].execution->cleanup_cursor &&
+                   slot.job->frames_[*slot.pending_cleanup_owner].execution->cleanup.empty()){
+                    const auto pending_kind=*slot.pending_cleanup_failure;
+                    const auto pending_diagnostic=slot.pending_cleanup_diagnostic;
+                    slot.pending_cleanup_failure.reset();
+                    slot.pending_cleanup_diagnostic.clear();
+                    slot.pending_cleanup_owner.reset();
+                    slot.job->frames_.back().phase=ComponentJobFrames::Phase::Failed;
+                    error=pending_diagnostic;
+                    auto kind=settle_failure(id.slot_,pending_kind,error);
+                    if(!kind)return {};
+                    return Step{{},*kind};
+                }
                 const auto current=active(slot);
                 const auto frame_function=slot.job->frames_[current.slot_].execution
                     ? slot.job->frames_[current.slot_].execution->function : UINT32_MAX;
@@ -763,6 +961,27 @@ private:
                         }
                     }catch(...){slot.job->frames_[current.slot_].phase=ComponentJobFrames::Phase::Failed;throw;}
                     continue;
+                }
+                if(boundary->action==ComponentJobFrames::Action::Return &&
+                   !slot.job->frames_.empty()){
+                    // Return is also an unwind boundary.  Cancellation already
+                    // enters registered cleanup through the path above, but
+                    // normal and early returns must do the same before a
+                    // callee is completed or the root is retired.  Begin the
+                    // authenticated cleanup cursor once; it saves the return
+                    // continuation and resumes this same checked frame after
+                    // every cleanup body settles.
+                    auto& returning = slot.job->frames_.back();
+                    if(returning.execution && !returning.execution->cleanup.empty() &&
+                       !returning.execution->cleanup_cursor){
+                        if(!slot.job->begin_cleanup(current,error)){
+                            returning.phase=ComponentJobFrames::Phase::Failed;
+                            auto kind=settle_failure(id.slot_,ComponentTaskStore::FailureKind::Execution,error);
+                            if(!kind)return {};
+                            return Step{{},*kind};
+                        }
+                        continue;
+                    }
                 }
                 if(boundary->action==ComponentJobFrames::Action::Return && slot.job->frames_.size()>1){
                     try{
@@ -929,6 +1148,15 @@ private:
                         auto kind=settle_failure(id.slot_,ComponentTaskStore::FailureKind::Execution,error);if(!kind)return {};return Step{{},*kind};
                     }
                     slot.wait=std::move(token);slot.phase=Phase::Waiting;
+                    const auto& awaiting_execution=*slot.job->frames_[current.slot_].execution;
+                    if(slot.pending_cancellation &&
+                       !(awaiting_execution.cleanup_cursor && awaiting_execution.cleanup_cursor->active)){
+                        if(!slot.job->cancel_await(current,error))return {};
+                        slot.wait.reset();
+                        slot.phase=Phase::Ready;
+                        state_->enqueue(id.slot_);
+                        boundary->action=ComponentJobFrames::Action::Continue;
+                    }
                 }else if(boundary->action==ComponentJobFrames::Action::Yield){
                     slot.phase=Phase::Ready;state_->enqueue(id.slot_);
                 }
@@ -1028,6 +1256,7 @@ public:
         std::optional<Busy> guard;
         if(!in_turn)guard.emplace(state_->busy);
         auto& slot=state_->slots[id.slot_];
+        ComponentTaskStore::ScopeLease scope(*state_->tasks,slot.scope);
         try{
             if(slot.wait || !slot.job->complete_effect(active(slot),std::forward<Complete>(complete),error)){
                 if(!failed(slot))return false;
@@ -1131,7 +1360,7 @@ public:
         error.clear();if(!state_->enter(error,in_turn)||!valid(id,Phase::Running,error))return {};
         std::optional<Busy> guard;if(!in_turn)guard.emplace(state_->busy);auto& slot=state_->slots[id.slot_];
         try{
-            auto result=slot.job->complete_allocating_kernel(active(slot),error);
+            auto result=slot.job->complete_allocating_kernel(active(slot),error,!in_turn);
             if(result)return result;
             if(!failed(slot))return {};
             settle_failure(id.slot_,ComponentTaskStore::FailureKind::Execution,error);
@@ -1154,19 +1383,44 @@ public:
         error.clear();if(!state_->enter(error,allow_busy)||!valid(id,Phase::Running,error))return {};
         std::optional<Busy> guard;if(!allow_busy)guard.emplace(state_->busy);
         auto& slot=state_->slots[id.slot_];
-        const auto retire_failed=[&](std::string_view reason) noexcept {
+        const auto retire_scope_if_settled=[&](const ComponentTaskStore::Scope& scope) noexcept {
+            if (!state_->inline_host || !scope) return;
+            for (const auto& candidate : state_->slots) {
+                if (candidate.scope == scope && candidate.phase != Phase::Free && candidate.phase != Phase::Retired)
+                    return;
+            }
+            state_->inline_host->retire_scope(scope);
+        };
+        const auto retire_failed=[&](std::string_view reason,bool retirement_attempted=false) noexcept {
             // Retirement is the scheduler's ownership boundary.  A failed
             // frame pop must reject/cancel the producer before releasing the
             // slot; terminating the process here would turn a recoverable
             // execution error into a runtime-wide outage.
             error.clear();
             try { error.assign(reason); } catch (...) { }
+            // A synchronous frame has no producer cancellation path.  If its
+            // pop failed, keep the slot and frame owned by the scheduler so a
+            // later cleanup/retirement turn can retry instead of releasing a
+            // live frame with a still-pending cleanup region.
+            if(slot.synchronous_result && slot.job && slot.root){
+                std::string cleanup_error;
+                if(!slot.job->cleanup_retirement_ready(*slot.root,cleanup_error))
+                    return std::optional<ComponentTaskStore::FailureKind>{ComponentTaskStore::FailureKind::Execution};
+                if(retirement_attempted)
+                    return std::optional<ComponentTaskStore::FailureKind>{ComponentTaskStore::FailureKind::Execution};
+            }
+            bool producer_cancelled=true;
             if(!slot.synchronous_result && slot.job && slot.root){
                 try {
                     std::string ignored;
-                    (void)slot.job->cancel_producer(*slot.root,ignored);
-                } catch (...) { }
+                    producer_cancelled=slot.job->cancel_producer(*slot.root,ignored);
+                    if(!producer_cancelled && !ignored.empty()){
+                        try { error=std::move(ignored); } catch (...) { }
+                    }
+                } catch (...) { producer_cancelled=false; }
             }
+            if(!producer_cancelled || (slot.job && !slot.job->reusable()))
+                return std::optional<ComponentTaskStore::FailureKind>{ComponentTaskStore::FailureKind::Execution};
             state_->release(id.slot_);
             return std::optional<ComponentTaskStore::FailureKind>{ComponentTaskStore::FailureKind::Execution};
         };
@@ -1174,14 +1428,20 @@ public:
             if(slot.synchronous_result){
                 if(!slot.job->read_returned(*slot.root,slot.synchronous_shape,*slot.synchronous_result,error))
                     return retire_failed("synchronous job result validation failed");
-                if(!slot.job->pop(*slot.root,error))return retire_failed("synchronous job frame retirement failed");
-                slot.synchronous_result.reset();slot.synchronous_shape=UINT32_MAX;state_->release(id.slot_);return ComponentTaskStore::FailureKind::None;
+                if(!slot.job->pop(*slot.root,error))return retire_failed("synchronous job frame retirement failed",true);
+                const auto scope=slot.scope;
+                slot.synchronous_result.reset();slot.synchronous_shape=UINT32_MAX;state_->release(id.slot_);
+                retire_scope_if_settled(scope);
+                return ComponentTaskStore::FailureKind::None;
             }
             if(!slot.job->complete_producer(*slot.root,error)){
                 return retire_failed("asynchronous producer completion failed");
             }
-            if(!slot.job->pop(*slot.root,error))return retire_failed("asynchronous job frame retirement failed");
-            state_->release(id.slot_);return ComponentTaskStore::FailureKind::None;
+            if(!slot.job->pop(*slot.root,error))return retire_failed("asynchronous job frame retirement failed",true);
+            const auto scope=slot.scope;
+            state_->release(id.slot_);
+            retire_scope_if_settled(scope);
+            return ComponentTaskStore::FailureKind::None;
         }catch(const std::bad_alloc&){
             if(!failed(slot))throw;return settle_failure(id.slot_,ComponentTaskStore::FailureKind::OutOfMemory,error);
         }catch(const std::exception& exception){
@@ -1199,9 +1459,158 @@ public:
         }
         Busy guard(state_->busy);
         auto& slot=state_->slots[id.slot_];
-        if(slot.job && slot.root && !slot.job->cancel_producer(*slot.root,error))return false;
-        state_->release(id.slot_);return true;
+        const auto scope=slot.scope;
+        // Cancellation is a transaction over every owner in the shared
+        // scope.  Refuse before touching host/task/producer state if a job
+        // has attached frames that this boundary cannot drain.  A single
+        // root frame has an explicit cancel -> pop path below; deeper jobs
+        // require joined cleanup execution first.
+        bool defer_cancellation=false;
+        for(const auto& candidate:state_->slots){
+            if(candidate.scope!=scope || candidate.phase==Phase::Free || candidate.phase==Phase::Retired ||
+               !candidate.job)continue;
+            if(candidate.job->depth()>1){
+                defer_cancellation=true;
+            }
+            if(std::any_of(candidate.job->frames_.begin(),candidate.job->frames_.end(),[](const auto& frame){
+                    return frame.execution && !frame.execution->cleanup.empty();
+                })){
+                defer_cancellation=true;
+            }
+        }
+        if(defer_cancellation){
+            // A yielded synchronous root may only be deep because its child
+            // call is still on the checked frame stack.  Retire those child
+            // frames immediately when no cleanup body owns them; otherwise a
+            // caller that cancels from an idle turn would leave a phantom
+            // Ready slot queued for a later pump.
+            bool unresolved_cleanup=false;
+            for(auto& candidate:state_->slots){
+                if(candidate.scope!=scope || candidate.phase==Phase::Free || candidate.phase==Phase::Retired ||
+                   !candidate.job)continue;
+                const bool has_cleanup=std::any_of(candidate.job->frames_.begin(),candidate.job->frames_.end(),[](const auto& frame){
+                    return frame.execution && !frame.execution->cleanup.empty();
+                });
+                if(has_cleanup){unresolved_cleanup=true;continue;}
+                while(candidate.job->depth()>1){
+                    const auto child=active(candidate);
+                    const auto& frame=candidate.job->frames_.back();
+                    if(frame.producer){
+                        if(!candidate.job->cancel_producer_child(child,error,true))return false;
+                    }else if(frame.incoming){
+                        if(!candidate.job->cancel_call(child,error,true))return false;
+                    }else{
+                        error="scheduler cancellation found an unowned child frame";return false;
+                    }
+                }
+            }
+            if(!unresolved_cleanup)defer_cancellation=false;
+        }
+        if(defer_cancellation){
+            for(std::size_t index=0;index<state_->slots.size();++index){
+                auto& candidate=state_->slots[index];
+                if(candidate.scope!=scope || candidate.phase==Phase::Free || candidate.phase==Phase::Retired ||
+                   !candidate.job || !candidate.root)continue;
+                if(candidate.phase==Phase::Waiting){
+                    const auto waiting_handle=active(candidate);
+                    const auto& waiting_frame=candidate.job->frames_[waiting_handle.slot_];
+                    const bool cleanup_await=waiting_frame.execution && waiting_frame.execution->cleanup_cursor &&
+                        waiting_frame.execution->cleanup_cursor->active;
+                    // A cleanup body owns its Await until the host effect has
+                    // reconciled. Cancelling that token here would strand the
+                    // joined cleanup cursor and lose the side effect it must
+                    // settle before the scope can retire.
+                    if(!cleanup_await){
+                        if(!candidate.job->cancel_await(waiting_handle,error))return false;
+                        candidate.wait.reset();
+                        candidate.phase=Phase::Ready;
+                        state_->enqueue(index);
+                    }
+                }else if(candidate.phase!=Phase::Ready){
+                    // An abort can race the owner turn after it has issued an
+                    // effect but before the next boundary publishes Waiting.
+                    // Pending cancellation must still have a queue entry;
+                    // otherwise the cleanup cursor is never entered.
+                    candidate.phase=Phase::Ready;
+                    state_->enqueue(index);
+                }
+                candidate.pending_cancellation=true;
+            }
+            return true;
+        }
+        // Give every frame owner the first chance to enter its checked cleanup
+        // unwind.  Cancelling the task store first can invalidate the await
+        // that a cleanup region still needs, and would make the cancellation
+        // path release a frame before its external effects are reconciled.
+        // A non-empty cleanup stack therefore leaves the scope untouched and
+        // returns the explicit scheduler error from cancel_producer.
+        for(std::size_t index=0;index<state_->slots.size();++index){
+            auto& candidate=state_->slots[index];
+            if(candidate.scope!=scope || candidate.phase==Phase::Free || candidate.phase==Phase::Retired ||
+               !candidate.job || !candidate.root)continue;
+            if(candidate.synchronous_result){
+                if(!candidate.job->cleanup_retirement_ready(*candidate.root,error))return false;
+                continue;
+            }
+            if(!candidate.job->cleanup_cancellation_ready(*candidate.root,error))return false;
+        }
+        // These owners can still fail without a producer mutation. Run them
+        // first so a host/task admission error leaves every frame retryable.
+        if (state_->inline_host && !state_->inline_host->cancel_scope(scope,error)) return false;
+        for(std::size_t index=0;index<state_->slots.size();++index){
+            auto& candidate=state_->slots[index];
+            if(candidate.scope!=scope || candidate.phase==Phase::Free || candidate.phase==Phase::Retired ||
+               candidate.synchronous_result || !candidate.job || !candidate.root)continue;
+            if(!candidate.job->cancel_producer(*candidate.root,error))return false;
+        }
+        // Only after every frame has entered cleanup and cancelled its own
+        // unsettled root may the task store settle the shared cancellation
+        // scope. Doing this earlier makes the frame-level producer appear
+        // settled and prevents cleanup from running at all.
+        if(!state_->tasks->cancel_execution(scope,error))return false;
+        // Attached async roots share the same execution cancellation scope.
+        // Their producer/waiter owners retire before any slot can be reused.
+        for(std::size_t index=0;index<state_->slots.size();++index){
+            auto& child=state_->slots[index];
+            if(child.scope!=scope || child.phase==Phase::Free || child.phase==Phase::Retired)continue;
+            if(child.job && child.root && !child.job->pop(*child.root,error))return false;
+            if(child.job && !child.job->reusable()){error="cancelled attached frame remains owned for retirement";return false;}
+            state_->release(index);
+        }
+        return true;
     }
+    // Retire every root before the owning runtime is destroyed. Product
+    // sessions use this after a terminal initialization or execution fault;
+    // silently relying on the destructor would leave synchronous result
+    // frames live and turn a recoverable failure into std::terminate().
+    bool shutdown(std::string& error){
+        error.clear();
+        if(!state_->enter(error))return false;
+        for(;;){
+            std::optional<Id> pending;
+            {
+                Busy guard(state_->busy);
+                for(std::size_t index=0;index<state_->slots.size();++index){
+                    const auto& slot=state_->slots[index];
+                    if(slot.phase!=Phase::Free && slot.phase!=Phase::Retired){
+                        pending=Id(state_->identity.id(),index,slot.generation);break;
+                    }
+                }
+            }
+            if(!pending)return true;
+            if(!cancel(*pending,error))return false;
+            {
+                Busy guard(state_->busy);
+                const auto& slot=state_->slots[pending->slot_];
+                if(slot.generation==pending->generation_ &&
+                   slot.phase!=Phase::Free && slot.phase!=Phase::Retired){
+                    error="scheduler shutdown could not retire a cancelled root";
+                    return false;
+                }
+            }
+        }
+    }
+
     class CollectionLease final {
         std::shared_ptr<State> owner_;
         std::vector<std::unique_ptr<ComponentJobFrames::CollectionLease>> jobs_;
@@ -1222,7 +1631,13 @@ public:
         auto& owner=*const_cast<State*>(static_cast<const State*>(context));
         if(owner.thread!=std::this_thread::get_id() || !owner.collecting || owner.busy || owner.enumerating || !sink){error="scheduler root traversal requires its frozen idle owner";return false;}
         Busy guard(owner.enumerating);
-        for(const auto& slot:owner.slots){const auto* job=slot.job?slot.job.get():slot.preparation?slot.preparation->child_.get():nullptr;
+        for(const auto& slot:owner.slots){
+            if (slot.synchronous_result && slot.synchronous_result->size()==1) {
+                const VjValue task{VJ_VALUE_TASK_HANDLE, owner.tasks->arena_id(),
+                                   (*slot.synchronous_result)[0]};
+                if (!sink(sink_context, std::span<const VjValue>(&task, 1), error)) return false;
+            }
+            const auto* job=slot.job?slot.job.get():slot.preparation?slot.preparation->child_.get():nullptr;
             if(job && !ComponentJobFrames::enumerate(job,sink,sink_context,error))return false;}
         return true;
     }

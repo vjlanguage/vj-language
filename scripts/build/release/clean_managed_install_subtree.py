@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import shutil
 from pathlib import Path
 
@@ -25,7 +26,16 @@ def main() -> None:
     # child, both of which are used by the Zig graph:
     # .../zig-out/targets/<triple>/<variant>[/<release-target>].
     depth = len(root.parts) - targets_index - 1
-    if targets_index == 0 or root.parts[targets_index - 1] != "zig-out" or depth not in (2, 3):
+    if targets_index == 0 or depth not in (2, 3):
+        parser.error("refusing to clean a non-canonical artifact root")
+    artifact_parent = root.parts[targets_index - 1]
+    # Normal builds use the repository-owned zig-out namespace. The guarded
+    # release validator intentionally supplies an isolated vj-release-raw.*
+    # prefix, which is equally build-owned but must not be mistaken for an
+    # arbitrary directory containing a targets tree.  The release validator
+    # uses `raw`; focused debug runs use another explicit `vj-release-*`
+    # namespace.
+    if artifact_parent != "zig-out" and re.fullmatch(r"vj-release-[A-Za-z0-9-]+\.[A-Za-z0-9]+", artifact_parent) is None:
         parser.error("refusing to clean a non-canonical artifact root")
     subtree = root.joinpath(relative)
     if subtree == root or not subtree.is_relative_to(root):

@@ -33,6 +33,12 @@ def main() -> None:
         stale.mkdir(parents=True)
         result = run(Path(temporary) / "targets" / "host" / "ReleaseFast", "cpp-runtime/stdlib")
         assert result.returncode != 0
+        isolated = Path(temporary) / "vj-release-raw.A1b2C3" / "targets" / "host" / "ReleaseFast"
+        stale_isolated = isolated / "cpp-runtime" / "stdlib" / "vj-express"
+        stale_isolated.mkdir(parents=True)
+        result = run(isolated, "cpp-runtime/stdlib")
+        assert result.returncode == 0, result.stderr
+        assert not stale_isolated.exists()
         result = run(base, "../outside")
         assert result.returncode != 0
         import shutil

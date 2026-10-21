@@ -1,0 +1,43 @@
+import env from "std.env";
+import io from "std.io";
+import json from "std.json";
+import { JsonValue } from "std.jsonValue";
+import httpRouter from "std.httpRouter";
+import { PathParameter, Route } from "std.httpRouter";
+import { Header, Request, Response, ServerConfig } from "std.httpTypes";
+
+func total(limit: int) -> int {
+    mut index = 0;
+    mut sum = 0;
+    while index < limit {
+        sum = sum + index;
+        index = index + 1;
+    }
+    return sum;
+}
+
+async func work(request: Request, _parameters: [PathParameter]) -> Response {
+    if !json.isValid(request.body) {
+        return Response { status: 400, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: "{\"error\":\"invalid_limit\"}" };
+    }
+    let limit = match json.parseValue(request.body) { JsonValue::Integer(value) => value, _ => -1, };
+    if limit < 0 || limit > 1000000000 {
+        return Response { status: 400, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: "{\"error\":\"invalid_limit\"}" };
+    }
+    io.print("work-started:" + request.body);
+    let sum = total(limit);
+    io.print("work-finished:" + request.body);
+    return Response { status: 200, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: json.stringifyValue(JsonValue::Integer(sum)) };
+}
+
+async func health(_request: Request, _parameters: [PathParameter]) -> Response {
+    return Response { status: 200, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: "{\"status\":\"ok\"}" };
+}
+
+async func main() -> void {
+    let port = match json.parseValue(env.get("HTTP_COMPUTE_PORT")) { JsonValue::Integer(value) => value, _ => 39761, };
+    await httpRouter.serve(ServerConfig { host: "127.0.0.1", port: port, maxRequestBodyBytes: 1048576 }, [
+        Route { method: "GET", pattern: "/health", handler: health },
+        Route { method: "POST", pattern: "/work", handler: work },
+    ]);
+}

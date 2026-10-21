@@ -1,0 +1,9 @@
+import io from "std.io"
+func plusOne(value: int) -> int { return value + 1 }
+func invoke(function: func(int) -> int) -> int { return function(41) }
+func main() -> int {
+    let function: func(int) -> int = plusOne
+    if invoke(function) != 42 { return 1 }
+    io.print("CONCRETE_FUNCTION_VALUES_PASS")
+    return 0
+}

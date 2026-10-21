@@ -15,10 +15,8 @@ void type_checker_set_package_session_impl(
 void type_checker_set_checked_call_facts_impl(
     TypeChecker* checker, std::vector<CheckedCallFact>* facts,
     std::unordered_set<CheckedCallFactKey, CheckedCallFactKeyHash>* keys);
-void type_checker_set_checked_body_facts_impl(
-    TypeChecker* checker, std::vector<CheckedBodyFact>* facts,
-    std::unordered_set<CheckedBodyFactKey, CheckedBodyFactKeyHash>* keys,
-    std::unordered_map<const ASTFuncDecl*, std::vector<size_t>>* indices,
+void type_checker_set_checked_body_summaries_impl(
+    TypeChecker* checker,
     std::unordered_map<const ASTFuncDecl*, CheckedBodySummary>* summaries,
     std::unordered_map<const ASTDecl*, CheckedBodySummary>* global_summaries);
 void type_checker_set_source_path_impl(TypeChecker* checker, const char* source_path);

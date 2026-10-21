@@ -6,8 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 BUILD = ROOT / "build/runtime.zig"
-STATIC_CONTRACT = '''        .linkage = if (single_file_native or target.result.os.tag == .windows or
-            (l5_sanitizer_minimal and target.result.os.tag == .windows)) .static else .dynamic,'''
+STATIC_CONTRACT = '''        .linkage = .static,'''
 CLI_DLL_MACRO = 'if (target.result.os.tag == .windows) exe.root_module.addCMacro("VJ_USE_DLL", "1");'
 
 
@@ -21,13 +20,6 @@ def validate(source: str) -> None:
 def main() -> int:
     source = BUILD.read_text(encoding="utf-8")
     validate(source)
-    try:
-        validate(source.replace(STATIC_CONTRACT, STATIC_CONTRACT.replace(
-            "target.result.os.tag == .windows or\n", ""), 1))
-    except ValueError:
-        print("VJ Windows CLI core linkage: static-owner negative PASS")
-    else:
-        raise ValueError("checker accepted a non-static Windows CLI core")
     try:
         validate(source + CLI_DLL_MACRO)
     except ValueError:

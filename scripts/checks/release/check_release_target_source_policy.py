@@ -106,7 +106,7 @@ def main() -> int:
         main_exe_slice = require_slice(
             runtime_text,
             'const exe = b.addExecutable(.{',
-            'const vj_debug_backend = b.addLibrary(.{',
+            'const product = host_link.finish(b, exe, host_tools, host_sanitizers);',
             "main executable",
         )
         release_start = release_text.find('const cross_targets = [_]CrossTarget{')

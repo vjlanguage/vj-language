@@ -28,6 +28,7 @@ struct ComponentNativeControl {
     std::uint64_t remaining;
     ComponentNativeExit exit = ComponentNativeExit::InvalidCursor;
     std::uint32_t reserved = 0;
+    std::uint64_t trace_suffix = 0;
 };
 struct ComponentNativeFrame {
     using PublishReference = ComponentNativeHelperStatus (*)(void*, std::uint32_t, std::uint64_t) noexcept;
@@ -55,6 +56,7 @@ struct ComponentNativeFrame {
     IndirectCall indirect_call;
     ClosureOperation closure_operation;
     GlobalOperation global_operation;
+    void (*trace_completed)(void*, std::uint64_t) noexcept = nullptr;
 };
 static_assert(std::is_standard_layout_v<ComponentNativeCursor> && std::is_trivially_copyable_v<ComponentNativeCursor>);
 static_assert(sizeof(ComponentNativeCursor) == 16);
@@ -63,4 +65,4 @@ static_assert(std::is_standard_layout_v<ComponentNativeFrame> && std::is_trivial
 
 } // namespace vj::engine::cpp
 
-static_assert(std::is_standard_layout_v<vj::engine::cpp::ComponentNativeControl> && sizeof(vj::engine::cpp::ComponentNativeControl) == 16);
+static_assert(std::is_standard_layout_v<vj::engine::cpp::ComponentNativeControl> && sizeof(vj::engine::cpp::ComponentNativeControl) == 24);

@@ -72,6 +72,10 @@ public:
     }
     VjValue task() const noexcept{return publication_.task;}
     bool pending() const noexcept{return pending_;}
+    std::optional<bool> cancellation_requested(std::string& error) const{
+        return tasks_->cancellation_requested(publication_.task,error);
+    }
+
     bool fulfill(std::string& error){
         if(!pending_owner(error))return false;
         if(shapes_->graph().nodes()[completion_-1].kind!=IR_TYPE_VOID){

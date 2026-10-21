@@ -10,15 +10,13 @@ namespace vj::engine::cpp {
 // Program constants retain canonical heap identity through one runtime root.
 class ComponentLiteralPool final {
     struct LiteralKey final {
-        std::uint32_t function = 0;
         std::uint32_t shape = 0;
         std::int64_t literal = 0;
         friend bool operator==(const LiteralKey&, const LiteralKey&) = default;
     };
     struct LiteralKeyHash final {
         std::size_t operator()(const LiteralKey& key) const noexcept {
-            std::size_t value = key.function;
-            value = (value * 1315423911u) ^ key.shape;
+            std::size_t value = key.shape;
             value = (value * 1315423911u) ^ static_cast<std::uint64_t>(key.literal);
             return value;
         }
@@ -29,7 +27,8 @@ class ComponentLiteralPool final {
     std::shared_ptr<ConstructionRoots> roots_;
     ConstructionRoots::Node registration_;
     mutable std::unordered_map<LiteralKey, std::uint64_t, LiteralKeyHash> words_;
-    bool ready_ = false, busy_ = false;
+    bool ready_ = false;
+    mutable bool busy_ = false;
     ComponentLiteralPool(std::shared_ptr<const CheckedComponentProgram> program,
         std::shared_ptr<ComponentHeap> heap, std::shared_ptr<const ComponentReferenceOwner> references,
         std::shared_ptr<ConstructionRoots> roots)
@@ -37,12 +36,16 @@ class ComponentLiteralPool final {
         registration_.source = {nullptr, this, enumerate};
         roots_->attach(registration_);
     }
-    static std::optional<LiteralKey> key(std::uint32_t function, std::uint32_t shape,
-        std::int64_t literal, std::string& error) {
-        if (literal < 0 || static_cast<std::uint64_t>(literal) > UINT32_MAX) {
-            error = "literal pool index exceeds its canonical domain"; return {};
+    std::optional<LiteralKey> key(std::uint32_t function, std::uint32_t shape,
+        std::int64_t literal, std::string& error) const {
+        if (function >= program_->functions().size() ||
+            shape >= program_->shapes()->layouts().size() ||
+            program_->shapes()->graph().nodes()[shape].kind != IR_TYPE_STRING ||
+            literal < 0 || static_cast<std::uint64_t>(literal) > UINT32_MAX ||
+            static_cast<std::uint64_t>(literal) >= program_->source()->literal_count()) {
+            error = "literal pool key is outside its admitted program"; return {};
         }
-        return LiteralKey{function, shape, literal};
+        return LiteralKey{shape, literal};
     }
 public:
     ComponentLiteralPool(const ComponentLiteralPool&) = delete;
@@ -61,38 +64,16 @@ public:
             error = "literal pool requires its exact idle program, heap and root authority"; return {};
         }
         auto pool = std::unique_ptr<ComponentLiteralPool>(new ComponentLiteralPool(program, heap, references, roots));
-        const auto strings = program->source()->literal_strings_snapshot();
-        const auto admitted_types = program->source()->admitted_types_snapshot();
-        for (std::size_t f = 0; f < program->functions().size(); ++f) {
-            if (f >= admitted_types.values.size()) {
-                error = "literal pool has no admitted value-type table"; return {};
-            }
-            const auto& value_types = admitted_types.values[f];
-            const auto body_owner=program->executable_body(static_cast<std::uint32_t>(f));
-            if(!body_owner){error="literal pool function has no executable body";return {};}
-            // Executable body instructions are already relocated into the
-            // source generation's canonical literal table.  Looking up a
-            // linked body's global literal identity in its private package
-            // resource slice silently substituted unrelated strings.
-            const auto body_strings = strings;
-            for (const auto& op : body_owner->instructions) {
-                if (op.opcode != VJ_CPP_OPCODE_STRING_CONSTANT) continue;
-                if (op.result >= value_types.size() || !value_types[op.result] ||
-                    value_types[op.result] - 1 >= program->shapes()->layouts().size()) {
-                    error = "literal pool instruction has no admitted canonical result shape"; return {};
-                }
-                const auto shape = value_types[op.result] - 1;
-                const auto id = key(static_cast<std::uint32_t>(f), shape, op.immediate, error); if (!id) return {};
-                if (static_cast<std::uint64_t>(op.immediate) >= body_strings.size()) {
-                    error = "literal pool instruction has no admitted text"; return {};
-                }
-                if (pool->words_.contains(*id)) continue;
-                const auto word = *program->shapes()->graph().identity(shape);
-                const auto value = heap->make_string(word, body_strings[op.immediate], error); if (!value) return {};
-                pool->words_.emplace(*id, value->payload);
-            }
-        }
         pool->ready_ = true; return pool;
+    }
+    std::optional<std::size_t> allocation_entries(std::uint32_t function, std::uint32_t shape,
+        std::int64_t literal, std::string& error) const {
+        error.clear();
+        if (!roots_->on_thread() || !ready_ || busy_ || !roots_->idle()) {
+            error = "literal demand requires its ready idle execution owner"; return {};
+        }
+        const auto id = key(function, shape, literal, error); if (!id) return {};
+        return words_.contains(*id) ? 0u : 1u;
     }
     std::optional<std::uint64_t> load(std::uint32_t function, std::uint32_t shape,
         std::int64_t literal, std::string& error) const {
@@ -103,15 +84,26 @@ public:
         const auto id = key(function, shape, literal, error); if (!id) return {};
         const auto found = words_.find(*id);
         if (found == words_.end()) {
+            busy_ = true;
+            struct BusyGuard { bool& busy; ~BusyGuard(){busy=false;} } busy_guard{busy_};
             const auto string = program_->source()->literal_string(static_cast<std::size_t>(literal));
             if (!string || shape >= program_->shapes()->layouts().size()) {
                 error = "literal pool key is outside its admitted program";
                 return {};
             }
             const auto word = *program_->shapes()->graph().identity(shape);
+            auto [slot, inserted] = words_.try_emplace(*id, 0);
+            if (!inserted) return slot->second;
+            struct Pending {
+                decltype(words_)& words;
+                LiteralKey id;
+                bool committed = false;
+                ~Pending(){if(!committed)words.erase(id);}
+            } pending{words_,*id};
             auto value = heap_->make_string(word, *string, error);
             if (!value) return {};
-            words_.emplace(*id, value->payload);
+            slot->second = value->payload;
+            pending.committed = true;
             return value->payload;
         }
         return found->second;

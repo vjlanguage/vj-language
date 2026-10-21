@@ -1,0 +1,33 @@
+import json from "std.json";
+import io from "std.io";
+import { JsonField, JsonValue } from "std.jsonValue";
+
+func main() -> int {
+    let parsed = json.parseValue("{\"name\":\"first\",\"name\":\"last\"}");
+    if json.objectGetString(parsed, "name") != "last" { return 1; }
+    let escaped = json.parseValue("{\"name\":\"first\",\"na\\u006de\":\"escaped\"}");
+    if json.objectGetString(escaped, "name") != "escaped" { return 2; }
+    let nested = json.parseValue("{\"child\":{\"count\":1,\"count\":2}}");
+    if json.objectGetInteger(json.objectGetObject(nested, "child"), "count") != 2 { return 3; }
+    let typed = JsonValue::Object([
+        JsonField { key: "name", value: JsonValue::String("first") },
+        JsonField { key: "name", value: JsonValue::String("last") },
+    ]);
+    if json.objectGetString(typed, "name") != "last" { return 4; }
+    let nullLast = json.parseValue("{\"name\":\"first\",\"name\":null}");
+    if json.objectGetString(nullLast, "name") != "" { return 5; }
+    let otherType = json.parseValue("{\"name\":\"first\",\"name\":42}");
+    if json.objectGetString(otherType, "name") != "" || json.objectGetInteger(otherType, "name") != 42 { return 6; }
+    let boolLast = json.parseValue("{\"flag\":false,\"flag\":true}");
+    if !json.objectGetBool(boolLast, "flag") { return 7; }
+    let replaced = json.objectSet(parsed, "name", JsonValue::String("replacement"));
+    if json.objectGetString(replaced, "name") != "replacement" { return 8; }
+    let removed = json.objectRemove(parsed, "name");
+    if json.objectHas(removed, "name") || json.objectKeys(removed).length != 0 { return 9; }
+    let keys = json.objectKeys(parsed);
+    if keys.length != 2 || keys[0] != "name" || keys[1] != "name" { return 10; }
+    if json.stringifyValue(parsed) != "{\"name\":\"first\",\"name\":\"last\"}" { return 11; }
+    if json.objectGetString(parsed, "missing") != "" || json.objectGetString(JsonValue::Null, "name") != "" { return 12; }
+    io.print("JSON_OBJECT_LOOKUP_PASS");
+    return 0;
+}

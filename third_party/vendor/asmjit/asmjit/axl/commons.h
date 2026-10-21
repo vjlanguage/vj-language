@@ -161,7 +161,7 @@ template<typename T> struct const_type<T*> { using type = const T*; };
 template<typename T> struct const_type<T* const*> { using type = const T* const*; };
 template<typename T> struct const_type<T**> { using type = const T**; };
 
-template<typename T> using const_type_t = const_type<T>::type;
+template<typename T> using const_type_t = typename const_type<T>::type;
 
 // Min & Max
 // =========

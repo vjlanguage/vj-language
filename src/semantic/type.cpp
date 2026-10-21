@@ -233,6 +233,43 @@ static bool type_struct_has_owner(const Type* type) {
         type->as.structure.has_declaration_offset;
 }
 
+static bool type_struct_application_valid(const Type* type) {
+    const auto& structure = type->as.structure;
+    constexpr size_t max_applied_arguments = 1u << 20;
+    if (structure.applied_arg_count > max_applied_arguments) return false;
+    if (structure.applied_arg_count && !structure.applied_args) return false;
+    for (size_t index = 0; index < structure.applied_arg_count; ++index) {
+        if (!structure.applied_args[index]) return false;
+    }
+    return true;
+}
+
+struct QualifiedTypeView final {
+    const Type* type = nullptr;
+    uint32_t flags = 0;
+};
+
+static QualifiedTypeView qualified_type_view(const Type* type) {
+    constexpr uint32_t qualifiers = type_flag_bits(TYPE_FLAG_NULLABLE) | TYPE_FLAG_CONST |
+                                    TYPE_FLAG_REFERENCE | TYPE_FLAG_OPTIONAL;
+    uint32_t inherited = 0;
+    for (size_t depth = 0; type && depth < 1024; ++depth) {
+        inherited |= type->flags & qualifiers;
+        if (type->kind == TYPE_VAR && type->as.var.resolved) {
+            type = type->as.var.resolved;
+        } else if (type->kind == TYPE_ALIAS && type->as.alias.aliased_type) {
+            type = type->as.alias.aliased_type;
+        } else {
+            return {type, (type->flags & ~TYPE_FLAG_INFERRED) | inherited};
+        }
+    }
+    return {};
+}
+
+static bool equal_operands(QualifiedTypeView left, QualifiedTypeView right);
+static bool terminal_constraint_satisfied(TypeContext* context, QualifiedTypeView value,
+                                 QualifiedTypeView required);
+
 static bool type_struct_signature_equal(const vj::TypeView& a_view,
                                         const vj::TypeView& b_view) {
     auto const a_fields = a_view.struct_fields();
@@ -499,6 +536,7 @@ Type* type_function(TypeContext* ctx, Type** param_types, size_t param_count, Ty
     type->as.function.is_variadic = is_variadic;
     type->as.function.type_params = nullptr;
     type->as.function.type_param_count = 0;
+    type->as.function.type_param_variables = nullptr;
 
     return type;
 }
@@ -746,6 +784,7 @@ Type* type_interface_generic(TypeContext* ctx, const char* name, size_t name_len
     memcpy(type->as.interface_type.type_params, type_params,
            type_param_count * sizeof(TypeParam));
     for (size_t i = 0; i < type_param_count; ++i) {
+        type->as.interface_type.type_params[i].ordinal = static_cast<uint32_t>(i);
         if (!type_params[i].name || type_params[i].name_length == 0) {
             continue;
         }
@@ -928,6 +967,8 @@ Type* type_alias(TypeContext* ctx, const char* name, size_t name_length, Type* a
             static_cast<TypeParam*>(arena_alloc(ctx->arena, sizeof(TypeParam) * type_param_count));
         if (params_copy) {
             memcpy(params_copy, type_params, sizeof(TypeParam) * type_param_count);
+            for (size_t i = 0; i < type_param_count; ++i)
+                params_copy[i].ordinal = static_cast<uint32_t>(i);
             type->as.alias.type_params = params_copy;
             type->as.alias.type_param_count = type_param_count;
             type->flags |= TYPE_FLAG_GENERIC;
@@ -1016,6 +1057,7 @@ Type* type_struct_generic(TypeContext* ctx, const char* name, size_t name_length
         }
         memcpy(type->as.structure.type_params, type_params, type_param_count * sizeof(TypeParam));
         for (size_t i = 0; i < type_param_count; i++) {
+            type->as.structure.type_params[i].ordinal = static_cast<uint32_t>(i);
             if (!type_params[i].name || type_params[i].name_length == 0) {
                 continue;
             }
@@ -1151,7 +1193,8 @@ Type* TypeSubstitutionGraph::replacement(Type* variable) const {
     return value;
 }
 
-bool TypeSubstitutionGraph::edges(Type* type, std::vector<Type*>& children, bool& changed) {
+bool TypeSubstitutionGraph::edges(Type* type, std::vector<Type*>& children, bool& changed,
+                                 std::size_t edge_budget) const {
     const auto valid_pointer = [](const Type* value) {
         const auto address = reinterpret_cast<std::uintptr_t>(value);
         return value && address >= alignof(Type) && address % alignof(Type) == 0;
@@ -1159,7 +1202,7 @@ bool TypeSubstitutionGraph::edges(Type* type, std::vector<Type*>& children, bool
     if (!valid_pointer(type)) return false;
     const auto append = [&](Type* child, bool required = true) {
         if (!child) return !required;
-        if (!valid_pointer(child)) return false;
+        if (!valid_pointer(child) || children.size()>=edge_budget) return false;
         children.push_back(child);
         return true;
     };
@@ -1172,8 +1215,8 @@ bool TypeSubstitutionGraph::edges(Type* type, std::vector<Type*>& children, bool
     const auto parameters = [&](const TypeParam* values, size_t count) {
         if (count > (1u << 20) || (count && !values)) return false;
         for (size_t index = 0; index < count; ++index) {
-            append(values[index].constraint, false);
-            append(values[index].default_type, false);
+            if (!append(values[index].constraint, false) ||
+                !append(values[index].default_type, false)) return false;
         }
         return true;
     };
@@ -1261,7 +1304,7 @@ bool TypeSubstitutionGraph::prepare(Type* root) {
         affected_.emplace(type, false);
         children.clear();
         bool seed = false;
-        if (!edges(type, children, seed)) { failure(); return false; }
+        if (!edges(type, children, seed, (1u<<20)-edge_count_)) { failure(); return false; }
         for (auto* child : children) {
             if (edge_count_++ >= (1u << 20)) { failure(); return false; }
             parents_[child].push_back(type);
@@ -1294,6 +1337,44 @@ Type* TypeSubstitutionGraph::resolve(Type* type) {
     return failed_ ? context_.type_error : result;
 }
 
+bool TypeSubstitutionGraph::capture_resolutions(
+    std::unordered_map<const Type*, const Type*>& output) const {
+    if (failed_) return false;
+    auto captured=output;
+    std::vector<Type*> pending;
+    std::unordered_set<const Type*> seen;
+    constexpr std::size_t limit=1u<<20;
+    const auto bind=[&](const Type* source,const Type* result) {
+        if (!source || !result) return false;
+        const auto [at,inserted]=captured.emplace(source,result);
+        return inserted || at->second==result;
+    };
+    const auto enqueue=[&](const Type* type) {
+        if (!type) return false;
+        if (seen.contains(type)) return true;
+        if (seen.size()>=limit) return false;
+        seen.insert(type);pending.push_back(const_cast<Type*>(type));return true;
+    };
+    for (const auto& [source,result]:nodes_)
+        if (!bind(source,result) || !enqueue(result)) return false;
+    for (const auto& [source,result]:output) {
+        (void)source;
+        if (!enqueue(result)) return false;
+    }
+    std::size_t edge_count=0;
+    std::vector<Type*> children;
+    for (std::size_t index=0;index<pending.size();++index) {
+        auto* type=pending[index];
+        if (!bind(type,type)) return false;
+        children.clear();bool changed=false;
+        if (!edges(type,children,changed,limit-edge_count)) return false;
+        edge_count+=children.size();
+        for (const auto* child:children) if (!enqueue(child)) return false;
+    }
+    output=std::move(captured);
+    return true;
+}
+
 bool TypeSubstitutionGraph::references(Type**& output, Type* const* input, size_t count, size_t depth) {
     output = copy<Type*>(input, count);
     if (failed_) return false;
@@ -1308,8 +1389,12 @@ bool TypeSubstitutionGraph::parameters(TypeParam*& output, const TypeParam* inpu
     output = copy(input, count);
     if (failed_) return false;
     for (size_t index = 0; index < count; ++index) {
-        output[index].constraint = resolve_impl(input[index].constraint, depth + 1);
-        output[index].default_type = resolve_impl(input[index].default_type, depth + 1);
+        // Absence is valid parameter metadata, not a missing required type
+        // node. Present edges passed shape preflight and use the same folder.
+        output[index].constraint = input[index].constraint
+            ? resolve_impl(input[index].constraint, depth + 1) : nullptr;
+        output[index].default_type = input[index].default_type
+            ? resolve_impl(input[index].default_type, depth + 1) : nullptr;
     }
     return !failed_;
 }
@@ -1629,7 +1714,93 @@ static void instantiation_cache_insert(TypeContext* ctx, Type* generic_type, Typ
     ctx->instantiation_cache->entry_count++;
 }
 
-Type* type_instantiate(TypeContext* ctx, Type* generic_type, Type** type_args, size_t arg_count) { // NOLINT(readability-function-size): generic instantiation couples validation, substitution, and cache ownership.
+bool CheckedParameterEnvironment::prove(TypeContext* context, const Type* value, const Type* required,
+               ProofState& state) const {
+    if (!context || !value || !required) return false;
+    const auto prove_operand = [&](auto&& self, QualifiedTypeView actual,
+                                   QualifiedTypeView target) -> bool {
+        if (!context || !actual.type || !target.type || !state.remaining || state.active.size() >= 256)
+            return false;
+        --state.remaining;
+        const Type* value = actual.type;
+        const Type* required = target.type;
+        const ProofKey key{value->kind == TYPE_VAR ? value->as.var.origin : value,
+            required->kind == TYPE_VAR ? required->as.var.origin : required, actual.flags, target.flags};
+        if (std::find(state.active.begin(), state.active.end(), key) != state.active.end()) return false;
+        state.active.push_back(key);
+        struct Restore { ProofState& state; ~Restore() { state.active.pop_back(); } } restore{state};
+        if (required->kind == TYPE_ANY || required->kind == TYPE_UNKNOWN) return true;
+        if ((actual.flags & TYPE_FLAG_NULLABLE) && !(target.flags & TYPE_FLAG_NULLABLE)) return false;
+        if (required->kind == TYPE_UNION) {
+            if (!required->as.union_type.variant_count || required->as.union_type.variant_count > (1u << 20) ||
+                !required->as.union_type.variants) return false;
+            for (size_t index = 0; index < required->as.union_type.variant_count; ++index) {
+                if (!state.remaining) return false;
+                auto component = qualified_type_view(required->as.union_type.variants[index]);
+                component.flags |= target.flags & TYPE_FLAG_NULLABLE;
+                if (!self(self, actual, component)) return false;
+            }
+            return true;
+        }
+        if (value->kind == TYPE_INTERFACE && required->kind == TYPE_INTERFACE) {
+            const auto& bases = value->as.interface_type;
+            if (bases.base_count > (1u << 20) || (bases.base_count && !bases.base_interfaces)) return false;
+            for (size_t index = 0; index < bases.base_count; ++index) {
+                if (!state.remaining) return false;
+                --state.remaining;
+                if (!bases.base_interfaces[index]) return false;
+            }
+            if (value == required) return true;
+            for (size_t index = 0; index < bases.base_count; ++index) {
+                if (!state.remaining) return false;
+                if (self(self, qualified_type_view(bases.base_interfaces[index]), target)) return true;
+            }
+            return false;
+        }
+        if (value->kind != TYPE_VAR)
+            return required->kind != TYPE_VAR && terminal_constraint_satisfied(context, actual, target);
+        const auto* variable = value->as.var.origin;
+        if (!variable || variable->kind != TYPE_VAR || variable->as.var.origin != variable) return false;
+        if (required->kind == TYPE_VAR && required->as.var.origin == variable) return true;
+        if (const auto found = bounds_.find(variable); found != bounds_.end()) {
+            const auto bound = qualified_type_view(found->second);
+            if (!bound.type) return false;
+            if (bound.type->kind == TYPE_UNION) {
+                const auto& values = bound.type->as.union_type;
+                if (!values.variant_count || values.variant_count > (1u << 20) || !values.variants) return false;
+                for (size_t index = 0; index < values.variant_count; ++index) {
+                    if (!state.remaining) return false;
+                    auto component = qualified_type_view(values.variants[index]);
+                    component.flags |= bound.flags & TYPE_FLAG_NULLABLE;
+                    if (self(self, component, target)) return true;
+                }
+                return false;
+            }
+            return self(self, bound, target);
+        }
+        return false;
+    };
+    return prove_operand(prove_operand, qualified_type_view(value), qualified_type_view(required));
+}
+
+CheckedParameterEnvironment::CheckedParameterEnvironment(std::span<const CheckedParameterBound> facts) {
+    if (facts.size()>(1u<<20)) {valid_=false;return;}
+    for (const auto& fact:facts) {
+        if (!fact.variable || !fact.constraint || fact.variable->kind!=TypeKind::TYPE_VAR ||
+            fact.variable->as.var.origin!=fact.variable) {valid_=false;return;}
+        const auto [entry,inserted]=bounds_.emplace(fact.variable,fact.constraint);
+        if (!inserted && !type_equal(entry->second,fact.constraint)) {valid_=false;return;}
+    }
+}
+
+bool CheckedParameterEnvironment::satisfies(TypeContext* context,const Type* value,const Type* required) const {
+        if (!valid_) return false;
+        ProofState state;
+        return prove(context,value,required,state);
+    }
+
+Type* type_instantiate(TypeContext* ctx, Type* generic_type, Type** type_args, size_t arg_count,
+                      std::span<const CheckedParameterBound> assumptions) { // NOLINT(readability-function-size): generic instantiation couples validation, substitution, and cache ownership.
     if (!ctx || !generic_type) {
         return ctx ? ctx->type_error : nullptr;
     }
@@ -1709,11 +1880,13 @@ Type* type_instantiate(TypeContext* ctx, Type* generic_type, Type** type_args, s
         return ctx->type_error;
     }
 
-    // *** Check constraints ***
+    const CheckedParameterEnvironment environment(assumptions);
+    if (!environment.valid()) return ctx->type_error;
+    // Validate assumptions before any instantiation-cache lookup.
     for (size_t i = 0; i < effective_count; i++) {
         Type const* constraint = type_params[i].constraint;
         if (constraint) {
-            if (!type_satisfies_constraint(ctx, effective_args[i], constraint)) {
+            if (!environment.satisfies(ctx, effective_args[i], constraint)) {
                 // Record detailed constraint error for the caller to surface
                 ctx->last_constraint_error.has_error = true;
 
@@ -1874,43 +2047,14 @@ bool type_is_generic(const Type* type) {
     return (type->flags & TYPE_FLAG_GENERIC) != 0;
 }
 
-bool type_satisfies_constraint(TypeContext* ctx, const Type* type, const Type* constraint) {
+static bool terminal_constraint_satisfied(TypeContext* ctx, QualifiedTypeView actual, QualifiedTypeView target) {
+    const Type* type = actual.type;
+    const Type* constraint = target.type;
     if (!ctx || !type || !constraint) {
         return false;
     }
 
-    // No constraint means any type is acceptable
-    if (constraint->kind == TYPE_ANY || constraint->kind == TYPE_UNKNOWN) {
-        return true;
-    }
-
-    // Nullable constraints describe the same base bound with nullability
-    // allowed. A non-nullable bound must not silently accept a nullable type.
-    // Type modifiers are flags on the existing Type object, so strip the flag
-    // from local copies before recursing instead of mutating shared types.
-    const bool type_nullable = type_is_nullable(type);
-    const bool constraint_nullable = type_is_nullable(constraint);
-    if (type_nullable && !constraint_nullable) {
-        return false;
-    }
-    if (constraint_nullable) {
-        Type type_base = *type;
-        Type constraint_base = *constraint;
-        type_base.flags &= ~TYPE_FLAG_NULLABLE;
-        constraint_base.flags &= ~TYPE_FLAG_NULLABLE;
-        return type_satisfies_constraint(ctx, &type_base, &constraint_base);
-    }
-
-    // Handle union constraints (intersection: type must satisfy ALL variants)
-    if (constraint->kind == TYPE_UNION) {
-        size_t const variant_count = constraint->as.union_type.variant_count;
-        for (size_t i = 0; i < variant_count; i++) {
-            if (!type_satisfies_constraint(ctx, type, constraint->as.union_type.variants[i])) {
-                return false;  // Must satisfy all constraints in the union
-            }
-        }
-        return true;
-    }
+    const bool constraint_nullable = (target.flags & TYPE_FLAG_NULLABLE) != 0;
 
     // Handle interface constraints
     if (constraint->kind == TYPE_INTERFACE) {
@@ -1941,22 +2085,6 @@ bool type_satisfies_constraint(TypeContext* ctx, const Type* type, const Type* c
             return false;
         }
 
-        // If type is also an interface, check if it extends the constraint
-        if (type->kind == TYPE_INTERFACE) {
-            // Check if type is the same interface
-            if (type == constraint) {
-                return true;
-            }
-
-            // Check if type extends the constraint interface
-            for (const Type* base : vj::TypeView(type).interface_bases()) {
-                if (type_satisfies_constraint(ctx, const_cast<Type*>(base), constraint)) {
-                    return true;
-                }
-            }
-            return false;
-        }
-
         // If type is a struct, check if it implements the interface
         if (type->kind == TYPE_STRUCT) {
             // First check explicit impl registration
@@ -1971,17 +2099,17 @@ bool type_satisfies_constraint(TypeContext* ctx, const Type* type, const Type* c
         return false;
     }
 
-    // Handle struct constraints (type must be same struct or derived)
+    // A nominal bound includes both its declaration and applied arguments.
     if (constraint->kind == TYPE_STRUCT) {
         if (type->kind != TYPE_STRUCT) {
             return false;
         }
 
-        // For now, just check if they're the same struct
-        // In a full implementation with inheritance, we'd check if type derives from constraint
-        const std::string_view type_name = vj::TypeView(type).name();
-        const std::string_view constraint_name = vj::TypeView(constraint).name();
-        return type == constraint || (!type_name.empty() && type_name == constraint_name);
+        if (constraint_nullable) {
+            actual.flags &= ~TYPE_FLAG_NULLABLE;
+            target.flags &= ~TYPE_FLAG_NULLABLE;
+        }
+        return type_struct_same_declaration(type, constraint) && equal_operands(actual, target);
     }
 
     // Handle primitive type constraints
@@ -1989,8 +2117,13 @@ bool type_satisfies_constraint(TypeContext* ctx, const Type* type, const Type* c
         return type->kind == constraint->kind;
     }
 
-    // Unknown constraint kind - be permissive
-    return true;
+    // An unsupported or erroneous requirement cannot authorize execution.
+    return false;
+}
+
+bool type_satisfies_constraint(TypeContext* ctx, const Type* type, const Type* constraint) {
+    const CheckedParameterEnvironment environment(std::span<const CheckedParameterBound>{});
+    return environment.satisfies(ctx, type, constraint);
 }
 
 TypeParam* type_struct_type_params(const Type* type) {
@@ -2258,59 +2391,19 @@ bool type_is_unknown(const Type* type) {
 // Type Comparison
 // ============================================================================
 
-static thread_local std::vector<std::pair<const Type*, const Type*>> g_type_equal_stack;
+struct EqualityPair final {
+    const Type* left;
+    const Type* right;
+    uint32_t left_flags;
+    uint32_t right_flags;
+    bool operator==(const EqualityPair&) const = default;
+};
 
+static thread_local std::vector<EqualityPair> g_type_equal_stack;
+
+// Operands and their effective qualifiers were checked by type_equal.
 static bool type_equal_impl(const Type* a, const Type* b) {
-    if (a == b) {
-        return true;
-    }
-    if (!a || !b) {
-        return false;
-    }
-
-    // Resolve TYPE_VAR chains iteratively (cycle-safe via type_resolve limit).
-    // This avoids stack overflow when a VAR cycle exists.
-    {
-        const Type* ra = type_resolve(const_cast<Type*>(a));
-        const Type* rb = type_resolve(const_cast<Type*>(b));
-        if (ra != a || rb != b) {
-            return (ra == rb) || type_equal(ra, rb);
-        }
-    }
-
-    // Resolve type aliases. Nullable copies of aliases (`T?` lowered as a
-    // TYPE_ALIAS node with TYPE_FLAG_NULLABLE) must not peel away nullability
-    // before the flag comparison, or `JsonValue` and `JsonValue?` collapse.
-    if (a->kind == TYPE_ALIAS && a->as.alias.aliased_type) {
-        const bool a_nullable = (a->flags & TYPE_FLAG_NULLABLE) != 0;
-        const bool b_nullable = (b->flags & TYPE_FLAG_NULLABLE) != 0;
-        if (a_nullable != b_nullable) {
-            return false;
-        }
-        if (b->kind == TYPE_ALIAS && b->as.alias.aliased_type) {
-            return type_equal(a->as.alias.aliased_type, b->as.alias.aliased_type);
-        }
-        return type_equal(a->as.alias.aliased_type, b);
-    }
-    if (b->kind == TYPE_ALIAS && b->as.alias.aliased_type) {
-        const bool a_nullable = (a->flags & TYPE_FLAG_NULLABLE) != 0;
-        const bool b_nullable = (b->flags & TYPE_FLAG_NULLABLE) != 0;
-        if (a_nullable != b_nullable) {
-            return false;
-        }
-        return type_equal(a, b->as.alias.aliased_type);
-    }
-
-    if (a->kind != b->kind) {
-        return false;
-    }
-
-    // Check flags (excluding inferred flag)
-    uint32_t const mask = ~(uint32_t)TYPE_FLAG_INFERRED;
-    if ((a->flags & mask) != (b->flags & mask)) {
-        return false;
-    }
-
+    if (a->kind != b->kind) return false;
     switch (a->kind) {
         case TYPE_VOID:
         case TYPE_NULL:
@@ -2355,16 +2448,23 @@ static bool type_equal_impl(const Type* a, const Type* b) {
             }
             return true;
 
-        case TYPE_STRUCT:
+        case TYPE_STRUCT: {
+            const auto& left = a->as.structure;
+            const auto& right = b->as.structure;
+            if (left.applied_arg_count != right.applied_arg_count) return false;
+            for (size_t index = 0; index < left.applied_arg_count; ++index) {
+                if (!type_equal(left.applied_args[index], right.applied_args[index])) return false;
+            }
             if (type_struct_has_owner(a) || type_struct_has_owner(b)) {
                 // Nominal declarations are the identity boundary. Packed
                 // interfaces and promoted source may materialize the same
                 // declaration into different arenas; once their authenticated
-                // owner path and source offset match, field graph pointers
+                // owner and applied arguments match, field graph pointers
                 // are representation details rather than a second type.
                 return type_struct_same_declaration(a, b);
             }
             return type_struct_signature_equal(vj::TypeView{a}, vj::TypeView{b});
+        }
 
         case TYPE_UNION:
             // Union equality: same variants in same order
@@ -2413,13 +2513,13 @@ static bool type_equal_impl(const Type* a, const Type* b) {
     return false;
 }
 
-bool type_equal(const Type* a, const Type* b) {
-    if (a == b) {
-        return true;
-    }
-    if (!a || !b) {
-        return false;
-    }
+static bool equal_operands(QualifiedTypeView left, QualifiedTypeView right) {
+    if (!left.type || !right.type || left.flags != right.flags) return false;
+    const Type* a = left.type;
+    const Type* b = right.type;
+    if ((a->kind == TYPE_STRUCT && !type_struct_application_valid(a)) ||
+        (b->kind == TYPE_STRUCT && !type_struct_application_valid(b))) return false;
+    if (a == b) return true;
 
     // Most semantic comparisons are between already-resolved scalar types or
     // between different non-recursive categories.  Those cases cannot enter
@@ -2436,11 +2536,10 @@ bool type_equal(const Type* a, const Type* b) {
     const bool a_recursive = recursive_kind(a->kind);
     const bool b_recursive = recursive_kind(b->kind);
     if (!a_recursive && !b_recursive) {
-        constexpr uint32_t mask = ~(uint32_t)TYPE_FLAG_INFERRED;
-        return a->kind == b->kind && (a->flags & mask) == (b->flags & mask);
+        return a->kind == b->kind;
     }
 
-    const std::pair<const Type*, const Type*> pair{a, b};
+    const EqualityPair pair{a, b, left.flags, right.flags};
     for (const auto& active : g_type_equal_stack) {
         if (active == pair) {
             // Recursive structural types are equal until a deeper field
@@ -2451,9 +2550,13 @@ bool type_equal(const Type* a, const Type* b) {
         }
     }
     g_type_equal_stack.push_back(pair);
-    const bool result = type_equal_impl(a, b);
-    g_type_equal_stack.pop_back();
-    return result;
+    struct RestorePair { ~RestorePair() { g_type_equal_stack.pop_back(); } } restore;
+    return type_equal_impl(a, b);
+}
+
+bool type_equal(const Type* a, const Type* b) {
+    if (!a || !b) return a == b;
+    return equal_operands(qualified_type_view(a), qualified_type_view(b));
 }
 
 /**
@@ -3715,6 +3818,8 @@ Type* type_function_generic(TypeContext* ctx, TypeParam* type_params, size_t typ
         if (func_type->as.function.type_params) {
             memcpy(func_type->as.function.type_params, type_params,
                    type_param_count * sizeof(TypeParam));
+            for (size_t i = 0; i < type_param_count; ++i)
+                func_type->as.function.type_params[i].ordinal = static_cast<uint32_t>(i);
             func_type->as.function.type_param_count = type_param_count;
         }
     }

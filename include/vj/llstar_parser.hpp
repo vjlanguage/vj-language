@@ -91,29 +91,12 @@ enum class Precedence : unsigned char {
  * using adaptive lookahead and memoization.
  */
 
-// DFA cache entry for lazy DFA construction
-struct DFACacheEntry {
-    int rule_id;              /**< Rule this DFA is for */
-    int* ll1_table;           /**< LL(1) prediction table (token type -> alt) */
-    bool is_ll1;              /**< True if LL(1) decision */
-    int entry_count;          /**< Number of entries in LL(1) table */
-};
-
-struct DFACacheContext;
-
-// DFA cache for decision point optimization
-struct DFACache {
-    DFACacheContext* context; /**< Parser-private cache storage */
-};
-
 struct LLStarParser {
     ParseState* state;        /**< Parsing state */
     Grammar* grammar;         /**< VJ language grammar */
     Arena* arena;             /**< Memory arena for allocations */
 
     // Token history for action functions (Phase 5.4, optimized Phase 6.4.3)
-
-    // DFA cache for decision optimization (Phase 6.4)
 
     // Memoization optimization (Phase 6.4.3)
 
@@ -324,48 +307,6 @@ ASTNode* llstar_rule_parse_qualified_name(LLStarParser* parser);
 ASTNode* llstar_rule_parse_enum_variant(LLStarParser* parser);
 ASTNode* llstar_rule_parse_param(LLStarParser* parser);
 ASTNode* llstar_rule_parse_param_list(LLStarParser* parser);
-
-// ============================================================================
-// DFA Cache (Phase 6.4)
-// ============================================================================
-
-/**
- * @brief Create a DFA cache
- *
- * @param arena Memory arena for allocations
- * @param capacity Maximum number of cached DFAs
- * @return Newly created cache, or NULL on failure
- */
-DFACache* dfa_cache_create(Arena* arena, int capacity);
-
-/**
- * @brief Look up a cached LL(1) table for a rule
- *
- * @param cache DFA cache
- * @param rule_id Rule identifier
- * @return Cached entry, or NULL if not found
- */
-DFACacheEntry* dfa_cache_lookup(DFACache* cache, int rule_id);
-
-/**
- * @brief Add an LL(1) table to the cache
- *
- * @param cache DFA cache
- * @param rule_id Rule identifier
- * @param ll1_table LL(1) prediction table
- * @param entry_count Number of entries in table
- * @return true if added successfully
- */
-bool dfa_cache_add(DFACache* cache, int rule_id, int* ll1_table, int entry_count);
-
-/**
- * @brief Get DFA cache statistics
- *
- * @param parser Parser instance
- * @param hits Output: number of cache hits
- * @param misses Output: number of cache misses
- */
-void llstar_get_dfa_cache_stats(LLStarParser* parser, size_t* hits, size_t* misses);
 
 // ============================================================================
 // Token Matching

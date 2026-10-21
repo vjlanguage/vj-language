@@ -11,6 +11,7 @@ namespace vj::engine::cpp {
 // contiguous region inside one basic block; calls, allocation, reference
 // results, and control-flow changes remain on the ordinary checked loop.
 class ComponentTracePlan final {
+    std::shared_ptr<const CheckedComponentProgram> program_;
     std::uint32_t function_;
     std::uint32_t block_id_;
     std::size_t block_index_;
@@ -18,25 +19,44 @@ class ComponentTracePlan final {
     std::uint32_t instruction_count_;
     bool specialized_operations_;
 
-    ComponentTracePlan(std::uint32_t function, std::uint32_t block_id,
+    ComponentTracePlan(std::shared_ptr<const CheckedComponentProgram> program, std::uint32_t function, std::uint32_t block_id,
         std::size_t block_index, std::uint32_t first_instruction,
         std::uint32_t instruction_count, bool specialized_operations)
-        : function_(function), block_id_(block_id), block_index_(block_index),
+        : program_(std::move(program)), function_(function), block_id_(block_id), block_index_(block_index),
           first_instruction_(first_instruction), instruction_count_(instruction_count),
           specialized_operations_(specialized_operations) {}
 
 public:
+    enum class BuildStatus : std::uint8_t { Unavailable, AsyncBody, NoBlocks, NoRegion, Ready };
+    static constexpr const char* rejection_phase(BuildStatus status) noexcept {
+        switch(status) {
+        case BuildStatus::AsyncBody:return "cpp.component-tier.trace-rejected.async-body";
+        case BuildStatus::NoBlocks:return "cpp.component-tier.trace-rejected.no-blocks";
+        case BuildStatus::NoRegion:return "cpp.component-tier.trace-rejected.no-region";
+        default:return "cpp.component-tier.trace-rejected.unavailable";
+        }
+    }
     static std::shared_ptr<const ComponentTracePlan> build(
-        const CheckedComponentProgram& program, std::uint32_t function,
-        std::string& error) {
+        std::shared_ptr<const CheckedComponentProgram> program, std::uint32_t function,
+        std::string& error, BuildStatus* status = nullptr) {
+        if(status)*status=BuildStatus::Unavailable;
         error.clear();
-        if (function >= program.functions().size()) { error = "trace function is outside the checked program"; return {}; }
-        const auto body_owner = program.executable_body(function);
+        if (!program) { error="trace requires its checked owner"; return {}; }
+        if (!program->ensure_function_plan(function,error)) return {};
+        if (function >= program->functions().size()) { error = "trace function is outside the checked program"; return {}; }
+        const auto body_owner = program->executable_body(function);
         if(!body_owner){error="trace function has no executable body";return {};}
         const auto& body = *body_owner;
-        if (body.descriptor.asynchronous || body.blocks.empty()) {
-            error = "trace requires a synchronous body with basic blocks"; return {};
+        if (body.blocks.empty()) {
+            if(status)*status=BuildStatus::NoBlocks;
+            error = "trace requires a body with basic blocks"; return {};
         }
+        // Async bodies are eligible for a trace region when the selected
+        // region is scalar and nonallocating.  Suspension, cancellation,
+        // host effects, and continuation state remain ordinary checked-loop
+        // boundaries; the emitter already hands off at those operations.
+        // Rejecting the whole async body would turn a safe local region into
+        // an avoidable tier gap.
         // A trace executor may batch only operation plans whose admission
         // contract is complete and non-allocating, plus scalar opcodes whose
         // checked read/write semantics are fully local. Calls, host effects,
@@ -45,8 +65,8 @@ public:
         // state. Pick the longest safe region instead
         // of rejecting an entire mixed function because one neighboring
         // operation needs a managed boundary.
-        const auto& descriptor = program.functions()[function];
-        if (!descriptor.executable || !program.shapes()) {
+        const auto& descriptor = program->functions()[function];
+        if (!descriptor.executable || !descriptor.executable->frame || !program->shapes()) {
             error = "trace function has no authenticated operation owner";
             return {};
         }
@@ -54,11 +74,14 @@ public:
         if (function_plan.operations.size() != body.instructions.size()) {
             error = "trace operation table does not cover the checked body"; return {};
         }
+        // The admitted frame has already converted canonical one-based type
+        // words to zero-based shapes and retained holes as invalid ranges.
+        const auto& value_ranges = function_plan.frame->ranges().values;
         const auto scalar_value = [&](std::uint32_t value) {
-            if (value == UINT32_MAX || value >= body.value_type_roots.size()) return false;
-            const auto shape = body.value_type_roots[value];
-            return shape < program.shapes()->layouts().size() &&
-                !program.shapes()->layouts()[shape].contains_references;
+            if (value >= body.descriptor.value_count || value >= value_ranges.size()) return false;
+            const auto shape = value_ranges[value].shape;
+            return shape < program->shapes()->layouts().size() &&
+                !program->shapes()->layouts()[shape].contains_references;
         };
         const auto safe = [&](std::size_t instruction) {
             const auto opcode = body.instructions[instruction].opcode;
@@ -115,8 +138,8 @@ public:
                 opcode != VJ_CPP_OPCODE_CALL_INDIRECT &&
                 operation.nonallocating() &&
                 operation.kind() != ComponentOperationPlan::Kind::Boundary &&
-                result_shape < program.shapes()->layouts().size() &&
-                !program.shapes()->layouts()[result_shape].contains_references;
+                result_shape < program->shapes()->layouts().size() &&
+                !program->shapes()->layouts()[result_shape].contains_references;
         };
         std::size_t best_length = 0;
         std::uint32_t best_block_id = 0;
@@ -142,23 +165,19 @@ public:
                 }
             }
         }
-        // A parameter-only body has no executable operations but is still a
-        // valid proof-bounded trace owner. Keep this degenerate plan for the
-        // tier contract; the runtime simply falls through to its terminator.
-        if (body.instructions.empty() && best_length == 0 && body.blocks.size() == 1) {
-            const auto& block = body.blocks.front();
-            return std::shared_ptr<const ComponentTracePlan>(new ComponentTracePlan(
-                function, block.id, 0, block.first_instruction, 0, true));
-        }
         if (best_length < 2) {
+            if(status)*status=BuildStatus::NoRegion;
             error = "trace requires a contiguous nonallocating region";
             return {};
         }
-        return std::shared_ptr<const ComponentTracePlan>(new ComponentTracePlan(
-            function, best_block_id, best_block_index, best_first_instruction,
+        auto plan=std::shared_ptr<const ComponentTracePlan>(new ComponentTracePlan(
+            program, function, best_block_id, best_block_index, best_first_instruction,
             static_cast<std::uint32_t>(best_length), true));
+        if(status)*status=BuildStatus::Ready;
+        return plan;
     }
 
+    const auto& program() const noexcept { return program_; }
     std::uint32_t function() const noexcept { return function_; }
     std::uint32_t block_id() const noexcept { return block_id_; }
     std::size_t block_index() const noexcept { return block_index_; }

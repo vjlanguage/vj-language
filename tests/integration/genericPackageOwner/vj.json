@@ -1,0 +1,10 @@
+{
+  "manifestVersion": 1,
+  "workspace": {
+    "members": [
+      "app",
+      "blue",
+      "red"
+    ]
+  }
+}

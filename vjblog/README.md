@@ -93,6 +93,11 @@ npm run migrate
 npm start
 ```
 
+For local configuration, copy `.env.example` to `.env` and set the artifact/data
+paths there. The build, migrate and start scripts load that file automatically;
+existing process variables override its defaults. Direct `vj run api.vj` reads
+the same package file. The production template is `config/env.example`.
+
 `npm run build:api` is the explicit correctness-first build step. It produces
 checked program packages at `.vjbuild/api` and `.vjbuild/migrate`. `npm run
 migrate` is the explicit control-plane step; it is safe to run before each

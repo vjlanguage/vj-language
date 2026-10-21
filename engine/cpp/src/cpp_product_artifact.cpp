@@ -1,4 +1,5 @@
 #include "vj/checked_program_artifact_file.hpp"
+#include "vj/checked_storage_unit_capture.hpp"
 #include "vj/component_baseline_code.hpp"
 #include "vj/cpp_product_runner.h"
 #include "cpp_product_diagnostics.hpp"
@@ -45,27 +46,59 @@ bool vj_cpp_product_write_artifact(
     std::string error;
     std::shared_ptr<const CheckedSourceProgram> borrowed(
         &program, [](const CheckedSourceProgram*) noexcept {});
-    // Persist complete raw bodies when producing a standalone package. The
-    // source owner refreshes its immutable certificates before component
-    // admission, so no runtime path needs the producer's analyzer.
-    if (program.package_sources().empty() && program.lowering_context() &&
-        !program.materialize_all_bodies_for_artifact(error)) {
-        set_error(error_buffer, error_buffer_size, error); return false;
-    }
-    if (aot_package) {
-        // AOT is the explicit optimized package mode. Build a new immutable
-        // generation before freezing the component so the persisted native
-        // image is backed by rewritten, re-admitted tables rather than by a
-        // second baseline owner.
-        auto optimized = program.republish_optimized(error);
-        if (!optimized) {
-            set_error(error_buffer, error_buffer_size, error); return false;
-        }
-        borrowed = std::move(optimized);
-    }
+    // Packages use the same body publisher as ordinary execution. Direct
+    // source materialization omits its logical cross-package reference proofs.
     auto component = CheckedComponentProgram::freeze(std::move(borrowed), 16 * 1024 * 1024, error);
     if (!component) {
         set_error(error_buffer, error_buffer_size, error); return false;
+    }
+    // Capture the original checked owners before any optimization changes
+    // instruction placement. The new complete-unit publication owns all data
+    // and bodies independently of compiler leaves and their private jobs.
+    auto units = CheckedStorageUnitCapture::capture(*component, {}, error);
+    if (!units) {
+        set_error(error_buffer, error_buffer_size, error); return false;
+    }
+    const auto primary = component->primary_package_unit()
+        ? std::optional{component->primary_package_unit()->identity()} : std::nullopt;
+    std::optional<CheckedSourceProgram::ExecutionOrder> order;
+    if (const auto& closure=component->linked_program()) {
+        const auto entry=closure->function_identity(program.entry_function());
+        if (!entry) {set_error(error_buffer,error_buffer_size,"artifact source entry has no logical owner");return false;}
+        order=CheckedSourceProgram::ExecutionOrder{*entry,{}};
+        for (const auto row:program.initializers_snapshot()) {
+            const auto id=closure->function_identity(row);
+            if (!id) {set_error(error_buffer,error_buffer_size,"artifact initializer has no logical owner");return false;}
+            order->initializers.push_back(*id);
+        }
+    }
+    const auto& initialization=program.module_initialization();
+    auto canonical = CheckedStorageUnit::link(*units,error,primary,order?&*order:nullptr,
+        initialization?&initialization->graph():nullptr,initialization?&initialization->root():nullptr);
+    if (!canonical) {
+        set_error(error_buffer, error_buffer_size, error); return false;
+    }
+    auto canonical_component = CheckedComponentProgram::freeze(canonical, 16 * 1024 * 1024, error);
+    if (!canonical_component) {
+        set_error(error_buffer, error_buffer_size, error); return false;
+    }
+    component = std::move(canonical_component);
+    if (aot_package) {
+        // Optimize complete canonical bodies only after the shared publisher
+        // has authenticated their references. Keep the original component
+        // alive until its replacement generation has been admitted.
+        if (!component->materialize_all_bodies_for_artifact(error)) {
+            set_error(error_buffer, error_buffer_size, error); return false;
+        }
+        auto optimized = canonical->republish_optimized(error);
+        if (!optimized) {
+            set_error(error_buffer, error_buffer_size, error); return false;
+        }
+        auto replacement = CheckedComponentProgram::freeze(std::move(optimized), 16 * 1024 * 1024, error);
+        if (!replacement) {
+            set_error(error_buffer, error_buffer_size, error); return false;
+        }
+        component = std::move(replacement);
     }
     // Ordinary checked packages retain the typed-slot program and promote
     // native code through feedback after launch. Only explicit AOT packages
@@ -103,7 +136,9 @@ std::shared_ptr<const vj::engine::cpp::CheckedComponentProgram> vj_cpp_product_p
     std::string error;
     StartupPhaseTimer freeze_phase(startup_trace_event, startup_trace_context,
         "cpp.source-component.freeze");
-    auto component = CheckedComponentProgram::freeze(std::move(program), 16 * 1024 * 1024, error);
+    CheckedSourceProgram::LoweringProfile profile{startup_trace_event,startup_trace_context};
+    auto component = CheckedComponentProgram::freeze(std::move(program), 16 * 1024 * 1024, error,
+        startup_trace_event ? &profile : nullptr);
     freeze_phase.finish();
     if (!component) {
         set_error(error_buffer, error_buffer_size, error); return {};

@@ -1,0 +1,8 @@
+import io from "std.io"
+func identity<T>(value: T) -> T { return value }
+func forward<T>(value: T) -> T { return identity(value) }
+func main() -> int {
+    if forward(41) != 41 || forward("checked") != "checked" { return 1 }
+    io.print("GENERIC_FORWARDING_PASS")
+    return 0
+}

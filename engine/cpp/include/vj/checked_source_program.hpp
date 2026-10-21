@@ -1,6 +1,10 @@
+#include <type_traits>
 #ifndef VJ_CHECKED_SOURCE_PROGRAM_HPP
 #define VJ_CHECKED_SOURCE_PROGRAM_HPP
 #include "vj/checked_expression_cfg.hpp"
+#include "vj/checked_storage_unit_identity.hpp"
+#include "vj/checked_module_initialization_binding.hpp"
+#include "vj/checked_source_function_origin.hpp"
 #include "vj/checked_body_discovery.hpp"
 #include "vj/checked_execution_instances.hpp"
 #include "vj/checked_variant_payloads.hpp"
@@ -38,15 +42,80 @@
 #include "vj/checked_executable_body_jobs.hpp"
 #include "vj/module.hpp"
 
+namespace vj { class PackageTypedProduct; }
+
 namespace vj::engine::cpp {
 
-// Owns direct-source scalar program tables. Input symbols are borrowed only
-// during lowering from the completely checked compilation session.
-class CheckedProgramInstance;
+class CheckedStorageUnit;
 
 class CheckedSourceProgram final {
-    friend class CheckedProgramInstance;
 public:
+    [[nodiscard]] const std::optional<CheckedStorageUnitId>& construction_identity() const noexcept {
+        return construction_identity_;
+    }
+    [[nodiscard]] const std::optional<CheckedModuleOwner>& module_owner() const noexcept { return module_owner_; }
+    [[nodiscard]] const std::shared_ptr<const CheckedModuleInitializationBinding>& module_initialization() const noexcept {
+        if (linked_metadata_) return linked_metadata_->module_initialization();
+        static const std::shared_ptr<const CheckedModuleInitializationBinding> empty;
+        return empty;
+    }
+    [[nodiscard]] std::span<const Symbol* const> source_global_origins() const noexcept {
+        return source_global_origins_;
+    }
+    [[nodiscard]] bool bind_semantic_global_identities(std::vector<CheckedGlobalBinding> bindings,
+                                                       std::string& error) {
+        if (execution_admitted_ || !owned_.global_bindings_.empty() ||
+            bindings.size() != owned_.globals_.size() || bindings.size() != source_global_origins_.size()) {
+            error = "source global publication requires exact unpublished declaration rows"; return false;
+        }
+        std::unordered_set<CheckedGlobalId, CheckedGlobalIdHash> seen;
+        for (const auto& binding : bindings)
+            if (binding.role > CheckedGlobalRole::Import || !seen.insert(binding.id).second) {
+                error = "source global publication repeats a declaration or has an invalid role"; return false;
+            }
+        owned_.global_bindings_ = std::move(bindings);
+        return true;
+    }
+    using SourceFunctionOrigin = CheckedSourceFunctionOrigin;
+    struct SourceFunctionCatalog final {
+        std::vector<SourceFunctionOrigin> origins;
+        std::vector<CheckedFunctionId> identities;
+        std::vector<CheckedFunctionExport> exports;
+    };
+    [[nodiscard]] std::span<const SourceFunctionOrigin> source_function_origins() const noexcept {
+        return source_function_catalog_ ? std::span<const SourceFunctionOrigin>(source_function_catalog_->origins)
+                                        : std::span<const SourceFunctionOrigin>(source_function_origins_);
+    }
+    [[nodiscard]] std::span<const CheckedFunctionId> semantic_function_identities() const noexcept {
+        return source_function_catalog_ ? std::span<const CheckedFunctionId>(source_function_catalog_->identities)
+                                        : std::span<const CheckedFunctionId>{};
+    }
+    [[nodiscard]] std::span<const CheckedFunctionExport> semantic_function_exports() const noexcept {
+        return source_function_catalog_ ? std::span<const CheckedFunctionExport>(source_function_catalog_->exports)
+                                        : std::span<const CheckedFunctionExport>{};
+    }
+    // Construction-only binding. Logical package symbols are separate from
+    // the physical table index; publication cannot reassign a source owner.
+    [[nodiscard]] bool bind_semantic_function_identities(
+        std::vector<CheckedFunctionId> identities, std::string& error,
+        std::vector<CheckedFunctionExport> exports = {}) {
+        if (source_function_catalog_ || identities.size() != owned_.functions_.size() ||
+            source_function_origins_.size() != identities.size() || identities.empty()) {
+            error = "semantic function binding requires a complete unbound source generation"; return false;
+        }
+        std::unordered_set<CheckedFunctionId, CheckedFunctionIdHash> unique;
+        unique.reserve(identities.size());
+        for (const auto& identity : identities)
+            if (!unique.insert(identity).second) {
+                error = "semantic function binding contains a duplicate package symbol"; return false;
+            }
+        auto catalog = std::make_shared<SourceFunctionCatalog>();
+        catalog->identities = std::move(identities);
+        catalog->exports = std::move(exports);
+        catalog->origins = std::move(source_function_origins_);
+        source_function_catalog_ = std::move(catalog);
+        return true;
+    }
     struct FrameBaseline {
         std::vector<std::vector<std::uint32_t>> type_words;
         std::vector<std::vector<std::uint8_t>> shared_locals;
@@ -90,7 +159,6 @@ public:
             std::uint32_t signature = 0;
             std::uint32_t receiver = UINT32_MAX;
             bool continuation_fusion_candidate = false;
-            bool native_activation_candidate = false;
             std::vector<std::uint32_t> arguments;
             struct Capture { std::uint32_t source_local = 0; std::uint32_t target_local = 0; std::uint32_t type_word = 0; bool shared = false; std::uint32_t offset = 0; std::uint32_t words = 0; };
             std::vector<Capture> captures;
@@ -114,14 +182,47 @@ public:
     // in these maps are authenticated against compilation_graph_ and remain
     // valid for the lifetime of the checked source generation.
     struct LoweringContext final {
+        // These keys enter type_identities just like source-arena Type keys.
+        // Keep them at stable addresses until the last deferred lowerer exits.
+        struct GeneratedTypes final {
+            Type initializer_completion{};
+            Type initializer_signature{};
+            Type integer{};
+            Type boolean{};
+            GeneratedTypes() {
+                initializer_completion.kind = TypeKind::TYPE_VOID;
+                initializer_signature.kind = TypeKind::TYPE_FUNCTION;
+                initializer_signature.as.function.return_type = &initializer_completion;
+                integer.kind = TypeKind::TYPE_INT;
+                boolean.kind = TypeKind::TYPE_BOOL;
+            }
+            GeneratedTypes(const GeneratedTypes&) = delete;
+            GeneratedTypes& operator=(const GeneratedTypes&) = delete;
+            GeneratedTypes(GeneratedTypes&&) = delete;
+            GeneratedTypes& operator=(GeneratedTypes&&) = delete;
+        } generated_types;
         struct LambdaDescriptor final {
-            const ASTLambdaExpr* body = nullptr;
+            CheckedLambdaIdentity body;
             CheckedInstanceTypeView* types = nullptr;
             std::uint32_t identity = UINT32_MAX;
             std::size_t owner = 0;
             bool global = false;
+            std::shared_ptr<const CheckedTypedBody> body_owner;
+            std::uint32_t structure_index = UINT32_MAX;
+            std::size_t source_offset = SIZE_MAX;
+            [[nodiscard]] const CheckedExpressionStructure* checked_entry() const noexcept {
+                if (!body_owner || body.owner != body_owner.get() ||
+                    body.expression >= body_owner->expression_structure_indices.size() ||
+                    structure_index >= body_owner->expression_structures.size() ||
+                    body_owner->expression_structure_indices[body.expression] != structure_index) return nullptr;
+                const auto& entry = body_owner->expression_structures[structure_index];
+                return entry.kind == ASTExprType::EXPR_LAMBDA ? &entry : nullptr;
+            }
         };
         std::shared_ptr<CheckedExecutionInstances> instances;
+        std::vector<std::uint32_t> named_instances;
+        std::vector<std::shared_ptr<CheckedInstanceTypeView>> placed_views;
+        std::vector<std::shared_ptr<CheckedInstanceTypeView>> initializer_views;
         CheckedExpressionCfg::FunctionIdentities function_identities;
         CheckedExpressionCfg::GlobalIdentities global_identities;
         CheckedExpressionCfg::HostTypes host_types;
@@ -158,15 +259,47 @@ private:
         }
     };
 public:
-    struct HostNominal { VJCompilerHostType identity; const Type* type; };
-    struct PackageSource final {
-        CheckedPackageId identity;
-        // Digest of the encoded owner tables, transfer facts, and function
-        // certificates. This is a package-generation identity, not a source
-        // invalidation decision by itself.
-        std::array<std::uint8_t, 32> generation_digest{};
-        std::shared_ptr<const CheckedSourceProgram> program;
+    using StorageUnitCatalog = std::vector<std::shared_ptr<const CheckedStorageUnit>>;
+    // Canonical construction units survive optimized executable publication.
+    // The catalog is assigned privately before its generation is exposed.
+    [[nodiscard]] const std::shared_ptr<const StorageUnitCatalog>& storage_unit_catalog() const noexcept {
+        return storage_unit_catalog_;
+    }
+    struct SourceUnitBase final {
+        std::vector<std::uint8_t> deferred;
+        std::size_t literals = 0;
+        std::size_t captures = 0;
     };
+    [[nodiscard]] const std::shared_ptr<const SourceUnitBase>& source_unit_base() const noexcept {
+        return source_unit_base_;
+    }
+    struct HostNominal { VJCompilerHostType identity; const Type* type; };
+    struct StorageSource final {
+        // Placement generation, distinct from any semantic package generation.
+        std::array<std::uint8_t,32> generation_digest{};
+        std::shared_ptr<const CheckedSourceProgram> program;
+        std::shared_ptr<const CheckedLinkedProgramMetadata> layout;
+    };
+    using StorageTypeRemaps = std::vector<std::vector<std::uint32_t>>;
+    [[nodiscard]] const std::shared_ptr<const StorageTypeRemaps>& storage_type_remaps() const noexcept {
+        return storage_type_remaps_;
+    }
+    struct StorageLocation final {
+        const StorageSource* source;
+        std::size_t index;
+        std::uint32_t local;
+        CheckedProgramTablesLinker::FunctionRelocationBases bases;
+    };
+    [[nodiscard]] std::optional<StorageLocation> locate_storage_function(std::uint32_t physical) const noexcept {
+        const auto end = std::upper_bound(storage_bases_.begin(),storage_bases_.end(),physical,
+            [](auto slot,const auto& bases) { return slot < bases.function; });
+        if (end == storage_bases_.begin()) return {};
+        const auto index = static_cast<std::size_t>(end-storage_bases_.begin()-1);
+        const auto& bases = storage_bases_[index]; const auto& source = storage_sources_[index];
+        const auto local = physical-bases.function;
+        if (local >= source.layout->body_order().size()) return {};
+        return StorageLocation{&source,index,local,bases};
+    }
     [[nodiscard]] std::optional<uint32_t> host_nominal_node(VJCompilerHostType identity) const noexcept {
         const auto found = owned_.host_nominals_.find(static_cast<uint32_t>(identity));
         return found == owned_.host_nominals_.end() ? std::nullopt : std::optional<uint32_t>(found->second);
@@ -186,8 +319,8 @@ public:
     [[nodiscard]] const std::shared_ptr<const CheckedLinkedProgramMetadata>& linked_metadata() const noexcept {
         return linked_metadata_;
     }
-    [[nodiscard]] std::span<const PackageSource> package_sources() const noexcept {
-        return package_sources_;
+    [[nodiscard]] std::span<const StorageSource> storage_sources() const noexcept {
+        return storage_sources_;
     }
     // Pins the complete source generation that produced these immutable
     // executable tables. The token is intentionally opaque to the runtime:
@@ -195,6 +328,21 @@ public:
     // interpret the underlying analyzer/session state.
     void attach_source_generation(std::shared_ptr<const void> generation) const noexcept {
         source_generation_ = std::move(generation);
+    }
+    // Exact imported closure retained by compiler binding. Numeric tokens are
+    // private lowering indices and never select a runtime package by shape.
+    void attach_external_closure(std::shared_ptr<const CheckedLinkedProgram> closure) {
+        external_closure_ = std::move(closure);
+    }
+    [[nodiscard]] std::optional<CheckedFunctionId> external_function_identity(std::uint32_t token) const noexcept {
+        if (token < CheckedExecutionInstances::external_function_base) return {};
+        if (construction_references_) {
+            const auto index = token - CheckedExecutionInstances::external_function_base;
+            return index < construction_references_->size()
+                ? std::optional{(*construction_references_)[index]} : std::nullopt;
+        }
+        if (!external_closure_) return {};
+        return external_closure_->function_identity(token - CheckedExecutionInstances::external_function_base);
     }
     [[nodiscard]] const std::shared_ptr<const void>& source_generation() const noexcept {
         return source_generation_;
@@ -204,17 +352,60 @@ public:
     // slot: a concurrent reader would observe a partially replaced vector and
     // derive inconsistent frame or capture identities. Keep an immutable
     // shared snapshot for the component owner instead.
-    [[nodiscard]] std::shared_ptr<const CheckedFunctionTables>
-    published_materialized_body(std::uint32_t function) const noexcept {
+    struct MaterializedBody final {
+        std::shared_ptr<const CheckedFunctionTables> body;
+        std::shared_ptr<const std::vector<CheckedFunctionRelocation>> references;
+    };
+    // A freeze reads a consistent catalog and type-fact generation. Lock order
+    // matches publication; no lowering or runtime callbacks run in this scope.
+    class PublicationView final {
+        const CheckedSourceProgram& source_;
+        std::unique_lock<std::mutex> bodies_;
+        std::unique_lock<std::mutex> facts_;
+    public:
+        explicit PublicationView(const CheckedSourceProgram& source)
+            : source_(source), bodies_(*source.materialized_body_mutex_), facts_(*source.admitted_types_mutex_) {}
+        [[nodiscard]] MaterializedBody materialized(std::uint32_t function) const noexcept {
+            return function < source_.materialized_body_snapshots_.size()
+                ? source_.materialized_body_snapshots_[function] : MaterializedBody{};
+        }
+        // The publication lock selects one independent eager payload across
+        // concurrent freezes and retries interrupted during registry install.
+        [[nodiscard]] std::shared_ptr<const CheckedFunctionTables> eager_body(std::uint32_t function) const {
+            if (function>=source_.owned_.functions_.size() ||
+                source_.owned_.functions_[function].descriptor.entry_block==VJ_CPP_LAZY_FUNCTION_ENTRY) return {};
+            if (auto published=materialized(function).body) return published;
+            auto body=std::make_shared<const CheckedFunctionTables>(source_.owned_.functions_[function]);
+            if (source_.materialized_body_snapshots_.size()<=function)
+                source_.materialized_body_snapshots_.resize(function+1);
+            source_.materialized_body_snapshots_[function].body=body;
+            return body;
+        }
+    };
+    [[nodiscard]] PublicationView publication_view() const { return PublicationView(*this); }
+private:
+    // All borrowers of several mutable source generations use one total order.
+    // Deduplicate aliases before locking so the same mutex is never reacquired.
+    class PublicationSet final {
+        std::vector<PublicationView> views_;
+    public:
+        explicit PublicationSet(std::vector<const CheckedSourceProgram*> owners) {
+            std::sort(owners.begin(), owners.end(), std::less<const CheckedSourceProgram*>{});
+            owners.erase(std::unique(owners.begin(), owners.end()), owners.end());
+            views_.reserve(owners.size());
+            for (const auto* owner : owners) views_.emplace_back(*owner);
+        }
+        void release() noexcept { views_.clear(); }
+    };
+public:
+    [[nodiscard]] MaterializedBody published_materialization(std::uint32_t function) const noexcept {
         std::lock_guard guard(*materialized_body_mutex_);
-        if (function >= materialized_body_snapshots_.size()) return {};
-        return materialized_body_snapshots_[function];
+        return function < materialized_body_snapshots_.size()
+            ? materialized_body_snapshots_[function] : MaterializedBody{};
     }
     [[nodiscard]] std::shared_ptr<const CheckedFunctionTables>
-    snapshot_function(std::uint32_t function) const noexcept {
-        std::lock_guard guard(*materialized_body_mutex_);
-        if (function >= owned_.functions_.size()) return {};
-        return std::make_shared<const CheckedFunctionTables>(owned_.functions_[function]);
+    published_materialized_body(std::uint32_t function) const noexcept {
+        return published_materialization(function).body;
     }
     [[nodiscard]] bool function_is_lazy(std::uint32_t function) const noexcept {
         std::lock_guard guard(*materialized_body_mutex_);
@@ -225,6 +416,78 @@ public:
     capture_table_snapshot() const {
         std::lock_guard guard(*materialized_body_mutex_);
         return std::make_shared<const std::vector<VjCppScalarCfgCapture>>(owned_.captures_);
+    }
+    // Lexical input sharing is a checked-owner fact, independent of when
+    // the closure creator's executable body is materialized.
+    [[nodiscard]] bool lexical_shared_capture_slots(std::uint32_t function,
+        std::vector<std::uint32_t>& slots, std::string& error) const {
+        error.clear();
+        std::vector<std::uint32_t> prepared;
+        if (!lowering_context_) { slots.swap(prepared); return true; }
+        const auto found = lowering_context_->lambda_index_by_identity.find(function);
+        if (found == lowering_context_->lambda_index_by_identity.end()) { slots.swap(prepared); return true; }
+        if (found->second >= lowering_context_->lambdas.size()) {
+            error = "shared-local lambda identity is outside its checked owner"; return false;
+        }
+        const auto& lambda = lowering_context_->lambdas[found->second];
+        if (!lambda.body) { error = "shared-local lambda has no checked capture owner"; return false; }
+        const auto append = [&](std::size_t parameter_count, std::size_t index,
+                                const Symbol* binding, bool shared) {
+            if (!shared || (binding && lowering_context_->global_identities.contains(binding))) return true;
+            if (!binding || parameter_count > UINT32_MAX || index > UINT32_MAX - parameter_count) {
+                error = "shared-local lexical capture slot is invalid"; return false;
+            }
+            prepared.push_back(static_cast<std::uint32_t>(parameter_count + index)); return true;
+        };
+        const auto* facts = lambda.checked_entry();
+        if (lambda.identity != function || !facts) {
+            error = "shared-local lambda lacks its retained checked entry"; return false;
+        }
+        for (std::size_t index = 0; index < facts->captures.size(); ++index) {
+            const auto& capture = facts->captures[index];
+            if (!append(facts->lambda_parameter_count, index, capture.binding, capture.is_mutable)) return false;
+        }
+        slots.swap(prepared); return true;
+    }
+    // Read body and capture rows at the canonical publisher's linearization
+    // boundary. Runtime call-site objects never provide frame sharing facts.
+    [[nodiscard]] bool shared_local_bitmap(std::uint32_t function,
+        std::span<const std::uint32_t> lexical_slots, std::vector<std::uint8_t>& value,
+        std::string& error) const {
+        error.clear();
+        std::lock_guard guard(*materialized_body_mutex_);
+        if (function >= owned_.functions_.size()) { error = "shared-local function is outside its source owner"; return false; }
+        const auto& body = owned_.functions_[function];
+        if (body.descriptor.entry_block == VJ_CPP_LAZY_FUNCTION_ENTRY) {
+            error = "shared-local facts require a complete executable body"; return false;
+        }
+        std::uint32_t extent = body.descriptor.local_count;
+        for (const auto& instruction : body.instructions)
+            if ((instruction.opcode == VJ_CPP_OPCODE_LOAD_LOCAL || instruction.opcode == VJ_CPP_OPCODE_STORE_LOCAL) &&
+                instruction.local_slot < UINT32_MAX) extent = std::max(extent, instruction.local_slot + 1);
+        std::vector<std::uint8_t> prepared(extent, 0);
+        const auto mark = [&](std::uint32_t local) {
+            if (local >= prepared.size()) { error = "shared-local capture slot is outside its complete body"; return false; }
+            prepared[local] = 1; return true;
+        };
+        for (const auto local : lexical_slots) if (!mark(local)) return false;
+        for (std::uint32_t caller = 0; caller < owned_.functions_.size(); ++caller) {
+            for (const auto& instruction : owned_.functions_[caller].instructions) {
+                if (instruction.opcode != VJ_CPP_OPCODE_MAKE_CLOSURE ||
+                    (caller != function && instruction.target_function != function)) continue;
+                if (instruction.target_function >= owned_.functions_.size() || instruction.reserved > owned_.captures_.size() ||
+                    instruction.reserved2 > owned_.captures_.size() - instruction.reserved) {
+                    error = "shared-local capture range is outside its canonical owner"; return false;
+                }
+                for (std::uint32_t index = 0; index < instruction.reserved2; ++index) {
+                    const auto& capture = owned_.captures_[static_cast<std::size_t>(instruction.reserved) + index];
+                    if (capture.mode != VJ_CPP_CAPTURE_SHARED_CELL) continue;
+                    if (caller == function && !mark(capture.source_local_slot)) return false;
+                    if (instruction.target_function == function && !mark(capture.target_local_slot)) return false;
+                }
+            }
+        }
+        value.swap(prepared); return true;
     }
     void attach_compilation_graph(std::shared_ptr<const vj::semantic::CheckedCompilationGraph> graph) const noexcept {
         compilation_graph_ = std::move(graph);
@@ -256,7 +519,7 @@ public:
             error = "deferred body has no source-owned lowering context";
             return std::nullopt;
         }
-        const auto instance_count = lowering_context_->instances->functions.size();
+        const auto instance_count = lowering_context_->named_instances.size();
         if (function >= instance_count) {
             const auto lambda_index = static_cast<std::size_t>(function) - instance_count;
             if (lambda_index >= lowering_context_->lambdas.size()) {
@@ -267,11 +530,13 @@ public:
             }
             return lower_deferred_lambda(lowering_context_->lambdas[lambda_index].identity, error);
         }
-        if (function >= lowering_context_->function_lambdas.size()) {
+        const auto source_index = lowering_context_->named_instances[function];
+        if (source_index >= lowering_context_->function_lambdas.size() ||
+            source_index >= lowering_context_->instances->functions.size()) {
             error = "deferred body has no source-owned lambda identity map";
             return std::nullopt;
         }
-        const auto& instance = *lowering_context_->instances->functions[function];
+        const auto& instance = *lowering_context_->instances->functions[source_index];
         if (!instance.definition || !instance.definition->declaration || !instance.signature) {
             error = "deferred body has no authenticated function instance";
             return std::nullopt;
@@ -282,17 +547,23 @@ public:
             if (error.empty()) error = "deferred body has no materialized typed-body owner";
             return std::nullopt;
         }
-        const auto lowering_view = instance.types ? instance.types->lowering_snapshot() : nullptr;
+        const auto lowering_view = function < lowering_context_->placed_views.size()
+            ? lowering_context_->placed_views[function]
+            : (instance.types ? instance.types->lowering_snapshot() : nullptr);
+        if (instance.types && !lowering_view) {
+            error="deferred body lacks its complete checked type snapshot";
+            return std::nullopt;
+        }
         DeferredBody result;
         const auto& declaration = instance.definition->declaration->as.func;
         auto body = CheckedExpressionCfg::lower_function(
-            declaration, *instance.signature, error,
+            *typed_body, *instance.signature, error,
             &lowering_context_->function_identities, &result.literals,
-            &lowering_context_->record_layouts, {},
-            &lowering_context_->function_lambdas[function], &result.captures,
+            &lowering_context_->record_layouts,
+            &lowering_context_->function_lambdas[source_index], &result.captures,
             &lowering_context_->global_identities, &lowering_context_->host_types,
             &lowering_context_->type_identities, &lowering_context_->variant_payloads,
-            &result.capture_types, lowering_view.get(), typed_body.get());
+            &result.capture_types, lowering_view.get());
         if (!body) {
             if (error.empty()) error = "deferred body lowering produced no checked CFG (function=" +
                 std::to_string(function) + ", name=" +
@@ -333,108 +604,63 @@ public:
     [[nodiscard]] CheckedExecutableBodyJobRegistry::Result request_deferred_body_result(
         std::uint32_t function,
         const std::function<CheckedExecutableBodyJobRegistry::Result()>& lower) const {
-        std::shared_future<CheckedExecutableBodyJobRegistry::Result> future;
-        std::shared_ptr<std::promise<CheckedExecutableBodyJobRegistry::Result>> owner;
+        using Job = CheckedExecutableBodyJobRegistry::LoweringJob;
+        std::shared_ptr<Job> job;
+        bool owner = false;
         {
             std::lock_guard guard(*deferred_body_jobs_mutex_);
             if (const auto found = deferred_body_jobs_.find(function);
-                found != deferred_body_jobs_.end()) {
-                future = found->second;
-            } else {
-                owner = std::make_shared<std::promise<CheckedExecutableBodyJobRegistry::Result>>();
-                future = owner->get_future().share();
-                deferred_body_jobs_.emplace(function, future);
+                found != deferred_body_jobs_.end()) job = found->second;
+            else {
+                job = std::make_shared<Job>();
+                deferred_body_jobs_.emplace(function, job);
+                owner = true;
             }
         }
         if (owner) {
-            CheckedExecutableBodyJobRegistry::Result result;
-            try {
-                result = lower();
-            } catch (const std::exception& exception) {
-                result.error = exception.what();
-            } catch (...) {
-                result.error = "deferred source body lowering failed with an unknown exception";
-            }
-            owner->set_value(result);
+            job->complete([&] { return Job::lower(lower); }, [&](std::exception_ptr failure) {
+                std::lock_guard guard(*deferred_body_jobs_mutex_);
+                job->promise.set_exception(std::move(failure));
+                const auto found = deferred_body_jobs_.find(function);
+                if (found != deferred_body_jobs_.end() && found->second == job)
+                    deferred_body_jobs_.erase(found);
+            });
         }
-        return future.get();
+        return job->result.get();
     }
-    // Lower and relocate one body in a single owner transaction.  The bases
-    // are supplied by the authenticated component/package linker; no caller
-    // may publish a private-pool index without passing through this boundary.
-    [[nodiscard]] CheckedExecutableBodyJobRegistry::Result lower_deferred_body_result(
-        std::uint32_t function,
-        const CheckedProgramTablesLinker::FunctionRelocationBases& bases,
-        std::string& error) const {
-        auto deferred = lower_deferred_body(function, error);
-        if (!deferred) return {nullptr, error, false, {}};
-        if (deferred->body.descriptor.entry_block == VJ_CPP_LAZY_FUNCTION_ENTRY) {
-            error = "linked source lowerer produced a lazy CFG before relocation";
-            return {nullptr, error, false, {}};
+    // Snapshot capture may consume an already completed canonical private job,
+    // but may not start a second lowerer or wait while holding publication locks.
+    [[nodiscard]] std::optional<CheckedExecutableBodyJobRegistry::Result> published_private_body_result(
+        std::uint32_t function) const {
+        std::shared_ptr<CheckedExecutableBodyJobRegistry::LoweringJob> job;
+        {
+            std::lock_guard guard(*deferred_body_jobs_mutex_);
+            const auto found = deferred_body_jobs_.find(function);
+            if (found == deferred_body_jobs_.end()) return {};
+            job = found->second;
         }
-        auto publication = CheckedProgramTablesLinker::relocate_deferred_body(
-            deferred->body, deferred->literals, deferred->captures,
-            deferred->capture_types, bases, error);
-        if (!publication) return {nullptr, error, false, {}};
-        auto literals = std::make_shared<const CheckedProgramLiterals>(
-            std::move(publication->literals));
-        auto captures = std::make_shared<const std::vector<VjCppScalarCfgCapture>>(
-            std::move(publication->captures));
-        auto capture_types = std::make_shared<const std::vector<std::uint32_t>>(
-            std::move(publication->capture_types));
-        auto body = std::make_shared<const CheckedFunctionTables>(
-            std::move(publication->body));
-        if (body->descriptor.entry_block == VJ_CPP_LAZY_FUNCTION_ENTRY) {
-            error = "linked source lowerer returned a lazy CFG descriptor";
-            return {nullptr, error, false, {}};
-        }
-        return {std::move(body), {}, false,
-            CheckedExecutableBodyResources{std::move(literals), std::move(captures),
-                std::move(capture_types)}};
+        return job->result.get();
     }
-    // Package publication is the durable boundary for source-owned deferred
-    // bodies. A standalone package must persist complete checked bodies so a
-    // later linked consumer can materialize plans without retaining an
-    // analyzer or lowering context. This is deliberately separate from
-    // ordinary run startup, which remains demand-driven.
-    [[nodiscard]] bool materialize_all_bodies_for_artifact(std::string& error) const {
+    // Refresh every derived admission fact from one complete canonical view.
+    // Keep preparation and the nonallocating commit in publisher lock order.
+    [[nodiscard]] bool refresh_materialized_admission(std::string& error) const {
         error.clear();
-        if (!body_owner_complete()) {
-            error = "artifact body publication requires a body-complete owner";
-            return false;
-        }
-        if (!lowering_context_) {
-            error = "artifact body publication requires a source-owned lowering context";
-            return false;
-        }
-        const auto count = function_count();
-        for (std::uint32_t function = 0; function < count; ++function) {
-            if (!function_is_lazy(function)) continue;
-            auto lowered = lower_deferred_body_result(function, error);
-            if (!lowered.succeeded() || !lowered.body) {
-                if (error.empty()) error = lowered.error.empty()
-                    ? "artifact body publication produced no deferred body (function=" +
-                        std::to_string(function) + ")" : lowered.error;
-                return false;
-            }
-            if (!publish_materialized_body(function, *lowered.body, lowered.resources, error)) return false;
-            // The complete owner admission below recomputes transfer roots
-            // from the now-materialized canonical tables. Do not publish
-            // provisional roots into a declaration-only transfer catalogue:
-            // package owners may intentionally begin with no per-function
-            // transfer rows.
+        const auto publication = publication_view();
+        if (!body_owner_complete() || std::any_of(owned_.functions_.begin(), owned_.functions_.end(),
+                [](const auto& body) { return body.descriptor.entry_block == VJ_CPP_LAZY_FUNCTION_ENTRY; })) {
+            error = "complete admission refresh requires materialized checked bodies"; return false;
         }
         CheckedTypeTransferResult refreshed_types;
         CheckedAggregateLayoutPlan refreshed_layouts;
         auto refreshed_functions = admit_program_functions(owned_, error,
             &refreshed_types, &refreshed_layouts);
         if (!refreshed_functions) return false;
-        {
-            std::lock_guard guard(*admitted_types_mutex_);
-            admitted_types_ = std::move(refreshed_types);
-        }
+        auto refreshed_storage = extract_cfg_storage_types(*refreshed_functions);
+        static_assert(std::is_nothrow_move_assignable_v<CheckedTypeTransferResult>);
+        static_assert(std::is_nothrow_move_assignable_v<CheckedAggregateLayoutPlan>);
+        admitted_types_ = std::move(refreshed_types);
         layout_plan_ = std::move(refreshed_layouts);
-        admitted_functions_ = std::move(*refreshed_functions);
+        admitted_storage_types_ = std::move(refreshed_storage);
         return true;
     }
     [[nodiscard]] std::optional<DeferredBody> lower_deferred_lambda(
@@ -459,24 +685,10 @@ public:
             error = "deferred lambda identity has incomplete owner data";
             return std::nullopt;
         }
-        const CheckedTypedBody* typed_body = nullptr;
-        const ASTFuncDecl* typed_owner = nullptr;
-        if (!found.global) {
-            if (!lowering_context_->instances || found.owner >= lowering_context_->instances->functions.size() ||
-                !lowering_context_->instances->functions[found.owner] ||
-                !lowering_context_->instances->functions[found.owner]->definition ||
-                !lowering_context_->instances->functions[found.owner]->definition->declaration) {
-                error = "deferred lambda has no authenticated enclosing function owner";
-                return std::nullopt;
-            }
-            typed_owner = &lowering_context_->instances->functions[found.owner]->definition->declaration->as.func;
-            const auto typed = lowering_context_->instances->typed_body_for(typed_owner, error);
-            if (!typed) {
-                if (error.empty()) error = "deferred lambda has no materialized typed-body owner";
-                return std::nullopt;
-            }
-            typed_body = typed.get();
+        if (!found.checked_entry()) {
+            error = "deferred lambda has no retained checked callable entry"; return std::nullopt;
         }
+        const auto* typed_body = found.body_owner.get();
         const auto* identities = &lowering_context_->global_lambdas;
         if (!found.global) {
             if (found.owner >= lowering_context_->function_lambdas.size()) {
@@ -493,14 +705,18 @@ public:
             }
         }
         const auto lowering_view = found.types ? found.types->lowering_snapshot() : nullptr;
+        if (found.types && !lowering_view) {
+            error="deferred lambda lacks its complete checked type snapshot";
+            return std::nullopt;
+        }
         DeferredBody result;
         auto body = CheckedExpressionCfg::lower_lambda(
-            *found.body, error, &lowering_context_->function_identities,
+            *typed_body, found.structure_index, error, &lowering_context_->function_identities,
             &result.literals, &lowering_context_->record_layouts, identities,
             &result.captures, &lowering_context_->global_identities,
             &lowering_context_->host_types, &lowering_context_->type_identities,
             &lowering_context_->variant_payloads, &result.capture_types,
-            lowering_view.get(), typed_body, typed_owner);
+            lowering_view.get());
         if (!body) return std::nullopt;
         result.body = std::move(*body);
         return result;
@@ -515,10 +731,8 @@ public:
     // Resolve one executable body through the generation-owned publication
     // boundary.  Callers supply an owner-authenticated body fingerprint and a
     // compiler-owned lowerer; concurrent tiers share the same in-flight job.
-    // This API deliberately does not expose AST, analyzer, or arena state to
-    // the runtime.  Source publication currently pre-publishes the bodies,
-    // so this is also the compatibility seam that lets the eager path be
-    // retired without changing function identities or frame ownership.
+    // The generation registry owns compiler jobs without exposing AST or arena
+    // state to execution. Results remain private until canonical body publication.
     [[nodiscard]] CheckedExecutableBodyJobRegistry::Result request_executable_body(
         const CheckedFunctionId& function,
         const std::array<std::uint8_t, 32>& body_fingerprint,
@@ -527,19 +741,8 @@ public:
             !linked_metadata_->contains_body(function)) {
             return {nullptr, "executable body has no authenticated package owner", false, {}};
         }
-        std::array<std::uint8_t, 32> generation{};
-        bool found_generation = false;
-        for (const auto& owner : package_sources_) {
-            if (owner.identity == function.package) {
-                generation = owner.generation_digest;
-                found_generation = true;
-                break;
-            }
-        }
-        if (!found_generation)
-            return {nullptr, "executable body has no current package generation", true, {}};
         return executable_body_jobs_->get_or_lower(
-            CheckedBodyRequest{function.package, generation, function, body_fingerprint}, lower);
+            CheckedBodyRequest{function.package, function.package.digest, function, body_fingerprint}, lower);
     }
     // Runtime-facing overload. Providers are registered by the component
     // publication transaction; runtime code cannot inject an alternate
@@ -550,180 +753,100 @@ public:
         if (!executable_body_jobs_ || !linked_metadata_ ||
             !linked_metadata_->contains_body(function))
             return {nullptr, "executable body has no authenticated package owner", false, {}};
-        std::array<std::uint8_t, 32> generation{};
-        for (const auto& owner : package_sources_)
-            if (owner.identity == function.package) {
-                generation = owner.generation_digest;
-                return executable_body_jobs_->request(
-                    CheckedBodyRequest{function.package, generation, function, body_fingerprint});
-            }
-        return {nullptr, "executable body has no current package generation", true, {}};
+        return executable_body_jobs_->request(
+            CheckedBodyRequest{function.package,function.package.digest,function,body_fingerprint});
     }
     // Build an optimized immutable generation from the same authenticated
     // package owners.  This is deliberately a publication operation rather
     // than a runtime selector: the rewritten tables are re-admitted, then
-    // linked again with the original package identities and certificates.
+    // published with the original logical binding rows and retained source lifetimes.
     // The resulting generation can therefore own a separate native image
     // without changing value layouts, host contracts, or GC/root semantics.
     [[nodiscard]] std::shared_ptr<const CheckedSourceProgram> republish_optimized(
         std::string& error, const LoweringProfile* profile = nullptr) const {
         error.clear();
+        ProfileCursor timing(profile);
         if (!execution_admitted_) {
             error = "optimized publication requires an admitted source program";
             return {};
         }
-        if (package_sources_.empty()) {
-            auto tables = owned_;
-            auto optimized = publish_tables(std::move(tables), error, profile,
-                PublicationTier::Optimized);
-            if (!optimized) return {};
-            if (!linked_metadata_ || linked_metadata_->packages().size() != 1) {
-                error = "optimized single-package publication has invalid package metadata";
-                return {};
+        {
+            CheckedProgramTables tables;
+            {
+                std::vector<const CheckedSourceProgram*> owners{this};
+                for (const auto& source : storage_sources_)
+                    if (source.program) owners.push_back(source.program.get());
+                const PublicationSet publication(std::move(owners));
+                tables = owned_;
             }
-            const auto package = *linked_metadata_->packages().begin();
+            auto optimized = publish_tables_internal(std::move(tables), error, profile,
+                PublicationTier::Optimized, nullptr, nullptr, {}, {}, {}, {}, {},
+                lowering_context_, source_function_catalog_, compilation_graph_, source_generation_);
+            if (!optimized) return {};
+            timing.finish("artifact.optimized.publish-pass");
+            if (!linked_metadata_ || linked_metadata_->body_order().size() != optimized->functions().size()) {
+                error = "optimized publication has no exact logical binding layout"; return {};
+            }
+            const auto& identities = linked_metadata_->body_order();
             auto metadata = std::make_shared<CheckedLinkedProgramMetadata>();
-            if (!metadata->add_package(package, error)) return {};
+            metadata->module_initialization_=linked_metadata_->module_initialization();
+            for (const auto& package : linked_metadata_->packages())
+                if (!metadata->add_package(package, error)) return {};
+            for (const auto& owner : linked_metadata_->module_owners())
+                if (!metadata->add_module_owner(owner,error)) return {};
             const auto functions = optimized->functions();
             const auto signatures = optimized->function_signature_indices();
             if (functions.size() != signatures.size()) {
-                error = "optimized single-package publication has mismatched signatures";
+                error = "optimized shared-table publication has mismatched signatures";
                 return {};
             }
             for (std::size_t index = 0; index < functions.size(); ++index)
-                if (!metadata->add_body(CheckedFunctionId{package, index}, error)) return {};
-            metadata->set_primary_package(package, static_cast<std::uint32_t>(functions.size()));
+                if (!metadata->add_body(identities[index], error)) return {};
+            for (const auto& exported : linked_metadata_->exports())
+                if (!metadata->add_export(exported, error)) return {};
+            if (const auto primary = linked_metadata_->primary_package())
+                metadata->set_primary_package(*primary, linked_metadata_->primary_function_count());
             for (std::size_t caller = 0; caller < functions.size(); ++caller) {
                 for (std::size_t instruction = 0; instruction < functions[caller].instructions.size(); ++instruction) {
                     const auto& operation = functions[caller].instructions[instruction];
-                    if (operation.opcode != VJ_CPP_OPCODE_CALL_DIRECT ||
+                    if ((operation.opcode != VJ_CPP_OPCODE_CALL_DIRECT && operation.opcode != VJ_CPP_OPCODE_FUNCTION_ID) ||
                         operation.target_function >= functions.size() ||
                         signatures[operation.target_function] == 0) {
-                        if (operation.opcode == VJ_CPP_OPCODE_CALL_DIRECT) {
-                            error = "optimized single-package publication has an invalid direct target";
+                        if (operation.opcode == VJ_CPP_OPCODE_CALL_DIRECT || operation.opcode == VJ_CPP_OPCODE_FUNCTION_ID) {
+                            error = "optimized shared-table publication has an invalid direct target";
                             return {};
                         }
                         continue;
                     }
                     if (!metadata->add_relocation(CheckedFunctionRelocation{
-                            CheckedFunctionId{package, caller},
-                            CheckedFunctionId{package, operation.target_function},
+                            identities[caller], identities[operation.target_function],
                             static_cast<std::uint32_t>(instruction),
                             signatures[operation.target_function], operation.call_argument_count,
-                            functions[operation.target_function].descriptor.asynchronous != 0}, error)) return {};
+                            functions[operation.target_function].descriptor.asynchronous != 0,
+                            operation.opcode == VJ_CPP_OPCODE_FUNCTION_ID ? CheckedFunctionReferenceKind::FunctionValue : CheckedFunctionReferenceKind::DirectCall}, error)) return {};
                 }
             }
-            return publish_tables(std::move(optimized->owned_), error, profile,
-                PublicationTier::Baseline, nullptr, nullptr, {}, {}, {},
-                std::move(metadata), {});
-        }
-        if (!linked_metadata_) {
-            error = "optimized linked publication requires authenticated package metadata";
-            return {};
-        }
-        std::vector<CheckedProgramTablesLinker::PackageInput> packages;
-        packages.reserve(package_sources_.size());
-        for (const auto& source : package_sources_) {
-            // The application owner can be an unpublished member of the same
-            // linked publication transaction.  It already owns the complete
-            // semantic body product and authenticated tables, but has no
-            // standalone execution_admitted flag until the transaction is
-            // committed.  Requiring that flag here would force a duplicate
-            // package admission and reject valid linked AOT publication.
-            if (!source.program || !source.program->body_owner_complete()) {
-                error = "optimized publication encountered an incomplete package owner";
-                return {};
+            timing.finish("artifact.optimized.metadata-rebuild");
+            auto admitted_types = optimized->admitted_types_snapshot();
+            auto admitted_functions = optimized->admitted_functions_snapshot();
+            auto published = publish_tables_internal(std::move(optimized->owned_), error, profile,
+                PublicationTier::Baseline, &admitted_types, &admitted_functions, {}, {}, {},
+                std::move(metadata),
+                storage_sources_.empty() ? std::shared_ptr<const std::vector<StorageSource>>{}
+                    : std::make_shared<const std::vector<StorageSource>>(storage_sources_),
+                lowering_context_, source_function_catalog_,
+                compilation_graph_, source_generation_,
+                std::make_shared<const std::vector<CheckedProgramTablesLinker::FunctionRelocationBases>>(storage_bases_),
+                storage_type_remaps_);
+            timing.finish("artifact.optimized.baseline-republish");
+            if (published) {
+                published->construction_references_ = construction_references_;
+                published->storage_unit_catalog_ = storage_unit_catalog_;
+                published->construction_identity_ = construction_identity_;
+                published->module_owner_ = module_owner_;
             }
-            const bool has_certificates =
-                source.program->admitted_functions().size() == source.program->functions().size() &&
-                source.program->admitted_types().values.size() == source.program->functions().size() &&
-                source.program->admitted_types().locals.size() == source.program->functions().size();
-            packages.push_back({source.identity, &source.program->owned_tables(),
-                has_certificates ? &source.program->admitted_function_storage() : nullptr,
-                has_certificates ? &source.program->admitted_types() : nullptr});
+            return published;
         }
-        auto linked = CheckedProgramTablesLinker::link_closure(packages, *linked_metadata_, error);
-        if (!linked) return {};
-        // Rewrite the linked table generation before attaching identity
-        // metadata. Rewrites can remove or move direct-call instructions, so
-        // carrying the pre-rewrite relocation table into optimized admission
-        // would authenticate the wrong instruction shape.
-        auto optimized = publish_tables(std::move(*linked), error, profile,
-            PublicationTier::Optimized);
-        if (!optimized) return {};
-        const auto bodies = optimized->functions();
-        const auto signatures = optimized->function_signature_indices();
-        if (bodies.size() != signatures.size()) {
-            error = "optimized linked publication produced mismatched function signatures";
-            return {};
-        }
-        auto metadata = std::make_shared<CheckedLinkedProgramMetadata>();
-        std::vector<std::pair<std::size_t, std::size_t>> package_ranges;
-        package_ranges.reserve(package_sources_.size());
-        std::size_t base = 0;
-        for (const auto& source : package_sources_) {
-            if (!source.program) {
-                error = "optimized linked publication contains a null package owner";
-                return {};
-            }
-            const auto count = source.program->functions().size();
-            if (count > bodies.size() - base || !metadata->add_package(source.identity, error)) return {};
-            package_ranges.emplace_back(base, base + count);
-            for (std::size_t symbol = 0; symbol < count; ++symbol)
-                if (!metadata->add_body(CheckedFunctionId{source.identity, symbol}, error)) return {};
-            base += count;
-        }
-        if (base != bodies.size()) {
-            error = "optimized linked publication package ranges do not cover the linked body set";
-            return {};
-        }
-        const auto locate = [&](std::size_t function) -> std::optional<std::pair<std::size_t, std::size_t>> {
-            for (std::size_t package = 0; package < package_ranges.size(); ++package) {
-                const auto [begin, end] = package_ranges[package];
-                if (function >= begin && function < end) return std::pair{package, function - begin};
-            }
-            return std::nullopt;
-        };
-        const auto primary = linked_metadata_->primary_package().value_or(package_sources_.front().identity);
-        std::size_t primary_count = 0;
-        for (const auto& source : package_sources_)
-            if (source.identity == primary) { primary_count = source.program->functions().size(); break; }
-        metadata->set_primary_package(primary, static_cast<std::uint32_t>(primary_count));
-        for (std::size_t caller = 0; caller < bodies.size(); ++caller) {
-            const auto caller_owner = locate(caller);
-            if (!caller_owner) { error = "optimized linked publication cannot locate a caller owner"; return {}; }
-            for (std::size_t instruction = 0; instruction < bodies[caller].instructions.size(); ++instruction) {
-                const auto& operation = bodies[caller].instructions[instruction];
-                if (operation.opcode != VJ_CPP_OPCODE_CALL_DIRECT) continue;
-                if (operation.target_function >= bodies.size() || operation.target_function >= signatures.size()) {
-                    error = "optimized linked publication contains an invalid direct target";
-                    return {};
-                }
-                const auto target_owner = locate(operation.target_function);
-                if (!target_owner) {
-                    error = "optimized linked publication cannot authenticate a direct target";
-                    return {};
-                }
-                const auto& target_source = package_sources_[target_owner->first];
-                if (!target_source.program ||
-                    target_owner->second >= target_source.program->function_signature_indices().size() ||
-                    target_source.program->function_signature_indices()[target_owner->second] == 0) {
-                    error = "optimized linked publication cannot authenticate a package-local target";
-                    return {};
-                }
-                if (!metadata->add_relocation(CheckedFunctionRelocation{
-                        CheckedFunctionId{package_sources_[caller_owner->first].identity, caller_owner->second},
-                        CheckedFunctionId{package_sources_[target_owner->first].identity, target_owner->second},
-                        static_cast<std::uint32_t>(instruction),
-                        target_source.program->function_signature_indices()[target_owner->second],
-                        operation.call_argument_count,
-                        target_source.program->functions()[target_owner->second].descriptor.asynchronous != 0}, error)) return {};
-            }
-        }
-        return publish_tables(std::move(optimized->owned_), error, profile,
-            PublicationTier::Baseline, nullptr, nullptr, {}, {}, {},
-            std::move(metadata),
-            std::make_shared<const std::vector<PackageSource>>(package_sources_));
     }
     [[nodiscard]] bool execution_admitted() const noexcept { return execution_admitted_; }
     [[nodiscard]] bool product_entry_admitted() const noexcept { return product_entry_admitted_; }
@@ -744,7 +867,9 @@ public:
             if (lowering_context_->function_lambdas.size() < functions.size()) {
                 complete = false;
             } else {
-                for (const auto& instance : functions) {
+                for (const auto index : lowering_context_->named_instances) {
+                    if (index >= functions.size()) { complete = false; break; }
+                    const auto& instance = functions[index];
                     if (!instance || !instance->definition || !instance->definition->declaration) {
                         complete = false;
                         break;
@@ -779,39 +904,73 @@ private:
         std::shared_ptr<const FrameBaseline> precomputed_frame_baseline,
         std::shared_ptr<const ExecutionImage> precomputed_execution_image,
         std::shared_ptr<const CheckedLinkedProgramMetadata> linked_metadata,
-        std::shared_ptr<const std::vector<PackageSource>> package_sources,
-        bool precomputed_functions_validated,
-        std::shared_ptr<const LoweringContext> lowering_context = {}) {
+        std::shared_ptr<const std::vector<StorageSource>> storage_sources,
+        std::shared_ptr<const LoweringContext> lowering_context = {},
+        std::shared_ptr<const SourceFunctionCatalog> source_function_catalog = {},
+        std::shared_ptr<const vj::semantic::CheckedCompilationGraph> graph_owner = {},
+        std::shared_ptr<const void> source_generation = {},
+        std::shared_ptr<const std::vector<CheckedProgramTablesLinker::FunctionRelocationBases>> storage_bases = {},
+        std::shared_ptr<const StorageTypeRemaps> storage_type_remaps = {}) {
         ProfileCursor timing(profile);
         error.clear();
+        if (linked_metadata && linked_metadata->module_initialization()) {
+            const auto& initialization=linked_metadata->module_initialization();
+            if (!initialization->matches_metadata(*linked_metadata,error)) return {};
+            const auto& ids=linked_metadata->body_order();
+            if (ids.size()!=tables.functions_.size() || tables.entry_>=ids.size() ||
+                ids[tables.entry_]!=initialization->entry()) {
+                error="checked publication changes its storage-bound execution entry";return {};
+            }
+            const auto expected=initialization->graph().schedule(initialization->root(),error);
+            if (!expected || expected->size()!=tables.initializers_.size()) {
+                if (error.empty()) error="checked publication changes its storage-bound initializer schedule";
+                return {};
+            }
+            for (std::size_t i=0;i<expected->size();++i) {
+                const auto row=tables.initializers_[i];
+                if (row>=ids.size() || ids[row]!=(*expected)[i]) {
+                    error="checked publication changes its storage-bound initializer schedule";return {};
+                }
+            }
+        }
+        if (storage_sources) for (const auto& source:*storage_sources) {
+            if (source.program && source.program->module_initialization() &&
+                (!linked_metadata || !linked_metadata->module_initialization() ||
+                 !linked_metadata->module_initialization()->includes(*source.program->module_initialization(),error) ||
+                 !source.layout || source.layout->module_initialization()!=source.program->module_initialization())) {
+                error="checked publication discards retained module initialization authority";return {};
+            }
+        }
+        if (std::any_of(tables.global_bindings_.begin(), tables.global_bindings_.end(),
+                [](const auto& binding) { return binding.role == CheckedGlobalRole::Import; })) {
+            error = "executable publication requires resolved global definitions"; return {};
+        }
+        if (source_function_catalog &&
+            (source_function_catalog->origins.size() != tables.functions_.size() ||
+             source_function_catalog->identities.size() != tables.functions_.size())) {
+            error = "checked publication source function catalog differs from its physical table"; return {};
+        }
         CheckedTypeTransferResult admitted_types;
         CheckedAggregateLayoutPlan admitted_layouts;
         auto functions = (precomputed_types || precomputed_functions)
             ? admit_program_functions_mode<true>(tables, error, &admitted_types, &admitted_layouts,
                 profile ? profile->event : nullptr, profile ? profile->context : nullptr,
-                precomputed_types, precomputed_functions, precomputed_functions_validated)
+                precomputed_types, precomputed_functions)
             : admit_program_functions_mode<false>(tables, error, &admitted_types, &admitted_layouts,
                 profile ? profile->event : nullptr, profile ? profile->context : nullptr,
                 nullptr, nullptr);
         if (!functions) return {};
         timing.finish("cpp.admission.initial");
         if (tier == PublicationTier::Optimized) {
+            bool optimized_rewrites = false;
             if (fold_checked_forwarding_calls(tables.functions_)) {
                 timing.finish("cpp.admission.forwarding-rewrite");
-                functions = admit_program_functions(tables, error, &admitted_types,
-                    &admitted_layouts, profile ? profile->event : nullptr,
-                    profile ? profile->context : nullptr);
-                if (!functions) return {};
-                timing.finish("cpp.admission.forwarding-recheck");
+                optimized_rewrites = true;
             }
             std::size_t leaf_rewrites = 0;
             if (fold_checked_leaf_inlines(tables.functions_, &leaf_rewrites)) {
                 timing.finish("cpp.admission.leaf-rewrite");
-                functions = admit_program_functions(tables, error, &admitted_types,
-                    &admitted_layouts, profile ? profile->event : nullptr,
-                    profile ? profile->context : nullptr);
-                if (!functions) return {};
-                timing.finish("cpp.admission.leaf-recheck");
+                optimized_rewrites = true;
             }
             std::vector<std::vector<std::uint8_t>> shared_locals(tables.functions_.size());
             for (std::size_t index = 0; index < tables.functions_.size(); ++index)
@@ -866,106 +1025,156 @@ private:
             }
             if (region_rewrites) {
                 timing.finish("cpp.admission.region-rewrite");
+                optimized_rewrites = true;
+            }
+            if (optimized_rewrites) {
                 functions = admit_program_functions(tables, error, &admitted_types,
                     &admitted_layouts, profile ? profile->event : nullptr,
                     profile ? profile->context : nullptr);
                 if (!functions) return {};
-                timing.finish("cpp.admission.region-recheck");
+                timing.finish("cpp.admission.optimized-recheck");
             }
+        }
+        // Source admission derives complete local facts even when embedding
+        // callers omit annotation roots. Seal one dense checked-table contract
+        // before publication; image admission still rejects incomplete roots.
+        for (std::size_t index = 0; index < tables.functions_.size(); ++index) {
+            if (!(*functions)[index].body_materialized) continue;
+            auto& body = tables.functions_[index];
+            if (index >= admitted_types.values.size() || index >= admitted_types.locals.size() ||
+                admitted_types.values[index].size() != body.descriptor.value_count ||
+                admitted_types.locals[index].size() != body.descriptor.local_count) {
+                error = "checked source publication has incomplete inferred root dimensions";
+                return {};
+            }
+            if (body.value_type_roots.empty()) body.value_type_roots = admitted_types.values[index];
+            if (body.local_type_roots.empty()) body.local_type_roots = admitted_types.locals[index];
         }
         CheckedSourceProgram program;
         program.owned_ = std::move(tables);
         program.layout_plan_ = std::move(admitted_layouts);
         program.admitted_types_ = std::move(admitted_types);
-        program.admitted_functions_ = std::move(*functions);
+        program.admitted_functions_ = std::make_shared<const std::vector<Function>>(*functions);
+        program.admitted_storage_types_ = extract_cfg_storage_types(*functions);
         program.precomputed_value_layouts_ = std::move(precomputed_value_layouts);
         program.precomputed_frame_baseline_ = std::move(precomputed_frame_baseline);
         program.precomputed_execution_image_ = std::move(precomputed_execution_image);
         program.linked_metadata_ = std::move(linked_metadata);
         program.lowering_context_ = std::move(lowering_context);
-        if (package_sources && !package_sources->empty()) {
+        program.source_function_catalog_ = std::move(source_function_catalog);
+        program.compilation_graph_ = std::move(graph_owner);
+        program.source_generation_ = std::move(source_generation);
+        if (storage_sources && !storage_sources->empty()) {
             program.executable_body_jobs_ = std::make_shared<CheckedExecutableBodyJobRegistry>();
-            if (!program.linked_metadata_ || package_sources->size() != program.linked_metadata_->packages().size()) {
-                error = "package source owners do not match linked metadata";
-                return {};
-            }
-            std::unordered_set<CheckedPackageId, CheckedPackageIdHash> seen_packages;
-            for (std::size_t package_index = 0; package_index < package_sources->size(); ++package_index) {
-                const auto& package_source = (*package_sources)[package_index];
-                const bool owner_ready = package_source.program &&
-                    package_source.program->body_owner_complete();
-                if (!owner_ready ||
-                    !program.linked_metadata_->contains_package(package_source.identity) ||
-                    !seen_packages.insert(package_source.identity).second) {
-                    error = "package source owner is missing, unauthenticated, or duplicated (index=" +
-                        std::to_string(package_index) + ")";
-                    return {};
+            if (!program.linked_metadata_ || !storage_bases || storage_bases->size()!=storage_sources->size() ||
+                !storage_type_remaps || storage_type_remaps->size()!=storage_sources->size()) { error = "storage publication requires locked placement facts"; return {}; }
+            std::unordered_set<const CheckedSourceProgram*> seen;
+            std::map<std::array<std::uint8_t,32>,CheckedModuleOwner> admitted_modules;
+            CheckedProgramTablesLinker::FunctionRelocationBases bases;
+            for (const auto& source : *storage_sources) {
+                if (!source.program || !source.program->body_owner_complete() || !source.layout ||
+                    !source.program->storage_sources_.empty() ||
+                    !seen.insert(source.program.get()).second || source.layout->body_order().empty() ||
+                    source.layout->body_order().size() != source.program->functions().size() ||
+                    bases.function > program.linked_metadata_->body_order().size() ||
+                    source.layout->body_order().size() > program.linked_metadata_->body_order().size()-bases.function ||
+                    !std::equal(source.layout->body_order().begin(),source.layout->body_order().end(),
+                        program.linked_metadata_->body_order().begin()+bases.function)) {
+                    error = "retained storage layout differs from the exact linked body placement"; return {};
                 }
-                std::size_t body_count = 0;
-                std::uint64_t max_symbol = 0;
-                for (const auto& body : program.linked_metadata_->bodies()) {
-                    if (body.package != package_source.identity) continue;
-                    ++body_count;
-                    max_symbol = std::max(max_symbol, body.symbol);
+                const auto index=program.storage_bases_.size();
+                if ((*storage_bases)[index].function!=bases.function) { error="storage function base differs from its binding rows"; return {}; }
+                const auto& type_remap=(*storage_type_remaps)[index];
+                if (type_remap.size()!=source.program->checked_types().nodes().size() ||
+                    std::any_of(type_remap.begin(),type_remap.end(),[&](auto node) {
+                        return node>=program.checked_types().nodes().size();
+                    })) {
+                    error="retained storage type remap differs from its checked graphs"; return {};
                 }
-                if (body_count != package_source.program->functions().size() ||
-                    (body_count && max_symbol + 1 != body_count)) {
-                    error = "package source owner function table differs from linked metadata (index=" +
-                        std::to_string(package_index) + ")";
-                    return {};
+                const auto semantic_rows=source.program->semantic_function_identities();
+                const auto& admitted_layout=source.program->linked_metadata();
+                const auto& single_owner=source.program->module_owner();
+                const auto expected_modules=admitted_layout?admitted_layout->module_owners().size():(single_owner?1:0);
+                if (source.layout->module_owners().size()!=expected_modules) {
+                    error="retained storage changes its admitted module catalog";return {};
                 }
-                for (std::uint64_t symbol = 0; symbol < body_count; ++symbol)
-                    if (!program.linked_metadata_->contains_body(
-                            CheckedFunctionId{package_source.identity, symbol})) {
-                        error = "package source owner has an unauthenticated function symbol (index=" +
-                            std::to_string(package_index) + ")";
-                        return {};
+                for (const auto& owner:source.layout->module_owners()) {
+                    const auto* expected=admitted_layout?admitted_layout->module_owner(owner.identity):
+                        (single_owner && single_owner->identity==owner.identity?&*single_owner:nullptr);
+                    const auto* root=program.linked_metadata_->module_owner(owner.identity);
+                    if (!expected || *expected!=owner || !root || *root!=owner) {
+                        error="retained storage changes its admitted module generation";return {};
                     }
+                    admitted_modules.emplace(owner.identity,owner);
+                }
+                if (const auto& owner=source.program->module_owner()) {
+                    const auto* local=source.layout->module_owner(owner->identity);
+                    const auto* root=program.linked_metadata_->module_owner(owner->identity);
+                    if (!local || !root || *local!=*owner || *root!=*owner) {
+                        error="retained storage differs from its sealed module generation";return {};
+                    }
+                }
+                if ((!semantic_rows.empty() && !std::equal(semantic_rows.begin(),semantic_rows.end(),
+                        source.layout->body_order().begin(),source.layout->body_order().end())) ||
+                    (admitted_layout && admitted_layout->body_order()!=source.layout->body_order())) {
+                    error="retained storage reassigns its sealed source or artifact identities"; return {};
+                }
+                program.storage_bases_.push_back((*storage_bases)[index]);
+                bases.function += static_cast<std::uint32_t>(source.layout->body_order().size());
             }
-            if (seen_packages.size() != program.linked_metadata_->packages().size()) {
-                error = "package source owner set is incomplete";
-                return {};
+            if (bases.function != program.functions().size()) { error = "retained storage does not cover the checked closure"; return {}; }
+            if (const auto& binding=program.module_initialization())
+                for (const auto& row:binding->graph().modules()) admitted_modules.emplace(row.owner.identity,row.owner);
+            if (admitted_modules.size()!=program.linked_metadata_->module_owners().size()) {
+                error="linked storage has module generations without retained owners";return {};
             }
-            program.package_sources_ = std::move(*package_sources);
-            for (const auto& package_source : program.package_sources_) {
-                if (!program.executable_body_jobs_->register_generation(
-                        package_source.identity, package_source.generation_digest, error)) return {};
-            }
+            program.storage_sources_ = *storage_sources;
+            program.storage_type_remaps_ = std::move(storage_type_remaps);
+            for (const auto& package : program.linked_metadata_->packages())
+                if (!program.executable_body_jobs_->register_generation(package,package.digest,error)) return {};
         }
+
         program.execution_admitted_ = true;
-        program.product_entry_admitted_ = !program.admitted_functions_[program.owned_.entry_].closure_code &&
-            program.admitted_functions_[program.owned_.entry_].parameters.empty();
+        program.product_entry_admitted_ = program.owned_.entry_ < functions->size() &&
+            !(*functions)[program.owned_.entry_].closure_code &&
+            (*functions)[program.owned_.entry_].parameters.empty();
         return std::make_shared<const CheckedSourceProgram>(std::move(program));
     }
 public:
-    // Public publication always uses the conservative verifier. The internal
-    // linked-publication helper receives its skip capability only after owner
-    // identity has been checked in publish_linked_packages.
+    // Public publication always constructs verification graphs from canonical
+    // tables. Only the internal linker supplies freshly constructed graphs.
     [[nodiscard]] static std::shared_ptr<const CheckedSourceProgram> publish_tables(
         CheckedProgramTables tables, std::string& error,
         const LoweringProfile* profile = nullptr,
         PublicationTier tier = PublicationTier::Baseline,
         CheckedTypeTransferResult* precomputed_types = nullptr,
-        std::vector<Function>* precomputed_functions = nullptr,
         std::shared_ptr<const std::vector<ValueLayout>> precomputed_value_layouts = {},
         std::shared_ptr<const FrameBaseline> precomputed_frame_baseline = {},
         std::shared_ptr<const ExecutionImage> precomputed_execution_image = {},
-        std::shared_ptr<const CheckedLinkedProgramMetadata> linked_metadata = {},
-        std::shared_ptr<const std::vector<PackageSource>> package_sources = {},
-        bool precomputed_functions_validated = false) {
+        std::shared_ptr<const CheckedLinkedProgramMetadata> linked_metadata = {}) {
         return publish_tables_internal(std::move(tables), error, profile, tier,
-            precomputed_types, precomputed_functions, std::move(precomputed_value_layouts),
+            precomputed_types, nullptr, std::move(precomputed_value_layouts),
             std::move(precomputed_frame_baseline), std::move(precomputed_execution_image),
-            std::move(linked_metadata), std::move(package_sources), precomputed_functions_validated);
+            std::move(linked_metadata), {});
     }
     [[nodiscard]] std::shared_ptr<const CheckedSourceProgram> publish(
         std::string& error, const LoweringProfile* profile = nullptr,
         PublicationTier tier = PublicationTier::Baseline,
-        std::shared_ptr<const CheckedLinkedProgramMetadata> linked_metadata = {},
-        std::shared_ptr<const std::vector<PackageSource>> package_sources = {}) && {
-        return publish_tables_internal(std::move(owned_), error, profile, tier,
-            nullptr, nullptr, {}, {}, {}, std::move(linked_metadata), std::move(package_sources),
-            false, std::move(lowering_context_));
+        std::shared_ptr<const CheckedLinkedProgramMetadata> linked_metadata = {}) && {
+        auto published = publish_tables_internal(std::move(owned_), error, profile, tier,
+            nullptr, nullptr, {}, {}, {}, std::move(linked_metadata), {},
+            std::move(lowering_context_), std::move(source_function_catalog_),
+            std::move(compilation_graph_), std::move(source_generation_));
+        // Baseline source capture uses the original resource prefix. Optimized
+        // generations require a retained canonical unit catalog instead.
+        if (published) {
+            published->construction_identity_ = construction_identity_;
+            published->module_owner_ = module_owner_;
+            published->construction_references_ = std::move(construction_references_);
+        }
+        if (published && tier == PublicationTier::Baseline)
+            published->source_unit_base_ = std::move(source_unit_base_);
+        return published;
     }
     [[nodiscard]] const CheckedTypeGraph& checked_types() const noexcept { return owned_.checked_types_; }
     [[nodiscard]] const std::shared_ptr<const std::vector<ValueLayout>>& precomputed_value_layouts() const noexcept {
@@ -1020,6 +1229,9 @@ public:
     // Exact program-local type words derived during complete CFG admission.
     // Runtime binding must translate them through its own type catalogue.
     [[nodiscard]] const CheckedTypeTransferResult& admitted_types() const noexcept { return admitted_types_; }
+    [[nodiscard]] std::vector<Function> admitted_functions_snapshot() const {
+        return admitted_functions_ ? *admitted_functions_ : std::vector<Function>{};
+    }
     [[nodiscard]] std::size_t function_count() const noexcept {
         std::lock_guard guard(*materialized_body_mutex_);
         return owned_.functions_.size();
@@ -1078,16 +1290,18 @@ public:
         std::uint32_t function) const noexcept {
         return function < admitted_types_.locals.size() ? admitted_types_.locals[function] : std::span<const std::uint32_t>{};
     }
-    // A source-lazy declaration publishes parameter roots only. The first
-    // executable body supplies its complete SSA slot roots at the demand
+    // A source-lazy declaration publishes parameter and capture-prefix roots.
+    // The first executable body supplies its complete SSA roots at the demand
     // boundary; update the authenticated transfer facts atomically before a
     // frame or operation plan consumes them.
     [[nodiscard]] bool publish_deferred_type_roots(std::uint32_t function,
         std::span<const std::uint32_t> values, std::span<const std::uint32_t> locals) const {
         std::lock_guard guard(*admitted_types_mutex_);
         if (function >= admitted_types_.values.size() || function >= admitted_types_.locals.size()) return false;
-        admitted_types_.values[function].assign(values.begin(), values.end());
-        admitted_types_.locals[function].assign(locals.begin(), locals.end());
+        std::vector<std::uint32_t> prepared_values(values.begin(), values.end());
+        std::vector<std::uint32_t> prepared_locals(locals.begin(), locals.end());
+        admitted_types_.values[function].swap(prepared_values);
+        admitted_types_.locals[function].swap(prepared_locals);
         return true;
     }
     // Close a source package's lazy table entry after its body has been
@@ -1096,7 +1310,8 @@ public:
     // the component can serialize an execution image.
     [[nodiscard]] bool publish_materialized_body(std::uint32_t function,
         const CheckedFunctionTables& body, const CheckedExecutableBodyResources& resources,
-        std::string& error, bool resources_relocated = false) const {
+        std::string& error, bool resources_relocated = false,
+        std::shared_ptr<const std::vector<CheckedFunctionRelocation>> references = {}) const {
         error.clear();
         if (!body_owner_complete()) {
             error = "deferred body publication requires a body-complete owner";
@@ -1113,23 +1328,26 @@ public:
             error = "source materialized-body publication received a lazy descriptor";
             return false;
         }
+        if (body.descriptor.local_count < owned_.functions_[function].descriptor.local_count) {
+            error = "materialized body shrinks its published local prefix";
+            return false;
+        }
         if (!resources.coherent()) {
             error = "deferred body resources are incoherent";
             return false;
         }
         auto relocated = body;
         const auto literal_base = owned_.literals_.strings().size();
-        if (resources.literals) {
-            if (!owned_.literals_.append_from(resources.literals->strings(), error)) return false;
-        }
         const auto capture_base = owned_.captures_.size();
+        std::vector<VjCppScalarCfgCapture> prepared_captures;
+        std::vector<std::uint32_t> prepared_capture_types;
         if (resources.captures) {
-            if (resources.capture_types->size() != resources.captures->size()) {
-                error = "deferred body capture resource counts differ";
+            if (capture_base > UINT32_MAX || resources.captures->size() > UINT32_MAX - capture_base) {
+                error = "deferred capture table exceeds its identity limit";
                 return false;
             }
-            owned_.captures_.insert(owned_.captures_.end(), resources.captures->begin(), resources.captures->end());
-            owned_.capture_types_.insert(owned_.capture_types_.end(), resources.capture_types->begin(), resources.capture_types->end());
+            prepared_captures = *resources.captures;
+            prepared_capture_types = *resources.capture_types;
         }
         for (auto& instruction : relocated.instructions) {
             if (!resources_relocated && instruction.opcode == VJ_CPP_OPCODE_STRING_CONSTANT) {
@@ -1159,17 +1377,52 @@ public:
                     owned_.function_signatures_[instruction.target_function];
             }
         }
-        owned_.functions_[function] = std::move(relocated);
+        // Refresh compact scalar facts before the body transaction commits.
+        // Full CFG validation stays at the canonical admission boundary.
+        std::vector<ScalarType> prepared_storage(relocated.descriptor.value_count, ScalarType::Void);
+        const auto storage = [&](std::uint32_t value, std::uint32_t type) {
+            if (value == UINT32_MAX) return true;
+            if (value >= prepared_storage.size() || type > VJ_CPP_SCALAR_NULLABLE_HANDLE) {
+                error = "deferred body scalar storage identity is invalid"; return false;
+            }
+            prepared_storage[value] = static_cast<ScalarType>(type); return true;
+        };
+        for (const auto& parameter : relocated.parameters)
+            if (!storage(parameter.value, parameter.scalar_type)) return false;
+        for (const auto& instruction : relocated.instructions)
+            if (!storage(instruction.result, instruction.result_type)) return false;
+        auto snapshot = std::make_shared<const CheckedFunctionTables>(relocated);
+        std::lock_guard facts_guard(*admitted_types_mutex_);
+        const bool indexed_roots = function < admitted_types_.values.size() &&
+            function < admitted_types_.locals.size();
+        std::vector<std::uint32_t> prepared_values, prepared_locals;
+        if (indexed_roots) {
+            prepared_values = relocated.value_type_roots;
+            prepared_locals = relocated.local_type_roots;
+        }
+        owned_.captures_.reserve(capture_base + prepared_captures.size());
+        owned_.capture_types_.reserve(owned_.capture_types_.size() + prepared_capture_types.size());
         if (materialized_body_snapshots_.size() < owned_.functions_.size())
             materialized_body_snapshots_.resize(owned_.functions_.size());
-        materialized_body_snapshots_[function] =
-            std::make_shared<const CheckedFunctionTables>(owned_.functions_[function]);
+        if (resources.literals && !owned_.literals_.append_from(resources.literals->strings(), error)) return false;
+        // No allocating operation follows the strong literal append.
+        static_assert(std::is_nothrow_move_assignable_v<CheckedFunctionTables>);
+        static_assert(std::is_trivially_copyable_v<VjCppScalarCfgCapture>);
+        owned_.captures_.insert(owned_.captures_.end(), prepared_captures.begin(), prepared_captures.end());
+        owned_.capture_types_.insert(owned_.capture_types_.end(), prepared_capture_types.begin(), prepared_capture_types.end());
+        if (indexed_roots) {
+            admitted_types_.values[function].swap(prepared_values);
+            admitted_types_.locals[function].swap(prepared_locals);
+        }
+        if (function < admitted_storage_types_.size()) admitted_storage_types_[function].swap(prepared_storage);
+        owned_.functions_[function] = std::move(relocated);
+        materialized_body_snapshots_[function] = {std::move(snapshot), std::move(references)};
         return true;
     }
-    [[nodiscard]] const std::vector<Function>& admitted_function_storage() const noexcept {
-        return admitted_functions_;
+    // Scalar argument facts only. Canonical tables are the sole retained CFG.
+    [[nodiscard]] const std::vector<std::vector<ScalarType>>& admitted_storage_types() const noexcept {
+        return admitted_storage_types_;
     }
-    [[nodiscard]] std::span<const Function> admitted_functions() const noexcept { return admitted_functions_; }
     [[nodiscard]] std::span<const CheckedFunctionTables> functions() const noexcept { return owned_.functions_; }
     [[nodiscard]] const CheckedProgramLiterals& literals() const noexcept { return owned_.literals_; }
     [[nodiscard]] std::span<const uint32_t> function_signature_indices() const noexcept { return owned_.function_signatures_; }
@@ -1217,12 +1470,14 @@ public:
         auto admitted = admit_program_functions(owned_, error, &admitted_types,
             &admitted_layouts);
         if (!admitted) return false;
+        auto storage = extract_cfg_storage_types(*admitted);
         admitted_types_ = std::move(admitted_types);
         layout_plan_ = std::move(admitted_layouts);
-        admitted_functions_ = std::move(*admitted);
+        admitted_storage_types_ = std::move(storage);
         execution_admitted_ = true;
-        product_entry_admitted_ = !admitted_functions_[owned_.entry_].closure_code &&
-            admitted_functions_[owned_.entry_].parameters.empty();
+        product_entry_admitted_ = owned_.entry_ < admitted->size() &&
+            !(*admitted)[owned_.entry_].closure_code &&
+            (*admitted)[owned_.entry_].parameters.empty();
         return true;
     }
     // Consume the graph published by semantic admission. Module discovery and
@@ -1231,10 +1486,159 @@ public:
         const vj::semantic::CheckedCompilationGraph& graph,
         const Symbol& entry, std::string& error, const LoweringProfile* profile = nullptr,
         const CheckedExpressionCfg::FunctionIdentities* external_functions = nullptr,
-        std::shared_ptr<const vj::semantic::CheckedCompilationGraph> graph_owner = {}) {
+        std::shared_ptr<const vj::semantic::CheckedCompilationGraph> graph_owner = {},
+        std::optional<CheckedStorageUnitId> construction_identity = {}) {
         return lower_checked_sessions_impl(graph.initialization_sessions(), entry,
-            error, true, profile, &graph, external_functions, std::move(graph_owner));
+            error, true, profile, &graph, external_functions, std::move(graph_owner), construction_identity);
     }
+    // Admitted once before resource lowering. Concrete callable identity is
+    // derived from sealed declarations and argument construction keys, never
+    // from a caller-selected row or a signature-equivalence test.
+    class ConstructionCatalog final {
+        friend class CheckedSourceProgram;
+        const vj::semantic::CheckedCompilationGraph* graph_ = nullptr;
+        std::shared_ptr<const CheckedExecutionInstances> instances_;
+        std::shared_ptr<const CheckedSourceProgram> external_;
+        std::vector<CheckedFunctionId> functions_, initializers_, external_functions_;
+        std::vector<std::optional<std::uint32_t>> provider_instances_;
+        std::vector<const Symbol*> definitions_, initializer_definitions_;
+        std::vector<std::vector<const Type*>> arguments_;
+        CheckedExpressionCfg::FunctionIdentities external_placements_;
+        std::unordered_map<const ASTDecl*,CheckedModuleOwner> module_owners_;
+        std::optional<CheckedModuleInitializationGraph> initialization_;
+        CheckedModuleOwner initialization_root_;
+        CheckedFunctionId entry_;
+        ConstructionCatalog() = default;
+        bool matches(const vj::semantic::CheckedCompilationGraph& graph,
+                     const std::shared_ptr<CheckedExecutionInstances>& instances) const {
+            if (graph_ != &graph || instances_.get() != instances.get() ||
+                instances->external_functions()!=external_placements_ ||
+                instances->functions.size() != definitions_.size() ||
+                provider_instances_.size() != definitions_.size() ||
+                instances->global_initializers.size() != initializers_.size()) return false;
+            for (std::size_t i=0;i<definitions_.size();++i) {
+                if (!instances->functions[i]) return false;
+                const auto& instance=*instances->functions[i];
+                if (instance.definition!=definitions_[i] || instance.arguments.size()!=arguments_[i].size()) return false;
+                for (std::size_t a=0;a<arguments_[i].size();++a)
+                    if (instance.arguments[a].value!=arguments_[i][a]) return false;
+            }
+            for (std::size_t i=0;i<initializer_definitions_.size();++i)
+                if (!instances->global_initializers[i] ||
+                    instances->global_initializers[i]->definition!=initializer_definitions_[i]) return false;
+            return true;
+        }
+    public:
+        [[nodiscard]] const auto& functions() const noexcept { return functions_; }
+        [[nodiscard]] const auto& provider_instances() const noexcept { return provider_instances_; }
+        [[nodiscard]] const Symbol* definition(std::size_t index) const noexcept {
+            return index<definitions_.size()?definitions_[index]:nullptr;
+        }
+        [[nodiscard]] const auto& initializers() const noexcept { return initializers_; }
+        [[nodiscard]] const CheckedModuleOwner* module_owner(const ASTDecl* declaration) const noexcept {
+            const auto found=module_owners_.find(declaration);
+            return found==module_owners_.end()?nullptr:&found->second;
+        }
+    };
+    static std::shared_ptr<const ConstructionCatalog> admit_construction_catalog(
+        const vj::semantic::CheckedCompilationGraph& graph,
+        const vj::PackageTypedProduct& product,
+        const std::shared_ptr<CheckedExecutionInstances>& instances, std::string& error,
+        std::shared_ptr<const CheckedSourceProgram> external = {});
+    struct ConstructionUnit final {
+        std::shared_ptr<CheckedExecutionInstances> instances;
+        std::shared_ptr<const ConstructionCatalog> catalog;
+        std::optional<std::uint32_t> entry_instance;
+        std::vector<std::uint32_t> functions;
+        std::vector<std::uint32_t> initializers;
+        std::vector<const Symbol*> imported_globals;
+        std::vector<CheckedGlobalBinding> global_bindings;
+        std::vector<const Symbol*> global_aliases;
+        std::vector<std::uint32_t> callable_placements;
+        std::uint32_t external_offset = 0;
+        std::shared_ptr<const std::vector<CheckedFunctionId>> references;
+        CheckedStorageUnitId identity;
+        CheckedModuleOwner module_owner;
+    };
+    static std::optional<CheckedSourceProgram> lower_construction_unit(
+        const vj::semantic::CheckedCompilationGraph& graph, const Symbol& entry,
+        std::string& error, const ConstructionUnit& unit,
+        std::span<const HostNominal> nominals = {}, const LoweringProfile* profile = nullptr,
+        std::shared_ptr<const vj::semantic::CheckedCompilationGraph> graph_owner = {}) {
+        if (!unit.instances || !unit.catalog || !unit.catalog->matches(graph,unit.instances) || !unit.identity.valid() ||
+            !unit.module_owner.valid() ||
+            unit.callable_placements.size()!=unit.instances->functions.size() ||
+            (unit.functions.empty() && unit.initializers.empty())) {
+            error="source construction unit lacks its exact checked plan";return {};
+        }
+        const auto matches_module=[&](const Symbol* symbol) {
+            const auto* owner=symbol?unit.catalog->module_owner(symbol->declaration):nullptr;
+            return owner && *owner==unit.module_owner;
+        };
+        for (const auto i:unit.functions)
+            if (i>=unit.catalog->definitions_.size() || unit.catalog->provider_instances_[i] ||
+                !matches_module(unit.catalog->definitions_[i])) {
+                error="source construction callable differs from its sealed module owner";return {};
+            }
+        for (const auto i:unit.initializers)
+            if (i>=unit.catalog->initializer_definitions_.size() || !matches_module(unit.catalog->initializer_definitions_[i])) {
+                error="source construction initializer differs from its sealed module owner";return {};
+            }
+        std::unordered_set<std::uint32_t> selected;
+        std::vector<const Symbol*> functions,globals;
+        for (std::uint32_t local=0;local<unit.functions.size();++local) {
+            const auto index=unit.functions[local];
+            if (index>=unit.instances->functions.size() || !selected.insert(index).second ||
+                unit.callable_placements[index]!=local) {
+                error="source construction has invalid named instance placement";return {};
+            }
+            functions.push_back(unit.instances->functions[index]->definition);
+        }
+        for (std::uint32_t index=0;index<unit.callable_placements.size();++index)
+            if (!selected.contains(index) && unit.callable_placements[index]<CheckedExecutionInstances::external_function_base) {
+                error="source construction imports a callable through a local row";return {};
+            }
+        if (unit.entry_instance && !selected.contains(*unit.entry_instance)) {
+            error="source construction entry is not an owned named instance";return {};
+        }
+        for (std::uint32_t index=0;index<unit.callable_placements.size();++index) {
+            const auto token=unit.callable_placements[index];
+            if (token<CheckedExecutionInstances::external_function_base) continue;
+            const auto row=token-CheckedExecutionInstances::external_function_base;
+            if (!unit.references || row>=unit.references->size() ||
+                (*unit.references)[row]!=unit.catalog->functions_[index]) {
+                error="source construction import changes its concrete callable identity";return {};
+            }
+        }
+        for (std::size_t index=0;index<unit.catalog->external_functions_.size();++index) {
+            if (unit.external_offset>UINT32_MAX-index) {
+                error="source construction external callable placement overflows";return {};
+            }
+            const auto row=unit.external_offset+index;
+            if (!unit.references || row>=unit.references->size() ||
+                (*unit.references)[row]!=unit.catalog->external_functions_[index]) {
+                error="source construction import changes its external callable owner";return {};
+            }
+        }
+        selected.clear();
+        for (const auto index:unit.initializers) {
+            if (index>=unit.instances->global_initializers.size() || !selected.insert(index).second) {
+                error="source construction has invalid initializer placement";return {};
+            }
+            globals.push_back(unit.instances->global_initializers[index]->definition);
+        }
+        CheckedExpressionCfg::FunctionIdentities external_functions;
+        for (const auto& [symbol,row]:unit.catalog->external_placements_) {
+            if (row>=unit.catalog->external_functions_.size() || unit.external_offset>UINT32_MAX-row) {
+                error="source construction external binding lacks its exact admitted owner";return {};
+            }
+            external_functions.emplace(symbol,unit.external_offset+row);
+        }
+        return lower_impl(functions,entry,error,globals,unit.global_aliases,nominals,
+            profile,&graph,external_functions.empty()?nullptr:&external_functions,
+            std::move(graph_owner),{},unit.identity,&unit);
+    }
+
     // Scopes must come from a fully checked compilation session. Discovery
     // retains imported aliases; the instance collector authenticates their definitions.
     static std::optional<CheckedSourceProgram> lower_checked_sessions(
@@ -1242,15 +1646,96 @@ public:
         return lower_checked_sessions_impl(sessions, entry, error, false);
     }
 private:
-    static std::optional<CheckedSourceProgram> lower_checked_sessions_impl(
-        std::span<const SemanticAnalyzer* const> sessions, const Symbol& entry, std::string& error,
-        bool dependency_ordered, const LoweringProfile* profile = nullptr,
-        const vj::semantic::CheckedCompilationGraph* sources = nullptr,
-        const CheckedExpressionCfg::FunctionIdentities* external_functions = nullptr,
-        std::shared_ptr<const vj::semantic::CheckedCompilationGraph> graph_owner = {}) {
+    static std::vector<const Symbol*> public_execution_roots(
+        std::span<const SemanticAnalyzer* const> sessions,
+        std::span<const Symbol* const> candidates) {
+        // Export surfaces retain canonical declarations after their hash table
+        // transfers to the module. Reexports point at the original declaration.
+        std::unordered_set<const ASTDecl*> public_functions;
+        std::unordered_set<const ASTDecl*> public_types;
+        std::unordered_map<const ASTDecl*, const SemanticAnalyzer*> owners;
+        for (const auto* session : sessions) {
+            for (const auto& record : session->declarations.entries())
+                owners.emplace(record.declaration, session);
+            const auto* surface = session->checked_export_surface;
+            if (!surface) continue;
+            for (std::size_t index = 0; index < surface->symbol_count; ++index) {
+                const auto& exported = surface->symbols[index];
+                if (!exported.declaration) continue;
+                if (exported.is_function) public_functions.insert(exported.declaration);
+                if (exported.is_type) public_types.insert(exported.declaration);
+            }
+        }
+        std::unordered_set<const Symbol*> selected;
+        for (const auto* declaration : public_functions) {
+            const auto owner = owners.find(declaration);
+            if (owner == owners.end()) continue; // Authenticated external owner.
+            const auto* origin = owner->second->declarations.find(declaration);
+            if (!origin || !origin->symbol) continue; // Host capability, no local body.
+            const auto* name = origin->symbol->name;
+            if (!name) continue;
+            // The public binding names an overload set in this exact lexical
+            // owner, not functions with the same spelling in other modules.
+            for (const auto& record : owner->second->declarations.entries()) {
+                const auto* symbol = record.symbol;
+                if (symbol && symbol->kind == SYMBOL_FUNCTION && symbol->name &&
+                    record.lexical_scope == origin->lexical_scope &&
+                    std::string_view(symbol->name) == name)
+                    selected.insert(symbol);
+            }
+        }
+        for (const auto* candidate : candidates) {
+            if (!candidate || candidate->visibility != Visibility::VISIBILITY_PUBLIC) continue;
+            const auto owner = owners.find(candidate->declaration);
+            if (owner == owners.end()) continue;
+            const auto* record = owner->second->declarations.find(candidate->declaration);
+            const auto* enclosing = record ? record->enclosing_declaration : nullptr;
+            if (!enclosing) continue;
+            if (public_types.contains(enclosing)) {
+                selected.insert(candidate);
+            } else if (enclosing->type == ASTDeclType::DECL_IMPL) {
+                const auto* type_name = enclosing->as.impl.type_name;
+                const auto* impl = owner->second->declarations.find(enclosing);
+                const auto* binding = type_name && impl && impl->lexical_scope
+                    ? symbol_table_lookup_in_scope(impl->lexical_scope, type_name) : nullptr;
+                const auto normalized = resolve_checked_source_type(binding ? binding->type : nullptr);
+                const auto* type = normalized ? normalized->type : nullptr;
+                if (type && type->kind == TypeKind::TYPE_STRUCT &&
+                    public_types.contains(type->as.structure.definition_declaration))
+                    selected.insert(candidate);
+            }
+        }
+        std::vector<const Symbol*> roots;
+        roots.reserve(selected.size());
+        for (const auto* candidate : candidates)
+            if (selected.contains(candidate)) roots.push_back(candidate);
+        return roots;
+    }
+
+public:
+    struct SourceInventory final {
+        std::vector<const Symbol*> functions, globals, global_aliases;
+        std::vector<const Symbol*> external_globals;
+        std::vector<HostNominal> nominals;
+    };
+    static std::optional<SourceInventory> discover_admitted_graph(
+        const vj::semantic::CheckedCompilationGraph& graph, std::string& error,
+        const LoweringProfile* profile = nullptr,
+        const CheckedExpressionCfg::FunctionIdentities* external_functions = nullptr) {
+        SourceInventory inventory;
+        if (!discover_checked_sessions(graph.initialization_sessions(), inventory, error,
+                true, profile, &graph, external_functions)) return {};
+        return inventory;
+    }
+private:
+    static bool discover_checked_sessions(
+        std::span<const SemanticAnalyzer* const> sessions, SourceInventory& inventory,
+        std::string& error, bool dependency_ordered, const LoweringProfile* profile,
+        const vj::semantic::CheckedCompilationGraph* sources,
+        const CheckedExpressionCfg::FunctionIdentities* external_functions) {
         ProfileCursor timing(profile);
         error.clear();
-        std::vector<const Symbol*> candidate_functions;
+        auto& candidate_functions = inventory.functions;
         std::unordered_set<const ASTDecl*> candidate_declarations;
         for (const auto* session : sessions) {
             if (!session || !session->analysis_complete || session->has_errors ||
@@ -1258,11 +1743,11 @@ private:
                 session->pass_results[SEMANTIC_PASS_TYPE_RESOLUTION].status != PASS_STATUS_COMPLETED ||
                 session->pass_results[SEMANTIC_PASS_VALIDATION].status != PASS_STATUS_COMPLETED) {
                 error = "direct source discovery requires complete successful checking sessions";
-                return std::nullopt;
+                return false;
             }
             if (sources && !session->declarations.complete()) {
                 error = "direct source admission requires complete declaration checking";
-                return std::nullopt;
+                return false;
             }
             // A stdlib path is not an installed executable identity. ABI-
             // mismatched wrappers retain checked source bodies and must join
@@ -1285,13 +1770,13 @@ private:
                     continue;
                 if (sources && (!record.signature_resolved || !record.body_checked)) {
                     error = "direct source candidate function lacks complete checked ownership";
-                    return std::nullopt;
+                    return false;
                 }
                 if (candidate_declarations.insert(binding->declaration).second)
                     candidate_functions.push_back(binding);
             }
         }
-        std::vector<const Symbol*> globals;
+        auto& globals = inventory.globals;
         for (const auto* session : sessions) {
             const auto installed_stdlib = external_functions && session->source_path &&
                 (std::string_view(session->source_path).find("/stdlib/std/") != std::string_view::npos ||
@@ -1299,7 +1784,7 @@ private:
             if (installed_stdlib) continue;
             const auto* program = session->current_program;
             if (!program || program->stmt_count || (program->decl_count && !program->declarations)) {
-                error = "direct source session has unsupported top-level statements"; return std::nullopt;
+                error = "direct source session has unsupported top-level statements"; return false;
             }
             for (size_t index = 0; index < program->decl_count; ++index) {
                 const auto* declaration = program->declarations[index];
@@ -1309,22 +1794,22 @@ private:
                 if (!declaration || declaration->type != ASTDeclType::DECL_VARIABLE) continue;
                 const auto* binding = declaration->as.var.checked_binding;
                 if (!binding || binding->declaration != declaration) {
-                    error = "direct source global declaration lacks canonical checked identity"; return std::nullopt;
+                    error = "direct source global declaration lacks canonical checked identity"; return false;
                 }
                 globals.push_back(binding);
             }
         }
         if (!globals.empty() && sessions.size() != 1 && !dependency_ordered) {
-            error = "direct source multi-module initialization ordering is not implemented"; return std::nullopt;
+            error = "direct source multi-module initialization ordering is not implemented"; return false;
         }
-        std::vector<const Symbol*> global_aliases;
+        auto& global_aliases = inventory.global_aliases;
         for (const auto* session : sessions)
             scope_foreach(session->symbol_table->global_scope, [](Symbol* binding, void* context) {
                 if ((binding->flags & SYMBOL_FLAG_IMPORTED) &&
                     (binding->kind == SYMBOL_VARIABLE || binding->kind == SYMBOL_CONSTANT))
                     static_cast<std::vector<const Symbol*>*>(context)->push_back(binding);
             }, &global_aliases);
-        std::vector<HostNominal> nominals;
+        auto& nominals = inventory.nominals;
         for (const auto* session : sessions) {
             if (!session->module_loader) continue;
             for (size_t index = 0; index < std::size(vj_compiler_host_type_nodes); ++index) {
@@ -1338,10 +1823,28 @@ private:
         timing.finish("cpp.lowering.binding-discovery");
         if (candidate_functions.empty()) {
             error = "direct source candidate set contains no checked functions";
-            return std::nullopt;
+            return false;
         }
+        return true;
+    }
+
+    static std::optional<CheckedSourceProgram> lower_checked_sessions_impl(
+        std::span<const SemanticAnalyzer* const> sessions, const Symbol& entry, std::string& error,
+        bool dependency_ordered, const LoweringProfile* profile = nullptr,
+        const vj::semantic::CheckedCompilationGraph* sources = nullptr,
+        const CheckedExpressionCfg::FunctionIdentities* external_functions = nullptr,
+        std::shared_ptr<const vj::semantic::CheckedCompilationGraph> graph_owner = {},
+        std::optional<CheckedStorageUnitId> construction_identity = {}) {
+        SourceInventory inventory;
+        if (!discover_checked_sessions(sessions, inventory, error, dependency_ordered,
+                profile, sources, external_functions)) return {};
+        const auto& candidate_functions = inventory.functions;
+        const auto& globals = inventory.globals;
+        const auto& global_aliases = inventory.global_aliases;
+        const auto& nominals = inventory.nominals;
+        const auto public_roots = public_execution_roots(sessions, candidate_functions);
         return lower_impl(candidate_functions, entry, error, globals, global_aliases, nominals,
-            profile, sources, external_functions, std::move(graph_owner));
+            profile, sources, external_functions, std::move(graph_owner), public_roots, construction_identity);
     }
 public:
     static std::optional<CheckedSourceProgram> lower(
@@ -1351,49 +1854,281 @@ public:
         return lower_impl(functions, entry, error, globals, global_aliases, {});
     }
 
-    // Canonical publication boundary for independently compiled package
+    // Canonical publication boundary for independently compiled storage
     // tables. Linking and semantic publication are one transaction: callers
     // cannot expose a partially relocated catalogue to the runtime.
-    static std::shared_ptr<const CheckedSourceProgram> publish_linked_packages(
-        std::span<const CheckedProgramTablesLinker::PackageInput> packages,
+    struct ExecutionOrder final {
+        CheckedFunctionId entry;
+        std::vector<CheckedFunctionId> initializers;
+    };
+    struct SourceConstructionPlan final {
+        struct PackageConstructionPlan final {
+            CheckedPackageId package;
+            std::vector<std::uint32_t> units;
+            std::vector<CheckedGlobalBinding> global_bindings;
+            std::array<std::uint8_t,32> identity{};
+        };
+        std::shared_ptr<const ConstructionCatalog> catalog;
+        std::vector<ConstructionUnit> units;
+        // Package ownership is sealed above individual lowering units. The
+        // linker may still combine packages into one executable closure, but
+        // publication cannot silently omit or duplicate a package's units.
+        std::vector<PackageConstructionPlan> packages;
+        std::vector<HostNominal> nominals;
+        ExecutionOrder order;
+    };
+    static std::optional<SourceConstructionPlan> plan_admitted_graph(
+        const vj::semantic::CheckedCompilationGraph& graph,
+        const vj::PackageTypedProduct& product, const Symbol& entry, std::string& error,
+        const LoweringProfile* profile = nullptr,
+        const CheckedExpressionCfg::FunctionIdentities* external_functions = nullptr,
+        std::shared_ptr<const CheckedSourceProgram> external = {});
+    static std::shared_ptr<const CheckedSourceProgram> publish_construction(
+        const SourceConstructionPlan& plan,
+        std::span<const std::shared_ptr<CheckedSourceProgram>> sources,
+        std::span<const CheckedProgramTablesLinker::StorageInput> packages,
+        const CheckedLinkedProgramMetadata& metadata, std::string& error,
+        std::shared_ptr<const std::vector<StorageSource>> storage_sources,
+        const LoweringProfile* profile = nullptr);
+    static std::shared_ptr<const CheckedSourceProgram> publish_linked_storage(
+        std::span<const CheckedProgramTablesLinker::StorageInput> packages,
         const CheckedLinkedProgramMetadata& metadata, std::string& error,
         const LoweringProfile* profile = nullptr,
         PublicationTier tier = PublicationTier::Baseline,
-        std::shared_ptr<const std::vector<PackageSource>> package_sources = {}) {
+        std::shared_ptr<const std::vector<StorageSource>> storage_sources = {},
+        const ExecutionOrder* execution_order = nullptr,
+        std::shared_ptr<const CheckedModuleInitializationBinding> initialization = {}) {
+        if (metadata.module_initialization()) {
+            if (initialization && initialization!=metadata.module_initialization()) {
+                error="linked publication cannot replace retained initialization authority";return {};
+            }
+            initialization=metadata.module_initialization();
+        }
+        if (storage_sources) for (const auto& source:*storage_sources) {
+            if (source.program && source.program->module_initialization() &&
+                (!initialization || !initialization->includes(*source.program->module_initialization(),error) ||
+                 !source.layout || source.layout->module_initialization()!=source.program->module_initialization())) {
+                error="retained program cannot discard its module initialization authority";return {};
+            }
+        }
+        if (initialization) {
+            if (!initialization->matches_metadata(metadata,error)) return {};
+            const auto& graph=initialization->graph();
+            const auto schedule=graph.schedule(initialization->root(),error);
+            if (!schedule || !execution_order || execution_order->entry!=initialization->entry() ||
+                execution_order->initializers!=*schedule) {
+                if (error.empty()) error="linked execution order differs from its storage-bound module graph";
+                return {};
+            }
+            if (graph.modules().size()!=metadata.module_owners().size()) {
+                error="linked module graph differs from the complete metadata catalog";return {};
+            }
+            for (const auto& row:graph.modules()) {
+                const auto* owner=metadata.module_owner(row.owner.identity);
+                if (!owner || *owner!=row.owner) {
+                    error="linked module graph changes its admitted module generation";return {};
+                }
+            }
+        }
+        // Retained graph capabilities authenticate complete membership even
+        // when their selected root tables omit dormant initializers. Raw inputs
+        // still establish membership from their actual initializer rows.
+        std::unordered_set<CheckedFunctionId,CheckedFunctionIdHash> initializer_authority;
+        if (initialization) {
+            const auto add=[&](const CheckedFunctionId& id) {
+                if (!metadata.contains_body(id) || !initializer_authority.insert(id).second) {
+                    error="linked inputs duplicate or lose initializer ownership";return false;
+                }
+                return true;
+            };
+            for (const auto& input:packages) {
+                const StorageSource* retained=nullptr;
+                if (storage_sources) for (const auto& source:*storage_sources)
+                    if (source.program && &source.program->owned_tables()==input.tables) {retained=&source;break;}
+                if (retained && retained->program->module_initialization()) {
+                    for (const auto& row:retained->program->module_initialization()->graph().modules())
+                        for (const auto& id:row.initializers) if (!add(id)) return {};
+                } else {
+                    if (!input.tables) {error="linked initializer input has no tables";return {};}
+                    for (const auto row:input.tables->initializers_)
+                        if (row>=input.function_identities.size() || !add(input.function_identities[row])) {
+                            if (error.empty()) error="linked initializer exceeds its defining input";
+                            return {};
+                        }
+                }
+            }
+            // Graph admission guarantees unique initializer identities. Compare
+            // membership and cardinality without allocating a second owner set.
+            std::size_t observed_initializers=0;
+            for (const auto& row:initialization->graph().modules())
+                for (const auto& id:row.initializers) {
+                    if (!initializer_authority.contains(id)) {
+                        error="linked graph changes admitted initializer membership";return {};
+                    }
+                    ++observed_initializers;
+                }
+            if (observed_initializers!=initializer_authority.size()) {
+                error="linked graph omits admitted initializer membership";return {};
+            }
+        }
         ProfileCursor timing(profile);
-        std::vector<CheckedProgramTablesLinker::PackageInput> linker_packages(packages.begin(), packages.end());
+        std::vector<CheckedProgramTablesLinker::StorageInput> linker_packages(packages.begin(), packages.end());
+        std::vector<const CheckedSourceProgram*> owner_pointers;
+        if (storage_sources) {
+            owner_pointers.reserve(storage_sources->size());
+            for (const auto& source : *storage_sources) {
+                if (!source.program) continue;
+                const auto* tables = &source.program->owned_tables();
+                if (std::any_of(linker_packages.begin(), linker_packages.end(),
+                        [tables](const auto& package) { return package.tables == tables; }))
+                    owner_pointers.push_back(source.program.get());
+            }
+        }
+        if (storage_sources) {
+            if (storage_sources->size() != packages.size()) { error = "retained storage input count differs"; return {}; }
+            auto ordered = std::make_shared<std::vector<StorageSource>>(); ordered->reserve(packages.size());
+            for (const auto& input : packages) {
+                const auto found = std::find_if(storage_sources->begin(),storage_sources->end(),
+                    [&](const auto& source) { return source.program && &source.program->owned_tables()==input.tables; });
+                if (found==storage_sources->end() || !found->layout ||
+                    !std::equal(input.function_identities.begin(),input.function_identities.end(),
+                        found->layout->body_order().begin(),found->layout->body_order().end())) {
+                    error = "retained storage binding rows differ from the linker input"; return {};
+                }
+                ordered->push_back(*found);
+            }
+            storage_sources = std::move(ordered);
+        }
+        // Normalization may drop intermediate output owners. Original inputs
+        // must survive every borrowed lock, table and metadata row in this transaction.
+        [[maybe_unused]] const auto input_lifetimes=storage_sources;
+        PublicationSet publication(std::move(owner_pointers));
         std::vector<Function> precomputed_functions;
         CheckedTypeTransferResult precomputed_types;
         // A raw pair of certificate pointers is not a capability.  Only skip
         // the package-body verifier when every pointer is exactly the
-        // immutable owner supplied in package_sources.  Otherwise the linker
+        // immutable owner supplied in storage_sources.  Otherwise the linker
         // receives no precomputed certificates and the conservative full
         // admission path remains active.
-        bool has_package_certificates = !packages.empty() && package_sources != nullptr;
+        bool has_package_certificates = !packages.empty() && storage_sources != nullptr;
         if (has_package_certificates) {
             for (auto& package : linker_packages) {
-                const auto found = std::find_if(package_sources->begin(), package_sources->end(),
-                    [&](const PackageSource& source) { return source.identity == package.identity; });
-                has_package_certificates = has_package_certificates && found != package_sources->end() &&
+                const auto found = std::find_if(storage_sources->begin(), storage_sources->end(),
+                    [&](const StorageSource& source) { return source.program && &source.program->owned_tables() == package.tables; });
+                has_package_certificates = has_package_certificates && found != storage_sources->end() &&
                     package.tables &&
                     found->program && found->program->body_owner_complete() &&
-                    found->program->admitted_functions().size() == package.tables->functions_.size() &&
+                    found->program->admitted_storage_types().size() == package.tables->functions_.size() &&
                     found->program->admitted_types().values.size() == package.tables->functions_.size() &&
                     found->program->admitted_types().locals.size() == package.tables->functions_.size() &&
                     package.tables == &found->program->owned_tables() &&
-                    package.admitted_functions == &found->program->admitted_function_storage() &&
+                    package.admitted_storage_types == &found->program->admitted_storage_types() &&
                     package.admitted_types == &found->program->admitted_types();
             }
         }
         if (!has_package_certificates) {
             for (auto& package : linker_packages) {
-                package.admitted_functions = nullptr;
+                package.admitted_storage_types = nullptr;
                 package.admitted_types = nullptr;
             }
         }
+        auto type_remaps = storage_sources ? std::make_shared<StorageTypeRemaps>() : nullptr;
+        std::vector<std::vector<std::uint32_t>> global_maps;
         auto linked = CheckedProgramTablesLinker::link_closure(linker_packages, metadata, error,
             has_package_certificates ? &precomputed_functions : nullptr,
-            has_package_certificates ? &precomputed_types : nullptr);
+            has_package_certificates ? &precomputed_types : nullptr, type_remaps.get(), &global_maps);
+        std::shared_ptr<const std::vector<CheckedProgramTablesLinker::FunctionRelocationBases>> staged_bases;
+        if (linked && storage_sources) {
+            auto staged=std::make_shared<std::vector<CheckedProgramTablesLinker::FunctionRelocationBases>>();
+            staged->reserve(packages.size()); CheckedProgramTablesLinker::FunctionRelocationBases base;
+            for (std::size_t index = 0; index < packages.size(); ++index) {
+                const auto& input = packages[index];
+                auto placement = base;
+                if (index >= global_maps.size() || global_maps[index].size() != input.tables->globals_.size()) {
+                    error = "retained storage has incomplete global placement facts"; return {};
+                }
+                placement.global_map = std::make_shared<const std::vector<std::uint32_t>>(std::move(global_maps[index]));
+                staged->push_back(std::move(placement));
+                base.function+=static_cast<std::uint32_t>(input.tables->functions_.size());
+                base.global+=static_cast<std::uint32_t>(input.tables->globals_.size());
+                base.capture+=static_cast<std::uint32_t>(input.tables->captures_.size());
+                base.literal+=input.tables->literals_.strings().size();
+            }
+            if (std::all_of(storage_sources->begin(),storage_sources->end(),[](const auto& source) {
+                    return source.program->storage_sources_.empty();
+                })) {
+                staged_bases=std::move(staged);
+            } else {
+                // Canonical tables were linked from the authenticated inputs.
+                // Normalize only compiler provenance, never link their tables again.
+                auto leaves=std::make_shared<std::vector<StorageSource>>();
+                auto leaf_bases=std::make_shared<std::vector<CheckedProgramTablesLinker::FunctionRelocationBases>>();
+                auto leaf_remaps=std::make_shared<StorageTypeRemaps>();
+                const auto compose_bases=[&](const auto& parent,const auto& child,
+                                             auto& result) {
+                    if (child.function>UINT32_MAX-parent.function ||
+                        child.capture>UINT32_MAX-parent.capture ||
+                        child.literal>SIZE_MAX-parent.literal) {
+                        error="nested storage placement overflow"; return false;
+                    }
+                    result.function=parent.function+child.function;
+                    if (parent.global_map && child.global_map) {
+                        auto map = std::make_shared<std::vector<std::uint32_t>>();
+                        map->reserve(child.global_map->size());
+                        for (const auto local : *child.global_map) {
+                            if (local >= parent.global_map->size()) {
+                                error = "nested global placement exceeds its parent binding map"; return false;
+                            }
+                            map->push_back((*parent.global_map)[local]);
+                        }
+                        result.global_map = std::move(map);
+                    } else {
+                        error = "nested storage requires exact retained global binding maps"; return false;
+                    }
+                    result.capture=parent.capture+child.capture;
+                    result.literal=parent.literal+child.literal;
+                    return true;
+                };
+                for (std::size_t input=0;input<storage_sources->size();++input) {
+                    const auto& source=(*storage_sources)[input];
+                    const auto& owner=*source.program;
+                    const auto& parent_map=(*type_remaps)[input];
+                    if (owner.storage_sources_.empty()) {
+                        leaves->push_back(source); leaf_bases->push_back((*staged)[input]);
+                        leaf_remaps->push_back(std::move((*type_remaps)[input]));
+                        continue;
+                    }
+                    if (owner.storage_bases_.size()!=owner.storage_sources_.size() ||
+                        !owner.storage_type_remaps_ ||
+                        owner.storage_type_remaps_->size()!=owner.storage_sources_.size()) {
+                        error="nested storage has incomplete published provenance"; return {};
+                    }
+                    for (std::size_t child=0;child<owner.storage_sources_.size();++child) {
+                        const auto& leaf=owner.storage_sources_[child];
+                        if (!leaf.program || !leaf.program->storage_sources_.empty()) {
+                            error="nested storage leaf is not normalized"; return {};
+                        }
+                        CheckedProgramTablesLinker::FunctionRelocationBases combined;
+                        if (!compose_bases((*staged)[input],owner.storage_bases_[child],combined)) return {};
+                        std::vector<std::uint32_t> composed;
+                        const auto& child_map=(*owner.storage_type_remaps_)[child];
+                        composed.reserve(child_map.size());
+                        for (const auto raw : child_map) {
+                            if (raw>=parent_map.size()) {
+                                error="nested storage type relocation exceeds its input graph"; return {};
+                            }
+                            composed.push_back(parent_map[raw]);
+                        }
+                        leaves->push_back(leaf); leaf_bases->push_back(combined);
+                        leaf_remaps->push_back(std::move(composed));
+                    }
+                }
+                storage_sources=std::move(leaves);
+                staged_bases=std::move(leaf_bases);
+                type_remaps=std::move(leaf_remaps);
+            }
+        }
+        publication.release();
         if (!linked) return {};
         timing.finish("cpp.admission.link-closure");
         if (has_package_certificates) timing.finish("cpp.admission.relocated-certificates");
@@ -1401,32 +2136,68 @@ public:
             error = "linked package publication requires at least one package";
             return {};
         }
-        auto mutable_metadata = std::make_shared<CheckedLinkedProgramMetadata>(metadata);
-        if (const auto declared_primary = metadata.primary_package()) {
-            if (*declared_primary != packages[0].identity) {
-                error = "linked package primary owner must be the first publication package";
-                return {};
+        auto mutable_metadata = std::make_shared<CheckedLinkedProgramMetadata>();
+        mutable_metadata->module_initialization_=initialization;
+        std::vector<CheckedFunctionId> binding_order; binding_order.reserve(linked->functions_.size());
+        for (const auto& input : packages)
+            binding_order.insert(binding_order.end(), input.function_identities.begin(), input.function_identities.end());
+        if (execution_order) {
+            const auto entry=std::find(binding_order.begin(),binding_order.end(),execution_order->entry);
+            if (entry==binding_order.end()) {error="linked execution entry has no owned callable";return {};}
+            std::unordered_set<std::uint32_t> available(linked->initializers_.begin(),linked->initializers_.end());
+            if (initialization) {
+                available.clear();
+                for (std::uint32_t row=0;row<binding_order.size();++row)
+                    if (initializer_authority.contains(binding_order[row])) available.insert(row);
             }
-            if (metadata.primary_function_count() != packages[0].tables->functions_.size()) {
-                error = "linked package primary function count differs from its package table";
-                return {};
+            std::vector<std::uint32_t> schedule;
+            for (const auto& id:execution_order->initializers) {
+                const auto found=std::find(binding_order.begin(),binding_order.end(),id);
+                const auto row=static_cast<std::uint32_t>(found-binding_order.begin());
+                if (found==binding_order.end() || available.erase(row)!=1) {
+                    error="linked initializer schedule changes its owned declaration set";return {};
+                }
+                schedule.push_back(row);
             }
-        } else if (packages.size() == 1) {
-            // A single package has an unambiguous owner; materialize that
-            // fact once in the authenticated metadata instead of making each
-            // runtime infer it independently.
-            mutable_metadata->set_primary_package(packages[0].identity,
-                static_cast<std::uint32_t>(packages[0].tables->functions_.size()));
-        } else {
-            error = "multi-package publication requires an explicit primary owner";
+            if (!available.empty() && !initialization) {error="linked initializer schedule omits an owned declaration";return {};}
+            linked->entry_=static_cast<std::uint32_t>(entry-binding_order.begin());
+            linked->initializers_=std::move(schedule);
+        }
+        const auto primary = metadata.primary_package();
+        if (!primary || linked->entry_ >= binding_order.size() ||
+            binding_order[linked->entry_].package != *primary) {
+            error = "linked storage entry requires an explicit matching primary package";
             return {};
+        }
+        const auto primary_count = std::count_if(binding_order.begin(), binding_order.end(),
+            [&](const auto& id) { return id.package == *primary; });
+        if (metadata.primary_function_count() != primary_count) {
+            error = "linked storage primary count differs from its logical body set";
+            return {};
+        }
+        for (const auto& package : metadata.packages())
+            if (!mutable_metadata->add_package(package,error)) return {};
+        for (const auto& owner : metadata.module_owners())
+            if (!mutable_metadata->add_module_owner(owner,error)) return {};
+        std::unordered_map<CheckedFunctionId,std::uint32_t,CheckedFunctionIdHash> slots;
+        slots.reserve(binding_order.size());
+        for (std::uint32_t slot=0;slot<binding_order.size();++slot) {
+            if (!mutable_metadata->add_body(binding_order[slot],error)) return {};
+            slots.emplace(binding_order[slot],slot);
+        }
+        mutable_metadata->set_primary_package(*primary,metadata.primary_function_count());
+        for (const auto& item : metadata.exports())
+            if (!mutable_metadata->add_export(item,error)) return {};
+        for (auto reference : metadata.relocations()) {
+            reference.signature_word = linked->function_signatures_[slots.at(reference.target)];
+            if (!mutable_metadata->add_relocation(reference,error)) return {};
         }
         auto metadata_owner = std::move(mutable_metadata);
         auto published = publish_tables_internal(std::move(*linked), error, profile, tier,
             has_package_certificates ? &precomputed_types : nullptr,
             has_package_certificates ? &precomputed_functions : nullptr,
-            {}, {}, {}, std::move(metadata_owner), std::move(package_sources),
-            has_package_certificates);
+            {}, {}, {}, std::move(metadata_owner), std::move(storage_sources),
+            {}, {}, {}, {}, std::move(staged_bases), std::move(type_remaps));
         timing.finish("cpp.admission.linked-publication");
         return published;
     }
@@ -1438,22 +2209,24 @@ private:
         std::span<const HostNominal> nominals, const LoweringProfile* profile = nullptr,
         const vj::semantic::CheckedCompilationGraph* sources = nullptr,
         const CheckedExpressionCfg::FunctionIdentities* external_functions = nullptr,
-        std::shared_ptr<const vj::semantic::CheckedCompilationGraph> graph_owner = {}) {
+        std::shared_ptr<const vj::semantic::CheckedCompilationGraph> graph_owner = {},
+        std::span<const Symbol* const> public_roots = {},
+        std::optional<CheckedStorageUnitId> construction_identity = {},
+        const ConstructionUnit* unit = nullptr) {
         ProfileCursor timing(profile);
         error.clear();
-        if (functions.empty() || functions.size() > UINT32_MAX) {
+        if ((!unit && functions.empty()) || functions.size() > UINT32_MAX) {
             error = "direct source program requires a bounded checked function graph";
             return std::nullopt;
         }
-        auto instances = std::make_shared<CheckedExecutionInstances>(sources,
+        auto instances = unit ? unit->instances : std::make_shared<CheckedExecutionInstances>(sources,
             CheckedExecutionInstances::Profile{
                 profile ? profile->event : nullptr,
                 profile ? profile->context : nullptr,
                 profile ? profile->counter : nullptr});
-        const bool package_build_all_functions = std::getenv("VJ_PACKAGE_ALL_FUNCTIONS") != nullptr;
         const auto collect_started = std::chrono::steady_clock::now();
-        if (!instances->collect(functions, entry, globals, external_functions,
-                                package_build_all_functions)) {
+        if (!unit && !instances->collect(functions, entry, globals, external_functions,
+                                public_roots)) {
             error = instances->diagnostic();
             return std::nullopt;
         }
@@ -1464,7 +2237,23 @@ private:
         if (profile && profile->counter)
             profile->counter(profile->context, "cpp.lowering.execution-instance-count",
                 static_cast<unsigned long long>(instances->functions.size()));
+        if (construction_identity && !construction_identity->valid()) {
+            error = "source construction requires a nonzero sealed generation"; return std::nullopt;
+        }
+        std::vector<std::uint32_t> named_indices,initializer_indices;
+        if (unit) {named_indices=unit->functions;initializer_indices=unit->initializers;}
+        else {
+            for (std::uint32_t i=0;i<instances->functions.size();++i) named_indices.push_back(i);
+            for (std::uint32_t i=0;i<instances->global_initializers.size();++i) initializer_indices.push_back(i);
+        }
+        std::vector<const Symbol*> all_globals(globals.begin(),globals.end());
+        if (unit) all_globals.insert(all_globals.end(),unit->imported_globals.begin(),unit->imported_globals.end());
         CheckedSourceProgram result;
+        result.construction_identity_ = construction_identity;
+        if (unit) result.module_owner_=unit->module_owner;
+        if (unit && unit->references)
+            result.construction_references_=std::make_shared<const std::vector<CheckedFunctionId>>(*unit->references);
+        result.source_global_origins_ = all_globals;
         if (graph_owner)
             result.compilation_graph_ = std::move(graph_owner);
         // The deferred body owner is required for every source publication,
@@ -1472,13 +2261,16 @@ private:
         // wrapper being present: request-time lowering owns the same immutable
         // checked instances and maps in both entry paths.
         result.lowering_instances_ = instances;
-        result.owned_.entry_ = instances->entry;
+        result.owned_.entry_ = unit ? UINT32_MAX : instances->entry;
+        if (unit && unit->entry_instance)
+            result.owned_.entry_=static_cast<std::uint32_t>(std::find(named_indices.begin(),named_indices.end(),
+                *unit->entry_instance)-named_indices.begin());
         CheckedExpressionCfg::FunctionIdentities function_identities;
         function_identities.reserve(instances->functions.size() +
             (external_functions ? external_functions->size() : 0));
         for (std::size_t index = 0; index < instances->functions.size(); ++index)
             function_identities.emplace(instances->functions[index]->definition,
-                static_cast<std::uint32_t>(index));
+                unit ? unit->callable_placements[index] : static_cast<std::uint32_t>(index));
         if (external_functions) {
             const auto base = CheckedExecutionInstances::external_function_base;
             for (const auto& [symbol, index] : *external_functions) {
@@ -1490,22 +2282,22 @@ private:
             }
         }
         std::vector<const Type*> signatures;
-        for (const auto& instance : instances->functions) {
+        for (const auto index : named_indices) {
+            const auto& instance=instances->functions[index];
             signatures.push_back(instance->signature);
-            const auto& declaration = instance->definition->declaration->as.func;
-            if (!declaration.checked_formals_published ||
-                (declaration.checked_formal_count && !declaration.checked_formals)) {
-                error = "direct source function lacks published checked formals";
-                return std::nullopt;
-            }
-            for (size_t i = 0; i < declaration.checked_formal_count; ++i) {
-                const auto* type = instance->types->resolve(declaration.checked_formals[i].type);
+            // A phantom argument need not occur in the executable signature
+            // or body roots, but still distinguishes concrete construction.
+            for (const auto& argument : instance->arguments) signatures.push_back(argument.value);
+            const auto typed = instances->typed_body_for(&instance->definition->declaration->as.func, error);
+            if (!typed) return std::nullopt;
+            for (const auto& formal : typed->function_entry.formals) {
+                const auto* type = instance->types->resolve(formal.type);
                 if (!type) { error = "direct source formal instance resolution failed"; return std::nullopt; }
                 signatures.push_back(type);
             }
         }
         CheckedExpressionCfg::GlobalIdentities global_ids;
-        for (const auto* global : globals) {
+        for (const auto* global : all_globals) {
             if (!global || !global->type || !global->declaration || global->declaration->type != ASTDeclType::DECL_VARIABLE ||
                 (global->kind != SYMBOL_VARIABLE && global->kind != SYMBOL_CONSTANT) ||
                 global_ids.contains(global) || global_ids.size() >= UINT32_MAX) {
@@ -1515,30 +2307,23 @@ private:
             signatures.push_back(global->type);
         }
         for (const auto* alias : global_aliases) {
-            const auto found = std::find_if(globals.begin(), globals.end(), [&](const Symbol* global) {
+            const auto found = std::find_if(all_globals.begin(), all_globals.end(), [&](const Symbol* global) {
                 return alias && alias->declaration && alias->declaration == global->declaration;
             });
-            if (found == globals.end() || !type_equal(alias->type, (*found)->type)) {
+            if (found == all_globals.end() || !type_equal(alias->type, (*found)->type)) {
                 error = "direct source global alias lacks a matching definition identity"; return std::nullopt;
             }
             global_ids.emplace(alias, global_ids.at(*found));
         }
         timing.finish("cpp.lowering.identities");
-        struct LambdaInstance {
-            const ASTLambdaExpr* body;
-            CheckedInstanceTypeView* types;
-            CheckedExpressionCfg::LambdaIdentities* identities;
-            std::size_t owner = 0;
-            bool global = false;
-        };
-        std::vector<LambdaInstance> lambda_bodies;
+        std::vector<LoweringContext::LambdaDescriptor> lambda_bodies;
         std::vector<CheckedExpressionCfg::LambdaIdentities> function_lambdas(instances->functions.size());
         CheckedExpressionCfg::LambdaIdentities global_lambdas;
         std::unordered_map<uint32_t, const Type*> host_signatures;
         const auto consume_discovery = [&](const CheckedBodyDiscovery& discovery,
                                             CheckedInstanceTypeView& types,
                                             CheckedExpressionCfg::LambdaIdentities& lambdas,
-                                            std::size_t owner, bool global) {
+                                            std::size_t owner, bool global, std::shared_ptr<const CheckedTypedBody> body_owner) {
             signatures.insert(signatures.end(), discovery.roots.begin(), discovery.roots.end());
             for (const auto& [identity, signature] : discovery.host_signatures) {
                 const auto [found, inserted] = host_signatures.emplace(identity, signature);
@@ -1546,54 +2331,57 @@ private:
                     error = "direct source host instances disagree on the checked signature"; return false;
                 }
             }
-            for (const auto* lambda : discovery.lambda_bodies) {
-                if (instances->functions.size() + lambda_bodies.size() >= UINT32_MAX) {
+            for (const auto& lambda : discovery.lambda_bodies) {
+                if (named_indices.size() + lambda_bodies.size() >= UINT32_MAX) {
                     error = "direct source lambda instance table exceeds ABI limits"; return false;
                 }
-                lambdas.emplace(lambda, static_cast<uint32_t>(instances->functions.size() + lambda_bodies.size()));
-                lambda_bodies.push_back({lambda, &types, &lambdas, owner, global});
+                lambdas.emplace(lambda.body, static_cast<uint32_t>(named_indices.size() + lambda_bodies.size()));
+                if (!body_owner || lambda.body.owner != body_owner.get() ||
+                    lambda.body.expression >= body_owner->expression_structure_indices.size()) {
+                    error = "discovered lambda lacks its retained checked structure"; return false;
+                }
+                const auto structure = body_owner->expression_structure_indices[lambda.body.expression];
+                if (structure >= body_owner->expression_structures.size() ||
+                    body_owner->expression_structures[structure].kind != ASTExprType::EXPR_LAMBDA) {
+                    error = "discovered lambda has an invalid checked structure"; return false;
+                }
+                lambda_bodies.push_back({lambda.body, &types, UINT32_MAX, owner, global,
+                    body_owner, structure, lambda.source_offset});
             }
             return true;
         };
         const auto discovery_started = std::chrono::steady_clock::now();
-        for (size_t index = 0; index < instances->functions.size(); ++index) {
+        for (const auto index : named_indices) {
             auto& instance = *instances->functions[index];
-            if (!consume_discovery(instance.body_discovery, *instance.types,
-                                   function_lambdas[index], index, false)) return std::nullopt;
-            // Generic instance substitution can materialize concrete aggregate
-            // types that do not exist in the declaration signature graph. Keep
-            // those resolved bodies in the same canonical type graph before
-            // CFG lowering publishes runtime roots.
-            for (const auto& [source, resolved] : instance.types->resolved_types()) {
-                (void)source;
-                if (resolved) signatures.push_back(resolved);
-            }
+            const auto body_owner = instances->typed_body_for(&instance.definition->declaration->as.func, error);
+            if (!body_owner || !consume_discovery(instance.body_discovery, *instance.types,
+                                   function_lambdas[index], index, false, body_owner)) return std::nullopt;
+            // The finalized body roots already close over every executable
+            // aggregate. Substitution memoization also contains declaration
+            // templates and is not an execution-root publication contract.
         }
-        if (!consume_discovery(instances->global_discovery, instances->globals,
-                               global_lambdas, 0, true)) return std::nullopt;
-        for (const auto& [source, resolved] : instances->globals.resolved_types()) {
-            (void)source;
-            if (resolved) signatures.push_back(resolved);
+        for (const auto index : initializer_indices) {
+            auto& initializer=*instances->global_initializers[index];
+            if (!consume_discovery(initializer.discovery, initializer.types,
+                                   global_lambdas, index, true, initializer.body)) return std::nullopt;
         }
+
         if (profile && profile->event)
             profile->event(profile->context, "cpp.lowering.discovery-publication",
                 std::chrono::duration<double, std::milli>(
                     std::chrono::steady_clock::now() - discovery_started).count());
-        Type initializer_completion{}; initializer_completion.kind = TypeKind::TYPE_VOID;
-        Type initializer_signature{}; initializer_signature.kind = TypeKind::TYPE_FUNCTION;
-        initializer_signature.as.function.return_type = &initializer_completion;
+        auto lowering_context = std::make_shared<LoweringContext>();
+        auto& initializer_signature = lowering_context->generated_types.initializer_signature;
         if (!globals.empty()) signatures.push_back(&initializer_signature);
         // Lowering creates loop counters and comparison results even when the
         // source declarations/expressions do not mention these builtin types.
-        Type generated_integer{}; generated_integer.kind = TypeKind::TYPE_INT;
-        Type generated_boolean{}; generated_boolean.kind = TypeKind::TYPE_BOOL;
-        signatures.push_back(&generated_integer);
-        signatures.push_back(&generated_boolean);
+        signatures.push_back(&lowering_context->generated_types.integer);
+        signatures.push_back(&lowering_context->generated_types.boolean);
         timing.finish("cpp.lowering.body-type-discovery");
         std::unordered_map<const Type*, uint32_t> type_ids;
         std::vector<SourceNominalOrigin> origins;
         auto types = CheckedTypeGraph::capture_source(signatures, error, &type_ids,
-            sources ? &origins : nullptr);
+            sources ? &origins : nullptr,sources);
         if (!types) return std::nullopt;
         for (const auto& [source, node] : type_ids) {
             const auto address = reinterpret_cast<std::uintptr_t>(source);
@@ -1698,8 +2486,8 @@ private:
         // impossible without borrowing dangling compiler state.  The owner
         // now pins the admission graph, identity maps, type/layout maps and
         // lambda identities for the entire source generation.
-        auto lowering_context = std::make_shared<LoweringContext>();
         lowering_context->instances = instances;
+        lowering_context->named_instances = named_indices;
         lowering_context->function_identities = std::move(function_identities);
         lowering_context->global_identities = std::move(global_ids);
         lowering_context->host_types = std::move(host_types);
@@ -1710,13 +2498,17 @@ private:
         lowering_context->global_lambdas = std::move(global_lambdas);
         lowering_context->lambdas.reserve(lambda_bodies.size());
         for (const auto& lambda : lambda_bodies) {
-            const auto found = lambda.identities->find(lambda.body);
-            if (found == lambda.identities->end()) {
+            const auto* identities = lambda.global ? &lowering_context->global_lambdas
+                : (lambda.owner < lowering_context->function_lambdas.size()
+                    ? &lowering_context->function_lambdas[lambda.owner] : nullptr);
+            if (!identities) { error = "deferred lambda has no retained function identity owner"; return std::nullopt; }
+            const auto found = identities->find(lambda.body);
+            if (found == identities->end()) {
                 error = "deferred lambda identity disappeared before publication";
                 return std::nullopt;
             }
-            lowering_context->lambdas.push_back({lambda.body, lambda.types,
-                found->second, lambda.owner, lambda.global});
+            lowering_context->lambdas.push_back(lambda);
+            lowering_context->lambdas.back().identity = found->second;
             const auto identity = found->second;
             const auto descriptor_index = lowering_context->lambdas.size() - 1;
             const auto [_, inserted] = lowering_context->lambda_index_by_identity.emplace(
@@ -1730,21 +2522,34 @@ private:
         if (profile && profile->event)
             profile->event(profile->context, "cpp.lowering.owner-publication", 0.0);
         const auto& owner_global_identities = lowering_context->global_identities;
-        result.owned_.functions_.reserve(instances->functions.size() + lambda_bodies.size());
+        result.owned_.functions_.reserve(named_indices.size() + lambda_bodies.size());
         // Publish only an authenticated lazy declaration for source-owned
         // functions. Semantic checking and instance collection already proved
         // the complete transitive graph; executable CFG is materialized by the
         // source-owned deferred provider when a function first crosses an
         // execution boundary. This is the same separation used by mature
         // runtimes between module admission and function compilation.
-        for (std::size_t index = 0; index < instances->functions.size(); ++index) {
+        for (const auto index : named_indices) {
             auto& instance = *instances->functions[index];
             const auto* symbol = instance.definition;
-            const auto& declaration = symbol->declaration->as.func;
+            const auto typed = instances->typed_body_for(&symbol->declaration->as.func, error);
+            if (!typed) return std::nullopt;
+            const auto& entry = typed->function_entry;
+            if (!entry.published || entry.formals.size() != instance.signature->as.function.param_count) {
+                error = "lazy function entry disagrees with its checked signature"; return std::nullopt;
+            }
+            result.source_function_origins_.push_back({symbol->declaration, SourceFunctionOrigin::Kind::Instance, symbol, !instance.arguments.empty(), {}, SIZE_MAX, UINT32_MAX});
+            auto& origin=result.source_function_origins_.back();
+            for (const auto& argument : instance.arguments) {
+                const auto node=type_ids.find(argument.value);
+                const auto word=node==type_ids.end()?std::nullopt:result.owned_.checked_types_.identity(node->second);
+                if (!word) {error="source instance argument lacks a canonical construction root";return std::nullopt;}
+                origin.argument_types.push_back(*word);
+            }
             auto& lazy = result.owned_.functions_.emplace_back();
             lazy.descriptor.entry_block = VJ_CPP_LAZY_FUNCTION_ENTRY;
-            lazy.descriptor.asynchronous = declaration.is_async ? 1U : 0U;
-            const auto parameter_count = declaration.checked_formal_count;
+            lazy.descriptor.asynchronous = entry.is_async ? 1U : 0U;
+            const auto parameter_count = entry.formals.size();
             if (parameter_count > UINT32_MAX) {
                 error = "direct source lazy function parameter table exceeds ABI limits";
                 return std::nullopt;
@@ -1774,7 +2579,7 @@ private:
                 lazy.local_type_roots[parameter] = identity->second;
             }
             const auto* completion = instance.signature->as.function.return_type;
-            if (declaration.is_async && completion && completion->kind == TypeKind::TYPE_TASK)
+            if (entry.is_async && completion && completion->kind == TypeKind::TYPE_TASK)
                 completion = completion->as.task.result_type;
             const auto result_scalar = completion
                 ? CheckedExpressionCfg::storage_type(
@@ -1786,43 +2591,83 @@ private:
             }
             lazy.descriptor.result_type = *result_scalar;
             std::string published_name = qualify_function_name(symbol);
-            if (!publish_signature(instance.signature, std::move(published_name), declaration.is_async)) {
+            if (!publish_signature(instance.signature, std::move(published_name), entry.is_async)) {
                 error = "direct source function lacks an owned instance signature identity";
                 return std::nullopt;
             }
         }
         timing.finish("cpp.lowering.function-declarations");
         // Lambdas use the same lazy executable-body contract as named
-        // functions. Their capture layout is established when the enclosing
-        // body materializes; publishing a partial lambda CFG here would force
-        // the caller's body and closure sites back into the startup path.
+        // functions. Publish the checked environment prefix now so a complete
+        // parent can refer to a still-lazy target. Executable CFG/SSA lowering
+        // remains deferred; the ordered capture facts already belong to the
+        // checked source generation.
         for (const auto& lambda : lambda_bodies) {
-            if (!lambda.body || !lambda.types || !lambda.body->checked_formals_published ||
-                (lambda.body->checked_formal_count && !lambda.body->checked_formals)) {
-                error = "direct source lambda lacks published checked formals";
-                return std::nullopt;
+            const auto* entry = lambda.checked_entry();
+            if (!entry || !lambda.types) {
+                error = "direct source lambda lacks its retained checked entry"; return std::nullopt;
             }
-            const auto* signature = lambda.types->resolve(lambda.body->inferred_type);
-            if (!signature || signature->kind != TypeKind::TYPE_FUNCTION) {
-                error = "direct source lambda lacks an admitted function signature";
-                return std::nullopt;
+            const auto* signature = lambda.types->resolve(entry->checked_type);
+            if (!signature || signature->kind != TypeKind::TYPE_FUNCTION ||
+                signature->as.function.param_count != entry->lambda_formals.size() ||
+                entry->lambda_parameter_count != entry->lambda_formals.size()) {
+                error = "direct source lambda lacks an admitted function signature"; return std::nullopt;
+            }
+            const ASTDecl* origin = nullptr;
+            if (lambda.global) {
+                if (lambda.owner < instances->global_initializers.size())
+                    origin = instances->global_initializers[lambda.owner]->definition->declaration;
+            } else if (lambda.owner < instances->functions.size()) {
+                origin = instances->functions[lambda.owner]->definition->declaration;
+            }
+            if (!origin) { error = "source lambda has no checked declaration provenance"; return std::nullopt; }
+            result.source_function_origins_.push_back({origin, SourceFunctionOrigin::Kind::Lambda, nullptr, false, {}, SIZE_MAX, UINT32_MAX});
+            result.source_function_origins_.back().source_offset=lambda.source_offset;
+            if (!lambda.global) {
+                const auto parent=std::find(named_indices.begin(),named_indices.end(),lambda.owner);
+                if (parent==named_indices.end()) {error="lambda escaped its construction instance";return {};}
+                result.source_function_origins_.back().parent_instance=static_cast<std::uint32_t>(parent-named_indices.begin());
             }
             auto& lazy = result.owned_.functions_.emplace_back();
             lazy.descriptor.entry_block = VJ_CPP_LAZY_FUNCTION_ENTRY;
             lazy.descriptor.asynchronous = 0;
-            const auto parameter_count = lambda.body->checked_formal_count;
+            const auto parameter_count = entry->lambda_formals.size();
             if (parameter_count > UINT32_MAX) {
                 error = "direct source lazy lambda parameter table exceeds ABI limits";
                 return std::nullopt;
             }
+            const auto& sealed_captures = entry->captures;
+            const auto capture_count = sealed_captures.size();
+            if (capture_count > UINT32_MAX - parameter_count) {
+                error = "direct source lazy lambda environment prefix exceeds ABI limits";
+                return std::nullopt;
+            }
+            const auto local_count = parameter_count + capture_count;
             lazy.descriptor.value_count = static_cast<std::uint32_t>(parameter_count);
-            lazy.descriptor.local_count = static_cast<std::uint32_t>(parameter_count);
+            lazy.descriptor.local_count = static_cast<std::uint32_t>(local_count);
             lazy.parameters.reserve(parameter_count);
             lazy.value_type_roots.resize(parameter_count);
-            lazy.local_type_roots.resize(parameter_count);
+            lazy.local_type_roots.resize(local_count);
+            for (std::size_t index = 0; index < capture_count; ++index) {
+                const auto* binding = sealed_captures[index].binding;
+                // Preserve each ordered index, including unused global holes.
+                if (binding && lowering_context->global_identities.contains(binding)) continue;
+                const auto* type = binding ? lambda.types->resolve(binding->type) : nullptr;
+                const auto scalar = type
+                    ? CheckedExpressionCfg::storage_type(type, &lowering_context->record_layouts)
+                    : std::nullopt;
+                const auto identity = type ? lowering_context->type_identities.find(type)
+                                           : lowering_context->type_identities.end();
+                if (!scalar || *scalar == VJ_CPP_SCALAR_VOID ||
+                    identity == lowering_context->type_identities.end()) {
+                    error = "direct source lazy lambda capture lacks an admitted storage identity";
+                    return std::nullopt;
+                }
+                lazy.local_type_roots[parameter_count + index] = identity->second;
+            }
             for (std::size_t parameter = 0; parameter < parameter_count; ++parameter) {
                 const auto* source_type = lambda.types->resolve(
-                    lambda.body->checked_formals[parameter].type);
+                    entry->lambda_formals[parameter].type);
                 const auto scalar = source_type
                     ? CheckedExpressionCfg::storage_type(source_type, &lowering_context->record_layouts)
                     : std::nullopt;
@@ -1858,24 +2703,63 @@ private:
         if (profile && profile->counter)
             profile->counter(profile->context, "cpp.lowering.lambda-instance-count",
                 static_cast<unsigned long long>(lambda_bodies.size()));
-        for (const auto* global : globals) {
-            const auto* global_analyzer = sources ? sources->declaration_owner(global->declaration) : nullptr;
-            const CheckedBodySummary* global_summary = nullptr;
-            if (global_analyzer) {
-                const auto found = global_analyzer->checked_global_summaries.find(global->declaration);
-                if (found != global_analyzer->checked_global_summaries.end())
-                    global_summary = &found->second;
+        std::unordered_map<CheckedInstanceTypeView*,std::shared_ptr<CheckedInstanceTypeView>> placed_views;
+        if (unit) {
+            const auto placement=[&](std::uint32_t token)->std::optional<std::uint32_t> {
+                std::uint32_t placed=0;
+                if (token<CheckedExecutionInstances::external_function_base) {
+                    if (token>=unit->callable_placements.size()) return {};
+                    placed=unit->callable_placements[token];
+                } else {
+                    const auto external_index=token-CheckedExecutionInstances::external_function_base;
+                    if (external_index>=unit->catalog->external_functions_.size() ||
+                        unit->external_offset>UINT32_MAX-token) return {};
+                    placed=token+unit->external_offset;
+                }
+                if (placed>=CheckedExecutionInstances::external_function_base &&
+                    (!unit->references || placed-CheckedExecutionInstances::external_function_base>=unit->references->size())) return {};
+                return placed;
+            };
+            const auto snapshot=[&](CheckedInstanceTypeView& view) {
+                auto placed=view.placed_snapshot(placement);
+                if (placed) placed_views.emplace(&view,placed);
+                return placed;
+            };
+            for (const auto index:named_indices) {
+                auto placed=snapshot(*instances->functions[index]->types);
+                if (!placed) {error="source unit has an unowned callable placement";return {};}
+                lowering_context->placed_views.push_back(std::move(placed));
             }
-            if (!global_summary) {
-                error = "direct source global lacks its semantic initializer summary";
+            for (const auto index:initializer_indices) {
+                auto placed=snapshot(instances->global_initializers[index]->types);
+                if (!placed) {error="source initializer has an unowned callable placement";return {};}
+                lowering_context->initializer_views.push_back(std::move(placed));
+            }
+        }
+        if (unit) for (auto& lambda:lowering_context->lambdas) {
+            const auto view=placed_views.find(lambda.types);
+            if (view==placed_views.end()) {error="source lambda escaped its placed type view";return {};}
+            lambda.types=view->second.get();
+        }
+        if (initializer_indices.size()!=globals.size()) {
+            error = "initializer construction differs from its global declaration inventory"; return std::nullopt;
+        }
+        for (std::size_t global_index=0;global_index<globals.size();++global_index) {
+            const auto* global=globals[global_index];
+            auto& construction=*instances->global_initializers[initializer_indices[global_index]];
+            if (construction.definition!=global) {
+                error = "initializer construction changed its canonical declaration order"; return std::nullopt;
+            }
+            if (!construction.body || construction.body->initializer_owner != global->declaration) {
+                error = "direct source global lacks its sealed initializer body";
                 return std::nullopt;
             }
-            auto initializer = CheckedExpressionCfg::lower_global_initializer(*global, *global_summary, error, owner_global_identities,
+            auto initializer = CheckedExpressionCfg::lower_global_initializer(*global, *construction.body, error, owner_global_identities,
                 &lowering_context->function_identities, &result.owned_.literals_,
                 &lowering_context->record_layouts, &lowering_context->global_lambdas,
                 &result.owned_.captures_, &lowering_context->host_types,
                 &lowering_context->type_identities, &lowering_context->variant_payloads,
-                &result.owned_.capture_types_, &instances->globals);
+                &result.owned_.capture_types_, unit ? lowering_context->initializer_views[global_index].get() : &construction.types);
             if (!initializer || result.owned_.functions_.size() >= UINT32_MAX) return std::nullopt;
             const auto type = CheckedExpressionCfg::storage_type(global->type, &lowering_context->record_layouts);
             if (!type) { error = "direct source global storage type is unsupported"; return std::nullopt; }
@@ -1893,26 +2777,67 @@ private:
                 error = "direct source initializer lacks an owned signature identity"; return std::nullopt;
             }
             result.owned_.functions_.push_back(std::move(*initializer));
+            result.source_function_origins_.push_back({global->declaration, SourceFunctionOrigin::Kind::Initializer, nullptr, false, {}, SIZE_MAX, UINT32_MAX});
+        }
+        for (std::size_t index=globals.size();index<all_globals.size();++index) {
+            const auto* global=all_globals[index];
+            const auto scalar=CheckedExpressionCfg::storage_type(global->type,&lowering_context->record_layouts);
+            const auto node=type_ids.find(global->type);
+            const auto word=node==type_ids.end()?std::nullopt:result.owned_.checked_types_.identity(node->second);
+            if (!scalar || !word) {error="source global import lacks its exact type root";return {};}
+            result.owned_.globals_.push_back({*scalar,0,{}});
+            result.owned_.global_types_.push_back(*word);
+        }
+        if (unit) {
+            if (unit->global_bindings.size()!=all_globals.size()) {
+                error="source construction has incomplete global ownership rows";return {};
+            }
+            for (std::size_t i=0;i<unit->global_bindings.size();++i)
+                if (unit->global_bindings[i].role!=(i<globals.size()?CheckedGlobalRole::Definition:CheckedGlobalRole::Import)) {
+                    error="source construction global ownership differs from its selected declarations";return {};
+                }
+            if (!result.bind_semantic_global_identities(unit->global_bindings,error)) return {};
         }
         timing.finish("cpp.lowering.initializer-bodies");
         if (!validate_program_metadata(result.owned_, error) ||
             !validate_host_nominal_shapes(result.owned_.checked_types_, result.owned_.host_nominals_, error)) return std::nullopt;
+        auto base = std::make_shared<SourceUnitBase>();
+        base->literals = result.owned_.literals_.strings().size();
+        base->captures = result.owned_.captures_.size();
+        base->deferred.reserve(result.owned_.functions_.size());
+        for (const auto& body : result.owned_.functions_)
+            base->deferred.push_back(body.descriptor.entry_block == VJ_CPP_LAZY_FUNCTION_ENTRY);
+        result.source_unit_base_ = std::move(base);
         timing.finish("cpp.lowering.program-publication");
         return result;
     }
 private:
+    friend class CheckedStorageUnit;
+    friend class CheckedProgramArtifact;
+    mutable std::optional<CheckedStorageUnitId> construction_identity_;
+    mutable std::optional<CheckedModuleOwner> module_owner_;
+    mutable std::shared_ptr<const StorageUnitCatalog> storage_unit_catalog_;
+    mutable std::shared_ptr<const SourceUnitBase> source_unit_base_;
     mutable CheckedProgramTables owned_;
     std::shared_ptr<std::mutex> materialized_body_mutex_ = std::make_shared<std::mutex>();
-    mutable std::vector<std::shared_ptr<const CheckedFunctionTables>> materialized_body_snapshots_;
+    mutable std::vector<MaterializedBody> materialized_body_snapshots_;
     mutable CheckedAggregateLayoutPlan layout_plan_;
     mutable CheckedTypeTransferResult admitted_types_;
+    std::shared_ptr<const std::vector<Function>> admitted_functions_;
     std::shared_ptr<std::mutex> admitted_types_mutex_ = std::make_shared<std::mutex>();
-    mutable std::vector<Function> admitted_functions_;
+    mutable std::shared_ptr<const std::vector<CheckedFunctionId>> construction_references_;
+    std::shared_ptr<const CheckedLinkedProgram> external_closure_;
+    mutable std::vector<std::vector<ScalarType>> admitted_storage_types_;
     mutable std::shared_ptr<const std::vector<ValueLayout>> precomputed_value_layouts_;
     std::shared_ptr<const FrameBaseline> precomputed_frame_baseline_;
     mutable std::shared_ptr<const ExecutionImage> precomputed_execution_image_;
     std::shared_ptr<const CheckedLinkedProgramMetadata> linked_metadata_;
-    std::vector<PackageSource> package_sources_;
+    std::vector<StorageSource> storage_sources_;
+    std::vector<CheckedProgramTablesLinker::FunctionRelocationBases> storage_bases_;
+    std::shared_ptr<const StorageTypeRemaps> storage_type_remaps_;
+    std::vector<SourceFunctionOrigin> source_function_origins_;
+    std::vector<const Symbol*> source_global_origins_;
+    std::shared_ptr<const SourceFunctionCatalog> source_function_catalog_;
     mutable std::shared_ptr<const void> source_generation_;
     mutable std::shared_ptr<const vj::semantic::CheckedCompilationGraph> compilation_graph_;
     std::shared_ptr<CheckedExecutionInstances> lowering_instances_;
@@ -1920,7 +2845,7 @@ private:
     std::shared_ptr<CheckedExecutableBodyJobRegistry> executable_body_jobs_;
     std::shared_ptr<std::mutex> deferred_body_jobs_mutex_ = std::make_shared<std::mutex>();
     mutable std::unordered_map<std::uint32_t,
-        std::shared_future<CheckedExecutableBodyJobRegistry::Result>> deferred_body_jobs_;
+        std::shared_ptr<CheckedExecutableBodyJobRegistry::LoweringJob>> deferred_body_jobs_;
     bool execution_admitted_ = false;
     bool product_entry_admitted_ = false;
     mutable std::shared_ptr<std::atomic<std::uint8_t>> body_owner_state_ =

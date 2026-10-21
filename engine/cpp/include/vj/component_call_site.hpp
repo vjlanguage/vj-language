@@ -20,35 +20,6 @@ public:
     std::uint32_t result_shape() const noexcept { return result_shape_; }
     std::uint32_t completion_shape() const noexcept { return completion_shape_; }
     const auto& parameters() const noexcept { return parameters_; }
-    static std::shared_ptr<const ComponentCallTarget> restore_authenticated(
-        std::shared_ptr<const ComponentFrameLayout> frame, std::uint32_t signature_word,
-        std::span<const ComponentParameter> parameters, std::string& error,
-        std::optional<std::uint32_t> async_completion_word = {}) {
-        error.clear();
-        if (!frame || !signature_word ||
-            frame->owner()->graph().identity(signature_word - 1) != std::optional(signature_word)) {
-            error = "authenticated call target signature is invalid";
-            return {};
-        }
-        const auto& graph = frame->owner()->graph();
-        const auto& signature = graph.nodes()[signature_word - 1];
-        if (signature.kind != IR_TYPE_FUNCTION || signature.variadic ||
-            signature.children.size() != parameters.size() + 1) {
-            error = "authenticated call target shape is invalid";
-            return {};
-        }
-        auto target = std::shared_ptr<ComponentCallTarget>(new ComponentCallTarget());
-        target->frame_ = std::move(frame);
-        target->signature_ = signature_word;
-        target->result_shape_ = signature.children[0];
-        target->completion_shape_ = target->result_shape_;
-        if (async_completion_word) {
-            target->asynchronous_ = true;
-            target->completion_shape_ = *async_completion_word - 1;
-        }
-        target->parameters_.assign(parameters.begin(), parameters.end());
-        return target;
-    }
     static std::shared_ptr<const ComponentCallTarget> freeze(
         std::shared_ptr<const ComponentFrameLayout> frame, std::uint32_t signature_word,
         std::span<const ComponentParameter> parameters, std::string& error,
@@ -97,7 +68,7 @@ class ComponentCallSite final {
     std::vector<std::uint32_t> arguments_;
     std::uint32_t signature_ = 0, result_shape_ = 0;
     std::optional<std::uint32_t> receiver_;
-    // Source publication may intentionally leave the callee target object
+    // Semantic publication intentionally leaves the callee target object
     // unmaterialized. Keep the checked async calling convention on the site
     // itself so dispatch does not mistake an async edge for a synchronous
     // managed call merely because its target plan is lazy.
@@ -109,30 +80,6 @@ public:
     std::uint32_t result_shape() const noexcept { return result_shape_; }
     std::uint32_t signature() const noexcept { return signature_; }
     std::size_t argument_count() const noexcept { return arguments_.size(); }
-    // Artifact-only hydration after the immutable execution image has been
-    // authenticated. The image verifier owns structural/type validation;
-    // this path only binds already-published owners and copies scalar ids.
-    static std::shared_ptr<const ComponentCallSite> restore_authenticated(
-        std::shared_ptr<const ComponentFrameLayout> caller,
-        std::uint32_t signature_word, std::span<const std::uint32_t> arguments,
-        std::optional<std::uint32_t> receiver,
-        std::shared_ptr<const ComponentCallTarget> target,
-        std::string& error) {
-        error.clear();
-        if (!caller || !target || target->signature() != signature_word ||
-            target->frame()->owner().get() != caller->owner().get()) {
-            error = "authenticated call site owner or signature differs";
-            return {};
-        }
-        auto site = std::shared_ptr<ComponentCallSite>(new ComponentCallSite());
-        site->caller_ = std::move(caller);
-        site->target_ = std::move(target);
-        site->signature_ = signature_word;
-        site->result_shape_ = site->target_->result_shape();
-        site->receiver_ = receiver;
-        site->arguments_.assign(arguments.begin(), arguments.end());
-        return site;
-    }
     static std::shared_ptr<const ComponentCallSite> restore_unbound_authenticated(
         std::shared_ptr<const ComponentFrameLayout> caller,
         std::uint32_t signature_word, std::span<const std::uint32_t> arguments,
@@ -172,7 +119,8 @@ public:
         const auto matches=[&](std::uint32_t value,std::uint32_t expected){
             const auto& ranges=caller->ranges().values;
             return value<ranges.size() && ranges[value].shape!=UINT32_MAX &&
-                owner.graph().structurally_equivalent(ranges[value].shape, expected);
+                (owner.graph().structurally_equivalent(ranges[value].shape, expected) ||
+                 owner.graph().relocatable_equivalent(ranges[value].shape, expected));
         };
         for(std::size_t i=0;i<arguments.size();++i)if(!matches(arguments[i],signature.children[i+1])){
             error="call site argument differs from its exact formal shape";return {};

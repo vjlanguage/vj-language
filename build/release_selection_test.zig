@@ -33,7 +33,6 @@ pub fn build(b: *std.Build) void {
         requireExactlyOne(child, b.graph.zig_exe);
         requireExactlyOne(child, "build");
         requireExactlyOne(child, "-Doptimize=ReleaseFast");
-        requireExactlyOne(child, "-Dsingle_file_native=true");
         requireExactlyOne(child, "install-vj-release");
         var linked = false;
         for (all.dependencies.items) |dependency| {

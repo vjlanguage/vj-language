@@ -8,6 +8,7 @@ fixture="$repo_root/vjblog/worker.vj"
 migrate="$repo_root/vjblog/migrate.vj"
 work_root="$(mktemp -d "${TMPDIR:-/tmp}/vjblog-publish-worker-loop.XXXXXX")"
 program="$work_root/worker.vjp"
+aot_program="$work_root/worker-aot.vjp"
 worker_pid=""
 cleanup() {
     trap - INT TERM EXIT
@@ -32,10 +33,15 @@ run_lane() {
     sqlite3 "$root/data/vjblog.db" \
         "UPDATE posts SET status = 'scheduled', published_at = '2000-01-01 00:00:00' WHERE slug = 'hello-vjblog';"
     local -a command=("$candidate_vj" run "$fixture")
-    if [[ "$lane" == "program" ]]; then
+    if [[ "$lane" == "program" || "$lane" == "aot" ]]; then
         VJ_ENV=test VJBLOG_ROOT="$root" "$candidate_vj" build "$fixture" --emit program -o "$program" \
             >"$work_root/program-build.log"
         command=("$candidate_vj" run "$program")
+        if [[ "$lane" == "aot" ]]; then
+            VJ_ENV=test VJBLOG_ROOT="$root" "$candidate_vj" build "$fixture" --emit program --aot -o "$aot_program" \
+                >"$work_root/aot-build.log"
+            command=("$candidate_vj" run "$aot_program")
+        fi
     fi
     VJ_ENV=test VJBLOG_ROOT="$root" VJBLOG_WORKER_INTERVAL_MS=1000 \
         "${command[@]}" >"$work_root/$lane.log" 2>"$work_root/$lane.stderr" &
@@ -73,4 +79,5 @@ run_lane() {
 
 run_lane source
 run_lane program
-printf '%s\n' 'VJBlog publish worker loop: source/program database and timer effects, SIGTERM cancellation and clean shutdown PASS'
+run_lane aot
+printf '%s\n' 'VJBlog publish worker loop: source/program/AOT database and timer effects, SIGTERM cancellation and clean shutdown PASS'

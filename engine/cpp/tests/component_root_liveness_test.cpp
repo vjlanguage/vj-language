@@ -1,6 +1,7 @@
 #include "vj/component_root_liveness.hpp"
-#include <cassert>
+#include "support/require.hpp"
 #include <iostream>
+#include <algorithm>
 using namespace vj::engine::cpp;
 int main(){
     std::string error;CheckedFunctionTables body;body.descriptor.value_count=4;body.descriptor.local_count=1;
@@ -15,32 +16,70 @@ int main(){
         {.id=2,.first_instruction=5,.terminator={.kind=VJ_CPP_TERMINATOR_RETURN,.value=3,.result_type=VJ_CPP_SCALAR_INT}},
         {.id=0,.instruction_count=2,.terminator={.kind=VJ_CPP_TERMINATOR_BRANCH,.first_block=1}},
         {.id=1,.first_instruction=2,.instruction_count=3,.terminator={.kind=VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH,.value=2,.first_block=1,.second_block=2}}};
-    auto roots=ComponentRootLiveness::build(body,{},error);assert(roots);
-    assert(!roots->blocks[1].before[0][0] && !roots->blocks[1].before[0][4]);
-    assert(roots->blocks[1].before[1][0] && !roots->blocks[1].before[1][4]);
-    const auto& loop=roots->blocks[2];assert(loop.incoming.at(0)[0] && !loop.incoming.at(0)[1]);
-    assert(loop.incoming.at(1)[2] && !loop.incoming.at(1)[1]);
-    assert(loop.before[1][1] && loop.before[1][4]);
-    assert(roots->blocks[0].before[0][3] && !roots->blocks[0].before[0][4]);
+    auto roots=ComponentRootLiveness::build(body,{},error);VJ_TEST_REQUIRE(roots);
+    VJ_TEST_REQUIRE(!roots->blocks[1].before[0][0] && !roots->blocks[1].before[0][4]);
+    VJ_TEST_REQUIRE(roots->blocks[1].before[1][0] && !roots->blocks[1].before[1][4]);
+    const auto& loop=roots->blocks[2];VJ_TEST_REQUIRE(loop.incoming.at(0).roots[0] && !loop.incoming.at(0).roots[1]);
+    VJ_TEST_REQUIRE(loop.incoming.at(1).roots[2] && !loop.incoming.at(1).roots[1]);
+    VJ_TEST_REQUIRE(loop.before[1][1] && loop.before[1][4]);
+    VJ_TEST_REQUIRE(roots->blocks[0].before[0][3] && !roots->blocks[0].before[0][4]);
     CheckedFunctionTables capture;capture.descriptor.value_count=1;capture.descriptor.local_count=2;
     capture.instructions={{.opcode=VJ_CPP_OPCODE_MAKE_CLOSURE,.result=0,.result_type=VJ_CPP_SCALAR_FUNCTION,.reserved2=1}};
     capture.blocks={{.instruction_count=1,.terminator={.kind=VJ_CPP_TERMINATOR_RETURN,.value=0,.result_type=VJ_CPP_SCALAR_FUNCTION}}};
     const VjCppScalarCfgCapture captures[]{{.source_local_slot=1}};
-    auto escaped=ComponentRootLiveness::build(capture,captures,error);assert(escaped);
-    assert(escaped->blocks[0].before[0][2] && !escaped->blocks[0].before[0][1]);
-    assert(escaped->blocks[0].before[1][0] && !escaped->blocks[0].before[1][2]);
+    auto escaped=ComponentRootLiveness::build(capture,captures,error);VJ_TEST_REQUIRE(escaped);
+    VJ_TEST_REQUIRE(escaped->blocks[0].before[0][2] && !escaped->blocks[0].before[0][1]);
+    VJ_TEST_REQUIRE(escaped->blocks[0].before[1][0] && !escaped->blocks[0].before[1][2]);
     CheckedFunctionTables swap;swap.descriptor.value_count=5;
-    swap.instructions={{.opcode=VJ_CPP_OPCODE_INT_CONSTANT,.result=2,.result_type=VJ_CPP_SCALAR_INT},
-        {.opcode=VJ_CPP_OPCODE_INT_CONSTANT,.result=3,.result_type=VJ_CPP_SCALAR_INT},
-        {.opcode=VJ_CPP_OPCODE_PHI,.result=0,.result_type=VJ_CPP_SCALAR_INT,.phi_input_count=2},
-        {.opcode=VJ_CPP_OPCODE_PHI,.result=1,.result_type=VJ_CPP_SCALAR_INT,.first_phi_input=2,.phi_input_count=2},
+    swap.instructions={{.opcode=VJ_CPP_OPCODE_STRING_CONSTANT,.result=2,.result_type=VJ_CPP_SCALAR_STRING},
+        {.opcode=VJ_CPP_OPCODE_STRING_CONSTANT,.result=3,.result_type=VJ_CPP_SCALAR_STRING},
+        {.opcode=VJ_CPP_OPCODE_PHI,.result=0,.result_type=VJ_CPP_SCALAR_STRING,.phi_input_count=2},
+        {.opcode=VJ_CPP_OPCODE_PHI,.result=1,.result_type=VJ_CPP_SCALAR_STRING,.first_phi_input=2,.phi_input_count=2},
         {.opcode=VJ_CPP_OPCODE_BOOL_CONSTANT,.result=4,.result_type=VJ_CPP_SCALAR_BOOL}};
     swap.phi_inputs={{0,2},{1,1},{0,3},{1,0}};
     swap.blocks={{.instruction_count=2,.terminator={.kind=VJ_CPP_TERMINATOR_BRANCH,.first_block=1}},
         {.id=1,.first_instruction=2,.instruction_count=3,.terminator={.kind=VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH,.value=4,.first_block=1,.second_block=2}},
-        {.id=2,.first_instruction=5,.terminator={.kind=VJ_CPP_TERMINATOR_RETURN,.value=0,.result_type=VJ_CPP_SCALAR_INT}}};
-    auto swapped=ComponentRootLiveness::build(swap,{},error);assert(swapped);
-    const auto& simultaneous=swapped->blocks[1].incoming.at(1);assert(simultaneous[0]&&simultaneous[1]);
-    capture.instructions[0].opcode=UINT32_MAX;assert(!ComponentRootLiveness::build(capture,captures,error));
+        {.id=2,.first_instruction=5,.terminator={.kind=VJ_CPP_TERMINATOR_RETURN,.value=0,.result_type=VJ_CPP_SCALAR_STRING}}};
+    auto swapped=ComponentRootLiveness::build(swap,{},error);VJ_TEST_REQUIRE(swapped);
+    const auto& simultaneous=swapped->blocks[1].incoming.at(1).roots;VJ_TEST_REQUIRE(simultaneous[0]&&simultaneous[1]);
+    auto permuted = swap;
+    std::reverse(permuted.blocks.begin(), permuted.blocks.end());
+    auto permuted_roots = ComponentRootLiveness::build(permuted, {}, error);
+    VJ_TEST_REQUIRE(permuted_roots);
+    for (std::size_t index = 0; index < swap.blocks.size(); ++index) {
+        const auto id = swap.blocks[index].id;
+        const auto found = std::find_if(permuted.blocks.begin(), permuted.blocks.end(),
+            [&](const auto& block) { return block.id == id; });
+        VJ_TEST_REQUIRE(found != permuted.blocks.end());
+        const auto position = static_cast<std::size_t>(found - permuted.blocks.begin());
+        const auto& expected = swapped->blocks[index];
+        const auto& actual = permuted_roots->blocks[position];
+        VJ_TEST_REQUIRE(actual.before.size() == expected.before.size());
+        for (std::size_t point = 0; point < actual.before.size(); ++point)
+            VJ_TEST_REQUIRE(actual.before[point] == expected.before[point]);
+        VJ_TEST_REQUIRE(actual.incoming.size() == expected.incoming.size());
+        for (const auto& edge : expected.incoming) {
+            const auto equivalent = std::find_if(actual.incoming.begin(), actual.incoming.end(),
+                [&](const auto& other) { return other.predecessor == edge.predecessor; });
+            VJ_TEST_REQUIRE(equivalent != actual.incoming.end() && equivalent->roots == edge.roots);
+        }
+    }
+    auto parallel = swap;
+    parallel.blocks[1].terminator.second_block = 1;
+    auto parallel_roots = ComponentRootLiveness::build(parallel, {}, error);
+    VJ_TEST_REQUIRE(parallel_roots && parallel_roots->blocks[1].incoming.size() == 2);
+    const auto self_edge = std::find_if(parallel_roots->blocks[1].incoming.begin(),
+        parallel_roots->blocks[1].incoming.end(), [](const auto& edge) { return edge.predecessor == 1; });
+    VJ_TEST_REQUIRE(self_edge != parallel_roots->blocks[1].incoming.end() && self_edge->roots[0] && self_edge->roots[1]);
+    auto invalid = swap;
+    invalid.blocks[1].id = 0;
+    VJ_TEST_REQUIRE(!ComponentRootLiveness::build(invalid, {}, error));
+    invalid = swap; invalid.blocks[1].id = 99;
+    VJ_TEST_REQUIRE(!ComponentRootLiveness::build(invalid, {}, error));
+    invalid = swap; invalid.blocks[0].terminator.first_block = UINT32_MAX;
+    VJ_TEST_REQUIRE(!ComponentRootLiveness::build(invalid, {}, error));
+    invalid = swap; invalid.descriptor.entry_block = 99;
+    VJ_TEST_REQUIRE(!ComponentRootLiveness::build(invalid, {}, error));
+    capture.instructions[0].opcode=UINT32_MAX;VJ_TEST_REQUIRE(!ComponentRootLiveness::build(capture,captures,error));
     std::cout<<"Loop phi edges, local kills, call operands, capture roots and unknown opcode gates passed\n";
 }

@@ -164,11 +164,11 @@ function bearer(request) {
   return match?.[1] ?? "";
 }
 
-function userById(db, userId) {
-  return db.prepare(`SELECT users.id, users.username, users.role, users.display_name, users.bio,
+async function userById(readOne, userId) {
+  return await readOne(`SELECT users.id, users.username, users.role, users.display_name, users.bio,
       users.website_url, users.github_url, users.x_url, users.avatar_media_id,
       users.is_active, users.auth_version
-    FROM users WHERE users.id = ? LIMIT 1`).get(userId) ?? null;
+    FROM users WHERE users.id = ? LIMIT 1`, [userId]) ?? null;
 }
 
 function publicUser(user) {
@@ -185,71 +185,68 @@ function userIsActive(user) {
   return user && Number(user.is_active) !== 0;
 }
 
-function createRefreshToken(db, token, familyId, userId, ttlSeconds) {
+async function createRefreshToken(write, token, familyId, userId, ttlSeconds) {
   const expiresAt = isoUtc(Math.floor(Date.now() / 1000) + ttlSeconds);
-  db.prepare(`INSERT INTO refresh_tokens (token_hash, family_id, user_id, expires_at, created_ip, user_agent)
-    VALUES (?, ?, ?, ?, '', '')`).run(tokenHash(token), familyId, userId, expiresAt);
+  await write(`INSERT INTO refresh_tokens (token_hash, family_id, user_id, expires_at, created_ip, user_agent)
+    VALUES (?, ?, ?, ?, '', '')`, [tokenHash(token), familyId, userId, expiresAt]);
 }
 
-function activeRefreshToken(db, token) {
+async function activeRefreshToken(readOne, token) {
   if (!token) return null;
-  return db.prepare(`SELECT id, family_id, user_id FROM refresh_tokens
+  return await readOne(`SELECT id, family_id, user_id FROM refresh_tokens
     WHERE token_hash = ? AND used_at = '' AND revoked_at = ''
-    AND expires_at > CURRENT_TIMESTAMP LIMIT 1`).get(tokenHash(token)) ?? null;
+    AND expires_at > CURRENT_TIMESTAMP LIMIT 1`, [tokenHash(token)]) ?? null;
 }
 
-function rotateRefreshToken(db, presented, replacement, ttlSeconds) {
+async function rotateRefreshToken(withTransaction, presented, replacement, ttlSeconds) {
   const presentedHash = tokenHash(presented);
   const replacementHash = tokenHash(replacement);
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const row = db.prepare(`SELECT id, family_id, user_id FROM refresh_tokens
+  return withTransaction(async lease => {
+    const row = await lease.get(`SELECT id, family_id, user_id FROM refresh_tokens
       WHERE token_hash = ? AND used_at = '' AND revoked_at = ''
-      AND expires_at > CURRENT_TIMESTAMP LIMIT 1`).get(presentedHash);
+      AND expires_at > CURRENT_TIMESTAMP LIMIT 1`, [presentedHash]);
     if (!row) {
-      const replay = db.prepare("SELECT family_id FROM refresh_tokens WHERE token_hash = ? LIMIT 1").get(presentedHash);
+      const replay = await lease.get("SELECT family_id FROM refresh_tokens WHERE token_hash = ? LIMIT 1", [presentedHash]);
       if (replay?.family_id) {
-        db.prepare("UPDATE refresh_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE family_id = ? AND revoked_at = ''").run(replay.family_id);
-        db.exec("COMMIT");
-      } else {
-        db.exec("ROLLBACK");
+        await lease.run("UPDATE refresh_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE family_id = ? AND revoked_at = ''", [replay.family_id]);
       }
       return null;
     }
-    const marked = db.prepare(`UPDATE refresh_tokens SET used_at = CURRENT_TIMESTAMP, replaced_by_hash = ?
-      WHERE id = ? AND used_at = '' AND revoked_at = ''`).run(replacementHash, row.id);
+    const user = await userById((sql, params) => lease.get(sql, params), row.user_id);
+    if (!userIsActive(user)) {
+      await lease.run("UPDATE refresh_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE user_id = ? AND revoked_at = ''", [row.user_id]);
+      return null;
+    }
+    const marked = await lease.run(`UPDATE refresh_tokens SET used_at = CURRENT_TIMESTAMP, replaced_by_hash = ?
+      WHERE id = ? AND used_at = '' AND revoked_at = ''`, [replacementHash, row.id]);
     if (marked.changes !== 1) throw new Error("refresh token rotation lost its active row");
     const expiresAt = isoUtc(Math.floor(Date.now() / 1000) + ttlSeconds);
-    db.prepare(`INSERT INTO refresh_tokens (token_hash, family_id, user_id, expires_at, created_ip, user_agent)
-      VALUES (?, ?, ?, ?, '', '')`).run(replacementHash, row.family_id, row.user_id, expiresAt);
-    db.exec("COMMIT");
-    return row;
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
+    await lease.run(`INSERT INTO refresh_tokens (token_hash, family_id, user_id, expires_at, created_ip, user_agent)
+      VALUES (?, ?, ?, ?, '', '')`, [replacementHash, row.family_id, row.user_id, expiresAt]);
+    return { ...row, user };
+  });
 }
 
-export function registerAuthHandlers(app, { db, env = process.env }) {
+export function registerAuthHandlers(app, { readOne, write, withTransaction, env = process.env }) {
   const config = jwtConfig(env);
   const ready = jwtConfigIsReady(config, env.VJ_ENV);
 
-  function authenticatedUser(request) {
+  async function authenticatedUser(request) {
     const principal = validateAccessToken(config, bearer(request));
     if (!principal.ok) return { principal, user: null };
-    const user = userById(db, principal.userId);
+    const user = await userById(readOne, principal.userId);
     if (!userIsActive(user) || user.role !== principal.role || Number(user.auth_version) !== principal.authVersion) {
       return { principal: { ok: false, code: "forbidden" }, user: null };
     }
     return { principal, user };
   }
 
-  function requireAuthenticatedUser(request, response) {
+  async function requireAuthenticatedUser(request, response) {
     if (!ready) {
       error(response, 401, "unauthorized", "Authentication required.");
       return null;
     }
-    const { principal, user } = authenticatedUser(request);
+    const { principal, user } = await authenticatedUser(request);
     if (principal.ok) return user;
     if (principal.code === "forbidden") {
       error(response, 403, "forbidden", "The account is not authorized.");
@@ -262,7 +259,7 @@ export function registerAuthHandlers(app, { db, env = process.env }) {
   }
 
   app.get("/api/auth/session", async (request, response) => {
-    const user = requireAuthenticatedUser(request, response);
+    const user = await requireAuthenticatedUser(request, response);
     if (!user) return;
     return response.json({ user: publicUser(user) });
   });
@@ -273,10 +270,10 @@ export function registerAuthHandlers(app, { db, env = process.env }) {
     const username = String(body?.username ?? "").trim();
     const password = String(body?.password ?? "");
     if (!username || !password) return error(response, 400, "invalid_request", "JSON username and password are required.");
-    const user = db.prepare(`SELECT users.id, users.username, users.password_hash, users.role,
+    const user = await readOne(`SELECT users.id, users.username, users.password_hash, users.role,
         users.display_name, users.bio, users.website_url, users.github_url, users.x_url,
         users.avatar_media_id, users.is_active, users.auth_version
-      FROM users WHERE username = ? LIMIT 1`).get(username);
+      FROM users WHERE username = ? LIMIT 1`, [username]);
     let validPassword = false;
     if (user && userIsActive(user)) {
       try { validPassword = await bcrypt.compare(password, user.password_hash); } catch { validPassword = false; }
@@ -286,7 +283,7 @@ export function registerAuthHandlers(app, { db, env = process.env }) {
     const refreshToken = opaqueToken();
     const familyId = randomUUID();
     try {
-      createRefreshToken(db, refreshToken, familyId, user.id, config.refreshTtlSeconds);
+      await createRefreshToken(write, refreshToken, familyId, user.id, config.refreshTtlSeconds);
     } catch {
       return error(response, 503, "service_unavailable", "Authentication is temporarily unavailable.");
     }
@@ -297,27 +294,20 @@ export function registerAuthHandlers(app, { db, env = process.env }) {
     if (!ready) return error(response, 503, "service_unavailable", "Authentication is temporarily unavailable.");
     const body = bodyObject(request);
     const presented = String(body?.refresh_token ?? "").trim();
-    const active = activeRefreshToken(db, presented);
-    if (!active) return error(response, 401, "refresh_invalid", "The refresh token is invalid.");
-    const user = userById(db, active.user_id);
-    if (!userIsActive(user)) {
-      db.prepare("UPDATE refresh_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE user_id = ? AND revoked_at = ''").run(active.user_id);
-      return error(response, 401, "refresh_invalid", "The refresh token is invalid.");
-    }
     const replacement = opaqueToken();
-    const rotated = rotateRefreshToken(db, presented, replacement, config.refreshTtlSeconds);
+    const rotated = await rotateRefreshToken(withTransaction, presented, replacement, config.refreshTtlSeconds);
     if (!rotated) return error(response, 401, "refresh_invalid", "The refresh token is invalid.");
     return response.json({
-      user: publicUser(user), access_token: issueAccessToken(config, user), refresh_token: replacement,
+      user: publicUser(rotated.user), access_token: issueAccessToken(config, rotated.user), refresh_token: replacement,
     });
   });
 
-  app.post("/api/auth/logout", (request, response) => {
+  app.post("/api/auth/logout", async (request, response) => {
     const body = bodyObject(request);
     const presented = String(body?.refresh_token ?? "").trim();
-    const active = activeRefreshToken(db, presented);
+    const active = await activeRefreshToken(readOne, presented);
     if (active) {
-      db.prepare("UPDATE refresh_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE family_id = ? AND revoked_at = ''").run(active.family_id);
+      await write("UPDATE refresh_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE family_id = ? AND revoked_at = ''", [active.family_id]);
     }
     return response.json({ ok: true });
   });

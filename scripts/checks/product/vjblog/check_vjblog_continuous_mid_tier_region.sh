@@ -9,6 +9,7 @@ check_root="$(mktemp -d "${TMPDIR:-/tmp}/vjblog-continuous-component-tier.XXXXXX
 output_path="$check_root/benchmark.json"
 stdout_path="$check_root/benchmark.stdout"
 checked_artifact="$check_root/api.vjp"
+evidence_dir="${VJ_TIER_EVIDENCE_DIR:-}"
 
 cleanup() {
     trap - INT TERM EXIT
@@ -29,7 +30,7 @@ BENCHMARK_VJBLOG_LANE=linked \
 BENCHMARK_ROUNDS=1 \
 BENCHMARK_REQUESTS=120 \
 BENCHMARK_CONCURRENCIES=1 \
-BENCHMARK_WORKLOAD_PATHS=/api/posts \
+BENCHMARK_WORKLOAD_PATHS="${BENCHMARK_COMPONENT_WORKLOAD_PATHS:-/api/posts,/api/metadata,/health}" \
 BENCHMARK_TIER_TRACE=1 \
 BENCHMARK_PROMOTION_DRAIN_MS=1000 \
 BENCHMARK_KEEP_RUN_ROOT=0 \
@@ -40,35 +41,34 @@ node "$repo_root/scripts/benchmarks/run_vjblog_api_baseline.mjs" >"$stdout_path"
 
 python3 - "$output_path" <<'PY'
 import json
-import os
 import sys
 
 with open(sys.argv[1], encoding="utf-8") as handle:
     report = json.load(handle)
 results = report.get("results", [])
-if len(results) != 1:
-    raise SystemExit(f"expected one benchmark result, got {len(results)}")
+if not results:
+    raise SystemExit("expected at least one benchmark result")
+for result in results:
+    if result.get("statusCodes", {}).get("200") != 120:
+        raise SystemExit(f"HTTP contract failed for {result.get('path')}: {result.get('statusCodes')}")
 result = results[0]
-if result.get("statusCodes", {}).get("200") != 120:
-    raise SystemExit(f"HTTP contract failed: {result.get('statusCodes')}")
+observed_paths = {entry.get("path") for entry in result.get("responseContractEntries", [])}
+required_paths = {"/api/posts", "/api/metadata", "/health"}
+if not required_paths <= observed_paths:
+    raise SystemExit(f"multi-route contract missing paths: {sorted(required_paths - observed_paths)}")
 trace = result.get("baselineTierTrace")
 if not isinstance(trace, dict):
     raise SystemExit("component tier trace is missing")
-policy = os.environ.get("VJ_COMPONENT_TIER_POLICY", "full")
-expected_trace_pids = 0 if policy == "typed-slot" else 1
-if len(trace.get("tracePids", [])) != expected_trace_pids:
+if len(trace.get("tracePids", [])) != 1:
     raise SystemExit(f"tier trace spans unexpected processes: {trace.get('tracePids')}")
 phases = [str(event.get("phase", "")) for event in trace.get("events", [])]
-required = set()
-if policy != "typed-slot":
-    required.add("cpp.component-tier.promotion-enabled")
-    required.add("cpp.component-tier.native-baseline-published")
-if policy in {"full", "tiered-jit", "trace"}:
-    required.add("cpp.component-tier.jit-published")
-if policy in {"full", "trace"}:
-    required.add("cpp.component-tier.trace-published")
-if policy in {"full", "tiered-jit", "trace"}:
-    required.add("cpp.component-tier.native-promotion")
+required = {
+    "cpp.component-tier.promotion-enabled",
+    "cpp.component-tier.native-baseline-published",
+    "cpp.component-tier.jit-published",
+    "cpp.component-tier.trace-published",
+    "cpp.component-tier.native-promotion",
+}
 missing = sorted(required.difference(phases))
 if missing:
     raise SystemExit(
@@ -77,14 +77,16 @@ if missing:
     )
 handler_native = "cpp.component-tier.native-promotion.function.publicPostListRoutes::handlePosts"
 handler_jit = "cpp.component-tier.jit-published.function.publicPostListRoutes::handlePosts"
-if policy in {"full", "tiered-jit", "trace"} and handler_native not in phases:
+if handler_native not in phases:
     raise SystemExit(
         "the /api/posts handler did not reach the native tier: "
         f"native={handler_native in phases}"
     )
-if policy in {"full", "tiered-jit", "trace"} and handler_jit not in phases:
-    raise SystemExit("the /api/posts handler did not reach the JIT tier")
-if policy in {"full", "trace"} and not any(
+if handler_jit not in phases and not any(
+    phase.startswith("cpp.component-tier.jit-published.function.") for phase in phases
+):
+    raise SystemExit("the multi-route component workload did not reach the JIT tier")
+if not any(
     phase.startswith("cpp.component-tier.trace-published.function.publicPostListRoutes::")
     for phase in phases
 ):
@@ -98,6 +100,16 @@ print(
     f"promotions={promotion_count} "
     f"eventCounts={trace.get('eventCounts')} "
     f"processDeopts={trace.get('deoptCount', 0)} "
-    f"throughput={result['throughputRequestsPerSecond']:.1f} req/s"
+    f"routes={len(observed_paths)} "
+    f"validatedResponses={sum(result.get('statusCodes', {}).get('200', 0) for result in results)} "
+    f"throughput={sum(result.get('throughputRequestsPerSecond', 0) for result in results):.1f} req/s"
 )
 PY
+
+if [[ -n "$evidence_dir" ]]; then
+    mkdir -p "$evidence_dir"
+    cp "$output_path" "$evidence_dir/benchmark.json"
+    cp "$stdout_path" "$evidence_dir/benchmark.stdout"
+    cp "$checked_artifact" "$evidence_dir/api.vjp"
+    cp "$check_root/build.stdout" "$evidence_dir/build.stdout"
+fi

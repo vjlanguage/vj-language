@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Readable } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
 import { after, before, test } from "node:test";
 import { registerMediaMutationHandlers } from "./nodeVjblogMediaMutationHandlers.mjs";
@@ -76,13 +75,13 @@ async function call(method, path, { id, body, multipartData, authenticated = tru
     params: { id }, body, authenticated,
     headers: { "content-type": contentType },
     get(name) { return name.toLowerCase() === "content-type" ? contentType : ""; },
-    pipe(destination) { return Readable.from([multipartData.bytes]).pipe(destination); },
+    rawBody: multipartData?.bytes ?? Buffer.alloc(0),
   };
   await handler(request, result);
   return result;
 }
 
-test("media upload streams multipart fields and validated file bytes to storage and metadata", async () => {
+test("media upload parses admitted multipart fields and validated file bytes to storage and metadata", async () => {
   const form = multipart({ alt_text: "  Cover image  " }, [
     { field: "file", filename: "cover.png", mime: "image/png", contents: "PNGDATA-vj-test" },
   ]);

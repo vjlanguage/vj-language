@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vj/ast.hpp"
+#include "vj/checked_call_instantiation.hpp"
 #include <cstdint>
 #include <cstddef>
 #include <functional>
@@ -8,6 +9,8 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include <memory>
+#include <span>
 
 struct Type;
 struct Symbol;
@@ -40,6 +43,20 @@ struct CheckedLambdaFormal final {
     const Symbol* alias = nullptr;
 };
 
+// Published once at named-function semantic completion. Lowering consumes the
+// copied formal list and sealed root index, never ASTFuncDecl execution fields.
+struct CheckedFunctionEntry final {
+    const Type* signature = nullptr;
+    const ASTFuncDecl* owner = nullptr;
+    const ASTStmt* root = nullptr;
+    std::uint32_t root_statement_index = UINT32_MAX;
+    std::vector<CheckedLambdaFormal> formals;
+    bool is_async = false;
+    bool is_variadic = false;
+    bool is_activity = false;
+    bool published = false;
+};
+
 // Statement topology captured while semantic checking visits the statement.
 // Source pointers remain provenance during migration; child order and the
 // selected expression/declaration fields are sealed into the body product.
@@ -61,6 +78,7 @@ struct CheckedStatementStructure final {
     bool declaration_is_mutable = false;
     bool declaration_is_workflow_input = false;
     const ASTPattern* pattern = nullptr;
+    std::uint32_t pattern_index = UINT32_MAX;
     const Symbol* conditional_binding = nullptr;
     bool conditional_has_binding = false;
     bool range_inclusive = false;
@@ -86,6 +104,7 @@ struct CheckedExpressionStructure final {
     // Canonical checked result type copied from the expression fact at seal
     // time, so lowering does not re-query the source-node type map.
     const Type* checked_type = nullptr;
+    std::size_t source_offset = 0;
     ASTTokenKind operation = static_cast<ASTTokenKind>(-1);
     ASTMemberOperation member_operation = ASTMemberOperation::None;
     const Symbol* binding = nullptr;
@@ -96,6 +115,7 @@ struct CheckedExpressionStructure final {
     const Symbol* call_target = nullptr;
     const Symbol* call_variant = nullptr;
     const Type* call_signature = nullptr;
+    CheckedCallInstantiation call_instantiation;
     std::uint32_t call_receiver_parameter_count = 0;
     std::uint32_t call_argument_count = 0;
     std::uint32_t call_checked_argument_count = 0;
@@ -153,49 +173,13 @@ struct CheckedExpressionStructure final {
     std::string string_value;
     std::string member_name;
     bool has_literal_value = false;
-};
 
-// Lowering-ready metadata accumulated while one function body is checked.
-// The semantic pass already visits every expression, so the runtime-facing
-// owner can consume these unique roots and lambdas without interpreting each
-// expression fact again.
-struct CheckedBodySummary final {
-    // Set only by the semantic owner after the complete body publication has
-    // finished.  This is an in-process authenticity certificate: consumers
-    // may skip revalidating the same immutable statement topology during
-    // admission, while persisted/external owners remain uncertified.
-    bool execution_structure_validated = false;
-    std::vector<const Type*> roots;
-    std::unordered_set<const Type*> root_keys;
-    std::vector<const ASTLambdaExpr*> lambda_bodies;
-    std::unordered_set<const ASTLambdaExpr*> lambda_keys;
-    // Function-valued expressions which are not calls still need an
-    // instance-local callable/reference publication during lowering. Keeping
-    // these authenticated AST identities avoids a second body traversal.
-    std::vector<const ASTExpr*> callable_uses;
-    std::unordered_set<const ASTExpr*> callable_use_keys;
-    std::unordered_map<unsigned, const Type*> host_signatures;
-    // Statements in source order, captured while semantic checking has
-    // already authenticated the body. This is the first control-flow input
-    // for the typed-body publisher; execution lowering must not rediscover
-    // statement order by walking the AST again.
-    std::vector<const ASTStmt*> statements;
-    std::unordered_set<const ASTStmt*> statement_keys;
-    std::vector<CheckedStatementFact> control_flow;
-    std::vector<CheckedStatementStructure> statement_structures;
-    std::unordered_set<const ASTStmt*> statement_structure_keys;
-    // Expressions are published in the semantic visit order. This order is
-    // part of the immutable body product; consumers must not rediscover it by
-    // walking the source AST after validation.
-    std::vector<const ASTExpr*> expression_order;
-    std::unordered_set<const ASTExpr*> expression_order_keys;
-    std::vector<CheckedExpressionStructure> expression_structures;
-    std::unordered_set<const ASTExpr*> expression_structure_keys;
-    // A global initializer has one semantic root expression.  Publish its
-    // stable expression ID so CFG lowering does not rediscover the entry
-    // point by reopening ASTDecl::initializer.
-    const ASTExpr* root_expression = nullptr;
-    std::uint32_t root_expression_index = UINT32_MAX;
+    [[nodiscard]] bool valid_call_instantiation() const {
+        if (!call_instantiation.valid()) return false;
+        return call_has_callee_operand
+            ? (!operands.empty() && call_instantiation.callee == operands.front())
+            : call_instantiation.callee == nullptr;
+    }
 };
 
 // Borrowed semantic facts published while a body is checked. The AST remains
@@ -252,4 +236,81 @@ struct CheckedBodyFactKeyHash final {
         value ^= std::hash<unsigned>{}(static_cast<unsigned>(key.kind)) + (value << 6) + (value >> 2);
         return value;
     }
+};
+
+// One semantic body owns this storage. Execution snapshots retain the same
+// completed records while keeping their own instance-local callable metadata.
+struct CheckedBodyFactStorage final {
+    std::vector<CheckedBodyFact> records;
+    std::unordered_map<CheckedBodyFactKey, std::size_t, CheckedBodyFactKeyHash> index;
+};
+
+// Lowering-ready metadata accumulated while one function body is checked.
+// The semantic pass already visits every expression, so the runtime-facing
+// owner can consume these unique roots and lambdas without interpreting each
+// expression fact again.
+struct CheckedBodySummary final {
+    CheckedFunctionEntry function_entry;
+    // Publication mutates this storage only before semantic admission completes.
+    // Summary copies share facts; rechecking replaces the source owner's storage.
+    std::shared_ptr<CheckedBodyFactStorage> fact_storage;
+    CheckedBodyFactStorage& mutable_facts() {
+        if (!fact_storage) fact_storage = std::make_shared<CheckedBodyFactStorage>();
+        return *fact_storage;
+    }
+    [[nodiscard]] std::span<const CheckedBodyFact> facts() const noexcept {
+        return fact_storage ? std::span<const CheckedBodyFact>(fact_storage->records)
+                            : std::span<const CheckedBodyFact>{};
+    }
+    // Set only by the semantic owner after the complete body publication has
+    // finished.  This is an in-process authenticity certificate: consumers
+    // may skip revalidating the same immutable statement topology during
+    // admission, while persisted/external owners remain uncertified.
+    bool execution_structure_validated = false;
+    std::vector<const Type*> roots;
+    std::unordered_set<const Type*> root_keys;
+    std::vector<const ASTLambdaExpr*> lambda_bodies;
+    std::unordered_set<const ASTLambdaExpr*> lambda_keys;
+    // Function-valued expressions which are not calls still need an
+    // instance-local callable/reference publication during lowering. Keeping
+    // these authenticated AST identities avoids a second body traversal.
+    std::vector<const ASTExpr*> callable_uses;
+    std::unordered_set<const ASTExpr*> callable_use_keys;
+    std::unordered_map<unsigned, const Type*> host_signatures;
+    // Statements in source order, captured while semantic checking has
+    // already authenticated the body. This is the first control-flow input
+    // for the typed-body publisher; execution lowering must not rediscover
+    // statement order by walking the AST again.
+    std::vector<const ASTStmt*> statements;
+    std::unordered_set<const ASTStmt*> statement_keys;
+    std::vector<CheckedStatementFact> control_flow;
+    std::vector<CheckedStatementStructure> statement_structures;
+    std::unordered_set<const ASTStmt*> statement_structure_keys;
+    // Expressions are published in the semantic visit order. This order is
+    // part of the immutable body product; consumers must not rediscover it by
+    // walking the source AST after validation.
+    std::vector<const ASTExpr*> expression_order;
+    std::unordered_set<const ASTExpr*> expression_order_keys;
+    std::vector<CheckedExpressionStructure> expression_structures;
+    // Positions remain stable when the structure vector reallocates.
+    std::unordered_map<const ASTExpr*, std::size_t> expression_structure_index;
+    // Allocate identity before recursive checking without copying provisional
+    // semantic payloads. Completion fills this same structure position.
+    std::size_t register_expression(const ASTExpr* expression) {
+        const auto [position, inserted] = expression_structure_index.emplace(
+            expression, expression_structures.size());
+        if (!inserted) return position->second;
+        expression_order_keys.emplace(expression);
+        expression_order.push_back(expression);
+        CheckedExpressionStructure pending{};
+        pending.expression = expression;
+        expression_structures.push_back(std::move(pending));
+        return position->second;
+    }
+    // A global initializer has one semantic root expression.  Publish its
+    // stable expression ID so CFG lowering does not rediscover the entry
+    // point by reopening ASTDecl::initializer.
+    const ASTDecl* initializer_owner = nullptr;
+    const ASTExpr* root_expression = nullptr;
+    std::uint32_t root_expression_index = UINT32_MAX;
 };

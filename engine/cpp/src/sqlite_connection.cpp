@@ -2,6 +2,8 @@
 #include "sqlite3.h"
 #include "sqlite_cost_profile.hpp"
 #include <climits>
+#include <algorithm>
+#include <stdexcept>
 #include <cstring>
 #if defined(__APPLE__) && defined(__aarch64__)
 #include <sys/mount.h>
@@ -278,7 +280,32 @@ private:
 };
 struct SqliteConnection::Impl { sqlite3* db = nullptr; std::mutex mutex; bool trusted_control=false;
     Query::Impl* active_query = nullptr;
-    int busy_timeout_milliseconds = 100;
+    // Keep the implementation state aligned with the public storage contract.
+    // The open path installs the caller's budget immediately; these values are
+    // also used when a cancellable scope is entered before the next install.
+    int busy_timeout_milliseconds = SqliteStorageConfig::default_busy_timeout_milliseconds;
+    int active_busy_timeout_milliseconds = SqliteStorageConfig::default_busy_timeout_milliseconds;
+    const std::atomic<bool>* cancellation_requested = nullptr;
+    std::uint64_t busy_sleep_milliseconds = 0;
+    static int cancellable_busy(void* raw,int previous_calls) noexcept {
+        auto& owner=*static_cast<Impl*>(raw);
+        if(previous_calls==0)owner.busy_sleep_milliseconds=0;
+        if(owner.cancellation_requested->load(std::memory_order_relaxed) ||
+            owner.active_busy_timeout_milliseconds<=0)return 0;
+        const auto budget=static_cast<std::uint64_t>(owner.active_busy_timeout_milliseconds);
+        if(owner.busy_sleep_milliseconds>=budget)return 0;
+        const auto delay=static_cast<int>(std::min<std::uint64_t>(
+            budget-owner.busy_sleep_milliseconds,1+std::min(previous_calls,9)));
+        const int slept=sqlite3_sleep(delay);
+        owner.busy_sleep_milliseconds+=static_cast<unsigned>(std::max(delay,slept));
+        return !owner.cancellation_requested->load(std::memory_order_relaxed);
+    }
+    int install_busy_policy(int timeout) noexcept {
+        active_busy_timeout_milliseconds=timeout;busy_sleep_milliseconds=0;
+        if(cancellation_requested && timeout>0)
+            return sqlite3_busy_handler(db,cancellable_busy,this);
+        return sqlite3_busy_timeout(db,timeout);
+    }
     SqliteCostProfile cost;
     SqliteEffectiveStorage storage;
     CompiledStatements statements{cost};
@@ -290,6 +317,29 @@ struct SqliteConnection::Impl { sqlite3* db = nullptr; std::mutex mutex; bool tr
 };
 SqliteConnection::SqliteConnection(std::shared_ptr<Impl> impl) : impl_(std::move(impl)) {}
 SqliteConnection::~SqliteConnection() = default;
+SqliteConnection::CancellationScope::CancellationScope(SqliteConnection& connection,
+    const std::atomic<bool>* requested) {
+    if (!requested) return;
+    owner_ = connection.impl_;
+    std::lock_guard lock(owner_->mutex);
+    if (!owner_->db) { owner_.reset(); return; }
+    if(owner_->cancellation_requested)throw std::logic_error("SQLite cancellation scope is already active");
+    owner_->cancellation_requested=requested;
+    if(owner_->install_busy_policy(owner_->busy_timeout_milliseconds)!=SQLITE_OK)std::terminate();
+    sqlite3_progress_handler(owner_->db, 1000, [](void* context) {
+        return static_cast<const std::atomic<bool>*>(context)->load(std::memory_order_relaxed) ? 1 : 0;
+    }, const_cast<std::atomic<bool>*>(requested));
+}
+SqliteConnection::CancellationScope::~CancellationScope() {
+    if (!owner_) return;
+    std::lock_guard lock(owner_->mutex);
+    if(owner_->db){
+        sqlite3_progress_handler(owner_->db,0,nullptr,nullptr);
+        owner_->cancellation_requested=nullptr;
+        if(owner_->install_busy_policy(owner_->busy_timeout_milliseconds)!=SQLITE_OK)std::terminate();
+    }
+}
+
 bool SqliteConnection::rollback_if_active(SqliteError& error) {
     error = {};
     const int code = rollback_if_active_code();
@@ -380,14 +430,13 @@ SqliteConnection::Query::Progress SqliteConnection::Query::poll_locked(Wait wait
         sqlite3_get_autocommit(owner.db);
     // Restore the configured native waiting policy before releasing the mutex.
     struct BusyPolicy {
-        sqlite3* db;
-        int timeout;
+        SqliteConnection::Impl& owner;
         bool changed;
         ~BusyPolicy() {
-            if (changed && sqlite3_busy_timeout(db, timeout) != SQLITE_OK) std::terminate();
+            if(changed && owner.install_busy_policy(owner.busy_timeout_milliseconds)!=SQLITE_OK)std::terminate();
         }
-    } policy{owner.db, owner.busy_timeout_milliseconds, yielding};
-    if (yielding && sqlite3_busy_timeout(owner.db, 0) != SQLITE_OK) std::terminate();
+    } policy{owner,yielding};
+    if(yielding && owner.install_busy_policy(0)!=SQLITE_OK)std::terminate();
     const auto rejected = [&] {
         impl_->state = Impl::State::Failed; release_locked(); return Progress::Failed;
     };
@@ -435,7 +484,7 @@ SqliteConnection::Query::Progress SqliteConnection::Query::poll_locked(Wait wait
         // Once rows exist, keep the original native wait/failure behavior.
         // A later BUSY cannot replay a partially decoded result.
         if (policy.changed) {
-            if (sqlite3_busy_timeout(owner.db, owner.busy_timeout_milliseconds) != SQLITE_OK)
+            if (owner.install_busy_policy(owner.busy_timeout_milliseconds) != SQLITE_OK)
                 std::terminate();
             policy.changed = false;
         }

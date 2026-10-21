@@ -50,15 +50,24 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix=".vj-stdlib-package-", dir=output_root) as temporary:
         temporary_root = Path(temporary)
         entry = temporary_root / "stdlibAggregateEntry.vj"
-        imports = "".join(f'import * as {name} from "std.{name}"\n' for name in MODULES)
+        # The shipped stdlib uses the module-default binding form (`import io
+        # from "std.io"`). Wildcard imports are intentionally rejected by the
+        # current language contract, so the package producer must use the same
+        # ordinary import syntax that applications use.
+        imports = "".join(f'import {name} from "std.{name}"\n' for name in MODULES)
         entry.write_text(imports + "func main() -> void {}\n")
         aggregate = temporary_root / "stdlib.vjp"
         semantic = temporary_root / "stdlib.vjsi"
         environment = os.environ.copy()
-        environment.update({
-            "VJ_PACKAGE_ALL_FUNCTIONS": "1",
-            "VJ_STDLIB_PATH": str(stdlib_root),
-        })
+        environment["VJ_PACKAGE_ALL_FUNCTIONS"] = "1"
+        # Always give the producer the executable-owned stdlib root when the
+        # installed bundle is complete.  The semantic loader otherwise falls
+        # back to the current working directory and can admit a second
+        # physical identity for the same `std.*` module family.
+        installed_stdlib = binary.parent.parent / "cpp-runtime" / "stdlib" / "std"
+        environment["VJ_STDLIB_PATH"] = str(
+            installed_stdlib if installed_stdlib.is_dir() else stdlib_root
+        )
         # The aggregate output variable is an input-discovery override for
         # application builds; it must not point at the file currently being
         # created by the aggregate producer.

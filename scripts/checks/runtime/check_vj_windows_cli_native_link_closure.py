@@ -6,20 +6,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 BUILD = ROOT / "build/runtime.zig"
-CONTRACT = '''    if (single_file_native or target.result.os.tag == .windows)
-        linkStaticVjCoreExternalDependencies(b, exe, target.result, caf_build, use_libsodium, use_re2);'''
+CORE_LIBRARY = '''const vj_core = b.addLibrary(.{ .name = "vj_core", .linkage = .static'''
+CORE_LINK = 'compiler_core.linkInstalledVjCore(exe, vj_core);'
 
 
 def main() -> int:
     source = BUILD.read_text(encoding="utf-8")
-    if CONTRACT not in source:
-        raise ValueError("Windows CLI does not close static native-link dependencies")
-    mutated = CONTRACT.replace(" or target.result.os.tag == .windows", "")
-    if CONTRACT not in source.replace(CONTRACT, mutated, 1):
-        print("VJ Windows CLI native-link closure: missing-Windows-closure negative PASS")
-    else:
-        raise ValueError("checker accepted a Windows CLI without native-link closure")
-    print("VJ Windows CLI native-link closure: target-owned closure PASS")
+    if CORE_LIBRARY not in source or CORE_LINK not in source:
+        raise ValueError("CLI does not close the static vj_core owner")
+    if "single_file_native" in source or ".dynamic" in source:
+        raise ValueError("CLI retains a dynamic core-selection path")
+    print("VJ Windows CLI native-link closure: static core owner PASS")
     return 0
 
 

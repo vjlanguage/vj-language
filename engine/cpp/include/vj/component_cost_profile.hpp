@@ -31,6 +31,7 @@ public:
         ArrayRead, ArrayBuild, ArrayUpdate, ArrayLength, Tagged, Aggregate, Literal,
         JsonParse, JsonStringify, StringHost, OtherHost, Capture, Global, Await, Collection,
         HttpInput, HttpOutput, Boundary, Database, Filesystem, Crypto, Count };
+    enum class RootedNativeTier : unsigned { Baseline, Jit, Optimized };
     using Clock=std::uint64_t(*)();
     struct Counter{std::uint64_t calls=0,cpu_ns=0,sampled_calls=0,sampled_inclusive_cpu_ns=0;};
     class Scope;
@@ -42,6 +43,8 @@ private:
     std::array<std::uint64_t,4> boundary_steps_{};
     std::array<std::uint64_t,4> boundary_max_steps_{};
     std::uint64_t native_runs_=0;
+    std::array<std::uint64_t,3> rooted_native_entry_attempts_{};
+    std::uint64_t native_trace_completed_instructions_=0;
     std::uint64_t native_instructions_=0;
     // Per-function native attribution keeps the diagnostic aligned with the
     // tier owner. A global native-entry count cannot distinguish a hot
@@ -115,6 +118,12 @@ private:
     Scope* current_=nullptr;
     FunctionTurn* turn_=nullptr;
     std::span<const std::string> names_;
+    std::uint32_t entry_function_=UINT32_MAX;
+    struct TierCounters {
+        std::array<std::uint64_t,3> attempts{}, instructions{}, borrowed_attempts{}, borrowed_instructions{};
+        std::uint64_t trace_instructions=0;
+    };
+    std::vector<TierCounters> function_tiers_;
     std::vector<Counter> functions_;
     std::vector<std::uint64_t> segments_;
     std::vector<std::array<std::uint64_t,4>> boundary_functions_;
@@ -124,6 +133,7 @@ private:
     std::uint64_t live_scopes_=0;
     bool owns_=false,closed_=false;
     std::uint64_t sample_period_=0,sample_seed_=0,sample_state_=0;
+    bool counter_only_=false;
     void configure_sampling(std::uint64_t period,std::uint64_t seed){
         if(period && (period>1048576 || (period&(period-1)) || !seed))
             throw std::invalid_argument("phase sampling requires a bounded power-of-two period and nonzero seed");
@@ -161,10 +171,36 @@ private:
             phase==Phase::OtherHost || phase==Phase::Await || phase==Phase::Boundary || phase==Phase::Collection || phase==Phase::HttpInput || phase==Phase::HttpOutput ||
             phase==Phase::Database || phase==Phase::Filesystem || phase==Phase::Crypto;
     }
-    std::uint64_t read(){if(thread_!=std::this_thread::get_id() || closed_)std::terminate();add(reads_,1);return clock_();}
+    std::uint64_t read(){
+        if(counter_only_)return 0;
+        if(thread_!=std::this_thread::get_id() || closed_)std::terminate();
+        add(reads_,1);return clock_();
+    }
 public:
     ComponentCostProfile(){
-        const char* path=std::getenv("VJ_COMPONENT_COST_PROFILE_FILE");if(!path || !*path)return;
+        const bool requested_counter_only=std::getenv("VJ_COMPONENT_TIER_COUNTER_ONLY") &&
+            std::strcmp(std::getenv("VJ_COMPONENT_TIER_COUNTER_ONLY"),"1")==0;
+        const char* path=std::getenv("VJ_COMPONENT_COST_PROFILE_FILE");
+        if(requested_counter_only && (!path || !*path))path=std::getenv("VJ_COMPONENT_TIER_COUNTER_FILE");
+        if(requested_counter_only && path && *path)counter_only_=true;
+        if(!path || !*path){
+            path=std::getenv("VJ_COMPONENT_TIER_COUNTER_FILE");
+            if(!path || !*path)return;
+            counter_only_=true;
+        }
+        if(counter_only_){
+#if defined(__unix__) || defined(__APPLE__)
+            const int fd=::open(path,O_WRONLY|O_CREAT|O_APPEND|O_CLOEXEC|O_NONBLOCK,0600);
+            if(fd<0)throw std::runtime_error("component tier counter file cannot be opened");
+            struct stat status{};
+            if(::fstat(fd,&status)!=0 || !S_ISREG(status.st_mode)){::close(fd);throw std::runtime_error("component tier counter requires a regular file");}
+            file_=::fdopen(fd,"ab");if(!file_){::close(fd);throw std::runtime_error("component tier counter stream cannot be admitted");}
+            owns_=true;
+            return;
+#else
+            throw std::runtime_error("component tier counters are unavailable on this platform");
+#endif
+        }
         if(const char* period=std::getenv("VJ_COMPONENT_COST_SAMPLE_PERIOD")){
             std::uint64_t value=0;const auto end=period+std::strlen(period);
             const auto parsed=std::from_chars(period,end,value);
@@ -204,6 +240,25 @@ public:
     void record_native_run(std::uint32_t function=UINT32_MAX) noexcept {
         add(native_runs_, 1);
         if(function<native_runs_by_function_.size()) add(native_runs_by_function_[function],1);
+    }
+    void record_rooted_native_entry(RootedNativeTier catalog,std::uint32_t function=UINT32_MAX) noexcept {
+        add(rooted_native_entry_attempts_[static_cast<unsigned>(catalog)], 1);
+        if(function<function_tiers_.size()) add(function_tiers_[function].attempts[static_cast<unsigned>(catalog)],1);
+    }
+    void record_rooted_native_instructions(RootedNativeTier catalog,std::uint64_t count,std::uint32_t function) noexcept {
+        if(function<function_tiers_.size()) add(function_tiers_[function].instructions[static_cast<unsigned>(catalog)],count);
+    }
+    // Inline machine segments on owned child frames share the rooted caller's
+    // charged budget. These diagnostic views overlap; never add them to totals.
+    void record_borrowed_native_entry(RootedNativeTier catalog,std::uint32_t function) noexcept {
+        if(function<function_tiers_.size()) add(function_tiers_[function].borrowed_attempts[static_cast<unsigned>(catalog)],1);
+    }
+    void record_borrowed_native_instructions(RootedNativeTier catalog,std::uint64_t count,std::uint32_t function) noexcept {
+        if(function<function_tiers_.size()) add(function_tiers_[function].borrowed_instructions[static_cast<unsigned>(catalog)],count);
+    }
+    void record_native_trace_completion(std::uint64_t count,std::uint32_t function=UINT32_MAX) noexcept {
+        add(native_trace_completed_instructions_,count);
+        if(function<function_tiers_.size()) add(function_tiers_[function].trace_instructions,count);
     }
     void record_native_instructions(std::uint64_t count,std::uint32_t function=UINT32_MAX) noexcept {
         add(native_instructions_, count);
@@ -315,12 +370,15 @@ public:
         }
     }
     std::uint64_t clock_reads() const noexcept{return reads_;}
-    void bind(std::span<const std::string> names){
+    void bind(std::span<const std::string> names,std::uint32_t entry_function=UINT32_MAX){
         if(!enabled())return;
         if(current_ || turn_ || live_scopes_ || reads_ || bound_ || thread_!=std::this_thread::get_id())throw std::logic_error("component CPU function binding requires its unused owner");
         std::vector<Counter> functions(names.size());
         std::vector<std::uint64_t> segments(names.size());
-        functions_=std::move(functions);segments_=std::move(segments);boundary_functions_.assign(names.size(),{});names_=names;bound_=true;
+        std::vector<TierCounters> tiers(names.size());
+        std::vector<std::array<std::uint64_t,4>> boundaries(names.size());
+        functions_=std::move(functions);segments_=std::move(segments);boundary_functions_=std::move(boundaries);names_=names;
+        function_tiers_=std::move(tiers);entry_function_=entry_function;bound_=true;
     }
     // One capability per runnable job turn; no interval crosses a wait or job switch.
     class FunctionTurn final {
@@ -344,6 +402,9 @@ public:
             if(owner_->turn_!=this || owner_->thread_!=std::this_thread::get_id() || function>=owner_->functions_.size())std::terminate();
             if(owner_->sample_period_)return;
             if(function==function_)return;
+            if(owner_->counter_only_){
+                function_=function;add(owner_->segments_[function],1);return;
+            }
             const auto now=owner_->read();
             if(function_!=UINT32_MAX)charge(now);
             function_=function;start_=now;add(owner_->segments_[function],1);
@@ -351,7 +412,7 @@ public:
         ~FunctionTurn() {
             if(!owner_)return;
             if(owner_->turn_!=this || owner_->thread_!=std::this_thread::get_id())std::terminate();
-            if(function_!=UINT32_MAX)charge(owner_->read());
+            if(function_!=UINT32_MAX && !owner_->counter_only_)charge(owner_->read());
             owner_->turn_=nullptr;
         }
     };
@@ -368,7 +429,7 @@ public:
             if(static_cast<unsigned>(phase)>=static_cast<unsigned>(Phase::Count))std::terminate();
             if(function!=UINT32_MAX && function>=owner->functions_.size())std::terminate();
             if(owner->thread_!=std::this_thread::get_id())std::terminate();
-            owner_=owner;timed_=owner_->sample_period_ ? owner_->select_sample(phase) : timed(phase);
+            owner_=owner;timed_=owner_->counter_only_ ? false : (owner_->sample_period_ ? owner_->select_sample(phase) : timed(phase));
             if(timed_){start_=owner_->read();parent_=owner_->current_;owner_->current_=this;}
             add(owner_->live_scopes_,1);
         }
@@ -397,9 +458,11 @@ public:
             "arrayRead","arrayBuild","arrayUpdate","arrayLength","tagged","aggregate","literal",
             "jsonParse","jsonStringify","stringHost","otherHost","capture","global","await","collection","httpInput","httpOutput","boundary","database","filesystem","crypto"};
         static_assert(names.size()==static_cast<unsigned>(Phase::Count));
+        const char* score_exclusion=counter_only_ ? "false" : "true";
+        const char* measurement_mode=counter_only_ ? "counter-only-admission" : (sample_period_ ? "sampled-inclusive-phases" : "inclusive-phases");
         if(sample_period_){
-            if(std::fprintf(file_,"{\"schema\":\"vj-component-cost/v3\",\"processId\":%llu,\"performanceScoresExcluded\":true,\"measurementMode\":\"sampled-inclusive-phases\",\"phaseTimesOverlap\":true,\"functionTimingEnabled\":false,\"samplingPeriod\":%llu,\"samplingSeed\":%llu,\"clockReads\":%llu,\"phases\":{",static_cast<unsigned long long>(process_id()),static_cast<unsigned long long>(sample_period_),static_cast<unsigned long long>(sample_seed_),static_cast<unsigned long long>(reads_))<0)std::terminate();
-        }else if(std::fprintf(file_,"{\"schema\":\"vj-component-cost/v2\",\"processId\":%llu,\"performanceScoresExcluded\":true,\"functionAndPhaseTimesOverlap\":true,\"clockReads\":%llu,\"phases\":{",static_cast<unsigned long long>(process_id()),static_cast<unsigned long long>(reads_))<0)std::terminate();
+            if(std::fprintf(file_,"{\"schema\":\"vj-component-cost/v5\",\"processId\":%llu,\"performanceScoresExcluded\":%s,\"borrowedCountersOverlapRootedBudget\":true,\"measurementMode\":\"%s\",\"phaseTimesOverlap\":true,\"functionTimingEnabled\":false,\"samplingPeriod\":%llu,\"samplingSeed\":%llu,\"clockReads\":%llu,\"phases\":{",static_cast<unsigned long long>(process_id()),score_exclusion,measurement_mode,static_cast<unsigned long long>(sample_period_),static_cast<unsigned long long>(sample_seed_),static_cast<unsigned long long>(reads_))<0)std::terminate();
+        }else if(std::fprintf(file_,"{\"schema\":\"vj-component-cost/v5\",\"processId\":%llu,\"performanceScoresExcluded\":%s,\"borrowedCountersOverlapRootedBudget\":true,\"functionAndPhaseTimesOverlap\":true,\"measurementMode\":\"%s\",\"clockReads\":%llu,\"phases\":{",static_cast<unsigned long long>(process_id()),score_exclusion,measurement_mode,static_cast<unsigned long long>(reads_))<0)std::terminate();
         for(unsigned i=0;i<names.size();++i){const auto& item=counters_[i];
             if(std::fprintf(file_,"%s\"%s\":{\"calls\":%llu,\"cpuNs\":",i?",":"",names[i],static_cast<unsigned long long>(item.calls))<0)std::terminate();
             if(sample_period_){
@@ -426,9 +489,14 @@ public:
                 static_cast<unsigned long long>(actions[0]),static_cast<unsigned long long>(actions[1]),
                 static_cast<unsigned long long>(actions[2]),static_cast<unsigned long long>(actions[3]))<0)std::terminate();
         }
-        if(std::fprintf(file_,"],\"execution\":{\"nativeRuns\":%llu,\"nativeHandoffs\":%llu,\"checkedInstructions\":%llu,\"checkedInstructionsByFunction\":{",
+        if(std::fprintf(file_,"],\"execution\":{\"nativeRuns\":%llu,\"nativeHandoffs\":%llu,\"checkedInstructions\":%llu",
             static_cast<unsigned long long>(native_runs_),static_cast<unsigned long long>(native_handoffs_),
             static_cast<unsigned long long>(checked_instructions_))<0)std::terminate();
+        if(std::fprintf(file_, ",\"rootedNativeEntryAttempts\":{\"baseline\":%llu,\"jit\":%llu,\"optimized\":%llu},\"nativeTraceCompletedInstructions\":%llu,\"checkedInstructionsByFunction\":{",
+            static_cast<unsigned long long>(rooted_native_entry_attempts_[0]),
+            static_cast<unsigned long long>(rooted_native_entry_attempts_[1]),
+            static_cast<unsigned long long>(rooted_native_entry_attempts_[2]),
+            static_cast<unsigned long long>(native_trace_completed_instructions_))<0)std::terminate();
         bool first_checked_function=true;
         for(unsigned function=0;function<checked_instructions_by_function_.size();++function){
             const auto count=checked_instructions_by_function_[function];
@@ -632,14 +700,24 @@ public:
             if(std::fprintf(file_,"%s\"%u\":%llu",first_direct_completion_target?"":",",target,static_cast<unsigned long long>(count))<0)std::terminate();
             first_direct_completion_target=false;
         }
-        if(std::fprintf(file_,"}},\"functions\":[")<0)std::terminate();
+        if(std::fprintf(file_,"}},\"entryFunction\":%u,\"functions\":[",entry_function_)<0)std::terminate();
         for(unsigned i=0;i<functions_.size();++i){
             const auto& counter=functions_[i];
             if(std::fprintf(file_,"%s{\"id\":%u,\"nameHex\":\"",i?",":"",i)<0)std::terminate();
             for(unsigned char c:names_[i])if(std::fprintf(file_,"%02x",c)<0)std::terminate();
+            const auto& tiers=function_tiers_[i];
+            if(std::fprintf(file_,"\",\"rootedTierAttempts\":[%llu,%llu,%llu],\"rootedTierInstructions\":[%llu,%llu,%llu],\"nativeTraceInstructions\":%llu",
+                static_cast<unsigned long long>(tiers.attempts[0]),static_cast<unsigned long long>(tiers.attempts[1]),
+                static_cast<unsigned long long>(tiers.attempts[2]),static_cast<unsigned long long>(tiers.instructions[0]),
+                static_cast<unsigned long long>(tiers.instructions[1]),static_cast<unsigned long long>(tiers.instructions[2]),
+                static_cast<unsigned long long>(tiers.trace_instructions))<0)std::terminate();
+            if(std::fprintf(file_,",\"borrowedTierAttempts\":[%llu,%llu,%llu],\"borrowedTierInstructions\":[%llu,%llu,%llu]",
+                static_cast<unsigned long long>(tiers.borrowed_attempts[0]),static_cast<unsigned long long>(tiers.borrowed_attempts[1]),
+                static_cast<unsigned long long>(tiers.borrowed_attempts[2]),static_cast<unsigned long long>(tiers.borrowed_instructions[0]),
+                static_cast<unsigned long long>(tiers.borrowed_instructions[1]),static_cast<unsigned long long>(tiers.borrowed_instructions[2]))<0)std::terminate();
             if(sample_period_){
-                if(std::fprintf(file_,"\",\"scopes\":%llu,\"cpuNs\":null,\"segments\":null}",static_cast<unsigned long long>(counter.calls))<0)std::terminate();
-            }else if(std::fprintf(file_,"\",\"scopes\":%llu,\"cpuNs\":%llu,\"segments\":%llu}",static_cast<unsigned long long>(counter.calls),static_cast<unsigned long long>(counter.cpu_ns),static_cast<unsigned long long>(segments_[i]))<0)std::terminate();
+                if(std::fprintf(file_,",\"scopes\":%llu,\"cpuNs\":null,\"segments\":null}",static_cast<unsigned long long>(counter.calls))<0)std::terminate();
+            }else if(std::fprintf(file_,",\"scopes\":%llu,\"cpuNs\":%llu,\"segments\":%llu}",static_cast<unsigned long long>(counter.calls),static_cast<unsigned long long>(counter.cpu_ns),static_cast<unsigned long long>(segments_[i]))<0)std::terminate();
         }
         if(std::fprintf(file_,"]}\n")<0 || std::fflush(file_) || std::ferror(file_))std::terminate();
         if(owns_ && std::fclose(file_))std::terminate();file_=nullptr;

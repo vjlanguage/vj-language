@@ -1,0 +1,9 @@
+mut visits: int = 0
+
+export func parseValue(text: string, fallback: int) -> int {
+    if text == "42" { return 142 }
+    visits = visits + 1
+    return fallback
+}
+
+export func visitCount() -> int { return visits }

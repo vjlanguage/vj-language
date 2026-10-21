@@ -5,6 +5,7 @@
 #include "vj/type.hpp"
 #include "vj/type_metadata.hpp"
 #include "vj/ast.hpp"
+#include "vj/checked_compilation_graph.hpp"
 #include <unordered_set>
 
 #include <cstdint>
@@ -21,6 +22,22 @@
 #include <vector>
 
 namespace vj::engine::cpp {
+
+inline bool checked_type_paths_relocatable_equal(std::string_view left,
+                                                 std::string_view right) noexcept {
+    if (left == right) return true;
+    const auto suffix=[](std::string_view path,std::string_view marker) {
+        const auto at=path.rfind(marker);
+        return at==std::string_view::npos?std::string_view{}:path.substr(at+marker.size());
+    };
+    for (const auto marker : {std::string_view{"/stdlib/"},std::string_view{"/vj_packages/"}}) {
+        const auto a=suffix(left,marker),b=suffix(right,marker);
+        if (!a.empty()&&!b.empty()&&a==b) return true;
+    }
+    return false;
+}
+
+
 
 // Owned execution-facing shape metadata. No parser or semantic pointers escape
 // capture(). Node identity is compilation-local, not a serialized artifact ID.
@@ -222,7 +239,8 @@ public:
     [[nodiscard]] static std::optional<CheckedTypeGraph> capture_source(
         std::span<const Type* const> roots, std::string& error,
         std::unordered_map<const Type*, uint32_t>* captured_ids = nullptr,
-        std::vector<SourceNominalOrigin>* captured_origins = nullptr) {
+        std::vector<SourceNominalOrigin>* captured_origins = nullptr,
+        const vj::semantic::CheckedCompilationGraph* sources = nullptr) {
         error.clear();
         CheckedTypeGraph graph;
         std::vector<SourceNominalOrigin> origins;
@@ -475,11 +493,24 @@ public:
         // Packed interfaces and promoted source owners intentionally allocate
         // distinct AST declarations; they must still converge when their
         // authenticated module path, declaration offset, and name match.
-        std::map<std::string, std::uint32_t> declarations;
+        std::map<std::tuple<std::string,std::size_t,std::string>, std::uint32_t> declarations;
         for (std::size_t index = 0; index < graph.nodes_.size(); ++index) {
             auto& node = graph.nodes_[index];
-            if (node.kind != IR_TYPE_STRUCT || !origins[index].declaration) continue;
+            if (node.kind != IR_TYPE_STRUCT) continue;
             const auto* declaration = origins[index].declaration;
+            if (!declaration) {
+                // Hydrated signature/field types need not carry an AST
+                // anchor. Only the admitted external owner can authorize
+                // their persisted nominal identity before canonicalization.
+                if (!sources || !node.has_declaration_offset ||
+                    !sources->has_external_nominal_declaration(
+                        node.defining_module,node.name,node.declaration_offset)) continue;
+                const auto [owner,inserted]=declarations.emplace(
+                    std::tuple{node.defining_module,node.declaration_offset,node.name},
+                    static_cast<std::uint32_t>(declarations.size())+1);
+                (void)inserted;node.nominal_declaration_id=owner->second;
+                continue;
+            }
             const char* declaration_name = declaration->type == ASTDeclType::DECL_STRUCT
                 ? declaration->as.struct_decl.name
                 : declaration->type == ASTDeclType::DECL_ENUM
@@ -492,9 +523,8 @@ public:
                 error = "source nominal declaration lacks stable identity";
                 return std::nullopt;
             }
-            std::string stable_key = node.defining_module + "#" +
-                std::to_string(declaration->location.offset) + "#" +
-                std::string(declaration_name, declaration_length);
+            const auto stable_key=std::tuple{node.defining_module,declaration->location.offset,
+                std::string(declaration_name,declaration_length)};
             const auto [owner, inserted] = declarations.emplace(std::move(stable_key),
                 static_cast<std::uint32_t>(declarations.size()) + 1);
             (void)inserted;
@@ -531,6 +561,18 @@ public:
         return representatives_[node] + 1;
     }
 
+    // Identities name canonical representatives, not arbitrary raw node indexes.
+    // Admission and host merges retain representative fixed points; checking the
+    // existing owner avoids a second reverse index and stale merge-time entries.
+    [[nodiscard]] std::optional<std::uint32_t> canonical_node(
+        std::uint32_t word) const noexcept {
+        if (!word) return std::nullopt;
+        const auto node = word - 1;
+        if (node >= representatives_.size() || representatives_[node] != node)
+            return std::nullopt;
+        return node;
+    }
+
     [[nodiscard]] bool equivalent(std::uint32_t left, std::uint32_t right) const noexcept {
         return left < representatives_.size() && right < representatives_.size() &&
             representatives_[left] == representatives_[right];
@@ -560,7 +602,7 @@ public:
                 left_node.nominal_arguments.size() != right_node.nominal_arguments.size()) return false;
             if (left_node.kind == IR_TYPE_STRUCT && left_node.nominal_declaration_id &&
                 right_node.nominal_declaration_id &&
-                (left_node.name != right_node.name || left_node.defining_module != right_node.defining_module ||
+                (left_node.name != right_node.name || !checked_type_paths_relocatable_equal(left_node.defining_module, right_node.defining_module) ||
                  left_node.declaration_offset != right_node.declaration_offset)) return false;
             for (std::size_t i = 0; i < left_node.children.size(); ++i)
                 if (!self(self, left_node.children[i], right_node.children[i])) return false;
@@ -569,6 +611,43 @@ public:
             return true;
         };
         return compare(compare, left, right);
+    }
+
+    // Relocation-only nominal comparison. Ordinary equivalence remains tied
+    // to the admitted physical owner; this boundary is used after provider
+    // generation authentication when a package root has moved.
+    [[nodiscard]] bool relocatable_equivalent(std::uint32_t left,
+                                              std::uint32_t right) const noexcept {
+        std::unordered_set<std::uint64_t> seen;
+        const auto path_equal=[](std::string_view a,std::string_view b) {
+            if (a==b) return true;
+            const auto suffix=[](std::string_view path,std::string_view marker) {
+                const auto at=path.rfind(marker);
+                return at==std::string_view::npos?std::string_view{}:path.substr(at+marker.size());
+            };
+            for (const auto marker : {std::string_view{"/stdlib/"},std::string_view{"/vj_packages/"}}) {
+                const auto x=suffix(a,marker),y=suffix(b,marker);
+                if (!x.empty()&&!y.empty()&&x==y) return true;
+            }
+            return false;
+        };
+        const auto compare=[&](auto&& self,std::uint32_t a,std::uint32_t b)->bool {
+            if (a>=nodes_.size()||b>=nodes_.size()) return false;
+            a=representatives_[a];b=representatives_[b];
+            if (a==b) return true;
+            if (!seen.insert((static_cast<std::uint64_t>(a)<<32)|b).second) return true;
+            const auto& x=nodes_[a];const auto& y=nodes_[b];
+            if (x.kind!=y.kind||x.name!=y.name||!path_equal(x.defining_module,y.defining_module)||
+                x.declaration_offset!=y.declaration_offset||x.has_declaration_offset!=y.has_declaration_offset||
+                x.metadata_kind!=y.metadata_kind||x.visibility!=y.visibility||x.is_variant!=y.is_variant||
+                x.array_length!=y.array_length||x.array_fixed_length!=y.array_fixed_length||x.variadic!=y.variadic||
+                x.field_names!=y.field_names||x.variant_tags!=y.variant_tags||
+                x.children.size()!=y.children.size()||x.nominal_arguments.size()!=y.nominal_arguments.size()) return false;
+            for (std::size_t i=0;i<x.children.size();++i) if (!self(self,x.children[i],y.children[i])) return false;
+            for (std::size_t i=0;i<x.nominal_arguments.size();++i) if (!self(self,x.nominal_arguments[i],y.nominal_arguments[i])) return false;
+            return true;
+        };
+        return compare(compare,left,right);
     }
 
     // Package linking may discover that two independently captured host

@@ -132,7 +132,8 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         "export func createDirectoryAsync(path: string) -> Task<bool> { return _vjFsCreateDirectoryAsync(path); }\n"
         "export func writeBytesAsync(path: string, contents: Bytes) -> Task<bool> { return _vjFsWriteBytesAsync(path, contents); }\n"
         "export func writeBytesNewAsync(path: string, contents: Bytes) -> Task<bool> { return _vjFsWriteBytesNewAsync(path, contents); }\n"
-        "export func removeFileAsync(path: string) -> Task<bool> { return _vjFsRemoveFileAsync(path); }\n";
+        "export func removeFileAsync(path: string) -> Task<bool> { return _vjFsRemoveFileAsync(path); }\n"
+        "export func commitFileAsync(path: string) -> Task<bool> { return _vjFsCommitFileAsync(path); }\n";
     static constexpr char fs_source[] =
         "import { FileMetadata } from \"std.fsTypes\";\n"
         "export func entryDirectory() -> string { return _vjFsEntryDirectory(); }\n"
@@ -252,6 +253,7 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         {"writeBytesAsync", VJCompilerHostIdentity::FsWriteBytesAsync},
         {"writeBytesNewAsync", VJCompilerHostIdentity::FsWriteBytesNewAsync},
         {"removeFileAsync", VJCompilerHostIdentity::FsRemoveFileAsync},
+        {"commitFileAsync", VJCompilerHostIdentity::FsCommitFileAsync},
     };
     static constexpr VJIntrinsicFunction fs_functions[] = {
         {"entryDirectory", VJCompilerHostIdentity::FsEntryDirectory},

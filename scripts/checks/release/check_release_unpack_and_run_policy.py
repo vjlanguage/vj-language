@@ -30,8 +30,8 @@ REQUIRED_CONTRIBUTING_LINES: tuple[str, ...] = (
 )
 
 REQUIRED_BUILD_LINES: tuple[str, ...] = (
-    'const vj_install_artifact = if (release_subpath) |sub| blk: {',
-    '.dest_sub_path = b.fmt("{s}/bin/{s}", .{ sub, vj_exe_name }),',
+    'const install_cpp_entry = b.addInstallFile(product.output, if (release_subpath) |sub|',
+    'b.fmt("{s}/bin/{s}", .{ sub, command_name })',
     'const install_vj_release_step = b.step("install-vj-release",',
     'b.step("install-vj-release", "Install vj executable below the isolated artifact prefix")',
 )

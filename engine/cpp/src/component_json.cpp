@@ -3,6 +3,7 @@
 #include "yyjson.h"
 #include <charconv>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 
 namespace vj::engine::cpp {
@@ -245,7 +246,9 @@ bool ComponentJson::encode(std::span<const std::uint64_t> value, std::string& ou
         else {
             const auto number = std::bit_cast<double>(value[1]);
             if (!std::isfinite(number)) { error = "JSON cannot encode a non-finite number"; return false; }
-            formatted = std::to_chars(buffer, buffer + sizeof(buffer), number, std::chars_format::general);
+            const int length = std::snprintf(buffer, sizeof(buffer), "%.17g", number);
+            if (length < 0 || static_cast<std::size_t>(length) >= sizeof(buffer)) { error = "JsonValue number formatting failed"; return false; }
+            output.append(buffer, static_cast<std::size_t>(length)); return true;
         }
         if (formatted.ec != std::errc{}) { error = "JsonValue number formatting failed"; return false; }
         output.append(buffer, formatted.ptr); return true;

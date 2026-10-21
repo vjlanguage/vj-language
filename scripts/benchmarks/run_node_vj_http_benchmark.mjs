@@ -37,11 +37,17 @@ const workloadServers = {
     vj: "vjExpressMiddlewareBenchmarkServer.vj",
     runtimeSuffix: "-middleware",
   },
+  "middleware-stateful": {
+    node: "nodeExpressStatefulMiddlewareBenchmarkServer.mjs",
+    vj: "vjExpressStatefulMiddlewareBenchmarkServer.vj",
+    runtimeSuffix: "-middleware-stateful",
+  },
 };
 const selectedWorkload = workloadServers[benchmarkWorkload];
 if (!selectedWorkload) {
   throw new Error(`BENCHMARK_WORKLOAD must be one of: ${Object.keys(workloadServers).join(", ")}`);
 }
+const statefulMiddlewareWorkload = benchmarkWorkload === "middleware-stateful";
 const nodeServer = resolve(repoRoot, "benchmarks/http", selectedWorkload.node);
 const vjServer = resolve(repoRoot, "benchmarks/http", selectedWorkload.vj);
 const nodeRawFrameServer = resolve(repoRoot, "benchmarks/http/nodeRawFrameBenchmarkServer.mjs");
@@ -84,6 +90,13 @@ const concurrencies = String(
   .map(value => Number(value.trim()))
   .filter((value, index, values) => Number.isInteger(value) && value > 0 && values.indexOf(value) === index);
 const rounds = Number(process.env.BENCHMARK_ROUNDS ?? 2);
+// Keep a promotion-settling window separate from the measured load.  The
+// same delay is applied to Node and VJ lanes so the comparison remains paired.
+const promotionPreloadMs = Number(process.env.BENCHMARK_PROMOTION_PRELOAD_MS ?? 0);
+// Startup traces are diagnostic evidence, not part of the ordinary product
+// path. Keep the historical default for qualification runs, while allowing
+// performance runs to exclude trace-file I/O from request latency.
+const captureStartupTrace = String(process.env.BENCHMARK_CAPTURE_STARTUP_TRACE ?? "1") === "1";
 const benchmarkOnly = new Set(
   String(process.env.BENCHMARK_ONLY ?? "all")
     .split(",")
@@ -160,7 +173,12 @@ function childOwnsListenPort(pid, port) {
       { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
     );
     return output.split("\n").some(line => line.includes(`:${port}`));
-  } catch {
+  } catch (error) {
+    // Minimal comparison containers do not always ship lsof.  An unavailable
+    // ownership oracle is unknown evidence, not a failed ownership check;
+    // the readiness response and child liveness remain the authoritative
+    // product boundary in that environment.
+    if (error?.code === "ENOENT") return null;
     return false;
   }
 }
@@ -175,7 +193,8 @@ function listenOwnerPid(port) {
     );
     const match = output.match(/(?:^|\n)p(\d+)\n?/);
     return match ? Number(match[1]) : null;
-  } catch {
+  } catch (error) {
+    if (error?.code === "ENOENT") return null;
     return null;
   }
 }
@@ -193,6 +212,9 @@ function requestOnce(port, path, options = {}) {
       response.on("end", () => resolveRequest({
         statusCode: response.statusCode,
         body,
+        headers: Object.fromEntries(Object.entries(response.headers).map(([name, value]) => [
+          name.toLowerCase(), Array.isArray(value) ? value.join(", ") : String(value ?? ""),
+        ])),
         latencyMs: milliseconds(started),
         reusedSocket: request.reusedSocket === true,
       }));
@@ -203,6 +225,48 @@ function requestOnce(port, path, options = {}) {
     request.on("error", reject);
     request.end(body);
   });
+}
+
+function validateJsonResponse(response, expectedBody, context) {
+  if (response.statusCode !== 200) {
+    throw new Error(`unexpected status for ${context}: ${response.statusCode}`);
+  }
+  if (response.body !== expectedBody) {
+    throw new Error(`unexpected body for ${context}: ${response.body}`);
+  }
+  validateRequiredHeaders(response, context);
+}
+
+// This fixture's application contract has one required response header. Keep
+// it as an explicit manifest so a workload cannot silently pass by checking
+// only status and body while omitting header validation.
+const requiredHeaderManifest = Object.freeze({
+  "content-type": value => /^application\/json(?:;|$)/i.test(value),
+});
+
+function validateRequiredHeaders(response, context) {
+  for (const [name, predicate] of Object.entries(requiredHeaderManifest)) {
+    const value = response.headers?.[name] ?? "";
+    if (!predicate(value)) throw new Error(`missing required header ${name} for ${context}: ${value}`);
+  }
+}
+
+async function readMiddlewareCount(port, agent, context) {
+  const response = await requestOnce(port, "/middleware/count", { agent });
+  if (response.statusCode !== 200) {
+    throw new Error(`unexpected status for ${context}: ${response.statusCode}`);
+  }
+  validateRequiredHeaders(response, context);
+  let decoded;
+  try {
+    decoded = JSON.parse(response.body);
+  } catch (error) {
+    throw new Error(`invalid counter JSON for ${context}: ${error.message}`);
+  }
+  if (!Number.isSafeInteger(decoded?.count) || decoded.count < 0) {
+    throw new Error(`invalid middleware counter for ${context}: ${response.body}`);
+  }
+  return decoded.count;
 }
 
 async function waitReady(port, child, started, agent, readyPath = "/health", readyBody = '"status":"ok"') {
@@ -260,7 +324,9 @@ async function waitReady(port, child, started, agent, readyPath = "/health", rea
         phaseTimes.requestAttempts = requestAttempts;
         phaseTimes.failedRequestAttempts = failedRequestAttempts;
         assertAlive();
-        if (response.statusCode === 200 && response.body.includes(readyBody)) {
+        const readyContentType = response.headers?.["content-type"] ?? "";
+        if (response.statusCode === 200 && response.body.includes(readyBody) &&
+            /^application\/json(?:;|$)/i.test(readyContentType)) {
           const readinessResponseMs = milliseconds(started);
           // Record runtime readiness before the optional ownership audit.
           // `lsof` can take hundreds of milliseconds on macOS for a freshly
@@ -434,7 +500,44 @@ async function runRound(name, command, args, port, round, concurrency, environme
       validateProcessResourceSequence(Object.values(resourceSnapshots));
       return snapshot;
     };
+    // A promotion window must execute ordinary validated product requests. A
+    // passive sleep leaves JIT/trace compilation to the measured load, which
+    // makes the promoted lane include compiler contention instead of a
+    // settled promoted runtime.
+    if (promotionPreloadMs > 0) {
+      const preloadStartedAt = Date.now();
+      // A bounded number of ordinary requests crosses the feedback thresholds;
+      // the rest of the window lets background compilation settle without
+      // producing unbounded startup-trace volume.
+      // Exercise every ordinary route enough times to cross the native
+      // promotion threshold.  Derive the route from the global warmup index;
+      // using only the client index starves two routes at concurrency=1 and
+      // makes the measured promoted phase include their first compilation.
+      const warmupBatches = Math.max(1, Math.ceil(48 / Math.max(1, concurrency)));
+      for (let batch = 0; batch < warmupBatches; batch += 1) {
+        const warmup = Array.from({ length: Math.max(1, concurrency) }, async (_, client) => {
+          const workload = (batch * Math.max(1, concurrency) + client) % 3;
+          const path = workload === 0 ? "/health" : workload === 1 ? "/api/items/42" : "/api/echo";
+          const options = workload === 2
+            ? { method: "POST", body: JSON.stringify({ name: "vj" }), headers: { "content-type": "application/json" }, agent }
+            : { agent };
+          const response = await requestOnce(port, path, options);
+          const expectedBody = workload === 0
+            ? '{"status":"ok"}'
+            : workload === 1
+              ? '{"id":"42","status":"ok"}'
+              : '{"echo":"vj","status":"ok"}';
+          validateJsonResponse(response, expectedBody, `promotion warmup ${options.method ?? "GET"} ${path}`);
+        });
+        await Promise.all(warmup);
+      }
+      const remainingPreloadMs = promotionPreloadMs - (Date.now() - preloadStartedAt);
+      if (remainingPreloadMs > 0) await new Promise(resolveDelay => setTimeout(resolveDelay, remainingPreloadMs));
+    }
     const resourceStarted = observeResources("loadStart");
+    const middlewareCountBeforeLoad = statefulMiddlewareWorkload
+      ? await readMiddlewareCount(port, agent, "middleware count before measured load")
+      : null;
     const latencies = [];
     let completed = 0;
     let reusedSocketCount = 0;
@@ -451,15 +554,12 @@ async function runRound(name, command, args, port, round, concurrency, environme
             ? { method: "POST", body: JSON.stringify({ name: "vj" }), headers: { "content-type": "application/json" }, agent }
             : { agent };
           const response = await requestOnce(port, path, options);
-          if (response.statusCode !== 200) throw new Error(`unexpected status ${response.statusCode}`);
           const expectedBody = workload === 0
             ? '{"status":"ok"}'
             : workload === 1
               ? '{"id":"42","status":"ok"}'
               : '{"echo":"vj","status":"ok"}';
-          if (response.body !== expectedBody) {
-            throw new Error(`unexpected body for ${options.method ?? "GET"} ${path}: ${response.body}`);
-          }
+          validateJsonResponse(response, expectedBody, `${options.method ?? "GET"} ${path}`);
           if (response.reusedSocket) reusedSocketCount += 1;
           latencies.push(response.latencyMs);
           completed += 1;
@@ -472,6 +572,15 @@ async function runRound(name, command, args, port, round, concurrency, environme
     const loadStarted = nowNs();
     await Promise.all(Array.from({ length: concurrency }, worker));
     const loadDurationMs = milliseconds(loadStarted);
+    const middlewareCountAfterLoad = statefulMiddlewareWorkload
+      ? await readMiddlewareCount(port, agent, "middleware count after measured load")
+      : null;
+    if (statefulMiddlewareWorkload && middlewareCountAfterLoad - middlewareCountBeforeLoad !== completed) {
+      throw new Error(
+        `middleware side-effect count mismatch: before=${middlewareCountBeforeLoad} ` +
+        `after=${middlewareCountAfterLoad} validated=${completed}`,
+      );
+    }
     const rssEndBytes = readRssBytes(child.pid);
     const resourceEnded = observeResources("loadEnd");
     const cpu = resourceStarted && resourceEnded
@@ -483,8 +592,10 @@ async function runRound(name, command, args, port, round, concurrency, environme
       : summarizeProcessCpu(cpuStartedMs, readProcessCpuTimeMs(child.pid), loadDurationMs);
     const shutdownStarted = nowNs();
     shutdown = await stopChild(child);
-    const startupTrace = await readStartupTrace(environment.VJ_STARTUP_TRACE_FILE);
-    if (environment.VJ_BENCHMARK_EXPECT_SOURCE === "1") {
+    const startupTrace = captureStartupTrace
+      ? await readStartupTrace(environment.VJ_STARTUP_TRACE_FILE)
+      : null;
+    if (captureStartupTrace && environment.VJ_BENCHMARK_EXPECT_SOURCE === "1") {
       const phases = new Set(startupTrace?.events?.map(event => event.phase) ?? []);
       if (phases.has("run.select.prepared-image") || phases.has("run.select.linked-image") ||
           phases.has("run-cache.load")) {
@@ -508,7 +619,7 @@ async function runRound(name, command, args, port, round, concurrency, environme
         );
       }
     }
-    if (environment.VJ_BENCHMARK_EXPECT_AOT === "1") {
+    if (captureStartupTrace && environment.VJ_BENCHMARK_EXPECT_AOT === "1") {
       const phases = new Set(startupTrace?.events?.map(event => event.phase) ?? []);
       if (!phases.has("cpp.component-runtime.aot")) {
         throw new Error(
@@ -559,6 +670,16 @@ async function runRound(name, command, args, port, round, concurrency, environme
         snapshots: resourceSnapshots,
       } : null,
       loadDurationMs,
+      promotionPreloadMs,
+      middlewareSideEffect: statefulMiddlewareWorkload ? {
+        counterPath: "/middleware/count",
+        beforeLoad: middlewareCountBeforeLoad,
+        afterLoad: middlewareCountAfterLoad,
+        validatedRequests: completed,
+        delta: middlewareCountAfterLoad - middlewareCountBeforeLoad,
+        equivalent: true,
+      } : null,
+      requiredHeadersValidated: completed,
       cpuProcessTimeMs: cpu.processTimeMs,
       cpuMsPerValidatedRequest: completed > 0 ? cpu.processTimeMs / completed : null,
       cpuUtilizationPercent: cpu.utilizationPercent,
@@ -622,6 +743,7 @@ async function runRawFrameRound(name, command, args, port, round, concurrency, e
       validateProcessResourceSequence(Object.values(resourceSnapshots));
       return snapshot;
     };
+    if (promotionPreloadMs > 0) await new Promise(resolveDelay => setTimeout(resolveDelay, promotionPreloadMs));
     const resourceStarted = observeResources("loadStart");
     const latencies = [];
     let completed = 0;
@@ -694,6 +816,7 @@ async function runRawFrameRound(name, command, args, port, round, concurrency, e
         snapshots: resourceSnapshots,
       } : null,
       loadDurationMs,
+      promotionPreloadMs,
       cpuProcessTimeMs: cpu.processTimeMs,
       cpuMsPerValidatedRequest: completed > 0 ? cpu.processTimeMs / completed : null,
       cpuUtilizationPercent: cpu.utilizationPercent,
@@ -818,7 +941,9 @@ async function main() {
         const programPort = lanePortBase + 3;
         const aotPort = lanePortBase + 4;
         if (laneEnabled("node")) results.push(await runLane(`node-express${selectedWorkload.runtimeSuffix} c=${concurrency} round=${round}`, () => runRound(`node-express${selectedWorkload.runtimeSuffix}`, process.execPath, [nodeServer], nodePort, round, concurrency)));
-        const sourceTracePath = resolve(artifactRoot, `vj-express-source-c${concurrency}-${round}.startup.jsonl`);
+        const sourceTracePath = captureStartupTrace
+          ? resolve(artifactRoot, `vj-express-source-c${concurrency}-${round}.startup.jsonl`)
+          : null;
         if (laneEnabled("source")) results.push(await runLane(`vj-express-source${selectedWorkload.runtimeSuffix} c=${concurrency} round=${round}`, () => runRound(`vj-express-source${selectedWorkload.runtimeSuffix}`, vjBinary, ["run", vjServer], sourcePort, round, concurrency, {
           // Keep the benchmark on the maintained component product owner.
           // The legacy native transport is explicitly disabled; component
@@ -838,20 +963,24 @@ async function main() {
           VJ_RUN_CACHE: "0",
           VJ_RUN_AUTO_IMAGE: "0",
           VJ_RUN_CACHE_DIR: resolve(artifactRoot, `source-cache-c${concurrency}-${round}`),
-          VJ_STARTUP_TRACE_FILE: sourceTracePath,
+          ...(sourceTracePath ? { VJ_STARTUP_TRACE_FILE: sourceTracePath } : {}),
           VJ_BENCHMARK_EXPECT_SOURCE: "1",
         })));
-        const programTracePath = resolve(artifactRoot, `vj-express-program-c${concurrency}-${round}.startup.jsonl`);
+        const programTracePath = captureStartupTrace
+          ? resolve(artifactRoot, `vj-express-program-c${concurrency}-${round}.startup.jsonl`)
+          : null;
         if (laneEnabled("program")) results.push(await runLane(`vj-express-program${selectedWorkload.runtimeSuffix} c=${concurrency} round=${round}`, () => runRound(`vj-express-program${selectedWorkload.runtimeSuffix}`, vjBinary, ["run", programArtifact], programPort, round, concurrency, {
           VJ_NATIVE_INTEGRATED: "0",
           VJ_VM_BASELINE_TIER: "1",
-          VJ_STARTUP_TRACE_FILE: programTracePath,
+          ...(programTracePath ? { VJ_STARTUP_TRACE_FILE: programTracePath } : {}),
         })));
-        const aotTracePath = resolve(artifactRoot, `vj-express-aot-c${concurrency}-${round}.startup.jsonl`);
+        const aotTracePath = captureStartupTrace
+          ? resolve(artifactRoot, `vj-express-aot-c${concurrency}-${round}.startup.jsonl`)
+          : null;
         if (laneEnabled("aot")) results.push(await runLane(`vj-express-aot${selectedWorkload.runtimeSuffix} c=${concurrency} round=${round}`, () => runRound(`vj-express-aot${selectedWorkload.runtimeSuffix}`, vjBinary, ["run", aotArtifact], aotPort, round, concurrency, {
           VJ_NATIVE_INTEGRATED: "0",
           VJ_VM_BASELINE_TIER: "1",
-          VJ_STARTUP_TRACE_FILE: aotTracePath,
+          ...(aotTracePath ? { VJ_STARTUP_TRACE_FILE: aotTracePath } : {}),
           VJ_BENCHMARK_EXPECT_AOT: "1",
         })));
       }
@@ -880,8 +1009,13 @@ async function main() {
       health: "GET /health",
       routedJson: "GET /api/items/42",
       jsonBody: "POST /api/echo with {name:vj}; response body is asserted",
+      ...(statefulMiddlewareWorkload ? {
+        middlewareSideEffect: "GET /middleware/count snapshots a process-owned request counter; counter delta must equal validated measured requests",
+      } : {}),
       keepAlive: "one keep-alive agent per server round",
       cpuMsPerValidatedRequest: "server cumulative user+system CPU during the measured load divided by validated responses",
+      requiredHeaderManifest: { "content-type": "application/json prefix" },
+      captureStartupTrace,
       processResources: processObserver
         ? "Darwin task-info snapshots taken immediately before and after the measured load; CPU is their cumulative user+system delta"
         : "null unless BENCHMARK_PROCESS_METRICS_OBSERVER provides the admitted Darwin task-info observer",

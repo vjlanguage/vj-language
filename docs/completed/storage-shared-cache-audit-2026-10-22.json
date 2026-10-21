@@ -1,0 +1,1505 @@
+{
+  "temporaryPaths": [
+    {
+      "path": "/private/tmp/vjblog-benchmark-lCCOOU",
+      "allocatedBytes": 1067675648,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vj-zig-x86",
+      "allocatedBytes": 476131328,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vj-zig-linux",
+      "allocatedBytes": 451158016,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vj-zig-arm",
+      "allocatedBytes": 447139840,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vj-x8664-release-check-20261023",
+      "allocatedBytes": 270069760,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vj-x8664-release-archive-20261023",
+      "allocatedBytes": 269987840,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vj-x86-core",
+      "allocatedBytes": 229421056,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vj-aarch64-release-extract-20261023",
+      "allocatedBytes": 221036544,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vj-aarch64-release-archive-20261023",
+      "allocatedBytes": 221036544,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjcore.0rXL",
+      "allocatedBytes": 86609920,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vj-node-modules-x86",
+      "allocatedBytes": 56532992,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vj-node-modules-amd64-20261023",
+      "allocatedBytes": 55902208,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vj-node-modules-arm64-20261023",
+      "allocatedBytes": 55640064,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/zig-x86.tar.xz",
+      "allocatedBytes": 55480320,
+      "directory": false
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vj-release-raw.b0kd0I",
+      "allocatedBytes": 41148416,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vj-aot-diag-1792602347",
+      "allocatedBytes": 26165248,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-provider-rollback-persist-source-20261021T-v5.json",
+      "allocatedBytes": 15626240,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-provider-wal-source-20261021T-v1.json",
+      "allocatedBytes": 15618048,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-W77tbl",
+      "allocatedBytes": 12746752,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-AEiGFS",
+      "allocatedBytes": 12578816,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-0l5fLa",
+      "allocatedBytes": 12578816,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-f8yGXg",
+      "allocatedBytes": 11808768,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-yCmlCw",
+      "allocatedBytes": 11685888,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-TEKR3R",
+      "allocatedBytes": 10899456,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-b6iHXF",
+      "allocatedBytes": 10858496,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-1BysXL",
+      "allocatedBytes": 9584640,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-87zZg6",
+      "allocatedBytes": 9498624,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-iSbeRq",
+      "allocatedBytes": 9498624,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-qRV9ev",
+      "allocatedBytes": 9158656,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-7pBlkH",
+      "allocatedBytes": 9089024,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-current-aot-admin-read-promoted-cpu-final-20261021.json",
+      "allocatedBytes": 8351744,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-source-public-read-cpu-20261021.json",
+      "allocatedBytes": 6864896,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-aot-public-read-cpu-20261021.json",
+      "allocatedBytes": 6860800,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-source-post-edit-steady-concurrency-20261021.json",
+      "allocatedBytes": 5459968,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-aot-post-edit-promoted-concurrency-20261021.json",
+      "allocatedBytes": 5312512,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-aot-post-edit-steady-concurrency-20261021.json",
+      "allocatedBytes": 5283840,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-program-post-edit-steady-concurrency-20261021.json",
+      "allocatedBytes": 5259264,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-aot-admin-read-promoted-cpu-20261021.json",
+      "allocatedBytes": 4542464,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-aot-admin-read-promoted-cpu-rerun-20261021.json",
+      "allocatedBytes": 4538368,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-source-category-edit-steady-concurrency-20261021.json",
+      "allocatedBytes": 3878912,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-aot-category-edit-steady-concurrency-20261021.json",
+      "allocatedBytes": 3878912,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-aot-category-edit-promoted-concurrency-20261021.json",
+      "allocatedBytes": 3850240,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-program-category-edit-steady-concurrency-20261021.json",
+      "allocatedBytes": 3825664,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-aot-admin-read-promoted-concurrency-rerun-20261021.json",
+      "allocatedBytes": 2699264,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-source-admin-read-steady-concurrency-20261021.json",
+      "allocatedBytes": 2686976,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-aot-admin-read-promoted-concurrency-20261021.json",
+      "allocatedBytes": 2682880,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-aot-admin-read-steady-concurrency-20261021.json",
+      "allocatedBytes": 2666496,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-source-admin-read-concurrency-20261021.json",
+      "allocatedBytes": 2662400,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-post-edit-source-c64-rerun.json",
+      "allocatedBytes": 2650112,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-aot-public-read-promoted-concurrency-20261021.json",
+      "allocatedBytes": 2646016,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-aot-admin-read-concurrency-20261021.json",
+      "allocatedBytes": 2646016,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-post-edit-program-c64-rerun.json",
+      "allocatedBytes": 2641920,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-source-public-read-steady-concurrency-20261021.json",
+      "allocatedBytes": 2641920,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-program-admin-read-steady-concurrency-20261021.json",
+      "allocatedBytes": 2637824,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-aot-public-read-steady-concurrency-20261021.json",
+      "allocatedBytes": 2633728,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-program-public-read-steady-concurrency-20261021.json",
+      "allocatedBytes": 2609152,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-post-edit-source-observer.json",
+      "allocatedBytes": 2392064,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-public-read-source-observer.json",
+      "allocatedBytes": 2195456,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-public-read-aot-observer.json",
+      "allocatedBytes": 2187264,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-public-read-program-observer.json",
+      "allocatedBytes": 2183168,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-provider-rollback-persist-source-20261021T-v4.json",
+      "allocatedBytes": 2052096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-v13-report-score.json",
+      "allocatedBytes": 2048000,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-aarch64-startup-v4.stdout",
+      "allocatedBytes": 2043904,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-v13-diag-output.txt",
+      "allocatedBytes": 2039808,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-provider-rollback-persist-source-20261021T-v3.json",
+      "allocatedBytes": 2039808,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-aarch64-startup-diagnostic.stdout",
+      "allocatedBytes": 2039808,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-aarch64-startup-v2.stdout",
+      "allocatedBytes": 2039808,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-aarch64-startup-v3.stdout",
+      "allocatedBytes": 2039808,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-v13-aot-score.json",
+      "allocatedBytes": 2035712,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-v13-program-score.json",
+      "allocatedBytes": 2019328,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-aarch64-report-score-v3.json",
+      "allocatedBytes": 1773568,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-pzdW7m",
+      "allocatedBytes": 1564672,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vj-empty-concurrency.json",
+      "allocatedBytes": 1413120,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-unapproved-contract.json",
+      "allocatedBytes": 1413120,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-api-baseline.json",
+      "allocatedBytes": 1286144,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-aarch64-report-score-v4.json",
+      "allocatedBytes": 1245184,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-aarch64-report-score-v6.json",
+      "allocatedBytes": 1241088,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-ZL21lh",
+      "allocatedBytes": 1208320,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-PImPmf",
+      "allocatedBytes": 1196032,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-D0NaKD",
+      "allocatedBytes": 1196032,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-provider-rollback-persist-source-20261021T-v2.json",
+      "allocatedBytes": 1040384,
+      "directory": false
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vjblog-host-effects.S4S2xj",
+      "allocatedBytes": 937984,
+      "directory": true
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vjblog-host-effects.1MODUQ",
+      "allocatedBytes": 937984,
+      "directory": true
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vjblog-host-effects.r6jThI",
+      "allocatedBytes": 937984,
+      "directory": true
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vjblog-host-effects.KHfhpM",
+      "allocatedBytes": 937984,
+      "directory": true
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vjblog-host-effects.WEEBRP",
+      "allocatedBytes": 937984,
+      "directory": true
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vjblog-host-effects.eu3tkH",
+      "allocatedBytes": 937984,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vj-x86-trace-v4",
+      "allocatedBytes": 913408,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vj-x86-trace-v3",
+      "allocatedBytes": 913408,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vj-x86-trace",
+      "allocatedBytes": 897024,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vj-x86-trace-v5",
+      "allocatedBytes": 897024,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vj-aarch64-report-score-v2.json",
+      "allocatedBytes": 888832,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-aot-post-edit-steady-c1-rerun-20261021.json",
+      "allocatedBytes": 708608,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-source-post-edit-20261021.json",
+      "allocatedBytes": 708608,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-aot-post-edit-20261021.json",
+      "allocatedBytes": 704512,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-source-category-edit-20261021.json",
+      "allocatedBytes": 696320,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-aot-category-edit-20261021.json",
+      "allocatedBytes": 692224,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-source-admin-read-promoted-20261021.json",
+      "allocatedBytes": 679936,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-aot-admin-read-promoted-20261021.json",
+      "allocatedBytes": 675840,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-source-admin-read-20261021.json",
+      "allocatedBytes": 671744,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-aot-admin-read-20261021.json",
+      "allocatedBytes": 667648,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-source-public-read-20261021.json",
+      "allocatedBytes": 663552,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-program-artifact-public-read-20261021.json",
+      "allocatedBytes": 659456,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-aot-public-read-20261021.json",
+      "allocatedBytes": 659456,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-x86-source-vjonly.json",
+      "allocatedBytes": 614400,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-post-edit-program-diagnostic.json",
+      "allocatedBytes": 421888,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-post-edit-program-diagnostic.out",
+      "allocatedBytes": 417792,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-wTpIdA",
+      "allocatedBytes": 376832,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-post-edit-capacity-default.stdout",
+      "allocatedBytes": 331776,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-aot-diag-1792602324",
+      "allocatedBytes": 311296,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-2FUcQz",
+      "allocatedBytes": 266240,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-hBrLoq",
+      "allocatedBytes": 225280,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-JaSC1M",
+      "allocatedBytes": 167936,
+      "directory": true
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vjblog-jwt-http.9ZH8rG",
+      "allocatedBytes": 167936,
+      "directory": true
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vjblog-jwt-http.VqspwP",
+      "allocatedBytes": 167936,
+      "directory": true
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vjblog-jwt-http.RdxRZC",
+      "allocatedBytes": 167936,
+      "directory": true
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vjblog-jwt-http.A5oz5X",
+      "allocatedBytes": 167936,
+      "directory": true
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vjblog-jwt-http.mp3LC5",
+      "allocatedBytes": 167936,
+      "directory": true
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vjblog-jwt-http.LMsz1r",
+      "allocatedBytes": 167936,
+      "directory": true
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vjblog-jwt-http.cqMuMo",
+      "allocatedBytes": 167936,
+      "directory": true
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vjblog-jwt-http.767NA5",
+      "allocatedBytes": 167936,
+      "directory": true
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vjblog-jwt-http.5DAnR2",
+      "allocatedBytes": 167936,
+      "directory": true
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vjblog-jwt-http.6AIkQZ",
+      "allocatedBytes": 167936,
+      "directory": true
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vjblog-jwt-http.MwTacg",
+      "allocatedBytes": 167936,
+      "directory": true
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vjblog-jwt-http.JQuEaQ",
+      "allocatedBytes": 167936,
+      "directory": true
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vjblog-jwt-http.bnWT8d",
+      "allocatedBytes": 167936,
+      "directory": true
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vjblog-jwt-http.mFQMpp",
+      "allocatedBytes": 167936,
+      "directory": true
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vjblog-jwt-http.5Rom3b",
+      "allocatedBytes": 167936,
+      "directory": true
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vjblog-jwt-http.q0iNot",
+      "allocatedBytes": 167936,
+      "directory": true
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vjblog-jwt-http.pEWUJS",
+      "allocatedBytes": 167936,
+      "directory": true
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vjblog-jwt-http.jjsz3F",
+      "allocatedBytes": 167936,
+      "directory": true
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vjblog-jwt-http.DgI1R6",
+      "allocatedBytes": 167936,
+      "directory": true
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vjblog-jwt-http.6FN9g5",
+      "allocatedBytes": 167936,
+      "directory": true
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vjblog-jwt-http.LiogwD",
+      "allocatedBytes": 167936,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-RA7fZE",
+      "allocatedBytes": 159744,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-JYsvPX",
+      "allocatedBytes": 159744,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-readiness-probe-2",
+      "allocatedBytes": 159744,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-crash.VUljs8",
+      "allocatedBytes": 159744,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-crash.lYK442",
+      "allocatedBytes": 159744,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-fvkF4w",
+      "allocatedBytes": 159744,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-crash.cW16o3",
+      "allocatedBytes": 159744,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-live-ready-probe",
+      "allocatedBytes": 159744,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-5XREpe",
+      "allocatedBytes": 159744,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-J8LFm9",
+      "allocatedBytes": 159744,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-PGyzPT",
+      "allocatedBytes": 159744,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vj-xrun",
+      "allocatedBytes": 159744,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-ndVxz3",
+      "allocatedBytes": 159744,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-pCTP9y",
+      "allocatedBytes": 159744,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-XhZX8N",
+      "allocatedBytes": 159744,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-gblPpw",
+      "allocatedBytes": 159744,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-RxIqy3",
+      "allocatedBytes": 159744,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-1iL0vr",
+      "allocatedBytes": 159744,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-pjDEzs",
+      "allocatedBytes": 159744,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-XtwyUc",
+      "allocatedBytes": 159744,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-benchmark-sPkxhK",
+      "allocatedBytes": 159744,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vj_2026-10-19_185156_byxE.sample.txt",
+      "allocatedBytes": 114688,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj_2026-10-19_183938_VdCD.sample.txt",
+      "allocatedBytes": 110592,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj_metrics_validated.json",
+      "allocatedBytes": 94208,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-aarch64-benchmark-v3.stdout",
+      "allocatedBytes": 77824,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog.diff",
+      "allocatedBytes": 77824,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/zig_2026-10-21_180301_JFfu.sample.txt",
+      "allocatedBytes": 73728,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-provenance-current.json",
+      "allocatedBytes": 73728,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/zig_2026-10-20_141227_N0LY.sample.txt",
+      "allocatedBytes": 73728,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/zig_2026-10-20_205217_lUo4.sample.txt",
+      "allocatedBytes": 73728,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-v198-provenance.json",
+      "allocatedBytes": 73728,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-v197-provenance.json",
+      "allocatedBytes": 73728,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-v199-provenance.json",
+      "allocatedBytes": 73728,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/zig_2026-10-20_205221_ZYOc.sample.txt",
+      "allocatedBytes": 73728,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-v193-provenance.json",
+      "allocatedBytes": 69632,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-v194-provenance.json",
+      "allocatedBytes": 69632,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-progress-provenance-v192.json",
+      "allocatedBytes": 69632,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-v195-provenance.json",
+      "allocatedBytes": 69632,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-progress-provenance-v190.json",
+      "allocatedBytes": 69632,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-progress-provenance-v191.json",
+      "allocatedBytes": 69632,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-v196-provenance.json",
+      "allocatedBytes": 69632,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-progress-provenance-v182.json",
+      "allocatedBytes": 65536,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-progress-provenance-v180b.json",
+      "allocatedBytes": 65536,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-progress-provenance-v183.json",
+      "allocatedBytes": 65536,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-progress-provenance-v184.json",
+      "allocatedBytes": 65536,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-progress-provenance-v188.json",
+      "allocatedBytes": 65536,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-progress-provenance-v189.json",
+      "allocatedBytes": 65536,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-progress-provenance-v185.json",
+      "allocatedBytes": 65536,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-progress-provenance-v186.json",
+      "allocatedBytes": 65536,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-progress-provenance-v187.json",
+      "allocatedBytes": 65536,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-progress-provenance-v180.json",
+      "allocatedBytes": 65536,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-progress-provenance-v179.json",
+      "allocatedBytes": 65536,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-progress-provenance-v181.json",
+      "allocatedBytes": 65536,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-provider-rollback-persist-source-20261021T-v4.stdout",
+      "allocatedBytes": 61440,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-provider-wal-source-20261021T-v1.stdout",
+      "allocatedBytes": 61440,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-provider-rollback-persist-source-20261021T-v3.stdout",
+      "allocatedBytes": 61440,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-provider-rollback-persist-source-20261021T-v5.stdout",
+      "allocatedBytes": 61440,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-aarch64-benchmark-v4.stdout",
+      "allocatedBytes": 40960,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-v13-aot.txt",
+      "allocatedBytes": 40960,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-crypto-stub",
+      "allocatedBytes": 40960,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vj-aarch64-benchmark-v6.stdout",
+      "allocatedBytes": 40960,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-aarch64-benchmark-v2.stdout",
+      "allocatedBytes": 40960,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-provider-rollback-persist-source-smoke-20261021T-fixed.json",
+      "allocatedBytes": 40960,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-v13-program.txt",
+      "allocatedBytes": 40960,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-aarch64-source-cache.stdout",
+      "allocatedBytes": 40960,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-v13-benchmark-output.txt",
+      "allocatedBytes": 40960,
+      "directory": false
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vjPackReloadVj4go7",
+      "allocatedBytes": 36864,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vj_status_current",
+      "allocatedBytes": 32768,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-fake-crypto",
+      "allocatedBytes": 28672,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vj-progress-current.json",
+      "allocatedBytes": 28672,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-aarch64-benchmark-v5.stdout",
+      "allocatedBytes": 28672,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-provider-rollback-persist-source-smoke-20261021T.json",
+      "allocatedBytes": 28672,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj_nominal_board.py",
+      "allocatedBytes": 20480,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-post-edit-program-c64-rerun.out",
+      "allocatedBytes": 20480,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-post-edit-source-c64-rerun.out",
+      "allocatedBytes": 20480,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-post-edit-program-sync.out",
+      "allocatedBytes": 20480,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-provider-node-persist-smoke-20261021T-fixed.json",
+      "allocatedBytes": 20480,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj_component_product_test.log",
+      "allocatedBytes": 16384,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-aarch64-benchmark.stdout",
+      "allocatedBytes": 16384,
+      "directory": false
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vjPackTransactionOWBU3q",
+      "allocatedBytes": 16384,
+      "directory": true
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vjPackTransactionYAZ5Kl",
+      "allocatedBytes": 16384,
+      "directory": true
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vjPackTransactionnwIJF8",
+      "allocatedBytes": 16384,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vj_host.log",
+      "allocatedBytes": 12288,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj_validation_sequence.log",
+      "allocatedBytes": 12288,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj_host_prereq_check.log",
+      "allocatedBytes": 12288,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjbench-499.out",
+      "allocatedBytes": 12288,
+      "directory": false
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vjPackTransaction9Bb84L",
+      "allocatedBytes": 12288,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vj_lifecycle_validated.json",
+      "allocatedBytes": 8192,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-goal-current.txt",
+      "allocatedBytes": 8192,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj_api_worker_matrix2.py",
+      "allocatedBytes": 8192,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-provider-rollback-persist-source-20261021T.json",
+      "allocatedBytes": 8192,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj_api_worker_matrix3.py",
+      "allocatedBytes": 8192,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj_upload_cancel_probe.py",
+      "allocatedBytes": 8192,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj_goal_current.md",
+      "allocatedBytes": 8192,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj_api_worker_integration_dev2.py",
+      "allocatedBytes": 8192,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-score.json",
+      "allocatedBytes": 8192,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj_upload_cancel_late_2s_probe.py",
+      "allocatedBytes": 8192,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj_api_worker_integration_long2.py",
+      "allocatedBytes": 8192,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-vj-only-source-20261020.json",
+      "allocatedBytes": 8192,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj_upload_cancel_late_probe.py",
+      "allocatedBytes": 8192,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj_api_worker_integration_dev.py",
+      "allocatedBytes": 8192,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-provider-node-persist-smoke-20261021T.json",
+      "allocatedBytes": 8192,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj_gc_fixture_revision.py",
+      "allocatedBytes": 8192,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-goal-objective-current.md",
+      "allocatedBytes": 8192,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj_api_worker_integration_long.py",
+      "allocatedBytes": 8192,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj_api_worker_matrix.py",
+      "allocatedBytes": 8192,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj_candidate.log",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj_body_image_compile.cpp",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj_latency_diagnose.mjs",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vja.err",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj_checked_storage_link_syntax.cpp",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj_frames_compile.cpp",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-schema-wrapper-aarch64-v10-20261023.sh",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-post-edit-capacity-default.stderr",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj_commit_intrinsic.vj",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-schema-wrapper-aarch64-v13-20261023.sh",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjp.out",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-aarch64-hello-after.txt",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjbench-499.err",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-schema-wrapper-aarch64-20261023.sh",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-schema-wrapper-aarch64-v11-20261023.sh",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-aarch64-help.txt",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-npm-package-current.log",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj_phase_report_current5.json",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vji.out",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjbuild.out",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj_cfg_compile.cpp",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjbench-500.err",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj_bundle_layout.log",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-complete-gate-current.json",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj_phase_report_current4.json",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj_api_worker_integration.py",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjpb.out",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj_phase_report_current3.json",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj_gc_validated.json",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjbench-500.out",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-schema-wrapper-20261023.sh",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-schema-wrapper-x86-20261023.sh",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-aarch64-hello.txt",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj_body_test_compile.cpp",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-schema-wrapper-aarch64-v12-20261023.sh",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj_seal_resume.py",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-x86-v2-smoke.txt",
+      "allocatedBytes": 4096,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjp.err",
+      "allocatedBytes": 0,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-native239.log",
+      "allocatedBytes": 0,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-readiness-probe",
+      "allocatedBytes": 0,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vj_candidate_bundle_check.log",
+      "allocatedBytes": 0,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-x86-debug.txt",
+      "allocatedBytes": 0,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vja.out",
+      "allocatedBytes": 0,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-aot-diag-1792602320",
+      "allocatedBytes": 0,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vj_guarded_build.log",
+      "allocatedBytes": 0,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjp-run.out",
+      "allocatedBytes": 0,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-current-source-admin-read-promoted-20261021.log",
+      "allocatedBytes": 0,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vj-aot-diag-1792602317",
+      "allocatedBytes": 0,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjdbdiag.2891.out",
+      "allocatedBytes": 0,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjpb.err",
+      "allocatedBytes": 0,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjdbdiag.2891.err",
+      "allocatedBytes": 0,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjblog-crash.F26jj6",
+      "allocatedBytes": 0,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vjblog-crash.7uBLem",
+      "allocatedBytes": 0,
+      "directory": true
+    },
+    {
+      "path": "/private/tmp/vji.err",
+      "allocatedBytes": 0,
+      "directory": false
+    },
+    {
+      "path": "/private/tmp/vjp-run.err",
+      "allocatedBytes": 0,
+      "directory": false
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vjblog-component-mutation-promotion.TKakZT",
+      "allocatedBytes": 0,
+      "directory": true
+    },
+    {
+      "path": "/var/folders/7p/rxktcmr94ksd6j4qzllwbwkr0000gn/T/vj-build-9f0c09b6b2b0a6e9.lock",
+      "allocatedBytes": 0,
+      "directory": false
+    }
+  ],
+  "zigEnvironment": ".{\n    .zig_exe = \"/opt/homebrew/Cellar/zig/0.16.0_1/bin/zig\",\n    .lib_dir = \"/opt/homebrew/Cellar/zig/0.16.0_1/lib/zig\",\n    .std_dir = \"/opt/homebrew/Cellar/zig/0.16.0_1/lib/zig/std\",\n    .global_cache_dir = \"/Users/linkworld01/.cache/zig\",\n    .version = \"0.16.0\",\n    .target = \"aarch64-macos.27.0.1...27.0.1-none\",\n    .env = .{\n        .ZIG_GLOBAL_CACHE_DIR = null,\n        .ZIG_LOCAL_CACHE_DIR = null,\n        .ZIG_LIB_DIR = null,\n        .ZIG_LIBC = null,\n        .ZIG_BUILD_RUNNER = null,\n        .ZIG_BUILD_ERROR_STYLE = null,\n        .ZIG_BUILD_MULTILINE_ERRORS = null,\n        .ZIG_VERBOSE_LINK = null,\n        .ZIG_VERBOSE_CC = null,\n        .ZIG_DEBUG_CMD = null,\n        .ZIG_IS_DETECTING_LIBC_PATHS = null,\n        .ZIG_IS_TRYING_TO_NOT_CALL_ITSELF = null,\n        .NIX_CFLAGS_COMPILE = null,\n        .NIX_CFLAGS_LINK = null,\n        .NIX_LDFLAGS = null,\n        .C_INCLUDE_PATH = null,\n        .CPLUS_INCLUDE_PATH = null,\n        .LIBRARY_PATH = null,\n        .CC = null,\n        .NO_COLOR = \"1\",\n        .CLICOLOR_FORCE = null,\n        .XDG_CACHE_HOME = null,\n        .LOCALAPPDATA = null,\n        .HOME = \"/Users/linkworld01\",\n        .PROGRAMDATA = null,\n        .HOMEBREW_PREFIX = null,\n    },\n}\n",
+  "dockerUsage": "Images space usage:\n\nREPOSITORY               TAG                     IMAGE ID       CREATED        SIZE      SHARED SIZE   UNIQUE SIZE   CONTAINERS\nvj-llvm-builder          20261022-amd64-direct   2d9c506f93a5   5 hours ago    1.8GB     117.4MB       1.679GB       0\nvj-llvm-builder          20261022-direct         34304e8fc7d9   6 hours ago    1.94GB    1.92GB        20.44MB       0\nvj-llvm-builder          20261022-native         0beca476d965   6 hours ago    1.92GB    1.92GB        47.74kB       0\nvj-llvm-builder          20261022-cmake          14fe441b544f   6 hours ago    1.88GB    1.876GB       35.09kB       0\nvj-llvm-builder          20261022                b9a82a3fd2c4   6 hours ago    1.57GB    1.574GB       22.44kB       0\nnode                     22-bookworm             69a5713e7f49   14 hours ago   3.27GB    1.346GB       1.925GB       0\nubuntu                   24.04                   68ee22004a91   2 weeks ago    261MB     256.8MB       3.884MB       0\nvj-network-b00-linux     2026-09-02              401727a7ec25   7 weeks ago    3.07GB    0B            3.065GB       0\n<none>                   <none>                  8a34c4ab3ea2   8 weeks ago    1.63GB    0B            1.631GB       0\nwantcat/trendradar       latest                  de396d242c10   4 months ago   576MB     0B            575.6MB       1\nwantcat/trendradar-mcp   latest                  92eabda02022   4 months ago   549MB     0B            548.8MB       1\nnode                     24-bookworm             7b559cf7f77d   56 years ago   1.65GB    1.346GB       300.8MB       0\n\nContainers space usage:\n\nCONTAINER ID   IMAGE                           COMMAND                   LOCAL VOLUMES   SIZE      CREATED        STATUS                     NAMES\nf33d022dca5a   wantcat/trendradar:latest       \"/entrypoint.sh\"          0               31.5MB    2 months ago   Exited (0) 6 weeks ago     trendradar\n1dd275330eb0   wantcat/trendradar-mcp:latest   \"/bin/sh -c 'sh -c \\\"\u2026\"   0               36.2MB    2 months ago   Exited (137) 6 weeks ago   trendradar-mcp\n\nLocal Volumes space usage:\n\nVOLUME NAME                                                        LINKS     SIZE\nvj-workflow-erpnext_redis-queue-data                               0         353.2kB\n39c2f3fb22bc6548386919bc83a0dbc1f320add5e3c6dce7de6185a626be8ee7   0         1.057MB\n3a0413e611190260261d937c5d034dde19c3a9cc35c0982f1102254050cac1cf   0         100.1kB\n3c9e58a86e0b009f2661320bb9382b346c6882b92df354a9e01621e22ef9584d   0         1.055MB\n8910a71e5153f5e325ab3166d98976cf5e103c41bffbbd1e39aa2b90d24ec9bd   0         1.057MB\nafe3808a5bfe5af14d3a2182b4348ea59abad600a7e16b364d80b34c8ecce928   0         341.8kB\nbd40c8cd4d4942720089b1aa243abfc898fea665d9823f08dc9e73d97db221f3   0         1.055MB\ne0741fefec701bce7ef6cabc6668da1a141b6e3d3f9217309ae923030b0c3b4a   0         1.057MB\ne72cc4360e81002162d3ea961a12392413480c922e8f8de0c86862531e7c4fed   0         284.2kB\n37f50ee825e78243dd9cb9cc6e5028219a13b85966fed53a2bc041d14e9df27d   0         1.056MB\n41891c0126b26c5297988a66fb3a62ee7e4176113d64ddcf8bc876041a133951   0         1.056MB\n9a7961d3c4d99bdf43e1577103844e0a8663c994b1aca8f23874d1c2579b461a   0         310.2MB\nb69835f8e1012ce83bf9a57e06dc20cd281cbed0a12e4a90edc48dfa18818734   0         1.056MB\ncc0332eb35b339393564d191e97bc2f6a698d72a27919cd09504e7f01f50a301   0         284.2kB\nd8f6ff50e802d939619630cf7ba9fae17db3242042ce81ab2034460b32c2ebc5   0         1.056MB\nff11aedd58aa534365836db544a06d6052b5858244d99e67babb2ea8a8cd3083   0         1.056MB\nvj-workflow-erpnext_logs                                           0         750.5kB\n1f224c711c404e9d392e0e336969a898bd166e090271f6a6780af781204e060d   0         1.057MB\n55f653031631f36c9c0cbddbeb7cca792b9993a65a2f33d165c828ea0e705753   0         1.057MB\ndd61b5318d8be164e10dca2c790e0b054da3942104021c574cfc9a7080865635   0         1.057MB\nfb21a34850a1bb9e3ff74e298bd0aac76e6e0ce8fe9611f5d9e65d0ead7a7351   0         1.048MB\n15a05e340de05ae02bbd19987effcc8a388faa6a53c8786d8ac341936f6df6df   0         1.055MB\n290f893995cf8fe2630bbd0b5b53ebe41f69d2240493fdd3c0ac15f9e71d54f7   0         1.056MB\n406d6e5a56c6685b298cf7bc45b021ed08f9ed6ca5fa4c4f7acf9af8ca96a1ab   0         1.057MB\n449d79b1afcff49ce7ea9d26a3e6ccba8bc5714a762ef19c84d3f1e90cd43c24   0         1.055MB\n55c8fe3a0245effe9821a3b238c505af2bf2bc4e669665d3376d9890ca8f61c9   0         1.056MB\nbd258651bb41a0959958afd7a9edd2e6d1e3cf0c146bc6944a3e0880ff3d3eea   0         1.055MB\nlw-release-ops_miniodata                                           0         1.646GB\n03441a552e594fb62097a36af8a520c3efd882a8b80ae3f9b24227444b587f10   0         284.2kB\n76cfefb117e80bce6a228d360025bff39adddb975f8d0647cd2cb7c224c5f9a8   0         1.055MB\n8011ef69a88d11690d1e70b90d6d607d0c91580d7167bad6c612df91ebb15954   0         1.055MB\nf1df08060ec31cf6c4f32f35480994e7e13bbe9b99b80d37c7cf1cbe9d59bb86   0         324.4MB\n298658db1adb76959596d5bc74c9cc17a4cdbaaffd338d4de7b91f4edf3f96d3   0         1.057MB\n53be3d5a639f858a2d9a006265559b7eba4e7dacda8523c8069a46118ba4e27f   0         1.055MB\n69147dd4c63c5ede1216fec1d5876aba67aad4a71e6b5a54323094e12ae30af5   0         1.057MB\n6e71a0997a6a02881badb89d7e189c6cf9336e5e1474d1bcfeaa1c5b7fbda07d   0         83.18kB\n9de8fc8ffa705599c394780632cd280ad34683b0e8d76e9fc89e90985a7ef577   0         1.055MB\nd192f24cc4094bd4ad19ce8966d9e33a39c0de364e3e99ba36ac0f4958793c55   0         1.057MB\nedaee7e4ee07a17bf596a6772dbc3e80b038a63e4560b54ad9a6f5aa94142b48   0         1.056MB\nf637e2a2a03d43edc9105ca43a493feca56745cb7e4af3b5415b6bc1b45b5868   0         93B\n44cc036145ea7d80f2cda552164cddde481aa00350a559af9c38a0b04c36abbe   0         1.056MB\n81a2e93bf72c433748bbe7ee2e5db962752780a638a1c07a8ced4cc4c4e70175   0         297.5kB\na10865e60975f2b37acf1662b37653411779562861e089380fc0efbfecc1c002   0         1.057MB\nc4ce1f88cfb7ccaf123ec8a723a2ea9d37551adc82115e9611edc48cb8923628   0         1.055MB\nlw-release-ops_pgdata                                              0         66.88MB\nvj-workflow-erpnext_db-data                                        0         271.7MB\nvj-workflow-erpnext_sites                                          0         701kB\n180d1566a742ab0b74b841b626df8087b32e802a00ddffdc0d0af16ae43c8f3e   0         1.056MB\n6ab6edad153ebeb1f09b38bfe44ea8a49f9b56627203859bf61d6c91ad7768bd   0         698.9kB\nd2e0225a08bba149f48f70c19e82c6f17ef42071090a72559c662cb02aa20b8d   0         1.057MB\n\nBuild cache usage: 5.311GB\n\nCACHE ID       CACHE TYPE     SIZE      CREATED       LAST USED     USAGE     SHARED\nq5fmlegxm3x4   regular        136MB     7 weeks ago   7 weeks ago   1         false\n4owoegjsxzr7   regular        72.9kB    7 weeks ago   7 weeks ago   1         false\ncbroh2wjpdnw   regular        197MB     7 weeks ago   7 weeks ago   1         false\n9824pr5pew43   regular        9.03MB    7 weeks ago   7 weeks ago   1         false\nlwb9nn6gzz6n   regular        107MB     7 weeks ago   7 weeks ago   1         true\nyax66q2xywrt   regular        2.27GB    7 weeks ago   7 weeks ago   1         true\nq19t8yjt300j   regular        194MB     7 weeks ago   7 weeks ago   1         false\nyjpkv7a07w7i   regular        8.29kB    7 weeks ago   7 weeks ago   1         false\njkdehdxsn52g   regular        488MB     7 weeks ago   7 weeks ago   2         true\nrrarx3dkbq07   regular        194MB     7 weeks ago   7 weeks ago   1         true\nrazowg2ldy5c   regular        8.29kB    7 weeks ago   7 weeks ago   1         true\njup2gd6guxi3   source.local   8.19kB    7 weeks ago   7 weeks ago   2         false\n3lxn8vszjutc   regular        20.9kB    7 weeks ago   7 weeks ago   2         false\nhu8i8u2vbhpo   regular        7.42MB    7 weeks ago   7 weeks ago   1         true\nf2t5iu2t10vs   source.local   4.1kB     7 weeks ago   7 weeks ago   2         false\nv839lh64pj6e   source.local   8.19kB    5 hours ago   5 hours ago   2         false\n3xmu8ui19liu   source.local   4.1kB     5 hours ago   5 hours ago   1         false\ntyn6xncoouqk   regular        29.8MB    5 hours ago   5 hours ago   1         true\n0oh5ehk6wwt0   regular        1.68GB    5 hours ago   5 hours ago   1         true\n",
+  "sharedRoots": [
+    {
+      "path": "/Users/linkworld01/.cache/zig",
+      "allocatedBytes": 795885568
+    },
+    {
+      "path": "/Users/linkworld01/.codex/vj-product-relocation",
+      "allocatedBytes": 220688384
+    },
+    {
+      "path": "/private/tmp/vj-zig-global-cache",
+      "exists": false
+    }
+  ]
+}

@@ -15,8 +15,12 @@ func passthrough(next: Handler) -> Handler {
     return (request: Request) => next(request);
 }
 
+func jsonHeaders() -> [Header] {
+    return [Header { name: "content-type", value: "application/json; charset=utf-8" }];
+}
+
 async func health(_request: Request, _parameters: [PathParameter]) -> Response {
-    return Response { status: 200, headers: [], body: "{\"status\":\"ok\"}" };
+    return Response { status: 200, headers: jsonHeaders(), body: "{\"status\":\"ok\"}" };
 }
 
 async func item(_request: Request, parameters: [PathParameter]) -> Response {
@@ -25,7 +29,7 @@ async func item(_request: Request, parameters: [PathParameter]) -> Response {
         JsonField { key: "id", value: JsonValue::String(id) },
         JsonField { key: "status", value: JsonValue::String("ok") },
     ]);
-    return Response { status: 200, headers: [], body: json.stringifyValue(payload) };
+    return Response { status: 200, headers: jsonHeaders(), body: json.stringifyValue(payload) };
 }
 
 async func echo(request: Request, _parameters: [PathParameter]) -> Response {
@@ -45,7 +49,7 @@ async func echo(request: Request, _parameters: [PathParameter]) -> Response {
         JsonField { key: "echo", value: JsonValue::String(name) },
         JsonField { key: "status", value: JsonValue::String("ok") },
     ]);
-    return Response { status: 200, headers: [], body: json.stringifyValue(payload) };
+    return Response { status: 200, headers: jsonHeaders(), body: json.stringifyValue(payload) };
 }
 
 func benchmarkPort() -> int {

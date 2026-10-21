@@ -4,6 +4,7 @@
 #include "vj/sqlite_storage_policy.hpp"
 
 #include <cstdint>
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <span>
@@ -24,8 +25,13 @@ struct SqliteError {
     SqliteFailurePhase phase = SqliteFailurePhase::Unknown;
 };
 struct SqliteStorageConfig {
+    static constexpr int default_busy_timeout_milliseconds = 5000;
     SqliteStorageProfile profile = SqliteStorageProfile::RollbackFull;
-    int busy_timeout_milliseconds = 100;
+    // Match the long-lived workflow/database owner budget.  A 100 ms default
+    // converted ordinary concurrent writes into SQLITE_BUSY failures before
+    // the shared writer queue could drain; cancellation still interrupts the
+    // cancellable busy handler immediately.
+    int busy_timeout_milliseconds = default_busy_timeout_milliseconds;
 };
 struct SqliteEffectiveStorage {
     bool ephemeral = false;
@@ -56,7 +62,20 @@ struct SqliteCleanupResult {
 // Connection methods serialize SQLite access. Results own every returned byte.
 // Pool leases and source capability ownership belong to the database service.
 class SqliteConnection final {
+    struct Impl;
 public:
+    // A lease-exclusive worker turn owns this scope. It must end before the
+    // lease can be retired/reused; only its detached atomic flag crosses threads.
+    // Both VM progress and native lock retries observe that same scoped flag.
+    class CancellationScope final {
+        std::shared_ptr<Impl> owner_;
+    public:
+        CancellationScope() = default;
+        CancellationScope(SqliteConnection& connection, const std::atomic<bool>* requested);
+        ~CancellationScope();
+        CancellationScope(const CancellationScope&) = delete;
+        CancellationScope& operator=(const CancellationScope&) = delete;
+    };
     class Query final {
     public:
         enum class Wait { Native, Yield };
@@ -108,7 +127,6 @@ public:
     // Used by the cleanup owner after accepted operations and rollback retire.
     SqliteCheckpointResult passive_checkpoint() noexcept;
 private:
-    struct Impl;
     std::unique_ptr<Query> start_query_locked(std::string_view sql,
         std::span<const SqliteValue> parameters, SqliteError& error,
         bool writer_authorized, bool& needs_writer);

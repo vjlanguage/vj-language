@@ -6,58 +6,26 @@
 #include "vj/checked_instance_type_view.hpp"
 #include <algorithm>
 #include <chrono>
-#include <type_traits>
 #include <unordered_set>
 
 namespace vj::engine::cpp {
 
-// Shared direct-CFG metadata discovery. Source pointers are borrowed only while
-// the enclosing checked source owner remains alive; no IDs are assigned here.
+// Discovery and CFG lowering consume the same immutable checked body. Source
+// identities remain generation provenance and are never dereferenced here.
 struct CheckedBodyDiscovery final {
     std::vector<const Type*> roots;
-    std::vector<const ASTLambdaExpr*> lambda_bodies;
+    struct Lambda final { CheckedLambdaIdentity body; std::size_t source_offset; };
+    std::vector<Lambda> lambda_bodies;
     std::vector<const Symbol*> bindings;
     std::unordered_map<uint32_t, const Type*> host_signatures;
     double summary_scan_elapsed_ms = 0.0;
     template <typename ExtraVisitor>
-    bool scan_summary(const CheckedBodySummary& summary, std::string& error,
+    bool scan_body(const CheckedTypedBody& body, std::string& error,
                       CheckedInstanceTypeView& types, ExtraVisitor&& extra) {
         const auto started = std::chrono::steady_clock::now();
         error.clear();
-        // A source-owned summary is the sealed semantic boundary.  Do not
-        // accept a partial statement index and silently fall back to an AST
-        // walk: that would reintroduce the duplicate lowering/discovery path
-        // this owner is meant to eliminate.
-        if (!summary.execution_structure_validated) {
-            if (summary.statements.size() != summary.control_flow.size() ||
-                summary.statement_keys.size() != summary.statements.size()) {
-                error = "direct source summary has an incomplete statement/control-flow index";
-                return false;
-            }
-            std::unordered_set<const ASTStmt*> seen_statements;
-            std::unordered_map<const ASTStmt*, std::uint32_t> next_child_ordinal;
-            seen_statements.reserve(summary.statements.size());
-            next_child_ordinal.reserve(summary.statements.size());
-            for (const auto& fact : summary.control_flow) {
-                if (!fact.statement || !summary.statement_keys.contains(fact.statement) ||
-                    !seen_statements.emplace(fact.statement).second ||
-                    (fact.parent && !summary.statement_keys.contains(fact.parent))) {
-                    error = "direct source summary contains an invalid statement/control-flow fact";
-                    return false;
-                }
-                auto& expected = next_child_ordinal[fact.parent];
-                if (fact.ordinal != expected++) {
-                    error = "direct source summary contains a non-contiguous statement ordinal";
-                    return false;
-                }
-            }
-            if (seen_statements.size() != summary.statements.size()) {
-                error = "direct source summary statement identities are not unique";
-                return false;
-            }
-        }
         std::unordered_set<const Type*> seen_roots;
-        seen_roots.reserve(summary.roots.size() + summary.host_signatures.size());
+        seen_roots.reserve(body.discovery_roots.size() + body.host_signatures.size());
         const bool identity_view = types.identity_view();
         const auto root = [&](const Type* source) {
             const auto* concrete = types.resolve(source);
@@ -67,9 +35,9 @@ struct CheckedBodyDiscovery final {
             }
             return true;
         };
-        for (const auto* type : summary.roots)
+        for (const auto* type : body.discovery_roots)
             if (!root(type)) return false;
-        for (const auto& [identity, signature] : summary.host_signatures) {
+        for (const auto& [identity, signature] : body.host_signatures) {
             const auto* contract = vj_compiler_host_contract(
                 static_cast<VJCompilerHostIdentity>(identity));
             if (!contract || !signature || signature->kind != TypeKind::TYPE_FUNCTION) {
@@ -83,39 +51,47 @@ struct CheckedBodyDiscovery final {
             }
             if (!root(signature)) return false;
         }
-        std::unordered_set<const ASTLambdaExpr*> known_lambdas;
-        known_lambdas.reserve(lambda_bodies.size() + summary.lambda_bodies.size());
-        for (const auto* lambda : lambda_bodies)
-            if (lambda) known_lambdas.insert(lambda);
-        for (const auto* lambda : summary.lambda_bodies) {
-            if (!lambda) continue;
-            if (known_lambdas.insert(lambda).second) lambda_bodies.push_back(lambda);
+        std::unordered_set<CheckedLambdaIdentity, CheckedLambdaIdentityHash> known_lambdas;
+        for (const auto& lambda : lambda_bodies) known_lambdas.insert(lambda.body);
+        std::unordered_set<std::uint32_t> current_lambdas;
+        for (const auto& lambda : body.discovery_lambdas) {
+            if (lambda.expression_index >= body.expressions.size() ||
+                lambda.expression_index >= body.expression_structure_indices.size() ||
+                body.expression_structure_indices[lambda.expression_index] >= body.expression_structures.size() ||
+                body.expression_structures[body.expression_structure_indices[lambda.expression_index]].kind != ASTExprType::EXPR_LAMBDA) {
+                error = "checked body lambda discovery lacks its indexed checked expression"; return false;
+            }
+            const CheckedLambdaIdentity identity{&body, lambda.expression_index};
+            if (!current_lambdas.insert(lambda.expression_index).second) {
+                error = "checked body lambda discovery repeats its indexed identity"; return false;
+            }
+            if (known_lambdas.insert(identity).second)
+                lambda_bodies.push_back({identity, lambda.source_offset});
         }
-        std::unordered_map<const ASTExpr*, const Symbol*> callable_targets;
-        callable_targets.reserve(summary.expression_structures.size());
-        for (const auto& structure : summary.expression_structures) {
-            if (structure.expression && structure.binding)
-                callable_targets.emplace(structure.expression, structure.binding);
-        }
-        for (const auto* use : summary.callable_uses) {
-            if (!use) continue;
-            const auto target = callable_targets.find(use);
-            if (target == callable_targets.end() || !target->second) {
-                error = "direct source summary callable use lacks an authenticated binding";
+        std::unordered_set<const Symbol*> known_bindings(bindings.begin(), bindings.end());
+        for (const auto* binding : body.discovery_bindings)
+            if (known_bindings.insert(binding).second) bindings.push_back(binding);
+        for (const auto identity : body.callable_expression_indices) {
+            if (identity >= body.expressions.size() || identity >= body.expression_structure_indices.size() ||
+                body.expression_structure_indices[identity] >= body.expression_structures.size()) {
+                error = "checked body callable discovery index is outside its expressions";
                 return false;
             }
-            if constexpr (std::is_invocable_v<ExtraVisitor, ASTExpr*, const Symbol*>) {
-                if (!extra(const_cast<ASTExpr*>(use), target->second)) return false;
-            } else if (!extra(const_cast<ASTExpr*>(use))) return false;
+            const auto& structure = body.expression_structures[body.expression_structure_indices[identity]];
+            if (!structure.binding) {
+                error = "checked body callable discovery lacks an authenticated binding";
+                return false;
+            }
+            if (!extra(identity, structure.binding)) return false;
         }
         summary_scan_elapsed_ms += std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - started).count();
         return error.empty() && !types.failed();
     }
-    bool scan_summary(const CheckedBodySummary& summary, std::string& error,
+    bool scan_body(const CheckedTypedBody& body, std::string& error,
                       CheckedInstanceTypeView& types) {
-        return scan_summary(summary, error, types,
-            [](ASTExpr*) { return true; });
+        return scan_body(body, error, types,
+            [](std::uint32_t, const Symbol*) { return true; });
     }
 };
 

@@ -5,10 +5,11 @@
 #include "vj/checked_typed_body.hpp"
 #include "vj/checked_compilation_graph.hpp"
 #include "vj/checked_type_graph.hpp"
+#include "vj/checked_callable_declaration.hpp"
+#include "vj/checked_body_materialization.hpp"
 #include "vj/checked_source_type.hpp"
 #include <cstring>
 #include <chrono>
-#include <filesystem>
 #include <optional>
 #include <mutex>
 #include <unordered_set>
@@ -55,6 +56,7 @@ public:
           error_(owned_error_.get()), profile_(profile) {}
     ~CheckedExecutionInstances() {
         functions.clear();
+        global_initializers.clear();
         if (arena_) { type_context_destroy(&context_); arena_destroy(arena_); }
     }
     CheckedExecutionInstances(const CheckedExecutionInstances&) = delete;
@@ -63,15 +65,24 @@ public:
     [[nodiscard]] const std::string& diagnostic() const noexcept { return *error_; }
 
     std::vector<std::unique_ptr<Function>> functions;
-    CheckedInstanceTypeView globals;
-    CheckedBodyDiscovery global_discovery;
+    struct GlobalInitializer final {
+        const Symbol* definition = nullptr;
+        CheckedInstanceTypeView types;
+        CheckedBodyDiscovery discovery;
+        std::shared_ptr<const CheckedTypedBody> body;
+    };
+    // Stable declaration owners; deferred jobs pin this collector. Callable
+    // metadata from different initializers never shares a mutable type view.
+    std::vector<std::unique_ptr<GlobalInitializer>> global_initializers;
+    [[nodiscard]] const auto& external_functions() const noexcept { return external_storage_; }
     uint32_t entry = 0;
 
     bool collect(std::span<const Symbol* const> definitions, const Symbol& root,
                  std::span<const Symbol* const> global_definitions,
                  const std::unordered_map<const Symbol*, std::uint32_t>* external = nullptr,
-                 bool include_all_functions = false) {
-        external_ = external;
+                 std::span<const Symbol* const> public_roots = {}) {
+        external_storage_ = external ? *external : std::unordered_map<const Symbol*, std::uint32_t>{};
+        external_ = external ? &external_storage_ : nullptr;
         entry_definition_ = &root;
         const auto definition_started = std::chrono::steady_clock::now();
         declarations_by_owner_.reserve(definitions.size());
@@ -96,76 +107,46 @@ public:
         const auto selected = intern(root, {}, nullptr);
         if (!selected) return false;
         entry = *selected;
-        if (include_all_functions) {
-            for (const auto* definition : definitions) {
-                if (!definition || definition->type->kind != TypeKind::TYPE_FUNCTION ||
-                    definition->type->as.function.type_param_count != 0) continue;
-                // The checked package format intentionally has no erased-value
-                // representation.  Do not let one dynamic stdlib helper make
-                // the entire aggregate unpublishable; it remains an explicit
-                // unresolved import until VJ gains a canonical Any layout.
-                if (contains_erased_type(definition->type)) continue;
-                if (!intern(*definition, {}, definition->type)) return false;
-            }
+        for (const auto* definition : public_roots) {
+            if (!definition || !definition->declaration || !definition->type ||
+                definition->type->kind != TypeKind::TYPE_FUNCTION ||
+                !definitions_.contains(definition->declaration) ||
+                definitions_.at(definition->declaration) != definition)
+                return fail("public execution root lacks its exact checked definition");
+            // Templates remain checked authority, not invented concrete bodies.
+            // A concrete use still goes through ordinary instance admission.
+            std::vector<const Type*> parameters;
+            if (!this->parameters(*definition, parameters)) return false;
+            if (!parameters.empty() || contains_erased_type(definition->type)) continue;
+            if (!intern(*definition, {}, definition->type)) return false;
         }
         emit("cpp.lowering.instances.intern", intern_started);
         const auto global_started = std::chrono::steady_clock::now();
+        global_initializers.reserve(global_definitions.size());
+        std::unordered_set<const ASTDecl*> global_declarations;
+        std::unordered_set<CheckedLambdaIdentity, CheckedLambdaIdentityHash> global_lambdas;
         for (const auto* global : global_definitions) {
             if (!global || !global->declaration || global->declaration->type != ASTDeclType::DECL_VARIABLE ||
+                global->declaration->as.var.checked_binding != global ||
                 !global->declaration->as.var.initializer ||
-                !scan(global_discovery, globals, nullptr, global)) return false;
+                !global_declarations.insert(global->declaration).second)
+                return fail("global initializer requires a unique canonical checked declaration");
+            auto initializer=std::make_unique<GlobalInitializer>();
+            initializer->definition=global;
+            const auto* analyzer = sources_ ? sources_->declaration_owner(global->declaration) : nullptr;
+            if (!analyzer) return fail("global initializer lacks its checked source owner");
+            const auto summary = analyzer->checked_global_summaries.find(global->declaration);
+            if (summary == analyzer->checked_global_summaries.end())
+                return fail("global initializer lacks its checked body summary");
+            initializer->body = CheckedTypedBody::seal_initializer(global->declaration, summary->second, error());
+            if (!initializer->body) return false;
+            if (!scan(initializer->discovery, initializer->types, nullptr, initializer->body)) return false;
+            for (const auto& lambda : initializer->discovery.lambda_bodies)
+                if (!lambda.body || !global_lambdas.insert(lambda.body).second)
+                    return fail("global lambda discovery repeats a checked declaration owner");
+            global_initializers.push_back(std::move(initializer));
         }
         emit("cpp.lowering.instances.global-scan", global_started);
-        const auto facts_started = std::chrono::steady_clock::now();
-        // Semantic publication already knows the exact fact cardinality for
-        // this immutable package. Reserve the owner indexes before ingesting
-        // them so admission does not repeatedly rehash the global call map or
-        // its per-owner vectors while lowering a large package.
-        std::size_t checked_call_fact_count = 0;
-        for (const auto& node : sources_->nodes())
-            if (node.analyzer) checked_call_fact_count += node.analyzer->checked_call_facts.size();
-        call_facts_.reserve(checked_call_fact_count);
-        call_facts_by_owner_.reserve(definitions_.size());
-        declarations_by_owner_.reserve(definitions_.size());
-        body_summaries_.reserve(definitions_.size());
-        for (const auto& node : sources_->nodes()) {
-            if (!node.analyzer) continue;
-            for (const auto& fact : node.analyzer->checked_call_facts) {
-                if (!fact.expression || !fact.target || !fact.signature) {
-                    return fail("checked callable fact is incomplete");
-                }
-                if (!fact.caller) continue;
-                if (!call_facts_.emplace(CallFactKey{fact.expression, fact.caller}, &fact).second) {
-                    return fail("checked callable fact is duplicated");
-                }
-                call_facts_by_owner_[fact.caller].push_back(&fact);
-            }
-            // Body facts are indexed by owner during semantic publication.
-            // Do not rescan every module's fact vector here; that was the
-            // repeated whole-program traversal this path is replacing.
-        }
-        if (sources_) {
-            for (const auto* definition : definitions) {
-                if (!definition || !definition->declaration) continue;
-                const auto* owner = &definition->declaration->as.func;
-                const auto* analyzer = sources_->declaration_owner(definition->declaration);
-                if (!analyzer) continue;
-                const auto summary = analyzer->checked_body_summaries.find(owner);
-                if (summary != analyzer->checked_body_summaries.end()) {
-                    body_summaries_.emplace(owner, summary->second);
-                    auto& index = body_structure_indices_[owner];
-                    index.reserve(summary->second.expression_structures.size());
-                    for (std::size_t structure = 0;
-                         structure < summary->second.expression_structures.size(); ++structure) {
-                        const auto* expression = summary->second.expression_structures[structure].expression;
-                        if (!expression || !index.emplace(expression, structure).second)
-                            return fail("checked body summary has duplicate expression structure identity");
-                    }
-                    continue;
-                }
-            }
-        }
-        emit("cpp.lowering.instances.call-fact-index", facts_started);
         // Reserving an ID precedes scanning, so finite recursive uses reuse it.
         const auto body_started = std::chrono::steady_clock::now();
         for (size_t cursor = 0; cursor < functions.size(); ++cursor) {
@@ -185,9 +166,8 @@ public:
             function.state = State::Ready;
         }
         emit("cpp.lowering.instances.body-scan", body_started);
-        // Typed body products are immutable semantic outputs, but sealing is
-        // an execution-product materialization step. Keep admission complete
-        // without eagerly allocating every function's execution indexes.
+        // Only reached bodies are sealed by discovery. Deferred lowering shares
+        // those immutable products instead of retaining semantic summaries.
         if (profile_.event || profile_.counter) {
             if (profile_.counter) {
                 profile_.counter(profile_.context, "cpp.lowering.instances.summary-body-functions",
@@ -197,10 +177,11 @@ public:
             for (const auto& function : functions) {
                 summary_scan_elapsed_ms += function->body_discovery.summary_scan_elapsed_ms;
             }
-            summary_scan_elapsed_ms += global_discovery.summary_scan_elapsed_ms;
+            for (const auto& initializer : global_initializers)
+                summary_scan_elapsed_ms += initializer->discovery.summary_scan_elapsed_ms;
             if (profile_.counter) {
-                profile_.counter(profile_.context, "cpp.lowering.instances.call-fact-count",
-                    static_cast<unsigned long long>(call_facts_.size()));
+                profile_.counter(profile_.context, "cpp.lowering.instances.checked-call-count",
+                    static_cast<unsigned long long>(checked_call_count_));
             }
             if (profile_.event) {
                 profile_.event(profile_.context, "cpp.lowering.instances.summary-scan-ms", summary_scan_elapsed_ms);
@@ -361,60 +342,27 @@ private:
         }
         return true;
     }
+    const CheckedCallableDeclaration* declaration(const Symbol& definition) {
+        if (!definition.declaration) {
+            fail("execution instance definition has no declaration"); return nullptr;
+        }
+        // Cache exact admitted bindings, not declaration-pointer lookalikes.
+        // Distinct registered aliases are admitted independently, preserving
+        // their canonical binder proof without imposing pointer-equal types.
+        if (const auto found = declarations_.find(&definition); found != declarations_.end()) {
+            if (found->second.signature() != definition.type) {
+                fail("execution instance aliases disagree on their admitted signature"); return nullptr;
+            }
+            return &found->second;
+        }
+        auto admitted = CheckedCallableDeclaration::admit(definition, sources_, error());
+        if (!admitted) return nullptr;
+        return &declarations_.emplace(&definition, std::move(*admitted)).first->second;
+    }
     bool parameters(const Symbol& definition, std::vector<const Type*>& output) {
-        if (!definition.declaration) return fail("execution instance definition has no declaration");
-        if (const auto cached = parameter_cache_.find(definition.declaration);
-            cached != parameter_cache_.end()) {
-            output.insert(output.end(), cached->second.begin(), cached->second.end());
-            return true;
-        }
-        const auto& function = definition.declaration->as.func;
-        const auto* owner = sources_ ? sources_->declaration_owner(definition.declaration) : nullptr;
-        const auto* record = owner ? owner->declarations.find(definition.declaration) : nullptr;
-        const bool external_aggregate_owner =
-            module_is_authenticated_executable_owner(definition.definition_owner);
-        if (sources_ && external_aggregate_owner && function.type_param_count != 0) {
-            return fail("installed aggregate function unexpectedly has generic parameters");
-        }
-        if (sources_ && !external_aggregate_owner &&
-            (!record || !record->signature_resolved || !record->body_checked)) {
-            std::string message = "execution instance definition lacks an admitted checked owner";
-            if (definition.name) { message += ": "; message += definition.name; }
-            message += " [declaration=" + std::to_string(reinterpret_cast<std::uintptr_t>(definition.declaration));
-            message += ", owner=" + std::to_string(reinterpret_cast<std::uintptr_t>(owner));
-            message += ", record=" + std::to_string(reinterpret_cast<std::uintptr_t>(record)) + "]";
-            if (definition.module_path) {
-                message += " module_path=";
-                message += definition.module_path;
-            }
-            if (definition.definition_owner && definition.definition_owner->resolved_path) {
-                message += " owner_path=";
-                message += definition.definition_owner->resolved_path;
-            }
-            return fail(std::move(message));
-        }
-        std::vector<const Type*> computed;
-        const auto append = [&](const ASTTypeParam* parameters, size_t count) {
-            if (count && (!owner || !parameters)) return fail("execution instance parameter owner is missing");
-            for (size_t index = 0; index < count; ++index) {
-                const auto* variable = owner->declarations.parameter_variable(&parameters[index]);
-                if (!variable || variable->kind != TypeKind::TYPE_VAR || variable->as.var.origin != variable)
-                    return fail("execution instance parameter lacks a canonical declaration identity");
-                computed.push_back(variable);
-            }
-            return true;
-        };
-        if (record && record->enclosing_declaration) {
-            const auto& parent = *record->enclosing_declaration;
-            if (parent.type == ASTDeclType::DECL_IMPL) {
-                if (!append(parent.as.impl.type_params, parent.as.impl.type_param_count)) return false;
-            } else if (parent.type == ASTDeclType::DECL_STRUCT) {
-                if (!append(parent.as.struct_decl.type_params, parent.as.struct_decl.type_param_count)) return false;
-            } else return fail("execution instance enclosing parameter owner is unsupported");
-        }
-        if (!append(function.type_params, function.type_param_count)) return false;
-        parameter_cache_.emplace(definition.declaration, computed);
-        output.insert(output.end(), computed.begin(), computed.end());
+        const auto* admitted = declaration(definition);
+        if (!admitted) return false;
+        output.insert(output.end(), admitted->parameters().begin(), admitted->parameters().end());
         return true;
     }
     std::optional<uint32_t> intern(const Symbol& reference,
@@ -445,7 +393,7 @@ private:
         if (instance->arguments.empty()) instance->types = std::make_unique<CheckedInstanceTypeView>();
         else {
             if (!context()) return {};
-            auto argument_graph = CheckedTypeGraph::capture_source(key.arguments, error());
+            auto argument_graph = CheckedTypeGraph::capture_source(key.arguments, error(),nullptr,nullptr,sources_);
             if (!argument_graph) return {};
             if (argument_graph->nodes().size() > (1U << 18) - argument_nodes_) {
                 fail("execution instance expansion exceeds the argument graph budget"); return {};
@@ -457,7 +405,9 @@ private:
         if (!instance->signature || instance->signature->kind != TypeKind::TYPE_FUNCTION) {
             fail("execution instance signature resolution failed"); return {};
         }
-        if (canonical->declaration->as.func.type_param_count) {
+        const auto* admitted = declaration(*canonical);
+        if (!admitted) return {};
+        if (admitted->own_count()) {
             if (!context()) return {};
             const auto& signature = instance->signature->as.function;
             auto* concrete = type_function(&context_, signature.param_types, signature.param_count,
@@ -476,34 +426,11 @@ private:
         functions.push_back(std::move(instance));
         return identity;
     }
-    void publish_reference_metadata(const ASTFuncDecl* owner, const ASTExpr* use,
-                                    const CheckedInstanceTypeView::FunctionReference& reference) {
-        const auto summary = body_summaries_.find(owner);
-        if (summary == body_summaries_.end() || !use) return;
-        const auto owner_index = body_structure_indices_.find(owner);
-        if (owner_index == body_structure_indices_.end()) return;
-        const auto structure_index = owner_index->second.find(use);
-        if (structure_index == owner_index->second.end()) {
-            fail("checked callable reference has no sealed expression structure");
-            return;
-        }
-        auto& structure = summary->second.expression_structures[structure_index->second];
-        if (structure.has_reference &&
-            (structure.reference_declaration != reference.declaration ||
-             structure.reference_identity != reference.identity ||
-             !type_equal(structure.reference_signature, reference.signature))) {
-            fail("checked callable reference metadata disagrees with its prior publication");
-            return;
-        }
-        structure.reference_declaration = reference.declaration;
-        structure.reference_identity = reference.identity;
-        structure.reference_signature = reference.signature;
-        structure.has_reference = true;
-    }
-    bool retain(CheckedInstanceTypeView& caller, const ASTExpr* use, const Symbol& target,
-                const ASTCallExpr* call, const ASTFuncDecl* owner) {
-        if (const auto* existing = caller.reference(use)) {
-            if (owner) publish_reference_metadata(owner, use, *existing);
+    bool retain(CheckedInstanceTypeView& caller, const CheckedTypedBody& body, std::uint32_t use, const Symbol& target,
+                const CheckedExpressionStructure* call) {
+        if (const auto* existing = caller.reference(body, use)) {
+            if (existing->declaration != target.declaration)
+                return fail("execution instance indexed reference disagrees with its discovery target");
             return true;
         }
         // The local definition table is the authoritative dispatch domain for
@@ -514,56 +441,17 @@ private:
             definitions_.find(target.declaration) != definitions_.end();
         if (external_ && !local_definition) {
             auto found = external_->find(&target);
-            if (found == external_->end()) {
-                for (auto candidate = external_->begin(); candidate != external_->end(); ++candidate)
-                    if (candidate->first && candidate->first->declaration == target.declaration) {
-                        found = candidate; break;
-                    }
-            }
-            if (found == external_->end() && target.name && target.definition_owner &&
-                target.definition_owner->resolved_path) {
-                for (auto candidate = external_->begin(); candidate != external_->end(); ++candidate) {
-                    const auto* symbol = candidate->first;
-                    if (!symbol || !symbol->name || !symbol->definition_owner ||
-                        !symbol->definition_owner->resolved_path) continue;
-                    if (std::strcmp(symbol->name, target.name) == 0 &&
-                        std::strcmp(symbol->definition_owner->resolved_path,
-                                    target.definition_owner->resolved_path) == 0) {
-                        found = candidate;
-                        break;
-                    }
-                }
-            }
-            // Installed semantic packs may carry the same stdlib module under
-            // a relocated absolute path. Match the authenticated module stem
-            // and callable name in that case; never fall back to a plain global
-            // name without an owner identity.
-            if (found == external_->end() && target.name && target.definition_owner &&
-                target.definition_owner->resolved_path) {
-                const auto target_stem = std::filesystem::path(
-                    target.definition_owner->resolved_path).stem().string();
-                for (auto candidate = external_->begin(); candidate != external_->end(); ++candidate) {
-                    const auto* symbol = candidate->first;
-                    if (!symbol || !symbol->name || !symbol->definition_owner ||
-                        !symbol->definition_owner->resolved_path ||
-                        std::strcmp(symbol->name, target.name) != 0) continue;
-                    const auto candidate_stem = std::filesystem::path(
-                        symbol->definition_owner->resolved_path).stem().string();
-                    if (!target_stem.empty() && target_stem == candidate_stem) {
-                        found = candidate;
-                        break;
-                    }
-                }
-            }
+            // Only the canonical provider registrar may publish aliases.
+            // Declaration pointers, names and relocated path stems are not
+            // executable ownership proofs.
             if (found != external_->end()) {
-                const auto signature = call ? caller.resolve(call->checked_signature) : caller.expression(use);
+                const auto signature = call ? caller.resolve(call->call_signature) : caller.expression_type(body, use);
                 if (!signature || found->second > UINT32_MAX - external_function_base)
                     return fail("external callable lacks a checked signature identity");
                 const CheckedInstanceTypeView::FunctionReference reference{
                     target.declaration, external_function_base + found->second, signature};
-                if (!caller.publish_reference(use, reference))
+                if (!caller.publish_reference(body, use, reference))
                     return fail("external callable reference publication failed");
-                if (owner) publish_reference_metadata(owner, use, reference);
                 return true;
             }
             if (target.name && target.name[0] != '\0') {
@@ -598,29 +486,31 @@ private:
             message += "]";
             return fail(std::move(message));
         }
-        const auto* signature = call ? caller.resolve(call->checked_signature) : caller.expression(use);
+        const auto* signature = call ? caller.resolve(call->call_signature) : caller.expression_type(body, use);
         if (!signature) return fail("execution instance callable use lacks a checked signature");
         std::vector<const Type*> keys;
         if (!parameters(target, keys)) return false;
         std::vector<CheckedInstanceTypeView::Argument> arguments;
-        const auto own_count = target.declaration->as.func.type_param_count;
+        const auto* admitted = declaration(target);
+        if (!admitted) return false;
+        const auto own_count = admitted->own_count();
         if (keys.size() < own_count) return fail("execution instance parameter vector is incomplete");
         const size_t parent_count = keys.size() - own_count;
+        if (call && call->call_instantiation.receiver_arguments.size() != parent_count)
+            return fail("execution instance receiver arguments disagree with their declaration ownership");
         if (!call && !keys.empty()) return fail("generic callable value lacks checked concrete arguments");
         for (size_t index = 0; index < parent_count; ++index) {
-            const auto* substitution = call->checked_receiver_substitution;
-            Type* replacement = nullptr;
-            if (substitution && substitution->parameter_variables && substitution->param_types)
-                for (size_t slot = 0; slot < substitution->count; ++slot)
-                    if (substitution->parameter_variables[slot] == keys[index]) replacement = substitution->param_types[slot];
+            const Type* replacement = nullptr;
+            for (const auto& argument : call->call_instantiation.receiver_arguments)
+                if (argument.parameter == keys[index]) replacement = argument.value;
             const auto* value = caller.resolve(replacement);
             if (!value) return fail("execution instance receiver lacks a checked parent argument");
             arguments.push_back({keys[index], const_cast<Type*>(value)});
         }
-        if (call && (call->checked_generic_argument_count != own_count ||
-            (own_count && !call->checked_generic_arguments))) return fail("execution instance call lacks ordered checked own arguments");
+        if (call && call->call_instantiation.own_arguments.size() != own_count)
+            return fail("execution instance call lacks ordered checked own arguments");
         for (size_t index = 0; index < own_count; ++index) {
-            const auto* value = caller.resolve(call->checked_generic_arguments[index]);
+            const auto* value = caller.resolve(call->call_instantiation.own_arguments[index]);
             if (!value) return fail("execution instance own argument resolution failed");
             arguments.push_back({keys[parent_count + index], const_cast<Type*>(value)});
         }
@@ -635,167 +525,66 @@ private:
         }
         const auto& function = *functions[*identity];
         const CheckedInstanceTypeView::FunctionReference reference{function.definition->declaration, *identity, function.signature};
-        if (!caller.publish_reference(use, reference)) return fail("execution instance reference publication failed");
-        if (owner) publish_reference_metadata(owner, use, reference);
-        const auto* callee = call ? call->callee : use;
-        if (!callee || !caller.publish_reference(callee, reference))
+        if (!caller.publish_reference(body, use, reference)) return fail("execution instance reference publication failed");
+        if (call && call->call_has_callee_operand &&
+            (call->operand_expression_indices.empty() ||
+             !caller.publish_reference(body, call->operand_expression_indices.front(), reference)))
             return fail("execution instance callable reference publication failed");
-        // A checked call is consumed through its reference by CFG lowering.
-        // Callable-use metadata is only needed for a function value that is
-        // not itself a call; publishing it for every call duplicated a large
-        // per-site hash-table write during source admission.
-        if (!call && !caller.publish_callable_use(callee, function.signature))
-            return fail("execution instance callable type publication failed");
         return true;
     }
     bool scan(CheckedBodyDiscovery& discovery, CheckedInstanceTypeView& caller,
-              const Symbol* definition, const Symbol* global) {
-        const bool external_aggregate_owner = definition &&
-            module_is_authenticated_executable_owner(definition->definition_owner);
-        const bool has_source_owner = definition && sources_ && definition->declaration &&
-            !external_aggregate_owner && sources_->declaration_owner(definition->declaration);
-        const auto retain_call_fact = [&](const CheckedCallFact& fact) {
-            if (!fact.expression || !fact.target || !fact.signature || !fact.caller ||
-                !definition || fact.caller != &definition->declaration->as.func ||
-                fact.target->kind != SYMBOL_FUNCTION || fact.target->compiler_host_identity)
-                return true;
-            const auto* call = fact.expression->type == ASTExprType::EXPR_CALL
-                ? &fact.expression->as.call : nullptr;
-            if (!call) return true;
-            // Source-owned call facts are published together with the
-            // instantiated AST call and deliberately share its immutable
-            // signature object.  Re-running structural type equality for
-            // every call site duplicated semantic validation during startup.
-            // A pointer mismatch is therefore a publication invariant failure
-            // on this path; legacy external facts retain the conservative
-            // structural check below.
-            if (fact.signature != call->checked_signature) {
-                const bool source_owned = has_source_owner;
-                if (source_owned || !type_equal(fact.signature, call->checked_signature)) {
-                    error() = "checked callable fact signature disagrees with the AST fact";
-                    return false;
-                }
+              const Symbol* definition, std::shared_ptr<const CheckedTypedBody> body) {
+        if (definition) {
+            // Installed concrete bodies already carry linked call authority.
+            if (module_is_authenticated_executable_owner(definition->definition_owner)) {
+                const auto* admitted = declaration(*definition);
+                if (!admitted) return false;
+                if (admitted->parameters().empty()) return true;
             }
+            body = typed_body_for(&definition->declaration->as.func, error());
+            if (!body) return false;
+            ++summary_body_functions_;
+        }
+        if (!body || !caller.bind_body(body))
+            return fail("execution instance owner lacks its unique retained checked body");
+        // Calls precede callable values: a direct callee shares its call's
+        // concrete identity and cannot be instantiated as a generic value.
+        for (std::uint32_t use = 0; use < body->expressions.size(); ++use) {
+            if (use >= body->expression_structure_indices.size() ||
+                body->expression_structure_indices[use] >= body->expression_structures.size())
+                return fail("execution instance expression lacks a checked structure identity");
+            const auto& structure = body->expression_structures[body->expression_structure_indices[use]];
+            if (structure.kind != ASTExprType::EXPR_CALL) continue;
+            if (!structure.call_instantiation.valid())
+                return fail("execution instance call lacks a complete checked instantiation");
+            if (structure.call_has_callee_operand &&
+                (structure.operand_expression_indices.empty() ||
+                 structure.operand_expression_indices.front() >= body->expressions.size()))
+                return fail("execution instance callee is outside its checked body");
+            if (!structure.call_target || structure.call_target->kind != SYMBOL_FUNCTION ||
+                structure.call_target->compiler_host_identity) continue;
+            if (!structure.call_signature)
+                return fail("execution instance call lacks a checked signature");
+            ++checked_call_count_;
             const auto started = std::chrono::steady_clock::now();
-            const bool retained = retain(caller, const_cast<ASTExpr*>(fact.expression), *fact.target, call,
-                definition ? &definition->declaration->as.func : nullptr);
+            const bool retained = retain(caller, *body, use, *structure.call_target, &structure);
             call_fact_retention_ms_ += std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - started).count();
-            if (retained) return true;
-            if (error().empty()) error() = "execution instance semantic call-fact collection failed";
-            error() = "execution instance call fact at source offset " +
-                std::to_string(fact.expression->location.offset) + ": " + error();
-            return false;
-        };
-        const auto retain_use = [&](ASTExpr* expression, const Symbol* authenticated_target = nullptr) {
-            // Function-body call edges were already authenticated and indexed
-            // during semantic checking. Do not rediscover them from syntax.
-            // Global initializer call edges use the same authenticated summary
-            // contract as function bodies.
-            const Symbol* target = authenticated_target;
-            const ASTCallExpr* call = nullptr;
-            if (!authenticated_target) {
-                switch (expression->type) {
-                    case ASTExprType::EXPR_CALL: {
-                        const auto fact = call_facts_.find(CallFactKey{
-                            expression, definition ? &definition->declaration->as.func : nullptr});
-                        if (fact == call_facts_.end() || !fact->second) {
-                            target = expression->as.call.checked_target;
-                        } else {
-                            target = fact->second->target;
-                        }
-                        call = &expression->as.call;
-                        if (fact != call_facts_.end() && fact->second &&
-                            fact->second->signature != call->checked_signature &&
-                            !type_equal(fact->second->signature, call->checked_signature)) {
-                            error() = "checked callable fact signature disagrees with the AST fact";
-                            return false;
-                        }
-                        break;
-                    }
-                    case ASTExprType::EXPR_IDENTIFIER: target = expression->as.identifier.checked_binding; break;
-                    case ASTExprType::EXPR_MEMBER: target = expression->as.member.checked_binding; break;
-                    case ASTExprType::EXPR_SCOPE_ACCESS: target = expression->as.scope.checked_binding; break;
-                    default: break;
-                }
-            }
-            if (!target || target->kind != SYMBOL_FUNCTION || target->compiler_host_identity)
-                return true;
-            if (retain(caller, expression, *target, call,
-                    definition ? &definition->declaration->as.func : nullptr)) return true;
-            if (error().empty()) error() = "execution instance reference collection failed";
-            error() = "execution instance use at source offset " + std::to_string(expression->location.offset) + ": " + error();
-            return false;
-        };
-        const Symbol* function_values[1] = {definition};
-        const std::span<const Symbol* const> functions = definition
-            ? std::span<const Symbol* const>(function_values, 1) : std::span<const Symbol* const>{};
-        if (definition && has_source_owner) {
-            const auto* owner = &definition->declaration->as.func;
-            if (const auto summary = body_summaries_.find(owner);
-                       summary != body_summaries_.end()) {
-                ++summary_body_functions_;
-                if (!discovery.scan_summary(summary->second, error(), caller, retain_use) ||
-                    caller.failed()) return false;
-            } else {
-                error() = "source owner lacks a complete checked body summary";
-                if (definition->name) { error() += ": "; error() += definition->name; }
+            if (!retained) {
+                if (error().empty()) error() = "execution instance checked call collection failed";
+                error() = "execution instance call fact at source offset " +
+                    std::to_string(structure.source_offset) + ": " + error();
                 return false;
             }
-        } else if (has_source_owner) {
-            const auto* body = definition->declaration->as.func.body;
-            const bool empty_body = !body ||
-                (body->type == ASTStmtType::STMT_BLOCK && body->as.block.count == 0);
-            if (!empty_body) {
-                error() = "checked body facts are missing for source function";
-                if (definition->name) {
-                    error() += ": ";
-                    error() += definition->name;
-                }
-                return false;
-            }
-        } else if (definition && !has_source_owner) {
-            // An installed aggregate or bytecode artifact is already an
-            // authenticated executable owner. Its call edges belong to the
-            // package certificate and linked tables; the declaration AST is
-            // only provenance and must never be rescanned here. Reopening it
-            // would recreate the old source admission path and could assign
-            // local execution identities to a dependency-owned body.
-            if (!external_aggregate_owner)
-                return fail("execution instance owner has no authenticated source or package body");
-            // No local call facts is valid for a package body whose
-            // executable table is already linked. Any required target
-            // identity is consumed from that table by the component linker,
-            // not discovered from source syntax.
-        } else {
-            if (!functions.empty())
-                return fail("source function discovery requires a complete typed body summary");
-            if (global) {
-                if (!sources_ || !global->declaration)
-                    return fail("source global has no checked compilation owner");
-                const auto* analyzer = sources_->declaration_owner(global->declaration);
-                const CheckedBodySummary* summary_product = nullptr;
-                if (analyzer) {
-                    const auto summary = analyzer->checked_global_summaries.find(global->declaration);
-                    if (summary != analyzer->checked_global_summaries.end())
-                        summary_product = &summary->second;
-                }
-                if (!summary_product || !summary_product->execution_structure_validated)
-                    return fail("source global lacks a complete checked initializer summary");
-                if (!discovery.scan_summary(*summary_product, error(), caller, retain_use) || caller.failed())
-                    return false;
-            }
         }
-        if (definition) {
-            const auto owner = &definition->declaration->as.func;
-            const auto indexed = call_facts_by_owner_.find(owner);
-            if (indexed != call_facts_by_owner_.end())
-                for (const auto* fact : indexed->second)
-                    if (fact && !retain_call_fact(*fact)) return false;
-        }
-        return true;
+        const auto retain_use = [&](std::uint32_t use, const Symbol* target) {
+            if (!target || target->kind != SYMBOL_FUNCTION || target->compiler_host_identity) return true;
+            return retain(caller, *body, use, *target, nullptr);
+        };
+        return discovery.scan_body(*body, error(), caller, retain_use) && !caller.failed();
     }
     const vj::semantic::CheckedCompilationGraph* sources_;
+    std::unordered_map<const Symbol*, std::uint32_t> external_storage_;
     const std::unordered_map<const Symbol*, std::uint32_t>* external_ = nullptr;
     std::shared_ptr<std::string> owned_error_;
     std::string* error_;
@@ -803,74 +592,29 @@ private:
     std::unordered_map<const ASTDecl*, const Symbol*> definitions_;
     std::unordered_map<const ASTFuncDecl*, const ASTDecl*> declarations_by_owner_;
     std::unordered_map<Key, uint32_t, Hash, Equal> identities_;
-    struct CallFactKey final {
-        const ASTExpr* expression;
-        const ASTFuncDecl* caller;
-        bool operator==(const CallFactKey& other) const noexcept {
-            return expression == other.expression && caller == other.caller;
-        }
-    };
-    struct CallFactKeyHash final {
-        std::size_t operator()(const CallFactKey& key) const noexcept {
-            return std::hash<const void*>{}(key.expression) ^
-                (std::hash<const void*>{}(key.caller) << 1);
-        }
-    };
-    std::unordered_map<CallFactKey, const CheckedCallFact*, CallFactKeyHash> call_facts_;
-    std::unordered_map<const ASTFuncDecl*, std::vector<const CheckedCallFact*>> call_facts_by_owner_;
-    std::unordered_map<const ASTDecl*, std::vector<const Type*>> parameter_cache_;
-    std::unordered_map<const ASTFuncDecl*, CheckedBodySummary> body_summaries_;
-    std::unordered_map<const ASTFuncDecl*,
-        std::unordered_map<const ASTExpr*, std::size_t>> body_structure_indices_;
+    std::unordered_map<const Symbol*, CheckedCallableDeclaration> declarations_;
     const Symbol* entry_definition_ = nullptr;
     Arena* arena_ = nullptr;
     TypeContext context_{};
     size_t argument_nodes_ = 0;
     size_t summary_body_functions_ = 0;
+    size_t checked_call_count_ = 0;
     double call_fact_retention_ms_ = 0.0;
 
 public:
     [[nodiscard]] bool has_complete_body_product(const ASTFuncDecl* owner) const noexcept {
-        if (!owner) return false;
-        const auto found = body_summaries_.find(owner);
-        if (found == body_summaries_.end()) return false;
-        const auto& summary = found->second;
-        // Presence of a summary is only an index existence check.  Deferred
-        // lowering is an execution boundary and may proceed only from the
-        // semantic owner's positive certificate.  In particular, never let a
-        // partially visited body fall through to AST discovery and turn a
-        // missing fact into executable state.
-        if (!summary.execution_structure_validated ||
-            summary.statements.size() != summary.statement_structures.size() ||
-            summary.statements.size() != summary.statement_keys.size() ||
-            summary.expression_order.size() != summary.expression_structures.size() ||
-            summary.expression_order.size() != summary.expression_order_keys.size()) {
-            return false;
-        }
-        return true;
+        std::lock_guard guard(typed_bodies_mutex_);
+        return owner && typed_bodies_.contains(owner);
     }
 
     [[nodiscard]] std::string body_product_diagnostic(const ASTFuncDecl* owner) const {
-        if (!owner) return "missing function owner";
-        const auto found = body_summaries_.find(owner);
-        if (found == body_summaries_.end()) return "missing semantic body summary";
-        const auto& summary = found->second;
-        if (!summary.execution_structure_validated) return "semantic structure certificate is not validated";
-        if (summary.statements.size() != summary.statement_structures.size())
-            return "statement structure count mismatch";
-        if (summary.statements.size() != summary.statement_keys.size())
-            return "statement key count mismatch";
-        if (summary.expression_order.size() != summary.expression_structures.size())
-            return "expression structure count mismatch";
-        if (summary.expression_order.size() != summary.expression_order_keys.size())
-            return "expression key count mismatch";
-        return "unknown incomplete body product";
+        return has_complete_body_product(owner) ? "complete immutable checked body" : "missing sealed checked body";
     }
 
     [[nodiscard]] std::shared_ptr<const CheckedTypedBody>
     typed_body_for(const ASTFuncDecl* owner, std::string& error) const {
         error.clear();
-        if (!owner || !has_complete_body_product(owner)) {
+        if (!owner) {
             error = "checked typed body owner has no complete semantic body product";
             return {};
         }
@@ -880,30 +624,33 @@ public:
         const auto declaration_it = declarations_by_owner_.find(owner);
         const ASTDecl* declaration = declaration_it == declarations_by_owner_.end()
             ? nullptr : declaration_it->second;
+        if (declaration) {
+            const auto definition = definitions_.find(declaration);
+            if (definition != definitions_.end() && definition->second->definition_owner &&
+                definition->second->definition_owner->checked_body_store) {
+                auto& bindings = package_body_bindings_[definition->second->definition_owner->checked_body_store];
+                if (sources_ && !package_reference_scope_) {
+                    package_reference_scope_=CheckedPackageReferenceScope::admit(*sources_,error);
+                    if (!package_reference_scope_) return {};
+                }
+                auto body = materialize_checked_package_body(*definition->second, bindings, error,package_reference_scope_);
+                if (!body) return {};
+                typed_bodies_.emplace(owner, body);
+                return body;
+            }
+        }
         const auto* analyzer = declaration && sources_ ? sources_->declaration_owner(declaration) : nullptr;
         if (!analyzer) {
             error = "checked typed body owner has no semantic analyzer";
             return {};
         }
-        const auto summary = body_summaries_.find(owner);
-        if (summary == body_summaries_.end()) {
-            error = "checked typed body owner has no checked summary";
+        const auto summary = analyzer->checked_body_summaries.find(owner);
+        if (summary == analyzer->checked_body_summaries.end() || !summary->second.execution_structure_validated) {
+            error = "checked typed body owner has no complete checked summary";
             return {};
         }
-        const auto indexed = analyzer->checked_body_fact_indices.find(owner);
-        std::vector<CheckedBodyFact> facts;
-        if (indexed != analyzer->checked_body_fact_indices.end()) {
-            facts.reserve(indexed->second.size());
-            for (const auto position : indexed->second) {
-                if (position >= analyzer->checked_body_facts.size()) {
-                    error = "checked body fact owner index is stale while sealing typed body";
-                    return {};
-                }
-                facts.push_back(analyzer->checked_body_facts[position]);
-            }
-        }
         std::string typed_error;
-        auto typed = CheckedTypedBody::seal(owner, summary->second, facts, typed_error);
+        auto typed = CheckedTypedBody::seal(owner, summary->second, summary->second.facts(), typed_error);
         if (!typed) {
             error = typed_error.empty() ? "checked typed body sealing failed" : std::move(typed_error);
             return {};
@@ -914,6 +661,9 @@ public:
 
 private:
     mutable std::unordered_map<const ASTFuncDecl*, std::shared_ptr<const CheckedTypedBody>> typed_bodies_;
+    mutable std::unordered_map<const vj::semantic::SemanticBodyStore*,
+        std::shared_ptr<const CheckedPackageBodyBindings>> package_body_bindings_;
+    mutable std::shared_ptr<const CheckedPackageReferenceScope> package_reference_scope_;
     mutable std::mutex typed_bodies_mutex_;
 };
 

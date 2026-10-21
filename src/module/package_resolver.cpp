@@ -1,356 +1,269 @@
 #include "package_resolver.hpp"
 
-#include "package_manifest.hpp"
-
-#include "vj/platform.hpp"
-
-#include <cstdio>
 #include <cstring>
 #include <filesystem>
-#include <string>
-#include <system_error>
 
 namespace {
+namespace fs = std::filesystem;
 
-bool is_file(const char* path) {
-    return path && vj_path_is_file(path);
-}
-
-bool is_directory(const char* path) {
-    if (!path || path[0] == '\0') return false;
-    std::error_code error;
-    return std::filesystem::is_directory(std::filesystem::path(path), error) && !error;
-}
-
-bool is_absolute(const char* path) {
-    return path && (path[0] == '/' || path[0] == '\\' ||
-                    (path[0] != '\0' && path[1] == ':'));
-}
-
-bool has_exact_case_from(std::filesystem::path location, const std::filesystem::path& path) {
-    for (const auto& component : path) {
+bool exact_case(const fs::path& path) {
+    auto location = path.root_path();
+    for (const auto& component : path.relative_path()) {
         if (component == ".") continue;
+        if (component == "..") { location = location.parent_path(); continue; }
         std::error_code error;
-        std::filesystem::directory_iterator entries(location, error);
+        fs::directory_iterator entries(location, error), end;
         if (error) return false;
-
-        bool exact_match = false;
-        for (const auto& entry : entries) {
-            if (entry.path().filename() == component) {
-                exact_match = true;
-                break;
-            }
+        bool found = false;
+        while (entries != end) {
+            if (entries->path().filename() == component) { found = true; break; }
+            entries.increment(error);
+            if (error) return false;
         }
-        if (!exact_match) return false;
+        if (!found) return false;
         location /= component;
     }
     return true;
 }
 
-bool has_parent_segment(const char* path) {
-    if (!path) return true;
-    const char* cursor = path;
-    while (*cursor) {
-        while (*cursor == '/') cursor++;
-        const char* end = strchr(cursor, '/');
-        const size_t length = end ? static_cast<size_t>(end - cursor) : strlen(cursor);
-        if (length == 2 && strncmp(cursor, "..", 2) == 0) return true;
-        if (!end) break;
-        cursor = end + 1;
-    }
-    return false;
-}
-
-bool copy_path(const char* path, char* output, size_t output_size) {
-    if (!path || !output || output_size == 0) return false;
-    const size_t length = strlen(path);
-    if (length >= output_size) return false;
-    snprintf(output, output_size, "%s", path);
-    return true;
-}
-
-bool append_vj_extension(char* path, size_t path_size) {
-    if (!path || path_size == 0) return false;
-    const size_t length = strlen(path);
-    if (length >= 3 && strcmp(path + length - 3, ".vj") == 0) return true;
-    if (length + 3 >= path_size) return false;
-    memcpy(path + length, ".vj", 4);
-    return true;
-}
-
-bool try_source(VjPackageResolutionSession& session, const char* package_root, const char* relative_entry,
-                char* out_path, size_t out_path_size) {
-    if (!package_root || !relative_entry || relative_entry[0] == '\0' ||
-        is_absolute(relative_entry) || has_parent_segment(relative_entry)) {
-        return false;
-    }
-
-    char candidate[2048];
-    const int length = snprintf(candidate, sizeof(candidate), "%s/%s", package_root, relative_entry);
-    if (length <= 0 || static_cast<size_t>(length) >= sizeof(candidate)) return false;
-    if (!append_vj_extension(candidate, sizeof(candidate))) return false;
-    std::string canonical_root;
-    if (!session.admit_root(package_root, canonical_root)) return false;
-    const std::filesystem::path suffix(candidate + std::strlen(package_root) + 1);
-    if (!has_exact_case_from(canonical_root, suffix) || !is_file(candidate)) return false;
-    return copy_path(candidate, out_path, out_path_size);
-}
-
-bool try_package_root(VjPackageResolutionSession& session, const char* package_root, const char* subpath,
-                      char* out_path, size_t out_path_size) {
-    if (!package_root || !out_path || out_path_size == 0) {
-        return false;
-    }
-
-    if (subpath && subpath[0] != '\0') {
-        return try_source(session, package_root, subpath, out_path, out_path_size);
-    }
-
-    const char* manifests[] = {"vj.json", "package.json"};
-    for (const char* manifest_name : manifests) {
-        char manifest_path[2048];
-        if (snprintf(manifest_path, sizeof(manifest_path), "%s/%s", package_root,
-                     manifest_name) <= 0) {
-            continue;
-        }
-
-        char entry[1024];
-        if (vj_package_manifest_read_entry(manifest_path, entry, sizeof(entry)) &&
-            try_source(session, package_root, entry, out_path, out_path_size)) {
-            return true;
-        }
-    }
-
-    // `vjpm init` has historically generated src/main.vj. Keep that as the
-    // only implicit VJ package entry; npm-style packages should declare main
-    // explicitly when they use another layout.
-    return try_source(session, package_root, "src/main.vj", out_path, out_path_size);
-}
-
-bool split_specifier(const char* specifier, char* package_name, size_t package_name_size,
-                     const char** subpath) {
-    if (!specifier || !package_name || package_name_size == 0 || specifier[0] == '\0' ||
-        is_absolute(specifier) || has_parent_segment(specifier)) {
-        return false;
-    }
-
-    const char* first_slash = strchr(specifier, '/');
-    const char* package_end = first_slash;
-    if (specifier[0] == '@') {
-        if (!first_slash || first_slash == specifier + 1) return false;
-        package_end = strchr(first_slash + 1, '/');
-        if (!package_end) package_end = specifier + strlen(specifier);
-        if (package_end == first_slash + 1) return false;
-    }
-    if (!package_end) package_end = specifier + strlen(specifier);
-
-    const size_t package_length = static_cast<size_t>(package_end - specifier);
-    if (package_length == 0 || package_length >= package_name_size) return false;
-    memcpy(package_name, specifier, package_length);
-    package_name[package_length] = '\0';
-    if (subpath) {
-        *subpath = *package_end == '/' ? package_end + 1 : nullptr;
-    }
-    return true;
-}
-
-bool try_package_root_name(VjPackageResolutionSession& session, const char* search_root, const char* package_name,
-                           const char* subpath, char* out_path, size_t out_path_size) {
-    if (!search_root || !package_name) return false;
-    char package_root[2048];
-    const int length = snprintf(package_root, sizeof(package_root), "%s/%s", search_root, package_name);
-    if (length <= 0 || static_cast<size_t>(length) >= sizeof(package_root)) return false;
-    return try_package_root(session, package_root, subpath, out_path, out_path_size);
-}
-
-bool package_root_exists(VjPackageResolutionSession& session, const char* search_root, const char* package_name) {
-    if (!search_root || !package_name) return false;
-    char package_root[2048];
-    const int length = snprintf(package_root, sizeof(package_root), "%s/%s", search_root, package_name);
-    if (length <= 0 || static_cast<size_t>(length) >= sizeof(package_root)) return false;
-    std::string canonical_root;
-    return session.admit_root(package_root, canonical_root);
-}
-
-bool try_manifest_named_package(VjPackageResolutionSession& session, const char* search_root, const char* package_name,
-                                const char* subpath, char* out_path, size_t out_path_size) {
-    if (!search_root || !package_name) return false;
-
+bool canonical_path(const fs::path& spelling, fs::path& output, bool directory) {
     std::error_code error;
-    std::filesystem::directory_iterator entries(std::filesystem::path(search_root), error);
+    const auto absolute = fs::absolute(spelling, error);
+    if (error || !exact_case(absolute)) return false;
+    const auto candidate = fs::canonical(absolute, error);
     if (error) return false;
-
-    for (const auto& entry : entries) {
-        std::error_code entry_error;
-        if (!entry.is_directory(entry_error) || entry_error) continue;
-
-        const std::string package_root = entry.path().string();
-        const char* manifests[] = {"vj.json", "package.json"};
-        for (const char* manifest_name : manifests) {
-            const std::string manifest_path = package_root + "/" + manifest_name;
-            char declared_name[512];
-            if (vj_package_manifest_read_string(manifest_path.c_str(), "name", declared_name,
-                                                sizeof(declared_name)) &&
-                strcmp(declared_name, package_name) == 0 &&
-                try_package_root(session, package_root.c_str(), subpath, out_path, out_path_size)) {
-                return true;
-            }
-        }
-    }
-    return false;
+    const bool expected_kind = directory ? fs::is_directory(candidate, error)
+                                         : fs::is_regular_file(candidate, error);
+    if (error || !expected_kind) return false;
+    output = candidate;
+    return true;
 }
 
-bool try_self_package(VjPackageResolutionSession& session, const char* from_path, const char* package_name, const char* subpath,
-                      char* out_path, size_t out_path_size) {
-    if (!from_path || !is_absolute(from_path) || !package_name) return false;
-
-    char directory[2048];
-    if (!copy_path(from_path, directory, sizeof(directory))) return false;
-    char* slash = strrchr(directory, '/');
-    if (!slash) return false;
-    *slash = '\0';
-
-    while (directory[0] != '\0') {
-        const char* manifests[] = {"vj.json", "package.json"};
-        for (const char* manifest_name : manifests) {
-            char manifest_path[2048];
-            if (snprintf(manifest_path, sizeof(manifest_path), "%s/%s", directory,
-                         manifest_name) <= 0) {
-                continue;
-            }
-            char declared_name[512];
-            if (vj_package_manifest_read_string(manifest_path, "name", declared_name,
-                                                sizeof(declared_name)) &&
-                strcmp(declared_name, package_name) == 0 &&
-                try_package_root(session, directory, subpath, out_path, out_path_size)) {
-                return true;
-            }
-        }
-
-        slash = strrchr(directory, '/');
-        if (!slash) break;
-        if (slash == directory) {
-            break;
-        }
-        *slash = '\0';
+bool contains(const fs::path& root, const fs::path& path) {
+    auto current = path.begin();
+    for (auto part = root.begin(); part != root.end(); ++part, ++current) {
+        if (current == path.end() || *part != *current) return false;
     }
-    return false;
+    return true;
 }
 
-enum class PackageLookup { Absent, Resolved, InvalidEntry };
-
-PackageLookup try_ancestor_node_modules(VjPackageResolutionSession& session,
-                                        const char* from_path, const char* package_name,
-                                        const char* subpath, char* out_path, size_t out_path_size) {
-    if (!from_path || !is_absolute(from_path)) return PackageLookup::Absent;
-
-    char directory[2048];
-    if (!copy_path(from_path, directory, sizeof(directory))) return PackageLookup::Absent;
-    char* slash = strrchr(directory, '/');
-    if (!slash) return PackageLookup::Absent;
-    *slash = '\0';
-
-    while (directory[0] != '\0') {
-        char node_modules[2048];
-        const int length = snprintf(node_modules, sizeof(node_modules), "%s/node_modules", directory);
-        if (length > 0 && static_cast<size_t>(length) < sizeof(node_modules) &&
-            package_root_exists(session, node_modules, package_name)) {
-            // Selecting a package binds its identity before resolving an entry.
-            // An invalid entry cannot select a different ancestor's package.
-            return try_package_root_name(session, node_modules, package_name, subpath,
-                                         out_path, out_path_size)
-                ? PackageLookup::Resolved : PackageLookup::InvalidEntry;
-        }
-
-        slash = strrchr(directory, '/');
-        if (!slash || slash == directory) break;
-        *slash = '\0';
-    }
-    return PackageLookup::Absent;
+bool copy_path(const fs::path& path, char* output, std::size_t capacity) {
+    const auto bytes = path.string();
+    if (bytes.size() >= capacity) return false;
+    std::memcpy(output, bytes.c_str(), bytes.size() + 1);
+    return true;
 }
 
+bool manifest_presence(const fs::path& path, bool& present) {
+    std::error_code error;
+    const auto status = fs::symlink_status(path, error);
+    if (error && error != std::errc::no_such_file_or_directory) return false;
+    present = status.type() != fs::file_type::not_found;
+    return true;
+}
+
+// A malformed nearest manifest is a hard failure, never permission to continue
+// into an ancestor package. Workspace-only manifests are also boundaries.
+int owning_manifest(VjPackageResolutionSession& session, fs::path directory,
+                      fs::path& root, std::shared_ptr<const VjPackageManifest>& manifest) {
+    for (;;) {
+        bool present = false;
+        if (!manifest_presence(directory / "vj.json", present)) return -1;
+        if (present) {
+            manifest = session.admit_manifest(directory.string());
+            if (!manifest) return -1;
+            root = directory;
+            return 1;
+        }
+        const auto parent = directory.parent_path();
+        if (parent == directory || parent.empty()) return 0;
+        directory = parent;
+    }
+}
+
+bool same_package(VjPackageResolutionSession& session, const fs::path& root,
+                   const fs::path& target) {
+    if (!contains(root, target)) return false;
+    fs::path target_root;
+    std::shared_ptr<const VjPackageManifest> target_manifest;
+    return owning_manifest(session, target.parent_path(), target_root, target_manifest) == 1 &&
+           target_root == root;
+}
+
+bool source_target(VjPackageResolutionSession& session, const fs::path& root,
+                    const std::string& relative, fs::path& output) {
+    return canonical_path(root / relative, output, false) && same_package(session, root, output);
+}
 } // namespace
 
+int VjPackageResolutionSession::nearest_manifest(const char* canonical_source, std::string& root,
+    std::shared_ptr<const VjPackageManifest>& manifest) {
+    root.clear();
+    manifest.reset();
+    if (!canonical_source || !*canonical_source) return -1;
+    const fs::path source(canonical_source);
+    if (!source.is_absolute() || source != source.lexically_normal()) return -1;
+    fs::path owner;
+    const auto result = owning_manifest(*this, source.parent_path(), owner, manifest);
+    if (result == 1) root = owner.string();
+    return result;
+}
+
 bool VjPackageResolutionSession::admit_root(const char* spelling, std::string& canonical_root) {
-    if (!spelling || spelling[0] == '\0') return false;
+    if (!spelling || !*spelling) return false;
     const std::lock_guard<std::mutex> lock(mutex_);
     const auto known = admitted_roots_.find(spelling);
-    if (known != admitted_roots_.end()) {
-        canonical_root = known->second;
-        return true;
-    }
-    const std::filesystem::path path(spelling);
-    if (!has_exact_case_from(path.root_path(), path.relative_path()) || !is_directory(spelling))
-        return false;
-    std::error_code error;
-    const auto canonical = std::filesystem::canonical(path, error);
-    if (error) return false;
-    canonical_root = canonical.string();
+    if (known != admitted_roots_.end()) { canonical_root = known->second; return true; }
+    fs::path root;
+    if (!canonical_path(spelling, root, true)) return false;
+    canonical_root = root.string();
     admitted_roots_.emplace(spelling, canonical_root);
     return true;
 }
 
-bool vj_package_resolve(const VjPackageResolverConfig* config,
-                        const char* specifier,
-                        const char* from_path,
-                        char* out_path,
-                        size_t out_path_size) {
-    if (!config || !specifier || !out_path || out_path_size == 0) return false;
-
-    VjPackageResolutionSession local_session;
-    auto& session = config->session ? *config->session : local_session;
-
-    char package_name[512];
-    const char* subpath = nullptr;
-    if (!split_specifier(specifier, package_name, sizeof(package_name), &subpath)) {
-        return false;
+bool VjPackageResolutionSession::standalone_root(const char* entry, const char* project_root,
+                                                std::string& root) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    fs::path source;
+    if (!entry || !canonical_path(entry, source, false)) return false;
+    if (standalone_root_.empty()) {
+        auto candidate = source.parent_path();
+        fs::path project;
+        if (project_root && canonical_path(project_root, project, true) && contains(project, source))
+            candidate = project;
+        standalone_root_ = candidate.string();
     }
-    if (subpath && subpath[0] == '\0') return false;
+    if (!contains(fs::path(standalone_root_), source)) return false;
+    root = standalone_root_;
+    return true;
+}
 
-    if (try_self_package(session, from_path, package_name, subpath, out_path, out_path_size)) {
-        return true;
+std::shared_ptr<const VjPackageManifest>
+VjPackageResolutionSession::admit_manifest(const std::string& root) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    const auto known = manifests_.find(root);
+    if (known != manifests_.end()) return known->second;
+    fs::path path;
+    if (!canonical_path(fs::path(root) / "vj.json", path, false) ||
+        path.parent_path() != fs::path(root)) return {};
+    VjPackageManifest candidate;
+    std::string error;
+    if (!vj_package_manifest_read(path.string(), candidate, error)) return {};
+    auto value = std::make_shared<const VjPackageManifest>(std::move(candidate));
+    manifests_.emplace(root, value);
+    return value;
+}
+
+void VjPackageResolutionSession::record_resolution(const char* project_root, const char* importer,
+                                                   const char* specifier, const char* target) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    edges_.emplace(project_root ? project_root : "", importer ? importer : "", specifier, target);
+}
+
+VjResolutionInputs VjPackageResolutionSession::snapshot_inputs() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    VjResolutionInputs result;
+    for (const auto& [root, manifest] : manifests_) result.manifests.emplace(root, manifest);
+    for (const auto& [project, importer, specifier, target] : edges_)
+        result.edges.push_back({project, importer, specifier, target});
+    return result;
+}
+
+static bool resolve_package_input(const VjPackageResolverConfig* config,
+                        const char* specifier, const char* from_path,
+                        char* out_path, size_t out_path_size) {
+    if (!config || !specifier || !*specifier || !out_path || !out_path_size) return false;
+    const std::string request(specifier);
+    if (request.find('\\') != std::string::npos || request.find(':') != std::string::npos) return false;
+    auto& session = *config->session;
+    fs::path target;
+    if (!from_path) {
+        // Only the source entry may be passed as an absolute path.
+        if (!canonical_path(request, target, false)) return false;
+        fs::path entry_root;
+        std::shared_ptr<const VjPackageManifest> entry_manifest;
+        const auto status = owning_manifest(session, target.parent_path(), entry_root, entry_manifest);
+        if (status < 0) return false;
+        std::string standalone;
+        if (status == 0 && !session.standalone_root(target.c_str(), config->project_root, standalone)) return false;
+        return copy_path(target, out_path, out_path_size);
     }
-
-    const auto ancestor = try_ancestor_node_modules(session, from_path, package_name,
-                                                    subpath, out_path, out_path_size);
-    if (ancestor != PackageLookup::Absent) {
-        return ancestor == PackageLookup::Resolved;
-    }
-
-    if (config->project_root) {
-        char root_node_modules[2048];
-        if (snprintf(root_node_modules, sizeof(root_node_modules), "%s/node_modules",
-                     config->project_root) > 0 &&
-            try_package_root_name(session, root_node_modules, package_name, subpath, out_path,
-                                  out_path_size)) {
-            return true;
+    fs::path from;
+    if (!canonical_path(from_path, from, false) || fs::path(request).is_absolute()) return false;
+    fs::path owner_root;
+    std::shared_ptr<const VjPackageManifest> owner;
+    const int owner_status = owning_manifest(session, from.parent_path(), owner_root, owner);
+    if (owner_status < 0) return false;
+    const bool has_owner = owner_status == 1;
+    if (request.starts_with("./") || request.starts_with("../")) {
+        auto relative = request;
+        if (!relative.ends_with(".vj")) relative += ".vj";
+        if (!canonical_path(from.parent_path() / relative, target, false)) return false;
+        if (has_owner) {
+            if (!same_package(session, owner_root, target)) return false;
+        } else {
+            // Standalone private imports have an explicit project root, or the
+            // entry directory when no containing project root was supplied.
+            std::string admitted_root;
+            if (!session.standalone_root(from.c_str(), config->project_root, admitted_root)) return false;
+            const fs::path root(admitted_root);
+            fs::path unexpected;
+            std::shared_ptr<const VjPackageManifest> nested;
+            if (!contains(root, target) ||
+                owning_manifest(session, target.parent_path(), unexpected, nested) != 0) return false;
         }
-        if (package_root_exists(session, root_node_modules, package_name)) {
-            return false;
-        }
+        return copy_path(target, out_path, out_path_size);
     }
-
-    for (size_t i = 0; i < config->search_path_count; i++) {
-        const char* configured = config->search_paths ? config->search_paths[i] : nullptr;
-        if (!configured || configured[0] == '\0') continue;
-
-        char search_root[2048];
-        if (config->project_root && !is_absolute(configured)) {
-            if (snprintf(search_root, sizeof(search_root), "%s/%s", config->project_root,
-                         configured) <= 0) {
-                continue;
+    if (!has_owner || owner->name.empty()) return false;
+    const auto scope_slash = request.front() == '@' ? request.find('/') : 0;
+    if (request.front() == '@' && scope_slash == std::string::npos) return false;
+    const auto slash = request.find('/', request.front() == '@' ? scope_slash + 1 : 0);
+    const auto alias = request.substr(0, slash);
+    const auto public_name = slash == std::string::npos ? "." : "./" + request.substr(slash + 1);
+    if (public_name.ends_with('/') || alias == "std" || alias == "intrinsic") return false;
+    auto dependency = owner;
+    auto dependency_root = owner_root;
+    if (alias != owner->name) {
+        const auto binding = owner->dependencies.find(alias);
+        if (binding == owner->dependencies.end()) return false;
+        std::string root;
+        if (!session.admit_root((owner_root / binding->second).c_str(), root)) return false;
+        dependency_root = root;
+        dependency = session.admit_manifest(root);
+        if (!dependency || dependency->name != alias) return false;
+        // A containing workspace bounds local dependency authority. Workspace
+        // membership itself never supplies an undeclared dependency binding.
+        auto parent = owner_root.parent_path();
+        while (!parent.empty()) {
+            bool present = false;
+            if (!manifest_presence(parent / "vj.json", present)) return false;
+            if (present) {
+                auto ancestor = session.admit_manifest(parent.string());
+                if (!ancestor) return false;
+                if (ancestor->workspace) {
+                    if (!contains(parent, dependency_root)) return false;
+                    break;
+                }
             }
-        } else if (!copy_path(configured, search_root, sizeof(search_root))) {
-            continue;
-        }
-        if (try_package_root_name(session, search_root, package_name, subpath, out_path,
-                                  out_path_size)) {
-            return true;
-        }
-        if (try_manifest_named_package(session, search_root, package_name, subpath, out_path,
-                                       out_path_size)) {
-            return true;
+            const auto next = parent.parent_path();
+            if (next == parent) break;
+            parent = next;
         }
     }
-    return false;
+    const auto exported = dependency->exports.find(public_name);
+    return exported != dependency->exports.end() &&
+           source_target(session, dependency_root, exported->second, target) &&
+           copy_path(target, out_path, out_path_size);
+}
+
+bool vj_package_resolve(const VjPackageResolverConfig* config,
+                        const char* specifier, const char* from_path,
+                        char* out_path, size_t out_path_size) {
+    if (!config) return false;
+    VjPackageResolutionSession local;
+    auto selected = *config;
+    if (!selected.session) selected.session = &local;
+    if (!resolve_package_input(&selected, specifier, from_path, out_path, out_path_size)) return false;
+    selected.session->record_resolution(selected.project_root, from_path, specifier, out_path);
+    return true;
 }

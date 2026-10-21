@@ -13,6 +13,7 @@
   "keywords": ["vj", "vjblog", "react", "vite", "http", "blog", "cms", "starter"],
   "publishConfig": { "access": "public" },
   "files": [
+    ".env.example",
     "api.vj",
     "migrate.vj",
     "worker.vj",

@@ -37,6 +37,7 @@ private:
         unsigned response_word=0;
         std::string method, path, request_id;
         bool scheduler_pending=false;
+        bool cancellation_started=false;
         bool completed=false;
         std::shared_ptr<std::vector<std::uint64_t>> synchronous_result;
         std::shared_ptr<ComponentReadyQueue::Token> task_notification;
@@ -78,7 +79,6 @@ private:
     // Keep tier promotion behind a real warm-up boundary.  A listener-ready
     // process must not compile optional code merely because the first probe
     // received a response; mature runtimes collect feedback first.
-    std::uint32_t validated_responses_=0;
     std::string failure_;
     const std::thread::id thread_=std::this_thread::get_id();
 
@@ -106,6 +106,14 @@ private:
         for(const auto& request:requests_)
             if(request.task.tag!=VJ_VALUE_INVALID){
                 collection_roots_.push_back(request.task);
+            } else if(request.synchronous_result && request.synchronous_result->size()==1){
+                // A synchronous root may publish its Task word through the
+                // result buffer before settle_request() transfers that word
+                // into Request::task. Keep the canonical handle rooted across
+                // GC in this transition window; zero Request::task is not a
+                // valid substitute and would let the collector retire it.
+                collection_roots_.push_back(VjValue{VJ_VALUE_TASK_HANDLE,
+                    runtime_.tasks()->arena_id(),(*request.synchronous_result)[0]});
             }
     }
 
@@ -296,17 +304,32 @@ private:
             pending_inputs_.pop_back();
             pending_admission_inputs_.erase(id);
             Request pending{id,submission->id,submission->task,std::move(admitted_input),response_word_,
-                request.method,request.path,std::move(request_id),true,false,submission->synchronous_result,{}};
+                request.method,request.path,std::move(request_id),true,false,false,submission->synchronous_result,{} };
             requests_.push_back(std::move(pending));
+            // Publish the task handle at the exact ownership transition from
+            // admission staging to the request table. GC stress may collect
+            // during the same re-entrant loop turn; waiting for drain() to
+            // refresh the supplemental roots leaves this newly admitted task
+            // invisible to that collection boundary.
+            refresh_collection_roots();
             pending_admissions_.erase(id);
             guard.commit();
+            if(vj::runtime::startup_trace_process_enabled())
+                vj::runtime::startup_trace_process_metric("cpp.http.request.admitted",id);
             if (request_admitted_hook_) request_admitted_hook_();
             loop_.wake();
         }catch(const std::exception& exception){fail(exception.what());}
         catch(...){fail("HTTP request submission failed");}
     }
 
+    static void observe_response_completion(std::uint64_t id) noexcept {
+        if(vj::runtime::startup_trace_process_enabled())
+            vj::runtime::startup_trace_process_metric("cpp.http.request.completed",id);
+    }
+
     void abort(std::uint64_t id){
+        if(vj::runtime::startup_trace_process_enabled())
+            vj::runtime::startup_trace_process_metric("cpp.http.request.abort-observed",id);
         if (const auto pending = pending_admissions_.find(id);
             pending != pending_admissions_.end()) {
             const auto scheduler_id = pending->second;
@@ -326,10 +349,19 @@ private:
         }
         const auto found=std::find_if(requests_.begin(),requests_.end(),[&](const auto& request){return request.transport_id==id;});
         if(found==requests_.end())return;
+        // Transport abort callbacks can re-enter while scheduler cancellation
+        // is draining cleanup. Keep the request record visible for ownership,
+        // but make the cancellation transition linear so the same producer
+        // cannot be cancelled twice.
+        if(found->cancellation_started)return;
+        found->cancellation_started=true;
         std::string error;
         if(found->scheduler_pending && !runtime_.scheduler().cancel(found->scheduler_id,error)){fail(error);return;}
         if(found->task_notification && !found->task_notification->cancel(error)){fail(error);return;}
-        requests_.erase(found);loop_.wake();
+        requests_.erase(found);
+        if(vj::runtime::startup_trace_process_enabled())
+            vj::runtime::startup_trace_process_metric("cpp.http.request.aborted",id);
+        loop_.wake();
     }
 
     bool settle_request(std::size_t index,std::string& error,bool* rejected=nullptr){
@@ -369,23 +401,14 @@ private:
         auto output=values_->read_response(*response,error);
         if(!output)return false;
         const auto status = output->status;
-        if(!transport_->respond(request.transport_id,std::move(*output),error))return false;
+        const auto transport_id=request.transport_id;
+        if(!transport_->respond(transport_id,std::move(*output),error))return false;
         if(access_log_enabled_){
             std::fprintf(stdout, "%s %s %u req=%s\n", log_field(request.method).c_str(),
                          log_field(request.path).c_str(), status, log_field(request.request_id).c_str());
         }
         request.completed=true;
-        ++validated_responses_;
-        // Promotion is a feedback-driven tier, not a first-response side
-        // effect. Wait until the existing invocation threshold has been met
-        // by validated HTTP responses before allowing optional compilation.
-        // This keeps startup and readiness probes on the typed-slot baseline.
-        if (runtime_.tiers() && validated_responses_ >=
-                ComponentExecutionTiers::native_promotion_threshold) {
-            runtime_.tiers()->enable_native_promotion();
-            if (runtime_.tiers()->allows_native())
-                (void)runtime_.tiers()->schedule_native_baseline();
-        }
+        observe_response_completion(transport_id);
         return true;
     }
 
@@ -396,6 +419,7 @@ private:
             HttpTransportResponse{500,{{"content-type","application/json"}},
                 "{\"error\":\"internal_error\"}"},error))return false;
         requests_[index].completed=true;
+        observe_response_completion(transport_id);
         return true;
     }
 
@@ -428,11 +452,16 @@ private:
             if (detail && !detail->empty()) {
                 std::fprintf(stderr, "[component-http] request task failed: %s\n",
                              log_field(*detail).c_str());
+            } else if (!pump_.terminal_error().empty()) {
+                std::fprintf(stderr, "[component-http] request scheduler failed: %s\n",
+                             log_field(pump_.terminal_error()).c_str());
             }
-            const bool responded=transport_ && transport_->respond(found->transport_id,
+            const auto transport_id=found->transport_id;
+            const bool responded=transport_ && transport_->respond(transport_id,
                 HttpTransportResponse{500,{{"content-type","application/json"}},
                     "{\"error\":\"internal_error\"}"},response_error);
             requests_[index].completed=true;
+            if(responded)observe_response_completion(transport_id);
             if(!responded)fail(response_error.empty()?"failed HTTP error response":response_error);
             return;
         }
@@ -478,16 +507,20 @@ private:
         // until after the pump leaves newly admitted HTTP task results outside
         // the supplemental root set during that collection window.
         refresh_collection_roots();
-        // A lone request benefits from completing a read on the owner thread:
-        // it avoids a worker wake/park round trip. Once multiple requests are
-        // active, keep the worker path so independent reads can progress in
-        // parallel. SQLite's writer reservation remains the final admission
-        // authority in either mode.
-        const auto read_policy = requests_.size() <= 1
-            ? ComponentDatabaseService::ReadDispatchPolicy::InlineReadQueries
-            : ComponentDatabaseService::ReadDispatchPolicy::WorkerOnly;
-        if(!runtime_.host().set_database_read_dispatch_policy(read_policy,error))return false;
-        if(!pump_.pump(ComponentJobRuntime::product_quantum,error))return false;
+        std::optional<ComponentJobPump::Turn> turn;
+        try {
+            turn=pump_.pump(ComponentJobRuntime::product_quantum,error);
+        } catch(const std::exception& exception) {
+            error=std::string("component HTTP pump threw: ")+exception.what();
+            return false;
+        } catch(...) {
+            error="component HTTP pump threw an unknown exception";
+            return false;
+        }
+        if(!turn)return false;
+        // Keep readiness in the scheduler, but hand control back to the reactor
+        // before resuming it. This wake is asynchronous and allocates no job.
+        if(*turn==ComponentJobPump::Turn::Yielded)loop_.wake();
         while(auto token=runtime_.scheduler().pop_external_notification(error)){
             const auto found=std::find_if(requests_.begin(),requests_.end(),[&](const auto& request){return request.task_notification.get()==token.get();});
             if(found==requests_.end())continue;
@@ -519,7 +552,18 @@ private:
         }else loop_.cancel_wakeup(this);
         if(state_==State::Draining && requests_.empty() && output_drained_ && service_task_ && service_task_->pending()){
             if(!service_task_->fulfill(error))return false;
-            if(!pump_.pump(ComponentJobRuntime::product_quantum,error))return false;
+            std::optional<ComponentJobPump::Turn> final_turn;
+            try {
+                final_turn=pump_.pump(ComponentJobRuntime::product_quantum,error);
+            } catch(const std::exception& exception) {
+                error=std::string("component HTTP final pump threw: ")+exception.what();
+                return false;
+            } catch(...) {
+                error="component HTTP final pump threw an unknown exception";
+                return false;
+            }
+            if(!final_turn)return false;
+            if(*final_turn==ComponentJobPump::Turn::Yielded)loop_.wake();
         }
         if(state_==State::Draining && requests_.empty() && source_finished_){state_=State::Closed;if(loop_work_){loop_.release_work();loop_work_=false;}}
         return true;
@@ -541,8 +585,13 @@ public:
           access_log_enabled_(access_logging_enabled()){
         collection_root_source_={nullptr,this,enumerate_collection_roots};
         loop_.check_owner();
-        values_=ComponentHttpValues::bind(runtime.program(),runtime.heap(),runtime.references(),runtime.roots(),error);
-        if(!values_)return;
+        // The common async coordinator also owns programs without HTTP effects.
+        // Only the admitted HttpServe capability requires protocol value shapes.
+        if(runtime.program()->source()->host_signature(
+                {vj_http_host_module,static_cast<unsigned>(VJCompilerHostIdentity::HttpServe)})) {
+            values_=ComponentHttpValues::bind(runtime.program(),runtime.heap(),runtime.references(),runtime.roots(),error);
+            if(!values_)return;
+        }
         if(!runtime_.host().set_native_wakeup(wake_,error))return;
         loop_.watch(this,[this]{std::string detail;if(!drain(detail))fail(detail);});watched_=true;
     }
@@ -557,8 +606,11 @@ private:
           access_log_enabled_(access_logging_enabled()){
         collection_root_source_={nullptr,this,enumerate_collection_roots};
         loop_.check_owner();
-        values_=ComponentHttpValues::bind(runtime_.program(),runtime_.heap(),runtime_.references(),runtime_.roots(),error);
-        if(!values_)return;
+        if(runtime_.program()->source()->host_signature(
+                {vj_http_host_module,static_cast<unsigned>(VJCompilerHostIdentity::HttpServe)})) {
+            values_=ComponentHttpValues::bind(runtime_.program(),runtime_.heap(),runtime_.references(),runtime_.roots(),error);
+            if(!values_)return;
+        }
         if(!runtime_.host().set_native_wakeup(wake_,error))return;
         loop_.watch(this,[this]{std::string detail;if(!drain(detail))fail(detail);});watched_=true;
     }

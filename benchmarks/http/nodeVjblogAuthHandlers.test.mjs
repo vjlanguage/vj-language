@@ -4,14 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import bcrypt from "bcryptjs";
+import { VjblogDatabase } from "./nodeVjblogDatabase.mjs";
 import { after, before, test } from "node:test";
 import { registerAuthHandlers } from "./nodeVjblogAuthHandlers.mjs";
 
 let tempDirectory;
 let database;
 let handlers;
+let owner;
 
-before(() => {
+before(async () => {
   tempDirectory = mkdtempSync(join(tmpdir(), "vjblog-node-auth-"));
   database = new DatabaseSync(join(tempDirectory, "auth.db"));
   database.exec(`
@@ -39,11 +41,17 @@ before(() => {
     get: (path, handler) => routes.set(`GET ${path}`, handler),
     post: (path, handler) => routes.set(`POST ${path}`, handler),
   };
-  handlers = registerAuthHandlers(app, { db: database, env: { VJ_ENV: "test" } });
+  owner = new VjblogDatabase(join(tempDirectory, "auth.db"), { readConnections: 1 });
+  await owner.ready();
+  handlers = registerAuthHandlers(app, {
+    readOne: (...args) => owner.readOne(...args), write: (...args) => owner.write(...args),
+    withTransaction: (...args) => owner.withTransaction(...args), env: { VJ_ENV: "test" },
+  });
   handlers.routes = routes;
 });
 
-after(() => {
+after(async () => {
+  await owner?.close();
   database?.close();
   if (tempDirectory) rmSync(tempDirectory, { recursive: true, force: true });
 });
@@ -105,8 +113,8 @@ test("login, session, refresh rotation, replay rejection, and logout follow the 
   const tokenRows = database.prepare(`SELECT used_at, revoked_at FROM refresh_tokens
     WHERE user_id = 1 ORDER BY id`).all();
   assert.ok(tokenRows[0].used_at);
-  assert.equal(tokenRows[0].revoked_at, "");
-  assert.equal(tokenRows[1].revoked_at, "");
+  assert.ok(tokenRows[0].revoked_at);
+  assert.ok(tokenRows[1].revoked_at);
 
   const secondLogin = await call("POST", "/api/auth/login", { username: "admin", password: "correct-horse" });
   const logout = await call("POST", "/api/auth/logout", { refresh_token: secondLogin.body.refresh_token });
@@ -118,14 +126,23 @@ test("login, session, refresh rotation, replay rejection, and logout follow the 
 test("mutation authorization validates the signed token and current user version", async () => {
   const login = await call("POST", "/api/auth/login", { username: "admin", password: "correct-horse" });
   const allowed = response();
-  const user = handlers.requireAuthenticatedUser(request(undefined, {
+  const user = await handlers.requireAuthenticatedUser(request(undefined, {
     authorization: `Bearer ${login.body.access_token}`,
   }), allowed);
   assert.equal(user.id, 1);
   assert.equal(allowed.body, undefined);
 
   const denied = response();
-  const missing = handlers.requireAuthenticatedUser(request(undefined), denied);
+  const missing = await handlers.requireAuthenticatedUser(request(undefined), denied);
   assert.equal(missing, null);
   assert.equal(denied.statusCode, 401);
+});
+
+
+test("concurrent refresh admits one replacement and replay revokes the entire family", async () => {
+  const login = await call("POST", "/api/auth/login", { username: "admin", password: "correct-horse" });
+  const attempts = await Promise.all([0, 1].map(() => call("POST", "/api/auth/refresh", { refresh_token: login.body.refresh_token })));
+  assert.deepEqual(attempts.map(item => item.statusCode).sort(), [200, 401]);
+  const winner = attempts.find(item => item.statusCode === 200);
+  assert.equal((await call("POST", "/api/auth/refresh", { refresh_token: winner.body.refresh_token })).statusCode, 401);
 });

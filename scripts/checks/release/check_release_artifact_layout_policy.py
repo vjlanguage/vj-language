@@ -32,9 +32,11 @@ REQUIRED_BUILD_LINES: tuple[object, ...] = (
         'const release_subpath = b.option([]const u8, "release_subpath",',
         'const release_subpath = b.option(',
     ),
-    'const vj_exe_name = if (target.result.os.tag == .windows) "vj.exe" else "vj";',
+    ('const vj_exe_name = if (target.result.os.tag == .windows) "vj.exe" else "vj";',
+     'const command_name = if (target.result.os.tag == .windows) "vj.exe" else "vj";'),
     '.dest_dir = .{ .override = .prefix },',
-    '.dest_sub_path = b.fmt("{s}/bin/{s}", .{ sub, vj_exe_name }),',
+    ('.dest_sub_path = b.fmt("{s}/bin/{s}", .{ sub, vj_exe_name }),',
+     'b.fmt("{s}/bin/{s}", .{ sub, command_name })'),
     'const install_vj_release_step = b.step("install-vj-release",',
     '"Install vj executable below the isolated artifact prefix"',
 )

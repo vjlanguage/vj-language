@@ -1,6 +1,6 @@
 #include "vj/component_job_scheduler.hpp"
 #include "vj/component_collection.hpp"
-#include <cassert>
+#include "support/require.hpp"
 #include <cstdlib>
 #include <iostream>
 #include <new>
@@ -24,7 +24,7 @@ static std::shared_ptr<const CheckedComponentProgram> program(bool nothing,unsig
     auto graph = CheckedTypeGraph::admit_owned({node(IR_TYPE_STRUCT, {1, 2}), node(IR_TYPE_I64), node(IR_TYPE_STRING),
         node(IR_TYPE_TASK, {0}), node(IR_TYPE_FUNCTION, {3, 0}), node(IR_TYPE_FUNCTION, {1}),
         node(IR_TYPE_FUNCTION, {1, 0}), node(IR_TYPE_VOID), node(IR_TYPE_TASK, {7}),
-        node(IR_TYPE_FUNCTION, {8, 11}), node(IR_TYPE_FUNCTION, {1, 11}), node(IR_TYPE_STRUCT), node(IR_TYPE_FUNCTION,{0,0}), node(IR_TYPE_FUNCTION,{7,11})}, {4,5,6,9,10,12,13}, error); assert(graph);
+        node(IR_TYPE_FUNCTION, {8, 11}), node(IR_TYPE_FUNCTION, {1, 11}), node(IR_TYPE_STRUCT), node(IR_TYPE_FUNCTION,{0,0}), node(IR_TYPE_FUNCTION,{7,11})}, {4,5,6,9,10,12,13}, error); VJ_TEST_REQUIRE(graph);
     CheckedProgramTables tables;
     tables.function_signatures_ = {*graph->identity(5), *graph->identity(6), *graph->identity(4), *graph->identity(10), *graph->identity(9)};
     tables.function_results_ = {*graph->identity(1), *graph->identity(1), *graph->identity(0), *graph->identity(1), *graph->identity(7)};
@@ -62,7 +62,7 @@ static std::shared_ptr<const CheckedComponentProgram> program(bool nothing,unsig
     awaited.blocks = {{.instruction_count=2,.terminator={.kind=VJ_CPP_TERMINATOR_SUSPEND,.value=2,.first_block=1,
         .result_type=VJ_CPP_SCALAR_HANDLE,.result_type_index=*tables.checked_types_.identity(0)}},
         {.id=1,.first_instruction=2,.instruction_count=1,.terminator={.kind=VJ_CPP_TERMINATOR_RETURN,.value=3,.result_type=VJ_CPP_SCALAR_HANDLE}}};
-    assert(depth>0);tables.functions_.resize(6+depth);
+    VJ_TEST_REQUIRE(depth>0);tables.functions_.resize(6+depth);
     const auto decorate=[&](auto& body,unsigned target,bool terminal){
         body.descriptor.value_count=terminal && !fault_body?1u:!terminal && nothing?2u:3u;body.descriptor.local_count=1;
         body.descriptor.result_type=nothing?VJ_CPP_SCALAR_VOID:VJ_CPP_SCALAR_HANDLE;
@@ -85,9 +85,9 @@ static std::shared_ptr<const CheckedComponentProgram> program(bool nothing,unsig
         decorate(tables.functions_[6+d],d+1==depth?0:7+d,d+1==depth);
     }
     auto source = CheckedSourceProgram::publish_tables(std::move(tables), error);
-    if (!source) std::cerr << error << '\n'; assert(source);
+    if (!source) std::cerr << error << '\n'; VJ_TEST_REQUIRE(source);
     auto result = CheckedComponentProgram::freeze(source, 4096, error);
-    if (!result) std::cerr << error << '\n'; assert(result); return result;
+    if (!result) std::cerr << error << '\n'; VJ_TEST_REQUIRE(result); return result;
 }
 struct Context {
     std::shared_ptr<const CheckedComponentProgram> program;
@@ -115,8 +115,8 @@ struct Context {
 };
 static void run(bool nothing,unsigned depth,std::uint64_t quantum,bool exhausted=false,bool call_oom=false,int fault=0){
     auto p=program(nothing,depth,fault!=0);std::string error;error.reserve(1024);
-    assert(p->ensure_function_plan(nothing ? 4u : 2u, error));
-    assert(p->ensure_function_plan(nothing ? 3u : 1u, error));
+    VJ_TEST_REQUIRE(p->ensure_function_plan(nothing ? 4u : 2u, error));
+    VJ_TEST_REQUIRE(p->ensure_function_plan(nothing ? 3u : 1u, error));
     ComponentCodePolicy codePolicy{p,[](const void* raw,VjValue value,std::string& detail){
         const auto& program=*static_cast<const CheckedComponentProgram*>(raw);
         if(value.tag!=VJ_VALUE_FUNCTION_ID || value.payload>=program.functions().size()){
@@ -125,52 +125,52 @@ static void run(bool nothing,unsigned depth,std::uint64_t quantum,bool exhausted
         return true;
     }};
     auto heap=std::make_shared<ComponentHeap>(p->shapes(),128,4096,ComponentNativePolicy{},std::move(codePolicy));
-    auto tasks=ComponentTaskStore::create(p->shapes(),128,error);assert(tasks);
+    auto tasks=ComponentTaskStore::create(p->shapes(),128,error);VJ_TEST_REQUIRE(tasks);
     auto context=std::make_shared<Context>(Context{p,heap,tasks});
     auto refs=std::make_shared<const ComponentReferenceOwner>(ComponentReferenceOwner{heap->arena_id(),tasks->arena_id(),context,Context::validate});
-    assert(heap->bind_references(refs,error) && tasks->bind_references(refs,error));
+    VJ_TEST_REQUIRE(heap->bind_references(refs,error) && tasks->bind_references(refs,error));
     auto roots=std::make_shared<ConstructionRoots>(refs);
     const auto rootWords=p->functions()[nothing?4:2].executable->frame->storage().total_words;
     ComponentJobScheduler scheduler(p,refs,roots,tasks,1,exhausted?rootWords:4096,call_oom?rootWords:128);
     ComponentJobFrames parent(p->shapes(),refs,4096,128);const unsigned function=nothing?3:1;
-    auto caller=parent.push(p->functions()[function].executable->frame,error);assert(caller);
+    auto caller=parent.push(p->functions()[function].executable->frame,error);VJ_TEST_REQUIRE(caller);
     std::optional<VjValue> text;
-    if(nothing)assert(parent.publish(*caller,0,{},error));
-    else{ text=heap->make_string(*p->shapes()->graph().identity(2),"nested argument",error);assert(text);
-        const std::uint64_t words[]{42,text->payload};assert(parent.publish(*caller,0,words,error));}
+    if(nothing)VJ_TEST_REQUIRE(parent.publish(*caller,0,{},error));
+    else{ text=heap->make_string(*p->shapes()->graph().identity(2),"nested argument",error);VJ_TEST_REQUIRE(text);
+        const std::uint64_t words[]{42,text->payload};VJ_TEST_REQUIRE(parent.publish(*caller,0,words,error));}
 #ifdef VJ_TEST_JOB_BASELINE
-    auto code=ComponentBaselineCode::compile(p,error);assert(code);assert(parent.bind_execution(*caller,p,function,error,code));
+    auto code=ComponentBaselineCode::compile(p,error);VJ_TEST_REQUIRE(code);VJ_TEST_REQUIRE(parent.bind_execution(*caller,p,function,error,code));
 #else
-    assert(parent.bind_execution(*caller,p,function,error));
+    VJ_TEST_REQUIRE(parent.bind_execution(*caller,p,function,error));
 #endif
-    assert(parent.bind_tasks(tasks,error));auto boundary=parent.advance(*caller,32,error);assert(boundary && boundary->action==ComponentJobFrames::Action::Effect);
-    auto reservation=scheduler.reserve(error);assert(reservation && scheduler.prepare(*reservation,parent,*caller,error));
-    auto id=scheduler.commit(*reservation,parent,error);assert(id);auto ready=scheduler.pop(error);assert(ready);
-    VjValue output{VJ_VALUE_TASK_HANDLE,tasks->arena_id(),0};assert(parent.with_value(*caller,2,[&](auto words){output.payload=words[0];return true;},error));
-    boundary=parent.advance(*caller,32,error);assert(boundary && boundary->action==ComponentJobFrames::Action::Return);assert(parent.pop(*caller,error));
+    VJ_TEST_REQUIRE(parent.bind_tasks(tasks,error));auto boundary=parent.advance(*caller,32,error);VJ_TEST_REQUIRE(boundary && boundary->action==ComponentJobFrames::Action::Effect);
+    auto reservation=scheduler.reserve(error);VJ_TEST_REQUIRE(reservation && scheduler.prepare(*reservation,parent,*caller,error));
+    auto id=scheduler.commit(*reservation,parent,error);VJ_TEST_REQUIRE(id);auto ready=scheduler.pop(error);VJ_TEST_REQUIRE(ready);
+    VjValue output{VJ_VALUE_TASK_HANDLE,tasks->arena_id(),0};VJ_TEST_REQUIRE(parent.with_value(*caller,2,[&](auto words){output.payload=words[0];return true;},error));
+    boundary=parent.advance(*caller,32,error);VJ_TEST_REQUIRE(boundary && boundary->action==ComponentJobFrames::Action::Return);VJ_TEST_REQUIRE(parent.pop(*caller,error));
     auto globals=roots->root_source();auto scheduled=scheduler.root_source(&globals);
     context->function_fault=fault;unsigned yields=0;bool returned=false;
     for(unsigned attempt=0;attempt<512;++attempt){
-        {ComponentJobScheduler::CollectionLease frozen_jobs(scheduler);auto frozen=ConstructionRoots::freeze(roots,error);const bool collected=frozen && ComponentCollector::collect(*heap,tasks.get(),&scheduled,error);if(!collected)std::cerr<<"collection failed: "<<error<<" depth="<<depth<<" attempt="<<attempt<<" quantum="<<quantum<<"\n";assert(collected);}
+        {ComponentJobScheduler::CollectionLease frozen_jobs(scheduler);auto frozen=ConstructionRoots::freeze(roots,error);const bool collected=frozen && ComponentCollector::collect(*heap,tasks.get(),&scheduled,error);if(!collected)std::cerr<<"collection failed: "<<error<<" depth="<<depth<<" attempt="<<attempt<<" quantum="<<quantum<<"\n";VJ_TEST_REQUIRE(collected);}
         if(call_oom && attempt==0)allocation_budget=0;
-        auto step=scheduler.advance(*ready,quantum,error);allocation_budget=-1;assert(step);
+        auto step=scheduler.advance(*ready,quantum,error);allocation_budget=-1;VJ_TEST_REQUIRE(step);
         if(!step->boundary){
-            const auto task_kind=tasks->failure_kind(output,error);assert(exhausted || call_oom || fault);
-            assert(step->failure!=ComponentTaskStore::FailureKind::None && task_kind && *task_kind==step->failure);
-            assert(tasks->state(output,error)==ComponentTaskStore::State::Rejected && !scheduler.advance(*id,quantum,error));return;
+            const auto task_kind=tasks->failure_kind(output,error);VJ_TEST_REQUIRE(exhausted || call_oom || fault);
+            VJ_TEST_REQUIRE(step->failure!=ComponentTaskStore::FailureKind::None && task_kind && *task_kind==step->failure);
+            VJ_TEST_REQUIRE(tasks->state(output,error)==ComponentTaskStore::State::Rejected && !scheduler.advance(*id,quantum,error));return;
         }
-        assert(step->failure==ComponentTaskStore::FailureKind::None && step->boundary->steps<=quantum);
-        assert(tasks->state(output,error)==ComponentTaskStore::State::Pending);
-        if(text)assert(heap->string(*text,error)=="nested argument");
+        VJ_TEST_REQUIRE(step->failure==ComponentTaskStore::FailureKind::None && step->boundary->steps<=quantum);
+        VJ_TEST_REQUIRE(tasks->state(output,error)==ComponentTaskStore::State::Pending);
+        if(text)VJ_TEST_REQUIRE(heap->string(*text,error)=="nested argument");
         if(step->boundary->action==ComponentJobFrames::Action::Return){returned=true;break;}
-        assert(step->boundary->action==ComponentJobFrames::Action::Yield);++yields;
-        assert(!scheduler.advance(*ready,quantum,error));ready=scheduler.pop(error);assert(ready);
+        VJ_TEST_REQUIRE(step->boundary->action==ComponentJobFrames::Action::Yield);++yields;
+        VJ_TEST_REQUIRE(!scheduler.advance(*ready,quantum,error));ready=scheduler.pop(error);VJ_TEST_REQUIRE(ready);
     }
-    assert(returned && !exhausted && !call_oom && !fault);if(quantum==1)assert(yields>=depth);
-    assert(scheduler.finish(*ready,error)==ComponentTaskStore::FailureKind::None && !scheduler.advance(*id,quantum,error));
+    VJ_TEST_REQUIRE(returned && !exhausted && !call_oom && !fault);if(quantum==1)VJ_TEST_REQUIRE(yields>=depth);
+    VJ_TEST_REQUIRE(scheduler.finish(*ready,error)==ComponentTaskStore::FailureKind::None && !scheduler.advance(*id,quantum,error));
     const RootSource consumer{&globals,&output,[](const void* raw,RootSink sink,void* opaque,std::string& detail){return sink(opaque,std::span(static_cast<const VjValue*>(raw),1),detail);}};
-    {auto frozen=ConstructionRoots::freeze(roots,error);assert(frozen && ComponentCollector::collect(*heap,tasks.get(),&consumer,error));}
-    assert(tasks->borrow_result(output,[&](auto words,std::string& detail){if(nothing)return words.empty();
+    {auto frozen=ConstructionRoots::freeze(roots,error);VJ_TEST_REQUIRE(frozen && ComponentCollector::collect(*heap,tasks.get(),&consumer,error));}
+    VJ_TEST_REQUIRE(tasks->borrow_result(output,[&](auto words,std::string& detail){if(nothing)return words.empty();
         return words[0]==42 && heap->string({VJ_VALUE_HEAP_HANDLE,heap->arena_id(),words[1]},detail)=="nested argument";},error));
 }
 int main(){for(bool nothing:{false,true}){

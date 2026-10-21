@@ -14,6 +14,8 @@
 #include "vj/component_task_store.hpp"
 #include "vj/component_inline_host.hpp"
 #include "vj/component_cost_profile.hpp"
+#include "vj/component_cleanup_stack.hpp"
+#include "vj/runtime/startup_trace_impl.hpp"
 #include <exception>
 #include "vj/component_value_walk.hpp"
 #include "vj/root_source.hpp"
@@ -89,13 +91,30 @@ private:
         ~Producer(){if(resolver && !settled){std::string error;if(!resolver->cancel(error))std::terminate();}}
     };
     struct Execution {
+        struct CleanupCursor final {
+            std::uint32_t site_identity=UINT32_MAX,body_function=UINT32_MAX,
+                body_block=UINT32_MAX,parent_block=UINT32_MAX;
+            std::uint64_t registration=UINT64_MAX;
+            std::uint32_t block=UINT32_MAX,instruction=0,predecessor=UINT32_MAX;
+            bool entered=false,active=false;
+            std::uint32_t saved_block=UINT32_MAX,saved_instruction=0,saved_predecessor=UINT32_MAX;
+            bool saved_entered=false,saved_returned=false;
+            std::optional<Boundary> saved_pending;
+        };
         const CheckedComponentProgram* program;std::uint32_t function,block;
+        Execution(const CheckedComponentProgram* owner,std::uint32_t function_id,std::uint32_t entry)
+            :program(owner),function(function_id),block(entry) {}
         std::uint32_t predecessor=UINT32_MAX,instruction=0;bool entered=false,returned=false;
-        bool tier_decided=false,use_native=false,use_jit=false,use_optimized=false,use_trace=false;
-        std::shared_ptr<const ComponentTracePlan> trace_plan;
+        bool tier_decided=false,use_native=false,use_jit=false,use_optimized=false;
         std::optional<Boundary> pending;
         bool allocation_retry=false;
         std::optional<Waiting> waiting;
+        // Cleanup registration is owned by the activation and survives an
+        // await until the scheduler has joined every registered region.
+        ComponentCleanupStack cleanup;
+        // Once runtime cleanup execution is wired, this cursor becomes the
+        // sole continuation authority for a cleanup body across await.
+        std::optional<CleanupCursor> cleanup_cursor;
         // Stable package identity for this activation. The local index remains
         // an execution-image lookup, while the identity authenticates its
         // package owner across frame and tier transitions.
@@ -115,39 +134,20 @@ private:
     struct Record {
         ComponentJobStorage::Handle memory;ComponentJobStorage* storage=nullptr;std::shared_ptr<const ComponentFrameLayout> layout;
         Phase phase=Phase::Running;std::uint64_t sequence=0,pending=0;std::optional<Incoming> incoming;std::optional<Execution> execution;
+        mutable std::optional<RootLiveSet> cleanup_live;
         std::optional<Producer> producer;
     };
-    struct NativeActivation {
-        std::shared_ptr<const ComponentFrameLayout> layout;
-        std::vector<std::uint64_t> words;
-        std::unique_ptr<ComponentValueAccess> access;
-        std::uint8_t initialization_tag=1;
-        bool active=false;
-    };
-    struct NativeActivationScope final {
-        NativeActivation& activation;
-        explicit NativeActivationScope(NativeActivation& value):activation(value){activation.active=true;}
-        ~NativeActivationScope(){activation.active=false;}
-        NativeActivationScope(const NativeActivationScope&)=delete;
-        NativeActivationScope& operator=(const NativeActivationScope&)=delete;
-    };
-    // Context for a synchronous machine activation. Only operation plans
-    // already admitted as nonallocating may use this context. Active native
-    // activations are enumerated as collector roots, so reference-bearing
-    // results may publish through the typed frame; allocation and suspension
-    // still return to the managed boundary. This is the shared call ABI for
-    // machine calls, rather than a per-opcode fast path.
+    // Lexical machine borrow of an existing checked child frame. The frame
+    // remains the scheduler/root owner across a native yield or handoff.
     struct NativeMachineContext {
         ComponentValueAccess* access = nullptr;
         ComponentJobOperations* operations = nullptr;
-        ComponentInlineHost* inline_host = nullptr;
         const CheckedFunctionTables* body = nullptr;
         const CheckedComponentProgram::FunctionLayout* layout = nullptr;
         std::string* error = nullptr;
         std::exception_ptr* exception = nullptr;
         std::uint32_t function = UINT32_MAX;
-        ComponentJobFrames* owner = nullptr;
-        std::uint64_t* remaining = nullptr;
+        ComponentCostProfile* profile = nullptr;
 
         static bool admitted(const NativeMachineContext& context,
             const ComponentOperationPlan* operation) noexcept {
@@ -166,8 +166,7 @@ private:
                     return ComponentNativeHelperStatus::Rejected;
                 }
                 if (!context.operations) return ComponentNativeHelperStatus::Handoff;
-                if (operation->nonallocating() &&
-                    !context.operations->result_contains_references(*operation))
+                if (context.operations->supports_borrowed_kernel(*operation))
                     return context.operations->execute(*operation, *context.access, *context.error)
                         ? ComponentNativeHelperStatus::Success
                         : ComponentNativeHelperStatus::Rejected;
@@ -188,8 +187,7 @@ private:
                     *context.error = "machine host operation is outside its admitted function";
                     return ComponentNativeHelperStatus::Rejected;
                 }
-                if (context.operations && operation->nonallocating() &&
-                    !context.operations->result_contains_references(*operation)) {
+                if (context.operations && context.operations->supports_borrowed_kernel(*operation)) {
                     if (context.operations->execute(*operation, *context.access, *context.error))
                         return ComponentNativeHelperStatus::Success;
                     return ComponentNativeHelperStatus::Rejected;
@@ -201,27 +199,6 @@ private:
             }
         }
 
-        static ComponentNativeHelperStatus direct(void* opaque,
-            std::uint32_t instruction, std::uint32_t target) noexcept {
-            auto& context = *static_cast<NativeMachineContext*>(opaque);
-            try {
-                if (!context.owner || !context.body || !context.layout ||
-                    !context.remaining || instruction >= context.body->instructions.size())
-                    return ComponentNativeHelperStatus::Handoff;
-                const auto nested = context.owner->run_native_linear_body_call(
-                    *context.access, *context.body, *context.layout,
-                    instruction, target, *context.remaining, *context.error);
-                if (!nested) {
-                    context.error->clear();
-                    return ComponentNativeHelperStatus::Handoff;
-                }
-                return *nested ? ComponentNativeHelperStatus::Success
-                                : ComponentNativeHelperStatus::Rejected;
-            } catch (...) {
-                if (context.exception) *context.exception = std::current_exception();
-                return ComponentNativeHelperStatus::Exception;
-            }
-        }
     };
     const std::thread::id thread_=std::this_thread::get_id();
     std::shared_ptr<const CheckedValueLayouts> shapes_;
@@ -231,6 +208,15 @@ private:
     std::shared_ptr<ComponentJobOperations> operations_owner_;
     ComponentInlineHost* inline_host_=nullptr;
     ComponentCostProfile* cost_profile_=nullptr;
+    static ComponentCostProfile::Phase allocation_phase(const ComponentOperationPlan& operation) noexcept {
+        switch(operation.kind()){
+        case ComponentOperationPlan::Kind::ArrayBuild:return ComponentCostProfile::Phase::ArrayBuild;
+        case ComponentOperationPlan::Kind::Literal:return ComponentCostProfile::Phase::Literal;
+        case ComponentOperationPlan::Kind::String:return ComponentCostProfile::Phase::StringHost;
+        default:return ComponentCostProfile::Phase::ArrayUpdate; // Includes append.
+        }
+    }
+
     std::shared_ptr<ComponentModuleState> module_owner_;
     std::shared_ptr<ComponentEnvironmentStore> environment_owner_;
     std::shared_ptr<ConstructionRoots> environment_roots_;
@@ -244,20 +230,13 @@ private:
     ComponentJobStorage continuation_storage_;
     const std::size_t frame_limit_;
     // Cached admission facts for the native tier.  These are immutable after
-    // the pre-start host/module bindings are installed; rebuilding the call
-    // graph at every CALL_DIRECT would turn a static proof into runtime work.
+    // the host/module bindings are installed; rebuilding the call graph at
+    // every borrowed CALL_DIRECT would turn a static proof into runtime work.
     // Eligibility is a property of the authenticated program and its bound
     // host/module owners, not of one request activation. Share the immutable
     // decision cache across reusable jobs so a hot call site is not forced to
     // rebuild the same transitive native proof for every request.
     std::shared_ptr<std::vector<std::uint8_t>> native_direct_eligibility_cache_;
-    // Reusable activation storage for certificate-admitted synchronous calls.
-    // It is indexed by nested native depth and is never visible to the
-    // scheduler or collector while the native call is running.
-    // Deque growth preserves the address of every existing activation while
-    // nested native calls acquire deeper slots. NativeActivationScope keeps a
-    // reference across those nested calls, so vector reallocation is unsafe.
-    std::deque<NativeActivation> native_activations_;
     // Frame records are borrowed by ComponentValueAccess while a native
     // direct call pushes a nested frame. A vector reallocation invalidates the
     // caller's layout reference and causes use-after-reallocation in the
@@ -267,8 +246,8 @@ private:
     std::vector<std::uint64_t> traversal_;
     bool busy_=false,collecting_=false,enumerating_=false;
     struct Busy { bool& flag;explicit Busy(bool& value):flag(value){flag=true;}~Busy(){flag=false;} };
-    bool enter(std::string& error)const{
-        if(thread_!=std::this_thread::get_id() || busy_ || collecting_ || enumerating_){error="typed job frame operation requires its idle owner thread";return false;}return true;
+    bool enter(std::string& error,bool allow_busy=false)const{
+        if(thread_!=std::this_thread::get_id() || (!allow_busy && busy_) || collecting_ || enumerating_){error="typed job frame operation requires its idle owner thread";return false;}return true;
     }
     bool valid(const Handle& handle,std::string& error)const{
         if(handle.slot_>=frames_.size() || !handle.storage_ ||
@@ -315,65 +294,6 @@ private:
         }
         return true;
     }
-    NativeActivation& acquire_native_activation(const std::shared_ptr<const ComponentFrameLayout>& layout,
-        std::size_t depth,bool generation_tags=true){
-        if(native_activations_.size()<=depth)native_activations_.resize(depth+1);
-        auto& activation=native_activations_[depth];
-        if(activation.layout.get()!=layout.get()){
-            activation.layout=layout;
-            activation.words.resize(layout->storage().total_words);
-            activation.initialization_tag=1;
-            const auto& dimensions=layout->storage();
-            auto* flags=reinterpret_cast<unsigned char*>(activation.words.data()+2*dimensions.component_words);
-            activation.access=std::unique_ptr<ComponentValueAccess>(new ComponentValueAccess(
-                layout,references_,
-                std::span<std::uint64_t>(activation.words).first(dimensions.component_words),
-                std::span<std::uint64_t>(activation.words).subspan(dimensions.component_words,dimensions.component_words),
-                std::span<std::uint8_t>(flags,dimensions.values),
-                std::span<std::uint8_t>(flags+dimensions.values,dimensions.values),
-                std::span<std::uint64_t>(activation.words).subspan(
-                    2*dimensions.component_words+dimensions.flag_words,dimensions.traversal_words),
-                {},
-                std::span<const std::uint64_t>(activation.words).subspan(
-                    dimensions.binding_offset,dimensions.binding_words),activation.initialization_tag));
-            std::fill_n(flags,2*dimensions.values,0);
-        }else if(activation.words.size()!=layout->storage().total_words){
-            activation.words.resize(layout->storage().total_words);
-            activation.initialization_tag=1;
-            const auto& dimensions=layout->storage();
-            auto* flags=reinterpret_cast<unsigned char*>(activation.words.data()+2*dimensions.component_words);
-            activation.access=std::unique_ptr<ComponentValueAccess>(new ComponentValueAccess(
-                layout,references_,
-                std::span<std::uint64_t>(activation.words).first(dimensions.component_words),
-                std::span<std::uint64_t>(activation.words).subspan(dimensions.component_words,dimensions.component_words),
-                std::span<std::uint8_t>(flags,dimensions.values),
-                std::span<std::uint8_t>(flags+dimensions.values,dimensions.values),
-                std::span<std::uint64_t>(activation.words).subspan(
-                    2*dimensions.component_words+dimensions.flag_words,dimensions.traversal_words),
-                {},
-                std::span<const std::uint64_t>(activation.words).subspan(
-                    dimensions.binding_offset,dimensions.binding_words),activation.initialization_tag));
-            std::fill_n(flags,2*dimensions.values,0);
-        } else if (generation_tags) {
-            ++activation.initialization_tag;
-            if(activation.initialization_tag==0){
-                activation.initialization_tag=1;
-                const auto& dimensions=layout->storage();
-                auto* flags=reinterpret_cast<unsigned char*>(activation.words.data()+2*dimensions.component_words);
-                std::fill_n(flags,2*dimensions.values,0);
-            }
-            activation.access->set_initialization_tag(activation.initialization_tag);
-        } else {
-            activation.initialization_tag=1;
-            activation.access->set_initialization_tag(1);
-            const auto& dimensions=layout->storage();
-            auto* flags=reinterpret_cast<unsigned char*>(activation.words.data()+2*dimensions.component_words);
-            std::fill_n(flags,2*dimensions.values,0);
-        }
-        const auto& dimensions=layout->storage();
-        std::fill_n(activation.words.begin()+dimensions.binding_offset,dimensions.binding_words,0);
-        return activation;
-    }
     VjValue reference(IRTypeKind kind,std::uint64_t payload)const noexcept{
         if(kind==IR_TYPE_TASK)return {VJ_VALUE_TASK_HANDLE,references_->task_arena,payload};
         if(kind==IR_TYPE_FUNCTION)return {VJ_VALUE_FUNCTION_ID,references_->value_arena,payload};
@@ -394,6 +314,50 @@ private:
         const auto& function=*function_owner;
         const auto* root_map=cursor.program->root_liveness(cursor.function,error);
         if(!root_map)return false;
+        if(cursor.cleanup_cursor && cursor.cleanup_cursor->active){
+            live=root_map->cleanup_roots(cursor.cleanup_cursor->site_identity);
+            if(!live){
+                error="job cleanup cursor has no authenticated cleanup root map (site="+
+                    std::to_string(cursor.cleanup_cursor->site_identity)+", entries="+
+                    std::to_string(root_map->cleanup_entry.size())+")";
+                return false;
+            }
+        }
+        const auto body_owner=cursor.body_owner ? cursor.body_owner : cursor.program->executable_body(cursor.function);
+        if(!body_owner || root_map->body_owner.get()!=body_owner.get() ||
+            function.frame.get()!=record.layout.get()){
+            error="job root map differs from its pinned body and frame";return false;
+        }
+        if(cursor.cleanup_cursor && cursor.cleanup_cursor->active){
+            if(live->size()!=record.layout->storage().values){error="job cleanup root map width differs from its frame";return false;}
+            return true;
+        }
+        // Registered cleanup bodies may read values that are dead at the
+        // ordinary return cursor. Until the scheduler publishes the exact
+        // cleanup cursor, union every authenticated cleanup-entry map so a GC
+        // cannot clear a dependency before the deferred body gets its first
+        // instruction. If an older primitive has no map, retain the complete
+        // initialized frame as a safe fallback for that record.
+        if(!cursor.cleanup.empty()){
+            if(!record.cleanup_live){
+                try { record.cleanup_live.emplace(record.layout->storage().values); }
+                catch(const std::bad_alloc&) { live=nullptr; return true; }
+            }
+            if(record.cleanup_live->size()!=record.layout->storage().values){
+                error="job cleanup root scratch differs from its frame";
+                return false;
+            }
+            record.cleanup_live->reset();
+            bool missing=false;
+            cursor.cleanup.for_each_region([&](const auto& region){
+                if(const auto* roots=root_map->cleanup_roots(region.identity))
+                    record.cleanup_live->merge(*roots);
+                else
+                    missing=true;
+            });
+            live=missing ? nullptr : &*record.cleanup_live;
+            return true;
+        }
         if(cursor.block>=function.block_indices.size()){error="job root cursor block is outside its admitted map";return false;}
         const auto index=function.block_indices[cursor.block];
         if(index>=root_map->blocks.size()){error="job root cursor has no admitted block map";return false;}
@@ -405,8 +369,7 @@ private:
             else if(cursor.predecessor==UINT32_MAX && !roots.before.empty())live=&roots.before.front();
             else {error="job root cursor has no admitted incoming edge";return false;}
         }else{
-            const auto body_owner=cursor.program->executable_body(cursor.function);
-            if(!body_owner){error="job root cursor has no executable body";return false;}
+            if(index>=body_owner->blocks.size()){error="job root map block differs from its pinned body";return false;}
             const auto& block=body_owner->blocks[index];
             if(cursor.instruction<block.first_instruction || cursor.instruction-block.first_instruction>=roots.before.size()){error="job root cursor instruction is outside its admitted map";return false;}
             live=&roots.before[cursor.instruction-block.first_instruction];
@@ -416,19 +379,23 @@ private:
     bool prune_roots(std::string& error){
         // Validate every cursor before changing any visible initialization state.
         for(const auto& record:frames_){const RootLiveSet* live;if(!live_roots(record,live,error))return false;}
-        for(const auto& record:frames_){const RootLiveSet* live;if(!live_roots(record,live,error))std::terminate();if(!live)continue;
+        // A suspended Await retains its checked continuation and may resume
+        // through a phi transfer whose source is owned by the pre-suspension
+        // cursor. Keep initialized values in this activation until the exact
+        // notification is consumed; ordinary liveness pruning resumes after
+        // the continuation publishes its result.
+        if(std::any_of(frames_.begin(),frames_.end(),[](const auto& record){
+            return record.execution && record.execution->waiting.has_value();
+        })) return true;
+        for(const auto& record:frames_){
+            const RootLiveSet* live;if(!live_roots(record,live,error))std::terminate();if(!live)continue;
             if(!record.storage)std::terminate();
             record.storage->with_words(record.memory,[&](auto words){auto* flags=reinterpret_cast<unsigned char*>(words.data()+2*record.layout->storage().component_words);
                 for(std::size_t value=0;value<live->size();++value)if(!(*live)[value]){
-                    // A stale root map must never clear a managed reference.
-                    // Scalar slots can be pruned precisely; reference-bearing
-                    // slots remain conservatively rooted until their frame is
-                    // retired. This is the same safety boundary used by
-                    // mature moving collectors when a precise map is absent.
-                    const auto& range=record.layout->ranges().values[value];
-                    if(range.shape==UINT32_MAX || !shapes_->layouts()[range.shape].contains_references){
-                        flags[value]=0;
-                    }
+                    // The map was authenticated against the complete pinned
+                    // body/frame before any flags changed. Dead references,
+                    // like scalars, are inaccessible after this boundary.
+                    flags[value]=0;
                 }
             });
         }return true;
@@ -503,22 +470,226 @@ private:
             std::fill_n(flags,2*layout->storage().values,0);
             std::fill_n(words.begin()+layout->storage().binding_offset,layout->storage().binding_words,0);
         });
-        frames_.push_back({*memory,&arena,std::move(layout),Phase::Running,0,0,{},{}});return Handle(*memory,&arena,frames_.size()-1);
+        frames_.push_back({*memory,&arena,std::move(layout),Phase::Running,0,0,{},{},{},{}});
+        return Handle(*memory,&arena,frames_.size()-1);
     }
-    void retire(const Handle& handle){if(handle.slot_+1!=frames_.size() || !handle.storage_->pop(handle.memory_))std::terminate();frames_.pop_back();}
+    // Cancellation must not silently bypass a registered cleanup region. An
+    // empty stack settles immediately; a non-empty stack is handed back to
+    // the scheduler for region execution before producer settlement.
+    bool begin_cleanup_unwind(std::string& error) {
+        for (auto& frame : frames_) {
+            if (!frame.execution) continue;
+            if (!frame.execution->cleanup.request_cancellation(error)) return false;
+            if (frame.execution->cleanup.begin_unwind(error)) {
+                error = "cleanup unwind requires scheduler execution before settlement";
+                return false;
+            }
+        }
+        return true;
+    }
+    void retire(const Handle& handle){if(handle.slot_+1!=frames_.size() || !handle.storage_->pop_admitted(handle.memory_))std::terminate();frames_.pop_back();}
 public:
     std::optional<Handle> push(std::shared_ptr<const ComponentFrameLayout> layout,std::string& error){
         error.clear();if(!enter(error))return {};Busy guard(busy_);
         if(!frames_.empty() && (frames_.back().phase!=Phase::Running || frames_.back().execution)){error="job growth requires a running deepest frame";return {};}
         return push_impl(std::move(layout),error);
     }
+    bool register_cleanup(const Handle& handle, ComponentCleanupStack::Region region,
+                         std::string& error){
+        error.clear();if(!enter(error)||!valid(handle,error))return false;Busy guard(busy_);
+        auto& frame=frames_[handle.slot_];
+        if(frame.phase!=Phase::Running || !frame.execution){error="cleanup registration requires a running execution frame";return false;}
+        return frame.execution->cleanup.register_region(region,error);
+    }
+    // The checked cursor calls this while advance() already owns the frame's
+    // busy guard.  Re-entering the public boundary would reject the exact
+    // owner turn that is registering the authenticated region.
+    bool register_cleanup_in_turn(const Handle& handle, ComponentCleanupStack::Region region,
+                                  std::string& error){
+        error.clear();if(!enter(error,true)||!valid(handle,error))return false;
+        auto& frame=frames_[handle.slot_];
+        if(frame.phase!=Phase::Running || !frame.execution){error="cleanup registration requires a running execution frame";return false;}
+        return frame.execution->cleanup.register_region(region,error);
+    }
+    std::optional<ComponentCleanupStack::Region> begin_cleanup(const Handle& handle,
+                                                                std::string& error){
+        error.clear();if(!enter(error)||!valid(handle,error))return {};Busy guard(busy_);
+        auto& frame=frames_[handle.slot_];
+        if(!frame.execution){error="cleanup unwind requires an execution frame";return {};}
+        if(!frame.execution->cleanup.request_cancellation(error))return {};
+        auto region=frame.execution->cleanup.begin_unwind(error);
+        if(!region)return {};
+        if(vj::runtime::startup_trace_process_enabled())
+            vj::runtime::startup_trace_process_metric("cpp.cleanup.begin", region->identity);
+        if(region->body_function!=frame.execution->function || !frame.execution->body_owner){
+            frame.execution->cleanup.abort_remaining(error);
+            error="cleanup unwind region does not belong to the active checked function";
+            return {};
+        }
+        const auto& body=*frame.execution->body_owner;
+        if(region->parent_block!=UINT32_MAX){
+            const auto parent=std::find_if(body.blocks.begin(),body.blocks.end(),
+                [&](const auto& block){return block.id==region->parent_block;});
+            if(parent==body.blocks.end()){
+                frame.execution->cleanup.abort_remaining(error);
+                error="cleanup unwind region has no admitted parent block";
+                return {};
+            }
+        }
+        const auto found=std::find_if(body.blocks.begin(),body.blocks.end(),
+            [&](const auto& block){return block.id==region->body_block;});
+        if(found==body.blocks.end()){
+            frame.execution->cleanup.abort_remaining(error);
+            error="cleanup unwind region has no admitted body block";
+            return {};
+        }
+        auto& execution=*frame.execution;
+        if (execution.cleanup_cursor && execution.cleanup_cursor->active) {
+            error="cleanup unwind already has an active checked cursor";
+            return {};
+        }
+        execution.cleanup_cursor = Execution::CleanupCursor{
+            region->identity,region->body_function,region->body_block,
+            region->parent_block,region->registration,region->body_block,0,
+            UINT32_MAX,false,true,
+            execution.block,execution.instruction,execution.predecessor,execution.entered,
+            execution.returned,execution.pending};
+        execution.block=region->body_block;
+        execution.instruction=0;
+        execution.predecessor=UINT32_MAX;
+        execution.entered=false;
+        execution.returned=false;
+        execution.pending.reset();
+        return region;
+    }
+    std::optional<Execution::CleanupCursor> cleanup_cursor(const Handle& handle,
+                                                            std::string& error) const {
+        error.clear();
+        if(!enter(error)||!valid(handle,error))return {};
+        const auto& frame=frames_[handle.slot_];
+        if(!frame.execution){error="cleanup cursor requires an execution frame";return {};}
+        return frame.execution->cleanup_cursor;
+    }
+    std::optional<ComponentCleanupStack::Region> complete_cleanup(
+        const Handle& handle,std::uint32_t expected_identity,
+        std::uint64_t expected_registration,std::string& error){
+        error.clear();if(!enter(error,true)||!valid(handle,error))return {};
+        std::optional<Busy> guard;
+        if(!busy_) guard.emplace(busy_);
+        auto& frame=frames_[handle.slot_];
+        if(!frame.execution){error="cleanup completion requires an execution frame";return {};}
+        auto& execution=*frame.execution;
+        if(!execution.cleanup_cursor || !execution.cleanup_cursor->active){error="cleanup completion requires an active checked cursor";return {};}
+        const auto saved_block=execution.cleanup_cursor->saved_block;
+        const auto saved_instruction=execution.cleanup_cursor->saved_instruction;
+        const auto saved_predecessor=execution.cleanup_cursor->saved_predecessor;
+        const auto saved_entered=execution.cleanup_cursor->saved_entered;
+        const auto saved_returned=execution.cleanup_cursor->saved_returned;
+        auto saved_pending=execution.cleanup_cursor->saved_pending;
+        auto next=frame.execution->cleanup.complete_region(expected_identity,expected_registration,error);
+        if(!error.empty())return {};
+        if(vj::runtime::startup_trace_process_enabled())
+            vj::runtime::startup_trace_process_metric("cpp.cleanup.complete", expected_identity);
+        if(!next){
+            frame.execution->cleanup_cursor.reset();
+            execution.block=saved_block;
+            execution.instruction=saved_instruction;
+            execution.predecessor=saved_predecessor;
+            execution.entered=saved_entered;
+            execution.returned=saved_returned;
+            execution.pending=std::move(saved_pending);
+            return next;
+        }
+        if(next->body_function!=frame.execution->function || !frame.execution->body_owner){
+            frame.execution->cleanup_cursor.reset();
+            frame.execution->cleanup.abort_remaining(error);
+            error="next cleanup region does not belong to the active checked function";
+            return {};
+        }
+        const auto found=std::find_if(frame.execution->body_owner->blocks.begin(),
+            frame.execution->body_owner->blocks.end(),
+            [&](const auto& block){return block.id==next->body_block;});
+        if(found==frame.execution->body_owner->blocks.end()){
+            frame.execution->cleanup_cursor.reset();
+            frame.execution->cleanup.abort_remaining(error);
+            error="next cleanup region has no admitted body block";
+            return {};
+        }
+        if(next->parent_block!=UINT32_MAX){
+            const auto parent=std::find_if(frame.execution->body_owner->blocks.begin(),
+                frame.execution->body_owner->blocks.end(),
+                [&](const auto& block){return block.id==next->parent_block;});
+            if(parent==frame.execution->body_owner->blocks.end()){
+                frame.execution->cleanup_cursor.reset();
+                frame.execution->cleanup.abort_remaining(error);
+                error="next cleanup region has no admitted parent block";
+                return {};
+            }
+        }
+        execution.cleanup_cursor=Execution::CleanupCursor{
+            next->identity,next->body_function,next->body_block,next->parent_block,
+            next->registration,next->body_block,0,UINT32_MAX,false,true,
+            saved_block,saved_instruction,saved_predecessor,saved_entered,
+            saved_returned,std::move(saved_pending)};
+        execution.block=next->body_block;
+        execution.instruction=0;
+        execution.predecessor=UINT32_MAX;
+        execution.entered=false;
+        execution.returned=false;
+        execution.pending.reset();
+        return next;
+    }
     bool pop(const Handle& handle,std::string& error){
         error.clear();if(!enter(error)||!valid(handle,error))return false;Busy guard(busy_);
         if(frames_[handle.slot_].incoming || frames_[handle.slot_].phase==Phase::Calling){error="linked call frames require completion or cancellation";return false;}
+        if(frames_[handle.slot_].execution &&
+           frames_[handle.slot_].execution->cleanup.state()!=ComponentCleanupStack::State::Settled &&
+           !frames_[handle.slot_].execution->cleanup.empty()){
+            error="typed job retirement requires settled cleanup regions";return false;
+        }
         if(handle.slot_+1!=frames_.size()){error="typed job retirement requires its deepest frame";return false;}
         if(handle.slot_==0 && frames_[handle.slot_].producer && !frames_[handle.slot_].producer->settled){if(!frames_[handle.slot_].producer->resolver->cancel(error))return false;frames_[handle.slot_].producer->settled=true;}
         if(!handle.storage_->pop(handle.memory_)){error="typed job frame retirement requires the deepest frame";return false;}
         frames_.pop_back();return true;
+    }
+    // Drive registered checked cleanup regions to a settled stack before a
+    // producer is rejected or cancelled.  The ordinary checked cursor remains
+    // the only execution engine; a cleanup Await is returned to the scheduler
+    // as an explicit boundary instead of being treated as completed.
+    bool drain_cleanup(const Handle& handle,std::uint64_t quantum,std::string& error,
+                       bool& awaiting){
+        error.clear();awaiting=false;
+        if(!enter(error)||!valid(handle,error)||handle.slot_!=0 || !quantum)return false;
+        if(frames_.empty())return false;
+        for(std::size_t index=0;index<frames_.size();++index){
+            if(!frames_[index].execution || frames_[index].execution->cleanup.empty())continue;
+            if(index+1!=frames_.size()){
+                error="cleanup execution requires the deepest frame";
+                return false;
+            }
+            if(!begin_cleanup(handle,error))return false;
+            while(index<frames_.size() && frames_[index].execution &&
+                  frames_[index].execution->cleanup_cursor &&
+                  frames_[index].execution->cleanup_cursor->active){
+                const auto frame_count=frames_.size();
+                auto boundary=advance(handle,quantum,error);
+                if(!boundary)return false;
+                if(frames_.size()!=frame_count || index+1!=frames_.size()){
+                    error="cleanup execution cannot retain a child frame across unwind";
+                    return false;
+                }
+                if(boundary->action==Action::Await){
+                    awaiting=true;
+                    error="cleanup execution reached an Await boundary";
+                    return false;
+                }
+                if(boundary->action!=Action::Continue){
+                    error="cleanup execution crossed an unexpected scheduler boundary";
+                    return false;
+                }
+            }
+        }
+        return true;
     }
     // Cancel a scheduler-owned root without pretending that execution returned
     // or failed. The producer Task is settled exactly once before the frame
@@ -526,11 +697,81 @@ public:
     bool cancel_producer(const Handle& handle,std::string& error){
         error.clear();if(!enter(error)||!valid(handle,error)||handle.slot_!=0 || frames_.empty())return false;
         Busy guard(busy_);
-        auto& producer=frames_[handle.slot_].producer;
-        if(!producer || producer->settled){error="job cancellation requires its unsettled root producer";return false;}
+        auto producer_index=std::find_if(frames_.begin(),frames_.end(),[](const auto& frame){return frame.producer.has_value();});
+        if(producer_index==frames_.end()){
+            // All asynchronous child producers may already have been settled
+            // and retired while the owning cleanup frame remains. In that
+            // state there is no resolver left for this boundary; only allow
+            // the cancellation to continue when no cleanup unwind is still
+            // pending.
+            if(!begin_cleanup_unwind(error)) return false;
+            for(auto& frame:frames_){frame.phase=Phase::Failed;if(frame.execution)frame.execution->waiting.reset();}
+            return true;
+        }
+        auto& producer=producer_index->producer;
+        // Failed execution has already aborted its cleanup stack and rejected
+        // the producer.  There is no unwind body left to run in this terminal
+        // state; permit the scheduler's retirement turn to pop the frame.
+        const bool failed_cleanup_is_terminal=std::all_of(frames_.begin(),frames_.end(),[](const auto& frame){
+            if(frame.phase!=Phase::Failed)return false;
+            if(!frame.execution)return true;
+            return frame.execution->cleanup.empty() &&
+                (frame.execution->cleanup.state()==ComponentCleanupStack::State::Open ||
+                 frame.execution->cleanup.state()==ComponentCleanupStack::State::Failed ||
+                 frame.execution->cleanup.state()==ComponentCleanupStack::State::Settled);
+        });
+        if(failed_cleanup_is_terminal){
+            if(!producer->settled){
+                if(!producer->resolver->cancel(error))return false;
+                producer->settled=true;
+            }
+            for(auto& frame:frames_){frame.phase=Phase::Failed;if(frame.execution)frame.execution->waiting.reset();}
+            return true;
+        }
+        if(producer->settled){
+            // A terminal callback may have settled the producer before the
+            // owner retires its frame. Cancellation now only performs the
+            // checked cleanup/unwind; it must not attempt a second resolver
+            // settlement.
+            if(!begin_cleanup_unwind(error)) return false;
+            for(auto& frame:frames_){frame.phase=Phase::Failed;if(frame.execution)frame.execution->waiting.reset();}
+            return true;
+        }
+        if(!begin_cleanup_unwind(error)) return false;
         if(!producer->resolver->cancel(error))return false;
         producer->settled=true;
         for(auto& frame:frames_){frame.phase=Phase::Failed;if(frame.execution)frame.execution->waiting.reset();}
+        return true;
+    }
+    // Read-only cancellation preflight. The scheduler uses this for every
+    // frame in a shared scope before mutating any producer or task state.
+    bool cleanup_cancellation_ready(const Handle& handle,std::string& error){
+        error.clear();if(!enter(error)||!valid(handle,error)||handle.slot_!=0 || frames_.empty())return false;
+        Busy guard(busy_);
+        const auto& producer=frames_[handle.slot_].producer;
+        if(!producer){error="job cancellation requires its root producer";return false;}
+        for(const auto& frame:frames_){
+            if(!frame.execution)continue;
+            const auto state=frame.execution->cleanup.state();
+            if(state==ComponentCleanupStack::State::Unwinding ||
+               (state==ComponentCleanupStack::State::Open && !frame.execution->cleanup.empty())){
+                error="job cancellation requires joined cleanup execution";return false;
+            }
+            if(state==ComponentCleanupStack::State::Failed){error="job cancellation encountered failed cleanup";return false;}
+        }
+        return true;
+    }
+    bool cleanup_retirement_ready(const Handle& handle,std::string& error){
+        error.clear();if(!enter(error)||!valid(handle,error))return false;Busy guard(busy_);
+        for(const auto& frame:frames_){
+            if(!frame.execution)continue;
+            const auto state=frame.execution->cleanup.state();
+            if(state==ComponentCleanupStack::State::Unwinding ||
+               (state==ComponentCleanupStack::State::Open && !frame.execution->cleanup.empty()) ||
+               (state==ComponentCleanupStack::State::Failed && !frame.execution->cleanup.empty())){
+                error="job retirement requires settled cleanup execution";return false;
+            }
+        }
         return true;
     }
     bool publish(const Handle& handle,std::uint32_t value,std::span<const std::uint64_t> input,std::string& error){
@@ -683,7 +924,8 @@ private:
             const auto& to=to_layout.ranges().values[parameter.destination];
             const auto& from=from_layout.ranges().values[source_value];
             if(!source_initialized || destination_initialized || to.shape==UINT32_MAX || from.shape==UINT32_MAX ||
-                !shapes_->graph().structurally_equivalent(to.shape,from.shape)){
+                !(shapes_->graph().structurally_equivalent(to.shape,from.shape) ||
+                  shapes_->graph().relocatable_equivalent(to.shape,from.shape))){
                 error="admitted argument transfer has an invalid initialized value";return false;
             }
             if(shapes_->layouts()[to.shape].contains_references)
@@ -711,7 +953,8 @@ private:
                 const auto& to=to_layout.ranges().values[parameter.destination];
                 const auto& from=from_layout.ranges().values[source_value];
                 if(to.shape==UINT32_MAX || from.shape==UINT32_MAX ||
-                    !shapes_->graph().structurally_equivalent(to.shape,from.shape)){
+                    !(shapes_->graph().structurally_equivalent(to.shape,from.shape) ||
+                      shapes_->graph().relocatable_equivalent(to.shape,from.shape))){
                     error="admitted argument transfer differs from its frozen shape";return;
                 }
                 const auto words=shapes_->layouts()[to.shape].words;
@@ -731,102 +974,6 @@ private:
         else
             destination.storage_->with_words(destination.memory_,[&](auto output){source.storage_->with_words(source.memory_,[&](auto input){transfer(output,input);});});
         return accepted;
-    }
-    bool transfer_admitted_arguments(ComponentValueAccess& destination,ComponentValueAccess& source,
-        const ComponentCallSite& site,const ComponentCallTarget& target,std::string& error){
-        error.clear();
-        if(destination.layout().get()!=target.frame_.get()) {
-            error="admitted activation transfer has a foreign call layout";return false;
-        }
-        std::vector<bool> covered(site.arguments_.size(),false);
-        for(const auto parameter:target.parameters_){
-            if(parameter.argument>=site.arguments_.size()){
-                error="admitted activation transfer names an absent value";return false;
-            }
-            covered[parameter.argument]=true;
-        }
-        if(std::any_of(covered.begin(),covered.end(),[](bool value){return !value;})){
-            error="admitted activation transfer omits a call argument";
-            return false;
-        }
-        for(const auto parameter:target.parameters_){
-            if(parameter.destination>=destination.layout()->ranges().values.size()){
-                error="admitted activation transfer names an absent value";return false;
-            }
-            const auto source_value=site.arguments_[parameter.argument];
-            if(source_value>=source.layout()->ranges().values.size() ||
-                !source.is_initialized(source_value) || destination.is_initialized(parameter.destination)){
-                error="admitted activation transfer has an invalid initialized value";return false;
-            }
-            const auto& to=destination.layout()->ranges().values[parameter.destination];
-            const auto& from=source.layout()->ranges().values[source_value];
-            if(to.shape==UINT32_MAX || from.shape==UINT32_MAX ||
-                !shapes_->graph().structurally_equivalent(to.shape,from.shape) ||
-                !inline_value(*destination.layout(),destination.components_,parameter.destination,error) ||
-                !inline_value(*source.layout(),source.components_,source_value,error)){
-                if(error.empty())error="admitted activation transfer differs from its frozen shape";
-                return false;
-            }
-            const auto words=shapes_->layouts()[to.shape].words;
-            if(!destination.publish(parameter.destination,
-                std::span<const std::uint64_t>(source.components_).subspan(from.offset,words),error))return false;
-        }
-        return true;
-    }
-    bool transfer_admitted_arguments(ComponentValueAccess& destination,ComponentValueAccess& source,
-        std::span<const CheckedComponentProgram::NativeParameterMove> moves,std::string& error){
-        error.clear();
-        const auto transfer_start=cost_profile_ ? cost_profile_->diagnostic_clock() : 0;
-        const auto finish_transfer=[&](bool result){
-            if(cost_profile_){
-                const auto end=cost_profile_->diagnostic_clock();
-                if(end<transfer_start)std::terminate();
-                cost_profile_->record_native_parameter_transfer_cpu(end-transfer_start);
-            }
-            return result;
-        };
-        for(const auto& move:moves){
-            if(move.source_value>=source.initialized_.size() ||
-                move.destination>=destination.initialized_.size() ||
-                !source.is_initialized(move.source_value) || destination.is_initialized(move.destination) ||
-                (move.source_binding!=UINT32_MAX &&
-                    (move.source_binding>=source.bindings_.size() || source.bindings_[move.source_binding])) ||
-                (move.destination_binding!=UINT32_MAX &&
-                    (move.destination_binding>=destination.bindings_.size() || destination.bindings_[move.destination_binding])) ||
-                move.source_offset>source.components_.size() ||
-                move.destination_offset>destination.components_.size() ||
-                move.words>source.components_.size()-move.source_offset ||
-                move.words>destination.components_.size()-move.destination_offset)
-                return finish_transfer(false);
-            // NativeParameterMove is an authenticated publication-time
-            // calling convention. For equal shapes its byte range is already
-            // checked. A reference-bearing value can also use the direct copy
-            // when both borrows share the same immutable reference owner: the
-            // source was already validated at publication, and this native
-            // activation is explicitly outside collection-capable execution.
-            // Cross-owner or otherwise unknown values retain validation.
-            const auto& source_range=source.layout()->ranges().values[move.source_value];
-            const auto& destination_range=destination.layout()->ranges().values[move.destination];
-            if(source_range.shape==destination_range.shape &&
-                source_range.shape<shapes_->layouts().size() && move.words>0 &&
-                move.words==shapes_->layouts()[source_range.shape].words &&
-                !shapes_->layouts()[source_range.shape].contains_references){
-                std::copy_n(source.components_.begin()+move.source_offset,move.words,
-                    destination.components_.begin()+move.destination_offset);
-                destination.mark_initialized(move.destination);
-                if(cost_profile_) {
-                    cost_profile_->record_native_parameter_direct_copy();
-                    if(shapes_->layouts()[source_range.shape].contains_references)
-                        cost_profile_->record_native_parameter_owner_copy();
-                }
-                continue;
-            }
-            if(cost_profile_) cost_profile_->record_native_parameter_validated_copy();
-            if(!destination.publish(move.destination,
-                std::span<const std::uint64_t>(source.components_).subspan(move.source_offset,move.words),error))
-                return finish_transfer(false);
-        }
-        return finish_transfer(true);
     }
 public:
     bool transfer(const Handle& destination,const Handle& source,std::span<const ComponentTransfer> transfers,std::string& error){
@@ -1037,7 +1184,7 @@ private:
                 }
                 const auto target_body=cursor->program->executable_body(*indirect_target);
                 if(!target_body){error="indirect call target has no executable body";return {};}
-                execution.emplace(Execution{cursor->program,*indirect_target,target_body->descriptor.entry_block,UINT32_MAX,0,false,false,false,false,false,false,false,{}, {},false,{}, {}});
+                execution.emplace(Execution{cursor->program,*indirect_target,target_body->descriptor.entry_block});
             }else{
             if(cursor->returned || !cursor->pending ||
                 cursor->pending->action!=Action::ManagedCall ||
@@ -1052,7 +1199,7 @@ private:
                 cursor->program->functions()[resolved_target].closure_code){error="call target differs from its executable body";return {};}
                 const auto target_body=cursor->program->executable_body(resolved_target);
                 if(!target_body){error="direct call target has no executable body";return {};}
-                execution.emplace(Execution{cursor->program,resolved_target,target_body->descriptor.entry_block,UINT32_MAX,0,false,false,false,false,false,false,false,{}, {},false,{}, {}});
+                execution.emplace(Execution{cursor->program,resolved_target,target_body->descriptor.entry_block});
             }
         }
         auto child=push_impl(target->frame_,error,overflow);if(!child)return {};
@@ -1235,17 +1382,51 @@ public:
         retire(child);auto& resumed=frames_[parent.slot_];resumed.phase=Phase::Running;resumed.pending=0;
         if(resumed.execution){++resumed.execution->instruction;resumed.execution->pending.reset();}return true;
     }
-    bool cancel_call(const Handle& child,std::string& error){
-        error.clear();if(!enter(error)||!valid(child,error))return false;Busy guard(busy_);
+    bool cancel_call(const Handle& child,std::string& error,bool allow_busy=false){
+        error.clear();if(!enter(error,allow_busy)||!valid(child,error))return false;
+        std::optional<Busy> guard;
+        if(!busy_)guard.emplace(busy_);
         if(!frames_[child.slot_].incoming){error="cancellation requires an incoming call";return false;}
         for(std::size_t i=child.slot_;i<frames_.size();++i){
             const auto& edge=frames_[i].incoming;if(!edge)continue;
             if(!valid(edge->parent,error)||edge->parent.slot_+1!=i || frames_[edge->parent.slot_].phase!=Phase::Calling || frames_[edge->parent.slot_].pending!=edge->epoch){error="cancelled call issuer is invalid";return false;}
         }
         while(frames_.size()>child.slot_){const auto slot=frames_.size()-1;
+            if(auto& producer=frames_.back().producer){
+                if(!producer->settled && !producer->resolver->cancel(error))return false;
+                producer->settled=true;
+            }
             if(const auto& edge=frames_.back().incoming){auto& parent=frames_[edge->parent.slot_];parent.phase=Phase::Failed;parent.pending=0;}
             retire(Handle(frames_.back().memory,frames_.back().storage,slot));
         }return true;
+    }
+    // Cancel and retire a deepest asynchronous child before its caller's
+    // cleanup can become the active frame.  Producer children own a Task
+    // publication just like the root producer, but their resolver is scoped
+    // to the child frame and must be settled before that frame is retired.
+    bool cancel_producer_child(const Handle& child,std::string& error,bool allow_busy=false){
+        error.clear();if(!enter(error,allow_busy)||!valid(child,error))return false;
+        std::optional<Busy> guard;
+        if(!busy_)guard.emplace(busy_);
+        if(child.slot_+1!=frames_.size() || !frames_[child.slot_].producer){
+            error="producer child cancellation requires the deepest producer frame";return false;
+        }
+        auto& producer=frames_[child.slot_].producer;
+        if(producer->settled){error="producer child cancellation requires an unsettled producer";return false;}
+        if(!producer->resolver->cancel(error))return false;
+        producer->settled=true;
+        if(const auto& edge=frames_[child.slot_].incoming){
+            if(!valid(edge->parent,error) || edge->parent.slot_+1!=child.slot_ ||
+               frames_[edge->parent.slot_].phase!=Phase::Calling ||
+               frames_[edge->parent.slot_].pending!=edge->epoch){
+                return false;
+            }
+            auto& parent=frames_[edge->parent.slot_];
+            parent.phase=Phase::Failed;
+            parent.pending=0;
+        }
+        retire(child);
+        return true;
     }
     template<class Use> bool with_value(const Handle& handle,std::uint32_t value,Use&& use,std::string& error){
         error.clear();if(!enter(error)||!valid(handle,error))return false;Busy guard(busy_);
@@ -1293,7 +1474,7 @@ private:
                 native_direct_eligibility_cache_=std::make_shared<std::vector<std::uint8_t>>();
             native_direct_eligibility_cache_->assign(program_owner_->functions().size(),0);
         }
-        record.execution.emplace(Execution{program_owner_.get(),function,0,UINT32_MAX,0,false,false,false,false,false,false,false,{}, {},false,{}, {}});
+        record.execution.emplace(Execution{program_owner_.get(),function,0});
         if (program_owner_->linked_program())
             record.execution->identity = program_owner_->function_owner(function);
         if (program_owner_->linked_program() &&
@@ -1311,33 +1492,6 @@ private:
 public:
     bool bind_execution(const Handle& handle,std::shared_ptr<const CheckedComponentProgram> program,std::uint32_t function,std::string& error,std::shared_ptr<const ComponentExecutionTiers> tiers={}){
         return bind_execution_impl(handle,std::move(program),function,error,std::move(tiers));
-    }
-    // Complete tier admission only after the job has all owners required by
-    // the native proof (operations, module, environment, and host). Binding
-    // the execution alone is intentionally insufficient because product
-    // submission installs those owners in a later, allocation-capable step.
-    bool finalize_native_admission(std::string& error) {
-        error.clear();
-        if (!enter(error) || !program_owner_ || frames_.empty() ||
-            !frames_.back().execution) return false;
-        Busy guard(busy_);
-        if (!tiers_owner_) return true;
-        if (!native_direct_eligibility_cache_ ||
-            native_direct_eligibility_cache_->size()!=program_owner_->functions().size()) {
-            error="native eligibility table is not materialized at execution admission";
-            return false;
-        }
-        const auto function=frames_.back().execution->function;
-        std::string proof_error;
-        const bool eligible=native_direct_call_eligible(function,proof_error);
-        (*native_direct_eligibility_cache_)[function]=eligible?1:2;
-        // A negative capability proof is a valid interpreter decision. Only
-        // structural publication failures are returned to the caller.
-        if (!eligible && !proof_error.empty()) {
-            error = std::move(proof_error);
-            return false;
-        }
-        return true;
     }
     bool bind_operations(std::shared_ptr<ComponentJobOperations> operations,std::string& error){
         error.clear();if(!enter(error))return false;Busy guard(busy_);
@@ -1428,6 +1582,18 @@ private:
             std::none_of(frames_.begin(),frames_.end(),[](const auto& frame){return frame.phase==Phase::Failed;})){
             error="producer rejection requires its actual failed execution and unsettled root";return false;
         }
+        bool cleanup_failed_terminal=false;
+        for(const auto& frame:frames_){
+            if(!frame.execution) continue;
+            if(frame.execution->cleanup.state()==ComponentCleanupStack::State::Failed){
+                if(!frame.execution->cleanup.empty()){
+                    error="failed cleanup still owns pending regions";
+                    return false;
+                }
+                cleanup_failed_terminal=true;
+            }
+        }
+        if(!cleanup_failed_terminal && !begin_cleanup_unwind(error)) return false;
         const bool rejected=diagnostic?producer->resolver->reject_owned(std::move(*diagnostic),error):producer->resolver->reject_out_of_memory(error);
         if(!rejected)return false;producer->settled=true;
         for(auto& frame:frames_){frame.phase=Phase::Failed;if(frame.execution)frame.execution->waiting.reset();}
@@ -1476,8 +1642,9 @@ public:
         const auto& block=body.blocks[function.block_indices[cursor.block]];const auto& term=block.terminator;
         if(term.kind!=VJ_CPP_TERMINATOR_SUSPEND || cursor.instruction!=block.first_instruction+block.instruction_count || cursor.pending->instruction!=cursor.instruction){error="Await issue differs from its admitted terminator";return {};}
         std::shared_ptr<ComponentReadyQueue::Token> notification;
-        try{handle.storage_->with_words(handle.memory_,[&](auto words){const auto& dimensions=record.layout->storage();auto* flags=reinterpret_cast<unsigned char*>(words.data()+2*dimensions.component_words);
-            ComponentValueAccess access(record.layout,references_,words.first(dimensions.component_words),words.subspan(dimensions.component_words,dimensions.component_words),
+        const auto& frame_layout = function.frame;
+        try{handle.storage_->with_words(handle.memory_,[&](auto words){const auto& dimensions=frame_layout->storage();auto* flags=reinterpret_cast<unsigned char*>(words.data()+2*dimensions.component_words);
+            ComponentValueAccess access(frame_layout,references_,words.first(dimensions.component_words),words.subspan(dimensions.component_words,dimensions.component_words),
                 {flags,dimensions.values},{flags+dimensions.values,dimensions.values},words.subspan(2*dimensions.component_words+dimensions.flag_words,dimensions.traversal_words),{},words.subspan(dimensions.binding_offset,dimensions.binding_words));
             std::uint64_t payload;if(!access.scalar(term.value,payload,error)){record.phase=Phase::Failed;return;}
             const VjValue task{VJ_VALUE_TASK_HANDLE,references_->task_arena,payload};
@@ -1548,33 +1715,43 @@ public:
             error="Await completion requires its exact dequeued notification";return false;
         }
         auto& cursor=*record.execution;
-        if (!validate_execution_identity(cursor,error)) {
-            record.phase=Phase::Failed;
+        const auto fail_await=[&](){
+            if(cursor.cleanup_cursor && cursor.cleanup_cursor->active){
+                std::string cleanup_error;
+                (void)cursor.cleanup.abort_remaining(cleanup_error);
+                cursor.cleanup_cursor.reset();
+            }
             cursor.waiting.reset();
+            // A failed Await is terminal for this continuation.  Leaving the
+            // old Await pending would make the scheduler reject the next
+            // advance before it can settle the producer or finish cleanup.
+            cursor.pending.reset();
+            record.phase=Phase::Failed;
+        };
+        if (!validate_execution_identity(cursor,error)) {
+            fail_await();
             return false;
         }
         if (!cursor.waiting || cursor.waiting->await_value==UINT32_MAX ||
             cursor.waiting->resume_block==UINT32_MAX || cursor.waiting->resume_instruction==UINT32_MAX ||
             (cursor.waiting->result_type!=VJ_CPP_SCALAR_VOID && cursor.waiting->result_value==UINT32_MAX)) {
             error="Await completion has no authenticated continuation descriptor";
-            record.phase=Phase::Failed;
-            cursor.waiting.reset();
+            fail_await();
             return false;
         }
         const auto& waiting=*cursor.waiting;
         if (cursor.pending->instruction!=cursor.instruction) {
             error="Await completion differs from its admitted terminator";
-            record.phase=Phase::Failed;
-            cursor.waiting.reset();
+            fail_await();
             return false;
         }
         try{
-            const auto state=task_owner_->state(waiting.task,error);if(!state){record.phase=Phase::Failed;return false;}
+            const auto state=task_owner_->state(waiting.task,error);if(!state){fail_await();return false;}
             if(*state==ComponentTaskStore::State::Pending){error="Await completion Task is still pending";return false;}
             if(*state!=ComponentTaskStore::State::Fulfilled){
-                if(*state==ComponentTaskStore::State::Rejected){auto diagnostic=task_owner_->diagnostic(waiting.task,error);if(!diagnostic){record.phase=Phase::Failed;return false;}error=diagnostic->empty()?"awaited Task was rejected":*diagnostic;}
+                if(*state==ComponentTaskStore::State::Rejected){auto diagnostic=task_owner_->diagnostic(waiting.task,error);if(!diagnostic){fail_await();return false;}error=diagnostic->empty()?"awaited Task was rejected":*diagnostic;}
                 else error="awaited Task was cancelled";
-                record.phase=Phase::Failed;cursor.waiting.reset();return false;
+                fail_await();return false;
             }
             bool completed=false;
             handle.storage_->with_words(handle.memory_,[&](auto words){const auto& dimensions=record.layout->storage();auto* flags=reinterpret_cast<unsigned char*>(words.data()+2*dimensions.component_words);
@@ -1586,7 +1763,7 @@ public:
                     return access.publish(waiting.result_value,result,detail);
                 },error);
             });
-            if(!completed){record.phase=Phase::Failed;return false;}
+            if(!completed){fail_await();return false;}
             const auto resume_block=waiting.resume_block;
             const auto resume_instruction=waiting.resume_instruction;
             cursor.waiting.reset();cursor.predecessor=cursor.block;cursor.block=resume_block;cursor.instruction=resume_instruction+1;cursor.entered=true;cursor.pending.reset();return true;
@@ -1753,7 +1930,7 @@ public:
             if(completed){++cursor.instruction;cursor.pending.reset();}else record.phase=Phase::Failed;
         });}catch(...){record.phase=Phase::Failed;throw;}return completed;
     }
-    std::optional<KernelCompletion> complete_allocating_kernel(const Handle& handle,std::string& error){
+    std::optional<KernelCompletion> complete_allocating_kernel(const Handle& handle,std::string& error,bool collection_boundary=true){
         error.clear();if(!enter(error)||!valid(handle,error))return {};Busy guard(busy_);auto& record=frames_[handle.slot_];
         if(handle.slot_+1!=frames_.size() || record.phase!=Phase::Running || !record.execution || record.execution->returned ||
             !record.execution->pending || record.execution->pending->action!=Action::Effect || !operations_owner_){
@@ -1764,11 +1941,14 @@ public:
             !ComponentJobOperations::allocating_kernel(function.operations[cursor.instruction])){
             error="pending Effect is not an admitted allocating kernel";return {};
         }
-        const auto& operation=function.operations[cursor.instruction];const auto& layout=*record.layout;
+        const auto& operation=function.operations[cursor.instruction];const auto& layout=*function.frame;
+        // Attribute pending allocation at its owning completion boundary. This
+        // includes capacity checks and retry requests, not only successful work.
+        ComponentCostProfile::Scope allocation_scope(cost_profile_,allocation_phase(operation),cursor.function);
         std::optional<KernelCompletion> result;
         try{handle.storage_->with_words(handle.memory_,[&](auto words){
             const auto& dimensions=layout.storage();auto* flags=reinterpret_cast<unsigned char*>(words.data()+2*dimensions.component_words);
-            ComponentValueAccess access(record.layout,references_,words.first(dimensions.component_words),words.subspan(dimensions.component_words,dimensions.component_words),
+            ComponentValueAccess access(function.frame,references_,words.first(dimensions.component_words),words.subspan(dimensions.component_words,dimensions.component_words),
                 {flags,dimensions.values},{flags+dimensions.values,dimensions.values},words.subspan(2*dimensions.component_words+dimensions.flag_words,dimensions.traversal_words),{},words.subspan(dimensions.binding_offset,dimensions.binding_words));
             const auto demand=operations_owner_->allocation_entries(operation,access,error);
             if(!demand){record.phase=Phase::Failed;return;}
@@ -1776,7 +1956,11 @@ public:
             if(!available){record.phase=Phase::Failed;return;}
             if(*demand>*available){
                 if(cursor.allocation_retry){error="allocating kernel capacity exhausted after its collection retry";record.phase=Phase::Failed;return;}
-                cursor.allocation_retry=true;result=KernelCompletion::NeedsCollection;return;
+                // An inline scheduler turn can only yield a collection request.
+                // Consume the retry budget when the quiescent pump takes that
+                // request, rather than on both sides of the same handoff.
+                if(collection_boundary)cursor.allocation_retry=true;
+                result=KernelCompletion::NeedsCollection;return;
             }
             if(!operations_owner_->execute(operation,access,error,true)){record.phase=Phase::Failed;return;}
             ++cursor.instruction;cursor.pending.reset();cursor.allocation_retry=false;result=KernelCompletion::Completed;
@@ -1788,8 +1972,8 @@ public:
     // execution. It accepts the current function body when its instructions
     // are executable by the native baseline emitter. A direct callee is its
     // own admission decision: synchronous native callees are recursively
-    // proved, while async callees cross one explicit fused activation
-    // boundary; managed calls and mutable shared locals remain outside it.
+    // proved; async edges, effectful boundaries and mutable shared locals
+    // remain scheduler-owned.
     bool native_direct_call_eligible(std::uint32_t function,std::string& error) const {
         std::uint32_t rejection_reason=0;
         const auto reject_eligibility=[&](std::uint32_t reason,std::uint32_t culprit){
@@ -1887,8 +2071,7 @@ public:
                 // contract is explicitly admitted by the native ABI.
                 const auto& operation = layout.operations[instruction_index];
                 if (operation.kind() != ComponentOperationPlan::Kind::Boundary &&
-                    (!operation.nonallocating() || !operations_owner_ ||
-                     operations_owner_->result_contains_references(operation))) {
+                    (!operations_owner_ || !operations_owner_->supports_borrowed_kernel(operation))) {
                     if(cost_profile_) cost_profile_->record_native_direct_eligibility_opcode(instruction.opcode);
                     state[index]=0; return reject_eligibility(14,index);
                 }
@@ -1913,15 +2096,10 @@ public:
                 case VJ_CPP_OPCODE_INT_TO_FLOAT:
                     break;
                 case VJ_CPP_OPCODE_CALL_HOST:
-                    // The native host helper never performs an effectful host
-                    // call in the borrowed activation. It returns Handoff
-                    // with the cursor still on this instruction, and the
-                    // checked scheduler executes that instruction exactly
-                    // once. This is the resumable native/managed boundary;
-                    // requiring an inline host implementation here would
-                    // incorrectly demote every effectful function before its
-                    // native prefix can run.
-                    if (!inline_host_) {
+                    // Only the exact leaf kernel contract can execute in this
+                    // borrowed activation. General host presence says nothing
+                    // about collection, effects or resumability of this call.
+                    if (!operations_owner_ || !operations_owner_->supports_borrowed_kernel(operation)) {
                         if(cost_profile_) cost_profile_->record_native_direct_eligibility_opcode(instruction.opcode);
                         state[index]=0; return reject_eligibility(13,index);
                     }
@@ -1944,17 +2122,14 @@ public:
                     // frame boundary until native deoptimization can resume
                     // after the last committed instruction.
                     if (ComponentJobOperations::requires_allocation(layout.operations[instruction_index]) ||
-                        (!layout.operations[instruction_index].nonallocating() &&
-                         !(instruction.opcode==VJ_CPP_OPCODE_CALL_HOST && inline_host_))) {
+                        (!operations_owner_ || !operations_owner_->supports_borrowed_kernel(layout.operations[instruction_index]))) {
                         if(cost_profile_) cost_profile_->record_native_direct_eligibility_opcode(instruction.opcode);
                         state[index]=0; return reject_eligibility(10,index);
                     }
                     break;
                 case VJ_CPP_OPCODE_STRING_CONSTANT:
-                    // Literal-pool entries are immutable rooted references.
-                    // The operation plan carries the authenticated pool key,
-                    // so this is the one reference-producing operation that
-                    // may remain in the native activation.
+                    // Reference-producing literal plans have already failed
+                    // the borrowed capability check above.
                     break;
                 }
                 case VJ_CPP_OPCODE_MAKE_CLOSURE:
@@ -1970,30 +2145,13 @@ public:
                     }
                     break;
                 case VJ_CPP_OPCODE_CALL_DIRECT:
-                    // Native synchronous callees use the same borrowed
-                    // activation and authenticated parameter-transfer table
-                    // as the linear native executor. Admit only that
-                    // dispatch class and recursively authenticate the callee;
-                    // asynchronous or managed calls remain scheduler-owned
-                    // boundaries and cannot be entered from native code.
-                    if (instruction_index >= layout.direct_indices.size() ||
-                        layout.direct_indices[instruction_index] == SIZE_MAX ||
-                        layout.direct_indices[instruction_index] >= program_owner_->direct_sites().size()) {
-                        state[index]=0; return reject_eligibility(11,index);
-                    }
+                    // A borrowed synchronous activation cannot suspend or
+                    // publish an owned async child. Prove each synchronous
+                    // edge against this generation's lazy transfer plan.
                     {
-                        const auto& site = program_owner_->direct_sites()[layout.direct_indices[instruction_index]];
-                        // A synchronous native target is recursively admitted.
-                        // An asynchronous target is an explicit fused
-                        // activation boundary. Managed targets remain outside
-                        // the native proof and use the managed-call boundary.
-                        if (site.resolved_target == UINT32_MAX || !site.site ||
-                            (site.dispatch_class != CheckedComponentProgram::DirectDispatchClass::NativeSynchronous &&
-                             site.dispatch_class != CheckedComponentProgram::DirectDispatchClass::Asynchronous)) {
-                            state[index]=0; return reject_eligibility(11,index);
-                        }
-                        if (site.dispatch_class == CheckedComponentProgram::DirectDispatchClass::NativeSynchronous &&
-                            !visit(site.resolved_target)) {
+                        const auto plan=program_owner_->native_call_plan(index,
+                            static_cast<std::uint32_t>(instruction_index),error);
+                        if (!plan || !plan->activation_candidate || !visit(plan->target)) {
                             state[index]=0; return reject_eligibility(11,index);
                         }
                     }
@@ -2041,307 +2199,30 @@ public:
     }
 
 
-    // Execute a proven one-block synchronous body in a caller-owned native
-    // activation. The activation uses the existing typed storage owner, but
-    // does not publish an Incoming edge, scheduler phase, cursor, or Task.
-    // Any unsupported operation returns nullopt so the ordinary managed-call
-    // boundary remains the sole fallback for effects and control transfer.
-    std::optional<bool> run_native_linear_body_call(ComponentValueAccess& caller_access,
-        const CheckedFunctionTables& caller_body,const CheckedComponentProgram::FunctionLayout& caller_layout,
-        std::uint32_t instruction,std::uint32_t target,std::uint64_t& remaining,std::string& error,
-        std::uint32_t depth=0) {
-        // A synchronous call cycle must fall back to the managed boundary. The
-        // instruction budget is charged only after a body returns, so it cannot
-        // protect this recursive expansion by itself.
-        constexpr std::uint32_t kMaxNativeLinearDepth=32;
-        const auto reject_linear=[&](std::uint32_t reason){
-            if(cost_profile_)cost_profile_->record_native_linear_reject(reason);
-            return std::optional<bool>{};
-        };
-        if(depth>=kMaxNativeLinearDepth)return reject_linear(1);
-        std::uint64_t local_remaining=remaining;
-        if(target>=program_owner_->functions().size() || instruction>=caller_body.instructions.size() ||
-            instruction>=caller_layout.direct_indices.size() ||
-            caller_body.instructions[instruction].opcode!=VJ_CPP_OPCODE_CALL_DIRECT)
-            return reject_linear(2);
-        const auto site_index=caller_layout.direct_indices[instruction];
-        if(site_index==SIZE_MAX || site_index>=program_owner_->direct_sites().size())return reject_linear(2);
-        const auto& admitted=program_owner_->direct_sites()[site_index];
-        if(!admitted.site || !admitted.native_activation_candidate)return reject_linear(2);
-        // The native direct helper has already resolved and authenticated the
-        // target before entering this fast path. Nested calls carry the same
-        // target from the admitted NativeInstruction. Re-resolving the site
-        // here repeated package-map work on every invocation; the immutable
-        // checked metadata is the publication-time source of truth.
-        if(admitted.resolved_target==UINT32_MAX ||
-            (target!=admitted.target && target!=admitted.resolved_target))return reject_linear(2);
-        target=admitted.resolved_target;
-        const auto& target_layout=*program_owner_->functions()[target].executable;
-        const auto body_owner=program_owner_->executable_body(target);
-        if(!body_owner)return reject_linear(2);
-        const auto& body=*body_owner;
-        ComponentCostProfile::Scope native_call_scope(cost_profile_,ComponentCostProfile::Phase::Call,target);
-        if(body.blocks.size()>64)return reject_linear(4);
-        if(local_remaining<body.instructions.size()+3 || body.blocks.size()>64)
-            return reject_linear(4);
-        const auto& call=caller_body.instructions[instruction];
-        std::string detail;
-        auto& activation=acquire_native_activation(target_layout.frame,depth);
-        NativeActivationScope activation_scope(activation);
-        bool completed=false,unsupported=false,body_reason_recorded=false;
-        {
-            if(!activation.access){
-                error="native activation has no cached value access";
-                return false;
-            }
-            auto& access=*activation.access;
-            if(!transfer_admitted_arguments(access,caller_access,
-                std::span<const CheckedComponentProgram::NativeParameterMove>(admitted.native_parameter_moves),detail))return false;
-            auto execute=[&](){
-                const auto reject_body=[&](std::uint32_t reason){
-                    unsupported=true;
-                    body_reason_recorded=true;
-                    if(cost_profile_)cost_profile_->record_native_linear_body_reason(reason);
-                };
-                const auto& value_ranges=target_layout.frame->ranges().values;
-                const auto scalar_read=[&](std::uint32_t value,std::uint64_t& output){
-                    if(value>=value_ranges.size()){detail="admitted scalar read names an absent value";return false;}
-                    return access.scalar_admitted(value,value_ranges[value],output,detail);
-                };
-                const auto scalar_read_frozen=[&](const NativeValueSlot& slot,std::uint64_t& output){
-                    return access.scalar_admitted(slot,output,detail);
-                };
-                const auto scalar_write_frozen=[&](const NativeValueSlot& slot,std::uint64_t output){
-                    return access.publish_scalar_admitted(slot,output,detail);
-                };
-                const auto copy_frozen=[&](const NativeValueSlot& destination,
-                    const NativeValueSlot& source){
-                    return access.copy_admitted(destination,source,detail);
-                };
-                auto find_block=[&](std::uint32_t id)->std::optional<std::size_t>{
-                    if(id>=target_layout.block_indices.size())return std::nullopt;
-                    const auto candidate=target_layout.block_indices[id];
-                    if(candidate>=body.blocks.size())return std::nullopt;
-                    return candidate;
-                };
-                auto block_index=find_block(body.descriptor.entry_block);
-                if(!block_index){reject_body(1);return;}
-                std::uint32_t predecessor=UINT32_MAX;
-                std::size_t steps=0;
-                // Loops are ordinary synchronous work, not a scheduler edge.
-                // Charge every executed instruction against the native budget
-                // and keep only a hard safety ceiling for malformed admitted
-                // control flow.
-                const std::size_t max_steps=static_cast<std::size_t>(local_remaining);
-                while(block_index){
-                    const auto& block=body.blocks[*block_index];
-                    const auto& block_plan=target_layout.blocks[*block_index];
-                    if(predecessor!=UINT32_MAX){
-                        if(!block_plan.incoming.empty()){
-                            const auto incoming=block_plan.incoming.find(predecessor);
-                            if(incoming==block_plan.incoming.end()){reject_body(2);return;}
-                            for(const auto transfer:incoming->second){
-                                const auto input=access.read(transfer.source,detail);
-                                if(input.empty() && !detail.empty())return;
-                                if(!access.publish(transfer.destination,input,detail))return;
-                            }
-                        }
-                    }
-                    const auto begin=static_cast<std::size_t>(block_plan.first_non_phi);
-                    const auto end=static_cast<std::size_t>(block.first_instruction)+block.instruction_count;
-                    if(begin>end || end>body.instructions.size() || end>target_layout.operations.size()){
-                        reject_body(3);return;
-                    }
-                    for(std::size_t index=begin;index<end;++index){
-                    const auto& op=body.instructions[index];
-                    if(index>=target_layout.native_instructions.size()){
-                        reject_body(4);return;
-                    }
-                    const auto& decoded_instruction=target_layout.native_instructions[index];
-                    const auto decoded=decoded_instruction.kind;
-                    if(steps>=max_steps || local_remaining==0){reject_body(5);return;}
-                    ++steps;--local_remaining;
-                    if(decoded==CheckedComponentProgram::NativeInstruction::Kind::DirectCall){
-                        if (!native_direct_eligibility_cache_ ||
-                            decoded_instruction.target >= native_direct_eligibility_cache_->size()) {
-                            reject_body(13); return;
-                        }
-                        auto& nested_eligibility =
-                            (*native_direct_eligibility_cache_)[decoded_instruction.target];
-                        if (!nested_eligibility) {
-                            std::string nested_error;
-                            nested_eligibility = native_direct_call_eligible(
-                                decoded_instruction.target, nested_error) ? 1 : 2;
-                        }
-                        if (nested_eligibility != 1) {
-                            reject_body(14); return;
-                        }
-                        const auto nested=run_native_linear_body_call(access,body,target_layout,
-                            static_cast<std::uint32_t>(index),decoded_instruction.target,local_remaining,detail,depth+1);
-                        if(!nested){unsupported=true;if(cost_profile_)cost_profile_->record_native_linear_reject_opcode(op.opcode);return;}
-                        if(!*nested)return;
-                        continue;
-                    }
-                    if(decoded==CheckedComponentProgram::NativeInstruction::Kind::StoreLocal){
-                        if(!copy_frozen(decoded_instruction.result_slot,decoded_instruction.left_slot))return;
-                        continue;
-                    }
-                    if(op.result==UINT32_MAX){unsupported=true;if(cost_profile_)cost_profile_->record_native_linear_reject_opcode(op.opcode);return;}
-                    const auto& plan=target_layout.operations[index];
-                    if(decoded!=CheckedComponentProgram::NativeInstruction::Kind::Boundary &&
-                       decoded!=CheckedComponentProgram::NativeInstruction::Kind::ScalarConstant &&
-                       decoded!=CheckedComponentProgram::NativeInstruction::Kind::FunctionConstant &&
-                       decoded!=CheckedComponentProgram::NativeInstruction::Kind::ScalarBinary &&
-                       decoded!=CheckedComponentProgram::NativeInstruction::Kind::ScalarUnary &&
-                       decoded!=CheckedComponentProgram::NativeInstruction::Kind::FloatBinary &&
-                       decoded!=CheckedComponentProgram::NativeInstruction::Kind::LoadLocal &&
-                       decoded!=CheckedComponentProgram::NativeInstruction::Kind::LoadGlobal){
-                        if(decoded==CheckedComponentProgram::NativeInstruction::Kind::AggregateCopy){
-                            if(plan.operands().size()!=1 || !copy_frozen(decoded_instruction.result_slot,decoded_instruction.left_slot))return;
-                        }else if(decoded==CheckedComponentProgram::NativeInstruction::Kind::NonallocatingPlan){
-                            // A fixed-shape aggregate copy is already fully
-                            // described by the frozen operation plan. Keep it
-                            // on the admitted typed-slot path instead of
-                            // re-entering the generic operation dispatcher,
-                            // which repeats value discovery and publication
-                            // checks for every word.
-                            if(!operations_owner_ ||
-                                operations_owner_->result_contains_references(plan) ||
-                                !operations_owner_->execute_native_admitted(plan,access,detail))return;
-                        }else if(decoded==CheckedComponentProgram::NativeInstruction::Kind::InlineString){
-                            unsupported=true;if(cost_profile_)cost_profile_->record_native_linear_reject_opcode(op.opcode);return;
-                        }else if(ComponentJobOperations::requires_allocation(plan)){
-                            // The bounded kernel performs the demand check
-                            // before publication and returns Handoff when
-                            // collection or more capacity would be required.
-                            // This keeps the reusable activation outside the
-                            // collector root map while allowing the same
-                            // non-collecting allocation fast path used by the
-                            // generic native boundary.
-                            unsupported=true;if(cost_profile_)cost_profile_->record_native_linear_reject_opcode(op.opcode);return;
-                        }else{unsupported=true;if(cost_profile_)cost_profile_->record_native_linear_reject_opcode(op.opcode);return;}
-                        continue;
-                    }
-                    if(op.opcode==VJ_CPP_OPCODE_CALL_HOST){
-                        unsupported=true;if(cost_profile_)cost_profile_->record_native_linear_reject_opcode(op.opcode);return;
-                    }
-                    std::uint64_t left=0,right=0,value=0;bool reference_value=false;
-                    if(decoded==CheckedComponentProgram::NativeInstruction::Kind::ScalarConstant){
-                        value=std::bit_cast<std::uint64_t>(op.immediate);
-                    }else if(decoded==CheckedComponentProgram::NativeInstruction::Kind::FunctionConstant){
-                        value=std::bit_cast<std::uint64_t>(op.immediate);reference_value=true;
-                    }else if(decoded==CheckedComponentProgram::NativeInstruction::Kind::LoadLocal){
-                        if(!copy_frozen(decoded_instruction.result_slot,decoded_instruction.left_slot))return;continue;
-                    }else if(decoded==CheckedComponentProgram::NativeInstruction::Kind::LoadGlobal){
-                        if(!module_owner_ || !module_owner_->execute(op,access,detail))return;
-                        continue;
-                    }else if(decoded==CheckedComponentProgram::NativeInstruction::Kind::ScalarBinary){
-                        if(!scalar_read_frozen(decoded_instruction.left_slot,left)||
-                           !scalar_read_frozen(decoded_instruction.right_slot,right))return;
-                        switch(decoded_instruction.binary){
-                        case CheckedComponentProgram::NativeInstruction::Binary::AddInt:value=left+right;break;
-                        case CheckedComponentProgram::NativeInstruction::Binary::SubtractInt:value=left-right;break;
-                        case CheckedComponentProgram::NativeInstruction::Binary::MultiplyInt:value=left*right;break;
-                        case CheckedComponentProgram::NativeInstruction::Binary::LessThanInt:value=std::bit_cast<std::int64_t>(left)<std::bit_cast<std::int64_t>(right);break;
-                        default:value=left==right;break;
-                        }
-                    }else if(decoded==CheckedComponentProgram::NativeInstruction::Kind::FloatBinary){
-                        if(!scalar_read_frozen(decoded_instruction.left_slot,left)||
-                           !scalar_read_frozen(decoded_instruction.right_slot,right))return;
-                        switch(decoded_instruction.binary){
-                        case CheckedComponentProgram::NativeInstruction::Binary::AddFloat:value=std::bit_cast<std::uint64_t>(std::bit_cast<double>(left)+std::bit_cast<double>(right));break;
-                        case CheckedComponentProgram::NativeInstruction::Binary::SubtractFloat:value=std::bit_cast<std::uint64_t>(std::bit_cast<double>(left)-std::bit_cast<double>(right));break;
-                        case CheckedComponentProgram::NativeInstruction::Binary::MultiplyFloat:value=std::bit_cast<std::uint64_t>(std::bit_cast<double>(left)*std::bit_cast<double>(right));break;
-                        case CheckedComponentProgram::NativeInstruction::Binary::DivideFloat:value=std::bit_cast<std::uint64_t>(std::bit_cast<double>(left)/std::bit_cast<double>(right));break;
-                        case CheckedComponentProgram::NativeInstruction::Binary::LessThanFloat:value=std::bit_cast<double>(left)<std::bit_cast<double>(right);break;
-                        default:value=std::bit_cast<double>(left)==std::bit_cast<double>(right);break;
-                        }
-                    }else if(decoded==CheckedComponentProgram::NativeInstruction::Kind::ScalarUnary){
-                        if(!scalar_read_frozen(decoded_instruction.left_slot,left))return;
-                        value=std::bit_cast<std::uint64_t>(static_cast<double>(std::bit_cast<std::int64_t>(left)));
-                    }else if(op.opcode==VJ_CPP_OPCODE_NEGATE_INT || op.opcode==VJ_CPP_OPCODE_NOT_BOOL){
-                        if(!scalar_read_frozen(decoded_instruction.left_slot,left))return;value=op.opcode==VJ_CPP_OPCODE_NEGATE_INT?std::uint64_t{0}-left:left==0;
-                    }else if(op.opcode==VJ_CPP_OPCODE_NEGATE_FLOAT){
-                        if(!scalar_read_frozen(decoded_instruction.left_slot,left))return;value=std::bit_cast<std::uint64_t>(-std::bit_cast<double>(left));
-                    }else{
-                        unsupported=true;if(cost_profile_)cost_profile_->record_native_linear_reject_opcode(op.opcode);return;
-                    }
-                    if(reference_value){if(!access.publish_reference(op.result,value,detail))return;}
-                    else if(!scalar_write_frozen(decoded_instruction.result_slot,value))return;
-                    }
-                    if(steps>=max_steps || local_remaining==0){unsupported=true;return;}
-                    ++steps;--local_remaining;
-                    const auto& terminator=block.terminator;
-                    if(terminator.kind==VJ_CPP_TERMINATOR_BRANCH){
-                        predecessor=block.id;block_index=find_block(terminator.first_block);continue;
-                    }
-                    if(terminator.kind==VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH){
-                        std::uint64_t condition=0;
-                        if(!scalar_read(terminator.value,condition))return;
-                        predecessor=block.id;block_index=find_block(condition?terminator.first_block:terminator.second_block);continue;
-                    }
-                    if(terminator.kind!=VJ_CPP_TERMINATOR_RETURN){reject_body(6);return;}
-                    if(body.descriptor.result_type!=VJ_CPP_SCALAR_VOID && terminator.value==UINT32_MAX){reject_body(7);return;}
-                    if(call.result!=UINT32_MAX){
-                        const auto output=access.read(terminator.value,detail);
-                        if(output.empty() && !detail.empty())return;
-                        if(!caller_access.publish(call.result,output,detail))return;
-                    }
-                    completed=true;break;
-                }
-            };
-            const auto execution_start=cost_profile_ ? cost_profile_->diagnostic_clock() : 0;
-            execute();
-            if(cost_profile_){
-                const auto execution_end=cost_profile_->diagnostic_clock();
-                if(execution_end<execution_start)std::terminate();
-                // Inclusive by design: nested admitted bodies remain part of
-                // the caller's native execution envelope. Parameter transfer
-                // is measured separately, so this split exposes whether the
-                // boundary or the body dominates without changing execution.
-                cost_profile_->record_native_linear_execution_cpu(execution_end-execution_start);
-            }
-        }
-        if(unsupported){
-            error.clear();
-            if(cost_profile_){
-                if(!body_reason_recorded)cost_profile_->record_native_linear_body_reason(8);
-                cost_profile_->record_native_linear_reject(7);
-            }
-            return std::nullopt;
-        }
-        if(!completed){
-            if(cost_profile_){cost_profile_->record_native_linear_reject(8);cost_profile_->record_native_linear_failure(detail);}
-            error.clear();return false;
-        }
-        remaining=local_remaining;
-        if(cost_profile_)cost_profile_->record_native_linear_body_completion();
-        return true;
-    }
-
     // Execute a structurally pure synchronous body through its published
     // machine entry. The body may contain ordinary branches, but it cannot
     // cross a host, allocation, reference, closure, PHI, or nested-call
-    // boundary. Its temporary typed activation is therefore invisible to the
-    // scheduler and collector. More general calls use the checked boundary.
-    std::optional<bool> run_native_machine_call(const Handle& caller,
-        ComponentValueAccess& caller_access,std::uint32_t instruction,
+    // boundary. Admit its checked frame before machine entry so every partial
+    // exit retains the same slots, roots and resumable cursor.
+    std::optional<ComponentNativeHelperStatus> run_native_machine_call(const Handle& caller,
+        std::uint32_t instruction,
         std::uint32_t target,std::uint64_t& remaining,std::string& error) {
-        const auto unsupported = [&]() -> std::optional<bool> { error.clear(); return std::nullopt; };
+        const auto unsupported = [&]() -> std::optional<ComponentNativeHelperStatus> { error.clear(); return std::nullopt; };
         if (!tiers_owner_ || target >= program_owner_->functions().size() ||
             caller.slot_ >= frames_.size() || !frames_[caller.slot_].execution)
             return unsupported();
-        if (!program_owner_->ensure_function_plan(target, error)) return false;
+        if (!program_owner_->ensure_function_plan(target, error)) return ComponentNativeHelperStatus::Rejected;
         const auto& caller_execution = *frames_[caller.slot_].execution;
         const auto& caller_layout = *program_owner_->functions()[caller_execution.function].executable;
         if (instruction >= caller_layout.direct_indices.size()) return unsupported();
         const auto site_index = caller_layout.direct_indices[instruction];
         if (site_index == SIZE_MAX || site_index >= program_owner_->direct_sites().size()) return unsupported();
         const auto& site = program_owner_->direct_sites()[site_index];
+        const auto native_plan=program_owner_->native_call_plan(caller_execution.function,instruction,error);
         if (site.resolved_target == UINT32_MAX ||
             (site.resolved_target != target && site.target != target) ||
-            !site.native_activation_candidate ||
-            (site.native_parameter_moves.empty() &&
+            !native_plan || !native_plan->activation_candidate ||
+            (native_plan->parameter_moves.empty() &&
              program_owner_->functions()[target].executable->target &&
              !program_owner_->functions()[target].executable->target->parameters().empty()))
             return unsupported();
@@ -2382,339 +2263,118 @@ public:
             default: return unsupported();
             }
         }
-        auto native_code = tiers_owner_->native_optimized();
-        if (!native_code) native_code = tiers_owner_->native_baseline();
+        // Use the same callee feedback owner as a rooted activation. A cold
+        // ordinary callee first enters its checked frame; packaged AOT is
+        // already available after initialization.
+        if (!tiers_owner_->native_for_progress(target)) return unsupported();
+        if (tiers_owner_->jit_candidate(target)) (void)tiers_owner_->schedule_jit(target);
+        (void)tiers_owner_->promote_trace_for_invocation(target);
+        const bool use_jit=tiers_owner_->promote_jit_for_invocation(target);
+        const bool use_optimized=!use_jit && tiers_owner_->promote_optimized_for_invocation(target);
+        auto native_code=use_jit ? tiers_owner_->jit_for(target) :
+            (use_optimized ? tiers_owner_->native_optimized() : tiers_owner_->native_baseline());
         if (!native_code) return unsupported();
+        const auto selected_tier=use_jit ? ComponentCostProfile::RootedNativeTier::Jit :
+            (use_optimized ? ComponentCostProfile::RootedNativeTier::Optimized : ComponentCostProfile::RootedNativeTier::Baseline);
         const auto caller_body_owner = program_owner_->executable_body(caller_execution.function);
         if(!caller_body_owner) return unsupported();
         const auto& caller_body = *caller_body_owner;
         if (instruction >= caller_body.instructions.size()) return unsupported();
         const auto& call = caller_body.instructions[instruction];
-        auto& activation = acquire_native_activation(target_layout.frame,0,false);
-        NativeActivationScope activation_scope(activation);
-        if (!activation.access || !transfer_admitted_arguments(*activation.access,caller_access,
-                std::span<const CheckedComponentProgram::NativeParameterMove>(site.native_parameter_moves),error))
-            return error.empty() ? unsupported() : std::optional<bool>{false};
-        const auto& dimensions = target_layout.frame->storage();
-        auto* flags = reinterpret_cast<unsigned char*>(activation.words.data()+2*dimensions.component_words);
+        auto& parent_execution=*frames_[caller.slot_].execution;
+        parent_execution.pending=Boundary{Action::ManagedCall,instruction,
+            call.result_type==VJ_CPP_SCALAR_VOID ? std::optional<std::uint32_t>{} :
+                std::optional<std::uint32_t>(call.result),0,parent_execution.function,{}};
+        const auto idle=[&](auto&& operation) {
+            const bool was_busy=busy_;busy_=false;
+            try { auto result=operation();busy_=was_busy;return result; }
+            catch (...) {busy_=was_busy;throw;}
+        };
+        const auto child=idle([&]{return enter_call_impl(caller,site.site,error,target_layout.target);});
+        if(!child){parent_execution.pending.reset();return unsupported();}
+        auto& child_record=frames_[child->slot_];
+        auto& execution=*child_record.execution;
+        execution.plan=program_owner_->functions()[target].executable;
+        execution.body_owner=body_ptr;
+        execution.tier_decided=true;
+        (void)tiers_owner_->promote_native_for_invocation(target);
+        if(!validate_execution_identity(execution,error)) {
+            child_record.phase=Phase::Failed;return ComponentNativeHelperStatus::Rejected;
+        }
         std::exception_ptr machine_exception;
-        ComponentNativeCursor cursor{body.descriptor.entry_block,0,UINT32_MAX,0};
+        ComponentNativeCursor cursor{execution.block,execution.instruction,execution.predecessor,execution.entered?1u:0u};
+        const auto entry_budget=remaining;
         ComponentNativeControl control{remaining};
-        NativeMachineContext machine_context{
-            activation.access.get(), operations_owner_.get(), inline_host_, &body,
-            &target_layout, &error, &machine_exception, target, this,
-            &control.remaining};
-        const ComponentNativeFrame::PublishReference reject_reference = [](void*,std::uint32_t,std::uint64_t) noexcept { return ComponentNativeHelperStatus::Handoff; };
-        const ComponentNativeFrame::ParallelTransfer reject_transfer = [](void*,const ComponentTransfer*,std::uint64_t) noexcept { return ComponentNativeHelperStatus::Handoff; };
-        const ComponentNativeFrame::SynchronousOperationBatch reject_operation_batch = [](void*,const ComponentOperationPlan*,std::uint64_t) noexcept { return ComponentNativeHelperStatus::Handoff; };
-        const ComponentNativeFrame::DirectCall direct = &NativeMachineContext::direct;
-        const ComponentNativeFrame::IndirectCall reject_indirect = [](void*,std::uint32_t) noexcept { return ComponentNativeHelperStatus::Handoff; };
-        const ComponentNativeFrame::ClosureOperation reject_closure = [](void*,std::uint32_t) noexcept { return ComponentNativeHelperStatus::Handoff; };
-        const ComponentNativeFrame::GlobalOperation reject_global = [](void*,std::uint32_t) noexcept { return ComponentNativeHelperStatus::Handoff; };
-        ComponentNativeFrame frame{
-            activation.words.data(),flags,activation.words.data()+dimensions.component_words,
-            flags+dimensions.values,dimensions.component_words,dimensions.values,
-            &machine_context,reject_reference,reject_transfer,&NativeMachineContext::synchronous,
-            reject_operation_batch,&NativeMachineContext::host,direct,reject_indirect,
-            reject_closure,reject_global};
-        if (!native_code->run(target,frame,cursor,control,error)) return false;
-        if (machine_exception) std::rethrow_exception(machine_exception);
-        if (control.exit != ComponentNativeExit::Return) return unsupported();
-        if (cursor.block >= target_layout.block_indices.size()) return unsupported();
-        const auto block_index = target_layout.block_indices[cursor.block];
-        if (block_index >= body.blocks.size() ||
-            body.blocks[block_index].terminator.kind != VJ_CPP_TERMINATOR_RETURN)
-            return unsupported();
-        const auto returned = body.blocks[block_index].terminator.value;
-        if (body.descriptor.result_type != VJ_CPP_SCALAR_VOID && returned == UINT32_MAX)
-            return unsupported();
-        if (call.result != UINT32_MAX) {
-            const auto output = activation.access->read(returned,error);
-            if (output.empty() && !error.empty()) return false;
-            if (!caller_access.publish(call.result,output,error)) return false;
+        bool accepted=false;
+        child->storage_->with_words(child->memory_,[&](auto words){
+            const auto& dimensions=target_layout.frame->storage();
+            auto* flags=reinterpret_cast<unsigned char*>(words.data()+2*dimensions.component_words);
+            ComponentValueAccess access(child_record.layout,references_,words.first(dimensions.component_words),
+                words.subspan(dimensions.component_words,dimensions.component_words),
+                {flags,dimensions.values},{flags+dimensions.values,dimensions.values},
+                words.subspan(2*dimensions.component_words+dimensions.flag_words,dimensions.traversal_words),
+                {},words.subspan(dimensions.binding_offset,dimensions.binding_words));
+            NativeMachineContext machine_context{
+                &access,operations_owner_.get(),&body,&target_layout,&error,&machine_exception,target,cost_profile_};
+            const ComponentNativeFrame::PublishReference reject_reference = [](void*,std::uint32_t,std::uint64_t) noexcept { return ComponentNativeHelperStatus::Handoff; };
+            const ComponentNativeFrame::ParallelTransfer reject_transfer = [](void*,const ComponentTransfer*,std::uint64_t) noexcept { return ComponentNativeHelperStatus::Handoff; };
+            const ComponentNativeFrame::SynchronousOperationBatch reject_operation_batch = [](void*,const ComponentOperationPlan*,std::uint64_t) noexcept { return ComponentNativeHelperStatus::Handoff; };
+            const ComponentNativeFrame::DirectCall reject_direct = [](void*,std::uint32_t,std::uint32_t) noexcept { return ComponentNativeHelperStatus::Handoff; };
+            const ComponentNativeFrame::IndirectCall reject_indirect = [](void*,std::uint32_t) noexcept { return ComponentNativeHelperStatus::Handoff; };
+            const ComponentNativeFrame::ClosureOperation reject_closure = [](void*,std::uint32_t) noexcept { return ComponentNativeHelperStatus::Handoff; };
+            const ComponentNativeFrame::GlobalOperation reject_global = [](void*,std::uint32_t) noexcept { return ComponentNativeHelperStatus::Handoff; };
+            ComponentNativeFrame frame{
+                words.data(),flags,words.data()+dimensions.component_words,
+                flags+dimensions.values,dimensions.component_words,dimensions.values,
+                &machine_context,reject_reference,reject_transfer,&NativeMachineContext::synchronous,
+                reject_operation_batch,&NativeMachineContext::host,reject_direct,reject_indirect,
+                reject_closure,reject_global};
+            if (cost_profile_) {
+                cost_profile_->record_borrowed_native_entry(selected_tier,target);
+                frame.trace_completed=+[](void* raw,std::uint64_t count) noexcept {
+                    auto& context=*static_cast<NativeMachineContext*>(raw);
+                    context.profile->record_native_trace_completion(count,context.function);
+                };
+            }
+            accepted=native_code->run(target,frame,cursor,control,error);
+        });
+        if(control.remaining>entry_budget){
+            error="native callee increased its checked-work budget";
+            child_record.phase=Phase::Failed;return ComponentNativeHelperStatus::Rejected;
         }
-        remaining = control.remaining;
-        if (cost_profile_) cost_profile_->record_native_machine_call_completion();
-        return true;
+        remaining=control.remaining;
+        const auto consumed=entry_budget-remaining;
+        if(cost_profile_)cost_profile_->record_borrowed_native_instructions(selected_tier,consumed,target);
+        tiers_owner_->observe_execution(target,consumed);
+        execution.block=cursor.block;execution.instruction=cursor.instruction;
+        execution.predecessor=cursor.predecessor;execution.entered=cursor.entered!=0;
+        if(machine_exception){child_record.phase=Phase::Failed;std::rethrow_exception(machine_exception);}
+        if(!accepted){child_record.phase=Phase::Failed;return ComponentNativeHelperStatus::Rejected;}
+        if(control.exit==ComponentNativeExit::Yield || control.exit==ComponentNativeExit::Handoff)
+            return ComponentNativeHelperStatus::CallActivation;
+        if(control.exit!=ComponentNativeExit::Return || cursor.block>=target_layout.block_indices.size()){
+            if(error.empty())error="native callee did not produce a recoverable boundary";
+            child_record.phase=Phase::Failed;return ComponentNativeHelperStatus::Rejected;
+        }
+        const auto block_index=target_layout.block_indices[cursor.block];
+        if(block_index>=body.blocks.size() || body.blocks[block_index].terminator.kind!=VJ_CPP_TERMINATOR_RETURN){
+            error="native callee returned outside its checked Return";
+            child_record.phase=Phase::Failed;return ComponentNativeHelperStatus::Rejected;
+        }
+        const auto returned=body.blocks[block_index].terminator.value;
+        const auto result=body.descriptor.result_type==VJ_CPP_SCALAR_VOID ?
+            std::optional<std::uint32_t>{} : std::optional<std::uint32_t>(returned);
+        execution.returned=true;
+        execution.pending=Boundary{Action::Return,execution.instruction,result,consumed,target,{}};
+        if(!idle([&]{return finish_call(*child,result,error);})){
+            child_record.phase=Phase::Failed;return ComponentNativeHelperStatus::Rejected;
+        }
+        if(cost_profile_)cost_profile_->record_native_machine_call_completion();
+        return ComponentNativeHelperStatus::Success;
     }
 
-    std::optional<bool> run_native_linear_frame_call(const Handle& caller,
-        ComponentValueAccess& caller_access,std::uint32_t instruction,
-        std::uint32_t target,std::uint64_t& remaining,std::string& error,
-        const ComponentCallSite* resolved_site=nullptr) {
-        const auto miss=[&](std::uint32_t reason){
-            if(cost_profile_)cost_profile_->record_native_linear_frame_miss(reason);
-            return std::optional<bool>{};
-        };
-        if(target>=program_owner_->functions().size())return miss(1);
-        if(!program_owner_->ensure_function_plan(target,error))return false;
-        if(caller.slot_>=frames_.size() || !frames_[caller.slot_].execution)return miss(2);
-        const auto& caller_execution=*frames_[caller.slot_].execution;
-        const auto& caller_layout=*program_owner_->functions()[caller_execution.function].executable;
-        const auto caller_body_ptr=program_owner_->executable_body(caller_execution.function);
-        if(!caller_body_ptr)return miss(2);
-        const auto& caller_body=*caller_body_ptr;
-        if(const auto recursive=run_native_linear_body_call(caller_access,caller_body,caller_layout,
-            instruction,target,remaining,error))return recursive;
-        const auto& target_layout=*program_owner_->functions()[target].executable;
-        const auto body_ptr=program_owner_->executable_body(target);
-        if(!body_ptr)return miss(3);
-        const auto& body=*body_ptr;
-        if(body.descriptor.asynchronous || body.blocks.size()!=1 || body.instructions.empty() ||
-            body.descriptor.entry_block!=body.blocks.front().id ||
-            body.blocks.front().terminator.kind!=VJ_CPP_TERMINATOR_RETURN ||
-            body.blocks.front().terminator.value==UINT32_MAX ||
-            std::find(target_layout.shared_locals.begin(),target_layout.shared_locals.end(),1)!=target_layout.shared_locals.end())
-            return miss(3);
-        const auto begin=static_cast<std::size_t>(body.blocks.front().first_instruction);
-        const auto end=begin+body.blocks.front().instruction_count;
-        if(begin!=0 || end!=body.instructions.size() || remaining<body.instructions.size()+3)
-            return miss(4);
-        if(instruction>=caller_body.instructions.size() ||
-            (caller_body.instructions[instruction].opcode!=VJ_CPP_OPCODE_CALL_DIRECT &&
-             caller_body.instructions[instruction].opcode!=VJ_CPP_OPCODE_CALL_INDIRECT))
-            return miss(5);
-        const auto site_index=instruction<program_owner_->functions()[caller_execution.function].direct_indices.size()
-            ? program_owner_->functions()[caller_execution.function].direct_indices[instruction] : SIZE_MAX;
-        const auto* site_ptr=resolved_site;
-        if(!site_ptr){
-            if(site_index==SIZE_MAX || site_index>=program_owner_->direct_sites().size())return miss(6);
-            site_ptr=program_owner_->direct_sites()[site_index].site.get();
-        }
-        if(!site_ptr)return miss(7);
-        const auto& site=*site_ptr;
-        const auto& call=caller_body.instructions[instruction];
-        if(call.call_argument_count!=site.arguments_.size() ||
-            (body.descriptor.result_type==VJ_CPP_SCALAR_VOID) != (call.result==UINT32_MAX))return miss(8);
-        const auto& target_parameters=target_layout.target->parameters();
-        if(target_parameters.size()>64)return miss(9);
-        for(const auto parameter:target_parameters)
-            if(parameter.argument>=site.arguments_.size())return miss(10);
-        std::string detail;
-        auto child=push_impl(target_layout.frame,detail);
-        if(!child)return miss(11);
-        bool completed=false;
-        try {
-            if(!transfer_admitted_arguments(*child,caller,site,*target_layout.target,detail)){
-                retire(*child);return false;
-            }
-            child->storage_->with_words(child->memory_,[&](auto words){
-                const auto& layout=*target_layout.frame;const auto& dimensions=layout.storage();
-                auto* flags=reinterpret_cast<unsigned char*>(words.data()+2*dimensions.component_words);
-                ComponentValueAccess access(target_layout.frame,references_,words.first(dimensions.component_words),
-                    words.subspan(dimensions.component_words,dimensions.component_words),
-                    {flags,dimensions.values},{flags+dimensions.values,dimensions.values},
-                    words.subspan(2*dimensions.component_words+dimensions.flag_words,dimensions.traversal_words),{},
-                    words.subspan(dimensions.binding_offset,dimensions.binding_words));
-                const auto scalar_read=[&](std::uint32_t value,std::uint64_t& output){return access.scalar(value,output,detail);};
-                const auto scalar_write=[&](std::uint32_t value,std::uint64_t output){return access.publish_scalar(value,output,detail);};
-                for(const auto& op:body.instructions){
-                    if(op.result==UINT32_MAX){detail="native linear region has an instruction without a result";return;}
-                    const auto& plan=target_layout.operations[static_cast<std::size_t>(&op-body.instructions.data())];
-                    if(plan.kind()!=ComponentOperationPlan::Kind::Boundary){
-                        if(!operations_owner_)return;
-                        if(plan.nonallocating()){
-                            if(operations_owner_->result_contains_references(plan))return;
-                            if(!operations_owner_->execute_native_admitted(plan,access,detail))return;
-                        }else if(operations_owner_->execute_bounded_allocation(plan,access,detail)!=ComponentNativeHelperStatus::Success)return;
-                        continue;
-                    }
-                    std::uint64_t left=0,right=0,value=0;
-                    switch(op.opcode){
-                    case VJ_CPP_OPCODE_BOOL_CONSTANT:case VJ_CPP_OPCODE_INT_CONSTANT:case VJ_CPP_OPCODE_FLOAT_CONSTANT:
-                        value=std::bit_cast<std::uint64_t>(op.immediate);break;
-                    case VJ_CPP_OPCODE_LOAD_LOCAL:
-                        if(!access.copy(op.result,target_layout.local_base+op.local_slot,detail))return;continue;
-                    case VJ_CPP_OPCODE_STORE_LOCAL:
-                        if(!access.copy(target_layout.local_base+op.local_slot,op.left,detail))return;continue;
-                    case VJ_CPP_OPCODE_LOAD_GLOBAL:
-                        return;
-                    case VJ_CPP_OPCODE_ADD_INT:case VJ_CPP_OPCODE_SUBTRACT_INT:case VJ_CPP_OPCODE_MULTIPLY_INT:
-                    case VJ_CPP_OPCODE_LESS_THAN_INT:case VJ_CPP_OPCODE_EQUAL_INT:case VJ_CPP_OPCODE_EQUAL_BOOL:
-                        if(!scalar_read(op.left,left)||!scalar_read(op.right,right))return;
-                        if(op.opcode==VJ_CPP_OPCODE_ADD_INT)value=left+right;
-                        else if(op.opcode==VJ_CPP_OPCODE_SUBTRACT_INT)value=left-right;
-                        else if(op.opcode==VJ_CPP_OPCODE_MULTIPLY_INT)value=left*right;
-                        else if(op.opcode==VJ_CPP_OPCODE_LESS_THAN_INT)value=std::bit_cast<std::int64_t>(left)<std::bit_cast<std::int64_t>(right);
-                        else value=left==right;break;
-                    case VJ_CPP_OPCODE_ADD_FLOAT:case VJ_CPP_OPCODE_SUBTRACT_FLOAT:case VJ_CPP_OPCODE_MULTIPLY_FLOAT:
-                    case VJ_CPP_OPCODE_DIVIDE_FLOAT:case VJ_CPP_OPCODE_LESS_THAN_FLOAT:case VJ_CPP_OPCODE_EQUAL_FLOAT:
-                        if(!scalar_read(op.left,left)||!scalar_read(op.right,right))return;
-                        if(op.opcode==VJ_CPP_OPCODE_ADD_FLOAT)value=std::bit_cast<std::uint64_t>(std::bit_cast<double>(left)+std::bit_cast<double>(right));
-                        else if(op.opcode==VJ_CPP_OPCODE_SUBTRACT_FLOAT)value=std::bit_cast<std::uint64_t>(std::bit_cast<double>(left)-std::bit_cast<double>(right));
-                        else if(op.opcode==VJ_CPP_OPCODE_MULTIPLY_FLOAT)value=std::bit_cast<std::uint64_t>(std::bit_cast<double>(left)*std::bit_cast<double>(right));
-                        else if(op.opcode==VJ_CPP_OPCODE_DIVIDE_FLOAT)value=std::bit_cast<std::uint64_t>(std::bit_cast<double>(left)/std::bit_cast<double>(right));
-                        else if(op.opcode==VJ_CPP_OPCODE_LESS_THAN_FLOAT)value=std::bit_cast<double>(left)<std::bit_cast<double>(right);
-                        else value=std::bit_cast<double>(left)==std::bit_cast<double>(right);break;
-                    case VJ_CPP_OPCODE_NEGATE_INT:case VJ_CPP_OPCODE_NOT_BOOL:
-                        if(!scalar_read(op.left,left))return;value=op.opcode==VJ_CPP_OPCODE_NEGATE_INT?std::uint64_t{0}-left:left==0;break;
-                    case VJ_CPP_OPCODE_NEGATE_FLOAT:
-                        if(!scalar_read(op.left,left))return;value=std::bit_cast<std::uint64_t>(-std::bit_cast<double>(left));break;
-                    default:return;
-                    }
-                    if(!scalar_write(op.result,value))return;
-                }
-                const auto returned=body.blocks.front().terminator.value;
-                if(call.result!=UINT32_MAX){
-                    const auto output=access.read(returned,detail);
-                    if(output.empty() && !detail.empty())return;
-                    if(!caller_access.publish(call.result,output,detail))return;
-                }
-                completed=true;
-            });
-            retire(*child);
-        }catch(...){retire(*child);throw;}
-        if(!completed){error.clear();return false;}
-        remaining-=static_cast<std::uint64_t>(body.instructions.size()+3);
-        if(cost_profile_) cost_profile_->record_native_linear_managed_frame_completion();
-        return true;
-    }
-
-    // A deliberately narrow internal-ABI fast path for pure scalar leaves.
-    // This is the first native call class that does not create a scheduler
-    // child frame.  It is restricted to one-block functions with parameter
-    // loads and scalar arithmetic only; any aggregate, host, allocation,
-    // branch, or nested call remains on the checked child-frame path.
-    std::optional<bool> run_native_scalar_leaf_call(const Handle& caller,
-        ComponentValueAccess& access,std::uint32_t instruction,std::uint32_t target,
-        std::uint64_t& remaining,std::string& error,
-        const ComponentCallSite* resolved_site=nullptr) {
-        if (target >= program_owner_->functions().size()) return std::nullopt;
-        if (!program_owner_->ensure_function_plan(target, error)) return false;
-        const auto body_owner = program_owner_->executable_body(target);
-        if(!body_owner)return std::nullopt;
-        const auto& body = *body_owner;
-        if (body.descriptor.asynchronous || body.blocks.size()!=1 || body.instructions.empty() ||
-            body.instructions.size()>32 || body.descriptor.result_type==VJ_CPP_SCALAR_VOID ||
-            body.descriptor.result_type==VJ_CPP_SCALAR_STRING || body.descriptor.result_type==VJ_CPP_SCALAR_HANDLE)
-            return std::nullopt;
-        const auto& block=body.blocks.front();
-        if (block.terminator.kind!=VJ_CPP_TERMINATOR_RETURN || block.terminator.value==UINT32_MAX)
-            return std::nullopt;
-        const auto begin=static_cast<std::size_t>(block.first_instruction);
-        const auto end=begin+block.instruction_count;
-        if (begin!=0 || end!=body.instructions.size())
-            return std::nullopt;
-        const auto caller_body_owner=program_owner_->executable_body(frames_[caller.slot_].execution->function);
-        if(!caller_body_owner)return std::nullopt;
-        const auto& caller_body=*caller_body_owner;
-        if (instruction>=caller_body.instructions.size() ||
-            (caller_body.instructions[instruction].opcode!=VJ_CPP_OPCODE_CALL_DIRECT &&
-             caller_body.instructions[instruction].opcode!=VJ_CPP_OPCODE_CALL_INDIRECT))
-            return std::nullopt;
-        const auto& call=caller_body.instructions[instruction];
-        if (call.call_argument_count!=body.parameters.size() ||
-            call.first_call_argument>caller_body.call_arguments.size() ||
-            call.call_argument_count>caller_body.call_arguments.size()-call.first_call_argument)
-            return std::nullopt;
-        const auto& caller_layout=*program_owner_->functions()[frames_[caller.slot_].execution->function].executable;
-        const auto site_index=instruction<caller_layout.direct_indices.size() ? caller_layout.direct_indices[instruction] : SIZE_MAX;
-        const auto* direct_site=resolved_site;
-        const CheckedComponentProgram::DirectSite* published_site=nullptr;
-        if(!direct_site){
-            if(site_index==SIZE_MAX || site_index>=program_owner_->direct_sites().size()) return std::nullopt;
-            published_site=&program_owner_->direct_sites()[site_index];
-            direct_site=published_site->site.get();
-        }
-        if(!direct_site || (direct_site->target() &&
-            direct_site->target()!=program_owner_->functions()[target].executable->target))
-            return std::nullopt;
-        const auto& target_layout=*program_owner_->functions()[target].executable;
-        const auto& target_parameters=target_layout.target->parameters();
-        if(body.parameters.size()>32 || body.descriptor.value_count>64)return std::nullopt;
-        std::array<std::uint32_t,32> mapped_arguments{};
-        mapped_arguments.fill(UINT32_MAX);
-        if (published_site && published_site->native_scalar_parameter_sources.size() == body.parameters.size()) {
-            for (std::size_t parameter_index = 0; parameter_index < body.parameters.size(); ++parameter_index)
-                mapped_arguments[parameter_index] = published_site->native_scalar_parameter_sources[parameter_index];
-        } else {
-            for(std::size_t parameter_index=0;parameter_index<body.parameters.size();++parameter_index){
-                const auto& parameter=body.parameters[parameter_index];
-                const auto local_destination=target_layout.local_base+parameter.local_slot;
-                auto mapping=std::find_if(target_parameters.begin(),target_parameters.end(),
-                    [&](const auto& item){return item.destination==local_destination;});
-                if(mapping==target_parameters.end() && parameter.value!=UINT32_MAX)
-                    mapping=std::find_if(target_parameters.begin(),target_parameters.end(),
-                        [&](const auto& item){return item.destination==parameter.value;});
-                if(mapping==target_parameters.end() || mapping->argument>=direct_site->arguments_.size()) return std::nullopt;
-                mapped_arguments[parameter_index]=direct_site->arguments_[mapping->argument];
-            }
-        }
-        // Internal scalar ABI admission is representation-based, not merely
-        // result-type-based. A scalar-result wrapper may still receive a
-        // string or aggregate argument, which cannot be read as one word.
-        // Reject that shape before execution so the typed region or managed
-        // boundary preserves the general representation.
-        const auto& caller_ranges=caller_layout.frame->ranges().values;
-        const auto& shape_layouts=program_owner_->shapes()->layouts();
-        for(std::size_t argument_index=0;argument_index<call.call_argument_count;++argument_index){
-            const auto value=mapped_arguments[argument_index];
-            if(value>=caller_ranges.size() || caller_ranges[value].shape>=shape_layouts.size()) return std::nullopt;
-            const auto& shape=shape_layouts[caller_ranges[value].shape];
-            if(shape.kind!=ValueLayoutKind::Scalar || shape.words!=1) return std::nullopt;
-        }
-        const auto cost=static_cast<std::uint64_t>(body.instructions.size()+1);
-        if (!remaining || remaining<cost) return std::nullopt;
-        std::array<std::uint64_t,64> values{};
-        std::array<std::uint8_t,64> initialized{};
-        const auto parameter_value=[&](std::uint32_t value,std::uint64_t& output)->bool {
-            if(value>=body.parameters.size()) return false;
-            const auto& parameter=body.parameters[value];
-            if(parameter.value==UINT32_MAX || parameter.value>=values.size()) return false;
-            const auto argument=mapped_arguments[value];
-            if(!access.scalar(argument,output,error)) return false;
-            values[parameter.value]=output;initialized[parameter.value]=1;return true;
-        };
-        const auto operand=[&](std::uint32_t value,std::uint64_t& output)->bool {
-            if(value>=body.descriptor.value_count || !initialized[value]) return false;
-            output=values[value];return true;
-        };
-        std::uint64_t result=0;
-        for(const auto& op:body.instructions){
-            if(op.result==UINT32_MAX || op.result>=body.descriptor.value_count) return std::nullopt;
-            std::uint64_t left=0,right=0;
-            switch(op.opcode){
-            case VJ_CPP_OPCODE_LOAD_LOCAL: {
-                const auto found=std::find_if(body.parameters.begin(),body.parameters.end(),
-                    [&](const auto& parameter){return parameter.local_slot==op.local_slot;});
-                if(found==body.parameters.end()) return std::nullopt;
-                const auto index=static_cast<std::size_t>(found-body.parameters.begin());
-                if(!parameter_value(static_cast<std::uint32_t>(index),result)) return false;
-                break;
-            }
-            case VJ_CPP_OPCODE_BOOL_CONSTANT: case VJ_CPP_OPCODE_INT_CONSTANT:
-                result=op.immediate;break;
-            case VJ_CPP_OPCODE_FLOAT_CONSTANT:
-                result=op.immediate;break;
-            case VJ_CPP_OPCODE_ADD_INT: if(!operand(op.left,left)||!operand(op.right,right))return false;result=left+right;break;
-            case VJ_CPP_OPCODE_SUBTRACT_INT: if(!operand(op.left,left)||!operand(op.right,right))return false;result=left-right;break;
-            case VJ_CPP_OPCODE_MULTIPLY_INT: if(!operand(op.left,left)||!operand(op.right,right))return false;result=left*right;break;
-            case VJ_CPP_OPCODE_LESS_THAN_INT: if(!operand(op.left,left)||!operand(op.right,right))return false;result=static_cast<std::int64_t>(left)<static_cast<std::int64_t>(right);break;
-            case VJ_CPP_OPCODE_EQUAL_INT: case VJ_CPP_OPCODE_EQUAL_BOOL: if(!operand(op.left,left)||!operand(op.right,right))return false;result=left==right;break;
-            case VJ_CPP_OPCODE_NEGATE_INT: if(!operand(op.left,left))return false;result=0-left;break;
-            case VJ_CPP_OPCODE_NOT_BOOL: if(!operand(op.left,left))return false;result=!left;break;
-            case VJ_CPP_OPCODE_ADD_FLOAT: case VJ_CPP_OPCODE_SUBTRACT_FLOAT:
-            case VJ_CPP_OPCODE_MULTIPLY_FLOAT: case VJ_CPP_OPCODE_DIVIDE_FLOAT:
-            case VJ_CPP_OPCODE_NEGATE_FLOAT: case VJ_CPP_OPCODE_LESS_THAN_FLOAT:
-            case VJ_CPP_OPCODE_EQUAL_FLOAT: return std::nullopt;
-            default: return std::nullopt;
-            }
-            values[op.result]=result;initialized[op.result]=1;
-        }
-        if (!operand(block.terminator.value,result)) return false;
-        if (call.result==UINT32_MAX || !access.publish_scalar(call.result,result,error)) return false;
-        remaining-=cost;
-        if(cost_profile_) cost_profile_->record_native_scalar_leaf_completion();
-        return true;
-    }
-
-    // Resolve an indirect callable once at the native boundary.  Only targets
-    // that are proven synchronous scalar/linear leaves stay in the current
-    // activation; async, allocating, effectful, or otherwise unsupported
-    // targets return Handoff so the ordinary authenticated scheduler protocol
-    // remains the owner of the suspension.
     ComponentNativeHelperStatus run_native_indirect_call(const Handle& caller,std::uint32_t instruction,
-        std::uint64_t& remaining,ComponentValueAccess& caller_access,std::string& error) {
+        ComponentValueAccess& caller_access,std::string& error) {
         error.clear();
         const auto fallback = [&](std::uint32_t reason) {
             if (cost_profile_) cost_profile_->record_native_indirect_fallback_reason(reason);
@@ -2728,6 +2388,11 @@ public:
         if(!caller_body_owner)return fallback(5);
         const auto& caller_body=*caller_body_owner;
         if(instruction>=caller_body.instructions.size())return fallback(5);
+        // The native path may reach this call before any checked execution.
+        // Publish its lazy site at the same boundary as typed/direct calls;
+        // selection requires that site's authenticated signature and frame.
+        if(!cursor.program->ensure_call_site(cursor.function,instruction,error))
+            return ComponentNativeHelperStatus::Rejected;
         cursor.pending=Boundary{Action::IndirectCall,instruction,
             caller_body.instructions[instruction].result_type==VJ_CPP_SCALAR_VOID
                 ? std::optional<std::uint32_t>{}
@@ -2772,36 +2437,6 @@ public:
             if(cost_profile_)cost_profile_->record_native_indirect_fallback_reason(2);
             error.clear();return ComponentNativeHelperStatus::Handoff;
         }
-        // Indirect call targets carry the same checked body certificate as a
-        // direct site. Reuse the native scalar/linear leaves before creating a
-        // managed child frame; this is the indirect equivalent of the direct
-        // call fast path and removes repeated activation for stable callables.
-        if(selected->function<program_owner_->functions().size()){
-            if(!native_direct_eligibility_cache_ || selected->function>=native_direct_eligibility_cache_->size()){
-                return fallback(6);
-            }
-            auto& eligibility=(*native_direct_eligibility_cache_)[selected->function];
-            if(!eligibility){
-                std::string eligibility_error;
-                eligibility=native_direct_call_eligible(selected->function,eligibility_error)?1:2;
-            }
-            // The linear activation path has no capture installation phase.
-            // A closure target must first enter the authenticated capture
-            // owner; otherwise argument transfer fails and the native turn
-            // needlessly hands the whole call back to the scheduler.
-            if(eligibility==1 && !selected->closure.payload){
-                if(const auto scalar=run_native_scalar_leaf_call(caller,caller_access,instruction,
-                    selected->function,remaining,error,selected->site.get())){
-                    if(!*scalar)error.clear();
-                    return *scalar?ComponentNativeHelperStatus::Success:fallback(7);
-                }
-                if(const auto linear=run_native_linear_frame_call(caller,caller_access,instruction,
-                    selected->function,remaining,error,selected->site.get())){
-                    if(!*linear)error.clear();
-                    return *linear?ComponentNativeHelperStatus::Success:fallback(8);
-                }
-            }
-        }
         // A synchronous indirect target belongs to the same job. Push
         // its authenticated managed frame without returning through the
         // scheduler queue; the enclosing advance turn will continue from the
@@ -2822,18 +2457,28 @@ public:
 
     ComponentNativeHelperStatus run_native_direct_call(const Handle& caller,std::uint32_t instruction,
         std::uint32_t target,std::uint64_t& remaining,std::string& error,
-        ComponentValueAccess& caller_access) {
-        error.clear();
+        std::uint32_t& resolved_target) {
+        error.clear();resolved_target=UINT32_MAX;
         const auto reject = [&](std::uint32_t reason) {
             if(cost_profile_) cost_profile_->record_native_direct_reject(reason);
             return ComponentNativeHelperStatus::Handoff;
         };
         if (caller.slot_ >= frames_.size() || !caller.storage_ || !caller.storage_->contains(caller.memory_) ||
             caller.slot_ + 1 != frames_.size() || !frames_[caller.slot_].execution) return reject(1);
-        if (target >= program_owner_->functions().size() ||
-            !program_owner_->ensure_function_plan(target, error)) return reject(2);
         auto& record = frames_[caller.slot_];
         auto& cursor = *record.execution;
+        const auto caller_body_owner=program_owner_->executable_body(cursor.function);
+        if(!caller_body_owner)return reject(9);
+        const auto& caller_body=*caller_body_owner;
+        if (instruction>=caller_body.instructions.size()) return reject(9);
+        const auto& call=caller_body.instructions[instruction];
+        // Emitted code carries the checked body's logical symbol, which can
+        // be external to this component's slot numbering. Authenticate it
+        // before publishing the site, then demand only the resolved plan.
+        if (call.opcode!=VJ_CPP_OPCODE_CALL_DIRECT || call.target_function!=target)
+            return reject(7);
+        if (!program_owner_->ensure_call_site(cursor.function,instruction,error))
+            return reject(6);
         // Native code owns the live cursor while it is running. Publish the
         // call instruction into the checked cursor before entering the shared
         // call-frame machinery; the outer advance copies the native cursor
@@ -2844,23 +2489,16 @@ public:
             function.direct_indices[instruction] >= program_owner_->direct_sites().size()) return reject(6);
         const auto site_index=function.direct_indices[instruction];
         const auto& direct_site=program_owner_->direct_sites()[site_index];
-        if (cost_profile_) {
-            cost_profile_->record_direct_dispatch_class(
-                static_cast<std::uint8_t>(direct_site.dispatch_class));
-        }
-        // The publication phase authenticated and relocated this site. The
-        // incoming target is still checked against the immutable source-site
-        // index, while execution uses the already-resolved component slot.
-        if (target != direct_site.target || direct_site.resolved_target == UINT32_MAX)
+        // Publication authenticated the package relocation. Never treat the
+        // source body's logical symbol as a component frame index.
+        if (direct_site.resolved_target == UINT32_MAX)
             return reject(7);
         target=direct_site.resolved_target;
-        if (target>=program_owner_->functions().size()) return reject(2);
-        const auto caller_body_owner=program_owner_->executable_body(cursor.function);
-        if(!caller_body_owner)return reject(9);
-        const auto& caller_body=*caller_body_owner;
-        if (instruction>=caller_body.instructions.size()) return reject(9);
-        const auto& call=caller_body.instructions[instruction];
+        resolved_target=target;
+        if (target>=program_owner_->functions().size() ||
+            !program_owner_->ensure_function_plan(target,error)) return reject(2);
         if (direct_site.dispatch_class == CheckedComponentProgram::DirectDispatchClass::Asynchronous) {
+            if(cost_profile_)cost_profile_->record_direct_dispatch_class(2);
             if(!roots_owner_ || !task_owner_)return reject(3);
             cursor.pending=Boundary{Action::Effect,instruction,
                 call.result_type==VJ_CPP_SCALAR_VOID?std::optional<std::uint32_t>{}:std::optional<std::uint32_t>(call.result),0,cursor.function};
@@ -2878,7 +2516,10 @@ public:
             cursor.pending.reset();error.clear();return reject(3);
         }
         std::uint32_t managed_reason=2;
-        if (direct_site.dispatch_class == CheckedComponentProgram::DirectDispatchClass::NativeSynchronous) {
+        const auto native_plan=program_owner_->native_call_plan(cursor.function,instruction,error);
+        if (!native_plan) return reject(3);
+        if(cost_profile_)cost_profile_->record_direct_dispatch_class(native_plan->activation_candidate?1:0);
+        if (native_plan->activation_candidate) {
             if (!native_direct_eligibility_cache_ || target>=native_direct_eligibility_cache_->size()) return reject(3);
             auto& eligibility=(*native_direct_eligibility_cache_)[target];
             if (!eligibility) {
@@ -2887,23 +2528,8 @@ public:
             }
             if (eligibility==1) {
                 managed_reason=3;
-                if (const auto scalar_leaf=run_native_scalar_leaf_call(caller,caller_access,instruction,target,remaining,error)) {
-                    if (!*scalar_leaf) error.clear();
-                    if (!*scalar_leaf) return reject(4);
-                    return *scalar_leaf ? ComponentNativeHelperStatus::Success : ComponentNativeHelperStatus::Handoff;
-                }
-                error.clear();
-                if (const auto machine_call=run_native_machine_call(caller,caller_access,instruction,target,remaining,error)) {
-                    if (!*machine_call) error.clear();
-                    if (!*machine_call) return reject(4);
-                    return *machine_call ? ComponentNativeHelperStatus::Success : ComponentNativeHelperStatus::Handoff;
-                }
-                managed_reason=4;
-                if (const auto linear=run_native_linear_frame_call(caller,caller_access,instruction,target,remaining,error)) {
-                    if (!*linear) error.clear();
-                    if (!*linear) return reject(5);
-                    return *linear ? ComponentNativeHelperStatus::Success : ComponentNativeHelperStatus::Handoff;
-                }
+                if (const auto machine_call=run_native_machine_call(caller,instruction,target,remaining,error))
+                    return *machine_call;
             }
         }
         // A synchronous callee that is not eligible for borrowed native
@@ -2913,12 +2539,18 @@ public:
         // current turn continue at the new deepest frame. Returning Handoff
         // here would make the scheduler rediscover the same call and pay a
         // second dispatch boundary on every invocation.
-        if ((direct_site.dispatch_class == CheckedComponentProgram::DirectDispatchClass::NativeSynchronous ||
-             direct_site.dispatch_class == CheckedComponentProgram::DirectDispatchClass::Managed) &&
+        if (direct_site.dispatch_class == CheckedComponentProgram::DirectDispatchClass::Synchronous &&
             direct_site.site &&
             target < program_owner_->functions().size() &&
             program_owner_->functions()[target].executable &&
             program_owner_->functions()[target].executable->target) {
+            // This is the managed deoptimization boundary: the native
+            // activation has authenticated the call site but cannot execute
+            // the callee in its borrowed ABI. Publish the boundary before
+            // entering the managed child so diagnostics distinguish a real
+            // deoptimization from an asynchronous JIT compilation failure.
+            if (vj::runtime::startup_trace_process_enabled())
+                vj::runtime::startup_trace_process_metric("cpp.component-tier.deoptimized", target);
             cursor.pending = Boundary{Action::ManagedCall, instruction,
                 call.result_type == VJ_CPP_SCALAR_VOID
                     ? std::optional<std::uint32_t>{}
@@ -2928,7 +2560,7 @@ public:
             std::optional<Handle> child;
             try {
                 child = enter_call_impl(caller, direct_site.site, error,
-                    program_owner_->functions()[target].executable->target, target);
+                    program_owner_->functions()[target].executable->target);
             } catch (...) {
                 busy_ = was_busy;
                 throw;
@@ -2949,7 +2581,17 @@ public:
 
     std::optional<Boundary> advance(const Handle& handle,std::uint64_t quantum,std::string& error){
         error.clear();if(!enter(error)||!valid(handle,error))return {};Busy guard(busy_);auto& record=frames_[handle.slot_];
-        if(handle.slot_+1!=frames_.size() || record.phase!=Phase::Running || !record.execution || record.execution->returned || record.execution->pending || !quantum){error="execution advance requires its running deepest cursor and a quantum";return {};}
+        const bool resumed_return = record.execution && record.execution->returned &&
+            record.execution->pending && record.execution->pending->action==Action::Return;
+        if(handle.slot_+1!=frames_.size() ||
+           (record.phase!=Phase::Running && !(record.phase==Phase::Failed && record.execution &&
+               record.execution->cleanup_cursor && record.execution->cleanup_cursor->active)) ||
+           !record.execution || ((!resumed_return) && (record.execution->returned || record.execution->pending)) || !quantum){error="execution advance requires its running deepest cursor and a quantum";return {};}
+        if (resumed_return) {
+            auto boundary=*record.execution->pending;
+            boundary.steps=0;
+            return boundary;
+        }
         auto& cursor=*record.execution;
         if (!validate_execution_identity(cursor,error)) return {};
         // Function plans are the immutable execution contract.  Call-site
@@ -2971,7 +2613,11 @@ public:
             if (!cursor.body_owner) { error="execution advance has no executable body"; return {}; }
         }
         const auto& body=*cursor.body_owner;
-        const auto& layout=*record.layout;std::optional<Boundary> output;const auto budget=quantum;
+        // A resumed cursor may be executing a callee after a native/managed
+        // boundary while the frame record still carries the caller's cached
+        // layout.  The checked operation table is owned by this cursor plan;
+        // bind value access to that exact immutable frame owner.
+        const auto& layout=*function.frame;std::optional<Boundary> output;const auto budget=quantum;
         if(!native_direct_eligibility_cache_ ||
             native_direct_eligibility_cache_->size()!=program_owner_->functions().size()) {
             error="execution eligibility table was not materialized at admission";
@@ -2979,38 +2625,21 @@ public:
         }
         if (!cursor.tier_decided) {
             cursor.tier_decided = true;
-            // Count every admitted invocation, including the interpreter-only
-            // phase. The baseline tier is deliberately published after the
-            // feedback threshold, so requiring it to exist before calling the
-            // promotion gate would make the feedback loop unreachable.
             cursor.use_native = tiers_owner_ &&
                 tiers_owner_->promote_native_for_invocation(cursor.function);
-            if (cursor.use_native) {
-                // Promotion feedback only says that a function is hot.  It
-                // is not a capability proof.  Authenticate the complete
-                // body against the native ABI before switching this frame;
-                // otherwise an unsupported operation can run a native prefix
-                // and corrupt the subsequent managed continuation.
-                auto& eligibility = (*native_direct_eligibility_cache_)[cursor.function];
-                if (!eligibility) {
-                    std::string eligibility_error;
-                    eligibility = native_direct_call_eligible(cursor.function, eligibility_error)
-                        ? 1 : 2;
-                }
-                if (eligibility != 1)
-                    cursor.use_native = false;
-            }
-            if (tiers_owner_ && tiers_owner_->jit_candidate(cursor.function)) {
+        } else if (tiers_owner_) {
+            // Resume the same words/flags/cursor at an existing scheduler
+            // boundary. Borrowed callee eligibility does not gate this frame.
+            cursor.use_native = tiers_owner_->native_for_progress(cursor.function);
+        }
+        if (tiers_owner_) {
+            if (tiers_owner_->jit_candidate(cursor.function))
                 (void)tiers_owner_->schedule_jit(cursor.function);
-            }
-            cursor.use_jit = cursor.use_native && tiers_owner_ &&
-                tiers_owner_->promote_jit_for_invocation(cursor.function);
-            cursor.use_optimized = cursor.use_native && tiers_owner_ &&
+            cursor.use_jit = cursor.use_native && tiers_owner_->promote_jit_for_invocation(cursor.function);
+            cursor.use_optimized = cursor.use_native &&
                 tiers_owner_->has(ComponentExecutionTiers::Kind::NativeOptimized) &&
                 tiers_owner_->promote_optimized_for_invocation(cursor.function);
-            cursor.use_trace = tiers_owner_ && tiers_owner_->promote_trace_for_invocation(cursor.function);
-            if (cursor.use_trace)
-                cursor.trace_plan = tiers_owner_->trace_for(cursor.function);
+            (void)tiers_owner_->promote_trace_for_invocation(cursor.function);
         }
         if (cursor.use_native && tiers_owner_ && tiers_owner_->has(ComponentExecutionTiers::Kind::NativeBaseline)) {
             // Reserve only the small reusable segment.  Do not preallocate the
@@ -3023,67 +2652,24 @@ public:
         try { handle.storage_->with_words(handle.memory_,[&](auto words){
             auto* flags=reinterpret_cast<unsigned char*>(words.data()+2*layout.storage().component_words);
             const auto& dimensions=layout.storage();
-            ComponentValueAccess access(record.layout,references_,words.first(dimensions.component_words),words.subspan(dimensions.component_words,dimensions.component_words),
+            ComponentValueAccess access(function.frame,references_,words.first(dimensions.component_words),words.subspan(dimensions.component_words,dimensions.component_words),
                 {flags,dimensions.values},{flags+dimensions.values,dimensions.values},words.subspan(2*dimensions.component_words+dimensions.flag_words,dimensions.traversal_words),{},words.subspan(dimensions.binding_offset,dimensions.binding_words));
             const auto read=[&](std::uint32_t value,std::uint64_t& bits){return access.scalar(value,bits,error);};
             const auto write=[&](std::uint32_t value,std::uint64_t bits,bool reference_value=false){return reference_value?access.publish_reference(value,bits,error):access.publish_scalar(value,bits,error);};
             const auto parallel=[&](std::span<const ComponentTransfer> moves){return access.parallel(moves,error);};
-            const auto trace_scalar=[&](const auto& op) {
-                std::uint64_t left=0,right=0,value=0;
-                switch(op.opcode){
-                case VJ_CPP_OPCODE_BOOL_CONSTANT: case VJ_CPP_OPCODE_INT_CONSTANT:
-                case VJ_CPP_OPCODE_FLOAT_CONSTANT:
-                    value=std::bit_cast<std::uint64_t>(op.immediate); break;
-                case VJ_CPP_OPCODE_ADD_INT: case VJ_CPP_OPCODE_SUBTRACT_INT:
-                case VJ_CPP_OPCODE_MULTIPLY_INT: case VJ_CPP_OPCODE_LESS_THAN_INT:
-                case VJ_CPP_OPCODE_EQUAL_INT: case VJ_CPP_OPCODE_EQUAL_BOOL:
-                    if(!read(op.left,left)||!read(op.right,right)) return false;
-                    if(op.opcode==VJ_CPP_OPCODE_ADD_INT) value=left+right;
-                    else if(op.opcode==VJ_CPP_OPCODE_SUBTRACT_INT) value=left-right;
-                    else if(op.opcode==VJ_CPP_OPCODE_MULTIPLY_INT) value=left*right;
-                    else if(op.opcode==VJ_CPP_OPCODE_LESS_THAN_INT)
-                        value=std::bit_cast<std::int64_t>(left)<std::bit_cast<std::int64_t>(right);
-                    else value=left==right;
-                    break;
-                case VJ_CPP_OPCODE_ADD_FLOAT: case VJ_CPP_OPCODE_SUBTRACT_FLOAT:
-                case VJ_CPP_OPCODE_MULTIPLY_FLOAT: case VJ_CPP_OPCODE_DIVIDE_FLOAT:
-                case VJ_CPP_OPCODE_LESS_THAN_FLOAT: case VJ_CPP_OPCODE_EQUAL_FLOAT:
-                    if(!read(op.left,left)||!read(op.right,right)) return false;
-                    if(op.opcode==VJ_CPP_OPCODE_ADD_FLOAT)
-                        value=std::bit_cast<std::uint64_t>(std::bit_cast<double>(left)+std::bit_cast<double>(right));
-                    else if(op.opcode==VJ_CPP_OPCODE_SUBTRACT_FLOAT)
-                        value=std::bit_cast<std::uint64_t>(std::bit_cast<double>(left)-std::bit_cast<double>(right));
-                    else if(op.opcode==VJ_CPP_OPCODE_MULTIPLY_FLOAT)
-                        value=std::bit_cast<std::uint64_t>(std::bit_cast<double>(left)*std::bit_cast<double>(right));
-                    else if(op.opcode==VJ_CPP_OPCODE_DIVIDE_FLOAT)
-                        value=std::bit_cast<std::uint64_t>(std::bit_cast<double>(left)/std::bit_cast<double>(right));
-                    else if(op.opcode==VJ_CPP_OPCODE_LESS_THAN_FLOAT)
-                        value=std::bit_cast<double>(left)<std::bit_cast<double>(right);
-                    else value=std::bit_cast<double>(left)==std::bit_cast<double>(right);
-                    break;
-                case VJ_CPP_OPCODE_NEGATE_INT: case VJ_CPP_OPCODE_NOT_BOOL:
-                    if(!read(op.left,left)) return false;
-                    value=op.opcode==VJ_CPP_OPCODE_NEGATE_INT?std::uint64_t{0}-left:left==0;
-                    break;
-                case VJ_CPP_OPCODE_NEGATE_FLOAT:
-                    if(!read(op.left,left)) return false;
-                    value=std::bit_cast<std::uint64_t>(-std::bit_cast<double>(left));
-                    break;
-                case VJ_CPP_OPCODE_INT_TO_FLOAT:
-                    if(!read(op.left,left)) return false;
-                    value=std::bit_cast<std::uint64_t>(static_cast<double>(std::bit_cast<std::int64_t>(left)));
-                    break;
-                default:
-                    error="trace scalar region contains an unsupported opcode";
-                    return false;
-                }
-                return write(op.result,value);
-            };
             const auto stop=[&](Action action,std::optional<std::uint32_t> result={},std::optional<ManagedCallRequest> managed_call={}){
                 output=Boundary{action,cursor.instruction,result,budget-quantum,cursor.function,std::move(managed_call)};
                 cursor.pending=output;
             };
-            const auto fail=[&]{record.phase=Phase::Failed;output.reset();};
+            const auto fail=[&]{
+                if(cursor.cleanup_cursor && cursor.cleanup_cursor->active){
+                    std::string cleanup_error;
+                    (void)cursor.cleanup.abort_remaining(cleanup_error);
+                    cursor.cleanup_cursor.reset();
+                }
+                record.phase=Phase::Failed;
+                output.reset();
+            };
             const auto branch=[&](std::uint32_t block){cursor.predecessor=cursor.block;cursor.block=block;cursor.entered=false;};
             if(cursor.use_native && tiers_owner_ && tiers_owner_->has(ComponentExecutionTiers::Kind::NativeBaseline)){
                 if(cost_profile_)cost_profile_->record_native_run(cursor.function);
@@ -3099,6 +2685,7 @@ public:
                     ComponentCostProfile* profile;
                     ComponentJobFrames* owner;Handle caller;ComponentNativeControl& control;
                     decltype(write)& writer;decltype(parallel)& mover;std::exception_ptr exception;
+                    std::uint32_t direct_instruction=UINT32_MAX, direct_target=UINT32_MAX;
                     static ComponentNativeHelperStatus reference(void* opaque,std::uint32_t value,std::uint64_t bits)noexcept{
                         auto& context=*static_cast<NativeContext*>(opaque);
                         try{return context.writer(value,bits,true)?ComponentNativeHelperStatus::Success:ComponentNativeHelperStatus::Rejected;}
@@ -3127,14 +2714,18 @@ public:
                             // the internal ABI pay scheduler-level costs.
                             if(!operation || operation->instruction()>=operations.size()){context.error="native helper plan is absent or outside its admitted function";return ComponentNativeHelperStatus::Rejected;}
                             if(!context.operations)return ComponentNativeHelperStatus::Handoff;
-                            if(operation->nonallocating() &&
-                                !context.operations->result_contains_references(*operation))
-                                return context.operations->execute(*operation,context.access,context.error)?ComponentNativeHelperStatus::Success:ComponentNativeHelperStatus::Rejected;
+                            if(operation->requires_allocation()){
+                                // No collection can run with native operand views
+                                // alive. Capacity decline leaves this instruction
+                                // uncommitted for the existing scheduler retry.
+                                ComponentCostProfile::Scope allocation_scope(context.profile,
+                                    ComponentJobFrames::allocation_phase(*operation),execution.function);
+                                return context.operations->execute_bounded_allocation(*operation,context.access,context.error);
+                            }
                             if(operation->nonallocating())
                                 return context.operations->execute(*operation,context.access,context.error)?ComponentNativeHelperStatus::Success:ComponentNativeHelperStatus::Rejected;
-                            // Active native storage is rooted by the job's
-                            // collector enumerator. Allocating operations
-                            // still hand off to the managed frame.
+                            // Boundary plans keep their ordinary host/effect
+                            // protocol; they are not checked kernel operations.
                             return ComponentNativeHelperStatus::Handoff;
                         }catch(...){context.exception=std::current_exception();return ComponentNativeHelperStatus::Exception;}
                     }
@@ -3156,14 +2747,17 @@ public:
                             // represented by an immutable operation plan. Execute them through
                             // the existing typed kernel while the native frame is borrowed;
                             // crossing the scheduler here only adds a continuation boundary.
-                            if(context.operations && operation->kind()!=ComponentOperationPlan::Kind::Boundary &&
-                                operation->nonallocating() &&
-                                !context.operations->result_contains_references(*operation)){
-                                if(context.operations->execute(*operation,context.access,context.error)){
-                                    if(context.profile)context.profile->record_native_host_completion();
-                                    return ComponentNativeHelperStatus::Success;
-                                }
-                                return ComponentNativeHelperStatus::Rejected;
+                            if(context.operations && operation->kind()!=ComponentOperationPlan::Kind::Boundary){
+                                // This frame owns a durable cursor and checked
+                                // roots. Use the same publication contract as
+                                // rooted synchronous/batch operations, including
+                                // reference-bearing values and capacity-bounded
+                                // allocation. Borrowed callees retain their
+                                // separate leaf capability proof.
+                                const auto status=synchronous(opaque,operation);
+                                if(status==ComponentNativeHelperStatus::Success && context.profile)
+                                    context.profile->record_native_host_completion();
+                                return status;
                             }
                             // Boundary host operations may have a synchronous
                             // implementation even when they publish a managed
@@ -3195,15 +2789,16 @@ public:
                         auto& context=*static_cast<NativeContext*>(opaque);
                         try {
                             if (context.profile) context.profile->record_native_direct_call();
+                            context.direct_instruction=instruction;
                             const auto status=context.owner->run_native_direct_call(context.caller,instruction,target,
-                                context.control.remaining,context.error,context.access);
+                                context.control.remaining,context.error,context.direct_target);
                             if (status==ComponentNativeHelperStatus::Success) {
-                                if (context.profile) context.profile->record_native_direct_completion(target);
+                                if (context.profile) context.profile->record_native_direct_completion(context.direct_target);
                             } else if(status==ComponentNativeHelperStatus::Activation){
                                 context.cursor.instruction=instruction+1;
                                 if(context.profile)context.profile->record_async_fused_entry();
                             } else if(status==ComponentNativeHelperStatus::CallActivation){
-                                if (context.profile) context.profile->record_native_managed_frame_activation(target);
+                                if (context.profile) context.profile->record_native_managed_frame_activation(context.direct_target);
                             } else if(status==ComponentNativeHelperStatus::Handoff){
                                 if (context.profile) context.profile->record_native_direct_fallback();
                             }
@@ -3214,7 +2809,7 @@ public:
                         auto& context=*static_cast<NativeContext*>(opaque);
                         try {
                             const auto status=context.owner->run_native_indirect_call(
-                                context.caller,instruction,context.control.remaining,context.access,context.error);
+                                context.caller,instruction,context.access,context.error);
                             if(status==ComponentNativeHelperStatus::Activation)
                                 context.cursor.instruction=instruction+1;
                             if(context.profile){
@@ -3269,9 +2864,7 @@ public:
                                 if(operation.function()!=execution.function || !operation.nonallocating()){
                                     context.error="native operation batch crosses its admitted execution boundary";return ComponentNativeHelperStatus::Rejected;
                                 }
-                                const bool ok = !context.operations->result_contains_references(operation)
-                                    ? context.operations->execute(operation,context.access,context.error)
-                                    : false;
+                                const bool ok=context.operations->execute(operation,context.access,context.error);
                                 if(!ok)return ComponentNativeHelperStatus::Rejected;
                             }
                             return ComponentNativeHelperStatus::Success;
@@ -3282,211 +2875,109 @@ public:
                     layout.ranges().words,layout.storage().values,&context,NativeContext::reference,NativeContext::parallel,
                     NativeContext::synchronous,NativeContext::synchronous_batch,NativeContext::host,NativeContext::direct,
                     NativeContext::indirect,NativeContext::closure,NativeContext::global};
+                if (cost_profile_) frame.trace_completed=+[](void* raw,std::uint64_t count) noexcept {
+                    auto& context=*static_cast<NativeContext*>(raw);
+                    context.profile->record_native_trace_completion(count,context.record.execution->function);
+                    context.control.reserved |= 0x80000000u;
+                };
                 const auto native_code = cursor.use_jit ? tiers_owner_->jit_for(cursor.function) :
                     (cursor.use_optimized ? tiers_owner_->native_optimized() : tiers_owner_->native_baseline());
-                native_prepare_scope.reset();
-                bool accepted=false;
-                {
-                    ComponentCostProfile::Scope native_scope(cost_profile_,ComponentCostProfile::Phase::Native,cursor.function);
-                    accepted=native_code->run(cursor.function,frame,native_cursor,control,error);
-                }
-                if(cost_profile_) cost_profile_->record_native_instructions(budget-control.remaining,cursor.function);
-                if(context.exception)std::rethrow_exception(context.exception);
-                cursor.block=native_cursor.block;cursor.instruction=native_cursor.instruction;cursor.predecessor=native_cursor.predecessor;cursor.entered=native_cursor.entered!=0;
-                quantum=control.remaining;
-                if(!accepted){fail();return;}
-                if(control.exit==ComponentNativeExit::Continue){
-                    // A synchronous indirect call pushed a managed child
-                    // frame into this job. Let the scheduler re-enter the
-                    // deepest frame without publishing a ready boundary.
-                    output=Boundary{Action::Continue,cursor.instruction,{},budget-quantum,cursor.function};
-                    return;
-                }
-                if(control.exit==ComponentNativeExit::Yield){output=Boundary{Action::Yield,cursor.instruction,{},budget-quantum,cursor.function};return;}
-                if(control.exit==ComponentNativeExit::Return || control.exit==ComponentNativeExit::Await){
-                    if(cursor.block>=function.block_indices.size()){
-                        error="native terminal exit has no admitted block";fail();return;
+                if (!native_code) {
+                    // Retirement may win after the eligibility check. Nothing
+                    // has executed: resume the same checked cursor and budget.
+                    cursor.use_native = false;
+                    cursor.use_jit = false;
+                    cursor.use_optimized = false;
+                } else {
+                    const auto selected_tier=cursor.use_jit ? ComponentCostProfile::RootedNativeTier::Jit :
+                        (cursor.use_optimized ? ComponentCostProfile::RootedNativeTier::Optimized :
+                         ComponentCostProfile::RootedNativeTier::Baseline);
+                    if (cost_profile_) cost_profile_->record_rooted_native_entry(selected_tier,cursor.function);
+                    native_prepare_scope.reset();
+                    bool accepted=false;
+                    {
+                        ComponentCostProfile::Scope native_scope(cost_profile_,ComponentCostProfile::Phase::Native,cursor.function);
+                        accepted=native_code->run(cursor.function,frame,native_cursor,control,error);
                     }
-                    const auto& terminal=body.blocks[function.block_indices[cursor.block]].terminator;
-                    if(control.exit==ComponentNativeExit::Return){
-                        if(terminal.kind!=VJ_CPP_TERMINATOR_RETURN){
-                            error="native return exit disagrees with its checked terminator";fail();return;
-                        }
-                        const auto result=terminal.result_type==VJ_CPP_SCALAR_VOID
-                            ? std::optional<std::uint32_t>{} : std::optional<std::uint32_t>(terminal.value);
-                        if(result && (*result>=layout.ranges().values.size() || !flags[*result])){
-                            error="native return exit has an uninitialized result";fail();return;
-                        }
-                        cursor.returned=true;
-                        stop(Action::Return,result);
-                    }else{
-                        if(terminal.kind!=VJ_CPP_TERMINATOR_SUSPEND){
-                            error="native await exit disagrees with its checked terminator";fail();return;
-                        }
-                        stop(Action::Await);
-                    }
-                    return;
-                }
-                if(control.exit==ComponentNativeExit::Handoff && cost_profile_){
-                    cost_profile_->record_native_handoff();
-                    cost_profile_->record_native_handoff_reason(control.reserved);
-                    if(cursor.instruction<body.instructions.size()){
-                        cost_profile_->record_native_handoff_opcode(body.instructions[cursor.instruction].opcode);
-                        if(body.instructions[cursor.instruction].opcode==VJ_CPP_OPCODE_CALL_DIRECT)
-                            cost_profile_->record_native_direct_handoff_target(body.instructions[cursor.instruction].target_function);
-                    }
-                }
-                if(control.exit!=ComponentNativeExit::Handoff){if(error.empty())error=control.exit==ComponentNativeExit::Uninitialized?"native cursor input is uninitialized":"native cursor or helper rejected execution";fail();return;}
-                // Native code deliberately stops at an ordinary direct call.
-                // Publish the existing scheduler boundary immediately instead
-                // of spending another interpreter turn rediscovering the same
-                // instruction.  The scheduler still owns child creation,
-                // argument transfer, roots, collection, and return validation.
-                if(cursor.instruction<body.instructions.size() &&
-                    body.instructions[cursor.instruction].opcode==VJ_CPP_OPCODE_CALL_DIRECT){
-                    const auto& call=body.instructions[cursor.instruction];
-                    const auto target_certificate=call.target_function<cursor.program->functions().size()
-                        ? cursor.program->body_certificate(call.target_function) : nullptr;
-                    if(call.target_function>=cursor.program->functions().size() || !target_certificate ||
-                        cursor.instruction>=function.direct_indices.size() ||
-                        function.direct_indices[cursor.instruction]==SIZE_MAX ||
-                        function.direct_indices[cursor.instruction]>UINT32_MAX){
-                        error="native direct-call handoff target is outside the checked program";
-                        fail();return;
-                    }
-                    const auto direct_site=static_cast<std::uint32_t>(function.direct_indices[cursor.instruction]);
-                    if(direct_site>=cursor.program->direct_sites().size()){
-                        error="native direct-call handoff target has no published call site";
-                        fail();return;
-                    }
-                    if(cursor.program->direct_sites()[direct_site].resolved_target==UINT32_MAX &&
-                        !cursor.program->ensure_call_site(cursor.function,cursor.instruction,error)){
-                        fail();return;
-                    }
-                    if(cursor.program->direct_sites()[direct_site].resolved_target==UINT32_MAX ||
-                        cursor.program->direct_sites()[direct_site].resolved_target>=cursor.program->functions().size()){
-                        error="native direct-call handoff target has no resolved target";
-                        fail();return;
-                    }
-                    const auto resolved_target=cursor.program->direct_sites()[direct_site].resolved_target;
-                    const auto resolved_certificate=cursor.program->body_certificate(resolved_target);
-                    if(!resolved_certificate){
-                        error="native direct-call handoff target has no semantic certificate";
-                        fail();return;
-                    }
-                    const auto action=resolved_certificate->asynchronous
-                        ? Action::Effect : Action::ManagedCall;
-                    stop(action,call.result_type==VJ_CPP_SCALAR_VOID?std::nullopt:std::optional(call.result),
-                        ManagedCallRequest{direct_site,resolved_target,cursor.program->direct_sites()[direct_site].target_identity});
-                    return;
-                }
-                // Native helpers may hand off a host, aggregate, closure, or
-                // indirect operation after executing the preceding prefix.
-                // Preserve the checked cursor and publish the ordinary managed
-                // boundary so the product effect path executes that instruction
-                // exactly once.
-                if (cursor.instruction < body.instructions.size()) {
-                    const auto& handed = body.instructions[cursor.instruction];
-                    if (handed.opcode == VJ_CPP_OPCODE_CALL_INDIRECT) {
-                        stop(Action::IndirectCall,
-                            handed.result_type == VJ_CPP_SCALAR_VOID ? std::nullopt : std::optional(handed.result));
+                    if(cost_profile_) cost_profile_->record_native_instructions(budget-control.remaining,cursor.function);
+                    if(cost_profile_) cost_profile_->record_rooted_native_instructions(selected_tier,budget-control.remaining,cursor.function);
+                    if(context.exception)std::rethrow_exception(context.exception);
+                    cursor.block=native_cursor.block;cursor.instruction=native_cursor.instruction;cursor.predecessor=native_cursor.predecessor;cursor.entered=native_cursor.entered!=0;
+                    quantum=control.remaining;
+                    if(!accepted){fail();return;}
+                    if(control.exit==ComponentNativeExit::Continue){
+                        // A synchronous indirect call pushed a managed child
+                        // frame into this job. Let the scheduler re-enter the
+                        // deepest frame without publishing a ready boundary.
+                        output=Boundary{Action::Continue,cursor.instruction,{},budget-quantum,cursor.function};
                         return;
                     }
-                    stop(Action::Effect,
-                        handed.result_type == VJ_CPP_SCALAR_VOID || handed.result == UINT32_MAX
-                            ? std::nullopt : std::optional(handed.result));
-                    return;
+                    if(control.exit==ComponentNativeExit::Yield){output=Boundary{Action::Yield,cursor.instruction,{},budget-quantum,cursor.function};return;}
+                    if(control.exit==ComponentNativeExit::Return || control.exit==ComponentNativeExit::Await){
+                        if(cursor.block>=function.block_indices.size()){
+                            error="native terminal exit has no admitted block";fail();return;
+                        }
+                        const auto& terminal=body.blocks[function.block_indices[cursor.block]].terminator;
+                        if(control.exit==ComponentNativeExit::Return){
+                            if(terminal.kind!=VJ_CPP_TERMINATOR_RETURN){
+                                error="native return exit disagrees with its checked terminator";fail();return;
+                            }
+                            const auto result=terminal.result_type==VJ_CPP_SCALAR_VOID
+                                ? std::optional<std::uint32_t>{} : std::optional<std::uint32_t>(terminal.value);
+                            if(result && (*result>=layout.ranges().values.size() || !flags[*result])){
+                                error="native return exit has an uninitialized result";fail();return;
+                            }
+                            cursor.returned=true;
+                            if (cursor.cleanup_cursor && cursor.cleanup_cursor->active) {
+                                const auto identity=cursor.cleanup_cursor->site_identity;
+                                const auto registration=cursor.cleanup_cursor->registration;
+                                (void)complete_cleanup(handle,identity,registration,error);
+                                if(!error.empty()){fail();return;}
+                                output=Boundary{Action::Continue,cursor.instruction,{},budget-quantum,cursor.function};
+                                return;
+                            }
+                            stop(Action::Return,result);
+                        }else{
+                            if(terminal.kind!=VJ_CPP_TERMINATOR_SUSPEND){
+                                error="native await exit disagrees with its checked terminator";fail();return;
+                            }
+                            stop(Action::Await);
+                        }
+                        return;
+                    }
+                    if(control.exit==ComponentNativeExit::Handoff && cost_profile_){
+                        cost_profile_->record_native_handoff();
+                        cost_profile_->record_native_handoff_reason(control.reserved);
+                        if(cursor.instruction<body.instructions.size()){
+                            cost_profile_->record_native_handoff_opcode(body.instructions[cursor.instruction].opcode);
+                            if(body.instructions[cursor.instruction].opcode==VJ_CPP_OPCODE_CALL_DIRECT)
+                                cost_profile_->record_native_direct_handoff_target(
+                                    context.direct_instruction==cursor.instruction?context.direct_target:UINT32_MAX);
+                        }
+                    }
+                    if(control.exit!=ComponentNativeExit::Handoff){
+                        if(error.empty()) {
+                            if(control.exit==ComponentNativeExit::Uninitialized) {
+                                error="native cursor input is uninitialized (function="+std::to_string(cursor.function)+
+                                    ", block="+std::to_string(cursor.block)+", instruction="+std::to_string(cursor.instruction)+
+                                    ", entered="+std::to_string(cursor.entered)+")";
+                            } else error="native cursor or helper rejected execution";
+                        }
+                        fail();return;
+                    }
+                    // Resume the one checked loop at the uncommitted instruction.
+                    // It owns scalar fallback, lazy call-site admission and every
+                    // Effect/Call/Await boundary, so native prefixes are not replayed.
                 }
-                if(error.empty()) error="native handoff has no admitted continuation";
-                fail();return;
             }
             while(quantum){--quantum;
                 if(cost_profile_)cost_profile_->record_checked_instruction(cursor.function);
-                const auto& trace = cursor.trace_plan;
-                const auto trace_hit = trace && cursor.block == trace->block_id();
-                const auto index = trace_hit ? trace->block_index() : function.block_indices[cursor.block];
+                const auto index = function.block_indices[cursor.block];
                 const auto& block=body.blocks[index];
                 if(!cursor.entered){const auto& plan=function.blocks[index];if(!plan.incoming.empty()){
                     const auto found=plan.incoming.find(cursor.predecessor);if(found==plan.incoming.end()){error="cursor phi predecessor is absent";fail();return;}
                     if(!parallel(found->second)){fail();return;}}
                     cursor.instruction=plan.first_non_phi;cursor.entered=true;
-                }
-                // A published trace plan is a proof-bounded straight-line
-                // sequence. Batch only its nonallocating operation plans and
-                // non-shared scalar local moves; branches, calls, allocation,
-                // host effects, shared locals, and reference-producing results
-                // remain ordinary boundaries. The next iteration still visits
-                // the ordinary terminator logic, so return and budget
-                // semantics remain unchanged.
-                if (trace_hit && trace->specialized_operations() && operations_owner_ &&
-                    cursor.instruction >= trace->first_instruction() &&
-                    cursor.instruction < trace->first_instruction() + trace->instruction_count()) {
-                    const auto trace_end = trace->first_instruction() + trace->instruction_count();
-                    while (cursor.instruction < trace_end) {
-                        const auto& trace_instruction = body.instructions[cursor.instruction];
-                        const auto is_trace_scalar = [](auto opcode) {
-                            switch (opcode) {
-                            case VJ_CPP_OPCODE_BOOL_CONSTANT: case VJ_CPP_OPCODE_INT_CONSTANT:
-                            case VJ_CPP_OPCODE_FLOAT_CONSTANT: case VJ_CPP_OPCODE_ADD_INT:
-                            case VJ_CPP_OPCODE_SUBTRACT_INT: case VJ_CPP_OPCODE_MULTIPLY_INT:
-                            case VJ_CPP_OPCODE_LESS_THAN_INT: case VJ_CPP_OPCODE_EQUAL_INT:
-                            case VJ_CPP_OPCODE_EQUAL_BOOL: case VJ_CPP_OPCODE_ADD_FLOAT:
-                            case VJ_CPP_OPCODE_SUBTRACT_FLOAT: case VJ_CPP_OPCODE_MULTIPLY_FLOAT:
-                            case VJ_CPP_OPCODE_DIVIDE_FLOAT: case VJ_CPP_OPCODE_LESS_THAN_FLOAT:
-                            case VJ_CPP_OPCODE_EQUAL_FLOAT: case VJ_CPP_OPCODE_NEGATE_INT:
-                            case VJ_CPP_OPCODE_NEGATE_FLOAT: case VJ_CPP_OPCODE_NOT_BOOL:
-                                return true;
-                            default:
-                                return false;
-                            }
-                        }(trace_instruction.opcode);
-                        if (is_trace_scalar) {
-                            if (!trace_scalar(trace_instruction)) {
-                                fail();
-                                return;
-                            }
-                            ++cursor.instruction;
-                            if (!quantum) break;
-                            --quantum;
-                            if (cost_profile_) cost_profile_->record_checked_instruction(cursor.function);
-                            continue;
-                        }
-                        if (trace_instruction.opcode == VJ_CPP_OPCODE_LOAD_LOCAL ||
-                            trace_instruction.opcode == VJ_CPP_OPCODE_STORE_LOCAL) {
-                            if (trace_instruction.local_slot >= function.shared_locals.size() ||
-                                function.shared_locals[trace_instruction.local_slot]) {
-                                error = "trace local operation crosses a shared-local boundary";
-                                fail();
-                                return;
-                            }
-                            const ComponentTransfer move{
-                                trace_instruction.opcode == VJ_CPP_OPCODE_LOAD_LOCAL
-                                    ? trace_instruction.result
-                                    : function.local_base + trace_instruction.local_slot,
-                                trace_instruction.opcode == VJ_CPP_OPCODE_LOAD_LOCAL
-                                    ? function.local_base + trace_instruction.local_slot
-                                    : trace_instruction.left};
-                            if (!parallel({&move, 1})) {
-                                fail();
-                                return;
-                            }
-                            ++cursor.instruction;
-                            if (!quantum) break;
-                            --quantum;
-                            if (cost_profile_) cost_profile_->record_checked_instruction(cursor.function);
-                            continue;
-                        }
-                        const auto& trace_operation = function.operations[cursor.instruction];
-                        if (!operations_owner_->execute_admitted(trace_operation, access, error)) {
-                            fail();
-                            return;
-                        }
-                        ++cursor.instruction;
-                        if (!quantum) break;
-                        --quantum;
-                        if (cost_profile_) cost_profile_->record_checked_instruction(cursor.function);
-                    }
-                    continue;
                 }
                 if(cursor.instruction==block.first_instruction+block.instruction_count){const auto& term=block.terminator;
                     if(term.kind==VJ_CPP_TERMINATOR_BRANCH){branch(term.first_block);continue;}
@@ -3499,13 +2990,46 @@ public:
                     }
                     auto returned=term.result_type==VJ_CPP_SCALAR_VOID?std::optional<std::uint32_t>{}:std::optional(term.value);
                     if(returned && !flags[*returned]){error="cursor Return input is uninitialized";fail();return;}
-                    cursor.returned=true;stop(Action::Return,returned);return;
+                    cursor.returned=true;
+                    if (cursor.cleanup_cursor && cursor.cleanup_cursor->active) {
+                        const auto identity=cursor.cleanup_cursor->site_identity;
+                        const auto registration=cursor.cleanup_cursor->registration;
+                        (void)complete_cleanup(handle,identity,registration,error);
+                        if(!error.empty()){fail();return;}
+                        output=Boundary{Action::Continue,cursor.instruction,{},budget-quantum,cursor.function};
+                        return;
+                    }
+                    stop(Action::Return,returned);return;
                 }
                 const auto& op=body.instructions[cursor.instruction];
                 const auto& operation=function.operations[cursor.instruction];
                 if(operations_owner_ && operation.nonallocating()){
                     if(!operations_owner_->execute_admitted(operation,access,error)){fail();return;}
                     ++cursor.instruction;continue;
+                }
+                if (op.opcode == VJ_CPP_OPCODE_REGISTER_CLEANUP) {
+                    if (op.immediate < 0 || static_cast<std::uint64_t>(op.immediate) > UINT32_MAX ||
+                        op.reserved2 == UINT32_MAX) {
+                        error = "checked cleanup registration has invalid admitted block identity";
+                        fail(); return;
+                    }
+                    const auto body_block = static_cast<std::uint32_t>(op.immediate);
+                    const auto body_found = std::find_if(body.blocks.begin(), body.blocks.end(),
+                        [&](const auto& candidate) { return candidate.id == body_block; });
+                    const auto parent_found = std::find_if(body.blocks.begin(), body.blocks.end(),
+                        [&](const auto& candidate) { return candidate.id == op.reserved2; });
+                    if (body_found == body.blocks.end() || parent_found == body.blocks.end()) {
+                        error = "checked cleanup registration refers to an unadmitted block";
+                        fail(); return;
+                    }
+                    if (!register_cleanup_in_turn(handle, ComponentCleanupStack::Region{
+                            op.reserved, cursor.function, body_block, op.reserved2, false}, error)) {
+                        fail(); return;
+                    }
+                    if(vj::runtime::startup_trace_process_enabled())
+                        vj::runtime::startup_trace_process_metric("cpp.cleanup.register", op.reserved);
+                    ++cursor.instruction;
+                    continue;
                 }
                 if (inline_host_) {
                     const auto inline_result=inline_host_->try_execute_inline(
@@ -3595,7 +3119,9 @@ public:
                 if(!write(op.result,value,reference_value)){fail();return;}++cursor.instruction;
             }
             output=Boundary{Action::Yield,cursor.instruction,{},budget,cursor.function};
-        }); }catch(...){record.phase=Phase::Failed;throw;}return output;
+        }); }catch(...){record.phase=Phase::Failed;throw;}
+        if(output && tiers_owner_)tiers_owner_->observe_execution(cursor.function,output->steps);
+        return output;
     }
 
     // Complete one admitted Effect without manufacturing a legacy activation.
@@ -3626,9 +3152,9 @@ public:
         }
         ComponentInlineHostResult result=ComponentInlineHostResult::Unsupported;
         try{handle.storage_->with_words(handle.memory_,[&](auto words){
-            const auto& dimensions=record.layout->storage();
+            const auto& dimensions=function.frame->storage();
             auto* flags=reinterpret_cast<unsigned char*>(words.data()+2*dimensions.component_words);
-            ComponentValueAccess access(record.layout,references_,words.first(dimensions.component_words),
+            ComponentValueAccess access(function.frame,references_,words.first(dimensions.component_words),
                 words.subspan(dimensions.component_words,dimensions.component_words),
                 {flags,dimensions.values},{flags+dimensions.values,dimensions.values},
                 words.subspan(2*dimensions.component_words+dimensions.flag_words,dimensions.traversal_words),{},
@@ -3660,9 +3186,9 @@ public:
         bool completed=false;
         try{
             handle.storage_->with_words(handle.memory_,[&](auto words){
-                const auto& dimensions=record.layout->storage();
+                const auto& dimensions=function.frame->storage();
                 auto* flags=reinterpret_cast<unsigned char*>(words.data()+2*dimensions.component_words);
-                ComponentValueAccess access(record.layout,references_,
+                ComponentValueAccess access(function.frame,references_,
                     words.first(dimensions.component_words),
                     words.subspan(dimensions.component_words,dimensions.component_words),
                     {flags,dimensions.values},
@@ -3703,27 +3229,6 @@ public:
             }
             });
             if(!accepted || !error.empty())return false;
-        }
-        // Native activations are reusable storage, not frame records. While
-        // one is active it can hold freshly allocated strings/arrays before
-        // the managed caller receives the result. Treat those slots as roots
-        // during any collector boundary so a native handoff cannot expose a
-        // stale generation handle.
-        for(const auto& activation : job.native_activations_){
-            if(!activation.active || !activation.layout || !activation.access)continue;
-            const auto& layout=*activation.layout;
-            const auto* flags=reinterpret_cast<const unsigned char*>(activation.words.data()+2*layout.storage().component_words);
-            for(std::size_t value=0;value<layout.storage().values;++value){
-                if(!flags[value])continue;
-                const auto at=layout.ranges().values[value];
-                if(!job.shapes_->layouts()[at.shape].contains_references)continue;
-                if(!walk_component_value(*job.shapes_,at.shape,
-                    std::span<const std::uint64_t>(activation.words).subspan(at.offset,job.shapes_->layouts()[at.shape].words),{},true,job.traversal_,
-                    [&](std::uint32_t,IRTypeKind kind,std::uint64_t payload){
-                        const auto reference=job.reference(kind,payload);
-                        return sink(sink_context,{&reference,1},error);
-                    },error))return false;
-            }
         }
         return true;
     }
@@ -3818,7 +3323,6 @@ inline std::unique_ptr<ComponentJobFrames::AsyncPreparation> ComponentJobFrames:
         (inline_host_ && !child->bind_inline_host(inline_host_,error)) ||
         (module_owner_ && !child->bind_module_state(module_owner_,error)) ||
         (environment_owner_ && !child->bind_environments(environment_owner_,environment_roots_,error)))return {};
-    if(!child->finalize_native_admission(error))return {};
     {Busy child_guard(child->busy_);
         if(!child->install_captures_impl(*root,*program_owner_,selected->function,selected->closure,error))return {};
     }

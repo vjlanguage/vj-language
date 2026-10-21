@@ -53,7 +53,7 @@ private:
         ComponentJobStorage& owner_;
     public:
         explicit Borrow(ComponentJobStorage& owner):owner_(owner){
-            owner_.on_thread();++owner_.borrow_depth_;
+            owner.on_thread();++owner_.borrow_depth_;
         }
         Borrow(const Borrow&)=delete;
         Borrow& operator=(const Borrow&)=delete;
@@ -105,10 +105,15 @@ public:
         // genuinely needs another record.
         const auto retained = [&]{std::size_t total=0;for(const auto& segment:segments_)total+=segment.capacity;return total;}();
         const auto required=std::max(segment_words_,required_words);
-        if(!segments_.empty()){
+        if(!segments_.empty() && !records_.empty()){
             const auto& top=records_.back();
             const auto remaining=segments_[top.segment].capacity-(top.offset+top.words);
             if(remaining>=required)return true;
+            const auto next_segment = top.segment + 1;
+            if(next_segment < segments_.size() && segments_[next_segment].capacity >= required)
+                return true;
+        } else if(!segments_.empty() && segments_.back().capacity >= required) {
+            return true;
         }
         if (retained>=limit_) return true;
         const auto capacity=std::min(required,limit_-retained);
@@ -177,6 +182,15 @@ public:
         return Handle(identity_,next,records_.size()-1);
     }
     bool pop(const Handle& handle){
+        on_thread();if(borrow_depth_ || !matches(handle) || handle.slot_+1!=records_.size())return false;
+        records_.pop_back();return true;
+    }
+    // The frame owner may retire the deepest record from inside an admitted
+    // synchronous word borrow (a native call completes while its caller's
+    // words are still borrowed).  The callback must not retain or revisit the
+    // handle after this returns; the backing segment remains owned by the
+    // storage and the borrow itself still controls its lifetime.
+    bool pop_admitted(const Handle& handle){
         on_thread();if(!matches(handle) || handle.slot_+1!=records_.size())return false;
         records_.pop_back();return true;
     }

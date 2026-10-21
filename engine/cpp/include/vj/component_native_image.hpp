@@ -37,7 +37,8 @@ struct ComponentNativeImageFunction {
 
 struct ComponentNativeImage {
     static constexpr std::uint32_t format_version = 1;
-    std::uint32_t emitter_version = 1;
+    static constexpr std::uint32_t current_emitter_version = 4;
+    std::uint32_t emitter_version = current_emitter_version;
     std::vector<ComponentNativeImageFunction> functions;
 };
 

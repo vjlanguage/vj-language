@@ -35,6 +35,7 @@
 #define VJ_MODULE_HPP
 
 #include "vj/arena.hpp"
+#include "vj/checked_artifact_format.hpp"
 #include "ast.hpp"
 #include "vj/hashtable.hpp"
 #include "vj/symbol_table.hpp"
@@ -42,6 +43,11 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <span>
+#include <memory>
+
+namespace vj::semantic { struct SemanticBodyStore; struct SemanticPackOwner; }
+#include <vector>
 
 // ============================================================================
 // Forward Declarations
@@ -315,6 +321,7 @@ struct VJModuleSymbol {
     uint32_t compiler_host_identity;
     VJModule* module;
     ASTDecl* declaration;       // Original declaration
+    const struct Symbol* checked_binding; // Borrowed defining function, never serialized
 };
 
 // ============================================================================
@@ -390,11 +397,21 @@ struct VJModule {
     // Source-owned analyzer retained with the module arena so lazy promotion
     // can validate one function body without reparsing the module.
     SemanticAnalyzer* semantic_analyzer;
+    // Borrowed immutable checked body metadata, owned by the canonical loader.
+    const vj::semantic::SemanticBodyStore* checked_body_store = nullptr;
     VJSemanticPackOwnership semantic_pack_ownership = VJSemanticPackOwnership::NONE;
     // Set only when the semantic pack authenticated a checked executable
     // owner beside its interface. A declaration-only pack keeps this null;
     // callers must never infer executable ownership from pack kind alone.
     const char* semantic_pack_owner_path = nullptr;
+    // Expected exact aggregate pairing admitted with the semantic interface.
+    vj::checked_artifact_format::FileFingerprint semantic_pack_owner_fingerprint{};
+    // Immutable checked import context and own-source checksum from interface admission.
+    const char* checked_context_identity = nullptr;
+    const char* checked_source_digest = nullptr;
+    // Restored resolver input witness; empty strings record no owning manifest.
+    const char* checked_manifest_identity = nullptr;
+    const char* checked_manifest_digest = nullptr;
     const char* interface_fingerprint;
     const char* dependency_interface_fingerprint;
 
@@ -455,11 +472,11 @@ struct VJModuleLoader {
     void* source_implementation_map; // Shared source-owned graph for isolated compiler workers
     VJModuleLoader* source_hydration_loader; // Persistent source loader for lazy implementation hydration
     VJModuleLoader* interface_loader; // Optional authenticated interface owner for import lookup
+    void* semantic_pack_owners; // Complete decoded generations; read-only views do not own these.
     void* owned_source_modules; // Constructed module/table owners, independent of cache membership
     void* owned_source_analyzers; // Destructor records, including failed or superseded checks
     void* resolution_cache; // Loader-lifetime module/from-path resolution results
     vj::PackageCompilationSession* package_session; // Active package owner for one source compile
-    TypeContext* package_type_context; // Shared type identity space for package-owned modules
     bool package_compilation_active; // Package discovery/indexing owns import admission
 
     // Loader-owned CLI entry identity for the current compile/run root.
@@ -505,8 +522,7 @@ VJModuleLoader* module_loader_create(Arena* arena, const VJModuleResolverConfig*
 
 /** Attach the package owner used by the ordinary source compilation path. */
 void module_loader_attach_package_session(
-    VJModuleLoader* loader, vj::PackageCompilationSession* session,
-    TypeContext* package_type_context);
+    VJModuleLoader* loader, vj::PackageCompilationSession* session);
 
 /** Detach the package owner before its storage is released. */
 void module_loader_detach_package_session(VJModuleLoader* loader);
@@ -641,6 +657,11 @@ bool module_loader_paths_share_cache_key(VJModuleLoader* loader, const char* lhs
  * pack. The pack contains declaration signatures, symbol/type ownership, and
  * dependency identity; executable bytecode remains a separate artifact.
  */
+// Commit one fully checked pack through a prepared cache batch. Failure leaves
+// accepted cache/owner/storage state unchanged and destroys the staged pack.
+bool module_loader_publish_semantic_pack(VJModuleLoader* loader,
+    std::unique_ptr<vj::semantic::SemanticPackOwner> pack);
+
 bool module_semantic_pack_write(VJModuleLoader* loader, const char* output_path,
                                 const char* producer_identity,
                                 const char* compile_input_fingerprint,
@@ -694,7 +715,8 @@ bool module_semantic_pack_load(VJModuleLoader* loader, TypeContext* type_ctx,
 bool module_semantic_pack_load_for_entry(
     VJModuleLoader* loader, TypeContext* type_ctx, const char* pack_path,
     const char* expected_compile_input_fingerprint, const char* entry_path,
-    const ASTProgram* entry_ast);
+    const ASTProgram* entry_ast, const char* package_root = nullptr,
+    const char* expected_program = nullptr);
 
 /**
  * @brief Get the canonical CLI entry path for the current loader-owned root identity.
@@ -740,6 +762,8 @@ bool module_is_body_complete_owner(const VJModule* module) noexcept;
 
 /** Return true only for an authenticated semantic-pack view with an external executable owner. */
 bool module_is_authenticated_executable_owner(const VJModule* module) noexcept;
+// Compiler registry identity, backed by exact source or an admitted own-source digest.
+const char* module_compiler_intrinsic_owner(const VJModule* module);
 
 /**
  * @brief Get the loader-owned semantic symbols for a finalized semantic-ready module.
@@ -834,6 +858,15 @@ const char* module_loader_get_error(VJModuleLoader* loader);
  * @return true if resolved successfully, false otherwise
  */
 class VjPackageResolutionSession;
+struct VjResolutionInputs;
+bool module_loader_resolution_inputs(const VJModuleLoader* loader, VjResolutionInputs& output);
+// Compiler-generation identity for a module, its source and checked static edges.
+bool module_loader_checked_context_identity(const VJModuleLoader* loader, const VJModule* module,
+                                  std::string& identity, std::string& error);
+// One private DAG traversal for a sealing batch; outputs publish atomically.
+bool module_loader_checked_context_identities(const VJModuleLoader* loader,
+                                  std::span<const VJModule* const> modules,
+                                  std::vector<std::string>& identities, std::string& error);
 bool module_resolve_path(const VJModuleResolverConfig* config,
                          const char* module_path, const char* from_path,
                          char* out_path, size_t out_path_size,

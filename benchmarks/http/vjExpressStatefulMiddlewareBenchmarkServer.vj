@@ -1,0 +1,102 @@
+/// Stateful Express-shaped middleware benchmark.
+///
+/// The middleware owns one observable request counter.  The counter endpoint
+/// is excluded from the count so the harness can take before/after snapshots
+/// without changing the measured side effect.
+import env from "std.env";
+import json from "std.json";
+import { JsonField, JsonValue } from "std.jsonValue";
+import httpRouter from "std.httpRouter";
+import { Middleware, PathParameter, Route } from "std.httpRouter";
+import { Handler } from "std.http";
+import { Header, Request, Response, ServerConfig } from "std.httpTypes";
+import string from "std.string";
+
+mut middlewareRequestCount = 0;
+
+func jsonHeaders() -> [Header] {
+    return [Header { name: "content-type", value: "application/json; charset=utf-8" }];
+}
+
+async func counted(next: Handler, request: Request) -> Response {
+    if request.path != "/middleware/count" {
+        middlewareRequestCount = middlewareRequestCount + 1;
+    }
+    return await next(request);
+}
+
+func counting(next: Handler) -> Handler {
+    return (request: Request) => counted(next, request);
+}
+
+async func health(_request: Request, _parameters: [PathParameter]) -> Response {
+    return Response { status: 200, headers: jsonHeaders(), body: "{\"status\":\"ok\"}" };
+}
+
+async func item(_request: Request, parameters: [PathParameter]) -> Response {
+    let id = httpRouter.parameter(parameters, "id");
+    return Response {
+        status: 200,
+        headers: jsonHeaders(),
+        body: string.concat(string.concat("{\"id\":\"", id), "\",\"status\":\"ok\"}"),
+    };
+}
+
+async func echo(request: Request, _parameters: [PathParameter]) -> Response {
+    if !json.isValid(request.body) {
+        return Response {
+            status: 400,
+            headers: [Header { name: "content-type", value: "application/json" }],
+            body: "{\"error\":\"invalid_request\"}",
+        };
+    }
+    let value = json.parseValue(request.body);
+    let name = match json.objectGet(value, "name") {
+        JsonValue::String(text) => text,
+        _ => "",
+    };
+    let payload = JsonValue::Object([
+        JsonField { key: "echo", value: JsonValue::String(name) },
+        JsonField { key: "status", value: JsonValue::String("ok") },
+    ]);
+    return Response { status: 200, headers: jsonHeaders(), body: json.stringifyValue(payload) };
+}
+
+async func count(_request: Request, _parameters: [PathParameter]) -> Response {
+    return Response {
+        status: 200,
+        headers: jsonHeaders(),
+        body: string.concat(string.concat("{\"count\":", string.fromInt(middlewareRequestCount)), "}"),
+    };
+}
+
+func benchmarkPort() -> int {
+    let raw = string.trim(env.get("BENCHMARK_PORT"));
+    if string.len(raw) == 0 { return 39222; }
+    mut value = 0;
+    let digits = "0123456789";
+    mut index = 0;
+    while index < string.len(raw) {
+        let ch = string.substring(raw, index, index + 1);
+        let digit = string.indexOf(digits, ch);
+        if digit < 0 { return 39222; }
+        value = value * 10 + digit;
+        index = index + 1;
+    }
+    return value > 0 ? value : 39222;
+}
+
+async func main() -> void {
+    let routes = [
+        Route { method: "GET", pattern: "/health", handler: health },
+        Route { method: "GET", pattern: "/api/items/:id", handler: item },
+        Route { method: "POST", pattern: "/api/echo", handler: echo },
+        Route { method: "GET", pattern: "/middleware/count", handler: count },
+    ];
+    let middleware: [Middleware] = [counting];
+    await httpRouter.serveWithMiddleware(
+        ServerConfig { host: "127.0.0.1", port: benchmarkPort(), maxRequestBodyBytes: 1048576 },
+        routes,
+        middleware,
+    );
+}

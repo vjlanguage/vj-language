@@ -93,6 +93,15 @@ global `next()` middleware in both Express implementations. The middleware
 lane is intentionally reported under distinct runtime names so its results
 cannot be merged with the no-middleware shape lane.
 
+Use `BENCHMARK_WORKLOAD=middleware-stateful` to qualify middleware effects as
+well as response behavior. Both fixtures increment a process-owned request
+counter for every ordinary route request and expose `GET /middleware/count` as
+an excluded read-only snapshot. The maintained benchmark records the counter
+before and after each measured load and requires the delta to equal the number
+of status/body/header-validated responses. This lane remains separate from the
+stateless middleware lane and is available for source, checked-program, and
+AOT runs.
+
 The Node server resolves Express from the checked-in `website/node_modules`
 installation. The dependency source and version must be recorded with each
 benchmark artifact; this lane does not install packages during measurement.

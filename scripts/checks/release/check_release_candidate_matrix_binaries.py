@@ -48,9 +48,12 @@ REQUIRED_STAGE9_LINES = (
     "Focused verification `make check-release-candidate-matrix-binaries` passed on the current candidate commit, which closes the child `verify required binaries are present for the declared release matrix` and leaves the next active child in document order as `verify docs/changelog/version notes are bundled or linked as declared`.",
 )
 
-EXPECTED_BINARY_PATHS = (
-    ROOT / "zig-out/macos-aarch64/bin/vj",
-)
+def candidate_binary_paths() -> tuple[Path, ...]:
+    """Find the native candidate binary in target-owned artifact namespaces."""
+    return tuple(sorted(
+        path for path in ROOT.glob("zig-out/targets/*/*/macos-aarch64/bin/vj")
+        if path.is_file()
+    ))
 
 
 def require_lines(text: str, lines: tuple[str, ...], failures: list[str], label: str) -> None:
@@ -67,7 +70,10 @@ def main() -> int:
     require_lines(MAKEFILE.read_text(), REQUIRED_MAKE_LINES, failures, "Makefile line")
     require_lines(STAGE9_DOC.read_text(), REQUIRED_STAGE9_LINES, failures, "Stage 9 line")
 
-    for path in EXPECTED_BINARY_PATHS:
+    expected_binary_paths = candidate_binary_paths()
+    if not expected_binary_paths:
+        failures.append("missing candidate-matrix binary in target-owned zig-out/targets namespace")
+    for path in expected_binary_paths:
         if not path.is_file():
             failures.append(f"missing candidate-matrix binary: {path}")
             continue

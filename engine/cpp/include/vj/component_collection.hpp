@@ -3,6 +3,8 @@
 #include "vj/component_heap.hpp"
 #include "vj/component_task_store.hpp"
 #include "vj/component_environment_store.hpp"
+#include "vj/runtime/startup_trace_impl.hpp"
+#include <algorithm>
 #include <unordered_set>
 
 namespace vj::engine::cpp {
@@ -33,6 +35,11 @@ public:
         ComponentEnvironmentStore::Busy environment_guard(environments ? environments->busy_ : unused_environment_guard);
         std::vector<VjValue> pending;
         if (!materialize_root_sources(roots, pending, error)) return false;
+        const bool trace_roots = vj::runtime::startup_trace_process_enabled();
+        const auto trace_root_metric = [&](const char* name, std::size_t value) {
+            if (trace_roots) vj::runtime::startup_trace_process_metric(name, value);
+        };
+        trace_root_metric("cpp.component-gc.roots.pending", pending.size());
         std::vector<bool> heap_marked(heap.slots_.size());
         std::vector<bool> task_marked(tasks ? tasks->slots_.size() : 0);
         std::vector<bool> cell_marked(environments ? environments->cells_.size() : 0);
@@ -106,7 +113,12 @@ public:
                 const auto stride = heap.shapes_->layouts()[element].words;
                 for (std::size_t i = 0; i < array->count; ++i)
                     if (!walk_component_value(*heap.shapes_, element,
-                        std::span<const std::uint64_t>(array->words).subspan(i * stride, stride),
+                        [&]() {
+                            const auto chunk = i / ComponentHeap::array_chunk_elements;
+                            const auto local = i % ComponentHeap::array_chunk_elements;
+                            return std::span<const std::uint64_t>(
+                                (*array->chunks)[chunk]->words).subspan(local * stride, stride);
+                        }(),
                         {}, true, heap.scratch_, [&](std::uint32_t child, IRTypeKind kind, std::uint64_t payload) {
                             if (!heap.validate_edge(child, kind, payload, error)) return false;
                             pending.push_back(kind == IR_TYPE_TASK
@@ -118,6 +130,12 @@ public:
                         }, error)) return false;
             }
         }
+        trace_root_metric("cpp.component-gc.roots.heap-marked",
+            static_cast<std::size_t>(std::count(heap_marked.begin(), heap_marked.end(), true)));
+        trace_root_metric("cpp.component-gc.roots.task-marked",
+            static_cast<std::size_t>(std::count(task_marked.begin(), task_marked.end(), true)));
+        trace_root_metric("cpp.component-gc.roots.environment-cells-marked",
+            static_cast<std::size_t>(std::count(cell_marked.begin(), cell_marked.end(), true)));
         heap.free_.reserve(heap.slots_.size());
         if (tasks) tasks->free_.reserve(tasks->slots_.size());
         if (environments) environments->free_.reserve(environments->cells_.size());

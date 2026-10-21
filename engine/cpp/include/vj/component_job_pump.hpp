@@ -4,6 +4,7 @@
 #include "vj/component_job_runtime.hpp"
 #include "vj/runtime/startup_trace_impl.hpp"
 #include <chrono>
+#include <optional>
 
 namespace vj::engine::cpp {
 
@@ -17,6 +18,9 @@ public:
     using HttpEffect = std::function<bool(Id,std::uint32_t,const VjCppScalarCfgInstruction&,
         const CheckedFunctionTables&,ComponentValueAccess&,std::string&)>;
     using Terminal = std::function<void(Id, ComponentTaskStore::FailureKind)>;
+    // A successful call may hand a still-ready root back to its host. Complete
+    // describes this pump turn, not terminal completion of a program/service.
+    enum class Turn { Complete, Yielded };
 private:
     struct CombinedRoots {
         const RootSource* primary;
@@ -37,21 +41,55 @@ private:
     const std::thread::id thread_=std::this_thread::get_id();
     bool busy_=false;
     bool collect(std::string& error){
+        // Count/timestamp the actual collection owner boundary, including
+        // root admission failures. This is diagnostic evidence, not a GC policy.
+        const auto collection_started=std::chrono::steady_clock::now();
+        if (vj::runtime::startup_trace_process_enabled())
+            vj::runtime::startup_trace_process_event("cpp.component-gc.collect.begin",0.0);
+        ComponentCostProfile::Scope collection_scope(runtime_.cost_profile(),ComponentCostProfile::Phase::Collection);
         auto globals=runtime_.roots()->root_source();
         // Programs without module globals do not materialize a module state.
         // Keep the root chain valid in that case instead of dereferencing an
         // optional owner merely to perform collection.
         auto module=runtime_.module() ? runtime_.module()->root_source(&globals) : globals;
         auto jobs=runtime_.scheduler().root_source(&module);
-        ComponentJobScheduler::CollectionLease job_lease(runtime_.scheduler());
+        std::unique_ptr<ComponentJobScheduler::CollectionLease> job_lease;
+        try {
+            job_lease = std::make_unique<ComponentJobScheduler::CollectionLease>(runtime_.scheduler());
+        } catch (const std::exception& exception) {
+            error = exception.what();
+            if (vj::runtime::startup_trace_process_enabled())
+                vj::runtime::startup_trace_process_event("cpp.component-gc.collect.failed", 0.0);
+            return false;
+        } catch (...) {
+            error = "component GC job-root admission threw an unknown exception";
+            if (vj::runtime::startup_trace_process_enabled())
+                vj::runtime::startup_trace_process_event("cpp.component-gc.collect.failed", 0.0);
+            return false;
+        }
         std::unique_ptr<ComponentModuleState::CollectionLease> module_lease;
         if(runtime_.module())module_lease=std::make_unique<ComponentModuleState::CollectionLease>(*runtime_.module());
         auto frozen=ConstructionRoots::freeze(runtime_.roots(),error);
-        if(!frozen)return false;
+        if(!frozen){
+            if (vj::runtime::startup_trace_process_enabled())
+                vj::runtime::startup_trace_process_event("cpp.component-gc.collect.failed",
+                    std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-collection_started).count());
+            return false;
+        }
         const auto construction = frozen->root_source();
         const CombinedRoots combined{&jobs,supplemental_roots_,&construction};
         const RootSource all_roots{nullptr,&combined,enumerate_combined_roots};
-        return ComponentCollector::collect(*runtime_.heap(),runtime_.tasks().get(),&all_roots,error,runtime_.environments().get());
+        const bool collected=ComponentCollector::collect(*runtime_.heap(),runtime_.tasks().get(),&all_roots,error,runtime_.environments().get());
+        if (vj::runtime::startup_trace_process_enabled())
+            vj::runtime::startup_trace_process_event(
+                collected ? "cpp.component-gc.collect.complete" : "cpp.component-gc.collect.failed",
+                std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-collection_started).count());
+        return collected;
+    }
+
+    void publish_terminal(Id id,ComponentTaskStore::FailureKind failure,const std::string& error){
+        terminal_error_=error;
+        if(terminal_)terminal_(id,failure);
     }
 
     bool complete(Id id,const ComponentJobFrames::Boundary& boundary,std::string& error,
@@ -130,6 +168,8 @@ private:
             if(!completed)return false;
             if(*completed==ComponentJobFrames::KernelCompletion::NeedsCollection){
                 if(in_turn){error.clear();if(retry_turn)*retry_turn=true;return false;}
+                if (vj::runtime::startup_trace_process_enabled())
+                    vj::runtime::startup_trace_process_event("cpp.component-gc.trigger.allocating-kernel", 1.0);
                 if(!collect(error))return false;
                 completed=runtime_.scheduler().complete_allocating_kernel(id,error);
                 if(!completed || *completed!=ComponentJobFrames::KernelCompletion::Completed)return false;
@@ -173,8 +213,7 @@ private:
             // terminal owner must still receive the original identity so an
             // HTTP request can be rejected in isolation instead of turning a
             // handler failure into a coordinator failure.
-            terminal_error_=error;
-            if(terminal_)terminal_(id,settled_failure);
+            publish_terminal(id,settled_failure,error);
             settled=true;
             return true;
         }
@@ -200,15 +239,28 @@ public:
     }
 
     bool collect_if_due(std::string& error) {
-        if (runtime_.heap()->collection_due(error) || runtime_.tasks()->collection_due(error) ||
-            runtime_.environments()->collection_due(error)) return collect(error);
-        return error.empty();
+        const bool heap_due = runtime_.heap()->collection_due(error);
+        if (!error.empty()) return false;
+        const bool tasks_due = runtime_.tasks()->collection_due(error);
+        if (!error.empty()) return false;
+        const bool environments_due = runtime_.environments()->collection_due(error);
+        if (!error.empty()) return false;
+        if (vj::runtime::startup_trace_process_enabled()) {
+            if (heap_due)
+                vj::runtime::startup_trace_process_event("cpp.component-gc.trigger.heap", 1.0);
+            if (tasks_due)
+                vj::runtime::startup_trace_process_event("cpp.component-gc.trigger.tasks", 1.0);
+            if (environments_due)
+                vj::runtime::startup_trace_process_event("cpp.component-gc.trigger.environments", 1.0);
+        }
+        if (heap_due || tasks_due || environments_due) return collect(error);
+        return true;
     }
 
-    bool pump(std::uint64_t quantum,std::string& error){
+    std::optional<Turn> pump(std::uint64_t quantum,std::string& error){
         error.clear();
         if(thread_!=std::this_thread::get_id() || busy_ || !quantum){
-            error="job pump requires its idle owner thread and positive quantum";return false;
+            error="job pump requires its idle owner thread and positive quantum";return std::nullopt;
         }
         struct Busy{bool& flag;explicit Busy(bool& value):flag(value){flag=true;}~Busy(){flag=false;}} guard(busy_);
         // Native services are producers owned by the same execution domain as
@@ -217,7 +269,7 @@ public:
         // next job attempts to borrow its result or capability.
         if(!runtime_.host().drain_native(error)){
             if(!error.empty())error="native: "+error;
-            return false;
+            return std::nullopt;
         }
         ComponentJobScheduler::EffectHandler effects=[&](Id effect_id,const ComponentJobFrames::Boundary& boundary,
             std::string& detail,bool& settled,bool& retry){
@@ -232,9 +284,9 @@ public:
             auto admitted=runtime_.scheduler().pump_notifications(error);
             if(!admitted){
                 if(!error.empty())error="notifications: "+error;
-                return false;
+                return std::nullopt;
             }
-            auto id=runtime_.scheduler().pop(error);if(!id){if(!error.empty())error="pop: "+error;return error.empty();}
+            auto id=runtime_.scheduler().pop(error);if(!id){if(!error.empty())error="pop: "+error;return error.empty() ? std::optional{Turn::Complete} : std::nullopt;}
             for(;;){
                 ComponentCostProfile::Scope dispatch_scope(runtime_.cost_profile(), ComponentCostProfile::Phase::Dispatch);
                 ComponentCostProfile::FunctionTurn function_turn(runtime_.cost_profile());
@@ -248,23 +300,15 @@ public:
                         std::chrono::duration<double, std::milli>(
                             std::chrono::steady_clock::now() - advance_started).count());
                 }
-                if(!step){if(!error.empty())error="advance: "+error;return false;}
+                if(!step){if(!error.empty())error="advance: "+error;return std::nullopt;}
                 if(!step->boundary){
-                    if(step->finished){
-                        terminal_error_=error;
-                        if(terminal_)terminal_(*id,step->failure);
+                    if(step->finished || step->failure!=ComponentTaskStore::FailureKind::None){
+                        // The scheduler has already settled and retired this
+                        // root. Failure remains isolated from its ready peers.
+                        publish_terminal(*id,step->failure,error);
                         break;
                     }
-                    if(step->failure!=ComponentTaskStore::FailureKind::None){
-                        // The scheduler's diagnostic describes the rejected
-                        // job.  It is not a pump failure: the product
-                        // terminal owner may turn a request rejection into a
-                        // normal HTTP 500 response and keep serving peers.
-                        terminal_error_=error;
-                        if(terminal_)terminal_(*id,step->failure);
-                        break;
-                    }
-                    return true;
+                    return Turn::Complete;
                 }
                 const auto boundary=*step->boundary;
                 if (runtime_.cost_profile()) {
@@ -280,19 +324,27 @@ public:
                     }
                     if (action!=UINT32_MAX) runtime_.cost_profile()->record_boundary_action(action,boundary.steps,boundary.function);
                 }
+                if(boundary.action==ComponentJobFrames::Action::Yield){
+                    // The scheduler already queued this exact slot at the
+                    // tail. Renewing its allowance here starves host I/O,
+                    // disconnects and shutdown even when native quotas work.
+                    return Turn::Yielded;
+                }
                 if(boundary.action==ComponentJobFrames::Action::Continue)continue;
                 if(boundary.action==ComponentJobFrames::Action::Effect){
                     ComponentCostProfile::Scope boundary_scope(runtime_.cost_profile(), ComponentCostProfile::Phase::Boundary);
                     bool settled=false,retry=false;
                     const bool effect_ok=complete(*id,boundary,error,settled,false,&retry);
-                    if(!effect_ok)return false;
-                    if(!error.empty())return false;
+                    if(!effect_ok)return std::nullopt;
+                    if(!error.empty())return std::nullopt;
                     if(settled)break;
                     continue;
                 }
                 if(boundary.action==ComponentJobFrames::Action::Return){
-                    if(!runtime_.scheduler().finish(*id,error).has_value())return false;
-                    if(terminal_)terminal_(*id,ComponentTaskStore::FailureKind::None);
+                    // The runtime scheduler settles Return in its own turn.
+                    // A second finisher here would conceal a protocol breach.
+                    error="product scheduler exposed an unsettled Return boundary";
+                    return std::nullopt;
                 }
                 break;
             }

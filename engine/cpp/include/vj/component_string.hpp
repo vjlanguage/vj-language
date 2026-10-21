@@ -80,7 +80,7 @@ public:
         };
         result.signature = program.source()->host_signature({result.contract->module,
             static_cast<unsigned>(result.contract->identity)});
-        if (!result.signature && result.contract->source_builtin) {
+        if (!result.signature && result.contract->publication == VJCompilerHostPublication::SourceIntrinsic) {
             error = "String plan lacks its declared source signature";
             return {};
         }

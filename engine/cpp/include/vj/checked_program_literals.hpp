@@ -3,6 +3,7 @@
 
 #include "vj/checked_function_tables.hpp"
 #include "vj/value_store.hpp"
+#include "vj/utf8_scalars.hpp"
 
 #include <bit>
 #include <cstdint>
@@ -20,6 +21,10 @@ class CheckedProgramLiterals final {
 public:
     [[nodiscard]] std::optional<std::uint32_t> append(
         std::string_view bytes, std::string& error) {
+        if (!utf8_scalar_count(bytes)) {
+            error = "checked String literal requires valid UTF-8";
+            return std::nullopt;
+        }
         if (strings_.size() >= UINT32_MAX) {
             error = "checked program literal table exceeds the identity limit";
             return std::nullopt;
@@ -36,9 +41,17 @@ public:
             error = "checked program literal table exceeds the identity limit";
             return false;
         }
-        strings_.reserve(strings_.size() + source.size());
         for (const auto& bytes : source)
-            strings_.push_back(bytes);
+            if (!utf8_scalar_count(bytes)) {
+                error = "checked String literal requires valid UTF-8";
+                return false;
+            }
+        // Copy only the added pool before changing this owner. Staging also
+        // permits a source span borrowed from this pool across reserve().
+        std::vector<std::string> added(source.begin(), source.end());
+        strings_.reserve(strings_.size() + added.size());
+        for (auto& bytes : added)
+            strings_.push_back(std::move(bytes));
         return true;
     }
 

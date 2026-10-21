@@ -2,6 +2,10 @@ import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { extname, join, normalize, relative, resolve } from "node:path";
 import { createServer } from "node:http";
+import { loadPackageEnv } from "../../scripts/env-file.mjs";
+
+const packageRoot = resolve(import.meta.dirname, "../..");
+loadPackageEnv(packageRoot);
 
 const clientRoot = resolve(process.env.VJBLOG_CLIENT_DIST ?? "dist");
 const apiOrigin = process.env.VJBLOG_API_URL ?? "http://127.0.0.1:3101";

@@ -1,6 +1,7 @@
 #pragma once
 #include "vj/database_resource.hpp"
 #include "vj/sqlite_worker_queue.hpp"
+#include "vj/runtime/startup_trace_impl.hpp"
 #include <map>
 
 namespace vj::engine::cpp {
@@ -40,6 +41,7 @@ private:
     struct Job{
         Operation operation;
         bool close=false,writer=false,cancelled=false,done=false,budget_initialized=false;
+        bool park_observed=false;
         std::size_t bytes=0;
         std::shared_ptr<DatabaseResource> database;
         std::shared_ptr<DatabaseTransactionState> transaction;
@@ -48,6 +50,7 @@ private:
         std::optional<Clock::time_point> parked;
         std::chrono::nanoseconds remaining{};
         Outcome result;
+        std::shared_ptr<std::atomic<bool>> cancellation;
         std::unique_ptr<SqlitePool> cancelled_pool;
     };
     std::shared_ptr<Wake> wake_=std::make_shared<Wake>();
@@ -180,6 +183,12 @@ private:
     void accept(SqliteWorkerQueue::Completion completion){
         auto found=jobs_.find(completion.id);if(found==jobs_.end())std::terminate();auto& job=found->second;
         if(completion.parked_read && !job.cancelled){
+            // Observe owner-accepted waiting, never the worker's borrowed lease.
+            // One record per job bounds diagnostics across repeated busy retries.
+            if(!job.park_observed && vj::runtime::startup_trace_process_enabled()){
+                vj::runtime::startup_trace_process_metric("cpp.database.operation.parked",completion.id);
+                job.park_observed=true;
+            }
             if(job.transaction)job.transaction->in_flight=false;
             job.parked=completion.parked_at;job.waiting=std::move(completion.parked_read);return;
         }
@@ -280,9 +289,10 @@ public:
         job.database=std::move(input.database);job.transaction=std::move(input.transaction);
         job.writer=!job.transaction && (job.operation==Operation::Execute || job.operation==Operation::Begin);
         if(!job.close){
+            job.cancellation=std::make_shared<std::atomic<bool>>(false);
             if(job.transaction)job.retirement=job.transaction->retirement;
             else if(job.database){job.retirement=std::make_shared<DatabaseTransactionRetirement>();retirements_.reserve(retirements_.size()+1);}
-            job.waiting=SqliteWorkerQueue::Request{next_,job.operation,{},std::move(input.sql),std::move(input.parameters),{},bool(job.transaction)};
+            job.waiting=SqliteWorkerQueue::Request{next_,job.operation,{},std::move(input.sql),std::move(input.parameters),{},bool(job.transaction),false,false,false,false,job.cancellation};
             if(job.operation==Operation::Open){const auto count=input.filename==":memory:"?1:connections_;job.waiting->open=SqliteWorkerQueue::OpenOptions{std::move(input.filename),count,storage_,cleanup_.get()};}
         }
         if(job.database){std::erase_if(databases_,[](const auto& d){return d.expired();});
@@ -296,8 +306,12 @@ public:
         dispatch();close_waiters();return id;
     }
     bool cancel(std::uint64_t id,std::string& error){
-        if(!owner(error))return false;auto it=jobs_.find(id);if(it==jobs_.end() || it->second.done){error="native database job is absent or terminal";return false;}
+        if(!owner(error))return false;auto it=jobs_.find(id);if(it==jobs_.end()){error="native database job is absent";return false;}
+        if(it->second.done)return true;
         it->second.cancelled=true;it->second.result.cancelled=true;
+        if(it->second.cancellation)it->second.cancellation->store(true,std::memory_order_relaxed);
+        if(vj::runtime::startup_trace_process_enabled())
+            vj::runtime::startup_trace_process_metric("cpp.database.operation.cancelled",id);
         if(it->second.waiting){fail(it->second,9,"native database operation cancelled");it->second.result.failure=Failure::Cancelled;}
         return drain(error);
     }
@@ -333,7 +347,7 @@ public:
     bool pending() const noexcept{if(thread_!=std::this_thread::get_id())std::terminate();if(!jobs_.empty())return true;for(const auto& record:retirements_)if(record->requested)return true;return cleanup_ && cleanup_->pending_work();}
     void shutdown() noexcept{
         if(thread_!=std::this_thread::get_id() || busy_)std::terminate();if(stopped_)return;stopped_=true;
-        for(auto& [id,job]:jobs_){(void)id;job.cancelled=true;job.waiting.reset();}
+        for(auto& [id,job]:jobs_){(void)id;job.cancelled=true;if(job.cancellation)job.cancellation->store(true,std::memory_order_relaxed);job.waiting.reset();}
         if(queue_){queue_->stop();while(auto completion=queue_->take()){
             auto it=jobs_.find(completion->id);if(it!=jobs_.end() && it->second.transaction)it->second.transaction->in_flight=false;
         }}

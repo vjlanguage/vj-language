@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import storageOwner from "./nodeVjblogSqliteStorage.cjs";
 
-test("SIGTERM during actual worker readiness drains and closes every startup owner", { timeout: 15_000 }, async () => {
+test("SIGTERM during actual database readiness closes every startup handle", { timeout: 15_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "node-startup-stop-"));
   mkdirSync(join(root, "data"));
   const connection = storageOwner.openConfiguredDatabase(join(root, "data/vjblog.db"));
@@ -25,7 +25,7 @@ test("SIGTERM during actual worker readiness drains and closes every startup own
   const preload = fileURLToPath(new URL("../../tests/debug/nodeComparatorStartupBarrier.mjs", import.meta.url));
   const server = fileURLToPath(new URL("./nodeVjblogExpressEquivalentServer.mjs", import.meta.url));
   const child = spawn(process.execPath, ["--import", preload, server], {
-    env: { ...process.env, VJBLOG_ROOT: root, VJBLOG_NODE_DB_MODE: "workers", VJBLOG_DB_WORKERS: "1",
+    env: { ...process.env, VJBLOG_ROOT: root,
       VJBLOG_SQLITE_PROFILE: "wal-full-local", VJBLOG_PORT: "0" },
     stdio: ["ignore", "pipe", "pipe", "pipe"],
   });
@@ -46,7 +46,7 @@ test("SIGTERM during actual worker readiness drains and closes every startup own
     await bounded(ready);
     assert.equal(child.kill("SIGTERM"), true);
     assert.deepEqual(await bounded(exited), { code: 0, signal: null });
-    assert.deepEqual(text.trim().split("\n"), ["READY", "POOL_CLOSED", "MAIN_CLOSED"]);
+    assert.deepEqual(text.trim().split("\n"), ["READY", "DATABASE_CLOSED"]);
     assert.equal(text.includes("LISTENED"), false);
     assert.match(stderr, /profile=wal-full-local journal=wal synchronous=2/);
   } finally {

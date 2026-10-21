@@ -1,0 +1,35 @@
+# One linked identity publication owner
+
+Status: Implemented and scoped verified. Pre-implementation decisions and failed acquisitions are retained.
+
+## Confirmed roots and comparisons
+
+CheckedLinkedProgramMetadata::add_relocation writes a key set, target index and ordered record array in three allocating steps. Later OOM can leave a ghost key or inconsistent target/record pair. The key set duplicates map uniqueness. Linked function binding likewise inserts forward and reverse indices independently. Source component construction clones package/body/relocation state into CheckedLinkedProgram through add_metadata, including an O(n squared) relocation duplicate scan, while artifact construction retains the original metadata. Actual callers show that the obsolete merging API has only one product caller and no current test requirement. Healthy-workload cost of these copies is not independently measured; startup attribution and allocation failure evidence must remain distinct.
+
+Remove the redundant key set. Validate membership/shape/duplicate without mutation; prepare geometrically grown ordered-record capacity, then insert one target index, then append the trivially copied record without allocation. Reject whole-map cloning on every insertion and permanent rollback adapters for the redundant key owner. For function indices, use scalar iterator-based rollback if the second map insertion throws; preparing/copying two whole maps would add unnecessary normal-path cost. The [C++ Core Guidelines E.16](https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Re-never-fail) support nonthrowing destruction/deallocation during cleanup.
+
+Converge source and artifact component creation on one retained checked metadata object. Remove mutable copied package/body/relocation fields, add_metadata, and the source/image constructor selection. One from_metadata factory checks nonempty metadata and retains the existing const publication object. Metadata is built through checked add methods and artifact decoding before this boundary; membership/shape/duplicate checks remain there. No compatibility adapter or alternate metadata mode is introduced.
+
+## Boundaries, lifetime and concurrency
+
+Metadata construction and function binding have one builder owner, without concurrent mutation/readers. After publication, metadata is immutable by contract and retained by const shared ownership; this does not claim a new API-enforced seal against arbitrary C++ mutable aliases. Current compiler/decoder callers finish their builder before publishing and keep no mutating runtime alias. Runtime binding owns only function-to-slot and slot-to-function indices. Frozen binding cannot mutate. All tiers see the same package/body/relocation object and immutable identity map.
+
+A failed relocation insertion leaves visible rows and target lookup unchanged; capacity may change. Duplicate or invalid caller/target/shape rejects before publication. Preserve existing diagnostic wording and typed bad_alloc propagation. Ordered records preserve deterministic insertion order and amortized growth. Static no-throw copy checks cover final append. A failed second function-map insertion erases the first inserted iterator without allocation, preserving all prior bindings. Freeze requires both index dimensions to match the body owner. No host effects, frames, GC roots, tasks, cancellation or shutdown change during identity preparation. Failures remain in existing compiler/job/scheduler settlement owners.
+
+This core package boundary benefits backend dependency graphs and agent inspection of one identity authority. It removes copied runtime identity owners and duplicate validation work. Net startup, CPU and memory changes remain unknown until equivalent evidence is acquired.
+
+## Migration and acceptance
+
+First reproduce metadata ghost publication using actual fault-injected add_relocation and retry. Cover empty and populated indices, duplicate keys, different instruction keys, bad owners/shapes and unchanged prior records. Reproduce forward/reverse binding OOM separately. Then remove obsolete copied owner/factory selection; verify canonical container identity, retained metadata lifetime, cross-package call validation, actual primary selection/session cases, binding duplicates/conflicts and freeze invariants. Run always-active Fast/Safe and guarded product build; current owner/compiler-owner/middleware, real source/artifact/AOT captures, Blog GA, separate source/artifact startup, GC window and package invalidation. Preserve all failures and exact producer/source identities. Full replacement correctness and Node comparisons remain gated.
+
+## Call-validation boundary refinement before implementation
+
+The retained runtime view will also require caller and target body membership before accepting a local call without a relocation record. The old local-package shortcut can otherwise accept undeclared same-package IDs. This uses the same metadata owner and does not demand executable callee code. Verify missing callers/targets, expected cross-package targets, absent imported relocations and retained metadata lifetime. No callable signature or body proof is bypassed; those remain in existing component admission.
+
+## Current scoped verification
+
+Two true red regressions reproduce metadata ghost-key retry rejection and a partial forward/reverse binding. An earlier diagnostic-OOM test reused string capacity and did not force allocation; that test defect and its correction are retained separately. Green always-active Fast and Safe recover five metadata and six binding allocation failures over empty/populated owners. They preserve prior targets/pointers, ordered records, retry and duplicate semantics. Canonical container-address/lifetime tests show the runtime view retains the same metadata object, and invalid caller/target membership is rejected before the local-call shortcut. The existing primary identity matrix still passes actual session execution. C++ review has no findings; no sanitizer or API-enforced sealing claim.
+
+The obsolete copied package/body/target/record fields and add_metadata API are removed. Both source and artifact use from_metadata; there is no construction selector. Only bidirectional function indices are runtime-owned. Final current producer owner/compiler-owner/middleware, guarded product build, Blog GA and package invalidation pass. Five fresh acquisitions pass source/artifact/AOT-source/AOT-artifact capture execution (1,500 asserted iterations per execution lane); five Blog acquisitions validate 325 responses. A separate configured GC window validates 2,049 responses and four collection attempts. Separate source/artifact startup attribution uses five rounds each.
+
+Evidence: `docs/plan/evidence/linked-identity-publication-20261014T183037Z/`, with exact commands, failures, source and producer hashes, package products, review and authenticated manifests. Removed allocations/copies and quadratic duplicate scanning are source facts; net startup/CPU/memory improvements remain unknown. Full replacement correctness and Node comparisons remain gated.

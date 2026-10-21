@@ -294,6 +294,9 @@ async func storeUpload(database: Database, rootDir: string, originalName: string
         "INSERT INTO media (storage_path, original_name, mime_type, size_bytes, alt_text) VALUES (?, ?, ?, ?, ?) RETURNING id",
         [SqlValue::String(storagePath), SqlValue::String(originalName), SqlValue::String(mime), SqlValue::Integer(bytes.len(payload)), SqlValue::String(altText)]) ?? [[]]
     if inserted.length == 0 || inserted[0].length == 0 { let _ = await fs.removeFileAsync(absolutePath); return StoreResult { outcome: 2, row: [] }; }
+    // The database row is now durable; remove this path from the cancellation
+    // scope's provisional file ledger before any later read or response work.
+    if !await fs.commitFileAsync(absolutePath) { return StoreResult { outcome: 3, row: [] }; }
     let id = sqlInteger(inserted[0][0])
     let read = await findMedia(database, id)
     if read.failed || read.row.length == 0 { return StoreResult { outcome: 3, row: [] }; }

@@ -70,6 +70,10 @@ Current implementation/platform coverage includes:
 
 Buildable non-matrix targets such as WebAssembly (browser/WASI) can still appear in docs as implementation/runtime coverage, but they are not GA-supported `release-*` artifacts unless they are promoted into the matrix above.
 
+For shipped GA `release-*` artifacts, the canonical public support list lives in the [Supported GA Platform Matrix](../project/RELEASE.md#supported-ga-platform-matrix).
+Current implementation/platform coverage includes:
+Buildable non-matrix targets such as WebAssembly (browser/WASI) can still appear in docs as implementation/runtime coverage, but they are not GA-supported `release-*` artifacts unless they are promoted into the matrix above.
+
 ---
 
 ### Is VJ production-ready?

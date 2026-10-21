@@ -77,7 +77,7 @@ export func removeFile(path: string) -> bool {
 }
 
 /// Awaitable filesystem operations execute on the bounded native worker service.
-import { existsAsync as runtimeExistsAsync, isFileAsync as runtimeIsFileAsync, isDirectoryAsync as runtimeIsDirectoryAsync, createDirectoryAsync as runtimeCreateDirectoryAsync, writeBytesAsync as runtimeWriteBytesAsync, writeBytesNewAsync as runtimeWriteBytesNewAsync, removeFileAsync as runtimeRemoveFileAsync } from "intrinsic.fsAsync"
+import { existsAsync as runtimeExistsAsync, isFileAsync as runtimeIsFileAsync, isDirectoryAsync as runtimeIsDirectoryAsync, createDirectoryAsync as runtimeCreateDirectoryAsync, writeBytesAsync as runtimeWriteBytesAsync, writeBytesNewAsync as runtimeWriteBytesNewAsync, removeFileAsync as runtimeRemoveFileAsync, commitFileAsync as runtimeCommitFileAsync } from "intrinsic.fsAsync"
 
 export func existsAsync(path: string) -> Task<bool> {
     return runtimeExistsAsync(path)
@@ -105,4 +105,9 @@ export func writeBytesNewAsync(path: string, contents: Bytes) -> Task<bool> {
 
 export func removeFileAsync(path: string) -> Task<bool> {
     return runtimeRemoveFileAsync(path)
+}
+
+/// Mark a scope-owned newly-created file as durable after its host-side commit.
+export func commitFileAsync(path: string) -> Task<bool> {
+    return runtimeCommitFileAsync(path)
 }

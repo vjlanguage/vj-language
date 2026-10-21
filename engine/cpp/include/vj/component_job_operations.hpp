@@ -43,6 +43,8 @@ class ComponentJobOperations final {
         if(!matches(*program_,*references_) || !roots_->belongs_to(*references_) || !allocating_kernel(operation) || frame.layout().get()!=operation.frame() || frame.references().get()!=references_.get()){
             error="allocation inspection requires its exact idle kernel owner";return {};
         }
+        if(operation.kind()==ComponentOperationPlan::Kind::Literal)
+            return aggregate_.literal_allocation_entries(operation,error);
         if(operation.kind()!=ComponentOperationPlan::Kind::String)return 1;
         std::array<std::span<const std::uint64_t>,3> arguments;
         if (operation.operands().size() > arguments.size()) {
@@ -205,6 +207,11 @@ public:
         const auto shape = operation.result_shape();
         return shape < program_->shapes()->layouts().size() &&
             program_->shapes()->layouts()[shape].contains_references;
+    }
+    // Describes borrowed kernel capability, not operation/frame authority.
+    // Rooted host callbacks use their own durable cursor/effect boundary.
+    bool supports_borrowed_kernel(const ComponentOperationPlan& operation) const noexcept {
+        return operation.nonallocating() && !result_contains_references(operation);
     }
     static bool requires_allocation(const ComponentOperationPlan& operation) noexcept {
         return operation.requires_allocation();

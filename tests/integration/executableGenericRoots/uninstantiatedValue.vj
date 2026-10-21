@@ -1,0 +1,5 @@
+func identity<T>(value: T) -> T { return value }
+func main() -> int {
+    let function = identity
+    return 0
+}

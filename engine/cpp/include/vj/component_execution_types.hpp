@@ -25,7 +25,7 @@ enum class Opcode : std::uint8_t {
     ResumeValue, CallIndirect, MakeClosure, NotBool, EqualBool, RecordPrimitive,
     ArrayPrimitive, FloatConstant, AddFloat, SubtractFloat, MultiplyFloat,
     DivideFloat, NegateFloat, LessThanFloat, EqualFloat,
-    IntToFloat,
+    IntToFloat, RegisterCleanup,
 };
 struct PhiInput { std::uint32_t predecessor; std::uint32_t value; };
 struct CallArgument { std::uint32_t value; };

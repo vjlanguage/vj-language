@@ -1,0 +1,300 @@
+#pragma once
+
+#include "vj/checked_storage_unit_codec.hpp"
+#include "vj/checked_module_initialization_codec.hpp"
+#include <unordered_map>
+#include <unordered_set>
+
+namespace vj::engine::cpp {
+
+// Canonical construction ownership. This is not an executable certificate;
+// artifact admission must also verify its derived execution layout.
+class CheckedStorageUnitCatalogCodec final {
+    struct DigestHash final {
+        std::size_t operator()(const std::array<std::uint8_t, 32>& digest) const noexcept {
+            std::size_t value = 1469598103934665603ULL;
+            for (const auto byte : digest) {
+                value ^= byte;
+                value *= 1099511628211ULL;
+            }
+            return value;
+        }
+    };
+    static void append(std::vector<std::uint8_t>& bytes, std::uint64_t value, unsigned width) {
+        for (unsigned i = 0; i < width; ++i) bytes.push_back(static_cast<std::uint8_t>(value >> (8 * i)));
+    }
+    static std::uint64_t read(std::span<const std::uint8_t> bytes, std::size_t at, unsigned width) {
+        std::uint64_t value = 0;
+        for (unsigned i = 0; i < width; ++i) value |= std::uint64_t(bytes[at + i]) << (8 * i);
+        return value;
+    }
+    static bool count_unit(const CheckedStorageUnit& unit, std::size_t& bodies, std::size_t& references,
+        std::unordered_set<CheckedFunctionId, CheckedFunctionIdHash>& identities,
+        std::unordered_map<std::array<std::uint8_t,32>,CheckedModuleOwner,DigestHash>& modules,
+        const CheckedProgramTablesCodec::Limits& limits, std::string& error) {
+        if (const auto& owner=unit.module_owner()) {
+            auto [at,inserted]=modules.emplace(owner->identity,*owner);
+            if (!inserted && at->second!=*owner) {
+                error="persisted complete unit catalog has conflicting module generations";return false;
+            }
+        }
+        if (bodies > limits.functions || unit.identities().size() > limits.functions - bodies ||
+            references > limits.rows || unit.references().size() > limits.rows - references ||
+            unit.exports().size() > limits.rows - references - unit.references().size()) {
+            error = "complete unit catalog exceeds aggregate limits"; return false;
+        }
+        bodies += unit.identities().size(); references += unit.references().size() + unit.exports().size();
+        for (const auto& id : unit.identities()) if (!identities.insert(id).second) {
+            error = "persisted complete unit catalog overlaps or repeats an owner"; return false;
+        }
+        return true;
+    }
+    static constexpr std::size_t header_bytes=112;
+    using ExecutionOrder = CheckedSourceProgram::ExecutionOrder;
+    static void append_id(std::vector<std::uint8_t>& bytes, const CheckedFunctionId& id) {
+        bytes.insert(bytes.end(),id.package.digest.begin(),id.package.digest.end());append(bytes,id.symbol,8);
+    }
+    static CheckedFunctionId read_id(std::span<const std::uint8_t> bytes,std::size_t at) {
+        CheckedFunctionId id;std::copy_n(bytes.begin()+at,32,id.package.digest.begin());
+        id.symbol=read(bytes,at+32,8);return id;
+    }
+    static bool validate_order(std::span<const CheckedStorageUnit::Owner> units,
+        const CheckedPackageId& primary,const ExecutionOrder& order,std::string& error,
+        const CheckedModuleInitializationGraph* graph=nullptr,const CheckedModuleOwner* root=nullptr) {
+        std::unordered_set<CheckedFunctionId,CheckedFunctionIdHash> bodies,initializers;
+        // Every retained unit contributes at least one identity. Reserve that
+        // authenticated lower bound so validation does not repeatedly rehash
+        // while preserving the existing aggregate function limit checks.
+        bodies.reserve(units.size());
+        initializers.reserve(units.size());
+        for (const auto& unit:units) {
+            for (const auto& id:unit->identities()) bodies.insert(id);
+            for (const auto row:unit->tables().initializers_)
+                if (row>=unit->identities().size() || !initializers.insert(unit->identities()[row]).second) {
+                    error="complete unit catalog repeats an initializer owner";return false;
+                }
+        }
+        if (order.entry.package!=primary || !bodies.contains(order.entry)) {
+            error="complete unit catalog has an unowned execution entry or wrong primary";return false;
+        }
+        if (graph && root) {
+            const auto schedule=graph->schedule(*root,error);
+            if (!schedule || *schedule!=order.initializers) {
+                if (error.empty()) error="complete unit catalog schedule differs from its graph";
+                return false;
+            }
+            for (const auto& unit:units)
+                if (std::find(unit->identities().begin(),unit->identities().end(),order.entry)!=unit->identities().end())
+                    return unit->module_owner() && graph->reaches(*root,*unit->module_owner(),error);
+            error="complete unit catalog graph has no reachable entry owner";return false;
+        }
+        for (const auto& id:order.initializers) if (id==order.entry || initializers.erase(id)!=1) {
+            error="complete unit catalog schedule changes its initializer owners";return false;
+        }
+        if (!initializers.empty()) {error="complete unit catalog schedule omits an initializer owner";return false;}
+        return true;
+    }
+public:
+    struct Decoded final {
+        std::vector<CheckedStorageUnit::Owner> units;
+        bool optimized = false;
+        CheckedPackageId primary;
+        std::optional<ExecutionOrder> order;
+        std::optional<CheckedModuleInitializationCodec::Decoded> initialization;
+    };
+    static std::optional<std::vector<std::uint8_t>> encode(
+        std::span<const CheckedStorageUnit::Owner> units, bool optimized,
+        const CheckedProgramTablesCodec::Limits& limits, std::string& error,
+        std::optional<CheckedPackageId> primary_owner = {}, const ExecutionOrder* execution_order = nullptr,
+        const CheckedModuleInitializationBinding* initialization=nullptr) {
+        error.clear();
+        if (units.empty() || units.size() > 1024 || !units.front() || limits.bytes < header_bytes) {
+            error = "complete unit catalog has an invalid count or byte limit"; return {};
+        }
+        if (!primary_owner && units.front()->tables().entry_ >= units.front()->identities().size()) {
+            error = "complete unit catalog requires an explicit primary package"; return {};
+        }
+        const auto primary = primary_owner ? *primary_owner
+            : units.front()->identities()[units.front()->tables().entry_].package;
+        std::size_t bodies = 0, references = 0;
+        std::unordered_set<CheckedFunctionId, CheckedFunctionIdHash> identities;
+        std::unordered_set<std::array<std::uint8_t,32>,DigestHash> unit_ids;
+        unit_ids.reserve(units.size());
+        std::unordered_map<std::array<std::uint8_t,32>,CheckedModuleOwner,DigestHash> modules;
+        modules.reserve(units.size());
+        std::size_t estimated_identities = 0;
+        for (const auto& unit : units) {
+            if (!unit || unit->identities().size() > limits.functions - estimated_identities) {
+                estimated_identities = 0;
+                break;
+            }
+            estimated_identities += unit->identities().size();
+        }
+        identities.reserve(estimated_identities);
+        for (const auto& unit:units) {
+            if (!unit) {error="complete unit catalog has a null owner";return {};}
+            if (!unit_ids.insert(unit->identity().digest).second) {error="persisted complete unit catalog repeats a construction identity";return {};}
+            if (!count_unit(*unit,bodies,references,identities,modules,limits,error)) return {};
+        }
+        if (std::none_of(identities.begin(),identities.end(),[&](const auto& id) {return id.package==primary;})) {
+            error="complete construction catalog has an unowned primary package";return {};
+        }
+        std::optional<ExecutionOrder> order;
+        if (execution_order) order=*execution_order;
+        else if (units.front()->tables().entry_<units.front()->identities().size()) {
+            order=ExecutionOrder{units.front()->identities()[units.front()->tables().entry_],{}};
+            for (const auto& unit:units) for (const auto row:unit->tables().initializers_) {
+                if (row>=unit->identities().size()) {error="complete unit catalog initializer exceeds its owner";return {};}
+                order->initializers.push_back(unit->identities()[row]);
+            }
+        }
+        std::vector<std::uint8_t> graph_wire;
+        if (initialization) {
+            if (!order || order->entry!=initialization->entry()) {
+                error="complete unit catalog lacks its graph-bound entry";return {};
+            }
+            auto canonical=CheckedStorageUnit::link(units,error,primary,&*order,
+                &initialization->graph(),&initialization->root());
+            if (!canonical) return {};
+            auto encoded=CheckedModuleInitializationCodec::encode(initialization->graph(),initialization->root(),error,limits.bytes);
+            if (!encoded) return {};
+            graph_wire=std::move(*encoded);
+        }
+        const auto initializer_count=order?order->initializers.size():0;
+        if (initializer_count>limits.functions || initializer_count>(limits.bytes-header_bytes)/40 ||
+            (order && !validate_order(units,primary,*order,error,
+                initialization?&initialization->graph():nullptr,initialization?&initialization->root():nullptr))) {
+            if (error.empty()) error="complete unit catalog schedule exceeds limits";return {};
+        }
+        std::vector<std::uint8_t> bytes;
+        append(bytes,0x34554356,4);append(bytes,(optimized?1:0)|(order?2:0)|(initialization?4:0),4); // VCU4.
+        append(bytes,units.size(),4);append(bytes,initializer_count,4);
+        bytes.insert(bytes.end(),primary.digest.begin(),primary.digest.end());
+        append_id(bytes,order?order->entry:CheckedFunctionId{});append(bytes,graph_wire.size(),8);
+        append(bytes,initialization?initialization->graph().modules().size():0,4);
+        append(bytes,0,4);append(bytes,0,8);
+        if (order) for (const auto& id:order->initializers) append_id(bytes,id);
+        if (initialization) for (const auto& row:initialization->graph().modules()) {
+            if (bytes.size()>limits.bytes || limits.bytes-bytes.size()<96) {
+                error="complete unit module projection exceeds byte limits";return {};
+            }
+            for (const auto* value:{&row.owner.package.digest,&row.owner.identity,&row.owner.generation})
+                bytes.insert(bytes.end(),value->begin(),value->end());
+        }
+        if (bytes.size()>limits.bytes || graph_wire.size()>limits.bytes-bytes.size()) {
+            error="complete unit graph section exceeds byte limits";return {};
+        }
+        bytes.insert(bytes.end(),graph_wire.begin(),graph_wire.end());
+        for (const auto& unit:units) {
+            auto wire=CheckedStorageUnitCodec::encode(*unit,limits,error);if (!wire) return {};
+            if (bytes.size()>limits.bytes || limits.bytes-bytes.size()<8 || wire->size()>limits.bytes-bytes.size()-8) {
+                error="complete unit catalog exceeds byte limits";return {};
+            }
+            append(bytes,wire->size(),8);bytes.insert(bytes.end(),wire->begin(),wire->end());
+        }
+        return bytes;
+    }
+    static std::optional<Decoded> decode(std::span<const std::uint8_t> bytes,
+        const CheckedProgramTablesCodec::Limits& limits, std::string& error) {
+        error.clear();
+        const auto reject=[&]() -> std::optional<Decoded> {
+            error="complete unit catalog framing is invalid or oversized";return {};
+        };
+        if (bytes.size()<header_bytes || bytes.size()>limits.bytes || read(bytes,0,4)!=0x34554356 ||
+            read(bytes,4,4)>7 || read(bytes,100,4)!=0 || read(bytes,104,8)!=0) return reject();
+        const auto count=read(bytes,8,4),initializers=read(bytes,12,4);
+        const auto flags=read(bytes,4,4);
+        if (!count || count>1024 || initializers>limits.functions || initializers>(bytes.size()-header_bytes)/40) return reject();
+        if (!(flags&2) && (initializers || read_id(bytes,48)!=CheckedFunctionId{})) return reject();
+        const auto graph_size=read(bytes,88,8),module_count=read(bytes,96,4);
+        if ((flags&4) ? (!(flags&2) || !graph_size || !module_count || module_count>1024)
+                      : (graph_size || module_count)) return reject();
+        std::size_t at=header_bytes+static_cast<std::size_t>(initializers)*40;
+        if (module_count>(bytes.size()-at)/96) return reject();
+        std::vector<CheckedModuleOwner> projection;projection.reserve(static_cast<std::size_t>(module_count));
+        for (std::uint64_t i=0;i<module_count;++i) {
+            CheckedModuleOwner owner;
+            for (auto* value:{&owner.package.digest,&owner.identity,&owner.generation}) {
+                std::copy_n(bytes.begin()+at,32,value->begin());at+=32;
+            }
+            if (!owner.valid() || (!projection.empty() && !(projection.back().identity<owner.identity))) return reject();
+            projection.push_back(owner);
+        }
+        if (graph_size>bytes.size()-at) return reject();
+        const auto graph_wire=bytes.subspan(at,static_cast<std::size_t>(graph_size));at+=static_cast<std::size_t>(graph_size);
+        if (count>(bytes.size()-at)/8) return reject();
+        std::vector<std::span<const std::uint8_t>> records;records.reserve(static_cast<std::size_t>(count));
+        for (std::uint64_t i=0;i<count;++i) {
+            if (bytes.size()-at<8) return reject();
+            const auto size=read(bytes,at,8);at+=8;
+            if (!size || size>bytes.size()-at) return reject();
+            records.push_back(bytes.subspan(at,static_cast<std::size_t>(size)));at+=static_cast<std::size_t>(size);
+        }
+        if (at!=bytes.size()) return reject();
+        Decoded result;result.optimized=(flags&1)!=0;
+        std::copy_n(bytes.begin()+16,32,result.primary.digest.begin());
+        if (flags&2) {
+            result.order=ExecutionOrder{read_id(bytes,48),{}};
+            result.order->initializers.reserve(static_cast<std::size_t>(initializers));
+            for (std::uint64_t i=0;i<initializers;++i) result.order->initializers.push_back(read_id(bytes,header_bytes+i*40));
+        }
+        result.units.reserve(static_cast<std::size_t>(count));
+        std::size_t bodies=0,references=0;
+        std::unordered_set<CheckedFunctionId,CheckedFunctionIdHash> identities;
+        std::unordered_set<std::array<std::uint8_t,32>,DigestHash> unit_ids;
+        unit_ids.reserve(static_cast<std::size_t>(count));
+        std::unordered_map<std::array<std::uint8_t,32>,CheckedModuleOwner,DigestHash> modules;
+        modules.reserve(static_cast<std::size_t>(count));
+        // Record framing exposes each unit's bounded body count before the
+        // full decode. Use that count as a capacity hint so large catalogs do
+        // not repeatedly rehash the identity set. A malformed header leaves
+        // the hint empty; the authoritative decoder still owns rejection.
+        std::size_t estimated_identities = 0;
+        for (const auto record : records) {
+            if (record.size() < 24 || read(record, 0, 4) != 0x35555356 ||
+                (read(record, 4, 4) != 5 && read(record, 4, 4) != 6)) continue;
+            const auto body_count = read(record, 16, 4);
+            if (body_count > limits.functions || body_count > limits.functions - estimated_identities) {
+                estimated_identities = 0;
+                break;
+            }
+            estimated_identities += static_cast<std::size_t>(body_count);
+        }
+        identities.reserve(estimated_identities);
+        for (const auto record:records) {
+            auto unit=CheckedStorageUnitCodec::decode(record,limits,error);
+            if (!unit || !count_unit(*unit,bodies,references,identities,modules,limits,error)) return {};
+            if (!unit_ids.insert(unit->identity().digest).second) {error="persisted complete unit catalog repeats a construction identity";return {};}
+            result.units.push_back(std::move(unit));
+        }
+        if (std::none_of(identities.begin(),identities.end(),[&](const auto& id) {return id.package==result.primary;})) {
+            error="complete construction catalog has an unowned primary package";return {};
+        }
+        if (flags&4) {
+            CheckedLinkedProgramMetadata metadata;
+            for (const auto& owner:projection) {
+                if (!metadata.contains_package(owner.package) && !metadata.add_package(owner.package,error)) return {};
+                if (!metadata.add_module_owner(owner,error)) return {};
+            }
+            std::vector<CheckedInitializerOwner> authority;
+            for (const auto& unit:result.units) {
+                const auto& owner=unit->module_owner();
+                if (!owner || !metadata.module_owner(owner->identity) || *metadata.module_owner(owner->identity)!=*owner) return reject();
+                for (const auto& id:unit->identities())
+                    if (!metadata.contains_package(id.package) || !metadata.add_body(id,error)) return {};
+                for (const auto row:unit->tables().initializers_) {
+                    if (row>=unit->identities().size()) return reject();
+                    authority.push_back({unit->identities()[row],*owner});
+                }
+            }
+            result.initialization=CheckedModuleInitializationCodec::decode(graph_wire,authority,metadata,error,limits.bytes);
+            if (!result.initialization) return {};
+        }
+        if (result.order && !validate_order(result.units,result.primary,*result.order,error,
+            result.initialization?&result.initialization->graph:nullptr,
+            result.initialization?&result.initialization->root:nullptr)) return {};
+        return result;
+    }
+};
+
+} // namespace vj::engine::cpp

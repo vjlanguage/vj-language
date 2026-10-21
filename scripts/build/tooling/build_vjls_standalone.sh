@@ -6,7 +6,7 @@ set -euo pipefail
 script_dir=$(cd "$(dirname "$0")" && pwd)
 repo_root=$(cd "$script_dir/../../../" && pwd)
 
-(cd "$repo_root" && "$repo_root/scripts/maintenance/vj_build.sh" vjls -Dllvm=false -Dsingle_file_native=true)
+(cd "$repo_root" && "$repo_root/scripts/maintenance/vj_build.sh" vjls -Dllvm=false)
 
 binary="$VJ_ARTIFACT_ROOT/bin/vjls"
 if [[ ! -x "$binary" ]]; then

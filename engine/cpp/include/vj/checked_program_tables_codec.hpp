@@ -12,10 +12,13 @@
 
 namespace vj::engine::cpp {
 
+class CheckedProgramArtifact;
+
 // VPT1 is owned table transport, not the complete artifact envelope or an
 // execution permit. Compatibility, source provenance and exact nominal flow
 // must be established before a decoded construction owner can be published.
 class CheckedProgramTablesCodec final {
+    friend class CheckedProgramArtifact;
 public:
     struct Limits {
         std::size_t bytes = 128 * 1024 * 1024;
@@ -42,6 +45,20 @@ private:
     template<class F> static bool fields(VjCppScalarCfgGlobal& x, F&& f) {
         // Runtime initialization and heap values have no transport representation.
         return f(x.scalar_type);
+    }
+    template<class F> static bool fields(CheckedGlobalBinding& x, F&& f) {
+        for (std::size_t offset = 0; offset < x.id.package.digest.size(); offset += 4) {
+            std::uint32_t word = 0;
+            for (unsigned byte = 0; byte < 4; ++byte)
+                word |= std::uint32_t(x.id.package.digest[offset + byte]) << (byte * 8);
+            if (!f(word)) return false;
+            for (unsigned byte = 0; byte < 4; ++byte)
+                x.id.package.digest[offset + byte] = static_cast<std::uint8_t>(word >> (byte * 8));
+        }
+        auto role = static_cast<std::uint32_t>(x.role);
+        if (!f(x.id.symbol) || !f(role) || role > 1) return false;
+        x.role = static_cast<CheckedGlobalRole>(role);
+        return true;
     }
     template<class F> static bool fields(VjCppScalarCfgTerminator& x, F&& f) {
         return f(x.kind) && f(x.value) && f(x.first_block) && f(x.second_block) &&
@@ -101,6 +118,8 @@ private:
         template<class T> bool vector(std::vector<T>* out) {
             std::uint32_t length;
             if (!count(length)) return false;
+            if constexpr (std::is_same_v<T, CheckedGlobalBinding>)
+                if (length > (data.size() - offset) / 44) return false;
             if (out) out->reserve(length);
             for (std::uint32_t i = 0; i < length; ++i) {
                 T value{};
@@ -127,7 +146,7 @@ private:
         if (data.size() > limits.bytes) return reject();
         Reader r{data, limits};
         std::uint32_t magic, version, type_bytes, entry, functions;
-        if (!r.number(magic) || magic != 0x31545056 || !r.number(version) || version != 3 ||
+        if (!r.number(magic) || magic != 0x31545056 || !r.number(version) || version != 5 ||
             !r.number(type_bytes) || type_bytes > limits.types.bytes || type_bytes > data.size() - r.offset)
             return reject();
         if (out) {
@@ -139,6 +158,7 @@ private:
         if (!r.number(entry) || !r.map(out ? &out->host_nominals_ : nullptr) ||
             !r.map(out ? &out->host_signatures_ : nullptr) ||
             !r.vector(out ? &out->globals_ : nullptr) || !r.vector(out ? &out->global_types_ : nullptr) ||
+            !r.vector(out ? &out->global_bindings_ : nullptr) ||
             !r.vector(out ? &out->initializers_ : nullptr) || !r.vector(out ? &out->captures_ : nullptr) ||
             !r.vector(out ? &out->capture_types_ : nullptr) ||
             !r.vector(out ? &out->function_signatures_ : nullptr) ||
@@ -150,7 +170,7 @@ private:
             if (!r.string(out ? &value : nullptr) || (out && !out->literals_.append(value, error)))
                 return reject();
         }
-        if (!r.count(functions) || !functions || functions > limits.functions || entry >= functions) return reject();
+        if (!r.count(functions) || !functions || functions > limits.functions || (entry != UINT32_MAX && entry >= functions)) return reject();
         if (out) { out->entry_ = entry; out->functions_.reserve(functions); out->function_names_.reserve(functions); }
         for (std::uint32_t i = 0; i < functions; ++i) {
             CheckedFunctionTables function; std::string name;
@@ -180,6 +200,7 @@ private:
             !add(rows, tables.host_signatures_.size(), limits.rows) ||
             !add(rows, tables.globals_.size(), limits.rows) ||
             !add(rows, tables.global_types_.size(), limits.rows) ||
+            !add(rows, tables.global_bindings_.size(), limits.rows) ||
             !add(rows, tables.initializers_.size(), limits.rows) ||
             !add(rows, tables.captures_.size(), limits.rows) ||
             !add(rows, tables.capture_types_.size(), limits.rows) ||
@@ -228,22 +249,45 @@ public:
     }
     [[nodiscard]] static std::optional<std::vector<std::uint8_t>> encode(
         const CheckedProgramTables& tables, const Limits& limits, std::string& error) {
+        return encode_impl(tables, limits, error, true, true);
+    }
+    // Library storage need not contain a zero-argument product entry. Keep all
+    // body/type/CFG checks while leaving launch ABI admission to its product.
+    [[nodiscard]] static std::optional<std::vector<std::uint8_t>> encode_unit(
+        const CheckedProgramTables& tables, const Limits& limits, std::string& error) {
+        return encode_impl(tables, limits, error, false, true);
+    }
+private:
+    // Re-encode an already admitted immutable layout for an exact wire
+    // comparison. This is private to artifact loading so raw callers cannot
+    // bypass the normal table admission contract.
+    [[nodiscard]] static std::optional<std::vector<std::uint8_t>> encode_admitted(
+        const CheckedProgramTables& tables, const Limits& limits, std::string& error) {
+        return encode_impl(tables, limits, error, true, false);
+    }
+private:
+    static std::optional<std::vector<std::uint8_t>> encode_impl(
+        const CheckedProgramTables& tables, const Limits& limits, std::string& error,
+        bool product_entry, bool validate) {
         error.clear();
         if (!within_limits(tables, limits)) { error = "checked program tables exceed construction limits"; return std::nullopt; }
-        if (!admit_program_cfg(tables, error)) return std::nullopt;
+        if (validate) {
+            if (!(product_entry ? admit_program_cfg(tables, error) : admit_program_functions(tables, error)))
+                return std::nullopt;
+        }
         const auto types = CheckedTypeGraphCodec::encode(tables.checked_types_, limits.types, error);
         if (!types) return std::nullopt;
         std::vector<std::uint8_t> bytes; bool valid = true;
         const auto number = [&](auto value) {
             using T = decltype(value); constexpr unsigned width = sizeof(T);
             static_assert(width == 4 || width == 8);
-            if (!valid || width > limits.bytes - bytes.size()) { valid = false; return false; }
+            if (!valid || bytes.size() > limits.bytes || width > limits.bytes - bytes.size()) { valid = false; return false; }
             const auto bits = static_cast<std::make_unsigned_t<T>>(value);
             for (unsigned i = 0; i < width; ++i) bytes.push_back(static_cast<std::uint8_t>(bits >> (8 * i)));
             return true;
         };
         const auto raw = [&](auto data) {
-            if (!valid || data.size() > limits.bytes - bytes.size()) { valid = false; return; }
+            if (!valid || bytes.size() > limits.bytes || data.size() > limits.bytes - bytes.size()) { valid = false; return; }
             bytes.insert(bytes.end(), data.begin(), data.end());
         };
         const auto string = [&](const auto& value) {
@@ -262,11 +306,11 @@ public:
             number(static_cast<std::uint32_t>(sorted.size()));
             for (const auto& [key, value] : sorted) { number(key); number(value); }
         };
-        number(std::uint32_t{0x31545056}); number(std::uint32_t{3});
+        number(std::uint32_t{0x31545056}); number(std::uint32_t{5});
         if (types->size() > UINT32_MAX) { error = "checked type section exceeds wire bounds"; return std::nullopt; }
         number(static_cast<std::uint32_t>(types->size())); raw(*types); number(tables.entry_);
         map(tables.host_nominals_); map(tables.host_signatures_);
-        vector(tables.globals_); vector(tables.global_types_); vector(tables.initializers_);
+        vector(tables.globals_); vector(tables.global_types_); vector(tables.global_bindings_); vector(tables.initializers_);
         vector(tables.captures_); vector(tables.capture_types_);
         vector(tables.function_signatures_); vector(tables.function_results_);
         number(static_cast<std::uint32_t>(tables.literals_.strings().size()));

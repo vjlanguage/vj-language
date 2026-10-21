@@ -13,6 +13,10 @@
  * - Error reporting with detailed messages
  */
 
+#include <limits>
+#include <unordered_set>
+#include <vector>
+
 #include "vj/arena.hpp"
 #include "vj/ast.hpp"
 #include "vj/ast_visitor.hpp"
@@ -24,6 +28,10 @@ using enum ASTStmtType;
 #include "vj/hashtable.hpp"
 #include "vj/type_guard.hpp"
 #include "vj/type_checker.hpp"
+#include "vj/checked_function_parameters.hpp"
+#include "vj/checked_parameter_environment.hpp"
+#include "vj/type_substitution_graph.hpp"
+#include "vj/compiler_host_contract.hpp"
 #include "vj/semantic/call_candidate.hpp"
 #include "vj/semantic/match_coverage.hpp"
 #include "vj/type_compat.hpp"
@@ -58,6 +66,7 @@ using enum ASTWorkflowControlKind;
 #include <stdarg.h>
 #include <stdlib.h>
 #include <functional>
+#include <chrono>
 #include <cstdint>
 #include <new>
 #include <algorithm>
@@ -66,7 +75,7 @@ using enum ASTWorkflowControlKind;
 #define type_checker_set_module_loader type_checker_set_module_loader_impl
 #define type_checker_set_package_session type_checker_set_package_session_impl
 #define type_checker_set_checked_call_facts type_checker_set_checked_call_facts_impl
-#define type_checker_set_checked_body_facts type_checker_set_checked_body_facts_impl
+#define type_checker_set_checked_body_summaries type_checker_set_checked_body_summaries_impl
 #define type_checker_set_source_path type_checker_set_source_path_impl
 #define type_checker_destroy type_checker_destroy_impl
 #define type_checker_reset type_checker_reset_impl
@@ -139,6 +148,22 @@ using enum ASTWorkflowControlKind;
 #define type_checker_generic_error type_checker_generic_error_impl
 
 namespace vj::semantic {
+
+static std::vector<CheckedParameterBound> checked_parameter_assumptions(const TypeChecker* checker) {
+    std::vector<CheckedParameterBound> facts;
+    for (const auto* scope=checker->current_generic;scope;scope=scope->parent)
+        for (std::size_t i=0;i<scope->param_count;++i)
+            if (scope->param_constraints[i]) {
+                const auto* variable=scope->param_types[i];
+                if (variable && variable->kind==TypeKind::TYPE_VAR)
+                    facts.push_back({variable->as.var.origin,scope->param_constraints[i]});
+            }
+    return facts;
+}
+static Type* type_checker_instantiate(TypeChecker* checker,Type* generic,Type** arguments,std::size_t count) {
+    const auto facts=checked_parameter_assumptions(checker);
+    return vj::semantic::type_instantiate(checker->types,generic,arguments,count,facts);
+}
 
 static bool is_builtin_exception_type_name(const char* name, size_t length) {
     static const char* const names[] = {
@@ -226,6 +251,21 @@ static bool type_checker_can_access_private_builtin(const TypeChecker* checker,
     if (!checker || !symbol) {
         return false;
     }
+#ifdef VJ_CPP_PRODUCT_EXECUTION
+    const auto* contract=vj_compiler_host_contract(static_cast<VJCompilerHostIdentity>(symbol->compiler_host_identity));
+    if (contract && contract->publication==VJCompilerHostPublication::SourceIntrinsic) {
+        const auto* loader=checker->module_loader;
+        if (!loader || !loader->cache || !checker->source_path || !checker->current_program) return false;
+        for (size_t index=0;index<loader->cache->module_count;++index) {
+            const auto* module=loader->cache->module_list[index];
+            if (!module || module->ast!=checker->current_program || !module->resolved_path ||
+                std::strcmp(module->resolved_path,checker->source_path)) continue;
+            const auto* owner=module_compiler_intrinsic_owner(module);
+            return owner && symbol->module_path && !std::strcmp(owner,symbol->module_path);
+        }
+        return false;
+    }
+#endif
     if (type_checker_source_owns_builtin(checker->source_path, symbol->module_path)) {
         return true;
     }
@@ -279,6 +319,9 @@ static Type* type_check_struct_literal_with_expected(TypeChecker* checker,
                                                      const ASTExpr* expr,
                                                      Type* expected_type);
 enum class ExpectedConversionOwner { Expression, EnclosingUse };
+enum class ExpressionCompletionOwner { CurrentCheck, ExpectedCheck };
+static Type* check_expression(TypeChecker* checker, const ASTExpr* expr,
+                              ExpressionCompletionOwner completion_owner);
 static Type* type_check_expr_with_expected(TypeChecker* checker, const ASTExpr* expr,
     Type* expected_type, ExpectedConversionOwner owner = ExpectedConversionOwner::Expression);
 static bool checked_borrowable_access_chain(const ASTExpr* node, size_t depth = 0) {
@@ -298,6 +341,7 @@ static bool checked_borrowable_access_chain(const ASTExpr* node, size_t depth = 
 static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kind kind,
                                       const ASTExpr* expression, const ASTDecl* declaration,
                                       const ASTPattern* pattern);
+static void register_checked_expression(TypeChecker* checker, const ASTExpr* expression);
 static bool publish_checked_formals(TypeChecker* checker, const ASTParam* parameters,
     size_t parameter_count, const Type* signature, bool implicit_receiver,
     const Symbol* receiver_binding, const Symbol* receiver_alias,
@@ -354,19 +398,16 @@ static bool publish_checked_call_arguments(TypeChecker* checker, ASTCallExpr& ca
 static const vj::semantic::SemanticDeclarationCatalogue* generic_function_owner(
     TypeChecker* checker, const Symbol* target, const ASTFuncDecl* function) {
     if (!checker || !target || !function) return nullptr;
+    // A restored checked package may carry a synthesized declaration without
+    // a source analyzer. Its generic signature and canonical parameter
+    // variables are already authenticated in the package type graph; walking
+    // every loader-cache analyzer here would silently reopen the replaced
+    // source owner. Only an exact local catalogue or an explicit definition
+    // owner may provide enclosing-method metadata.
     if (checker->declarations && checker->declarations->function(function)) return checker->declarations;
     if (target->definition_owner && target->definition_owner->semantic_analyzer &&
         target->definition_owner->semantic_analyzer->declarations.function(function))
         return &target->definition_owner->semantic_analyzer->declarations;
-    if (checker->module_loader && checker->module_loader->cache) {
-        const auto* cache = checker->module_loader->cache;
-        for (size_t index = 0; index < cache->module_count; ++index) {
-            const auto* module = cache->module_list[index];
-            if (module && module->semantic_analyzer &&
-                module->semantic_analyzer->declarations.function(function))
-                return &module->semantic_analyzer->declarations;
-        }
-    }
     return nullptr;
 }
 
@@ -1947,7 +1988,7 @@ static Type* type_checker_resolve_type_expr_from_module(TypeChecker* checker, VJ
                 }
             }
 
-            return type_instantiate(checker->types, base, type_args,
+            return type_checker_instantiate(checker, base, type_args,
                                     type_expr->as.applied.arg_count);
         }
 
@@ -2043,7 +2084,7 @@ static Type* type_checker_resolve_type_expr_from_module(TypeChecker* checker, VJ
 static Type* type_checker_build_imported_function_type(TypeChecker* checker, VJModule* module,
                                                        ASTFuncDecl* func_decl) {
     if (!checker || !func_decl) {
-        return type_any(checker ? checker->types : nullptr);
+        return type_error(checker ? checker->types : nullptr);
     }
 #ifdef VJ_CPP_PRODUCT_EXECUTION
     if (module) {
@@ -2072,23 +2113,29 @@ static Type* type_checker_build_imported_function_type(TypeChecker* checker, VJM
         Type** param_constraints = static_cast<Type**>(
             arena_alloc(checker->arena, type_param_count * sizeof(Type*)));
         if (!param_names || !param_name_lengths || !param_constraints) {
-            return type_any(checker->types);
+            return type_error(checker->types);
         }
 
         for (size_t i = 0; i < type_param_count; i++) {
             param_names[i] = func_decl->type_params[i].name;
             param_name_lengths[i] = func_decl->type_params[i].name_length;
-            param_constraints[i] = func_decl->type_params[i].constraint
-                                       ? type_checker_resolve_type_expr_from_module(
-                                             checker, module,
-                                             func_decl->type_params[i].constraint)
-                                       : nullptr;
+            param_constraints[i] = nullptr;
         }
 
         generic_context = type_checker_enter_generic(
             checker, param_names, param_name_lengths, param_constraints, type_param_count);
         if (!generic_context) {
-            return type_any(checker->types);
+            return type_error(checker->types);
+        }
+        for (size_t i = 0; i < type_param_count; ++i) {
+            if (!func_decl->type_params[i].constraint) continue;
+            auto* constraint = type_checker_resolve_type_expr_from_module(
+                checker, module, func_decl->type_params[i].constraint);
+            if (!constraint || type_is_error(constraint)) {
+                type_checker_exit_generic(checker);
+                return type_error(checker->types);
+            }
+            generic_context->param_constraints[i] = constraint;
         }
     }
 
@@ -2099,7 +2146,7 @@ static Type* type_checker_build_imported_function_type(TypeChecker* checker, VJM
             static_cast<Type**>(arena_alloc(checker->arena, param_count * sizeof(Type*)));
         if (!param_types) {
             if (generic_context) type_checker_exit_generic(checker);
-            return type_any(checker->types);
+            return type_error(checker->types);
         }
 
         for (size_t i = 0; i < param_count; i++) {
@@ -2147,7 +2194,7 @@ static Type* type_checker_build_imported_function_type(TypeChecker* checker, VJM
             arena_alloc(checker->arena, type_param_count * sizeof(TypeParam)));
         if (!generic_params) {
             type_checker_exit_generic(checker);
-            return type_any(checker->types);
+            return type_error(checker->types);
         }
         for (size_t i = 0; i < type_param_count; i++) {
             generic_params[i].name = generic_context->param_names[i];
@@ -2162,6 +2209,11 @@ static Type* type_checker_build_imported_function_type(TypeChecker* checker, VJM
         function_type = type_function_generic(checker->types, generic_params, type_param_count,
                                               param_types, param_count, return_type,
                                               func_decl->is_variadic);
+        if (!function_type || !vj::semantic::bind_function_parameter_variables(*checker->types,
+                *function_type, {generic_context->param_types, type_param_count})) {
+            type_checker_exit_generic(checker);
+            return type_error(checker->types);
+        }
     }
     size_t min_arity = 0;
     while (min_arity < param_count && !func_decl->params[min_arity].default_expr &&
@@ -2440,39 +2492,6 @@ static Type* type_checker_lookup_qualified_member_type(TypeChecker* checker, con
             return nullptr;
         }
 
-        // The admitted package interface is the canonical export index. For
-        // functions, consume its declaration directly so a qualified call
-        // does not first rebuild the same export through two loader-owned
-        // symbol tables and then rediscover its defining owner. The symbol
-        // table remains available only when the caller explicitly needs the
-        // checked binding metadata.
-        if (checker->package_session && !module->semantic_interface_only && module->resolved_path &&
-            module->resolved_path[0] != '\0') {
-            const auto* indexed_export = checker->package_session->lookup_export_canonical(
-                module->resolved_path, member_name, member_len);
-            ASTDecl* indexed_decl = indexed_export
-                ? type_checker_unwrap_export_decl(indexed_export->declaration) : nullptr;
-            ASTFuncDecl* indexed_function = type_checker_decl_as_function(indexed_decl);
-            if (indexed_function) {
-                Type* indexed_type = type_checker_build_imported_function_type(
-                    checker, module, indexed_function);
-                if (indexed_type &&
-                    vj::TypeView(indexed_type).kind() != vj::TypeKindEnum::Error) {
-                    if (checked_binding_out && module->semantic_symbol_table) {
-                        char binding_name[256];
-                        size_t const binding_len = member_len < sizeof(binding_name) - 1
-                                                       ? member_len
-                                                       : sizeof(binding_name) - 1;
-                        memcpy(binding_name, member_name, binding_len);
-                        binding_name[binding_len] = '\0';
-                        *checked_binding_out = symbol_table_lookup(
-                            (SymbolTable*)module->semantic_symbol_table, binding_name);
-                    }
-                    return indexed_type;
-                }
-            }
-        }
-
         char member_name_buf[256];
         size_t const member_copy_len =
             member_len < sizeof(member_name_buf) - 1 ? member_len : sizeof(member_name_buf) - 1;
@@ -2488,6 +2507,19 @@ static Type* type_checker_lookup_qualified_member_type(TypeChecker* checker, con
                 ? static_cast<VJModuleSymbol*>(hashtable_get(module->symbol_table, member_name_buf))
                 : nullptr;
 
+        if (module_entry && module_entry->is_function) {
+            const auto* binding=module_entry->checked_binding;
+            const bool admitted_owner=module->semantic_interface_only
+                ? module_is_authenticated_executable_owner(module) : module_is_body_complete_owner(module);
+            if (!admitted_owner || !binding ||
+                binding->kind!=SYMBOL_FUNCTION || !binding->type || !type_is_function(binding->type)) {
+                if (loader_error_out) *loader_error_out="Function export lacks its admitted defining binding";
+                return nullptr;
+            }
+            if (checked_binding_out) *checked_binding_out=binding;
+            return binding->type;
+        }
+
         if (module_member) {
             if ((module_member->kind == SYMBOL_VARIABLE ||
                  module_member->kind == SYMBOL_CONSTANT) &&
@@ -2496,14 +2528,9 @@ static Type* type_checker_lookup_qualified_member_type(TypeChecker* checker, con
                 return module_member->type;
             }
 
-            if (module_member->kind == SYMBOL_FUNCTION) {
-                Type* function_type = type_checker_resolve_imported_module_function_type(
-                    checker, module, module_member, module_entry);
-                if (function_type &&
-                    vj::TypeView(function_type).kind() != vj::TypeKindEnum::Error) {
-                    if (checked_binding_out) *checked_binding_out = module_member;
-                    return function_type;
-                }
+            if (module_member->kind==SYMBOL_FUNCTION) {
+                if (loader_error_out) *loader_error_out="Function is absent from the checked module export catalog";
+                return nullptr;
             }
 
             if (module_member->kind == SYMBOL_TYPE_ALIAS && module_member->type &&
@@ -2570,25 +2597,6 @@ static Type* type_checker_lookup_qualified_member_type(TypeChecker* checker, con
             }
         }
 
-        if (module_entry && module_entry->is_function && module_entry->declaration) {
-            ASTFuncDecl* function_decl =
-                type_checker_decl_as_function(module_entry->declaration);
-            VJModule* owner = module;
-            if (module_entry->origin_module_path && checker->module_loader) {
-                VJModule* resolved_owner = module_loader_get_semantic_ready_module(
-                    static_cast<VJModuleLoader*>(checker->module_loader),
-                    module_entry->origin_module_path);
-                if (resolved_owner) owner = resolved_owner;
-            }
-            Type* function_type =
-                function_decl ? type_checker_build_imported_function_type(checker, owner,
-                                                                          function_decl)
-                              : nullptr;
-            if (function_type &&
-                vj::TypeView(function_type).kind() != vj::TypeKindEnum::Error) {
-                return function_type;
-            }
-        }
 
         return nullptr;
     }
@@ -2845,16 +2853,10 @@ void type_checker_set_checked_call_facts(TypeChecker* checker,
     checker->checked_call_fact_keys = keys;
 }
 
-void type_checker_set_checked_body_facts(TypeChecker* checker,
-                                         std::vector<CheckedBodyFact>* facts,
-                                         std::unordered_set<CheckedBodyFactKey, CheckedBodyFactKeyHash>* keys,
-                                         std::unordered_map<const ASTFuncDecl*, std::vector<size_t>>* indices,
+void type_checker_set_checked_body_summaries(TypeChecker* checker,
                                          std::unordered_map<const ASTFuncDecl*, CheckedBodySummary>* summaries,
                                          std::unordered_map<const ASTDecl*, CheckedBodySummary>* global_summaries) {
     if (!checker) return;
-    checker->checked_body_facts = facts;
-    checker->checked_body_fact_keys = keys;
-    checker->checked_body_fact_indices = indices;
     checker->checked_body_summaries = summaries;
     checker->checked_global_summaries = global_summaries;
 }
@@ -2864,11 +2866,23 @@ void type_checker_set_source_path(TypeChecker* checker, const char* source_path)
         return;
     }
     checker->source_path = source_path;
+    const char* detail = vj_platform_getenv("VJ_SEMANTIC_PROFILE_DETAIL");
+    const char* filter = vj_platform_getenv("VJ_SEMANTIC_PROFILE_DETAIL_MODULE");
+    checker->observe_body_publication = detail && strcmp(detail, "0") != 0 &&
+        (!filter || !source_path || strstr(source_path, filter));
 }
 
 void type_checker_destroy(TypeChecker* checker) {
     if (!checker) {
         return;
+    }
+    if (checker->observe_body_publication) {
+        fprintf(stderr,
+            "[semantic-body-publication-cost] source=%s attempts=%zu inserts=%zu refreshes=%zu wall_ns=%llu\n",
+            checker->source_path ? checker->source_path : "<unknown>",
+            checker->body_publication_attempts, checker->body_publication_inserts,
+            checker->body_publication_refreshes,
+            static_cast<unsigned long long>(checker->body_publication_wall_ns));
     }
     type_guard_context_destroy(&checker->guard_context);
     delete checker->checked_statement_stack;
@@ -2887,6 +2901,10 @@ void type_checker_reset(TypeChecker* checker) {
     checker->expressions_checked = 0;
     checker->statements_checked = 0;
     checker->declarations_checked = 0;
+    checker->body_publication_attempts = 0;
+    checker->body_publication_inserts = 0;
+    checker->body_publication_refreshes = 0;
+    checker->body_publication_wall_ns = 0;
     checker->literals_checked = 0;
     checker->type_errors = 0;
     checker->type_warnings = 0;
@@ -4078,10 +4096,9 @@ static Type* type_check_expr_with_expected(TypeChecker* checker, const ASTExpr* 
         return type_error(checker ? checker->types : nullptr);
     }
     // Contextual checking handles aggregate and lambda expressions without
-    // entering the ordinary type_check_expr dispatcher. Publish the same body
-    // fact at this boundary so lowering receives a complete expression set.
-    publish_checked_body_fact(checker, CheckedBodyFact::Kind::Expression,
-                              expr, nullptr, nullptr);
+    // entering the ordinary dispatcher. Reserve the same stable identity;
+    // completed semantic payloads are published after checking.
+    register_checked_expression(checker, expr);
     // Unknown is an inference placeholder, never an executable conversion target.
     if (expected_type && type_is_unknown(expected_type)) expected_type = nullptr;
     const_cast<ASTExpr*>(expr)->checked_conversion = nullptr;
@@ -4241,17 +4258,16 @@ static Type* type_check_expr_with_expected(TypeChecker* checker, const ASTExpr* 
                     break;
                 }
             }
-            result = type_check_expr(checker, expr);
+            result = check_expression(checker, expr, ExpressionCompletionOwner::ExpectedCheck);
             break;
         }
         default:
-            result = type_check_expr(checker, expr);
+            result = check_expression(checker, expr, ExpressionCompletionOwner::ExpectedCheck);
             break;
     }
     result = retain_expected_expression_type(checker, expr, result, expected_type, owner);
-    // Contextual checking can complete an expression after its initial fact
-    // publication. Publish once more so the final owner/type state is indexed
-    // even when the contextual call crossed a nested checker boundary.
+    // This check owns completion after retaining the final expected conversion.
+    // Delegated ordinary checking publishes its children, not this expression.
     publish_checked_body_fact(checker, CheckedBodyFact::Kind::Expression,
                               expr, nullptr, nullptr);
     return result;
@@ -5188,7 +5204,7 @@ static CheckedBodySummary* active_checked_summary(TypeChecker* checker) {
 static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kind kind,
                                       const ASTExpr* expression, const ASTDecl* declaration,
                                       const ASTPattern* pattern) {
-    if (!checker || !checker->checked_body_facts) return;
+    if (!checker) return;
     const auto call_has_callee_operand = [](const ASTExpr* call_expression) {
         if (!call_expression || call_expression->type != ASTExprType::EXPR_CALL) return false;
         const auto* callee = call_expression->as.call.callee;
@@ -5228,6 +5244,34 @@ static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kin
     };
     const ASTFuncDecl* owner = checker->current_function_decl;
     CheckedBodySummary* active_summary = active_checked_summary(checker);
+    if (!active_summary) return;
+    struct PublicationCost {
+        TypeChecker* checker;
+        std::chrono::steady_clock::time_point started;
+        ~PublicationCost() {
+            if (!checker->observe_body_publication) return;
+            checker->body_publication_wall_ns += static_cast<uint64_t>(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    std::chrono::steady_clock::now() - started).count());
+        }
+    } cost{checker, checker->observe_body_publication ? std::chrono::steady_clock::now()
+                                                    : std::chrono::steady_clock::time_point{}};
+    if (checker->observe_body_publication) ++checker->body_publication_attempts;
+    const auto add_root = [&](const Type* type) {
+        if (type && active_summary->root_keys.emplace(type).second) active_summary->roots.push_back(type);
+    };
+    const auto add_conversion = [&](const ASTCheckedConversion* conversion) {
+        for (size_t depth = 0; conversion && depth++ < 64; conversion = conversion->previous) {
+            add_root(conversion->source_type);
+            add_root(conversion->target_type);
+        }
+    };
+    if (expression) {
+        add_conversion(expression->checked_conversion);
+        if (expression->type == ASTExprType::EXPR_ASSIGNMENT)
+            add_conversion(expression->as.assign.checked_storage_conversion);
+    }
+    auto& body_facts = active_summary->mutable_facts();
     const CheckedBodyFactKey key{kind, owner, expression, declaration, pattern};
     CheckedBodyFact fact{};
     fact.kind = kind;
@@ -5280,42 +5324,19 @@ static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kin
             }
         }
     }
-    if (checker->checked_body_fact_keys &&
-        !checker->checked_body_fact_keys->emplace(key).second) {
+    if (!body_facts.index.emplace(key, body_facts.records.size()).second) {
+        if (checker->observe_body_publication) ++checker->body_publication_refreshes;
         // Contextual checking may publish the same expression before and
         // after its final type/call target is known. Refresh the existing
         // fact instead of retaining the provisional null fields.
-        if (checker->checked_body_fact_indices && owner) {
-            const auto found = checker->checked_body_fact_indices->find(owner);
-            if (found != checker->checked_body_fact_indices->end()) {
-                for (auto position = found->second.rbegin(); position != found->second.rend(); ++position) {
-                    if (*position >= checker->checked_body_facts->size()) continue;
-                    auto& existing = checker->checked_body_facts->at(*position);
-                    if (existing.kind == kind && existing.expression == expression &&
-                        existing.declaration == declaration && existing.pattern == pattern) {
-                        existing.expression_kind = fact.expression_kind;
-                        existing.checked_type = fact.checked_type;
-                        existing.binding = fact.binding;
-                        existing.call_target = fact.call_target;
-                        existing.call_signature = fact.call_signature;
-                        existing.pattern_kind = fact.pattern_kind;
-                        existing.pattern_variant = fact.pattern_variant;
-                        existing.pattern_variant_is_type_pattern = fact.pattern_variant_is_type_pattern;
-                        existing.pattern_variant_inner = fact.pattern_variant_inner;
-                        existing.pattern_variant_inner_kind = fact.pattern_variant_inner_kind;
-                        existing.pattern_variant_inner_has_rest = fact.pattern_variant_inner_has_rest;
-                        existing.pattern_variant_elements = fact.pattern_variant_elements;
-                        existing.pattern_variant_field_patterns = fact.pattern_variant_field_patterns;
-                        existing.pattern_variant_field_names = fact.pattern_variant_field_names;
-                        break;
-                    }
-                }
-            }
-        }
+        auto& existing = body_facts.records.at(body_facts.index.at(key));
+        existing = std::move(fact);
         if (active_summary && expression) {
             auto& summary = *active_summary;
-            for (auto& structure : summary.expression_structures) {
-                if (structure.expression != expression) continue;
+            const auto found = summary.expression_structure_index.find(expression);
+            if (found != summary.expression_structure_index.end() &&
+                found->second < summary.expression_structures.size()) {
+                auto& structure = summary.expression_structures[found->second];
                 structure.kind = expression->type;
                 structure.borrowable_access_chain = checked_borrowable_access_chain(expression);
                 structure.borrowable_access_chain_complete = true;
@@ -5366,13 +5387,14 @@ static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kin
                         ? object->as.identifier.checked_binding : nullptr;
                     const auto* object_type = object_binding && object_binding->type
                         ? type_resolve(object_binding->type) : nullptr;
+                    const bool module_namespace = object_binding && object_binding->kind == SYMBOL_MODULE;
                     const bool enum_namespace = object_binding && object_binding->kind == SYMBOL_ENUM;
                     const bool enum_type = object_type && object_type->kind == TypeKind::TYPE_STRUCT &&
                         object_type->as.structure.enum_declaration;
                     const bool enum_member = expression->as.member.checked_binding &&
                         (expression->as.member.checked_binding->enum_variant ||
                          expression->as.member.checked_binding->enum_decl);
-                if (object && !enum_namespace && !enum_type && !enum_member)
+                if (object && !module_namespace && !enum_namespace && !enum_type && !enum_member)
                         structure.operands.push_back(object);
                 } else if (expression->type == ASTExprType::EXPR_SCOPE_ACCESS) {
                     structure.binding = expression->as.scope.checked_binding;
@@ -5382,13 +5404,14 @@ static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kin
                         ? object->as.identifier.checked_binding : nullptr;
                     const auto* object_type = object_binding && object_binding->type
                         ? type_resolve(object_binding->type) : nullptr;
+                    const bool module_namespace = object_binding && object_binding->kind == SYMBOL_MODULE;
                     const bool enum_namespace = object_binding && object_binding->kind == SYMBOL_ENUM;
                     const bool enum_type = object_type && object_type->kind == TypeKind::TYPE_STRUCT &&
                         object_type->as.structure.enum_declaration;
                     const bool enum_member = expression->as.scope.checked_binding &&
                         (expression->as.scope.checked_binding->enum_variant ||
                          expression->as.scope.checked_binding->enum_decl);
-                    if (object && !enum_namespace && !enum_type && !enum_member)
+                    if (object && !module_namespace && !enum_namespace && !enum_type && !enum_member)
                         structure.operands.push_back(object);
                 }
                 else if (expression->type == ASTExprType::EXPR_CALL) {
@@ -5405,6 +5428,7 @@ static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kin
                     const auto* callee = expression->as.call.callee;
                     const bool retain_callee = call_has_callee_operand(expression);
                     structure.call_has_callee_operand = retain_callee;
+                    structure.call_instantiation = CheckedCallInstantiation::publish(expression->as.call, retain_callee);
                     structure.call_variant = call_variant_for(expression);
                     if (retain_callee) structure.operands.push_back(callee);
                     structure.checked_arguments.clear();
@@ -5434,7 +5458,6 @@ static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kin
                         structure.match_is_block.push_back(arm.is_block);
                     }
                 }
-                break;
             }
         }
         if (active_summary && declaration) {
@@ -5456,13 +5479,11 @@ static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kin
         }
         return;
     }
-    checker->checked_body_facts->push_back(std::move(fact));
-    if (checker->checked_body_fact_indices && owner)
-        (*checker->checked_body_fact_indices)[owner].push_back(checker->checked_body_facts->size() - 1);
-    if (!active_summary) return;
+    body_facts.records.push_back(std::move(fact));
+    if (checker->observe_body_publication) ++checker->body_publication_inserts;
     auto& summary = *active_summary;
-    if (expression && summary.expression_order_keys.emplace(expression).second) {
-        summary.expression_order.push_back(expression);
+    if (expression) {
+        const auto structure_position = summary.register_expression(expression);
         CheckedExpressionStructure structure;
         structure.expression = expression;
         structure.kind = expression->type;
@@ -5546,6 +5567,7 @@ static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kin
                 const auto* call_callee = expression->as.call.callee;
                 const bool retain_callee = call_has_callee_operand(expression);
                 structure.call_has_callee_operand = retain_callee;
+                structure.call_instantiation = CheckedCallInstantiation::publish(expression->as.call, retain_callee);
                 structure.call_variant = call_variant_for(expression);
                 if (retain_callee) add(call_callee);
                 if (expression->as.call.checked_arguments && expression->as.call.checked_argument_count) {
@@ -5569,13 +5591,14 @@ static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kin
                     ? object->as.identifier.checked_binding : nullptr;
                 const auto* object_type = object_binding && object_binding->type
                     ? type_resolve(object_binding->type) : nullptr;
-                const bool enum_namespace = object_binding && object_binding->kind == SYMBOL_ENUM;
+                const bool module_namespace = object_binding && object_binding->kind == SYMBOL_MODULE;
+                    const bool enum_namespace = object_binding && object_binding->kind == SYMBOL_ENUM;
                 const bool enum_type = object_type && object_type->kind == TypeKind::TYPE_STRUCT &&
                     object_type->as.structure.enum_declaration;
                 const bool enum_member = expression->as.member.checked_binding &&
                     (expression->as.member.checked_binding->enum_variant ||
                      expression->as.member.checked_binding->enum_decl);
-                if (object && !enum_namespace && !enum_type && !enum_member) add(object);
+                if (object && !module_namespace && !enum_namespace && !enum_type && !enum_member) add(object);
                 break;
             }
             case ASTExprType::EXPR_SCOPE_ACCESS: {
@@ -5584,13 +5607,14 @@ static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kin
                     ? object->as.identifier.checked_binding : nullptr;
                 const auto* object_type = object_binding && object_binding->type
                     ? type_resolve(object_binding->type) : nullptr;
-                const bool enum_namespace = object_binding && object_binding->kind == SYMBOL_ENUM;
+                const bool module_namespace = object_binding && object_binding->kind == SYMBOL_MODULE;
+                    const bool enum_namespace = object_binding && object_binding->kind == SYMBOL_ENUM;
                 const bool enum_type = object_type && object_type->kind == TypeKind::TYPE_STRUCT &&
                     object_type->as.structure.enum_declaration;
                 const bool enum_member = expression->as.scope.checked_binding &&
                     (expression->as.scope.checked_binding->enum_variant ||
                      expression->as.scope.checked_binding->enum_decl);
-                if (object && !enum_namespace && !enum_type && !enum_member) add(object);
+                if (object && !module_namespace && !enum_namespace && !enum_type && !enum_member) add(object);
                 break;
             }
             case ASTExprType::EXPR_ARRAY:
@@ -5644,22 +5668,9 @@ static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kin
             case ASTExprType::EXPR_CAST: add(expression->as.cast.operand); break;
             default: break;
         }
-        summary.expression_structure_keys.emplace(expression);
-        summary.expression_structures.push_back(std::move(structure));
+        summary.expression_structures.at(structure_position) = std::move(structure);
     }
-    const auto add_root = [&](const Type* type) {
-        if (type && summary.root_keys.emplace(type).second) summary.roots.push_back(type);
-    };
-    const auto add_conversion = [&](const ASTCheckedConversion* conversion) {
-        for (size_t depth = 0; conversion && depth++ < 64; conversion = conversion->previous) {
-            add_root(conversion->source_type);
-            add_root(conversion->target_type);
-        }
-    };
     if (expression) {
-        add_conversion(expression->checked_conversion);
-        if (expression->type == ASTExprType::EXPR_ASSIGNMENT)
-            add_conversion(expression->as.assign.checked_storage_conversion);
         const Symbol* binding = nullptr;
         switch (expression->type) {
             case ASTExprType::EXPR_IDENTIFIER: binding = expression->as.identifier.checked_binding; break;
@@ -5702,6 +5713,79 @@ static void publish_checked_body_fact(TypeChecker* checker, CheckedBodyFact::Kin
     }
 }
 
+// Semantic completion owns execution-root classification. Declaration templates
+// used only as direct static callees are not runtime function values. All other
+// authenticated facts retain their result, conversion, binding and capture roots.
+static void finalize_checked_body_execution_metadata(CheckedBodySummary& summary,
+        const ASTFuncDecl* owner, const Type* result_type = nullptr,
+        const ASTCheckedFormal* formals = nullptr, size_t formal_count = 0) {
+    std::unordered_set<const ASTExpr*> static_callees;
+    for (const auto& structure : summary.expression_structures) {
+        if (structure.kind == ASTExprType::EXPR_CALL && structure.expression &&
+            structure.call_target && structure.call_target->kind == SYMBOL_FUNCTION &&
+            !structure.call_has_callee_operand) {
+            const auto* callee = structure.expression->as.call.callee;
+            if (callee) static_callees.emplace(callee);
+        }
+    }
+    // Early publication may include provisional callee/template types. Replace
+    // construction roots from the existing fact stream, without an AST walk.
+    summary.roots.clear(); summary.root_keys.clear();
+    summary.lambda_bodies.clear(); summary.lambda_keys.clear();
+    summary.callable_uses.clear(); summary.callable_use_keys.clear();
+    summary.host_signatures.clear();
+    const auto add_root = [&](const Type* type) {
+        if (type && summary.root_keys.emplace(type).second) summary.roots.push_back(type);
+    };
+    const auto add_conversion = [&](const ASTCheckedConversion* conversion) {
+        for (size_t depth = 0; conversion && depth++ < 64; conversion = conversion->previous) {
+            add_root(conversion->source_type); add_root(conversion->target_type);
+        }
+    };
+    add_root(result_type);
+    for (size_t index = 0; index < formal_count; ++index)
+        add_root(formals[index].type);
+    for (const auto& fact : summary.facts()) {
+        if (fact.owner != owner) continue;
+        if (fact.expression) {
+            const auto* expression = fact.expression;
+            if (static_callees.contains(expression)) continue;
+            add_root(fact.checked_type);
+            add_conversion(expression->checked_conversion);
+            if (expression->type == EXPR_ASSIGNMENT)
+                add_conversion(expression->as.assign.checked_storage_conversion);
+            const Symbol* binding = expression->type == EXPR_IDENTIFIER ? expression->as.identifier.checked_binding
+                : expression->type == EXPR_MEMBER ? expression->as.member.checked_binding
+                : expression->type == EXPR_SCOPE_ACCESS ? expression->as.scope.checked_binding
+                : expression->type == EXPR_CALL ? expression->as.call.checked_target : nullptr;
+            const bool checked_call = expression->type == EXPR_CALL && expression->as.call.checked_signature;
+            if (!checked_call && binding) add_root(binding->type);
+            if (!checked_call) add_root(expression->inferred_type);
+            if (binding && binding->kind == SYMBOL_FUNCTION && binding->compiler_host_identity)
+                summary.host_signatures.emplace(binding->compiler_host_identity, binding->type);
+            else if (binding && binding->kind == SYMBOL_FUNCTION && !checked_call &&
+                     summary.callable_use_keys.emplace(expression).second)
+                summary.callable_uses.push_back(expression);
+            if (checked_call) add_root(expression->as.call.checked_signature);
+            if (expression->type == EXPR_LAMBDA) {
+                const auto* lambda = &expression->as.lambda;
+                if (summary.lambda_keys.emplace(lambda).second) summary.lambda_bodies.push_back(lambda);
+                add_root(lambda->inferred_type);
+                for (size_t i = 0; i < lambda->capture_count; ++i)
+                    if (lambda->captures[i].checked_binding) add_root(lambda->captures[i].checked_binding->type);
+                for (size_t i = 0; i < lambda->param_count; ++i)
+                    if (lambda->params[i].checked_binding) add_root(lambda->params[i].checked_binding->type);
+            }
+        } else if (fact.declaration && fact.declaration->type == ASTDeclType::DECL_VARIABLE &&
+                   fact.declaration->as.var.checked_binding)
+            add_root(fact.declaration->as.var.checked_binding->type);
+        else if (fact.pattern) {
+            add_root(fact.pattern->checked_type);
+            if (fact.pattern->checked_binding) add_root(fact.pattern->checked_binding->type);
+        }
+    }
+}
+
 static void publish_checked_call_fact(TypeChecker* checker, const ASTExpr* expression,
                                       const Symbol* target, const Type* signature) {
     if (!checker || !checker->checked_call_facts || !checker->current_function_decl ||
@@ -5719,51 +5803,66 @@ static void publish_checked_call_fact(TypeChecker* checker, const ASTExpr* expre
 
 static void clear_checked_function_publication(TypeChecker* checker, const ASTFuncDecl* owner) {
     if (!checker || !owner) return;
-    if (checker->checked_body_facts && checker->checked_body_fact_keys &&
-        checker->checked_body_fact_indices) {
-        std::vector<CheckedBodyFact> retained;
-        retained.reserve(checker->checked_body_facts->size());
-        for (const auto& fact : *checker->checked_body_facts)
-            if (fact.owner != owner) retained.push_back(fact);
-        checker->checked_body_facts->swap(retained);
-        checker->checked_body_fact_keys->clear();
-        checker->checked_body_fact_indices->clear();
-        for (size_t index = 0; index < checker->checked_body_facts->size(); ++index) {
-            const auto& fact = checker->checked_body_facts->at(index);
-            checker->checked_body_fact_keys->emplace(
-                CheckedBodyFactKey{fact.kind, fact.owner, fact.expression, fact.declaration, fact.pattern});
-            if (fact.owner) (*checker->checked_body_fact_indices)[fact.owner].push_back(index);
+    const char* detail = vj_platform_getenv("VJ_SEMANTIC_PROFILE_DETAIL");
+    const char* module_filter = vj_platform_getenv("VJ_SEMANTIC_PROFILE_DETAIL_MODULE");
+    const bool observe = detail && strcmp(detail, "0") != 0 &&
+        (!module_filter || !checker->source_path || strstr(checker->source_path, module_filter));
+    struct ResetCost {
+        TypeChecker* checker;
+        const ASTFuncDecl* owner;
+        bool enabled;
+        std::chrono::steady_clock::time_point started;
+        size_t scanned = 0, remaining = 0, rebuilt = 0;
+        bool complete = false;
+        ~ResetCost() {
+            if (!enabled) return;
+            const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now() - started).count();
+            fprintf(stderr,
+                "[semantic-call-reset-cost] source=%s function=%.*s scanned=%zu remaining=%zu "
+                "rebuilt=%zu elapsed_ns=%lld complete=%d\n",
+                checker->source_path ? checker->source_path : "<unknown>",
+                static_cast<int>(owner->name ? owner->name_length : 0), owner->name ? owner->name : "",
+                scanned, remaining, rebuilt, static_cast<long long>(elapsed), complete ? 1 : 0);
         }
-    }
+    } cost{checker, owner, observe, observe ? std::chrono::steady_clock::now()
+                                          : std::chrono::steady_clock::time_point{}};
     if (checker->checked_call_facts) {
         auto& calls = *checker->checked_call_facts;
+        cost.scanned = calls.size();
         calls.erase(std::remove_if(calls.begin(), calls.end(),
             [owner](const CheckedCallFact& fact) { return fact.caller == owner; }), calls.end());
+        cost.remaining = calls.size();
         if (checker->checked_call_fact_keys) {
             checker->checked_call_fact_keys->clear();
-            for (const auto& fact : calls)
+            for (const auto& fact : calls) {
                 checker->checked_call_fact_keys->emplace(
                     CheckedCallFactKey{fact.expression, fact.caller});
+                ++cost.rebuilt;
+            }
         }
     }
     if (checker->checked_body_summaries) {
-        auto& summary = (*checker->checked_body_summaries)[owner];
-        summary.roots.clear(); summary.root_keys.clear();
-        summary.lambda_bodies.clear(); summary.lambda_keys.clear();
-        summary.callable_uses.clear(); summary.callable_use_keys.clear();
-        summary.host_signatures.clear();
-        summary.statements.clear(); summary.statement_keys.clear(); summary.control_flow.clear();
-        summary.statement_structures.clear(); summary.statement_structure_keys.clear();
-        summary.expression_order.clear(); summary.expression_order_keys.clear();
-        summary.expression_structures.clear(); summary.expression_structure_keys.clear();
+        (*checker->checked_body_summaries)[owner] = CheckedBodySummary{};
     }
+    cost.complete = true;
 }
 
-Type* type_check_expr(TypeChecker* checker, const ASTExpr* expr) { // NOLINT(readability-function-size): expression checking is one exhaustive AST-kind type dispatch.
+static void register_checked_expression(TypeChecker* checker, const ASTExpr* expression) {
+    if (auto* summary = active_checked_summary(checker); summary && expression)
+        summary->register_expression(expression);
+}
+
+Type* type_check_expr(TypeChecker* checker, const ASTExpr* expr) {
+    return check_expression(checker, expr, ExpressionCompletionOwner::CurrentCheck);
+}
+
+static Type* check_expression(TypeChecker* checker, const ASTExpr* expr,
+                              ExpressionCompletionOwner completion_owner) { // NOLINT(readability-function-size): expression checking is one exhaustive AST-kind type dispatch.
     if (!checker || !expr) {
         return checker ? type_error(checker->types) : nullptr;
     }
-    publish_checked_body_fact(checker, CheckedBodyFact::Kind::Expression, expr, nullptr, nullptr);
+    register_checked_expression(checker, expr);
     // Contextual records describe a particular checked use, not a cached type.
     const_cast<ASTExpr*>(expr)->checked_conversion = nullptr;
 
@@ -5929,17 +6028,8 @@ Type* type_check_expr(TypeChecker* checker, const ASTExpr* expr) { // NOLINT(rea
         const_cast<ASTExpr*>(expr)->inferred_type = result;
     }
 
-    // Refresh the fact after recursive checking has established the final
-    // inferred type, binding, and call signature. Function summaries are
-    // rebuilt from these facts after the body completes, so this update is
-    // the owner boundary for every ordinary expression path.
-    publish_checked_body_fact(checker, CheckedBodyFact::Kind::Expression,
-                              expr, nullptr, nullptr);
-
-    // Facts are published before recursive checking starts, so the summary
-    // must be refreshed after the final expression type and checked bindings
-    // are known. Lowering consumes this immutable summary instead of walking
-    // the body again.
+    // Register identity before recursion, then retain the final checked roots
+    // before publishing the completed semantic payload.
     if (auto* active = active_checked_summary(checker); active && result &&
         !type_is_error(result)) {
         auto& summary = *active;
@@ -5970,10 +6060,10 @@ Type* type_check_expr(TypeChecker* checker, const ASTExpr* expr) { // NOLINT(rea
         }
     }
 
-    // Re-publish after child checking has completed. Calls and declarations
-    // finalize their checked targets/arguments only during dispatch; refreshing
-    // the same identity updates the sealed topology without a second AST walk.
-    publish_checked_body_fact(checker, CheckedBodyFact::Kind::Expression, expr, nullptr, nullptr);
+    // Expected checking owns the final conversion and publication for this
+    // expression. Child checks keep their independent completion boundary.
+    if (completion_owner == ExpressionCompletionOwner::CurrentCheck)
+        publish_checked_body_fact(checker, CheckedBodyFact::Kind::Expression, expr, nullptr, nullptr);
     return result;
 }
 
@@ -6356,45 +6446,83 @@ static Type* type_checker_qualified_activity_type(TypeChecker* checker, const AS
 static bool type_checker_bound_generic_satisfies_constraint(TypeChecker* checker,
                                                             Type* bound_type,
                                                             Type* target_constraint) {
-    if (!checker || !bound_type || !target_constraint) return false;
-    Type const* resolved_bound = type_resolve(bound_type);
-    const char* bound_name = resolved_bound ? vj::TypeView(resolved_bound).var_name() : nullptr;
-    if (!bound_name) {
-        return false;
-    }
+    if (!checker) return false;
+    const auto facts=checked_parameter_assumptions(checker);
+    return CheckedParameterEnvironment(facts).satisfies(checker->types,bound_type,target_constraint);
+}
 
-    for (GenericContext const* context = checker->current_generic; context;
-         context = context->parent) {
-        for (size_t i = 0; i < context->param_count; ++i) {
-            if (!context->param_names[i] ||
-                strlen(context->param_names[i]) != strlen(bound_name) ||
-                strcmp(context->param_names[i], bound_name) != 0) {
-                continue;
+enum class GenericCallCompletionStatus {
+    Complete, NeedsContext, InvalidOwnership, InvalidDefault, ConstraintFailure, AllocationFailure
+};
+
+struct GenericCallCompletion {
+    GenericCallCompletionStatus status = GenericCallCompletionStatus::Complete;
+    Type** arguments = nullptr;
+    const TypeSubstitution* substitution = nullptr;
+    size_t parameter_index = 0;
+    Type* constraint = nullptr;
+};
+
+// Defaults use a prefix environment; requirements use the completed environment.
+// Both overload probing and selected calls consume this one declaration-owned proof.
+static GenericCallCompletion complete_generic_call(TypeChecker* checker,
+    const TypeFunction& function, std::span<const GenericCallBinding> bindings) {
+    using Status = GenericCallCompletionStatus;
+    const size_t count = function.type_param_count;
+    if (!count) return {};
+    if (!vj::semantic::function_parameter_variables_valid(function))
+        return {Status::InvalidOwnership};
+    auto** arguments = static_cast<Type**>(arena_alloc(checker->arena, count * sizeof(Type*)));
+    if (!arguments) return {Status::AllocationFailure};
+    std::vector<const Type*> variables(function.type_param_variables,
+                                      function.type_param_variables + count);
+    for (size_t index = 0; index < count; ++index) {
+        const auto& parameter = function.type_params[index];
+        arguments[index] = nullptr;
+        for (const auto& binding : bindings) {
+            if (parameter.name_length == binding.name_length &&
+                memcmp(parameter.name, binding.name, parameter.name_length) == 0) {
+                arguments[index] = binding.type;
+                break;
             }
-            Type const* source_constraint = context->param_constraints[i]
-                                                ? type_resolve(context->param_constraints[i])
-                                                : nullptr;
-            target_constraint = type_resolve(target_constraint);
-            if (!source_constraint) return false;
-            if (type_equal(source_constraint, target_constraint)) return true;
-            auto const* source_union = vj::TypeView(source_constraint).as_union();
-            auto const* target_union = vj::TypeView(target_constraint).as_union();
-            if (source_union && target_union &&
-                source_union->variant_count == target_union->variant_count) {
-                for (size_t variant_index = 0;
-                     variant_index < source_union->variant_count;
-                     ++variant_index) {
-                    if (!type_equal(source_union->variants[variant_index],
-                                    target_union->variants[variant_index])) {
-                        return false;
-                    }
-                }
-                return true;
-            }
-            return false;
         }
+        if (!arguments[index] && parameter.default_type) {
+            TypeSubstitution empty{};
+            const auto* prefix = index ? vj::semantic::type_substitution_for_variables(
+                checker->types, variables.data(), arguments, index) : &empty;
+            if (!prefix) return {Status::AllocationFailure};
+            TypeSubstitutionGraph graph(*checker->types, *prefix);
+            auto* value = graph.resolve(parameter.default_type);
+            std::unordered_map<const Type*, const Type*> closure;
+            if (!value || graph.failed() || !graph.capture_resolutions(closure))
+                return {Status::AllocationFailure};
+            for (const auto& [source, resolved] : closure) {
+                (void)source;
+                if (!resolved || type_is_error(resolved))
+                    return {Status::InvalidDefault, arguments, nullptr, index};
+                if (resolved->kind != TYPE_VAR) continue;
+                for (size_t unresolved = index; unresolved < count; ++unresolved)
+                    if (resolved->as.var.origin == variables[unresolved])
+                        return {Status::InvalidDefault, arguments, nullptr, index};
+            }
+            arguments[index] = value;
+        }
+        if (!arguments[index]) return {Status::NeedsContext, arguments, nullptr, index};
+        if (type_is_error(arguments[index])) return {Status::InvalidDefault, arguments, nullptr, index};
     }
-    return false;
+    const auto* substitution = vj::semantic::type_substitution_for_variables(
+        checker->types, variables.data(), arguments, count);
+    if (!substitution) return {Status::AllocationFailure};
+    for (size_t index = 0; index < count; ++index) {
+        if (!function.type_params[index].constraint) continue;
+        auto* constraint = type_substitute(checker->types,
+            function.type_params[index].constraint, substitution);
+        if (!constraint) return {Status::AllocationFailure};
+        if (type_is_error(constraint) ||
+            !type_checker_bound_generic_satisfies_constraint(checker, arguments[index], constraint))
+            return {Status::ConstraintFailure, arguments, substitution, index, constraint};
+    }
+    return {Status::Complete, arguments, substitution};
 }
 
 static bool type_checker_object_is_module_namespace(TypeChecker* checker,
@@ -6728,41 +6856,15 @@ CallCandidateResult probe_call_candidate(TypeChecker* checker, Type* signature,
             function->param_types[index], arguments[i], bindings,
             &binding_count, binding_capacity)) return {Status::Inapplicable};
     }
-    for (size_t i = 0; i < function->type_param_count; ++i) {
-        const auto& parameter = function->type_params[i];
-        Type* bound = nullptr;
-        for (size_t j = 0; j < binding_count; ++j) {
-            if (bindings[j].name_length == parameter.name_length &&
-                strncmp(bindings[j].name, parameter.name, parameter.name_length) == 0) {
-                bound = bindings[j].type;
-                break;
-            }
-        }
-        if (!bound && parameter.default_type) {
-            if (binding_count == binding_capacity) return {Status::Inapplicable};
-            bound = parameter.default_type;
-            bindings[binding_count++] = {parameter.name, parameter.name_length, bound, false};
-        }
-        if (!bound) return {Status::NeedsContext};
-        if (parameter.constraint &&
-            !type_satisfies_constraint(checker->types, bound, parameter.constraint) &&
-            !type_checker_bound_generic_satisfies_constraint(checker, bound, parameter.constraint))
-            return {Status::Inapplicable};
-    }
-    if (binding_count) {
-        auto* names = static_cast<const char**>(arena_alloc(checker->arena, binding_count * sizeof(const char*)));
-        auto* lengths = static_cast<size_t*>(arena_alloc(checker->arena, binding_count * sizeof(size_t)));
-        auto* types = static_cast<Type**>(arena_alloc(checker->arena, binding_count * sizeof(Type*)));
-        if (!names || !lengths || !types) return {Status::AllocationFailure};
-        for (size_t i = 0; i < binding_count; ++i) {
-            names[i] = bindings[i].name;
-            lengths[i] = bindings[i].name_length;
-            types[i] = bindings[i].type;
-        }
-        const auto* substitution = type_substitution_create(checker->types, names,
-            lengths, types, binding_count);
-        if (!substitution) return {Status::AllocationFailure};
-        signature = type_substitute(checker->types, signature, substitution);
+    const auto completion = complete_generic_call(checker, *function, {bindings, binding_count});
+    if (completion.status == GenericCallCompletionStatus::AllocationFailure)
+        return {Status::AllocationFailure};
+    if (completion.status == GenericCallCompletionStatus::NeedsContext)
+        return {Status::NeedsContext};
+    if (completion.status != GenericCallCompletionStatus::Complete)
+        return {Status::Inapplicable};
+    if (completion.substitution) {
+        signature = type_substitute(checker->types, signature, completion.substitution);
         if (!signature || type_is_error(signature)) return {Status::AllocationFailure};
     }
     size_t cost = function->is_variadic ? 100 : 0;
@@ -6776,19 +6878,7 @@ CallCandidateResult probe_call_candidate(TypeChecker* checker, Type* signature,
         cost += match.conversion_cost;
     }
     if (needs_context) return {Status::NeedsContext, signature, cost};
-    Type** generic_arguments = function->type_param_count ? static_cast<Type**>(
-        arena_alloc(checker->arena, function->type_param_count * sizeof(Type*))) : nullptr;
-    if (function->type_param_count && !generic_arguments) return {Status::AllocationFailure};
-    for (size_t index = 0; index < function->type_param_count; ++index) {
-        generic_arguments[index] = nullptr;
-        const auto& parameter = function->type_params[index];
-        for (size_t binding = 0; binding < binding_count; ++binding)
-            if (parameter.name_length == bindings[binding].name_length &&
-                memcmp(parameter.name, bindings[binding].name, parameter.name_length) == 0)
-                generic_arguments[index] = bindings[binding].type;
-        if (!generic_arguments[index]) return {Status::NeedsContext};
-    }
-    return {Status::Applicable, signature, cost, generic_arguments, function->type_param_count};
+    return {Status::Applicable, signature, cost, completion.arguments, function->type_param_count};
 }
 
 CallSelectionResult select_call_candidate(std::span<const CallCandidateResult> candidates) {
@@ -6976,6 +7066,7 @@ static Type* type_check_call_with_expected(TypeChecker* checker, const ASTExpr* 
     const TypeSubstitution* receiver_substitution = nullptr;
     Type* explicit_receiver_type = nullptr;
     const Symbol* first = nullptr;
+    bool exported_module_call = false;
     if (checker->symbols && checked_call.callee &&
         checked_call.callee->type == EXPR_IDENTIFIER) {
         const auto& name = checked_call.callee->as.identifier;
@@ -6988,6 +7079,7 @@ static Type* type_check_call_with_expected(TypeChecker* checker, const ASTExpr* 
         const auto& member = checked_call.callee->as.member;
         const auto* owner = member.object && member.object->type == EXPR_IDENTIFIER
             ? member.object->as.identifier.checked_binding : nullptr;
+        exported_module_call = owner && owner->kind == SYMBOL_MODULE && owner->module;
         // Successful member checking authenticates nominal method declarations.
         // Function-valued fields have a value binding and remain indirect.
         if ((owner && owner->kind == SYMBOL_MODULE) ||
@@ -7013,6 +7105,10 @@ static Type* type_check_call_with_expected(TypeChecker* checker, const ASTExpr* 
             }
         }
     } else if (checked_call.callee && checked_call.callee->type == EXPR_SCOPE_ACCESS) {
+        const auto* object = checked_call.callee->as.scope.object;
+        const auto* owner = object && object->type == EXPR_IDENTIFIER
+            ? object->as.identifier.checked_binding : nullptr;
+        exported_module_call = owner && owner->kind == SYMBOL_MODULE && owner->module;
         first = checked_call.callee->as.scope.checked_binding;
         if (!first && checked_call.callee->as.scope.object &&
             checked_call.callee->as.scope.object->type == EXPR_IDENTIFIER &&
@@ -7035,10 +7131,15 @@ static Type* type_check_call_with_expected(TypeChecker* checker, const ASTExpr* 
         if (first && first->kind == SYMBOL_FUNCTION) {
             selected_target = first;
             if (symbol_table_overload_next(first)) {
+                const auto candidate_visible = [&](const Symbol* candidate) {
+                    return exported_module_call
+                        ? (candidate->flags & SYMBOL_FLAG_EXPORTED) != 0
+                        : symbol_table_symbol_visible(checker->symbols, candidate);
+                };
                 size_t candidate_count = 0;
                 for (const Symbol* candidate = first; candidate;
                      candidate = symbol_table_overload_next(candidate))
-                    if (symbol_table_symbol_visible(checker->symbols, candidate)) ++candidate_count;
+                    if (candidate_visible(candidate)) ++candidate_count;
                 auto* candidates = static_cast<CallCandidateResult*>(arena_alloc(checker->arena,
                     candidate_count * sizeof(CallCandidateResult)));
                 auto* targets = static_cast<const Symbol**>(arena_alloc(checker->arena,
@@ -7058,7 +7159,7 @@ static Type* type_check_call_with_expected(TypeChecker* checker, const ASTExpr* 
                 size_t index = 0;
                 for (const Symbol* candidate = first; candidate;
                      candidate = symbol_table_overload_next(candidate)) {
-                    if (!symbol_table_symbol_visible(checker->symbols, candidate)) continue;
+                    if (!candidate_visible(candidate)) continue;
                     targets[index] = candidate;
                     candidates[index++] = probe_call_candidate(checker, candidate->type,
                         {arguments, checked_call.arg_count}, {explicit_types, checked_call.type_arg_count});
@@ -7247,8 +7348,8 @@ static Type* type_check_call_with_expected(TypeChecker* checker, const ASTExpr* 
                 }
             }
             if (complete && enum_decl) {
-                enum_constructor_return = type_instantiate(
-                    checker->types, owner_symbol->type, enum_args, enum_param_count);
+                enum_constructor_return = type_checker_instantiate(
+                    checker, owner_symbol->type, enum_args, enum_param_count);
                 const char** names = static_cast<const char**>(
                     arena_alloc(checker->arena, enum_param_count * sizeof(const char*)));
                 size_t* lengths = static_cast<size_t*>(
@@ -7418,100 +7519,30 @@ static Type* type_check_call_with_expected(TypeChecker* checker, const ASTExpr* 
             }
         }
 
-        for (size_t i = 0; i < resolved_function->type_param_count; ++i) {
-            TypeParam const* param = &resolved_function->type_params[i];
-            bool found = false;
-            for (size_t j = 0; j < binding_count; ++j) {
-                if (bindings[j].name_length == param->name_length &&
-                    strncmp(bindings[j].name, param->name, param->name_length) == 0) {
-                    found = true;
-                    break;
-                }
-            }
-            if (!found && param->default_type && binding_count < MAX_GENERIC_CALL_BINDINGS) {
-                bindings[binding_count++] = {param->name, param->name_length,
-                                             param->default_type, false};
-            }
-        }
-
-        for (size_t i = 0; i < resolved_function->type_param_count; ++i) {
-            TypeParam const* param = &resolved_function->type_params[i];
-            Type* bound_type = nullptr;
-            for (size_t j = 0; j < binding_count; ++j) {
-                if (bindings[j].name_length == param->name_length &&
-                    strncmp(bindings[j].name, param->name, param->name_length) == 0) {
-                    bound_type = bindings[j].type;
-                    break;
-                }
-            }
-            if (bound_type && param->constraint &&
-                !type_satisfies_constraint(checker->types, bound_type, param->constraint) &&
-                !type_checker_bound_generic_satisfies_constraint(checker, bound_type,
-                                                                  param->constraint)) {
-                char type_name[128] = {0};
-                char constraint_name[128] = {0};
-                type_to_string(bound_type, type_name, sizeof(type_name));
-                type_to_string(param->constraint, constraint_name, sizeof(constraint_name));
-                type_checker_add_error_fmt(
-                    checker, TYPE_ERROR_ERROR, TYPE_ERR_ARGUMENT_TYPE, expr->location,
-                    param->constraint, bound_type,
-                    "Generic type '%s' does not satisfy constraint '%s' for parameter '%.*s'",
-                    type_name, constraint_name, (int)param->name_length,
-                    param->name ? param->name : "?");
-                return type_error(checker->types);
-            }
-        }
-
-        Type** ordered_arguments = resolved_function->type_param_count ? static_cast<Type**>(
-            arena_alloc(checker->arena, resolved_function->type_param_count * sizeof(Type*))) : nullptr;
-        if (resolved_function->type_param_count && !ordered_arguments) return type_error(checker->types);
-        for (size_t index = 0; index < resolved_function->type_param_count; ++index) {
-            const auto& parameter = resolved_function->type_params[index];
-            ordered_arguments[index] = nullptr;
-            for (size_t binding = 0; binding < binding_count; ++binding)
-                if (parameter.name_length == bindings[binding].name_length &&
-                    memcmp(parameter.name, bindings[binding].name, parameter.name_length) == 0)
-                    ordered_arguments[index] = bindings[binding].type;
-            if (!ordered_arguments[index]) {
-                type_checker_add_error_fmt(checker, TYPE_ERROR_ERROR, TYPE_ERR_ARGUMENT_TYPE,
-                    expr->location, nullptr, nullptr, "Cannot infer generic argument '%.*s'",
-                    (int)parameter.name_length, parameter.name);
-                return type_error(checker->types);
-            }
-        }
-        const ASTFuncDecl* source_function = selected_target
-            ? type_checker_decl_as_function(selected_target->declaration) : nullptr;
-        TypeSubstitution const* substitution = nullptr;
-        if (source_function && source_function->type_param_count) {
-            const auto* owner = generic_function_owner(checker, selected_target, source_function);
-            if (!owner || source_function->type_param_count != resolved_function->type_param_count) {
-                type_checker_add_error(checker, TYPE_ERROR_ERROR, TYPE_ERR_INVALID_OPERATION,
-                    "Generic call lacks matching declaration parameter ownership", expr->location, nullptr, nullptr);
-                return type_error(checker->types);
-            }
-            const Type* variables[MAX_GENERIC_CALL_BINDINGS];
-            for (size_t index = 0; index < source_function->type_param_count; ++index)
-                variables[index] = owner->parameter_variable(&source_function->type_params[index]);
-            substitution = vj::semantic::type_substitution_for_variables(checker->types,
-                variables, ordered_arguments, source_function->type_param_count);
-        } else if (binding_count) {
-            // Constructor and anonymous callable parameter ownership have a
-            // separate admission boundary; preserve their current environment.
-            const char* names[MAX_GENERIC_CALL_BINDINGS];
-            size_t lengths[MAX_GENERIC_CALL_BINDINGS];
-            Type* values[MAX_GENERIC_CALL_BINDINGS];
-            for (size_t index = 0; index < binding_count; ++index) {
-                names[index] = bindings[index].name;
-                lengths[index] = bindings[index].name_length;
-                values[index] = bindings[index].type;
-            }
-            substitution = type_substitution_create(checker->types, names, lengths, values, binding_count);
-        }
-        if (binding_count && !substitution) {
-            type_checker_add_error(checker, TYPE_ERROR_ERROR, TYPE_ERR_INVALID_OPERATION,
-                "Cannot publish generic call substitutions", expr->location, nullptr, nullptr);
+        const auto completion = complete_generic_call(checker, *resolved_function,
+                                                       {bindings, binding_count});
+        if (completion.status == GenericCallCompletionStatus::ConstraintFailure) {
+            const auto& parameter = resolved_function->type_params[completion.parameter_index];
+            char type_name[128] = {};
+            char constraint_name[128] = {};
+            type_to_string(completion.arguments[completion.parameter_index], type_name, sizeof(type_name));
+            type_to_string(completion.constraint, constraint_name, sizeof(constraint_name));
+            type_checker_add_error_fmt(checker, TYPE_ERROR_ERROR, TYPE_ERR_ARGUMENT_TYPE,
+                expr->location, completion.constraint, completion.arguments[completion.parameter_index],
+                "Generic type '%s' does not satisfy constraint '%s' for parameter '%.*s'",
+                type_name, constraint_name, (int)parameter.name_length, parameter.name);
             return type_error(checker->types);
         }
+        if (completion.status != GenericCallCompletionStatus::Complete) {
+            const auto& parameter = resolved_function->type_params[completion.parameter_index];
+            type_checker_add_error_fmt(checker, TYPE_ERROR_ERROR, TYPE_ERR_ARGUMENT_TYPE,
+                expr->location, nullptr, nullptr,
+                "Cannot complete generic argument '%.*s' (missing context, invalid default or declaration ownership)",
+                (int)parameter.name_length, parameter.name);
+            return type_error(checker->types);
+        }
+        Type** ordered_arguments = completion.arguments;
+        const TypeSubstitution* substitution = completion.substitution;
         Type* instantiated_signature = substitution ? type_substitute(checker->types, resolved, substitution) : resolved;
         if (!instantiated_signature || !type_is_function(instantiated_signature)) return type_error(checker->types);
         inferred_return_type = type_function_return(instantiated_signature);
@@ -7557,21 +7588,13 @@ static Type* type_check_call_with_expected(TypeChecker* checker, const ASTExpr* 
                     arena_alloc(checker->arena, enum_param_count * sizeof(Type*)));
                 bool complete = enum_args != nullptr;
                 for (size_t i = 0; complete && i < enum_param_count; ++i) {
-                    enum_args[i] = nullptr;
-                    const TypeParam* enum_param = &enum_type_params[i];
-                    for (size_t j = 0; j < binding_count; ++j) {
-                        if (bindings[j].name_length == enum_param->name_length &&
-                            strncmp(bindings[j].name, enum_param->name,
-                                    enum_param->name_length) == 0) {
-                            enum_args[i] = bindings[j].type;
-                            break;
-                        }
-                    }
+                    enum_args[i] = i < resolved_function->type_param_count
+                        ? ordered_arguments[i] : nullptr;
                     if (!enum_args[i]) complete = false;
                 }
                 if (complete) {
-                    Type* instantiated = type_instantiate(
-                        checker->types, owner_symbol->type, enum_args, enum_param_count);
+                    Type* instantiated = type_checker_instantiate(
+                        checker, owner_symbol->type, enum_args, enum_param_count);
                     if (instantiated && !type_is_error(instantiated)) {
                         inferred_return_type = instantiated;
                     }
@@ -7657,6 +7680,22 @@ static Type* type_check_call_with_expected(TypeChecker* checker, const ASTExpr* 
                     checker->source_path ? checker->source_path : "<unknown>");
                 return type_error(checker->types);
             }
+            // Inference checked the source operands before binding parameters.
+            // Retain the accepted use-site conversion after specialization,
+            // continuing any context already supplied to a concrete argument.
+            auto& argument = *const_cast<ASTExpr*>(expr->as.call.arguments[i]);
+            const auto* previous_conversion = argument.checked_conversion;
+            const auto* consumed = argument.checked_conversion
+                ? argument.checked_conversion->target_type : actual;
+            if (!type_checker_record_conversion(checker, consumed, expected,
+                    ASTCheckedConversionKind::Contextual, nullptr, argument.checked_conversion)) {
+                type_checker_add_error(checker, TYPE_ERROR_ERROR, TYPE_ERR_GENERIC,
+                    "Unable to retain checked conversion evidence", argument.location, expected, actual);
+                return type_error(checker->types);
+            }
+            if (argument.checked_conversion != previous_conversion)
+                publish_checked_body_fact(checker, CheckedBodyFact::Kind::Expression,
+                                          &argument, nullptr, nullptr);
         }
 
         if (checker->error_count == call_errors_before) {
@@ -8733,6 +8772,10 @@ Type* type_check_member(TypeChecker* checker, const ASTExpr* expr) { // NOLINT(r
                                     method_type_params.size(), param_types,
                                     total_param_count, type_function_return(method_type),
                                     type_function_is_variadic(method_type));
+                                if (receiver_method_type &&
+                                    !vj::semantic::bind_function_parameter_variables(*checker->types,
+                                        *receiver_method_type, {method_type->as.function.type_param_variables,
+                                            method_type_params.size()})) return type_error(checker->types);
                             } else {
                                 receiver_method_type = type_function(
                                     checker->types, param_types, total_param_count,
@@ -8781,6 +8824,7 @@ Type* type_check_scope_access(TypeChecker* checker, const ASTExpr* expr) { // NO
 
     // If object is an identifier, it might be a module namespace or a type name
     if (object->type == EXPR_IDENTIFIER) {
+        const_cast<ASTExpr*>(object)->as.identifier.checked_binding = nullptr;
         const char* namespace_name = object->as.identifier.name;
         size_t const namespace_len = object->as.identifier.length;
 
@@ -8797,6 +8841,7 @@ Type* type_check_scope_access(TypeChecker* checker, const ASTExpr* expr) { // NO
             if (ns_sym) {
                 // Case 1: Module namespace (import * as math from "math")
                 if (ns_sym->kind == SYMBOL_MODULE) {
+                    const_cast<ASTExpr*>(object)->as.identifier.checked_binding = ns_sym;
                     const char* loader_error = nullptr;
                     const Symbol* qualified_binding = nullptr;
                     Type* qualified_member_type = type_checker_lookup_qualified_member_type( // NOLINT(readability-suspicious-call-argument)
@@ -9866,8 +9911,8 @@ static Type* type_check_struct_literal_with_expected(TypeChecker* checker, // NO
             const auto expected_args = expected_view.struct_applied_arguments();
             if (!expected_args.empty() &&
                 alias_view.struct_type_parameters().size() == expected_args.size()) {
-                Type* specialized = type_instantiate(
-                    checker->types, alias_target,
+                Type* specialized = type_checker_instantiate(
+                    checker, alias_target,
                     const_cast<Type**>(expected_args.data()), expected_args.size());
                 if (specialized && !type_is_error(specialized) &&
                     !type_has_unresolved_vars(specialized)) {
@@ -9912,8 +9957,8 @@ static Type* type_check_struct_literal_with_expected(TypeChecker* checker, // NO
         if ((unresolved_field || expected_applied != nullptr) && alias_target &&
             type_is_struct(alias_target) &&
             vj::TypeView(alias_target).struct_type_parameters().size() == applied_args.size()) {
-            Type* repaired = type_instantiate(
-                checker->types, alias_target, const_cast<Type**>(applied_args.data()),
+            Type* repaired = type_checker_instantiate(
+                checker, alias_target, const_cast<Type**>(applied_args.data()),
                 applied_args.size());
             if (repaired && !type_is_error(repaired)) {
                 struct_type = repaired;
@@ -9936,8 +9981,8 @@ static Type* type_check_struct_literal_with_expected(TypeChecker* checker, // NO
             !vj::TypeView(resolved_generic_decl).struct_fields().empty() &&
             vj::TypeView(resolved_generic_decl).struct_type_parameters().size() ==
                 vj::TypeView(resolved_struct).struct_applied_arguments().size()) {
-            Type* repaired = type_instantiate(
-                checker->types, resolved_generic_decl,
+            Type* repaired = type_checker_instantiate(
+                checker, resolved_generic_decl,
                 const_cast<Type**>(vj::TypeView(resolved_struct)
                                        .struct_applied_arguments()
                                        .data()),
@@ -10088,8 +10133,8 @@ static Type* type_check_struct_literal_with_expected(TypeChecker* checker, // NO
             }
 
             if (inference_ok) {
-                Type* specialized = type_instantiate(
-                    checker->types, resolved_struct, type_args, type_param_count);
+                Type* specialized = type_checker_instantiate(
+                    checker, resolved_struct, type_args, type_param_count);
                 if (specialized && !type_is_error(specialized)) {
                     struct_type = specialized;
                     resolved_struct = type_resolve(specialized);
@@ -10203,7 +10248,7 @@ static Type* type_checker_resolve_enum_pattern_payload_type(TypeChecker* checker
                 return type_error(checker->types);
             }
         }
-        Type* instantiated = type_instantiate(checker->types, base, args, arg_count);
+        Type* instantiated = type_checker_instantiate(checker, base, args, arg_count);
         return instantiated;
     }
 
@@ -11165,7 +11210,7 @@ static Type* type_checker_apply_implicit_type_defaults(TypeChecker* checker, Typ
         return type;
     }
 
-    Type* instantiated = type_instantiate(checker->types, type, nullptr, 0);
+    Type* instantiated = type_checker_instantiate(checker, type, nullptr, 0);
     if (instantiated && vj::TypeView(instantiated).kind() != vj::TypeKindEnum::Error) {
         return instantiated;
     }
@@ -11245,7 +11290,7 @@ static Type* type_checker_resolve_type_expr_core(TypeChecker* checker,
             }
 
             // Instantiate the generic type with the type arguments
-            return type_instantiate(checker->types, base, type_args,
+            return type_checker_instantiate(checker, base, type_args,
                                     type_expr->as.applied.arg_count);
         }
 
@@ -12619,6 +12664,74 @@ bool type_check_continue_stmt(TypeChecker* checker, const ASTStmt* stmt) {
 // Declaration Type Checking
 // ============================================================================
 
+static GenericContext* make_generic_context(TypeChecker* checker, const char** names,
+    const size_t* lengths, Type** constraints, size_t count, Type* const* variables);
+
+class CheckedMethodParameterScope final {
+public:
+    explicit CheckedMethodParameterScope(TypeChecker* checker)
+        : checker_(checker), previous_scope_(checker->definitions ? checker->definitions->current_scope : nullptr),
+          previous_generic_(checker->current_generic) {}
+    CheckedMethodParameterScope(const CheckedMethodParameterScope&) = delete;
+    CheckedMethodParameterScope& operator=(const CheckedMethodParameterScope&) = delete;
+    ~CheckedMethodParameterScope() {
+        checker_->current_generic = previous_generic_;
+        if (checker_->definitions) checker_->definitions->current_scope = previous_scope_;
+    }
+    bool enter(const ASTTypeParam* parameters, size_t count, std::string_view owner, Location location) {
+        if (!count) return true;
+        const auto fail = [&](const char* message) {
+            type_checker_add_error(checker_, TYPE_ERROR_ERROR, TYPE_ERR_INVALID_OPERATION,
+                                   message, location, nullptr, nullptr);
+            return false;
+        };
+        if (!parameters || !checker_->definitions || !checker_->declarations)
+            return fail("Method parameters lack their checked declaration owner");
+        std::vector<const char*> names(count);
+        std::vector<size_t> lengths(count);
+        std::vector<Type*> variables(count);
+        std::unordered_set<Type*> distinct;
+        for (size_t index = 0; index < count; ++index) {
+            const auto& parameter = parameters[index];
+            auto* variable = checker_->declarations->parameter_variable(&parameter);
+            if (!parameter.name || !parameter.name_length || !variable ||
+                variable->kind != TYPE_VAR || variable->as.var.origin != variable ||
+                !distinct.insert(variable).second)
+                return fail("Method parameter lacks a distinct canonical declaration variable");
+            names[index] = parameter.name;
+            lengths[index] = parameter.name_length;
+            variables[index] = variable;
+        }
+        const std::string scope_name(owner);
+        if (!symbol_table_enter_scope(checker_->definitions, SCOPE_BLOCK, scope_name.c_str()))
+            return fail("Cannot establish checked method parameter scope");
+        for (size_t index = 0; index < count; ++index) {
+            const std::string name(names[index], lengths[index]);
+            const auto at = source_location_create(nullptr, static_cast<uint32_t>(location.line),
+                static_cast<uint32_t>(location.column), static_cast<uint32_t>(location.offset));
+            auto* symbol = symbol_table_define(checker_->definitions, name.c_str(),
+                SYMBOL_TYPE_PARAM, SYMBOL_FLAG_NONE, at);
+            if (!symbol) return fail("Cannot bind checked method parameter");
+            symbol_set_type(symbol, variables[index]);
+        }
+        auto* context = make_generic_context(checker_, names.data(), lengths.data(), nullptr,
+                                             count, variables.data());
+        if (!context) return fail("Cannot establish checked method generic context");
+        for (size_t index = 0; index < count; ++index) {
+            if (!parameters[index].constraint) continue;
+            auto* constraint = type_checker_resolve_type_expr(checker_, parameters[index].constraint);
+            if (!constraint || type_is_error(constraint))
+                return fail("Checked method parameter constraint is invalid");
+            context->param_constraints[index] = constraint;
+        }
+        return true;
+    }
+private:
+    TypeChecker* checker_;
+    Scope* previous_scope_;
+    GenericContext* previous_generic_;
+};
+
 static bool check_declaration_body(TypeChecker*, const ASTDecl*);
 bool type_check_decl(TypeChecker* checker, const ASTDecl* decl) {
     if (!checker || !decl) return false;
@@ -12722,11 +12835,13 @@ static bool check_declaration_body(TypeChecker* checker, const ASTDecl* decl) {
                     const auto found = std::find(summary.expression_order.begin(),
                                                  summary.expression_order.end(), initializer);
                     if (found != summary.expression_order.end()) {
+                        summary.initializer_owner = decl;
                         summary.root_expression = initializer;
                         summary.root_expression_index = static_cast<std::uint32_t>(
                             std::distance(summary.expression_order.begin(), found));
                     }
                 }
+                finalize_checked_body_execution_metadata(summary, nullptr);
                 summary.execution_structure_validated = valid &&
                     checker->type_errors == type_errors_before_initializer;
             }
@@ -12753,6 +12868,9 @@ static bool check_declaration_body(TypeChecker* checker, const ASTDecl* decl) {
         case DECL_STRUCT: {
             const auto& structure = decl->as.struct_decl;
             const std::string name(structure.name, structure.name_length);
+            CheckedMethodParameterScope parameters(checker);
+            if (!parameters.enter(structure.type_params, structure.type_param_count, name, decl->location))
+                return false;
             auto* owner = checker->symbols ? symbol_table_lookup(checker->symbols, name.c_str()) : nullptr;
             auto* previous_receiver = checker->current_method_receiver;
             const bool previous_context = checker->in_method_context;
@@ -12826,77 +12944,12 @@ static bool check_declaration_body(TypeChecker* checker, const ASTDecl* decl) {
                 }
             }
 
-            bool entered_impl_scope = false;
-            if (checker->symbols && impl->type_name && impl->type_params &&
-                impl->type_param_count > 0) {
-                char scope_name[256];
-                size_t const scope_length = impl->type_name_length < sizeof(scope_name) - 1
-                                                ? impl->type_name_length
-                                                : sizeof(scope_name) - 1;
-                memcpy(scope_name, impl->type_name, scope_length);
-                scope_name[scope_length] = '\0';
-                symbol_table_enter_scope(checker->definitions, SCOPE_BLOCK, scope_name);
-                entered_impl_scope = true;
-
-                for (size_t i = 0; i < impl->type_param_count; i++) {
-                    const ASTTypeParam* type_param = &impl->type_params[i];
-                    if (!type_param->name || type_param->name_length == 0) continue;
-
-                    char type_param_name[256];
-                    size_t const type_param_length =
-                        type_param->name_length < sizeof(type_param_name) - 1
-                            ? type_param->name_length
-                            : sizeof(type_param_name) - 1;
-                    memcpy(type_param_name, type_param->name, type_param_length);
-                    type_param_name[type_param_length] = '\0';
-
-                    SourceLocation const location = {.filename = nullptr,
-                                                     .line = (uint32_t)decl->location.line,
-                                                     .column = (uint32_t)decl->location.column,
-                                                     .offset = 0};
-                    Symbol* type_param_symbol = symbol_table_define(
-                        checker->definitions, type_param_name, SYMBOL_TYPE_PARAM,
-                        SYMBOL_FLAG_NONE, location);
-                    if (type_param_symbol) {
-                        Type* type_variable = type_var_new(checker->types, type_param_name);
-                        if (type_variable) symbol_set_type(type_param_symbol, type_variable);
-                    }
-                }
-            }
-
+            CheckedMethodParameterScope parameters(checker);
+            if (!parameters.enter(impl->type_params, impl->type_param_count,
+                    std::string_view(impl->type_name, impl->type_name_length), decl->location))
+                return false;
             Type* saved_method_receiver = checker->current_method_receiver;
             bool const saved_method_context = checker->in_method_context;
-            GenericContext* impl_generic_context = nullptr;
-            if (impl->type_param_count > 0 && impl->type_params) {
-                const char** names = static_cast<const char**>(
-                    arena_alloc(checker->arena, impl->type_param_count * sizeof(const char*)));
-                size_t* lengths = static_cast<size_t*>(
-                    arena_alloc(checker->arena, impl->type_param_count * sizeof(size_t)));
-                Type** constraints = static_cast<Type**>(
-                    arena_alloc(checker->arena, impl->type_param_count * sizeof(Type*)));
-                if (names && lengths && constraints) {
-                    for (size_t i = 0; i < impl->type_param_count; ++i) {
-                        names[i] = impl->type_params[i].name;
-                        lengths[i] = impl->type_params[i].name_length;
-                        constraints[i] = impl->type_params[i].constraint
-                            ? type_checker_resolve_type_expr(checker,
-                                                             impl->type_params[i].constraint)
-                            : nullptr;
-                    }
-                    impl_generic_context = type_checker_enter_generic(
-                        checker, names, lengths, constraints, impl->type_param_count);
-                    if (impl_generic_context && checker->declarations) {
-                        for (size_t index = 0; index < impl->type_param_count; ++index) {
-                            Type* variable = checker->declarations->parameter_variable(&impl->type_params[index]);
-                            if (!variable) {
-                                type_checker_add_error(checker, TYPE_ERROR_ERROR, TYPE_ERR_INVALID_OPERATION,
-                                    "Impl parameter lacks its declaration identity", decl->location, nullptr, nullptr);
-                                all_valid = false;
-                            } else impl_generic_context->param_types[index] = variable;
-                        }
-                    }
-                }
-            }
             checker->current_method_receiver = nullptr;
             checker->in_method_context = false;
             if (checker->symbols && impl->type_name && impl->type_name_length > 0) {
@@ -12936,12 +12989,6 @@ static bool check_declaration_body(TypeChecker* checker, const ASTDecl* decl) {
             }
             checker->current_method_receiver = saved_method_receiver;
             checker->in_method_context = saved_method_context;
-            if (impl_generic_context) {
-                type_checker_exit_generic(checker);
-            }
-            if (entered_impl_scope) {
-                symbol_table_exit_scope(checker->definitions);
-            }
             return all_valid;
         }
 
@@ -13194,13 +13241,7 @@ bool type_check_func_decl(TypeChecker* checker, const ASTFuncDecl* decl, Locatio
                 param_names[i] = decl->type_params[i].name;
                 param_lengths[i] = decl->type_params[i].name_length;
 
-                // Resolve constraint type if present
-                if (decl->type_params[i].constraint) {
-                    param_constraints[i] =
-                        type_checker_resolve_type_expr(checker, decl->type_params[i].constraint);
-                } else {
-                    param_constraints[i] = nullptr;
-                }
+                param_constraints[i] = nullptr;
             }
 
             gen_ctx = type_checker_enter_generic(checker, param_names, param_lengths,
@@ -13218,6 +13259,21 @@ bool type_check_func_decl(TypeChecker* checker, const ASTFuncDecl* decl, Locatio
                     if (variable) gen_ctx->param_types[index] = variable;
                 }
             }
+            if (!gen_ctx) return false;
+            for (size_t index = 0; index < decl->type_param_count; ++index) {
+                if (!decl->type_params[index].constraint) continue;
+                auto* constraint = type_checker_resolve_type_expr(
+                    checker, decl->type_params[index].constraint);
+                if (!constraint || type_is_error(constraint)) {
+                    type_checker_add_error(checker, TYPE_ERROR_ERROR, TYPE_ERR_UNDEFINED_TYPE,
+                        "Invalid generic parameter constraint", loc, nullptr, nullptr);
+                    type_checker_exit_generic(checker);
+                    return false;
+                }
+                gen_ctx->param_constraints[index] = constraint;
+            }
+        } else {
+            return false;
         }
     }
 
@@ -13387,6 +13443,11 @@ bool type_check_func_decl(TypeChecker* checker, const ASTFuncDecl* decl, Locatio
         func_type = type_function_generic(checker->types, generic_params,
                                           decl->type_param_count, param_types,
                                           decl->param_count, callable_return_type, decl->is_variadic);
+        if (!func_type || !vj::semantic::bind_function_parameter_variables(*checker->types,
+                *func_type, {gen_ctx->param_types, decl->type_param_count})) {
+            type_checker_exit_generic(checker);
+            return false;
+        }
     } else {
         func_type = type_function(checker->types, param_types, decl->param_count, callable_return_type,
                                   decl->is_variadic);
@@ -13420,12 +13481,19 @@ bool type_check_func_decl(TypeChecker* checker, const ASTFuncDecl* decl, Locatio
         for (size_t index = 0; index < decl->param_count; ++index)
             normalized_parameters.push_back(param_types[index]);
         auto* generic_params = func_type->as.function.type_params;
+        auto* generic_variables = func_type->as.function.type_param_variables;
         const size_t generic_count = func_type->as.function.type_param_count;
         func_type = generic_count ? type_function_generic(checker->types,
             generic_params, generic_count, normalized_parameters.data(),
             normalized_parameters.size(), callable_return_type, decl->is_variadic) :
             type_function(checker->types, normalized_parameters.data(), normalized_parameters.size(),
                 callable_return_type, decl->is_variadic);
+        if (generic_count && (!func_type ||
+            !vj::semantic::bind_function_parameter_variables(*checker->types, *func_type,
+                {generic_variables, generic_count}))) {
+            if (gen_ctx) type_checker_exit_generic(checker);
+            return false;
+        }
         type_function_set_min_arity(func_type, min_arity + 1);
     }
 
@@ -13646,73 +13714,14 @@ bool type_check_func_decl(TypeChecker* checker, const ASTFuncDecl* decl, Locatio
     // Finalize the lowering summary from authenticated facts after the body
     // has been checked. Publishing at expression entry is intentionally early
     // for call indexing, so its inferred type can still be unset there.
-    if (checker->checked_body_summaries && checker->checked_body_facts) {
+    if (checker->checked_body_summaries) {
         auto& summary = (*checker->checked_body_summaries)[decl];
         summary.execution_structure_validated = false;
-        // Roots are published at expression/declaration boundaries while the
-        // body is checked. Retain that owner-bound set; rebuilding it from a
-        // second AST walk would reintroduce the startup cost this path removes.
-        summary.lambda_bodies.clear(); summary.lambda_keys.clear();
-        summary.callable_uses.clear(); summary.callable_use_keys.clear();
-        summary.host_signatures.clear();
-        const auto add_root = [&](const Type* type) {
-            if (type && summary.root_keys.emplace(type).second) summary.roots.push_back(type);
-        };
-        const auto add_conversion = [&](const ASTCheckedConversion* conversion) {
-            for (size_t depth = 0; conversion && depth++ < 64; conversion = conversion->previous) {
-                add_root(conversion->source_type); add_root(conversion->target_type);
-            }
-        };
-        // The expected type of a return expression can be supplied by the
-        // function contract rather than by the expression itself. Preserve
-        // that owner-level anchor in the compact summary so lowering does not
-        // need to rediscover it from the body AST.
-        if (checker->current_function) {
-            add_root(checker->current_function->return_type);
-            if (checker->current_function_decl) {
-                const auto& function = *checker->current_function_decl;
-                for (size_t index = 0; index < function.checked_formal_count; ++index)
-                    add_root(function.checked_formals[index].type);
-            }
-        }
-        for (const auto& fact : *checker->checked_body_facts) {
-            if (fact.owner != decl) continue;
-            if (fact.expression) {
-                const auto* expression = fact.expression;
-                add_root(fact.checked_type);
-                add_conversion(expression->checked_conversion);
-                if (expression->type == EXPR_ASSIGNMENT)
-                    add_conversion(expression->as.assign.checked_storage_conversion);
-                const Symbol* binding = expression->type == EXPR_IDENTIFIER ? expression->as.identifier.checked_binding
-                    : expression->type == EXPR_MEMBER ? expression->as.member.checked_binding
-                    : expression->type == EXPR_SCOPE_ACCESS ? expression->as.scope.checked_binding
-                    : expression->type == EXPR_CALL ? expression->as.call.checked_target : nullptr;
-                const bool checked_call = expression->type == EXPR_CALL && expression->as.call.checked_signature;
-                if (!checked_call && binding) add_root(binding->type);
-                if (!checked_call) add_root(expression->inferred_type);
-                if (binding && binding->kind == SYMBOL_FUNCTION && binding->compiler_host_identity)
-                    summary.host_signatures.emplace(binding->compiler_host_identity, binding->type);
-                else if (binding && binding->kind == SYMBOL_FUNCTION && !checked_call &&
-                         summary.callable_use_keys.emplace(expression).second)
-                    summary.callable_uses.push_back(expression);
-                if (checked_call) add_root(expression->as.call.checked_signature);
-                if (expression->type == EXPR_LAMBDA) {
-                    const auto* lambda = &expression->as.lambda;
-                    if (summary.lambda_keys.emplace(lambda).second) summary.lambda_bodies.push_back(lambda);
-                    add_root(lambda->inferred_type);
-                    for (size_t i = 0; i < lambda->capture_count; ++i)
-                        if (lambda->captures[i].checked_binding) add_root(lambda->captures[i].checked_binding->type);
-                    for (size_t i = 0; i < lambda->param_count; ++i)
-                        if (lambda->params[i].checked_binding) add_root(lambda->params[i].checked_binding->type);
-                }
-            } else if (fact.declaration && fact.declaration->type == ASTDeclType::DECL_VARIABLE &&
-                       fact.declaration->as.var.checked_binding)
-                add_root(fact.declaration->as.var.checked_binding->type);
-            else if (fact.pattern) {
-                add_root(fact.pattern->checked_type);
-                if (fact.pattern->checked_binding) add_root(fact.pattern->checked_binding->type);
-            }
-        }
+        const auto* function = checker->current_function_decl;
+        finalize_checked_body_execution_metadata(summary, decl,
+            checker->current_function ? checker->current_function->return_type : nullptr,
+            function ? function->checked_formals : nullptr,
+            function ? function->checked_formal_count : 0);
     }
 
     if (checker->current_function && func_type && type_is_unknown(return_type)) {
@@ -13755,6 +13764,22 @@ bool type_check_func_decl(TypeChecker* checker, const ASTFuncDecl* decl, Locatio
         // aggregate diagnostic count here incorrectly rejected legal
         // long-lived loops because their liveness warning was counted too.
         summary.execution_structure_validated = checker->type_errors == type_errors_before_body;
+        summary.function_entry = {};
+        if (summary.execution_structure_validated && decl->body && decl->checked_formals_published &&
+            (!decl->checked_formal_count || decl->checked_formals)) {
+            auto& entry = summary.function_entry;
+            entry.owner = decl;
+            entry.signature = func_type;
+            entry.root = decl->body;
+            entry.is_async = decl->is_async;
+            entry.is_variadic = decl->is_variadic;
+            entry.is_activity = decl->is_activity;
+            for (size_t index = 0; index < decl->checked_formal_count; ++index) {
+                const auto& formal = decl->checked_formals[index];
+                entry.formals.push_back({formal.binding, formal.type, formal.alias});
+            }
+            entry.published = true;
+        }
     }
 
     // Exit function context
@@ -14030,10 +14055,11 @@ void type_checker_clear_caches(TypeChecker* checker) {
 // Generic Type Checking
 // ============================================================================
 
-GenericContext* type_checker_enter_generic(TypeChecker* checker, const char** param_names,
+static GenericContext* make_generic_context(TypeChecker* checker, const char** param_names,
                                            const size_t* param_name_lengths, Type** param_constraints,
-                                           size_t param_count) {
-    if (!checker || !param_names || param_count == 0) {
+                                           size_t param_count, Type* const* variables) {
+    if (!checker || !param_names || param_count == 0 ||
+        param_count > std::numeric_limits<size_t>::max() / sizeof(Type*)) {
         return nullptr;
     }
 
@@ -14057,10 +14083,12 @@ GenericContext* type_checker_enter_generic(TypeChecker* checker, const char** pa
         return nullptr;
     }
 
-    // Copy parameter info and create type variables
+    // Publish only a complete context; checked callers supply exact owner variables.
     for (size_t i = 0; i < param_count; i++) {
+        if (!param_names[i] || (variables && !variables[i])) return nullptr;
         size_t const name_length =
             param_name_lengths ? param_name_lengths[i] : strlen(param_names[i]);
+        if (name_length == std::numeric_limits<size_t>::max()) return nullptr;
         char* stable_name = static_cast<char*>(arena_alloc(checker->arena, name_length + 1));
         if (!stable_name) {
             return nullptr;
@@ -14069,7 +14097,8 @@ GenericContext* type_checker_enter_generic(TypeChecker* checker, const char** pa
         stable_name[name_length] = '\0';
         ctx->param_names[i] = stable_name;
         ctx->param_name_lengths[i] = name_length;
-        ctx->param_types[i] = type_var_new(checker->types, stable_name);
+        ctx->param_types[i] = variables ? variables[i] : type_var_new(checker->types, stable_name);
+        if (!ctx->param_types[i]) return nullptr;
         ctx->param_constraints[i] = param_constraints ? param_constraints[i] : nullptr;
     }
 
@@ -14078,6 +14107,13 @@ GenericContext* type_checker_enter_generic(TypeChecker* checker, const char** pa
     checker->current_generic = ctx;
 
     return ctx;
+}
+
+GenericContext* type_checker_enter_generic(TypeChecker* checker, const char** param_names,
+                                           const size_t* param_name_lengths, Type** param_constraints,
+                                           size_t param_count) {
+    return make_generic_context(checker, param_names, param_name_lengths, param_constraints,
+                                param_count, nullptr);
 }
 
 void type_checker_exit_generic(TypeChecker* checker) {

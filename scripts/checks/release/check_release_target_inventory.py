@@ -43,13 +43,15 @@ REQUIRED_DOC_LINES: tuple[str, ...] = (
     "| `release-macos-aarch64` | `make release-macos-arm` | `aarch64-macos.11.0.0` |",
 )
 
-REQUIRED_BUILD_LINES: tuple[str, ...] = (
+REQUIRED_BUILD_LINES: tuple[object, ...] = (
     'default_canonical_release_cli_driver = "src/main.cpp"',
     'const install_vj_release_step = b.step("install-vj-release",',
     'release_cmd.addArg(b.fmt("-Drelease_subpath={s}", .{ct.name}));',
     'release_cmd.addArg("install-vj-release");',
-    'const vj_exe_name = if (target.result.os.tag == .windows) "vj.exe" else "vj";',
-    '.dest_sub_path = b.fmt("{s}/bin/{s}", .{ sub, vj_exe_name }),',
+    ('const vj_exe_name = if (target.result.os.tag == .windows) "vj.exe" else "vj";',
+     'const command_name = if (target.result.os.tag == .windows) "vj.exe" else "vj";'),
+    ('.dest_sub_path = b.fmt("{s}/bin/{s}", .{ sub, vj_exe_name }),',
+     'b.fmt("{s}/bin/{s}", .{ sub, command_name })'),
 )
 
 
@@ -77,9 +79,14 @@ def main() -> int:
     release_doc_text = release_doc.read_text(encoding="utf-8", errors="ignore")
 
     for line in REQUIRED_BUILD_LINES:
-        print(f"required_build={line}")
-        if line not in build_text:
-            missing.append(f"missing build.zig release inventory anchor: {line}")
+        if isinstance(line, tuple):
+            print("required_build=release inventory anchor (legacy/current)")
+            if not any(option in build_text for option in line):
+                missing.append(f"missing build.zig release inventory anchor (legacy/current): {line[0]}")
+        else:
+            print(f"required_build={line}")
+            if line not in build_text:
+                missing.append(f"missing build.zig release inventory anchor: {line}")
 
     for line in REQUIRED_DOC_LINES:
         print(f"required_doc={line}")
@@ -89,7 +96,8 @@ def main() -> int:
     for wrapper, target in EXPECTED_MAKE_WRAPPERS:
         print(f"required_make_wrapper={wrapper}->{target}")
         wrapper_pattern = re.compile(
-            rf"^{re.escape(wrapper)}:\n(?:\t[^\n]*\n)*\t@(?:\$\(ZIG\)|zig) build {re.escape(target)}$",
+            rf"^{re.escape(wrapper)}:\n(?:\t[^\n]*\n)*\t@(?:\$\(ZIG\)|zig) build {re.escape(target)}$|"
+            rf"^{re.escape(wrapper)}:\n(?:\t[^\n]*\n)*\t@\$\(VJ_BUILD\) {re.escape(target)}$",
             re.MULTILINE,
         )
         if not wrapper_pattern.search(makefile_text):

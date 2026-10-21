@@ -3,6 +3,7 @@ import string from "std.string";
 import env from "std.env";
 import io from "std.io";
 import json from "std.json";
+import db from "std.db";
 import schema from "vjblog/src/db/schemaTyped";
 import publishWorker from "vjblog/src/services/publishWorker";
 
@@ -31,8 +32,11 @@ async func main() -> int {
     io.print("=== VJ Blog Publish Worker ===");
     io.print(string.concat("Root: ", root));
 
-    if !(await schema.schemaBootstrap(dbUrl)) {
-        io.print("Failed to bootstrap SQLite schema");
+    let database = await db.open(dbUrl);
+    let ready = await schema.schemaReady(database);
+    await db.close(database);
+    if !ready {
+        io.print("VJBlog schema is not ready; run vjblog/migrate.vj before starting the publish worker");
         return 1;
     }
 

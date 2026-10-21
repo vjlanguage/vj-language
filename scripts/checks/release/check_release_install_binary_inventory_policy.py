@@ -35,7 +35,8 @@ REQUIRED_BUILD_LINES: tuple[object, ...] = (
         '"Install opt-in vjpm/vjc/vjbuild/vjfmt/vjdoc tool binaries on default zig build") orelse false,',
     ),
     'const install_vj_release_step = b.step("install-vj-release",',
-    '.dest_sub_path = b.fmt("{s}/bin/{s}", .{ sub, vj_exe_name }),',
+    ('.dest_sub_path = b.fmt("{s}/bin/{s}", .{ sub, vj_exe_name }),',
+     'b.fmt("{s}/bin/{s}", .{ sub, command_name })'),
 )
 
 REQUIRED_VALIDATION_SCRIPT_LINES: tuple[str, ...] = (

@@ -4,42 +4,12 @@ const artifact_layout = @import("artifact_layout.zig");
 pub fn linkInstalledVjCore(
     artifact: *std.Build.Step.Compile,
     vj_core: *std.Build.Step.Compile,
-    is_windows: bool,
-    use_static_core: bool,
 ) void {
-    linkInstalledVjLibrary(artifact, vj_core, "vj_core", is_windows, use_static_core);
+    artifact.root_module.linkLibrary(vj_core);
 }
 
-/// Link an installed VJ shared library without leaking a build-directory RPATH
-/// into the product artifact. `linkInstalledVjCore` remains the compatibility
-/// wrapper for compiler-facing consumers; application-runtime consumers pass
-/// their own stable library name.
-pub fn linkInstalledVjLibrary(
-    artifact: *std.Build.Step.Compile,
-    library: *std.Build.Step.Compile,
-    library_name: []const u8,
-    is_windows: bool,
-    use_static_library: bool,
-) void {
-    artifact.each_lib_rpath = false;
-    if (is_windows or use_static_library) {
-        artifact.root_module.linkLibrary(library);
-        return;
-    }
-
-    // Zig 0.16's Build.Module.linkLibrary() unconditionally embeds the
-    // generated shared-library directory as an RPATH. Keep the build
-    // dependency and link search path, but leave runtime lookup exclusively
-    // to each installed artifact's product-relative RPATH.
-    artifact.root_module.addLibraryPath(library.getEmittedBinDirectory());
-    artifact.root_module.linkSystemLibrary(library_name, .{
-        .needed = true,
-        .use_pkg_config = .no,
-        .preferred_link_mode = .dynamic,
-        .search_strategy = .paths_first,
-    });
-}
-
+/// Link the compiler core into a product. The maintained product graph owns
+/// one static core; no dynamic split or compatibility wrapper is supported.
 pub fn getPlatformLibs(target: std.Target) []const []const u8 {
     const os = target.os.tag;
     if (os == .windows) {
@@ -1063,7 +1033,7 @@ pub fn addCompilerCoreRuntimeBase(
 ) void {
     exe.root_module.addIncludePath(b.path("third_party/vendor/fmt/include"));
     const modules = [_][]const u8{
-        "memory", "gc", "ffi", "exceptions", "runtime", "allocator", "types", "introspection", "metadata_registry",
+        "memory", "gc", "ffi", "exceptions", "runtime", "allocator", "types", "introspection", "metadata_registry", "vj_core_abi",
     };
     for (modules) |mod| {
         const path = b.fmt("src/runtime/{s}.cpp", .{mod});
@@ -1246,6 +1216,7 @@ fn runtimeModuleHasInteropBridge(module: []const u8) bool {
         "perf_tracker",
         "sandbox",
         "str_compress",
+        "vj_core_abi",
         "secure_random",
         "mem_compact",
         "memory",

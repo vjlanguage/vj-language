@@ -21,6 +21,9 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#if defined(__ELF__)
+#include <elf.h>
+#endif
 #endif
 
 namespace vj::engine::cpp {
@@ -90,6 +93,76 @@ namespace vj::engine::cpp {
         std::fclose(input);
     }
 #endif
+#if defined(__ELF__) && (defined(__aarch64__) || defined(__x86_64__))
+    // Release executables may contain large non-loaded sections (for example
+    // static-link metadata).  The producer contract is determined by the ELF
+    // load image, so hash the program header table and PT_LOAD file bytes.
+    // This keeps startup identity validation proportional to the runtime image
+    // while still invalidating an artifact when executable or loaded data
+    // changes.  Any malformed or unsupported image takes the complete-file
+    // hash path below.
+    {
+        const int fd = ::open(executable, O_RDONLY | O_CLOEXEC);
+        if (fd >= 0) {
+            Elf64_Ehdr header{};
+            const bool header_read = ::pread(fd, &header, sizeof(header), 0) == static_cast<ssize_t>(sizeof(header));
+            const bool valid_header = header_read &&
+                std::memcmp(header.e_ident, ELFMAG, SELFMAG) == 0 &&
+                header.e_ident[EI_CLASS] == ELFCLASS64 &&
+                header.e_ident[EI_DATA] == ELFDATA2LSB &&
+                header.e_phentsize == sizeof(Elf64_Phdr) &&
+                header.e_phnum > 0 && header.e_phnum <= 4096;
+            if (valid_header) {
+                std::vector<Elf64_Phdr> program_headers(header.e_phnum);
+                const auto table_bytes = static_cast<std::size_t>(header.e_phnum) * sizeof(Elf64_Phdr);
+                const bool table_read = ::pread(fd, program_headers.data(), table_bytes,
+                    static_cast<off_t>(header.e_phoff)) == static_cast<ssize_t>(table_bytes);
+                if (table_read) {
+                    crypto_hash_sha256_state context{};
+                    crypto_hash_sha256_init(&context);
+                    static constexpr char prefix[] = "vj-elf-load-image/v1";
+                    crypto_hash_sha256_update(&context,
+                        reinterpret_cast<const unsigned char*>(prefix), sizeof(prefix) - 1);
+                    crypto_hash_sha256_update(&context,
+                        reinterpret_cast<const unsigned char*>(&header), sizeof(header));
+                    crypto_hash_sha256_update(&context,
+                        reinterpret_cast<const unsigned char*>(program_headers.data()), table_bytes);
+                    std::array<std::uint8_t, 65536> buffer{};
+                    bool valid_segments = false;
+                    for (const auto& segment : program_headers) {
+                        if (segment.p_type != PT_LOAD) continue;
+                        if (segment.p_filesz > std::numeric_limits<off_t>::max() ||
+                            segment.p_offset > std::numeric_limits<off_t>::max() - segment.p_filesz) {
+                            valid_segments = false;
+                            break;
+                        }
+                        valid_segments = true;
+                        std::uint64_t remaining = segment.p_filesz;
+                        off_t offset = static_cast<off_t>(segment.p_offset);
+                        while (remaining != 0) {
+                            const auto request = static_cast<std::size_t>(std::min<std::uint64_t>(remaining, buffer.size()));
+                            const auto count = ::pread(fd, buffer.data(), request, offset);
+                            if (count != static_cast<ssize_t>(request)) {
+                                valid_segments = false;
+                                break;
+                            }
+                            crypto_hash_sha256_update(&context, buffer.data(), request);
+                            remaining -= request;
+                            offset += static_cast<off_t>(request);
+                        }
+                        if (!valid_segments) break;
+                    }
+                    if (valid_segments) {
+                        crypto_hash_sha256_final(&context, digest.data());
+                        ::close(fd);
+                        return true;
+                    }
+                }
+            }
+            ::close(fd);
+        }
+    }
+#endif
     return hash_checked_artifact_producer_file(executable, digest, error);
 }
 
@@ -130,7 +203,7 @@ namespace vj::engine::cpp {
     const CheckedProgramArtifact::Limits& limits, std::string& error,
     VjCppStartupTraceEventFn trace = nullptr, void* trace_context = nullptr,
     const CheckedProgramArtifact::Digest* trusted_content_digest = nullptr,
-    bool restore_package_owners = false) {
+    const vj::checked_artifact_format::FileFingerprint* admitted_file = nullptr) {
     error.clear();
     if (!filename || !*filename) { error = "invalid checked artifact input path"; return std::nullopt; }
     // Enforce the combined bound before growing the input owner. Decode checks
@@ -310,6 +383,10 @@ namespace vj::engine::cpp {
     if (trace) digest_millis = std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - digest_started).count();
 #endif
+    if (admitted_file && vj::checked_artifact_format::FileFingerprint::capture(bytes) != *admitted_file) {
+        error = "checked executable provider differs from its admitted semantic interface";
+        return std::nullopt;
+    }
     CheckedProgramArtifact::Digest precomputed_digest{};
 #if defined(__APPLE__)
     CC_SHA256_Final(precomputed_digest.data(), &digest_context);
@@ -327,7 +404,7 @@ namespace vj::engine::cpp {
         trace(trace_context, "artifact.file-read.digest", digest_millis);
     }
     return CheckedProgramArtifact::decode(bytes, producer, limits, error, trace, trace_context,
-        &precomputed_digest, restore_package_owners);
+        &precomputed_digest);
 }
 } // namespace vj::engine::cpp
 #endif

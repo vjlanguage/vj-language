@@ -1,0 +1,23 @@
+import io from "std.io"
+import { parseValue as parseBlue, visitCount as blueVisitCount } from "blue"
+import { parseValue as parseRed, visitCount as redVisitCount } from "red"
+
+type Parser = func(string, int) -> int
+func blueParser() -> Parser { return parseBlue }
+func redParser() -> Parser { return parseRed }
+func main() -> int {
+    let blue = blueParser()
+    let red = redParser()
+    mut round = 0
+    while round < 80 {
+        if blue("42", 3) != 42 { return 1 }
+        if red("42", 3) != 142 { return 2 }
+        if blue("missing", 7) != 7 { return 3 }
+        if red("missing", 9) != 9 { return 4 }
+        round = round + 1
+    }
+    if blueVisitCount() != 80 { return 5 }
+    if redVisitCount() != 80 { return 6 }
+    io.print("MULTI_PACKAGE_OWNER_PASS")
+    return 0
+}

@@ -34,6 +34,11 @@ export function benchmarkRoundRejectionReasons(result, expectedResponses, execut
       result.artifactSelectionEvidence === "unverified") {
     reasons.push("execution-path-unverified");
   }
+  if (result.promotionWarmupRequired === true &&
+      (result.promotionWarmupValidated !== true ||
+       !Number.isSafeInteger(result.promotionWarmupRequests) || result.promotionWarmupRequests <= 0)) {
+    reasons.push("promotion-warmup-not-symmetric-or-validated");
+  }
   if (typeof result.executionMode !== "string" || result.executionMode === "unverified") {
     reasons.push("execution-mode-unverified");
   } else if (result.lane === "source") {
@@ -90,7 +95,8 @@ export function groupPairsByVjExecutionPath(pairs) {
   const groups = new Map();
   for (const pair of pairs) {
     const pathKey = pair.vj
-      ? `${pair.vj.executionMode ?? "unverified"}:${pair.vj.cacheMode ?? "unverified"}`
+      ? `${pair.vj.executionMode ?? "unverified"}:${pair.vj.cacheMode ?? "unverified"}` +
+        (pair.vj.promotionWarmupRequired === true ? ":promoted" : ":ordinary")
       : "unclassified:unverified";
     const group = groups.get(pathKey) ?? [];
     group.push(pair);

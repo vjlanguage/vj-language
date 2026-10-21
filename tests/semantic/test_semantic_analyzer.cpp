@@ -1625,7 +1625,7 @@ static void check_selected_host_contracts(uint32_t module) {
     TEST_ASSERT(source_owner != nullptr, "Selected host family must have a source owner");
     for (const auto& contract : vj_compiler_host_contracts()) {
         const char* contract_owner = vj_compiler_host_source_owner(contract.module);
-        if (!contract.source_builtin || !contract_owner ||
+        if (contract.publication != VJCompilerHostPublication::SourceIntrinsic || !contract_owner ||
             strcmp(contract_owner, source_owner) != 0) continue;
         const Symbol* binding = symbol_table_lookup(analyzer->symbol_table, contract.name);
         TEST_ASSERT(binding && binding->kind == SYMBOL_FUNCTION && binding->type &&

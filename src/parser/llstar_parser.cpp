@@ -38,7 +38,6 @@ using enum ASTWorkflowControlKind;
 #include <cstdlib>
 #include <climits>
 #include <cstdint>
-#include <new>
 #include <utility>
 #include <vector>
 #include "vj/parser/llstar_rule_impl.hpp"
@@ -72,9 +71,6 @@ using vj::parser::llstar_parse_element_impl;
 using vj::parser::llstar_parse_with_rule_impl;
 using vj::parser::llstar_predict_alternative_impl;
 using vj::parser::llstar_try_alternative_impl;
-using vj::parser::dfa_cache_add_impl;
-using vj::parser::dfa_cache_create_impl;
-using vj::parser::dfa_cache_lookup_impl;
 using vj::parser::llstar_consume_impl;
 using vj::parser::llstar_clear_token_history_impl;
 using vj::parser::llstar_current_token_impl;
@@ -104,11 +100,6 @@ using vj::parser::ParseStateView;
 using vj::parser::ast_match_arm_impl;
 using vj::lexer::TokenType;
 using enum Precedence;
-
-struct DFACacheContext {
-    std::vector<DFACacheEntry> entries;
-    int capacity = 0;
-};
 
 // Temporary error context until we have proper ErrorContext
 struct ErrorContext {
@@ -146,7 +137,6 @@ struct ErrorContext {
     bool token_history_lazy;
     size_t memo_max_entries;
     size_t memo_decl_count;
-    DFACache* dfa_cache;
 #ifdef VJ_ENABLE_PARSER_STATS
     size_t memoization_hits;
     size_t memoization_misses;
@@ -156,8 +146,6 @@ struct ErrorContext {
     size_t rule_invocations;
     size_t dfa_predictions;
     size_t dfa_hits;
-    size_t dfa_cache_hits;
-    size_t dfa_cache_misses;
     size_t memo_clears;
     size_t token_history_allocs;
 #endif
@@ -199,7 +187,6 @@ static ErrorContext* error_context_create(Arena* arena) {
     ctx->token_history_lazy = true;
     ctx->memo_max_entries = 10000;
     ctx->memo_decl_count = 0;
-    ctx->dfa_cache = nullptr;
     return ctx;
 }
 
@@ -236,7 +223,6 @@ static void error_context_reset(ErrorContext* ctx) {
     ctx->token_history_lazy = true;
     ctx->memo_max_entries = 10000;
     ctx->memo_decl_count = 0;
-    ctx->dfa_cache = nullptr;
 }
 
 static ErrorContext* llstar_context(LLStarParser* parser) {
@@ -5872,7 +5858,7 @@ LLStarParser* llstar_parser_create_from_lexer_with_preprocessor_impl(Lexer* lexe
     state.set_errors(error_context_create(arena));
 
     // The grammar is immutable after construction; parser state, token
-    // storage, error context, and adaptive DFA cache remain parser-local.
+    // storage, error context, and memoization state remain parser-local.
     // Building the full grammar for every imported source module made graph
     // startup pay the same rule/first-set construction cost once per file.
     parser->grammar = vj_grammar_shared();
@@ -5884,11 +5870,6 @@ LLStarParser* llstar_parser_create_from_lexer_with_preprocessor_impl(Lexer* lexe
 
     // Initialize token history with lazy allocation (Phase 6.4.3)
     // Reduced from 32 to 16 - profiling shows most access is within 8 tokens
-
-    // Initialize DFA cache (Phase 6.4)
-    if (ErrorContext* context = llstar_context(parser)) {
-        context->dfa_cache = dfa_cache_create_impl(arena, 64);  // Cache up to 64 decision points
-    }
 
     // Memoization optimization (Phase 6.4.3)
     // Clear memo table every 100 declarations to limit memory growth
@@ -5905,10 +5886,6 @@ LLStarParser* llstar_parser_create_from_lexer_with_preprocessor_impl(Lexer* lexe
     // Phase 6.3: DFA statistics
     PARSER_STAT_SET(state.errors()->dfa_predictions, 0);
     PARSER_STAT_SET(state.errors()->dfa_hits, 0);
-
-    // Phase 6.4: DFA cache statistics
-    PARSER_STAT_SET(state.errors()->dfa_cache_hits, 0);
-    PARSER_STAT_SET(state.errors()->dfa_cache_misses, 0);
 
     // Phase 6.4.3: Memory optimization statistics
     PARSER_STAT_SET(state.errors()->memo_clears, 0);
@@ -8548,100 +8525,10 @@ void llstar_reset_impl(LLStarParser* parser) {
     // Reset DFA statistics (Phase 6.3/6.4)
     PARSER_STAT_SET(state.errors()->dfa_predictions, 0);
     PARSER_STAT_SET(state.errors()->dfa_hits, 0);
-    PARSER_STAT_SET(state.errors()->dfa_cache_hits, 0);
-    PARSER_STAT_SET(state.errors()->dfa_cache_misses, 0);
 
     // Reset memory optimization statistics (Phase 6.4.3)
     PARSER_STAT_SET(state.errors()->memo_clears, 0);
     PARSER_STAT_SET(state.errors()->token_history_allocs, 0);
-}
-
-// ============================================================================
-// DFA Cache Implementation (Phase 6.4)
-// ============================================================================
-
-DFACache* dfa_cache_create_impl(Arena* arena, int capacity) {
-    if (!arena || capacity <= 0) {
-        return nullptr;
-    }
-
-    DFACache* cache = static_cast<DFACache*>(arena_alloc(arena, sizeof(DFACache)));
-    if (!cache) {
-        return nullptr;
-    }
-
-    DFACacheContext* context = new (std::nothrow) DFACacheContext();
-    if (!context) {
-        return nullptr;
-    }
-
-    context->entries.reserve(static_cast<size_t>(capacity));
-    context->capacity = capacity;
-    cache->context = context;
-
-    return cache;
-}
-
-DFACacheEntry* dfa_cache_lookup_impl(DFACache* cache, int rule_id) {
-    if (!cache || rule_id < 0 || !cache->context) {
-        return nullptr;
-    }
-
-    // Linear search (small cache, fast enough)
-    for (DFACacheEntry& entry : cache->context->entries) {
-        if (entry.rule_id == rule_id) {
-            return &entry;
-        }
-    }
-
-    return nullptr;
-}
-
-bool dfa_cache_add_impl(DFACache* cache, int rule_id, int* ll1_table, int entry_count) {
-    if (!cache || rule_id < 0 || !ll1_table || entry_count <= 0 || !cache->context) {
-        return false;
-    }
-
-    // Check if already exists
-    DFACacheEntry* existing = dfa_cache_lookup_impl(cache, rule_id);
-    if (existing) {
-        // Update existing entry
-        existing->ll1_table = ll1_table;
-        existing->entry_count = entry_count;
-        existing->is_ll1 = true;
-        return true;
-    }
-
-    // Add new entry
-    if (cache->context->entries.size() >= static_cast<size_t>(cache->context->capacity)) {
-        return false;  // Cache full
-    }
-
-    cache->context->entries.push_back(DFACacheEntry{});
-    DFACacheEntry* entry = &cache->context->entries.back();
-    entry->rule_id = rule_id;
-    entry->ll1_table = ll1_table;
-    entry->entry_count = entry_count;
-    entry->is_ll1 = true;
-
-    return true;
-}
-
-void llstar_get_dfa_cache_stats_impl(LLStarParser* parser, size_t* hits, size_t* misses) {
-    if (!parser) {
-        if (hits) *hits = 0;
-        if (misses) *misses = 0;
-        return;
-    }
-
-#ifdef VJ_ENABLE_PARSER_STATS
-    ErrorContext const* context = llstar_context(parser);
-    if (hits) *hits = context->dfa_cache_hits;
-    if (misses) *misses = context->dfa_cache_misses;
-#else
-    if (hits) *hits = 0;
-    if (misses) *misses = 0;
-#endif
 }
 
 bool llstar_var_decl_saw_mut_impl(const LLStarParser* parser) {

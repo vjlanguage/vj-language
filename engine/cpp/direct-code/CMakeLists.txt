@@ -7,6 +7,11 @@ include(../cmake/DirectCodeOwner.cmake)
 # The maintained product needs executable memory and the component baseline
 # owner only. Historical continuation compilation is not part of this graph;
 # its source remains available to its separate owner and historical tests.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+    set(VJ_COMPONENT_BASELINE_SOURCE "${CMAKE_CURRENT_LIST_DIR}/../src/component_baseline_x86.cpp")
+else()
+    set(VJ_COMPONENT_BASELINE_SOURCE "${CMAKE_CURRENT_LIST_DIR}/../src/component_baseline_code.cpp")
+endif()
 vj_add_component_code_owner()
 if(VJ_DIRECT_TRAP_UNDEFINED)
     target_compile_options(vj_cpp_direct_code_memory PRIVATE -fsanitize=undefined -fsanitize-trap=undefined)

@@ -129,6 +129,10 @@ struct TypeParam {
     size_t name_length;
     Type* constraint;       // Optional type constraint
     Type* default_type;     // Optional default type
+    // Stable position within the declaring template.  Names are diagnostic
+    // text only; package consumers use this ordinal when reconstructing the
+    // ordered parameter environment (including unused/phantom parameters).
+    uint32_t ordinal;
 };
 
 /**
@@ -164,6 +168,9 @@ struct TypeFunction {
     bool is_variadic;       // Has variadic parameter?
     TypeParam* type_params; // Generic type parameters (NULL if not generic)
     size_t type_param_count;
+    // Declaration binders, in parameter order; never inferred from names or
+    // signature occurrences. The retained type generation owns these nodes.
+    Type** type_param_variables;
 };
 
 /**

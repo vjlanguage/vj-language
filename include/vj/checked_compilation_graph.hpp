@@ -3,6 +3,7 @@
 
 #include "vj/semantic_analyzer.hpp"
 #include "vj/module.hpp"
+#include "vj/semantic_body_store.hpp"
 #include <limits>
 #include <optional>
 #include <span>
@@ -171,10 +172,82 @@ public:
         std::unordered_map<const VJModule*, ModuleId> external_identities;
         identities.emplace(&root, 0);
         graph.nodes_.push_back({&root, nullptr, {}});
-
+        std::size_t dependency_budget = 1u << 20;
 
         for (size_t cursor = 0; cursor < graph.nodes_.size(); ++cursor) {
-            if (graph.nodes_[cursor].external_executable_owner) continue;
+            if (graph.nodes_[cursor].external_executable_owner) {
+                const auto* surface=graph.nodes_[cursor].definition_owner;
+                if (!surface || (surface->symbol_count && !surface->symbols)) {
+                    error="external export surface has no admitted symbol storage";return {};
+                }
+                const auto* store=surface->checked_body_store;
+                const auto* loader=static_cast<const VJModuleLoader*>(root.module_loader);
+                if (!store || !store->bindings || store->dependencies.size() > dependency_budget) {
+                    error="external owner has no bounded checked dependency table";return {};
+                }
+                dependency_budget -= store->dependencies.size();
+                std::unordered_set<std::string_view> dependency_paths;
+                for (const auto& dependency : store->dependencies) {
+                    const auto path=store->bindings->module_paths.find(dependency.module);
+                    const auto* owner=path==store->bindings->module_paths.end() || !loader || !loader->cache
+                        ? nullptr : module_cache_get(loader->cache,path->second.c_str());
+                    std::string generation, generation_error;
+                    if (!owner || !owner->resolved_path || path->second!=owner->resolved_path ||
+                        !dependency_paths.emplace(path->second).second ||
+                        (!module_is_authenticated_executable_owner(owner) && !module_is_body_complete_owner(owner)) ||
+                        !module_loader_checked_context_identity(loader,owner,generation,generation_error) ||
+                        generation!=dependency.generation) {
+                        error="external checked dependency lacks its canonical generation";return {};
+                    }
+                    if (owner==surface || external_identities.contains(owner) ||
+                        (owner->semantic_analyzer && identities.contains(owner->semantic_analyzer))) continue;
+                    if (graph.nodes_.size()>=std::numeric_limits<ModuleId>::max()) {
+                        error="compilation graph module identity space is exhausted";return {};
+                    }
+                    const bool external=module_is_authenticated_executable_owner(owner);
+                    const auto id=static_cast<ModuleId>(graph.nodes_.size());
+                    if (external) external_identities.emplace(owner,id);
+                    else identities.emplace(owner->semantic_analyzer,id);
+                    graph.nodes_.push_back({external?nullptr:owner->semantic_analyzer,owner,{},external});
+                }
+                for (std::size_t i=0; surface && i<surface->symbol_count; ++i) {
+                    const auto& exported=surface->symbols[i];
+                    const auto* binding=exported.is_function?exported.checked_binding:nullptr;
+                    const auto* owner=binding?binding->definition_owner:nullptr;
+                    if (!owner || owner==surface || external_identities.contains(owner)) continue;
+                    if (!module_is_authenticated_executable_owner(owner)) {
+                        error="external export lacks an authenticated defining module";return {};
+                    }
+                    if (graph.nodes_.size()>=std::numeric_limits<ModuleId>::max()) {
+                        error="compilation graph module identity space is exhausted";return {};
+                    }
+                    const auto id=static_cast<ModuleId>(graph.nodes_.size());
+                    external_identities.emplace(owner,id);
+                    graph.nodes_.push_back({nullptr,owner,{},true});
+                }
+                if (store && store->bindings && loader && loader->cache) {
+                    for (const auto& declaration:store->catalogue.declarations) {
+                        const auto path=store->bindings->module_paths.find(declaration.module);
+                        if (path==store->bindings->module_paths.end()) {
+                            error="package reference lacks its admitted module mapping";return {};
+                        }
+                        const auto* owner=module_cache_get(loader->cache,path->second.c_str());
+                        if (!owner || owner==surface || external_identities.contains(owner) ||
+                            (owner->semantic_analyzer && identities.contains(owner->semantic_analyzer))) continue;
+                        const bool external=module_is_authenticated_executable_owner(owner);
+                        if (!external && !module_is_body_complete_owner(owner)) continue;
+                        if (!owner->resolved_path || path->second!=owner->resolved_path ||
+                            graph.nodes_.size()>=std::numeric_limits<ModuleId>::max()) {
+                            error="package reference has an invalid canonical module owner";return {};
+                        }
+                        const auto id=static_cast<ModuleId>(graph.nodes_.size());
+                        if (external) external_identities.emplace(owner,id);
+                        else identities.emplace(owner->semantic_analyzer,id);
+                        graph.nodes_.push_back({external?nullptr:owner->semantic_analyzer,owner,{},external});
+                    }
+                }
+                continue;
+            }
             const auto* session = graph.nodes_[cursor].analyzer;
             // Package body materialization can publish an imported callable
             // before its static import edge is available to this graph. Pull

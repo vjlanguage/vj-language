@@ -8,7 +8,6 @@
 #include "vj/component_cost_profile.hpp"
 #include "vj/startup_trace_event.h"
 #include <chrono>
-#include <cstdlib>
 #include <string_view>
 
 namespace vj::engine::cpp {
@@ -17,21 +16,6 @@ namespace vj::engine::cpp {
 // only typed scheduler-era state; it deliberately does not expose an
 // activation, callback event, or legacy execution session.
 class ComponentJobRuntime final {
-    static ComponentExecutionTiers::PromotionPolicy promotion_policy_from_environment() noexcept {
-        const char* value = std::getenv("VJ_COMPONENT_TIER_POLICY");
-        if (!value || !*value || std::string_view(value) == "full")
-            return ComponentExecutionTiers::PromotionPolicy::Full;
-        if (std::string_view(value) == "typed-slot")
-            return ComponentExecutionTiers::PromotionPolicy::TypedSlot;
-        if (std::string_view(value) == "native-baseline")
-            return ComponentExecutionTiers::PromotionPolicy::NativeBaseline;
-        if (std::string_view(value) == "tiered-jit")
-            return ComponentExecutionTiers::PromotionPolicy::TieredJit;
-        if (std::string_view(value) == "trace")
-            return ComponentExecutionTiers::PromotionPolicy::TraceSpecialized;
-        return ComponentExecutionTiers::PromotionPolicy::Full;
-    }
-
     class StartupPhase final {
         using Clock = std::chrono::steady_clock;
         VjCppStartupTraceEventFn callback_;
@@ -123,11 +107,14 @@ class ComponentJobRuntime final {
     ComponentJobRuntime()=default;
 
 public:
-    // Product execution uses a generous instruction quantum so ordinary
-    // synchronous work runs in one turn, while callers and scheduler tests
-    // may still pass a smaller explicit quantum when they need fairness or
-    // deterministic suspension coverage.
-    static constexpr std::uint64_t product_quantum = 4096;
+    // Product execution amortizes scheduler-boundary bookkeeping over a
+    // meaningful batch of checked instructions.  The scheduler still yields
+    // at every explicit suspension and callers/tests may pass a smaller
+    // quantum when they need fairness or deterministic suspension coverage.
+    // The previous 4096-instruction product quantum turned a 10M-iteration
+    // ordinary loop into roughly 15K boundary turns; 65536 keeps cancellation
+    // boundaries explicit while removing that fixed dispatch tax.
+    static constexpr std::uint64_t product_quantum = 65536;
     ComponentJobRuntime(const ComponentJobRuntime&)=delete;
     ComponentJobRuntime& operator=(const ComponentJobRuntime&)=delete;
     ~ComponentJobRuntime(){
@@ -239,8 +226,7 @@ public:
             }
             if (aot && !packaged_code)return {};
         }
-        runtime->tiers_=ComponentExecutionTiers::create(runtime->program_,std::move(packaged_code),error,trace,trace_context,aot,
-            promotion_policy_from_environment());
+        runtime->tiers_=ComponentExecutionTiers::create(runtime->program_,std::move(packaged_code),error,trace,trace_context,aot);
         if(!runtime->tiers_)return {};
         try{
             StartupPhase phase(trace,trace_context,"cpp.component-runtime.operations");
@@ -255,7 +241,7 @@ public:
         try {
             auto profile=std::make_unique<ComponentCostProfile>();
             if(profile->enabled()) {
-                profile->bind(runtime->program_->source()->function_names());
+                profile->bind(runtime->program_->source()->function_names(),runtime->program_->source()->entry_function());
                 runtime->cost_profile_=std::move(profile);
             }
         } catch(const std::exception& exception) {

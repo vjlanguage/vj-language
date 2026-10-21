@@ -32,15 +32,16 @@ export func object() -> JsonValue {
     return JsonValue::Object([])
 }
 
-/// Read a typed JSON object field.
+/// Read the last matching typed JSON object field. Ordered fields are retained
+/// by parsing, key enumeration and serialization, including duplicate names.
 export func objectGet(value: JsonValue, key: string) -> JsonValue {
     match value {
         JsonValue::Object(fields) => {
-            mut index = 0
-            while index < fields.length {
+            mut index = fields.length
+            while index > 0 {
+                index = index - 1
                 let field = fields[index]
                 if field.key == key { return field.value }
-                index = index + 1
             }
             return JsonValue::Null
         },

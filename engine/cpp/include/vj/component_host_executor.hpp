@@ -91,6 +91,14 @@ class ComponentHostExecutor final : public ComponentInlineHost {
         std::shared_ptr<ConstructionRoots> roots)
         : program_(std::move(program)), heap_(std::move(heap)), references_(std::move(references)), roots_(std::move(roots)) {}
 public:
+    bool cancel_scope(const ComponentTaskStore::Scope& scope, std::string& error) override {
+        error.clear();
+        if (!idle(error)) return false;
+        return !filesystem_ || filesystem_->cancel_scope(scope, error);
+    }
+    void retire_scope(const ComponentTaskStore::Scope& scope) noexcept override {
+        if (filesystem_) filesystem_->retire_scope(scope);
+    }
     ComponentInlineHostResult try_execute_inline(
         std::uint32_t function, const VjCppScalarCfgInstruction& instruction,
         const CheckedFunctionTables& body, ComponentValueAccess& frame,
@@ -268,8 +276,10 @@ public:
             if (!text) return ComponentInlineHostResult::Failed;
             const auto& ranges = frame.layout()->ranges().values;
             if (instruction.result >= ranges.size() ||
-                !program_->shapes()->graph().identity(ranges[instruction.result].shape) ||
-                *program_->shapes()->graph().identity(ranges[instruction.result].shape) != json_->value_word()) {
+                (!program_->shapes()->graph().equivalent(ranges[instruction.result].shape,
+                                                         json_->value_word()-1) &&
+                 !program_->shapes()->graph().relocatable_equivalent(ranges[instruction.result].shape,
+                                                                      json_->value_word()-1))) {
                 error = "JSON parse result differs from its admitted JsonValue shape";
                 return ComponentInlineHostResult::Failed;
             }
@@ -404,11 +414,10 @@ public:
                 return 0u;
             };
             owner->database_=ComponentDatabaseService::bind(owner->heap_,owner->references_,owner->roots_,owner->tasks_,std::move(capabilities),
-                // HTTP coordination selects inline reads only when there is
-                // one active request. Other owners remain worker-only so a
-                // shared database service never serializes concurrent reads
-                // merely because it was constructed by the product host.
-                {anchor(VJCompilerHostType::DbDatabase),anchor(VJCompilerHostType::DbTransaction),anchor(VJCompilerHostType::DbSqlValue)},database_signatures,error,256,128*1024*1024,storage,ComponentDatabaseService::ReadDispatchPolicy::WorkerOnly);
+                // Asynchronous SQL always enters the native execution queue.
+                // Owner-thread drains publish checked Task results; request
+                // count and execution tier do not change that boundary.
+                {anchor(VJCompilerHostType::DbDatabase),anchor(VJCompilerHostType::DbTransaction),anchor(VJCompilerHostType::DbSqlValue)},database_signatures,error,256,128*1024*1024,storage);
             if(!owner->database_ || !owner->database_->set_wakeup(owner->wake_,error))return {};
             for(const auto& signature:database_signatures){const auto& binding=*owner->database_->binding(signature.identity);
                 owner->bindings_.emplace(binding_key(vj_db_host_module, static_cast<unsigned>(signature.identity)),Binding{binding.parameters,binding.task,vj_db_host_module,true});}
@@ -561,7 +570,7 @@ public:
         for (auto identity : {VJCompilerHostIdentity::FsExistsAsync, VJCompilerHostIdentity::FsIsFileAsync,
                 VJCompilerHostIdentity::FsIsDirectoryAsync, VJCompilerHostIdentity::FsCreateDirectoryAsync,
                 VJCompilerHostIdentity::FsWriteBytesAsync, VJCompilerHostIdentity::FsWriteBytesNewAsync,
-                VJCompilerHostIdentity::FsRemoveFileAsync}) {
+                VJCompilerHostIdentity::FsRemoveFileAsync, VJCompilerHostIdentity::FsCommitFileAsync}) {
             const auto ordinal = static_cast<std::uint32_t>(identity);
             const auto signature = source.host_signature({vj_fs_async_host_module, ordinal}); if (!signature) continue;
             const auto& type = graph.nodes()[*signature];
@@ -619,7 +628,7 @@ public:
                 if(type.kind!=IR_TYPE_FUNCTION || type.children.size()!=contract.arity+1){error="String host has an invalid admitted signature";return {};}
                 for(std::size_t i=1;i<type.children.size();++i)binding.parameters.push_back(*graph.identity(type.children[i]));
                 binding.result_word=*graph.identity(type.children[0]);
-            }else if(!contract.source_builtin){
+            }else if(contract.publication != VJCompilerHostPublication::SourceIntrinsic){
                 bool complete=true;for(const auto parameter:contract.parameters){const auto word=primitive_word(parameter);if(!word){complete=false;break;}binding.parameters.push_back(*word);}
                 const auto result=primitive_word(contract.result);if(!complete || !result)continue;binding.result_word=*result;
             }else continue;
@@ -841,13 +850,16 @@ private:
         const auto& graph = program_->shapes()->graph();
         const bool void_result=graph.nodes()[binding.result_word-1].kind==IR_TYPE_VOID;
         const bool result_matches=void_result?op->result==UINT32_MAX:
-            op->result<ranges.size() && graph.identity(ranges[op->result].shape)==binding.result_word;
+            op->result<ranges.size() &&
+                (graph.equivalent(ranges[op->result].shape,binding.result_word-1) ||
+                 graph.relocatable_equivalent(ranges[op->result].shape,binding.result_word-1));
         if(op->call_argument_count!=binding.parameters.size() || !result_matches){
             error="component host operand/result differs from its frozen exact signature";return false;
         }
         for (std::size_t i = 0; i < binding.parameters.size(); ++i) {
             const auto value = body.call_arguments[op->first_call_argument + i].value;
-            if (graph.identity(ranges[value].shape) != binding.parameters[i]) {
+            if (!graph.equivalent(ranges[value].shape,binding.parameters[i]-1) &&
+                !graph.relocatable_equivalent(ranges[value].shape,binding.parameters[i]-1)) {
                 error = "component host argument differs from its admitted shape"; return false;
             }
         }
@@ -1567,11 +1579,6 @@ public:
         error="job host completion has no owner-neutral synchronous handler for host ordinal " +
             std::to_string(op.host_function_ordinal);
         return false;
-    }
-    bool set_database_read_dispatch_policy(ComponentDatabaseService::ReadDispatchPolicy policy,
-        std::string& error) {
-        error.clear();
-        return !database_ || database_->set_read_dispatch_policy(policy,error);
     }
 public:
 

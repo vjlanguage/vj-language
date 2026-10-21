@@ -95,11 +95,10 @@ public:
 
     Lease acquire(std::string& error) const {
         error.clear();
-        std::shared_ptr<State> state;
-        {
-            std::lock_guard owner_lock(owner_mutex_);
-            state = current_;
-        }
+        // Select and register the lease under the publication lock so a
+        // replacement cannot retire the selected state between these steps.
+        std::lock_guard owner_lock(owner_mutex_);
+        auto state = current_;
         if (!state) {
             error = "no runtime generation has been published";
             return {};

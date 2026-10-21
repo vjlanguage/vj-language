@@ -14,6 +14,7 @@
 #include "vj/semantic_analyzer.hpp"
 #include "vj/type_checker.hpp"
 #include "vj/semantic/call_candidate.hpp"
+#include "vj/checked_function_parameters.hpp"
 #include "vj/module.hpp"
 #include "vj/ast.hpp"
 using enum ASTDeclType;
@@ -957,6 +958,7 @@ TEST(candidate_probe_infers_generic_without_diagnostics) {
     parameter.name_length = 1;
     Type* params[] = {variable};
     Type* signature = type_function_generic(&types, &parameter, 1, params, 1, variable, false);
+    ASSERT(vj::semantic::bind_function_parameter_variables(types, *signature, {&variable, 1}));
     vj::semantic::CallCandidateArgument arguments[] = {{.type = type_int(&types)}};
     auto inferred = vj::semantic::probe_call_candidate(&checker, signature, arguments);
     ASSERT(inferred.status == vj::semantic::CallCandidateStatus::Applicable);
@@ -967,6 +969,68 @@ TEST(candidate_probe_infers_generic_without_diagnostics) {
     ASSERT(rejected.status == vj::semantic::CallCandidateStatus::Inapplicable);
     ASSERT_EQ(type_checker_error_count(&checker), 0);
     ASSERT(type_equal(type_function_param(signature, 0), variable));
+    type_checker_destroy(&checker);
+    arena_destroy_contents(&arena);
+    return true;
+}
+
+TEST(candidate_probe_instantiates_dependent_parameters) {
+    Arena arena;
+    arena_init(&arena, 8192);
+    TypeContext types{};
+    ASSERT(type_context_init(&types, &arena));
+    TypeChecker checker{};
+    ASSERT(type_checker_init(&checker, &types, nullptr, &arena));
+    Type* variables[] = {type_var_new(&types, "A"), type_var_new(&types, "B")};
+    TypeParam parameters[2]{};
+    parameters[0].name = "A"; parameters[0].name_length = 1;
+    parameters[1].name = "B"; parameters[1].name_length = 1;
+    parameters[1].constraint = variables[0];
+    Type* values[] = {variables[1]};
+    auto* signature = type_function_generic(&types, parameters, 2, values, 1, variables[1], false);
+    ASSERT(vj::semantic::bind_function_parameter_variables(types, *signature, variables));
+    vj::semantic::CallCandidateArgument text[] = {{.type = type_string(&types)}};
+    Type* valid[] = {type_string(&types), type_string(&types)};
+    Type* invalid[] = {type_int(&types), type_string(&types)};
+    ASSERT(vj::semantic::probe_call_candidate(&checker, signature, text, valid).status ==
+           vj::semantic::CallCandidateStatus::Applicable);
+    ASSERT(vj::semantic::probe_call_candidate(&checker, signature, text, invalid).status ==
+           vj::semantic::CallCandidateStatus::Inapplicable);
+    ASSERT(signature->as.function.type_params[1].constraint == variables[0]);
+
+    parameters[1].constraint = nullptr;
+    parameters[1].default_type = variables[0];
+    auto* defaults = type_function_generic(&types, parameters, 2, nullptr, 0, variables[1], false);
+    ASSERT(vj::semantic::bind_function_parameter_variables(types, *defaults, variables));
+    Type* explicit_first[] = {type_string(&types)};
+    auto completed = vj::semantic::probe_call_candidate(&checker, defaults, {}, explicit_first);
+    ASSERT(completed.status == vj::semantic::CallCandidateStatus::Applicable);
+    ASSERT(type_equal(type_function_return(completed.signature), type_string(&types)));
+    ASSERT(completed.generic_argument_count == 2);
+    ASSERT(type_equal(completed.generic_arguments[1], type_string(&types)));
+    ASSERT(defaults->as.function.type_params[1].default_type == variables[0]);
+
+    // A caller variable with the same spelling retains its separate owner.
+    Type* caller = type_var_new(&types, "A");
+    Type* caller_argument[] = {caller};
+    completed = vj::semantic::probe_call_candidate(&checker, defaults, {}, caller_argument);
+    ASSERT(completed.status == vj::semantic::CallCandidateStatus::Applicable);
+    ASSERT(type_function_return(completed.signature) == caller);
+
+    parameters[0].default_type = variables[1];
+    auto* cyclic = type_function_generic(&types, parameters, 2, nullptr, 0, variables[1], false);
+    ASSERT(vj::semantic::bind_function_parameter_variables(types, *cyclic, variables));
+    ASSERT(vj::semantic::probe_call_candidate(&checker, cyclic, {}).status ==
+           vj::semantic::CallCandidateStatus::Inapplicable);
+    parameters[0].default_type = nullptr;
+    parameters[1].default_type = nullptr;
+    parameters[1].constraint = type_error(&types);
+    auto* erroneous = type_function_generic(&types, parameters, 2, values, 1, variables[1], false);
+    ASSERT(vj::semantic::bind_function_parameter_variables(types, *erroneous, variables));
+    ASSERT(vj::semantic::probe_call_candidate(&checker, erroneous, text, valid).status ==
+           vj::semantic::CallCandidateStatus::Inapplicable);
+    ASSERT(!type_satisfies_constraint(&types, type_int(&types), type_error(&types)));
+    ASSERT_EQ(type_checker_error_count(&checker), 0);
     type_checker_destroy(&checker);
     arena_destroy_contents(&arena);
     return true;
@@ -1067,6 +1131,7 @@ static void run_lambda_first_class_tests(void) {
     RUN_TEST(overload_selection_accepts_contextual_array_as_any);
     RUN_TEST(candidate_selection_keeps_ambiguity_and_context);
     RUN_TEST(candidate_probe_infers_generic_without_diagnostics);
+    RUN_TEST(candidate_probe_instantiates_dependent_parameters);
     RUN_TEST(candidate_probe_preserves_contextual_callback);
     RUN_TEST(checked_parameter_identity_matches_body_and_clone_clears_it);
     RUN_TEST(checked_nested_lambda_retains_outer_binding_identity);

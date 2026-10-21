@@ -2,6 +2,7 @@
 #define VJ_TYPE_IMPL_HPP
 
 #include "vj/type.hpp"
+#include "vj/checked_parameter_environment.hpp"
 #include <span>
 
 namespace vj::semantic {
@@ -32,7 +33,6 @@ Type* type_alias(TypeContext*, const char*, size_t, Type*, TypeParam*, size_t);
 Type* type_alias_resolve(Type*);
 TypeSubstitution* type_substitution_create(TypeContext*, const char**, size_t*, Type**, size_t);
 Type* type_substitution_lookup(const TypeSubstitution*, const char*, size_t);
-Type* type_instantiate(TypeContext*, Type*, Type**, size_t);
 Type* type_instantiate(TypeContext*, Type*, std::span<Type* const>);
 bool type_instantiation_cache_init(TypeContext*); void type_instantiation_cache_clear(TypeContext*);
 void type_instantiation_cache_stats(TypeContext*, size_t*, size_t*);

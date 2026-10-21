@@ -1,4 +1,5 @@
 #include "vj/checked_source_program.hpp"
+#include "vj/checked_source_construction.hpp"
 #include "vj/module.hpp"
 #include "vj/package_compilation.hpp"
 #include "vj/checked_program_artifact_file.hpp"
@@ -21,63 +22,21 @@ namespace {
 std::optional<vj::engine::cpp::CheckedPackageId> package_identity(
     std::string_view source_path, std::string& error,
     const vj::PackageTypedProduct* typed_product = nullptr) {
-    vj::engine::cpp::CheckedPackageId id{};
-    if (typed_product) {
-        if (!typed_product->sealed()) {
-            error = "checked package identity requires a sealed typed product";
-            return std::nullopt;
-        }
-        std::copy(typed_product->identity().begin(), typed_product->identity().end(),
-                  id.digest.begin());
-        return id;
-    }
-    crypto_hash_sha256_state state{};
-    crypto_hash_sha256_init(&state);
-    static constexpr char prefix[] = "vj-checked-package/path/v1";
-    crypto_hash_sha256_update(&state,
-        reinterpret_cast<const unsigned char*>(prefix), sizeof(prefix) - 1);
-    crypto_hash_sha256_update(&state,
-        reinterpret_cast<const unsigned char*>(source_path.data()), source_path.size());
-    crypto_hash_sha256_final(&state, id.digest.data());
-    if (source_path.empty()) {
-        error = "checked package publication requires a canonical source identity";
+    if (!typed_product || !typed_product->sealed() || typed_product->packages().empty()) {
+        error = "checked publication requires a sealed manifest-owned typed closure";
         return std::nullopt;
     }
+    const auto modules = typed_product->modules();
+    const auto entry = std::find_if(modules.begin(), modules.end(), [&](const auto& module) {
+        return !module.external && module.canonical_path == source_path;
+    });
+    if (entry == modules.end() || entry->package_index >= typed_product->packages().size()) {
+        error = "checked publication entry has no semantic package membership";
+        return std::nullopt;
+    }
+    vj::engine::cpp::CheckedPackageId id{};
+    id.digest = typed_product->packages()[entry->package_index].identity;
     return id;
-}
-
-std::shared_ptr<const vj::engine::cpp::CheckedLinkedProgramMetadata> make_single_package_metadata(
-    const vj::engine::cpp::CheckedSourceProgram& program, std::string_view source_path,
-    std::string& error, const vj::PackageTypedProduct* typed_product = nullptr) {
-    using namespace vj::engine::cpp;
-    const auto package = package_identity(source_path, error, typed_product);
-    if (!package) return {};
-    auto metadata = std::make_shared<CheckedLinkedProgramMetadata>();
-    if (!metadata->add_package(*package, error)) return {};
-    const auto functions = program.functions();
-    const auto signatures = program.function_signature_indices();
-    for (std::size_t index = 0; index < functions.size(); ++index) {
-        if (!metadata->add_body(CheckedFunctionId{*package, index}, error)) return {};
-    }
-    for (std::size_t caller = 0; caller < functions.size(); ++caller) {
-        const auto& function = functions[caller];
-        for (std::size_t instruction = 0; instruction < function.instructions.size(); ++instruction) {
-            const auto& operation = function.instructions[instruction];
-            if (operation.opcode != VJ_CPP_OPCODE_CALL_DIRECT) continue;
-            if (operation.target_function >= functions.size() ||
-                operation.target_function >= signatures.size() || signatures[operation.target_function] == 0) {
-                error = "checked package publication found an invalid direct-call target";
-                return {};
-            }
-            if (!metadata->add_relocation(CheckedFunctionRelocation{
-                    CheckedFunctionId{*package, static_cast<std::uint64_t>(caller)},
-                    CheckedFunctionId{*package, static_cast<std::uint64_t>(operation.target_function)},
-                    static_cast<std::uint32_t>(instruction), signatures[operation.target_function],
-                    operation.call_argument_count,
-                    functions[operation.target_function].descriptor.asynchronous != 0}, error)) return {};
-        }
-    }
-    return metadata;
 }
 
 void startup_trace_counter(void*, const char* metric, unsigned long long value) {
@@ -87,15 +46,11 @@ void startup_trace_counter(void*, const char* metric, unsigned long long value) 
 struct PublishedDependency final {
     std::shared_ptr<const vj::engine::cpp::CheckedSourceProgram> program;
     std::shared_ptr<const vj::engine::cpp::CheckedLinkedProgramMetadata> metadata;
+    std::shared_ptr<const vj::engine::cpp::CheckedLinkedProgram> closure;
+    std::array<std::uint8_t,32> storage_generation;
 };
 
 std::string discover_standard_dependency_artifact(const char* executable_path) {
-    // An explicitly selected application owner is allowed to occupy the same
-    // single external-package slot as the installed aggregate while the
-    // multi-owner linker is being migrated. It is never auto-discovered and
-    // remains available even when installed-package discovery is disabled.
-    if (const char* application = std::getenv("VJ_APPLICATION_BYTECODE_AGGREGATE");
-        application && *application) return application;
     // Focused compiler/runtime contract checks can opt out of installed
     // packages to exercise source ownership deliberately. This is a
     // diagnostic boundary, never a product or benchmark mode.
@@ -130,92 +85,331 @@ std::string discover_standard_dependency_artifact(const char* executable_path) {
     return {};
 }
 
-std::shared_ptr<const vj::engine::cpp::CheckedLinkedProgramMetadata> make_linked_metadata(
-    const vj::engine::cpp::CheckedSourceProgram& program, std::string_view source_path,
-    const PublishedDependency& dependency, std::string& error,
-    const vj::PackageTypedProduct* typed_product = nullptr) {
+// Provider paths are capabilities established by semantic graph admission.
+// Discovery bootstraps sessions with no executable graph owner; it cannot
+// override an explicitly authenticated application or dependency provider.
+std::optional<PublishedDependency> load_graph_dependencies(
+    const vj::semantic::CheckedCompilationGraph& graph,
+    const char* executable_path, std::string& error,
+    VjCppStartupTraceEventFn trace = nullptr, void* trace_context = nullptr) {
     using namespace vj::engine::cpp;
-    const auto package = package_identity(source_path, error, typed_product);
-    if (!package || !dependency.metadata || dependency.program->package_sources().empty()) return {};
-    auto metadata = std::make_shared<CheckedLinkedProgramMetadata>();
-    if (!metadata->add_package(*package, error)) return {};
-    for (const auto& owner : dependency.program->package_sources())
-        if (!metadata->add_package(owner.identity, error)) return {};
-    const auto functions = program.functions();
-    const auto signatures = program.function_signature_indices();
-    // The product compiler publishes the application package first.  Record
-    // that ownership explicitly; runtime publication must not infer it from
-    // vector order or silently rewrite authenticated metadata.
-    metadata->set_primary_package(*package, static_cast<std::uint32_t>(functions.size()));
-    for (std::size_t index = 0; index < functions.size(); ++index)
-        if (!metadata->add_body(CheckedFunctionId{*package, index}, error)) return {};
-    for (const auto& body : dependency.metadata->bodies())
-        if (!metadata->add_body(body, error)) return {};
-    for (std::size_t caller = 0; caller < functions.size(); ++caller) {
-        for (std::size_t instruction = 0; instruction < functions[caller].instructions.size(); ++instruction) {
-            const auto& operation = functions[caller].instructions[instruction];
-            if (operation.opcode != VJ_CPP_OPCODE_CALL_DIRECT) continue;
-            const auto target = operation.target_function;
-            CheckedFunctionId target_id{};
-            if (target < functions.size()) {
-                if (target >= signatures.size() || signatures[target] == 0) {
-                    error = "checked package publication found an invalid direct-call target"; return {};
-                }
-                target_id = CheckedFunctionId{*package, target};
-            } else {
-                if (target < CheckedExecutionInstances::external_function_base) {
-                    error = "checked package publication found an invalid external direct-call target"; return {};
-                }
-                const auto dependency_index = target - CheckedExecutionInstances::external_function_base;
-                std::size_t base = 0;
-                const CheckedSourceProgram::PackageSource* target_owner = nullptr;
-                std::size_t local_index = 0;
-                for (const auto& owner : dependency.program->package_sources()) {
-                    const auto count = owner.program ? owner.program->functions().size() : 0;
-                    if (dependency_index < base + count) {
-                        target_owner = &owner;
-                        local_index = dependency_index - base;
-                        break;
-                    }
-                    base += count;
-                }
-                if (!target_owner || !target_owner->program) {
-                    error = "checked package publication found an invalid external direct-call target"; return {};
-                }
-                target_id = CheckedFunctionId{target_owner->identity, local_index};
-            }
-            const auto target_signature = target_id.package == *package
-                ? signatures[target_id.symbol]
-                : [&]() -> std::uint32_t {
-                    for (const auto& owner : dependency.program->package_sources())
-                        if (owner.identity == target_id.package && owner.program &&
-                            target_id.symbol < owner.program->function_signature_indices().size())
-                            return owner.program->function_signature_indices()[target_id.symbol];
-                    return 0;
-                }();
-            const auto target_async = target_id.package == *package
-                ? functions[target_id.symbol].descriptor.asynchronous != 0
-                : [&]() -> bool {
-                    for (const auto& owner : dependency.program->package_sources())
-                        if (owner.identity == target_id.package && owner.program &&
-                            target_id.symbol < owner.program->functions().size())
-                            return owner.program->functions()[target_id.symbol].descriptor.asynchronous != 0;
-                    return false;
-                }();
-            if (target_signature == 0) {
-                error = "checked package publication found an invalid external function signature"; return {};
-            }
-            if (!metadata->add_relocation(CheckedFunctionRelocation{
-                    CheckedFunctionId{*package, caller}, target_id,
-                    static_cast<std::uint32_t>(instruction),
-                    target_signature,
-                    operation.call_argument_count,
-                    target_async}, error)) return {};
+    struct ProviderPath final {
+        std::string path;
+        std::optional<vj::checked_artifact_format::FileFingerprint> fingerprint;
+    };
+    std::vector<ProviderPath> paths;
+    for (const auto& node : graph.nodes()) {
+        if (!node.external_executable_owner) continue;
+        const auto* owner = node.definition_owner;
+        if (!module_is_authenticated_executable_owner(owner)) {
+            error = "checked graph executable provider has no authenticated owner"; return {};
+        }
+        if (owner->semantic_pack_owner_fingerprint.size < 88) {
+            error = "checked graph executable provider has no admitted file identity"; return {};
+        }
+        paths.push_back({owner->semantic_pack_owner_path, owner->semantic_pack_owner_fingerprint});
+    }
+    const bool has_standard_import = std::any_of(graph.nodes().begin(), graph.nodes().end(),
+        [](const auto& node) {
+            return std::any_of(node.imports.begin(), node.imports.end(), [](const auto& edge) {
+                if (!edge.declaration) return false;
+                std::size_t length = 0;
+                const auto* spelling = semantic_static_module_specifier(*edge.declaration, length);
+                // These are admitted static edges in the reserved standard
+                // namespace, never module display names or file basenames.
+                return spelling && std::string_view(spelling, length).starts_with("std.");
+            });
+        });
+    if (paths.empty() && has_standard_import) {
+        auto discovered = discover_standard_dependency_artifact(executable_path);
+        if (!discovered.empty()) paths.push_back({std::move(discovered), std::nullopt});
+    }
+    if (paths.empty()) return {};
+    for (auto& path : paths) {
+        std::error_code filesystem_error;
+        const auto canonical = std::filesystem::canonical(path.path, filesystem_error);
+        if (filesystem_error) {
+            error = "cannot resolve checked graph executable provider: " + path.path; return {};
+        }
+        path.path = canonical.string();
+    }
+    std::sort(paths.begin(), paths.end(), [](const auto& a, const auto& b) { return a.path < b.path; });
+    for (std::size_t index = 1; index < paths.size(); ++index)
+        if (paths[index - 1].path == paths[index].path &&
+            paths[index - 1].fingerprint != paths[index].fingerprint) {
+            error = "checked graph executable provider has conflicting admitted file identities"; return {};
+        }
+    paths.erase(std::unique(paths.begin(), paths.end(),
+        [](const auto& a, const auto& b) { return a.path == b.path; }), paths.end());
+    StartupPhaseTimer producer_phase(trace, trace_context,
+        "cpp.lowering.dependencies.producer-identity");
+    CheckedProgramArtifact::Digest producer{};
+    if (!checked_artifact_producer_identity(executable_path, producer, error)) return {};
+    producer_phase.finish();
+    std::vector<CheckedStorageUnit::Owner> units;
+    std::optional<CheckedPackageId> primary;
+    std::optional<CheckedSourceProgram::ExecutionOrder> execution_order;
+    std::vector<CheckedModuleInitialization> graph_rows;
+    std::optional<CheckedModuleOwner> initialization_root;
+    crypto_hash_sha256_state hash{}; crypto_hash_sha256_init(&hash);
+    constexpr char domain[] = "VJ complete graph provider composition v1";
+    crypto_hash_sha256_update(&hash, reinterpret_cast<const unsigned char*>(domain), sizeof(domain));
+    for (const auto& path : paths) {
+        StartupPhaseTimer read_phase(trace, trace_context,
+            "cpp.lowering.dependencies.read-artifact");
+        auto loaded = read_checked_artifact_file(path.path.c_str(), producer, {}, error, nullptr, nullptr, nullptr,
+            path.fingerprint ? &*path.fingerprint : nullptr);
+        if (!loaded || !loaded->program || !loaded->linked_metadata || !loaded->program->storage_unit_catalog()) {
+            if (error.empty()) error = "checked graph executable provider has no canonical construction units";
+            return {};
+        }
+        const auto& bodies=loaded->linked_metadata->body_order();
+        const auto entry=loaded->program->entry_function();
+        if (entry>=bodies.size()) {error="checked provider has no logical program entry";return {};}
+        if (!primary) {
+            primary=loaded->linked_metadata->primary_package();
+            execution_order=CheckedSourceProgram::ExecutionOrder{bodies[entry],{}};
+        }
+        const auto& binding=loaded->program->module_initialization();
+        if (!binding) {error="ordinary checked provider has no admitted module graph";return {};}
+        if (!initialization_root) initialization_root=binding->root();
+        graph_rows.insert(graph_rows.end(),binding->graph().modules().begin(),binding->graph().modules().end());
+        const auto& catalog = *loaded->program->storage_unit_catalog();
+        units.insert(units.end(), catalog.begin(), catalog.end());
+        crypto_hash_sha256_update(&hash, loaded->storage_generation.data(), loaded->storage_generation.size());
+        read_phase.finish();
+    }
+    CheckedLinkedProgramMetadata graph_metadata;
+    std::vector<CheckedInitializerOwner> initializer_authority;
+    std::map<std::array<std::uint8_t,32>,CheckedStorageUnit::Owner> unique_units;
+    for (const auto& unit:units) {
+        const auto [found,inserted]=unique_units.emplace(unit->identity().digest,unit);
+        if (!inserted) {
+            if (!found->second->same_generation(*unit)) {error="provider units have conflicting generations";return {};}
+            continue;
+        }
+        if (!unit->module_owner()) {error="provider unit has no module witness";return {};}
+        for (const auto& id:unit->identities()) {
+            if (!graph_metadata.contains_package(id.package) && !graph_metadata.add_package(id.package,error)) return {};
+            if (!graph_metadata.add_body(id,error)) return {};
+        }
+        for (const auto row:unit->tables().initializers_) {
+            if (row>=unit->identities().size()) {error="provider initializer has no exact unit owner";return {};}
+            initializer_authority.push_back({unit->identities()[row],*unit->module_owner()});
         }
     }
-    for (const auto& relocation : dependency.metadata->relocations())
-        if (!metadata->add_relocation(relocation, error)) return {};
+    for (const auto& row:graph_rows) {
+        if (!graph_metadata.contains_package(row.owner.package) && !graph_metadata.add_package(row.owner.package,error)) return {};
+        if (!graph_metadata.add_module_owner(row.owner,error)) return {};
+    }
+    auto admitted_graph=CheckedModuleInitializationGraph::admit(graph_rows,initializer_authority,graph_metadata,error);
+    if (!admitted_graph) return {};
+    auto schedule=admitted_graph->schedule(*initialization_root,error);
+    if (!schedule) return {};
+    execution_order->initializers=std::move(*schedule);
+    auto program = CheckedStorageUnit::link(units,error,primary,&*execution_order,&*admitted_graph,&*initialization_root);
+    if (!program) return {};
+    StartupPhaseTimer freeze_phase(trace, trace_context,
+        "cpp.lowering.dependencies.freeze-component");
+    auto component = CheckedComponentProgram::freeze(program, 16 * 1024 * 1024, error);
+    if (!component) return {};
+    freeze_phase.finish();
+    // This digest identifies the composed compiler placement only. Equal-unit
+    // ownership is established by the common linker, never by this digest.
+    CheckedProgramArtifact::Digest generation{}; crypto_hash_sha256_final(&hash, generation.data());
+    return PublishedDependency{program, program->linked_metadata(), component->linked_program(), generation};
+}
+
+std::shared_ptr<const vj::engine::cpp::CheckedLinkedProgramMetadata> make_storage_metadata(
+    std::span<const std::shared_ptr<vj::engine::cpp::CheckedSourceProgram>> sources,
+    const vj::engine::cpp::CheckedPackageId& primary,
+    const PublishedDependency* dependency, std::string& error, bool complete = true) {
+    using namespace vj::engine::cpp;
+    auto metadata=std::make_shared<CheckedLinkedProgramMetadata>();
+    struct Shape {std::uint32_t signature;bool asynchronous;};
+    std::unordered_map<CheckedFunctionId,Shape,CheckedFunctionIdHash> shapes;
+    const auto append=[&](const CheckedSourceProgram& source,
+                          const std::vector<CheckedFunctionId>& ids) {
+        if (ids.size()!=source.functions().size()) {error="source storage lacks exact body identities";return false;}
+        for (std::size_t i=0;i<ids.size();++i) {
+            const auto& id=ids[i];
+            if (!metadata->contains_package(id.package) && !metadata->add_package(id.package,error)) return false;
+            if (!metadata->add_body(id,error) ||
+                !shapes.emplace(id,Shape{source.function_signature_indices()[i],
+                    source.functions()[i].descriptor.asynchronous!=0}).second) return false;
+        }
+        return true;
+    };
+    for (const auto& source:sources) {
+        const auto ids=source->semantic_function_identities();
+        if (!append(*source,std::vector<CheckedFunctionId>(ids.begin(),ids.end()))) return {};
+        if (!source->module_owner() || !metadata->add_module_owner(*source->module_owner(),error)) {
+            if (error.empty()) error="ordinary source storage has no sealed module owner";
+            return {};
+        }
+        for (const auto& item:source->semantic_function_exports()) if (!metadata->add_export(item,error)) return {};
+    }
+    if (dependency) {
+        if (!append(*dependency->program,dependency->metadata->body_order())) return {};
+        for (const auto& package:dependency->metadata->packages())
+            if (!metadata->contains_package(package) && !metadata->add_package(package,error)) return {};
+        for (const auto& owner:dependency->metadata->module_owners())
+            if (!metadata->add_module_owner(owner,error)) return {};
+        for (const auto& item:dependency->metadata->exports()) if (!metadata->add_export(item,error)) return {};
+    }
+    metadata->set_primary_package(primary,static_cast<std::uint32_t>(std::count_if(
+        metadata->body_order().begin(),metadata->body_order().end(),[&](const auto& id){return id.package==primary;})));
+    for (const auto& source:sources) {
+        const auto ids=source->semantic_function_identities();const auto functions=source->functions();
+        for (std::uint32_t caller=0;caller<functions.size();++caller)
+            for (std::uint32_t index=0;index<functions[caller].instructions.size();++index) {
+                const auto& op=functions[caller].instructions[index];
+                if (op.opcode!=VJ_CPP_OPCODE_CALL_DIRECT && op.opcode!=VJ_CPP_OPCODE_FUNCTION_ID) continue;
+                const auto target=op.target_function<ids.size()?std::optional{ids[op.target_function]}
+                    :source->external_function_identity(op.target_function);
+                // A local layout retains its symbolic external targets; complete
+                // closure metadata authenticates those target signatures below.
+                if (!target) {error="source storage reference lacks its exact logical owner";return {};}
+                const auto shape=shapes.find(*target);
+                if (shape==shapes.end()) {
+                    if (!complete) continue;
+                    error="source closure reference has no admitted target";return {};
+                }
+                if (!metadata->add_relocation({ids[caller],*target,index,shape->second.signature,
+                    op.call_argument_count,shape->second.asynchronous,
+                    op.opcode==VJ_CPP_OPCODE_FUNCTION_ID?CheckedFunctionReferenceKind::FunctionValue:
+                        CheckedFunctionReferenceKind::DirectCall},error)) return {};
+            }
+    }
+    if (dependency) for (const auto& r:dependency->metadata->relocations())
+        if (!metadata->add_relocation(r,error)) return {};
     return metadata;
+}
+
+bool trace_construction_function(const vj::PackageTypedProduct& product,
+    const vj::engine::cpp::CheckedSourceProgram::SourceFunctionOrigin& origin,
+    const vj::engine::cpp::CheckedFunctionId& id, std::size_t index,
+    VjCppStartupTraceEventFn trace, void* context, std::string& error) {
+    if (!trace) return true;
+    const auto* record=product.declaration(origin.declaration);
+    if (!record || record->module_index>=product.modules().size() ||
+        record->package_index>=product.packages().size() ||
+        id.package.digest!=product.packages()[record->package_index].identity) {
+        error="semantic function trace lacks admitted declaration provenance";return false;
+    }
+    const auto& package=product.packages()[record->package_index];
+    const auto owner=std::string("cpp.semantic-function.owner.")+std::to_string(index)+"."+
+        package.identity_hex+"."+std::to_string(id.symbol)+"."+std::to_string(static_cast<unsigned>(origin.kind));
+    trace(context,owner.c_str(),0);
+    const auto& declaration=*origin.declaration;
+    std::string_view name;
+    if (declaration.type==ASTDeclType::DECL_FUNCTION)
+        name={declaration.as.func.name,declaration.as.func.name_length};
+    else if (declaration.type==ASTDeclType::DECL_VARIABLE)
+        name={declaration.as.var.name,declaration.as.var.name_length};
+    const auto encode=[](std::string_view bytes) {
+        constexpr char hex[]="0123456789abcdef";
+        std::string result;result.reserve(bytes.size()*2);
+        for (const unsigned char byte:bytes) {result+=hex[byte>>4];result+=hex[byte&15];}
+        return result;
+    };
+    const auto provenance=std::string("cpp.semantic-function.declaration.")+std::to_string(index)+"."+
+        encode(product.modules()[record->module_index].canonical_path)+"."+
+        std::to_string(declaration.location.offset)+"."+encode(name);
+    trace(context,provenance.c_str(),0);return true;
+}
+
+bool bind_source_semantic_functions(
+    vj::engine::cpp::CheckedSourceProgram& program,
+    const vj::semantic::CheckedCompilationGraph& graph,
+    const vj::PackageTypedProduct* product, std::string& error,
+    VjCppStartupTraceEventFn trace, void* trace_context, std::size_t trace_offset) {
+    using namespace vj::engine::cpp;
+    if (!product || !product->sealed() || product->packages().empty()) {
+        error = "source function publication requires its sealed semantic package catalog"; return false;
+    }
+    const auto modules = product->modules();
+    const auto origins = program.source_function_origins();
+    if (origins.size() != program.functions().size()) {
+        error = "source function publication has an incomplete declaration provenance table"; return false;
+    }
+    CheckedFunctionConstruction construction(program.checked_types());
+    std::vector<CheckedFunctionConstruction::Digest> construction_keys;
+    construction_keys.reserve(origins.size());
+    std::vector<CheckedFunctionId> identities;
+    identities.reserve(origins.size());
+    for (const auto& origin : origins) {
+        const auto* declaration = product->declaration(origin.declaration);
+        if (!declaration || !checked_construction_declaration(graph,*product,*declaration,error)) return false;
+        const auto package_index = declaration->package_index;
+        CheckedPackageId package{};
+        package.digest = product->packages()[package_index].identity;
+        const CheckedFunctionConstruction::Digest* parent=nullptr;
+        if (origin.parent_instance!=UINT32_MAX) {
+            if (origin.kind!=CheckedSourceProgram::SourceFunctionOrigin::Kind::Lambda ||
+                origin.parent_instance>=construction_keys.size() ||
+                origins[origin.parent_instance].kind!=CheckedSourceProgram::SourceFunctionOrigin::Kind::Instance ||
+                origins[origin.parent_instance].declaration!=origin.declaration) {
+                error="source lambda construction has no exact enclosing instance";return false;
+            }
+            parent=&construction_keys[origin.parent_instance];
+        }
+        const auto key=construction.function_key(origin,declaration->identity,parent,error);
+        if (!key) return false;
+        CheckedFunctionId id{package,0};
+        for (std::size_t byte=0;byte<8;++byte) id.symbol|=std::uint64_t((*key)[byte])<<(byte*8);
+        identities.push_back(id);construction_keys.push_back(*key);
+    }
+    std::vector<CheckedFunctionExport> exports;
+    std::unordered_map<std::size_t, std::string> module_contexts;
+    for (std::size_t index = 0; index < origins.size(); ++index) {
+        const auto& origin = origins[index];
+        const auto* symbol = origin.definition;
+        if (origin.kind != CheckedSourceProgram::SourceFunctionOrigin::Kind::Instance || !symbol ||
+            origin.declaration->type != ASTDeclType::DECL_FUNCTION ||
+            (origin.parameterized || origin.declaration->as.func.type_param_count)) continue;
+        const auto module_index = product->declaration(origin.declaration)->module_index;
+        const auto& module = modules[module_index];
+        auto [source, inserted] = module_contexts.try_emplace(module_index);
+        if (inserted) source->second=module.checked_context_identity;
+        const char* name = symbol->link_name && symbol->link_name[0] ? symbol->link_name : symbol->name;
+        if (!name || !*name) { error = "dependency export declaration has no link name"; return false; }
+        exports.push_back({source->second, name, symbol->overload_index, identities[index]});
+    }
+    if (!program.bind_semantic_function_identities(std::move(identities), error, std::move(exports))) return false;
+    std::vector<CheckedGlobalBinding> globals;
+    globals.reserve(program.source_global_origins().size());
+    const auto& existing_globals=program.owned_tables().global_bindings_;
+    for (const auto* origin : program.source_global_origins()) {
+        const auto* declaration = origin ? product->declaration(origin->declaration) : nullptr;
+        if (!origin || !origin->declaration || !declaration ||
+            origin->declaration->type != ASTDeclType::DECL_VARIABLE ||
+            origin->declaration->as.var.checked_binding != origin) {
+            error = "source global declaration has no exact sealed package owner"; return false;
+        }
+        const auto& module = modules[declaration->module_index];
+        crypto_hash_sha256_state hash{};
+        crypto_hash_sha256_init(&hash);
+        constexpr std::string_view domain = "vj-checked-global-declaration/v2";
+        crypto_hash_sha256_update(&hash, reinterpret_cast<const unsigned char*>(domain.data()), domain.size());
+        crypto_hash_sha256_update(&hash, declaration->identity.data(), declaration->identity.size());
+        std::array<unsigned char, 32> digest{};
+        crypto_hash_sha256_final(&hash, digest.data());
+        CheckedGlobalId id{};
+        id.package.digest = product->packages()[module.package_index].identity;
+        for (std::size_t byte = 0; byte < 8; ++byte) id.symbol |= std::uint64_t(digest[byte]) << (byte * 8);
+        globals.push_back({id,existing_globals.empty()?CheckedGlobalRole::Definition:existing_globals[globals.size()].role});
+    }
+    if (!existing_globals.empty()) {
+        if (existing_globals!=globals) {error="source construction global identities differ from sealed declarations";return false;}
+    } else if (!program.bind_semantic_global_identities(std::move(globals),error)) return false;
+    if (trace) {
+        const auto bound=program.semantic_function_identities();
+        for (std::size_t i=0;i<origins.size();++i)
+            if (!trace_construction_function(*product,origins[i],bound[i],trace_offset+i,trace,trace_context,error))
+                return false;
+    }
+    return true;
 }
 
 std::shared_ptr<const vj::engine::cpp::CheckedSourceProgram> compile_checked_graph(
@@ -224,116 +418,96 @@ std::shared_ptr<const vj::engine::cpp::CheckedSourceProgram> compile_checked_gra
     char* error_buffer, std::size_t error_buffer_size,
     VjCppStartupTraceEventFn startup_trace_event, void* startup_trace_context,
     std::shared_ptr<const vj::semantic::CheckedCompilationGraph> graph_owner = {},
-    const vj::PackageTypedProduct* typed_product = nullptr) {
+    const vj::PackageTypedProduct* typed_product = nullptr,
+    std::shared_ptr<const void> source_generation = {}) {
+    if (!typed_product || !typed_product->sealed()) {
+        set_error(error_buffer,error_buffer_size,"executable lowering requires sealed declaration construction authority");
+        return {};
+    }
+    if (startup_trace_event) {
+        startup_trace_counter(startup_trace_context, "cpp.semantic-package.count", typed_product->packages().size());
+        const auto encode_location = [](std::string_view bytes) {
+            constexpr char alphabet[] = "0123456789abcdef";
+            std::string result;
+            result.reserve(bytes.size() * 2);
+            for (unsigned char byte : bytes) { result += alphabet[byte >> 4]; result += alphabet[byte & 15]; }
+            return result;
+        };
+        startup_trace_counter(startup_trace_context,"cpp.semantic-declaration.count",typed_product->declarations().size());
+        std::size_t declaration_index=0;
+        for (const auto& declaration : typed_product->declarations()) {
+            const auto& module=typed_product->modules()[declaration.module_index];
+            const auto& package=typed_product->packages()[declaration.package_index];
+            constexpr char alphabet[]="0123456789abcdef";
+            std::string key;key.reserve(64);
+            for(const auto byte:declaration.identity) {key+=alphabet[byte>>4];key+=alphabet[byte&15];}
+            const auto label=std::string("cpp.semantic-declaration.owner.")+std::to_string(declaration_index)+"."+
+                package.identity_hex+"."+key+"."+std::to_string(static_cast<unsigned>(declaration.declaration->type))+"."+
+                std::to_string(declaration.declaration->location.offset)+"."+
+                (declaration.enclosing?std::to_string(declaration.enclosing->location.offset):"none");
+            startup_trace_event(startup_trace_context,label.c_str(),0);
+            const auto source=std::string("cpp.semantic-declaration.source.")+std::to_string(declaration_index)+"."+
+                encode_location(module.canonical_path);
+            startup_trace_event(startup_trace_context,source.c_str(),0);++declaration_index;
+        }
+        for (const auto& package : typed_product->packages()) {
+            const auto location = std::string("cpp.semantic-package.location.") + package.identity_hex + "." + encode_location(package.canonical_location);
+            startup_trace_event(startup_trace_context, location.c_str(), 0);
+            for (const auto index : package.modules) {
+                const auto member = std::string("cpp.semantic-package.member.") + package.identity_hex + "." + encode_location(typed_product->modules()[index].canonical_path);
+                startup_trace_event(startup_trace_context, member.c_str(), 0);
+            }
+            const auto label = std::string("cpp.semantic-package.identity.") + package.identity_hex;
+            startup_trace_event(startup_trace_context, label.c_str(), 0);
+            const auto member_label = std::string("cpp.semantic-package.members.") + package.identity_hex;
+            startup_trace_counter(startup_trace_context, member_label.c_str(), package.modules.size());
+        }
+        const auto label = std::string("cpp.checked-input-closure.identity.") + std::string(typed_product->identity_hex());
+        startup_trace_event(startup_trace_context, label.c_str(), 0);
+    }
     std::string lowering_error;
     StartupPhaseTimer lowering_phase(startup_trace_event, startup_trace_context,
         "cpp.checked-program-lowering");
     const vj::engine::cpp::CheckedSourceProgram::LoweringProfile lowering_profile{
         startup_trace_event, startup_trace_context, startup_trace_counter};
-    std::optional<PublishedDependency> dependency;
+    StartupPhaseTimer dependency_phase(startup_trace_event, startup_trace_context,
+        "cpp.lowering.dependencies");
+    auto dependency = load_graph_dependencies(graph, executable_path, lowering_error,
+        startup_trace_event, startup_trace_context);
+    if (!lowering_error.empty()) {
+        set_error(error_buffer, error_buffer_size, lowering_error); return {};
+    }
     std::unordered_map<const Symbol*, std::uint32_t> external_functions;
-    const auto dependency_path = discover_standard_dependency_artifact(executable_path);
-    if (!dependency_path.empty()) {
-        vj::engine::cpp::CheckedProgramArtifact::Digest producer{};
-        if (!vj::engine::cpp::checked_artifact_producer_identity(executable_path, producer, lowering_error)) {
-            set_error(error_buffer, error_buffer_size, lowering_error); return {};
-        }
-        auto loaded = vj::engine::cpp::read_checked_artifact_file(
-            dependency_path.c_str(), producer, {}, lowering_error, nullptr, nullptr, nullptr, true);
-        if (!loaded || !loaded->program || !loaded->linked_metadata ||
-            loaded->program->package_sources().empty()) {
-            set_error(error_buffer, error_buffer_size,
-                lowering_error.empty() ? "configured dependency artifact has no package owners" : lowering_error);
-            return {};
-        }
-        dependency = PublishedDependency{loaded->program, loaded->linked_metadata};
-        std::unordered_map<std::string_view, std::uint32_t> by_qualified_name;
-        std::unordered_map<std::string, std::uint32_t> by_plain_name;
-        std::unordered_set<std::string> ambiguous_plain_names;
-        for (std::uint32_t index = 0; index < loaded->program->function_names().size(); ++index)
-        {
-            const auto& name = loaded->program->function_names()[index];
-            by_qualified_name.emplace(name, index);
-            const auto dot = name.rfind('.');
-            const auto plain = dot == std::string::npos ? name : name.substr(dot + 1);
-            if (ambiguous_plain_names.contains(plain)) continue;
-            const auto found = by_plain_name.find(plain);
-            if (found == by_plain_name.end()) by_plain_name.emplace(plain, index);
-            else { by_plain_name.erase(found); ambiguous_plain_names.insert(plain); }
-        }
-        const auto find_external = [&](const Symbol* symbol, std::string_view module_hint = {}) -> std::optional<std::uint32_t> {
-            if (!symbol) return std::nullopt;
-            const auto name = symbol->name && symbol->name[0]
-                ? symbol->name : (symbol->link_name && symbol->link_name[0] ? symbol->link_name : nullptr);
-            if (!name) return std::nullopt;
-            if (symbol->module_path && symbol->module_path[0]) {
-                const std::string qualified = std::string(symbol->module_path) + "." +
-                    (symbol->link_name && symbol->link_name[0] ? symbol->link_name : name);
-                if (const auto found = by_qualified_name.find(qualified); found != by_qualified_name.end())
-                    return found->second;
-            }
-            if (!module_hint.empty()) {
-                const std::string qualified = std::string(module_hint) + "::" +
-                    (symbol->link_name && symbol->link_name[0] ? symbol->link_name : name);
-                if (const auto found = by_qualified_name.find(qualified); found != by_qualified_name.end())
-                    return found->second;
-            }
-            if (symbol->definition_owner && symbol->definition_owner->name &&
-                symbol->definition_owner->name[0]) {
-                const std::string qualified = std::string(symbol->definition_owner->name) + "::" +
-                    (symbol->link_name && symbol->link_name[0] ? symbol->link_name : name);
-                if (const auto found = by_qualified_name.find(qualified); found != by_qualified_name.end())
-                    return found->second;
-            }
-            // Aggregate tables may have been published before the source
-            // graph gained a module-qualified function name. Recover the
-            // authenticated target by the defining std module stem and the
-            // final callable component, never by an unconstrained plain name.
-            std::string module_stem;
-            if (symbol->definition_owner && symbol->definition_owner->resolved_path) {
-                const std::filesystem::path owner_path(symbol->definition_owner->resolved_path);
-                module_stem = owner_path.stem().string();
-            }
-            if (module_stem.empty() && symbol->module_path &&
-                std::string_view(symbol->module_path).starts_with("std.")) {
-                const auto module = std::string_view(symbol->module_path).substr(4);
-                module_stem = std::string(module.substr(0, module.find('.')));
-            }
-            const std::string suffix = std::string("::") + name;
-            const std::string dotted_suffix = std::string(".") + name;
-            if (!module_stem.empty()) {
-                for (const auto& [candidate, index] : by_qualified_name) {
-                    if (candidate.find(module_stem) == std::string_view::npos) continue;
-                    if (candidate.ends_with(suffix) || candidate.ends_with(dotted_suffix))
-                        return index;
-                }
-            }
-            if (const auto found = by_plain_name.find(name); found != by_plain_name.end())
-                return found->second;
-            return std::nullopt;
+    if (dependency) {
+        std::unordered_map<const VJModule*, std::string> module_contexts;
+        const auto find_external = [&](const Symbol* symbol) -> std::optional<std::uint32_t> {
+            if (!symbol || !symbol->definition_owner) return std::nullopt;
+            const auto* owner = symbol->definition_owner;
+            auto [source, inserted] = module_contexts.try_emplace(owner);
+            const auto* loader = graph.nodes().front().analyzer->module_loader;
+            if (inserted && !module_loader_checked_context_identity(loader, owner, source->second, lowering_error))
+                return std::nullopt;
+            const char* name = symbol->link_name && symbol->link_name[0] ? symbol->link_name : symbol->name;
+            if (!name || !*name) return std::nullopt;
+            const auto target = dependency->metadata->find_export(source->second, name, symbol->overload_index);
+            return target ? dependency->closure->function_index(*target) : std::nullopt;
         };
         struct ExternalState final {
             const decltype(find_external)* lookup;
             std::unordered_map<const Symbol*, std::uint32_t>* symbols;
             bool standard_session;
-            std::string module_qualifier;
         };
         for (const auto& node : graph.nodes()) {
             if (!node.analyzer || !node.analyzer->symbol_table) continue;
             const bool standard_session = node.analyzer->source_path &&
                 (std::string_view(node.analyzer->source_path).find("/stdlib/std/") != std::string_view::npos ||
                  std::string_view(node.analyzer->source_path).starts_with("std/"));
-            std::string module_qualifier;
-            if (standard_session) {
-                const auto path = std::filesystem::path(node.analyzer->source_path);
-                module_qualifier = path.stem().string();
-            }
-            ExternalState external_state{&find_external, &external_functions, standard_session, module_qualifier};
+            ExternalState external_state{&find_external, &external_functions, standard_session};
             scope_foreach(node.analyzer->symbol_table->global_scope, [](Symbol* symbol, void* opaque) {
                 auto* state = static_cast<ExternalState*>(opaque);
                 if (!symbol || symbol->kind != SYMBOL_FUNCTION ||
                     (!(symbol->flags & SYMBOL_FLAG_IMPORTED) && !state->standard_session)) return;
-                if (const auto found = (*state->lookup)(symbol, state->module_qualifier)) state->symbols->emplace(symbol, *found);
+                if (const auto found = (*state->lookup)(symbol)) state->symbols->emplace(symbol, *found);
             }, &external_state);
             for (const auto& declaration : node.analyzer->declarations.entries()) {
                 const auto* symbol = declaration.symbol;
@@ -346,7 +520,7 @@ std::shared_ptr<const vj::engine::cpp::CheckedSourceProgram> compile_checked_gra
                       std::string_view(symbol->definition_owner->resolved_path).find("/stdlib/std/") != std::string_view::npos) ||
                      symbol->definition_owner->semantic_interface_only);
                 if (!imported && !standard_owner && !standard_session && !authenticated_stdlib_owner) continue;
-                if (const auto found = find_external(symbol, module_qualifier))
+                if (const auto found = find_external(symbol))
                     external_functions.emplace(symbol, *found);
             }
         }
@@ -368,12 +542,30 @@ std::shared_ptr<const vj::engine::cpp::CheckedSourceProgram> compile_checked_gra
             if (!node.analyzer) continue;
             for (const auto& fact : node.analyzer->checked_call_facts)
                 register_fact_target(fact.target);
-            for (const auto& fact : node.analyzer->checked_body_facts)
-                register_fact_target(fact.call_target);
             for (const auto& [owner, summary] : node.analyzer->checked_body_summaries) {
                 (void)owner;
-                for (const auto& structure : summary.expression_structures)
+                for (const auto& fact : summary.facts()) {
+                    register_fact_target(fact.binding);
+                    register_fact_target(fact.call_target);
+                }
+                for (const auto& structure : summary.expression_structures) {
+                    register_fact_target(structure.binding);
                     register_fact_target(structure.call_target);
+                }
+            }
+        }
+        for (const auto& node : graph.nodes()) {
+            if (!node.analyzer) continue;
+            for (const auto& [owner, summary] : node.analyzer->checked_global_summaries) {
+                (void)owner;
+                for (const auto& fact : summary.facts()) {
+                    register_fact_target(fact.binding);
+                    register_fact_target(fact.call_target);
+                }
+                for (const auto& structure : summary.expression_structures) {
+                    register_fact_target(structure.binding);
+                    register_fact_target(structure.call_target);
+                }
             }
         }
         // Installed aggregate owners intentionally have no source analyzer in
@@ -381,7 +573,7 @@ std::shared_ptr<const vj::engine::cpp::CheckedSourceProgram> compile_checked_gra
         // authenticated definition owner and must be registered as external
         // call targets from the root symbol table.
         if (graph.nodes().front().analyzer && graph.nodes().front().analyzer->symbol_table) {
-            ExternalState external_state{&find_external, &external_functions, false, {}};
+            ExternalState external_state{&find_external, &external_functions, false};
             scope_foreach(graph.nodes().front().analyzer->symbol_table->global_scope,
                 [](Symbol* symbol, void* opaque) {
                     auto* state = static_cast<ExternalState*>(opaque);
@@ -400,118 +592,92 @@ std::shared_ptr<const vj::engine::cpp::CheckedSourceProgram> compile_checked_gra
             const auto* owner = node.definition_owner;
             if (!node.external_executable_owner || !owner || !owner->semantic_symbol_table)
                 continue;
-            ExternalState external_state{&find_external, &external_functions, false, {}};
+            ExternalState external_state{&find_external, &external_functions, false};
             auto* table = static_cast<SymbolTable*>(owner->semantic_symbol_table);
             scope_foreach(table->global_scope,
                 [](Symbol* symbol, void* opaque) {
                     auto* state = static_cast<ExternalState*>(opaque);
-                    if (!symbol || symbol->kind != SYMBOL_FUNCTION) return;
-                    if (const auto found = (*state->lookup)(symbol))
-                        state->symbols->emplace(symbol, *found);
+                    for (const auto* candidate=symbol;candidate;
+                         candidate=symbol_table_overload_next(candidate)) {
+                        if (candidate->kind != SYMBOL_FUNCTION) continue;
+                        if (const auto found = (*state->lookup)(candidate))
+                            state->symbols->emplace(candidate, *found);
+                    }
                 }, &external_state);
         }
     }
-    auto checked_program = vj::engine::cpp::CheckedSourceProgram::lower_admitted_graph(
-        graph, entry, lowering_error, &lowering_profile,
-        external_functions.empty() ? nullptr : &external_functions, graph_owner);
-    lowering_phase.finish();
-    if (!checked_program) {
-        set_error(error_buffer, error_buffer_size,
-            lowering_error.empty() ? "checked program lowering failed without a diagnostic"
-                                   : lowering_error);
-        return {};
-    }
-    StartupPhaseTimer program_admission_phase(startup_trace_event, startup_trace_context,
-        "cpp.checked-program-admission");
-    // Source-cold publication establishes one valid baseline program in the
-    // final linked closure.  The application owner is not published as an
-    // intermediate package: its raw checked tables enter the same transaction
-    // as the authenticated dependency owner, and the linked table is admitted
-    // exactly once.  This removes the old app-unit admission/republication
-    // cycle from the startup path.
-    std::shared_ptr<vj::engine::cpp::CheckedSourceProgram> source_app;
-    if (dependency)
-    {
-        source_app = std::make_shared<vj::engine::cpp::CheckedSourceProgram>(std::move(*checked_program));
-        if (!source_app->prepare_admission_certificate(lowering_error)) {
-            set_error(error_buffer, error_buffer_size, lowering_error);
-            return {};
+    using namespace vj::engine::cpp;
+    // Keep the plan boundary explicit so startup profiling can attribute its
+    // inventory, instance, catalog, and unit phases without changing the
+    // checked ownership contract.
+    auto plan=CheckedSourceProgram::plan_admitted_graph(graph,*typed_product,entry,lowering_error,
+        &lowering_profile,external_functions.empty()?nullptr:&external_functions,
+        dependency?dependency->program:nullptr);
+    if (!plan) {set_error(error_buffer,error_buffer_size,lowering_error);return {};}
+    const auto source_path=graph.nodes().front().analyzer->source_path;
+    const auto primary=package_identity(source_path?source_path:"",lowering_error,typed_product);
+    if (!primary) {set_error(error_buffer,error_buffer_size,lowering_error);return {};}
+    std::vector<std::shared_ptr<CheckedSourceProgram>> sources;
+    sources.reserve(plan->units.size());
+    std::size_t trace_offset=0;
+    for (const auto& unit:plan->units) {
+        auto lowered=CheckedSourceProgram::lower_construction_unit(graph,entry,lowering_error,unit,
+            plan->nominals,&lowering_profile,graph_owner);
+        if (!lowered || !bind_source_semantic_functions(*lowered,graph,typed_product,lowering_error,
+                startup_trace_event,startup_trace_context,trace_offset)) {
+            set_error(error_buffer,error_buffer_size,lowering_error);return {};
         }
+        trace_offset+=lowered->functions().size();
+        if (source_generation) lowered->attach_source_generation(source_generation);
+        sources.push_back(std::make_shared<CheckedSourceProgram>(std::move(*lowered)));
     }
-    std::shared_ptr<const vj::engine::cpp::CheckedLinkedProgramMetadata> linked_metadata;
-    {
-        StartupPhaseTimer metadata_phase(startup_trace_event, startup_trace_context,
-            "cpp.checked-program-admission.metadata");
-        linked_metadata = dependency
-        ? make_linked_metadata(*source_app,
-            graph.nodes().empty() || !graph.nodes().front().analyzer ||
-            !graph.nodes().front().analyzer->source_path
-                ? std::string_view{} : std::string_view(graph.nodes().front().analyzer->source_path),
-            *dependency, lowering_error, typed_product)
-        : make_single_package_metadata(*checked_program,
-        graph.nodes().empty() || !graph.nodes().front().analyzer ||
-        !graph.nodes().front().analyzer->source_path
-            ? std::string_view{} : std::string_view(graph.nodes().front().analyzer->source_path),
-        lowering_error, typed_product);
-    }
-    if (!linked_metadata) {
-        set_error(error_buffer, error_buffer_size,
-            lowering_error.empty() ? "checked package identity publication failed" : lowering_error);
-        return {};
-    }
-    std::shared_ptr<const vj::engine::cpp::CheckedSourceProgram> published;
-    {
-        StartupPhaseTimer publication_phase(startup_trace_event, startup_trace_context,
-            "cpp.checked-program-admission.publication");
-    if (dependency) {
-        const auto app_package = package_identity(
-            graph.nodes().empty() || !graph.nodes().front().analyzer || !graph.nodes().front().analyzer->source_path
-                ? std::string_view{} : std::string_view(graph.nodes().front().analyzer->source_path),
-            lowering_error, typed_product);
-        if (!app_package) { set_error(error_buffer, error_buffer_size, lowering_error); return {}; }
-        std::vector<vj::engine::cpp::CheckedProgramTablesLinker::PackageInput> packages;
-        packages.push_back({*app_package, &source_app->owned_tables(),
-            &source_app->admitted_function_storage(), &source_app->admitted_types()});
-        // Retain package owners through linked publication. Flattened tables
-        // authenticate identity and relocation, while deferred lowering still
-        // resolves to each package's immutable source generation.
-        using PackageSource = vj::engine::cpp::CheckedSourceProgram::PackageSource;
-        std::vector<PackageSource> package_sources;
-        package_sources.push_back(PackageSource{*app_package, app_package->digest, source_app});
-        for (const auto& owner : dependency->program->package_sources()) {
-            if (!owner.program) {
-                set_error(error_buffer, error_buffer_size,
-                    "configured dependency artifact has an unauthenticated package owner");
-                return {};
+    if (startup_trace_event) {
+        std::size_t reused=0;
+        for (std::size_t i=0;i<plan->catalog->provider_instances().size();++i) {
+            if (!plan->catalog->provider_instances()[i]) continue;
+            ++reused;
+            const auto* definition=plan->catalog->definition(i);
+            CheckedSourceProgram::SourceFunctionOrigin origin;
+            origin.declaration=definition?definition->declaration:nullptr;origin.definition=definition;
+            if (!trace_construction_function(*typed_product,origin,plan->catalog->functions()[i],trace_offset,
+                    startup_trace_event,startup_trace_context,lowering_error)) {
+                set_error(error_buffer,error_buffer_size,lowering_error);return {};
             }
-            packages.push_back({owner.identity, &owner.program->owned_tables(),
-                &owner.program->admitted_function_storage(), &owner.program->admitted_types()});
-            package_sources.push_back(owner);
+            ++trace_offset;
         }
-        published = vj::engine::cpp::CheckedSourceProgram::publish_linked_packages(
-            std::span<const vj::engine::cpp::CheckedProgramTablesLinker::PackageInput>(packages),
-            *linked_metadata, lowering_error, &lowering_profile,
-            vj::engine::cpp::CheckedSourceProgram::PublicationTier::Baseline,
-            std::make_shared<const std::vector<PackageSource>>(std::move(package_sources)));
-    } else {
-        published = std::move(*checked_program).publish(
-        lowering_error, &lowering_profile,
-        vj::engine::cpp::CheckedSourceProgram::PublicationTier::Baseline,
-        std::move(linked_metadata));
+        startup_trace_counter(startup_trace_context,"cpp.source-construction.reused-instance-count",reused);
+        startup_trace_counter(startup_trace_context,"cpp.semantic-function.bound-count",trace_offset);
+        startup_trace_counter(startup_trace_context,"cpp.source-construction.unit-count",sources.size());
     }
+    lowering_phase.finish();
+    StartupPhaseTimer admission_phase(startup_trace_event,startup_trace_context,"cpp.checked-program-admission");
+    auto metadata=make_storage_metadata(sources,*primary,dependency?&*dependency:nullptr,lowering_error);
+    if (!metadata) {set_error(error_buffer,error_buffer_size,lowering_error);return {};}
+    std::vector<CheckedProgramTablesLinker::StorageInput> inputs;
+    std::vector<CheckedSourceProgram::StorageSource> owners;
+    inputs.reserve(sources.size()+(dependency?1:0));owners.reserve(inputs.capacity());
+    for (const auto& source:sources) {
+        const std::array single{source};
+        const auto ids=source->semantic_function_identities();
+        auto layout=make_storage_metadata(single,ids.front().package,nullptr,lowering_error,false);
+        if (!layout) {set_error(error_buffer,error_buffer_size,lowering_error);return {};}
+        inputs.push_back({&source->owned_tables(),layout->body_order()});
+        owners.push_back({source->construction_identity()->digest,source,std::move(layout)});
     }
-    if (!published) {
-        set_error(error_buffer, error_buffer_size,
-            lowering_error.empty() ? "checked program publication failed without a diagnostic"
-                                   : lowering_error);
-        return {};
+    if (dependency) {
+        inputs.push_back({&dependency->program->owned_tables(),dependency->metadata->body_order(),
+            &dependency->program->admitted_storage_types(),&dependency->program->admitted_types()});
+        owners.push_back({dependency->storage_generation,dependency->program,dependency->metadata});
+
     }
+    auto published=CheckedSourceProgram::publish_construction(*plan,sources,inputs,*metadata,lowering_error,
+        std::make_shared<const std::vector<CheckedSourceProgram::StorageSource>>(std::move(owners)),&lowering_profile);
+    if (!published) {set_error(error_buffer,error_buffer_size,lowering_error);return {};}
     if (!published->product_entry_admitted()) {
-        set_error(error_buffer, error_buffer_size, "C++ product entry requires closure state or parameters");
-        return {};
+        set_error(error_buffer,error_buffer_size,"C++ product entry requires closure state or parameters");return {};
     }
-    program_admission_phase.finish();
-    if (error_buffer && error_buffer_size) error_buffer[0] = '\0';
+    admission_phase.finish();
+    if (error_buffer && error_buffer_size) error_buffer[0]='\0';
     return published;
 
 }
@@ -532,7 +698,11 @@ std::shared_ptr<const vj::engine::cpp::CheckedSourceProgram> vj_cpp_product_comp
     // only body summaries here would allow a future caller to construct a
     // locally complete body graph while bypassing package-wide ownership,
     // import identity, and rollback guarantees.
-    if (analyzer && analyzer->package_session) {
+    if (!analyzer || !analyzer->package_session) {
+        set_error(error_buffer, error_buffer_size, "C++ product lowering requires its checked package session");
+        return {};
+    }
+    {
         const auto* typed_product = analyzer->package_session->typed_product();
         if (!typed_product || !typed_product->sealed()) {
             set_error(error_buffer, error_buffer_size,
@@ -560,7 +730,7 @@ std::shared_ptr<const vj::engine::cpp::CheckedSourceProgram> vj_cpp_product_comp
     const auto* typed_product = analyzer && analyzer->package_session
         ? analyzer->package_session->typed_product() : nullptr;
     auto result = compile_checked_graph(*graph_owner, *entry, executable_path, error_buffer, error_buffer_size,
-        startup_trace_event, startup_trace_context, graph_owner, typed_product);
+        startup_trace_event, startup_trace_context, graph_owner, typed_product, source_generation);
     if (result) {
         result->attach_compilation_graph(graph_owner);
         if (source_generation) result->attach_source_generation(std::move(source_generation));

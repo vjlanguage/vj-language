@@ -106,6 +106,7 @@ enum class VJCompilerHostIdentity : std::uint32_t {
     GcExportReport = 94,
     DbQuerySync = 95,
     Assert = 96,
+    FsCommitFileAsync = 99,
 
 
 };

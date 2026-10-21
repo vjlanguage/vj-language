@@ -10,6 +10,25 @@
 
 namespace vj::engine::cpp {
 namespace {
+bool identity_content_coding(std::string_view value) noexcept {
+    while (!value.empty() && (value.front() == ' ' || value.front() == '\t')) value.remove_prefix(1);
+    while (!value.empty() && (value.back() == ' ' || value.back() == '\t')) value.remove_suffix(1);
+    constexpr std::string_view identity = "identity";
+    if (value.size() != identity.size()) return false;
+    for (std::size_t i = 0; i < identity.size(); ++i) {
+        const auto ch = static_cast<unsigned char>(value[i]);
+        const auto lowered = ch >= 'A' && ch <= 'Z' ? ch + ('a' - 'A') : ch;
+        if (lowered != static_cast<unsigned char>(identity[i])) return false;
+    }
+    return true;
+}
+void finish_bodyless_response(uWS::HttpResponse<false>* response,
+    std::optional<std::size_t> representation_length, bool close = false) {
+    // uWS completes its response when the logical offset reaches the reported
+    // length. HEAD/304 carry that length without writing representation bytes.
+    response->overrideWriteOffset(representation_length.value_or(0));
+    response->endWithoutBody(representation_length, close);
+}
 bool valid_header(const std::pair<std::string, std::string>& header) {
     if (header.first.empty()) return false;
     std::string lowered;
@@ -130,12 +149,27 @@ HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallb
                 response->writeStatus("503 Service Unavailable")->end("", true);
                 return;
             }
+            bool coding_seen = false, unsupported_coding = false;
+            for (const auto& [name, value] : *request) {
+                if (name != "content-encoding") continue;
+                if (coding_seen || !identity_content_coding(value)) unsupported_coding = true;
+                coding_seen = true;
+            }
+            if (unsupported_coding) {
+                constexpr std::string_view body = "unsupported content encoding";
+                response->writeStatus("415 Unsupported Media Type")->writeHeader("Accept-Encoding", "identity");
+                if (request->getCaseSensitiveMethod() == "HEAD") finish_bodyless_response(response, body.size(), true);
+                else response->end(body, true);
+                return;
+            }
             connection = std::make_shared<Impl::Connection>();
             connection->id = owner->next++;
             connection->response = response;
             response->onAborted([owner, connection] {
                 const auto id = connection->id;
                 const bool active = connection->response != nullptr;
+                if (vj::runtime::startup_trace_process_enabled())
+                    vj::runtime::startup_trace_process_metric("cpp.http.abort.callback", id);
                 owner->discard(connection);
                 if (active) owner->notify_abort(id);
             });
@@ -151,7 +185,7 @@ HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallb
                 if (!connection->response || connection->dispatched) return;
                 if (bytes.size() > owner->limit - connection->request.body.size()) {
                     connection->response->writeStatus("413 Payload Too Large");
-                    if (connection->head) connection->response->endWithoutBody(27, true);
+                    if (connection->head) finish_bodyless_response(connection->response, 27, true);
                     else connection->response->end("request body limit exceeded", true);
                     owner->discard(connection);
                     return;
@@ -248,7 +282,7 @@ bool HttpTransport::respond(std::uint64_t id, HttpTransportResponse response, st
             connection->response->writeHeader(name, value);
         if (bodyless) {
             // HEAD reports the representation length; 204 never carries framing.
-            connection->response->endWithoutBody(length);
+            finish_bodyless_response(connection->response, length);
             return;
         }
         connection->response->onWritable([owner = impl_.get(), connection](std::uint64_t offset) {

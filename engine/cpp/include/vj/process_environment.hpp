@@ -10,7 +10,12 @@
 #elif defined(_WIN32)
 #include <windows.h>
 #else
+// POSIX exposes `environ` with C linkage.  Keep the declaration explicit so
+// cross-target libc headers and the C++ product agree on one symbol rather
+// than introducing a conflicting C++-linkage declaration.
+extern "C" {
 extern char** environ;
+}
 #endif
 namespace vj::engine::cpp::process_environment {
 using Entry=std::pair<std::string,std::string>;

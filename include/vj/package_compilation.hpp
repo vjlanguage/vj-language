@@ -9,12 +9,16 @@
 #include <cstddef>
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <memory>
+#include <limits>
 #include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
+
+struct VjPackageManifest;
 
 namespace vj {
 
@@ -22,7 +26,7 @@ using PackageStartupTraceEventFn = void (*)(void* context, const char* phase,
                                             double duration_ms);
 
 /**
- * Immutable execution-facing semantic product for one source package.
+ * Immutable checked closure with explicit source-package membership.
  *
  * The package session is the only mutable builder.  Once sealed, consumers
  * receive owner records through const access and cannot reopen module AST
@@ -35,6 +39,33 @@ public:
         const VJModule* owner = nullptr;
         const SemanticAnalyzer* analyzer = nullptr;
         bool external = false;
+        std::size_t package_index = std::numeric_limits<std::size_t>::max();
+        // Own source, admitted manifest and transitive outgoing checked edges.
+        // Independent of the incoming application closure and its entry point.
+        std::string checked_context_identity{};
+    };
+
+    struct DeclarationProduct final {
+        const ASTDecl* declaration = nullptr;
+        const ASTDecl* enclosing = nullptr;
+        std::size_t module_index = 0;
+        std::size_t package_index = 0;
+        std::array<std::uint8_t, 32> identity{};
+        const Symbol* canonical_binding = nullptr;
+    };
+
+    struct PackageProduct final {
+        std::string canonical_location;
+        std::string name;
+        std::string version;
+        std::shared_ptr<const VjPackageManifest> manifest;
+        std::vector<std::size_t> modules;
+        std::vector<std::size_t> declarations;
+        // Canonical inventory, not executable dependency initialization order.
+        std::vector<std::size_t> global_declarations;
+        // Stable physical package namespace. Module contexts carry contents.
+        std::array<std::uint8_t, 32> identity{};
+        std::string identity_hex;
     };
 
     PackageTypedProduct() = default;
@@ -43,6 +74,9 @@ public:
 
     void reset() noexcept {
         modules_.clear();
+        packages_.clear();
+        declarations_.clear();
+        declaration_index_.clear();
         index_.clear();
         identity_.fill(0);
         identity_hex_.clear();
@@ -95,7 +129,7 @@ public:
         return true;
     }
 
-    [[nodiscard]] bool seal() {
+    [[nodiscard]] bool seal(VJModuleLoader* loader, std::string_view entry_path) {
         if (sealed_) return true;
         if (modules_.empty()) {
             error_ = "typed package product has no modules";
@@ -110,15 +144,29 @@ public:
                 error_ = "typed package product contains an incomplete owner";
                 return false;
             }
+            if (!module.external && (!module.owner->source ||
+                module.owner->source[module.owner->source_length] != '\0' ||
+                std::memchr(module.owner->source,'\0',module.owner->source_length) ||
+                (!module.owner->source_length && (module.owner->ast->decl_count || module.owner->ast->stmt_count)))) {
+                error_ = "typed package declaration construction requires a complete retained source snapshot";
+                return false;
+            }
             if (!module.external && !validate_body_summaries(module.analyzer)) return false;
         }
-        if (!compute_identity()) return false;
+        if (!compute_identity(loader, entry_path)) return false;
         sealed_ = true;
         return true;
     }
 
     [[nodiscard]] bool sealed() const noexcept { return sealed_; }
     [[nodiscard]] std::span<const ModuleProduct> modules() const noexcept { return modules_; }
+    [[nodiscard]] std::span<const PackageProduct> packages() const noexcept { return packages_; }
+    [[nodiscard]] std::span<const DeclarationProduct> declarations() const noexcept { return declarations_; }
+    [[nodiscard]] const DeclarationProduct* declaration(const ASTDecl* source) const noexcept {
+        if (!sealed_) return nullptr;
+        const auto found = declaration_index_.find(source);
+        return found == declaration_index_.end() ? nullptr : &declarations_[found->second];
+    }
     [[nodiscard]] const std::array<std::uint8_t, 32>& identity() const noexcept {
         return identity_;
     }
@@ -129,9 +177,12 @@ public:
 
 private:
     [[nodiscard]] bool validate_body_summaries(const SemanticAnalyzer* analyzer);
-    [[nodiscard]] bool compute_identity();
+    [[nodiscard]] bool compute_identity(VJModuleLoader* loader, std::string_view entry_path);
 
     std::vector<ModuleProduct> modules_;
+    std::vector<PackageProduct> packages_;
+    std::vector<DeclarationProduct> declarations_;
+    std::unordered_map<const ASTDecl*, std::size_t> declaration_index_;
     std::unordered_map<std::string, std::size_t> index_;
     std::array<std::uint8_t, 32> identity_{};
     std::string identity_hex_;
@@ -225,6 +276,9 @@ public:
         startup_trace_event_ = callback;
         startup_trace_context_ = context;
     }
+    void set_checked_provider_fingerprint(std::string_view fingerprint) {
+        checked_provider_fingerprint_.assign(fingerprint);
+    }
 
     /** Emit one package-owned startup phase from the loader's semantic owner. */
     void trace_phase(const char* phase, double duration_ms) const noexcept {
@@ -267,12 +321,7 @@ public:
         return false;
     }
     /** Seal the package typed product after the entry owner is published. */
-    bool seal_typed_product() {
-        if (typed_product_ && typed_product_->seal()) return true;
-        error_ = typed_product_->error() ? typed_product_->error()
-                                         : "typed package product sealing failed";
-        return false;
-    }
+    bool seal_typed_product();
 
     [[nodiscard]] const std::vector<Module>& modules() const noexcept { return modules_; }
     [[nodiscard]] const std::vector<ImportEdge>& imports() const noexcept { return imports_; }
@@ -328,11 +377,19 @@ private:
     Arena* discovery_arena_ = nullptr;
     VJModuleLoader* discovery_loader_ = nullptr;
     std::string entry_path_;
+    std::string checked_provider_fingerprint_;
+    std::unordered_map<std::string, bool> checked_provider_roots_;
     std::vector<Module> modules_;
     std::unordered_map<std::string, std::size_t> module_index_;
     std::unordered_map<std::string, std::string> import_path_index_;
     std::unordered_map<std::string, VJModule*> admitted_module_index_;
-    std::unordered_map<std::string, VJModule*> definition_owner_index_;
+    struct CanonicalPathHash {
+        using is_transparent = void;
+        std::size_t operator()(std::string_view path) const noexcept {
+            return std::hash<std::string_view>{}(path);
+        }
+    };
+    std::unordered_map<std::string,VJModule*,CanonicalPathHash,std::equal_to<>> definition_owner_index_;
     std::vector<ImportEdge> imports_;
     std::vector<Declaration> declarations_;
     // Values are declaration-vector positions, not Declaration::id. A
@@ -359,6 +416,7 @@ private:
 
     bool add_module(const char* path, ASTProgram* program, VJModule* loader_module);
     bool visit_imports(std::size_t module_index);
+    bool admit_checked_provider(const char* canonical_path);
     void index_declarations(std::size_t module_index);
     void index_export_record(std::size_t record_index);
     bool index_reexports();

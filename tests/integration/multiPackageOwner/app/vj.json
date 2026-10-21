@@ -1,0 +1,17 @@
+{
+  "manifestVersion": 1,
+  "name": "multiPackageOwner",
+  "version": "1.0.0",
+  "entry": "entry.vj",
+  "exports": {
+    ".": "entry.vj"
+  },
+  "dependencies": {
+    "blue": {
+      "path": "../blue"
+    },
+    "red": {
+      "path": "../red"
+    }
+  }
+}

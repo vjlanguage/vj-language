@@ -1,3 +1,4 @@
+#include "native_code_status.hpp"
 #include <bit>
 #include <atomic>
 #include "vj/jit_code_profile.hpp"
@@ -32,11 +33,6 @@ void complete_record(Bytes& bytes, std::size_t begin) {
     while (bytes.size() % 8) bytes.push_back(0); // DW_CFA_nop padding.
     const auto length = static_cast<std::uint32_t>(bytes.size() - begin - 4);
     for (unsigned i = 0; i < 4; ++i) bytes[begin + i] = static_cast<std::uint8_t>(length >> (i * 8));
-}
-bool asm_error(asmjit::Error status, const char* phase, std::string& error) {
-    if (status == asmjit::Error::kOk) return false;
-    error = std::string("direct code ") + phase + ": " + asmjit::stringify_error(status);
-    return true;
 }
 [[noreturn]] void release_failure() noexcept {
     std::fputs("direct code allocation release violated ownership\n", stderr);
@@ -125,6 +121,7 @@ struct DirectCodeAllocation::Runtime {
     asmjit::Environment environment;
     Register register_frame = nullptr;
     Register deregister_frame = nullptr;
+    void* unwind_handle = nullptr;
     bool individual_fde = false;
     std::shared_ptr<JitCodeProfileSink> profile;
     std::uint64_t profile_epoch = 0;
@@ -168,6 +165,7 @@ struct DirectCodeAllocation::Runtime {
     }
     ~Runtime() {
         profile_event("owner_close", 0);
+        if (unwind_handle) dlclose(unwind_handle);
     }
     static asmjit::JitAllocator::CreateParams parameters() {
         asmjit::JitAllocator::CreateParams params{};
@@ -202,11 +200,12 @@ DirectCodeMemory::~DirectCodeMemory() = default;
 const asmjit::Environment& DirectCodeMemory::environment() const noexcept { return runtime_->environment; }
 std::unique_ptr<DirectCodeMemory> DirectCodeMemory::create(std::string& error) {
     error.clear();
-#if defined(__APPLE__) && defined(__LP64__) && !defined(__arm64e__) && \
-    (defined(__aarch64__) || defined(__arm64__) || defined(__x86_64__))
+#if defined(__LP64__) && !defined(__arm64e__) && \
+    (defined(__aarch64__) || defined(__arm64__) || defined(__x86_64__)) && \
+    (defined(__APPLE__) || defined(__linux__))
     static_assert(sizeof(void*) == 8);
     static_assert(std::endian::native == std::endian::little);
-#if defined(__aarch64__) || defined(__arm64__)
+#if defined(__APPLE__) && (defined(__aarch64__) || defined(__arm64__))
     if (!asmjit::VirtMem::hardened_runtime_info().has_flag(asmjit::VirtMem::HardenedRuntimeFlags::kMapJit)) {
         error = "direct code requires MAP_JIT on Apple Silicon"; return {};
     }
@@ -214,14 +213,29 @@ std::unique_ptr<DirectCodeMemory> DirectCodeMemory::create(std::string& error) {
     auto runtime = std::make_shared<DirectCodeAllocation::Runtime>();
     runtime->register_frame = reinterpret_cast<DirectCodeAllocation::Runtime::Register>(dlsym(RTLD_DEFAULT, "__register_frame"));
     runtime->deregister_frame = reinterpret_cast<DirectCodeAllocation::Runtime::Register>(dlsym(RTLD_DEFAULT, "__deregister_frame"));
+#if defined(__linux__)
     if (!runtime->register_frame || !runtime->deregister_frame) {
+        runtime->unwind_handle = dlopen("libgcc_s.so.1", RTLD_LAZY | RTLD_LOCAL);
+        if (runtime->unwind_handle) {
+            runtime->register_frame = reinterpret_cast<DirectCodeAllocation::Runtime::Register>(
+                dlsym(runtime->unwind_handle, "__register_frame"));
+            runtime->deregister_frame = reinterpret_cast<DirectCodeAllocation::Runtime::Register>(
+                dlsym(runtime->unwind_handle, "__deregister_frame"));
+        }
+    }
+#endif
+    if (!runtime->register_frame || !runtime->deregister_frame) {
+        if (runtime->unwind_handle) {
+            dlclose(runtime->unwind_handle);
+            runtime->unwind_handle = nullptr;
+        }
         error = "direct code requires process unwind registration"; return {};
     }
     runtime->individual_fde = true;
     runtime->open_profile();
     return std::unique_ptr<DirectCodeMemory>(new DirectCodeMemory(std::move(runtime)));
 #else
-    error = "direct code memory requires qualified LP64 ARM64/x86-64 macOS unwind ABI";
+    error = "direct code memory requires a qualified LP64 ARM64/x86-64 unwind ABI";
     return {};
 #endif
 }
@@ -232,8 +246,8 @@ std::unique_ptr<DirectCodeAllocation> DirectCodeMemory::admit(asmjit::CodeHolder
     if (code.environment() != environment() || code.base_address() != asmjit::Globals::kNoBaseAddress) {
         error = "direct code belongs to another target or is already relocated"; return {};
     }
-    if (asm_error(code.flatten(), "layout", error) ||
-        asm_error(code.resolve_cross_section_fixups(), "fixup", error)) return {};
+    if (native_code_error(code.flatten(), "layout", error) ||
+        native_code_error(code.resolve_cross_section_fixups(), "fixup", error)) return {};
     if (code.has_unresolved_fixups()) { error = "direct code contains unresolved labels"; return {}; }
     if (code.text_section()->offset() != 0) {
         error = "direct code requires text at allocation offset zero"; return {};
@@ -246,12 +260,12 @@ std::unique_ptr<DirectCodeAllocation> DirectCodeMemory::admit(asmjit::CodeHolder
     auto allocation = std::unique_ptr<DirectCodeAllocation>(new DirectCodeAllocation(runtime_));
     allocation->entries_.reserve(functions.size());
     asmjit::JitAllocator::Span span;
-    if (asm_error(runtime_->allocator.alloc(asmjit::Out<asmjit::JitAllocator::Span>(span), estimated), "allocation", error)) return {};
+    if (native_code_error(runtime_->allocator.alloc(asmjit::Out<asmjit::JitAllocator::Span>(span), estimated), "allocation", error)) return {};
     allocation->base_ = span.rx();
     if (reinterpret_cast<std::uintptr_t>(span.rx()) > std::numeric_limits<std::uintptr_t>::max() - estimated) {
         error = "direct executable address range overflows"; return {};
     }
-    if (asm_error(code.relocate_to_base(reinterpret_cast<std::uintptr_t>(span.rx())), "relocation", error)) return {};
+    if (native_code_error(code.relocate_to_base(reinterpret_cast<std::uintptr_t>(span.rx())), "relocation", error)) return {};
     const auto actual = code.code_size();
     if (!actual || actual > estimated) { error = "direct relocation exceeded its allocation"; return {}; }
     for (const auto& section : code.sections()) {
@@ -259,7 +273,7 @@ std::unique_ptr<DirectCodeAllocation> DirectCodeMemory::admit(asmjit::CodeHolder
             error = "direct relocated section exceeds its code allocation"; return {};
         }
     }
-    if (asm_error(runtime_->allocator.write(span, [&](asmjit::JitAllocator::Span& writable) noexcept {
+    if (native_code_error(runtime_->allocator.write(span, [&](asmjit::JitAllocator::Span& writable) noexcept {
             const auto status = code.copy_flattened_data(writable.rw(), actual,
                 asmjit::CopySectionFlags::kPadSectionBuffer);
             if (status == asmjit::Error::kOk) writable.shrink(actual);
@@ -294,10 +308,9 @@ std::unique_ptr<DirectCodeAllocation> DirectCodeMemory::admit_serialized(
     std::string& error) {
     error.clear();
     const bool arm = environment().arch() == asmjit::Arch::kAArch64;
-    if (!arm) { error = "serialized direct code has no qualified non-ARM64 loader"; return {}; }
     if (text.empty() || !validate_ranges(functions, text.size(), arm, error)) return {};
     for (const auto& patch : patches) {
-        if (patch.offset % 4 || patch.offset > text.size() || 16 > text.size() - patch.offset || patch.reg > 31) {
+        if (!arm || patch.offset % 4 || patch.offset > text.size() || 16 > text.size() - patch.offset || patch.reg > 31) {
             error = "serialized direct code contains an invalid pointer patch";
             return {};
         }
@@ -305,17 +318,20 @@ std::unique_ptr<DirectCodeAllocation> DirectCodeMemory::admit_serialized(
     auto allocation = std::unique_ptr<DirectCodeAllocation>(new DirectCodeAllocation(runtime_));
     allocation->entries_.reserve(functions.size());
     asmjit::JitAllocator::Span span;
-    if (asm_error(runtime_->allocator.alloc(asmjit::Out<asmjit::JitAllocator::Span>(span), text.size()), "serialized allocation", error)) return {};
+    if (native_code_error(runtime_->allocator.alloc(asmjit::Out<asmjit::JitAllocator::Span>(span), text.size()), "serialized allocation", error)) return {};
     allocation->base_ = span.rx();
     if (reinterpret_cast<std::uintptr_t>(span.rx()) > std::numeric_limits<std::uintptr_t>::max() - text.size()) {
         error = "serialized direct executable address range overflows";
         return {};
     }
     const auto actual = text.size();
-    if (asm_error(runtime_->allocator.write(span, [&](asmjit::JitAllocator::Span& writable) noexcept {
+    if (native_code_error(runtime_->allocator.write(span, [&](asmjit::JitAllocator::Span& writable) noexcept {
             std::memcpy(writable.rw(), text.data(), text.size());
             auto* bytes = static_cast<std::uint8_t*>(writable.rw());
             for (const auto& patch : patches) {
+                // Serialized pointer patches currently use the AArch64
+                // literal materialization format. x86 image stubs have no
+                // pointer patches until their lowering is admitted.
                 const auto value = static_cast<std::uint64_t>(patch.value);
                 for (unsigned half = 0; half != 4; ++half) {
                     const auto imm16 = static_cast<std::uint32_t>((value >> (half * 16)) & 0xffffU);

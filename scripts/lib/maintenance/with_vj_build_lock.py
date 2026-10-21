@@ -255,7 +255,14 @@ def auto_prune(root: str, *, prune_zig_cache: bool) -> None:
         return
     environment = os.environ.copy()
     environment["VJ_DEV_RESOURCE_QUIET"] = "1"
-    environment["VJ_DEV_TMP_MAX_AGE_DAYS"] = "-1"
+    # A caller such as the release validator may own a temporary artifact
+    # root beyond the guarded build process: it still has to inspect and stage
+    # that root after this wrapper exits.  Keep fresh build-owned roots alive
+    # for that explicit handoff while retaining the normal immediate-prune
+    # policy for ordinary rebuildable temp trees.
+    environment["VJ_DEV_TMP_MAX_AGE_DAYS"] = (
+        "999999" if os.environ.get("VJ_BUILD_PRESERVE_TEMP_ROOTS") == "1" else "-1"
+    )
     # Keep the normal incremental-build path intact. Before a build, the guard
     # may reset an oversized idle cache; after a build, only short-lived temp
     # roots are pruned so the cache is not thrown away on every invocation.

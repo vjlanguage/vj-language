@@ -55,8 +55,8 @@ int main(){
     visited=0;assert(!stack.visit_words([&](const auto&,auto){++visited;return false;}));assert(visited==1);
     auto foreign_frame=foreign.push(1);assert(foreign_frame);
     bool pair_rejected=false;try{stack.with_pair_words(*first,*foreign_frame,[](auto,auto){});}catch(const std::logic_error&){pair_rejected=true;}assert(pair_rejected);
-    bool reentry_rejected=false;
-    stack.visit_words([&](const auto&,auto){try{stack.with_words(*first,[](auto){});}catch(const std::logic_error&){reentry_rejected=true;}return true;});assert(reentry_rejected);
+    bool reentry_allowed=false;
+    stack.visit_words([&](const auto&,auto){stack.with_words(*first,[&](auto){reentry_allowed=true;});return true;});assert(reentry_allowed);
     try{stack.with_pair_words(*first,*second,[](auto,auto){throw 1;});}catch(int){}
     try{stack.visit_words([](const auto&,auto)->bool{throw 1;});}catch(int){}
     assert(!stack.pop(*first));assert(!foreign.pop(*second));
@@ -66,6 +66,16 @@ int main(){
     stack.with_words(*first,[&](auto words){assert(words[0]==42);assert(!stack.push(1));assert(!stack.pop(*reused));});
     assert(stack.pop(*reused));assert(stack.pop(*first));assert(stack.depth()==0);
     assert(stack.retained_words()>=20); // segmented capacity is retained while idle
+    ComponentJobStorage nested(64,8);
+    auto parent=nested.push(8);assert(parent);
+    assert(nested.prepare_nested_segment(8));
+    const auto nested_capacity=nested.retained_words();
+    for(int i=0;i<128;++i){
+        assert(nested.prepare_nested_segment(8));
+        auto child=nested.push(8);assert(child);assert(nested.pop(*child));
+        assert(nested.retained_words()==nested_capacity);
+    }
+    assert(nested.pop(*parent));
     auto zero=stack.push(0);assert(zero);stack.with_words(*zero,[](auto words){assert(words.empty());});assert(stack.pop(*zero));
     ComponentJobStorage bounded(8,8,2);auto z1=bounded.push(0),z2=bounded.push(0);assert(z1&&z2&&!bounded.push(0));
     bool threw=false;try{stack.with_words(*zero,[](auto){});}catch(const std::logic_error&){threw=true;}assert(threw);

@@ -1,6 +1,6 @@
 #pragma once
 #include "vj/checked_component_program.hpp"
-#include <cassert>
+#include "require.hpp"
 #include <iostream>
 namespace vj::engine::cpp::test {
 inline CheckedTypeNode environment_node(IRTypeKind kind, std::vector<std::uint32_t> children = {}) {
@@ -10,12 +10,12 @@ inline CheckedProgramTables component_environment_tables() {
     std::string error;
     auto record = environment_node(IR_TYPE_STRUCT, {0, 1}); record.field_names = {"number", "text"};
     auto graph = CheckedTypeGraph::admit_owned({environment_node(IR_TYPE_I64), environment_node(IR_TYPE_STRING), record,
-        environment_node(IR_TYPE_FUNCTION, {0}), environment_node(IR_TYPE_TASK, {3}), environment_node(IR_TYPE_ARRAY, {3}), environment_node(IR_TYPE_FUNCTION, {0})}, {3,4,5,6}, error); assert(graph);
+        environment_node(IR_TYPE_FUNCTION, {0}), environment_node(IR_TYPE_TASK, {3}), environment_node(IR_TYPE_ARRAY, {3}), environment_node(IR_TYPE_FUNCTION, {0})}, {3,4,5,6}, error); VJ_TEST_REQUIRE(graph);
     const auto signature = *graph->identity(3), integer = *graph->identity(0);
     CheckedProgramTables t; t.function_signatures_ = {signature, signature, signature, signature};
     t.function_results_ = {integer, integer, integer, integer}; t.checked_types_ = std::move(*graph);
     t.function_names_ = {"entry", "recordCapture", "functionCapture", "snapshotCapture"}; t.functions_.resize(4);
-    assert(t.literals_.append("source text", error) == 0);
+    VJ_TEST_REQUIRE(t.literals_.append("source text", error) == 0);
     t.captures_ = {{.source_local_slot=0,.target_local_slot=0,.scalar_type=VJ_CPP_SCALAR_HANDLE,.mode=VJ_CPP_CAPTURE_SHARED_CELL},
         {.source_local_slot=1,.target_local_slot=0,.scalar_type=VJ_CPP_SCALAR_FUNCTION,.mode=VJ_CPP_CAPTURE_SHARED_CELL},
         {.source_local_slot=0,.target_local_slot=0,.scalar_type=VJ_CPP_SCALAR_HANDLE,.mode=VJ_CPP_CAPTURE_VALUE}};
@@ -43,7 +43,7 @@ inline CheckedProgramTables component_environment_tables() {
 inline std::shared_ptr<const CheckedComponentProgram> component_environment_program() {
     std::string error;
     auto source=CheckedSourceProgram::publish_tables(component_environment_tables(),error);
-    if(!source)std::cerr<<error<<'\n';assert(source);
-    auto code=CheckedComponentProgram::freeze(source,4096,error);assert(code);return code;
+    if(!source)std::cerr<<error<<'\n';VJ_TEST_REQUIRE(source);
+    auto code=CheckedComponentProgram::freeze(source,4096,error);VJ_TEST_REQUIRE(code);return code;
 }
 }

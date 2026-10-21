@@ -1,0 +1,27 @@
+# Blog publication worker ownership and equivalence
+
+Status: contract recorded before implementation; scoped VJ and standalone Node qualification completed afterward. The retained baseline invokes schemaBootstrap, which creates/seeds schema and requires administrator provisioning configuration even against a migrated production database. The replacement startup checks readiness; the Node reference now has an ordinary publication worker. Full background/error/exit equivalence remains open.
+
+## Design decision and product assessment
+
+Migration alone owns DDL, seed data and administrator provisioning. Worker startup checks the migrated schema without repairing it, then the service publishes due scheduled posts with its existing atomic UPDATE. Do not duplicate migration/bootstrap into a new Node worker. This reduces backend deployment credentials and gives agents a clear owner for schema failures. The change belongs in the Blog application and its Node reference, not VJ core or standard library. Cost: one ordinary Node executable, read-only readiness code and lifecycle tests; no new runtime, selector or compatibility adapter.
+
+Use the existing VJ publication service's per-run database lifetime. Each iteration opens its configured database, awaits the single UPDATE, closes its owner, then emits the result. This supports the existing reconnect/idempotence contract and keeps connection lifetime out of timer waits. The Node worker uses the same asynchronous database owner as its API; it does not create a separate synchronous/worker backend. It opens a lease owner for each iteration and awaits acknowledged close before sleeping or reporting completion.
+
+Official runtime references: [Node promise timers and AbortSignal](https://nodejs.org/api/timers.html#timerspromisessettimeoutdelay-value-options), [SQLite interrupt](https://www.sqlite.org/c3ref/interrupt.html), [SQLite atomic commit](https://www.sqlite.org/atomiccommit.html). These inform actual timer cancellation and native callback/close ownership; no speedup is inferred.
+
+## Invariants and boundaries
+
+- Startup never creates tables, indexes, default settings/users/posts or updates migration metadata. A database missing a required table is rejected explicitly. The current readiness contract checks five table names, not complete columns or migration versions. Directory preparation may create the owned root/data directories, but not a valid schema.
+- Without VJBLOG_ROOT, the Node executable maps its location to the repository's vjblog directory, corresponding to the VJ worker's entry directory. Explicit roots are resolved to absolute paths on both workers. This is an application path decision, not a runtime selector.
+- Positive publication changes only scheduled posts with a non-null publish time no later than CURRENT_TIMESTAMP. Draft, archived, published, null-time and future rows remain unchanged. Repeated runs report zero after all due rows settle.
+- One UPDATE is an atomic SQLite statement. Results are reported only after its callback and connection close; signal requests cannot retroactively reverse committed work. Canceled uncommitted work must not partially persist.
+- Continuous mode runs immediately, then waits after each settled iteration, never overlaps iterations, and applies the existing minimum-delay rule. Cancellation clears the pending timer and aborts active native work through the shared owner. Every opened owner closes even on readiness failure, SQL failure or interruption.
+- Initialization and signal ownership precede any native acquisition. Shutdown does not force process exit before close completes. The existing VJ scheduler/host shutdown contract remains the VJ execution boundary; no alternate app cancellation runtime is introduced.
+- Database schema/readiness errors and native SQL failures remain observable. CLI handling of an integer main result is a separate existing boundary; do not equate shell exit zero with a successful VJ worker result. Required success markers, effects and errors must be checked independently. Full failure/exit equivalence stays open until proven.
+
+## Acceptance and migration
+
+Retain a current VJ-only baseline showing that a migrated production database still fails worker startup without provisioning credentials. Change only VJ worker application readiness; do not modify the migration owner. Requalify affected ordinary VJ source/program/AOT service paths and worker contracts on both existing Fast/Safe producers. Inherit unchanged package/compiler/runtime checks only through authenticated source/producer continuity and explicit disposition. The full replacement correctness prerequisite, including the newly observed failure/exit gap, must pass before any new Node comparison. A scoped success receipt cannot substitute for that prerequisite.
+
+Test Node worker standalone first: read-only startup, due/future/null/draft filtering, idempotence/reconnect, multiple iterations, sleep cancellation, actual active native cancellation, atomic effects and acknowledged close, missing schema and SQL errors. Then acquire paired fixed closed datasets and full logical effects/outputs for source/program/AOT worker paths, with separate continuous-loop/cancellation observations. Parent HTTP/Blog evidence remains historical after application identity changes until reacquired or explicitly scoped by unchanged consuming owners. Preserve any observed mismatch rather than narrowing the workload.

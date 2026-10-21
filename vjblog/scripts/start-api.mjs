@@ -2,8 +2,10 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { spawn } from "node:child_process";
 import { verifyArtifactManifest } from "./artifact-manifest.mjs";
+import { loadPackageEnv } from "./env-file.mjs";
 
 const packageRoot = resolve(import.meta.dirname, "..");
+loadPackageEnv(packageRoot);
 const configuredArtifactRoot = process.env.VJ_ARTIFACT_ROOT?.trim();
 const bundledArtifactRoot = resolve(packageRoot, "runtime");
 const bundledVj = resolve(bundledArtifactRoot, "bin", "vj");

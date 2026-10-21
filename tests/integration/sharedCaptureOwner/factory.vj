@@ -1,0 +1,21 @@
+type Counter = func() -> int
+mut sharedGlobal: int = 5
+let readGlobal: Counter = () => sharedGlobal
+
+export func makeCounter(seed: int) -> Counter {
+    mut current = seed
+    return () => { current = current + 1; return current }
+}
+
+export func makeNested(seed: int) -> func() -> Counter {
+    mut current = seed
+    return () => {
+        let next: Counter = () => { current = current + 2; return current }
+        return next
+    }
+}
+
+export func advanceGlobal() -> int {
+    sharedGlobal = sharedGlobal + 3
+    return readGlobal()
+}

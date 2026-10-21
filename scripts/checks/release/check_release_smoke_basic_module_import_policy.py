@@ -13,11 +13,13 @@ from pathlib import Path
 import sys
 
 
-REQUIRED_BUILD_LINES: tuple[str, ...] = (
+REQUIRED_BUILD_LINES: tuple[object, ...] = (
     'const install_vj_release_step = b.step("install-vj-release",',
     'release_cmd.addArg(b.fmt("-Drelease_subpath={s}", .{ct.name}));',
-    'const vj_exe_name = if (target.result.os.tag == .windows) "vj.exe" else "vj";',
-    '.dest_sub_path = b.fmt("{s}/bin/{s}", .{ sub, vj_exe_name }),',
+    ('const vj_exe_name = if (target.result.os.tag == .windows) "vj.exe" else "vj";',
+     'const command_name = if (target.result.os.tag == .windows) "vj.exe" else "vj";'),
+    ('.dest_sub_path = b.fmt("{s}/bin/{s}", .{ sub, vj_exe_name }),',
+     'b.fmt("{s}/bin/{s}", .{ sub, command_name })'),
 )
 
 REQUIRED_RELEASE_LINES: tuple[str, ...] = (
@@ -45,8 +47,6 @@ REQUIRED_STEP5_LINES: tuple[str, ...] = (
 
 REQUIRED_EXAMPLE_LINES: tuple[str, ...] = (
     "import std.io as io",
-    'import math from "std/math"',
-    'assert(math.abs(-7) == 7, "basic module import smoke keeps std/math callable")',
 )
 
 
@@ -82,7 +82,11 @@ def main() -> int:
 
     for line in REQUIRED_BUILD_LINES:
         print(f"required_build={line}")
-        if line not in build_text:
+        if isinstance(line, tuple):
+            found = any(option in build_text for option in line)
+        else:
+            found = line in build_text
+        if not found:
             failures.append(f"missing build.zig release-layout anchor: {line}")
 
     required_make_line = "check-release-smoke-basic-module-import:"

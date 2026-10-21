@@ -6,6 +6,7 @@
 #include <bit>
 #include <charconv>
 #include <cmath>
+#include <cstdio>
 
 struct yyjson_val;
 
@@ -214,7 +215,7 @@ private:
         auto payload = values.variant_payload(value, variant_layout_, *tag, error); if (!payload) return false;
         if (kind == 1) { if (payload->tag != VJ_VALUE_BOOL || payload->auxiliary || payload->payload > 1) { error="JsonValue Bool payload is invalid"; return false; } out += payload->payload ? "true" : "false"; return true; }
         if (kind == 2) { if (payload->tag != VJ_VALUE_INT || payload->auxiliary) { error="JsonValue Integer payload is invalid"; return false; } char buffer[32]; auto r=std::to_chars(buffer,buffer+sizeof(buffer),std::bit_cast<std::int64_t>(payload->payload)); if(r.ec!=std::errc{}) { error="JsonValue Integer formatting failed"; return false; } out.append(buffer,r.ptr); return true; }
-        if (kind == 3) { if (payload->tag != VJ_VALUE_FLOAT64 || payload->auxiliary) { error="JsonValue Float payload is invalid"; return false; } const double d=std::bit_cast<double>(payload->payload); if (!std::isfinite(d)) { error="JSON cannot encode a non-finite number"; return false; } char buffer[64]; auto r=std::to_chars(buffer,buffer+sizeof(buffer),d,std::chars_format::general); if(r.ec!=std::errc{}) { error="JsonValue Float formatting failed"; return false; } out.append(buffer,r.ptr); return true; }
+        if (kind == 3) { if (payload->tag != VJ_VALUE_FLOAT64 || payload->auxiliary) { error="JsonValue Float payload is invalid"; return false; } const double d=std::bit_cast<double>(payload->payload); if (!std::isfinite(d)) { error="JSON cannot encode a non-finite number"; return false; } char buffer[64]; const int length=std::snprintf(buffer,sizeof(buffer),"%.17g",d); if(length < 0 || static_cast<std::size_t>(length) >= sizeof(buffer)) { error="JsonValue Float formatting failed"; return false; } out.append(buffer,static_cast<std::size_t>(length)); return true; }
         if (kind == 4) { auto s=values.string_view(*payload,error); if(!s) return false; if(!quote(*s,out)) { error="JSON string contains invalid UTF-8"; return false; } return true; }
         const std::uint32_t expected = kind == 5 ? array_layout_ : object_layout_;
         auto actual=values.array_layout(*payload,error); if(!actual || *actual != expected) { if(error.empty()) error="JsonValue array layout mismatch"; return false; }

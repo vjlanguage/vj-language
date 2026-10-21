@@ -172,6 +172,33 @@ public:
             if (accepted) { active_ = false; state->changed.notify_one(); if (wake) wake->notify(); }
             return accepted;
         }
+        bool discard_reserved() {
+            if (!active_) return false;
+            const auto state = handle_.state_.lock();
+            if (!state) { active_ = false; return false; }
+            bool discarded = false;
+            {
+                std::lock_guard lock(state->mutex);
+                if (state->reserved(handle_.index_, handle_.generation_)) {
+                    auto& slot = state->slots[handle_.index_];
+                    if (slot.generation != UINT64_MAX) {
+                        ++slot.generation;
+                        slot.phase = Phase::Free;
+                        slot.cancel_requested = false;
+                        slot.next = none;
+                        state->free.push_back(handle_.index_);
+                        discarded = true;
+                    } else {
+                        slot.phase = Phase::Retired;
+                        discarded = true;
+                    }
+                    --state->producers;
+                }
+            }
+            active_ = false;
+            if (discarded) state->changed.notify_one();
+            return discarded;
+        }
     };
     struct Reservation { Handle handle; Ticket ticket; };
     struct Delivery { Handle handle; Outcome outcome; std::int32_t failure; std::optional<Payload> payload; };

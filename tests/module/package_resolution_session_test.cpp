@@ -36,9 +36,10 @@ struct Fixture {
         require(static_cast<bool>(file), "write fixture file");
     }
     void package(const fs::path& relative, const char* name, const char* body) {
-        const auto manifest = std::string("{\"name\":\"") + name + "\",\"main\":\"src/main.vj\"}";
-        write(relative / "package.json", manifest.c_str());
-        write(relative / "src/main.vj", body);
+        const auto manifest = std::string("{\"manifestVersion\":1,\"name\":\"") + name +
+            "\",\"version\":\"1.0.0\",\"entry\":\"index.vj\",\"exports\":{\".\":\"index.vj\"}}";
+        write(relative / "vj.json", manifest.c_str());
+        write(relative / "index.vj", body);
     }
 };
 void root_admission() {
@@ -65,101 +66,116 @@ void root_admission() {
     require(!independent.admit_root(missing.c_str(), result), "no admission leaks into a new session");
     std::puts("PASS root admission, lifetime, retry and independent session");
 }
+void manifest_schema() {
+    VjPackageManifest value;
+    std::string error;
+    const char* valid = R"({"manifestVersion":1,"name":"app","version":"1.0.0","entry":"index.vj","exports":{".":"index.vj"},"dependencies":{"blue":{"path":"../blue"}}})";
+    require(vj_package_manifest_parse(valid, value, error), "valid manifest parsed");
+    require(value.dependencies.at("blue") == "../blue", "declared binding retained");
+    const char* checked = R"({"manifestVersion":1,"name":"app","version":"1.0.0","entry":"index.vj","exports":{".":"index.vj"},"dependencies":{"blue":{"path":"../blue"}},"checked":{"interface":"interfaces/provider.vjsi","program":"programs/provider.vjp"}})";
+    require(vj_package_manifest_parse(checked, value, error), "paired checked products parsed");
+    require(value.checked_interface == "interfaces/provider.vjsi" && value.checked_program == "programs/provider.vjp", "separate declared directories retained");
+    const char* invalid[] = {
+        R"({"manifestVersion":1,"manifestVersion":1,"workspace":{"members":[]}})",
+        R"({"manifestVersion":1,"workspace":{"members":[]},"checked":{"interface":"a.vjsi","program":"a.vjp"}})",
+        R"({"manifestVersion":1,"name":"app","version":"1","entry":"index.vj","exports":{},"checked":{"interface":"a.vjsi"}})",
+        R"({"manifestVersion":1,"name":"app","version":"1","entry":"index.vj","exports":{},"checked":{"interface":"../a.vjsi","program":"a.vjp"}})",
+        R"({"manifestVersion":1,"name":"app","version":"1","entry":"index.vj","exports":{},"checked":{"interface":"a.vjsi","program":"/a.vjp"}})",
+        R"({"manifestVersion":1,"name":"app","version":"1","entry":"index.vj","exports":{},"checked":{"interface":"a.vjsi","program":"a.vjp","other":"x"}})",
+        R"({"manifestVersion":1,"manifest\u0056ersion":1,"workspace":{"members":[]}})",
+        R"({"manifestVersion":2,"workspace":{"members":[]}})",
+        R"({"manifestVersion":1,"workspace":{"members":[]}} trailing)",
+        R"({"manifestVersion":1,"workspace":{"members":["../escape"]}})",
+        R"({"manifestVersion":1,"workspace":{"members":["app","app"]}})",
+        R"({"manifestVersion":1,"name":"std","version":"1","entry":"index.vj","exports":{}})",
+        R"({"manifestVersion":1,"name":"app","version":"1","main":"index.vj","exports":{}})",
+        R"({"manifestVersion":1,"name":"app","version":"1","entry":"index.vj","exports":{".":"../escape.vj"}})",
+        R"({"manifestVersion":1,"name":"app","version":"1","entry":"index.vj","exports":{},"dependencies":{"blue":{"path":"../blue","main":"index.vj"}}})"
+    };
+    for (auto* input : invalid) {
+        require(!vj_package_manifest_parse(input, value, error), "invalid manifest rejected");
+        require(value.name == "app" && value.dependencies.at("blue") == "../blue", "failed parse preserves admission");
+    }
+    require(!vj_package_manifest_parse(std::string(1024 * 1024 + 1, ' '), value, error), "manifest byte bound");
+    std::puts("PASS strict manifest schema and transaction");
+}
 void resolution_contract() {
     Fixture fixture;
-    fixture.package("node_modules/toy", "toy", "export func value() -> int { return 42; }");
-    fixture.write("node_modules/toy/lib/child.vj", "export func value() -> int { return 7; }");
-    fs::create_directory(fixture.root / "node_modules/toy/lib/directory.vj");
-    fs::create_directory_symlink("toy", fixture.root / "node_modules/alias");
-    fs::create_symlink("child.vj", fixture.root / "node_modules/toy/lib/link.vj");
-    fs::create_directories(fixture.root / "node_modules/@scope");
-    fs::create_directory_symlink("../toy", fixture.root / "node_modules/@scope/toy");
+    fixture.write("vj.json", R"({"manifestVersion":1,"workspace":{"members":["app","blue","red"]}})");
+    fixture.package("blue", "blue", "blue source");
+    fixture.package("red", "red", "red source");
+    fixture.write("app/vj.json", R"({"manifestVersion":1,"name":"app","version":"1.0.0","entry":"entry.vj","exports":{".":"entry.vj"},"dependencies":{"blue":{"path":"../blue"},"red":{"path":"../red"}}})");
+    fixture.write("app/entry.vj", "entry");
+    fixture.write("app/helper.vj", "helper");
+    fixture.write("blue/private.vj", "private");
+    fixture.package("app/node_modules/hidden", "hidden", "unauthorized");
     const auto root = fixture.root.string();
-    const auto entry = (fixture.root / "main.vj").string();
-    const char* search[] = {"node_modules"};
+    const auto entry = (fixture.root / "app/entry.vj").string();
+    const char* search[] = {"blue", "app/node_modules"};
     VjPackageResolutionSession owner;
-    const VjPackageResolverConfig config{root.c_str(), search, 1, &owner};
+    const VjPackageResolverConfig config{root.c_str(), search, 2, &owner};
     char output[4096]{};
-    auto resolve = [&](const char* specifier) {
-        return vj_package_resolve(&config, specifier, entry.c_str(), output, sizeof(output));
-    };
-    require(resolve("toy"), "package entry resolves");
-    require(output == (fixture.root / "node_modules/toy/src/main.vj").string(), "entry output keeps spelling");
-    require(resolve("toy/lib/child"), "subpath resolves with admitted root");
-    const auto self_entry = (fixture.root / "node_modules/toy/src/caller.vj").string();
-    fixture.write("node_modules/toy/src/caller.vj", "import child from \"toy/lib/child\";");
-    require(vj_package_resolve(&config, "toy/lib/child", self_entry.c_str(), output, sizeof(output)), "self-package import resolves");
-    require(output == (fixture.root / "node_modules/toy/lib/child.vj").string(), "self-package binds its ancestor root");
-    require(!resolve("Toy"), "wrong package root case rejected");
-    require(!resolve("toy/lib/Child"), "wrong child case rejected");
-    require(!resolve("toy/Lib/child"), "wrong intermediate directory case rejected");
-    require(!resolve("toy/lib/missing"), "missing child rejected");
-    require(!resolve("toy/lib/directory"), "directory source rejected");
-    require(!resolve("toy/../lib/child"), "parent traversal rejected");
-    require(resolve("alias"), "symlink package root resolves");
-    require(resolve("toy/lib/link"), "symlink source resolves");
-    require(resolve("@scope/toy"), "scoped package resolves");
-    require(!resolve(("toy/" + std::string(3000, 'x')).c_str()), "oversized source join rejected");
-    char small[4] = {'a', 'b', 'c', 'd'};
-    require(!vj_package_resolve(&config, "toy", entry.c_str(), small, sizeof(small)), "undersized output rejected");
-    require(small[0] == 'a' && small[1] == 'b' && small[2] == 'c' && small[3] == 'd', "rejected output does not overwrite sentinels");
-    require(!vj_package_resolve(&config, "toy", entry.c_str(), small, 0), "zero output capacity rejected");
-    const auto enormous = root + "/" + std::string(3000, 'x');
-    const VjPackageResolverConfig long_root{enormous.c_str(), search, 1, &owner};
-    require(!vj_package_resolve(&long_root, "toy", nullptr, output, sizeof(output)), "oversized package root join rejected");
-    const VjPackageResolverConfig standalone{root.c_str(), search, 1};
-    require(vj_package_resolve(&standalone, "toy", entry.c_str(), output, sizeof(output)), "standalone uses same admission algorithm");
-    std::puts("PASS root/suffix case, links, scoped imports, traversal and buffers");
-}
-void nearest_dependency() {
-    Fixture fixture;
-    fixture.package("node_modules/toy", "toy", "global source");
-    fixture.package("app/node_modules/toy", "toy", "nearest source");
-    fixture.write("node_modules/toy/missing.vj", "global-only source");
-    const auto root = fixture.root.string();
-    const auto entry = (fixture.root / "app/src/main.vj").string();
-    const char* search[] = {"node_modules"};
-    VjPackageResolutionSession owner;
-    const VjPackageResolverConfig config{root.c_str(), search, 1, &owner};
-    char output[4096]{};
-    require(vj_package_resolve(&config, "toy", entry.c_str(), output, sizeof(output)), "nearest dependency resolves");
-    require(output == (fixture.root / "app/node_modules/toy/src/main.vj").string(), "nearest package retains precedence");
-    require(!vj_package_resolve(&config, "toy/missing", entry.c_str(), output, sizeof(output)), "missing nearest entry does not escape to another root");
-    std::puts("PASS nearest dependency identity and missing-entry failure");
-}
-void concurrent_resolution() {
-    Fixture fixture;
-    fixture.package("node_modules/toy", "toy", "source");
-    const auto root = fixture.root.string();
-    const auto entry = (fixture.root / "main.vj").string();
-    const auto expected = (fixture.root / "node_modules/toy/src/main.vj").string();
-    const char* search[] = {"node_modules"};
-    auto owner = std::make_shared<VjPackageResolutionSession>();
+    require(vj_package_resolve(&config, "blue", entry.c_str(), output, sizeof(output)), "declared blue resolves");
+    require(output == (fixture.root / "blue/index.vj").string(), "exact blue owner");
+    require(vj_package_resolve(&config, "red", entry.c_str(), output, sizeof(output)), "declared red resolves");
+    require(output == (fixture.root / "red/index.vj").string(), "exact red owner");
+    require(vj_package_resolve(&config, "app", entry.c_str(), output, sizeof(output)), "self export resolves");
+    require(vj_package_resolve(&config, "./helper", entry.c_str(), output, sizeof(output)), "private helper resolves");
+    for (auto* input : {"hidden", "blue/private", "../blue/private.vj", "Blue", "blue/../private", "@broken"})
+        require(!vj_package_resolve(&config, input, entry.c_str(), output, sizeof(output)), "unauthorized path rejected");
+    require(!vj_package_resolve(&config, (fixture.root / "blue/private.vj").c_str(), entry.c_str(), output, sizeof(output)), "absolute import rejected");
+    fs::create_symlink(fixture.root / "blue/private.vj", fixture.root / "app/link.vj");
+    require(!vj_package_resolve(&config, "./link.vj", entry.c_str(), output, sizeof(output)), "symlink escape rejected");
+    fixture.package("app/nested", "nested", "nested source");
+    require(!vj_package_resolve(&config, "./nested/index.vj", entry.c_str(), output, sizeof(output)), "nested package escape rejected");
+    char small[] = {'a','b','c','d'};
+    require(!vj_package_resolve(&config, "blue", entry.c_str(), small, sizeof(small)), "small output rejected");
+    require(std::string(small, sizeof(small)) == "abcd", "output intact on failure");
     std::atomic<bool> passed{true};
-    std::atomic<bool> begin{false};
     std::vector<std::thread> threads;
-    for (int worker = 0; worker < 8; ++worker) {
-        threads.emplace_back([&, retained = owner] {
-            while (!begin.load()) std::this_thread::yield();
-            const VjPackageResolverConfig config{root.c_str(), search, 1, retained.get()};
-            for (int iteration = 0; iteration < 100; ++iteration) {
-                char output[4096]{};
-                if (!vj_package_resolve(&config, "toy", entry.c_str(), output, sizeof(output)) || output != expected)
-                    passed.store(false);
-            }
-        });
-    }
-    owner.reset();
-    begin.store(true);
+    for (int worker = 0; worker < 8; ++worker) threads.emplace_back([&] {
+        for (int iteration = 0; iteration < 100; ++iteration) {
+            char result[4096];
+            if (!vj_package_resolve(&config, "blue", entry.c_str(), result, sizeof(result)) ||
+                result != (fixture.root / "blue/index.vj").string()) passed.store(false);
+        }
+    });
     for (auto& thread : threads) thread.join();
-    require(passed.load(), "concurrent borrowers preserve identity and lifetime");
-    std::puts("PASS eight concurrent borrowers and 800 resolutions");
+    require(passed.load(), "immutable bindings under 800 concurrent resolutions");
+    std::puts("PASS package permissions, exact owners, private boundaries and concurrency");
 }
+void boundary_failures_and_standalone() {
+    Fixture fixture;
+    fixture.write("entry.vj", "entry");
+    fixture.write("sub/helper.vj", "helper");
+    fixture.write("sibling.vj", "sibling");
+    VjPackageResolutionSession owner;
+    const VjPackageResolverConfig config{nullptr, nullptr, 0, &owner};
+    const auto entry = (fixture.root / "entry.vj").string();
+    const auto helper = (fixture.root / "sub/helper.vj").string();
+    char output[4096];
+    require(vj_package_resolve(&config, entry.c_str(), nullptr, output, sizeof(output)), "standalone entry admitted");
+    require(vj_package_resolve(&config, "./sub/helper.vj", entry.c_str(), output, sizeof(output)), "standalone helper admitted");
+    require(vj_package_resolve(&config, "../sibling.vj", helper.c_str(), output, sizeof(output)), "stable standalone entry authority");
+    Fixture outside;
+    outside.write("unrelated.vj", "unrelated");
+    const auto unrelated = (outside.root / "unrelated.vj").string();
+    require(!vj_package_resolve(&config, unrelated.c_str(), nullptr, output, sizeof(output)), "second outside entry rejected");
+    const auto into_root = fs::relative(fixture.root / "sibling.vj", outside.root).string();
+    require(!vj_package_resolve(&config, into_root.c_str(), unrelated.c_str(), output, sizeof(output)), "outside importer rejected");
+    fixture.write("sub/vj.json", "malformed JSON");
+    require(!vj_package_resolve(&config, "../sibling.vj", helper.c_str(), output, sizeof(output)), "malformed nearest manifest is terminal");
+    fs::remove(fixture.root / "sub/vj.json");
+    fs::create_symlink(fixture.root / "missing-manifest", fixture.root / "sub/vj.json");
+    require(!vj_package_resolve(&config, "../sibling.vj", helper.c_str(), output, sizeof(output)), "dangling nearest manifest is terminal");
+    std::puts("PASS malformed/dangling boundaries and stable standalone root");
+}
+
 } // namespace
 int main() {
     root_admission();
+    manifest_schema();
     resolution_contract();
-    nearest_dependency();
-    concurrent_resolution();
+    boundary_failures_and_standalone();
     std::puts("All package resolution session checks passed.");
 }

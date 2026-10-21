@@ -39,7 +39,9 @@ async func main() -> int {
     }
     let rejected = await db.executeTransactionOrNull(rolledBack,
         "INSERT INTO missing_lifecycle_table VALUES ('failure')", []);
-    if (rejected ?? 0) != -1 {
+    // Nullable DB failures coalesce to the established -1 sentinel in this
+    // product contract; the transaction remains available for rollback.
+    if (rejected ?? -1) != -1 {
         await db.rollback(rolledBack); await db.close(transactionDb); return 8;
     }
     await db.rollback(rolledBack);

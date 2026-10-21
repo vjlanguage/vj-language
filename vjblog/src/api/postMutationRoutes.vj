@@ -11,7 +11,8 @@ import blogMarkdown from "vjblog/src/services/replacementMarkdown"
 
 const DATABASE_FAILURE_MARKER: string = "__VJ_POST_MUTATION_DATABASE_FAILURE__"
 const MAX_SAFE_INTEGER: int = 9007199254740991
-
+const INVALID_POST_BODY: string = "__VJ_INVALID_POST_BODY__"
+const FULL_ASSOCIATION_PLACEHOLDERS: string = "(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?),(?, ?)";
 struct PostForm {
     title: string,
     slug: string,
@@ -23,8 +24,8 @@ struct PostForm {
     seoDescription: string,
     publishedAt: string,
     stateError: string,
-    categories: string,
-    tags: string,
+    categoryIds: [string],
+    tagIds: [string],
 }
 
 func jsonString(key: string, value: string) -> JsonField {
@@ -46,14 +47,6 @@ func response(status: int, value: JsonValue) -> Response {
 
 func errorResponse(status: int, code: string, message: string) -> Response {
     return response(status, JsonValue::Object([jsonString("error", code), jsonString("message", message)]))
-}
-
-func invalidBody(request: Request) -> bool {
-    if !json.isValid(request.body) { return true; }
-    match json.parseValue(request.body) {
-        JsonValue::Object(_) => { return false; }
-        _ => { return true; }
-    }
 }
 
 func fieldString(value: JsonValue, key: string) -> string {
@@ -158,8 +151,8 @@ func excerptFromBody(source: string) -> string {
     return strings.trim(output)
 }
 
-func csvIds(value: JsonValue, key: string) -> string {
-    mut output = ""
+func associationIds(value: JsonValue, key: string) -> [string] {
+    mut output: [string] = []
     match value {
         JsonValue::Object(fields) => {
             for field in fields {
@@ -167,15 +160,13 @@ func csvIds(value: JsonValue, key: string) -> string {
                     match field.value {
                         JsonValue::Array(items) => {
                             for item in items {
-                                let text = strings.trim(json.stringifyValue(item))
-                                mut normalized = text
+                                mut normalized = ""
                                 match item {
-                                    JsonValue::String(stringValue) => { normalized = stringValue; }
-                                    _ => {}
+                                    JsonValue::String(stringValue) => { normalized = strings.trim(stringValue); }
+                                    _ => { normalized = strings.trim(json.stringifyValue(item)); }
                                 }
                                 if normalized != "" {
-                                    if output != "" { output = strings.concat(output, ","); }
-                                    output = strings.concat(output, normalized)
+                                    output.append(normalized)
                                 }
                             }
                         }
@@ -187,6 +178,15 @@ func csvIds(value: JsonValue, key: string) -> string {
         _ => {}
     }
     return output
+}
+
+func associationCsv(values: [string]) -> string {
+    mut parts: [string] = []
+    for value in values {
+        if parts.length > 0 { parts.append(","); }
+        parts.append(value)
+    }
+    return strings.concatParts(parts)
 }
 
 func form(value: JsonValue) -> PostForm {
@@ -205,6 +205,8 @@ func form(value: JsonValue) -> PostForm {
     if rawCover != "" { coverId = safeInteger(rawCover); }
     mut excerpt = fieldString(value, "excerpt")
     if strings.trim(excerpt) == "" { excerpt = excerptFromBody(fieldString(value, "body_source")); }
+    let categoryIds = associationIds(value, "category_ids")
+    let tagIds = associationIds(value, "tag_ids")
     return PostForm {
         title: title,
         slug: slug,
@@ -216,8 +218,22 @@ func form(value: JsonValue) -> PostForm {
         seoDescription: fieldString(value, "seo_description"),
         publishedAt: publishedAt,
         stateError: stateError,
-        categories: csvIds(value, "category_ids"),
-        tags: csvIds(value, "tag_ids"),
+        categoryIds: categoryIds,
+        tagIds: tagIds,
+    }
+}
+
+func parsePostForm(body: string) -> PostForm {
+    let parsed = json.parseValue(body)
+    match parsed {
+        JsonValue::Object(_) => { return form(parsed); }
+        _ => {
+            return PostForm {
+                title: "", slug: "", excerpt: "", bodySource: "", status: "draft",
+                coverMediaId: 0, seoTitle: "", seoDescription: "", publishedAt: "",
+                stateError: INVALID_POST_BODY, categoryIds: [], tagIds: [],
+            }
+        }
     }
 }
 
@@ -240,18 +256,37 @@ func object(value: JsonValue) -> bool {
     }
 }
 
-async func replaceAssociations(transaction: Transaction, table: string, column: string, postId: int, values: string) -> bool {
+async func replaceAssociations(transaction: Transaction, table: string, column: string, postId: int, values: [string]) -> bool {
     let removed = await db.executeTransactionOrNull(transaction,
         "DELETE FROM " + table + " WHERE post_id = ?", [SqlValue::Integer(postId)])
     if removed == null { return false; }
-    if values == "" { return true; }
-    let ids = strings.split(values, ",")
-    for rawId in ids {
-        let id = strings.trim(rawId)
-        if id == "" { continue; }
+    mut parameters: [SqlValue] = []
+    mut pending = 0
+    for rawId in values {
+        if rawId == "" { continue; }
+        parameters.append(SqlValue::Integer(postId))
+        parameters.append(SqlValue::String(rawId))
+        pending = pending + 1
+        if pending == 499 {
+            let inserted = await db.executeTransactionOrNull(transaction,
+                "INSERT OR IGNORE INTO " + table + " (post_id, " + column + ") VALUES " + FULL_ASSOCIATION_PLACEHOLDERS,
+                parameters)
+            if inserted == null { return false; }
+            parameters = []
+            pending = 0
+        }
+    }
+    if pending > 0 {
+        mut placeholders = ""
+        mut placeholderIndex = 0
+        while placeholderIndex < pending {
+            if placeholders != "" { placeholders = strings.concat(placeholders, ","); }
+            placeholders = strings.concat(placeholders, "(?, ?)")
+            placeholderIndex = placeholderIndex + 1
+        }
         let inserted = await db.executeTransactionOrNull(transaction,
-            "INSERT OR IGNORE INTO " + table + " (post_id, " + column + ") VALUES (?, ?)",
-            [SqlValue::Integer(postId), SqlValue::String(id)])
+            "INSERT OR IGNORE INTO " + table + " (post_id, " + column + ") VALUES " + placeholders,
+            parameters)
         if inserted == null { return false; }
     }
     return true
@@ -272,7 +307,7 @@ async func writeRevision(database: Database, postId: int, value: PostForm, userI
          SqlValue::String(bodyHtml), SqlValue::String(value.status),
          SqlValue::Integer(nonnegative(value.coverMediaId)), SqlValue::String(value.seoTitle),
          SqlValue::String(value.seoDescription), SqlValue::String(value.publishedAt),
-         SqlValue::String(value.categories), SqlValue::String(value.tags), SqlValue::Integer(userId),
+         SqlValue::String(associationCsv(value.categoryIds)), SqlValue::String(associationCsv(value.tagIds)), SqlValue::Integer(userId),
          SqlValue::String(username), SqlValue::String(displayName)])
 }
 
@@ -335,9 +370,9 @@ async func pagePayload(database: Database, postId: int, status: int) -> Response
 async func createPost(database: Database, config: LoginConfig, request: Request) -> Response {
     let checked = await auth.authenticate(database, config, request)
     if checked.status != 200 { return checked; }
-    if invalidBody(request) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
-    let body = json.parseValue(request.body)
-    let value = form(body)
+    if !json.isValid(request.body) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
+    let value = parsePostForm(request.body)
+    if value.stateError == INVALID_POST_BODY { return errorResponse(400, "invalid_request", "A JSON object is required."); }
     let invalid = await validate(database, value, 0)
     if invalid.status != 200 { return invalid; }
     let authorRows = await db.queryOrNull(database, "SELECT id FROM users WHERE username = 'admin' LIMIT 1", []) ?? []
@@ -363,8 +398,8 @@ async func createPost(database: Database, config: LoginConfig, request: Request)
         SqlValue::Integer(id) => { postId = id; }
         _ => { await db.rollback(transaction); return errorResponse(500, "internal_error", "The post could not be created."); }
     }
-    let categoryOk = await replaceAssociations(transaction, "post_categories", "category_id", postId, value.categories)
-    let tagOk = await replaceAssociations(transaction, "post_tags", "tag_id", postId, value.tags)
+    let categoryOk = await replaceAssociations(transaction, "post_categories", "category_id", postId, value.categoryIds)
+    let tagOk = await replaceAssociations(transaction, "post_tags", "tag_id", postId, value.tagIds)
     if !categoryOk || !tagOk {
         await db.rollback(transaction)
         return errorResponse(500, "internal_error", "The post could not be created.")
@@ -384,8 +419,9 @@ async func updatePost(database: Database, config: LoginConfig, request: Request,
         existing = await db.queryOrNull(database, "SELECT id FROM posts WHERE id = ?", [SqlValue::Integer(postId)]) ?? []
     }
     if existing.length == 0 { return errorResponse(404, "not_found", "Post not found."); }
-    if invalidBody(request) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
-    let value = form(json.parseValue(request.body))
+    if !json.isValid(request.body) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
+    let value = parsePostForm(request.body)
+    if value.stateError == INVALID_POST_BODY { return errorResponse(400, "invalid_request", "A JSON object is required."); }
     let invalid = await validate(database, value, postId)
     if invalid.status != 200 { return invalid; }
     mut publishedValue = SqlValue::Null
@@ -400,8 +436,8 @@ async func updatePost(database: Database, config: LoginConfig, request: Request,
          SqlValue::String(value.seoTitle), SqlValue::String(value.seoDescription),
          publishedValue,
          SqlValue::Integer(postId)]) ?? -1
-    let categoryOk = await replaceAssociations(transaction, "post_categories", "category_id", postId, value.categories)
-    let tagOk = await replaceAssociations(transaction, "post_tags", "tag_id", postId, value.tags)
+    let categoryOk = await replaceAssociations(transaction, "post_categories", "category_id", postId, value.categoryIds)
+    let tagOk = await replaceAssociations(transaction, "post_tags", "tag_id", postId, value.tagIds)
     if updated < 0 || !categoryOk || !tagOk {
         await db.rollback(transaction)
         return errorResponse(500, "internal_error", "The post could not be updated.")

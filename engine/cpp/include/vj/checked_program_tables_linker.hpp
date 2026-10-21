@@ -1,8 +1,10 @@
 #pragma once
 
 #include "vj/checked_program_tables.hpp"
+#include "vj/checked_cfg_admission.hpp"
 #include "vj/checked_type_graph_linker.hpp"
 #include "vj/checked_linked_program.hpp"
+#include "vj/checked_module_initialization_binding.hpp"
 #include "vj/checked_cfg_type_transfer.hpp"
 #include "vj/checked_aggregate_layouts.hpp"
 #include "vj/compiler_host_contract.hpp"
@@ -27,21 +29,18 @@ class CheckedProgramTablesLinker final {
         const CheckedTypeGraph& source, const CheckedTypeGraph& linked,
         const std::vector<std::uint32_t>& raw_remap, std::uint32_t word) {
         if (!word) return 0u;
-        for (std::size_t index = 0; index < source.nodes().size(); ++index) {
-            const auto identity = source.identity(static_cast<std::uint32_t>(index));
-            if (!identity || *identity != word) continue;
-            const auto linked_identity = linked.identity(raw_remap[index]);
-            if (linked_identity) return *linked_identity;
-            return std::nullopt;
-        }
-        return std::nullopt;
+        const auto node = source.canonical_node(word);
+        if (!node || *node >= raw_remap.size()) return std::nullopt;
+        return linked.identity(raw_remap[*node]);
     }
 
 public:
-    struct PackageInput final {
-        CheckedPackageId identity;
+    // Explicit rows borrow caller-owned immutable metadata for this synchronous
+    // link. A storage chunk may span packages; symbols are never table offsets.
+    struct StorageInput final {
         const CheckedProgramTables* tables = nullptr;
-        const std::vector<Function>* admitted_functions = nullptr;
+        std::span<const CheckedFunctionId> function_identities;
+        const std::vector<std::vector<ScalarType>>* admitted_storage_types = nullptr;
         const CheckedTypeTransferResult* admitted_types = nullptr;
     };
 
@@ -50,6 +49,7 @@ public:
         std::uint32_t global = 0;
         std::uint32_t capture = 0;
         std::size_t literal = 0;
+        std::shared_ptr<const std::vector<std::uint32_t>> global_map;
     };
 
     struct DeferredBodyPublication final {
@@ -63,8 +63,8 @@ public:
         }
     };
 
-    // Relocate one body whose type/layout identities already belong to the
-    // destination package graph. This is the narrow publication primitive for
+    // Relocate storage references in one private body. Type/layout words stay
+    // in the source domain until relocate_function_types. This primitive handles
     // deferred bodies; full package linking still owns cross-package type
     // remapping and admission. It deliberately copies the body and never
     // mutates the private lowering result.
@@ -98,7 +98,8 @@ public:
                 }
                 instruction.immediate = relocated;
             }
-            if (instruction.opcode == VJ_CPP_OPCODE_CALL_DIRECT ||
+            if (instruction.opcode == VJ_CPP_OPCODE_FUNCTION_ID ||
+                instruction.opcode == VJ_CPP_OPCODE_CALL_DIRECT ||
                 instruction.opcode == VJ_CPP_OPCODE_MAKE_CLOSURE) {
                 if (!add_u32(instruction.target_function, bases.function, instruction.target_function)) {
                     error = "deferred body relocation found a function target overflow";
@@ -116,11 +117,16 @@ public:
                     return std::nullopt;
                 }
             }
-            if ((instruction.opcode == VJ_CPP_OPCODE_LOAD_GLOBAL ||
-                 instruction.opcode == VJ_CPP_OPCODE_STORE_GLOBAL) &&
-                !add_u32(instruction.local_slot, bases.global, instruction.local_slot)) {
-                error = "deferred body relocation found a global index overflow";
-                return std::nullopt;
+            if (instruction.opcode == VJ_CPP_OPCODE_LOAD_GLOBAL ||
+                instruction.opcode == VJ_CPP_OPCODE_STORE_GLOBAL) {
+                if (bases.global_map) {
+                    if (instruction.local_slot >= bases.global_map->size()) {
+                        error = "deferred body relocation has no exact global binding"; return std::nullopt;
+                    }
+                    instruction.local_slot = (*bases.global_map)[instruction.local_slot];
+                } else if (!add_u32(instruction.local_slot, bases.global, instruction.local_slot)) {
+                    error = "deferred body relocation found a global index overflow"; return std::nullopt;
+                }
             }
         }
         return result;
@@ -154,11 +160,61 @@ public:
         return result;
     }
 
+    // Both eager and deferred linking mutate only a private body candidate.
+    // Checked roots and aggregate layouts are separate identity domains.
+    [[nodiscard]] static bool relocate_function_types(CheckedFunctionTables& function,
+        const CheckedTypeGraph& source,const CheckedTypeGraph& destination,
+        const std::vector<std::uint32_t>& raw_remap,
+        const CheckedAggregateLayoutPlan& source_layouts,
+        const CheckedAggregateLayoutPlan& destination_layouts,std::string& error) {
+        const auto relocate_word=[&](std::uint32_t& word) {
+            const auto mapped=relocate_type_word(source,destination,raw_remap,word);
+            if (!mapped) { error="function relocation found an invalid canonical type root";return false; }
+            word=*mapped;return true;
+        };
+        for (auto& root : function.value_type_roots) if (!relocate_word(root)) return false;
+        for (auto& root : function.local_type_roots) if (!relocate_word(root)) return false;
+        for (auto& block : function.blocks)
+            if (!relocate_word(block.terminator.result_type_index)) return false;
+        const auto relocate_layout=[&](std::uint32_t& layout) {
+            const auto node=source_layouts.canonical_node(layout);
+            const auto mapped=node && *node<raw_remap.size()
+                ? destination_layouts.layout(raw_remap[*node]) : std::nullopt;
+            if (!mapped) { error="function relocation found an invalid aggregate layout";return false; }
+            layout=*mapped;return true;
+        };
+        for (auto& instruction : function.instructions) {
+            if ((instruction.opcode==VJ_CPP_OPCODE_RECORD_PRIMITIVE ||
+                 instruction.opcode==VJ_CPP_OPCODE_ARRAY_PRIMITIVE) &&
+                !relocate_layout(instruction.local_slot)) return false;
+            if (instruction.opcode!=VJ_CPP_OPCODE_CALL_HOST) continue;
+            if (instruction.host_module_index==optional_runtime_module) {
+                if (instruction.host_result_type_index>6) {
+                    auto layout=instruction.host_result_type_index-6;
+                    if (!relocate_layout(layout)) return false;
+                    if (layout>UINT32_MAX-6) {error="optional array layout relocation overflows its tag";return false;}
+                    instruction.host_result_type_index=layout+6;
+                }
+                continue;
+            }
+            const auto* contract=vj_compiler_host_contract(
+                static_cast<VJCompilerHostIdentity>(instruction.host_function_ordinal));
+            const auto* result_type=contract && contract->module==instruction.host_module_index
+                ? vj_compiler_host_type_node(contract->result) : nullptr;
+            if (((result_type && (result_type->kind==VJCompilerHostTypeKind::Nominal ||
+                result_type->kind==VJCompilerHostTypeKind::Enum || result_type->kind==VJCompilerHostTypeKind::Array)) ||
+                instruction.host_module_index==variant_runtime_module) &&
+                !relocate_layout(instruction.host_result_type_index)) return false;
+        }
+        return true;
+    }
+
     [[nodiscard]] static std::optional<CheckedProgramTables> link(
         std::span<const CheckedProgramTables* const> packages, std::string& error,
-        std::vector<std::vector<std::uint32_t>>* remaps_out = nullptr) {
+        std::vector<std::vector<std::uint32_t>>* remaps_out = nullptr,
+        std::vector<std::vector<std::uint32_t>>* global_maps_out = nullptr) {
         error.clear();
-        if (packages.empty()) { error = "program table link requires at least one package"; return std::nullopt; }
+        if (packages.empty()) { error = "program table link requires at least one storage chunk"; return std::nullopt; }
 
         std::vector<const CheckedTypeGraph*> graphs;
         graphs.reserve(packages.size());
@@ -170,7 +226,7 @@ public:
                 package->function_names_.size() != package->functions_.size() ||
                 package->global_types_.size() != package->globals_.size() ||
                 package->capture_types_.size() != package->captures_.size() ||
-                package->entry_ >= package->functions_.size()) {
+                (package->entry_ != UINT32_MAX && package->entry_ >= package->functions_.size())) {
                 error = "program table link received an inadmissible package catalogue";
                 return std::nullopt;
             }
@@ -178,7 +234,6 @@ public:
         }
         auto linked_graph = CheckedTypeGraphLinker::link(graphs, error);
         if (!linked_graph) return std::nullopt;
-        if (remaps_out) *remaps_out = linked_graph->remaps;
         CheckedProgramTables result;
         result.checked_types_ = std::move(linked_graph->graph);
         std::vector<CheckedAggregateLayoutPlan> source_layouts;
@@ -288,21 +343,8 @@ public:
                 function.instructions = input.instructions;
                 function.phi_inputs = input.phi_inputs;
                 function.call_arguments = input.call_arguments;
-                for (auto& word : function.value_type_roots) {
-                    const auto relocated = relocate_word(word);
-                    if (!relocated) { error = "program table link found an invalid value type root"; return std::nullopt; }
-                    word = *relocated;
-                }
-                for (auto& word : function.local_type_roots) {
-                    const auto relocated = relocate_word(word);
-                    if (!relocated) { error = "program table link found an invalid local type root"; return std::nullopt; }
-                    word = *relocated;
-                }
-                for (auto& block : function.blocks) {
-                    const auto relocated = relocate_word(block.terminator.result_type_index);
-                    if (!relocated) { error = "program table link found an invalid terminator type"; return std::nullopt; }
-                    block.terminator.result_type_index = *relocated;
-                }
+                if (!relocate_function_types(function,source.checked_types_,result.checked_types_,raw_remap,
+                        source_layouts[package_index],*linked_layout,error)) return std::nullopt;
                 for (auto& instruction : function.instructions) {
                     if (instruction.opcode == VJ_CPP_OPCODE_STRING_CONSTANT) {
                         if (instruction.immediate < 0 ||
@@ -313,40 +355,6 @@ public:
                             return std::nullopt;
                         }
                         instruction.immediate += static_cast<std::int64_t>(literal_base);
-                    }
-                    const auto relocate_layout = [&](std::uint32_t local_layout) -> std::optional<std::uint32_t> {
-                        const auto identities = source_layouts[package_index].identities();
-                        std::optional<std::uint32_t> local_node;
-                        for (std::uint32_t node = 0; node < identities.size(); ++node)
-                            if (identities[node] == local_layout) { local_node = node; break; }
-                        if (!local_node) return std::nullopt;
-                        return linked_layout->layout(raw_remap[*local_node]);
-                    };
-                    if (instruction.opcode == VJ_CPP_OPCODE_RECORD_PRIMITIVE ||
-                        instruction.opcode == VJ_CPP_OPCODE_ARRAY_PRIMITIVE) {
-                        const auto relocated = relocate_layout(instruction.local_slot);
-                        if (!relocated) {
-                            error = "program table link could not relocate aggregate primitive layout";
-                            return std::nullopt;
-                        }
-                        instruction.local_slot = *relocated;
-                    }
-                    if (instruction.opcode == VJ_CPP_OPCODE_CALL_HOST) {
-                        const auto* contract = vj_compiler_host_contract(
-                            static_cast<VJCompilerHostIdentity>(instruction.host_function_ordinal));
-                        const auto* result_type = contract
-                            ? vj_compiler_host_type_node(contract->result) : nullptr;
-                        if ((result_type && (result_type->kind == VJCompilerHostTypeKind::Nominal ||
-                            result_type->kind == VJCompilerHostTypeKind::Enum ||
-                            result_type->kind == VJCompilerHostTypeKind::Array)) ||
-                            instruction.host_module_index == variant_runtime_module) {
-                            const auto linked = relocate_layout(instruction.host_result_type_index);
-                            if (!linked) {
-                                error = "program table link could not relocate aggregate host layout";
-                                return std::nullopt;
-                            }
-                            instruction.host_result_type_index = *linked;
-                        }
                     }
                     if (instruction.opcode == VJ_CPP_OPCODE_FUNCTION_ID) {
                         if (instruction.immediate < 0 || static_cast<std::uint64_t>(instruction.immediate) > UINT32_MAX) {
@@ -372,7 +380,8 @@ public:
                         }
                     }
                     if (instruction.opcode == VJ_CPP_OPCODE_LOAD_GLOBAL || instruction.opcode == VJ_CPP_OPCODE_STORE_GLOBAL) {
-                        if (!add_u32(instruction.local_slot, global_base, instruction.local_slot)) {
+                        if (instruction.local_slot >= source.globals_.size() ||
+                            !add_u32(instruction.local_slot, global_base, instruction.local_slot)) {
                             error = "program table link global index overflow"; return std::nullopt;
                         }
                     }
@@ -380,7 +389,8 @@ public:
                 result.functions_.push_back(std::move(function));
             }
             std::uint32_t relocated_entry = 0;
-            if (!add_u32(source.entry_, function_base, relocated_entry)) { error = "program table link entry overflow"; return std::nullopt; }
+            if (source.entry_ == UINT32_MAX) relocated_entry = UINT32_MAX;
+            else if (!add_u32(source.entry_, function_base, relocated_entry)) { error = "program table link entry overflow"; return std::nullopt; }
             if (package_index == 0) result.entry_ = relocated_entry;
             if (!add_u32(static_cast<std::uint32_t>(source.functions_.size()), function_base, function_base) ||
                 !add_u32(static_cast<std::uint32_t>(source.globals_.size()), global_base, global_base) ||
@@ -388,6 +398,81 @@ public:
                 error = "program table link catalogue size overflow"; return std::nullopt;
             }
         }
+        // Local import rows are checked type views, never runtime allocations.
+        // Resolve every view before mutating the private execution projection.
+        const bool logical_globals = std::any_of(packages.begin(), packages.end(),
+            [](const auto* package) { return !package->global_bindings_.empty(); });
+        std::vector<std::uint32_t> global_map(result.globals_.size());
+        std::vector<std::vector<std::uint32_t>> input_maps(packages.size());
+        if (logical_globals) {
+            struct Definition final { std::uint32_t old_slot; std::uint32_t physical; };
+            std::unordered_map<CheckedGlobalId, Definition, CheckedGlobalIdHash> definitions;
+            std::vector<VjCppScalarCfgGlobal> globals;
+            std::vector<std::uint32_t> types;
+            std::vector<CheckedGlobalBinding> bindings;
+            std::uint32_t old_base = 0;
+            for (const auto* package : packages) {
+                if (package->global_bindings_.size() != package->globals_.size()) {
+                    error = "global linking requires complete logical binding rows"; return std::nullopt;
+                }
+                std::unordered_set<CheckedGlobalId, CheckedGlobalIdHash> views;
+                for (std::uint32_t local = 0; local < package->globals_.size(); ++local) {
+                    const auto& binding = package->global_bindings_[local];
+                    if (binding.role > CheckedGlobalRole::Import || !views.insert(binding.id).second) {
+                        error = "global linking has an invalid or repeated local declaration"; return std::nullopt;
+                    }
+                    if (binding.role == CheckedGlobalRole::Import) continue;
+                    const auto physical = static_cast<std::uint32_t>(globals.size());
+                    if (!definitions.emplace(binding.id, Definition{old_base + local, physical}).second) {
+                        error = "global linking has duplicate storage definitions"; return std::nullopt;
+                    }
+                    globals.push_back(result.globals_[old_base + local]);
+                    types.push_back(result.global_types_[old_base + local]);
+                    bindings.push_back(binding);
+                }
+                old_base += static_cast<std::uint32_t>(package->globals_.size());
+            }
+            old_base = 0;
+            for (std::size_t input = 0; input < packages.size(); ++input) {
+                const auto& package = *packages[input];
+                auto& map = input_maps[input]; map.reserve(package.globals_.size());
+                for (std::uint32_t local = 0; local < package.globals_.size(); ++local) {
+                    const auto target = definitions.find(package.global_bindings_[local].id);
+                    if (target == definitions.end()) {
+                        error = "global linking has an unowned import"; return std::nullopt;
+                    }
+                    const auto source_type = result.global_types_[old_base + local];
+                    const auto target_type = result.global_types_[target->second.old_slot];
+                    if (!source_type || !target_type ||
+                        !result.checked_types_.equivalent(source_type - 1, target_type - 1) ||
+                        result.globals_[old_base + local].scalar_type != result.globals_[target->second.old_slot].scalar_type) {
+                        error = "global import differs from its canonical definition type"; return std::nullopt;
+                    }
+                    global_map[old_base + local] = target->second.physical;
+                    map.push_back(target->second.physical);
+                }
+                old_base += static_cast<std::uint32_t>(package.globals_.size());
+            }
+            result.globals_ = std::move(globals);
+            result.global_types_ = std::move(types);
+            result.global_bindings_ = std::move(bindings);
+        } else {
+            std::uint32_t physical = 0;
+            for (std::size_t input = 0; input < packages.size(); ++input)
+                for (std::size_t local = 0; local < packages[input]->globals_.size(); ++local) {
+                    global_map[physical] = physical; input_maps[input].push_back(physical); ++physical;
+                }
+        }
+        for (auto& body : result.functions_) for (auto& operation : body.instructions)
+            if (operation.opcode == VJ_CPP_OPCODE_LOAD_GLOBAL || operation.opcode == VJ_CPP_OPCODE_STORE_GLOBAL) {
+                if (operation.local_slot >= global_map.size()) {
+                    error = "global instruction has no construction binding"; return std::nullopt;
+                }
+                operation.local_slot = global_map[operation.local_slot];
+            }
+        // All allocations and validation precede the no-throw output moves.
+        if (remaps_out) *remaps_out = std::move(linked_graph->remaps);
+        if (global_maps_out) *global_maps_out = std::move(input_maps);
         return result;
     }
 
@@ -397,25 +482,55 @@ public:
     // package. Stable function symbols are mapped to the concatenated table
     // only after every package catalogue has passed structural admission.
     [[nodiscard]] static std::optional<CheckedProgramTables> link_closure(
-        std::span<const PackageInput> inputs,
+        std::span<const StorageInput> inputs,
         const CheckedLinkedProgramMetadata& metadata, std::string& error,
         std::vector<Function>* admitted_functions = nullptr,
-        CheckedTypeTransferResult* admitted_types = nullptr) {
+        CheckedTypeTransferResult* admitted_types = nullptr,
+        std::vector<std::vector<std::uint32_t>>* storage_type_remaps = nullptr,
+        std::vector<std::vector<std::uint32_t>>* storage_global_maps = nullptr) {
         error.clear();
-        if (inputs.empty()) { error = "program closure link requires at least one package"; return std::nullopt; }
+        if (inputs.empty()) { error = "program closure link requires at least one storage chunk"; return std::nullopt; }
         std::vector<const CheckedProgramTables*> tables;
         tables.reserve(inputs.size());
-        std::unordered_map<CheckedPackageId, std::size_t, CheckedPackageIdHash> package_indices;
+        struct Location { std::uint32_t physical; std::size_t storage; std::uint32_t local; };
+        std::unordered_map<CheckedFunctionId, Location, CheckedFunctionIdHash> functions;
+        std::unordered_set<const CheckedProgramTables*> owners;
+        std::unordered_set<CheckedPackageId, CheckedPackageIdHash> packages;
+        std::uint32_t base = 0;
         for (std::size_t index = 0; index < inputs.size(); ++index) {
-            if (!inputs[index].tables || !package_indices.emplace(inputs[index].identity, index).second ||
-                !metadata.contains_package(inputs[index].identity)) {
-                error = "program closure link has a missing or duplicate package owner";
+            const auto& input = inputs[index];
+            if (!input.tables || !owners.insert(input.tables).second ||
+                input.function_identities.size() != input.tables->functions_.size() ||
+                input.function_identities.empty() || input.function_identities.size() > UINT32_MAX - base) {
+                error = "program closure storage has missing, duplicated or incomplete binding rows";
                 return std::nullopt;
             }
-            tables.push_back(inputs[index].tables);
+            std::unordered_set<CheckedPackageId, CheckedPackageIdHash> input_packages;
+            for (std::uint32_t local = 0; local < input.function_identities.size(); ++local) {
+                const auto& id = input.function_identities[local];
+                if (!metadata.contains_body(id) ||
+                    !functions.emplace(id, Location{base + local, index, local}).second) {
+                    error = "program closure storage has an unauthenticated or duplicate function ID";
+                    return std::nullopt;
+                }
+                packages.insert(id.package);
+                input_packages.insert(id.package);
+            }
+            for (const auto& binding : input.tables->global_bindings_) {
+                if (binding.role == CheckedGlobalRole::Definition &&
+                    !input_packages.contains(binding.id.package)) {
+                    error = "program closure global definition has no admitted package owner";
+                    return std::nullopt;
+                }
+            }
+            base += static_cast<std::uint32_t>(input.function_identities.size());
+            tables.push_back(input.tables);
         }
-        if (metadata.packages().size() != inputs.size()) {
-            error = "program closure link metadata and table package counts differ";
+        const auto& initialization=metadata.module_initialization();
+        if (initialization && !initialization->matches_metadata(metadata,error)) return {};
+        if (functions.size() != metadata.bodies().size() ||
+            (!initialization && packages.size() != metadata.packages().size())) {
+            error = "program closure storage binding rows do not cover its logical catalog";
             return std::nullopt;
         }
         // When no relocated certificates are requested, the caller is using
@@ -425,62 +540,59 @@ public:
         // and installed dependency owner to enter one publication transaction.
         const bool require_certificates = admitted_functions || admitted_types;
         std::vector<std::vector<std::uint32_t>> remaps;
-        auto linked = link(tables, error, &remaps);
+        std::vector<std::vector<std::uint32_t>> global_maps;
+        auto linked = link(tables, error, &remaps, &global_maps);
         if (!linked) return std::nullopt;
-        std::unordered_map<CheckedFunctionId, std::uint32_t, CheckedFunctionIdHash> functions;
-        std::uint32_t base = 0;
-        for (const auto& input : inputs) {
-            if (input.tables->functions_.size() > UINT32_MAX - base) {
-                error = "program closure link function identity space overflow";
-                return std::nullopt;
-            }
-            for (std::size_t symbol = 0; symbol < input.tables->functions_.size(); ++symbol) {
-                CheckedFunctionId id{input.identity, symbol};
-                if (!metadata.contains_body(id) ||
-                    !functions.emplace(id, base + static_cast<std::uint32_t>(symbol)).second) {
-                    error = "program closure link has an unauthenticated or duplicate function body";
-                    return std::nullopt;
-                }
-            }
-            base += static_cast<std::uint32_t>(input.tables->functions_.size());
-        }
         for (const auto& relocation : metadata.relocations()) {
             const auto caller = functions.find(relocation.caller);
             const auto target = functions.find(relocation.target);
             if (caller == functions.end() || target == functions.end() ||
-                caller->second >= linked->functions_.size() ||
-                relocation.caller_instruction >= linked->functions_[caller->second].instructions.size()) {
+                caller->second.physical >= linked->functions_.size() ||
+                relocation.caller_instruction >= linked->functions_[caller->second.physical].instructions.size()) {
                 const auto caller_instruction_count = caller != functions.end() &&
-                    caller->second < linked->functions_.size()
-                    ? linked->functions_[caller->second].instructions.size() : 0;
+                    caller->second.physical < linked->functions_.size()
+                    ? linked->functions_[caller->second.physical].instructions.size() : 0;
                 error = "program closure link relocation references an unknown function or instruction (caller=" +
                     std::to_string(relocation.caller.symbol) + ", target=" +
                     std::to_string(relocation.target.symbol) + ", instruction=" +
                     std::to_string(relocation.caller_instruction) + ", linkedFunctions=" +
                     std::to_string(linked->functions_.size()) + ", callerIndex=" +
-                    (caller == functions.end() ? std::string("missing") : std::to_string(caller->second)) +
+                    (caller == functions.end() ? std::string("missing") : std::to_string(caller->second.physical)) +
                     ", callerInstructions=" + std::to_string(caller_instruction_count) + ")";
                 return std::nullopt;
             }
-            const auto target_package = package_indices.find(relocation.target.package);
-            if (target_package == package_indices.end() ||
-                relocation.target.symbol >= tables[target_package->second]->function_signatures_.size() ||
-                tables[target_package->second]->function_signatures_[relocation.target.symbol] != relocation.signature_word) {
-                error = "program closure link relocation has an invalid package-local signature";
+            const auto& target_location = target->second;
+            if (tables[target_location.storage]->function_signatures_[target_location.local] != relocation.signature_word) {
+                error = "program closure relocation has an invalid storage-local signature";
                 return std::nullopt;
             }
-            auto& instruction = linked->functions_[caller->second].instructions[relocation.caller_instruction];
+            auto& instruction = linked->functions_[caller->second.physical].instructions[relocation.caller_instruction];
+            if (relocation.kind == CheckedFunctionReferenceKind::FunctionValue) {
+                const auto& body = linked->functions_[caller->second.physical];
+                const auto root = instruction.result < body.value_type_roots.size()
+                    ? body.value_type_roots[instruction.result] : 0u;
+                const auto signature = linked->function_signatures_[target->second.physical];
+                if (instruction.opcode != VJ_CPP_OPCODE_FUNCTION_ID ||
+                    instruction.result_type != VJ_CPP_SCALAR_FUNCTION || !root || !signature ||
+                    !linked->checked_types_.relocatable_equivalent(root - 1, signature - 1) ||
+                    relocation.asynchronous != (linked->functions_[target->second.physical].descriptor.asynchronous != 0)) {
+                    error = "program closure function-value relocation violates its canonical target shape";
+                    return std::nullopt;
+                }
+                instruction.target_function = target->second.physical; instruction.immediate = target->second.physical;
+                continue;
+            }
             if (instruction.opcode != VJ_CPP_OPCODE_CALL_DIRECT ||
                 instruction.call_argument_count != relocation.argument_count ||
-                linked->function_signatures_[target->second] == 0) {
+                linked->function_signatures_[target->second.physical] == 0) {
                 error = "program closure link relocation does not match its checked call shape";
                 return std::nullopt;
             }
             // Install the package-local target even when the detailed caller
             // certificate is deferred to final linked admission.
-            instruction.target_function = target->second;
+            instruction.target_function = target->second.physical;
             const auto* caller_certificate_ptr =
-                inputs[package_indices.at(relocation.caller.package)].admitted_functions;
+                inputs[caller->second.storage].admitted_storage_types;
             if (!caller_certificate_ptr) {
                 if (require_certificates) {
                     error = "program closure link requires caller certificates for imported call validation";
@@ -493,17 +605,17 @@ public:
                 continue;
             }
             const auto& caller_certificate = *caller_certificate_ptr;
-            const auto caller_local = static_cast<std::size_t>(relocation.caller.symbol);
-            if (caller_certificate.size() != tables[package_indices.at(relocation.caller.package)]->functions_.size() ||
+            const auto caller_local = static_cast<std::size_t>(caller->second.local);
+            if (caller_certificate.size() != tables[caller->second.storage]->functions_.size() ||
                 caller_local >= caller_certificate.size() ||
-                instruction.first_call_argument > linked->functions_[caller->second].call_arguments.size() ||
-                instruction.call_argument_count > linked->functions_[caller->second].call_arguments.size() -
+                instruction.first_call_argument > linked->functions_[caller->second.physical].call_arguments.size() ||
+                instruction.call_argument_count > linked->functions_[caller->second.physical].call_arguments.size() -
                     instruction.first_call_argument) {
                 error = "program closure link relocation has an invalid caller argument range";
                 return std::nullopt;
             }
-            const auto& target_table = linked->functions_[target->second];
-            const auto& caller_table = linked->functions_[caller->second];
+            const auto& target_table = linked->functions_[target->second.physical];
+            const auto& caller_table = linked->functions_[caller->second.physical];
             if (target_table.parameters.size() != relocation.argument_count ||
                 relocation.asynchronous != (target_table.descriptor.asynchronous != 0) ||
                 instruction.result_type != (target_table.descriptor.asynchronous
@@ -514,8 +626,8 @@ public:
             for (std::size_t argument = 0; argument < target_table.parameters.size(); ++argument) {
                 const auto value = caller_table.call_arguments[
                     instruction.first_call_argument + argument].value;
-                if (value >= caller_certificate[caller_local].value_types.size() ||
-                    caller_certificate[caller_local].value_types[value] !=
+                if (value >= caller_certificate[caller_local].size() ||
+                    caller_certificate[caller_local][value] !=
                         static_cast<ScalarType>(target_table.parameters[argument].scalar_type)) {
                     error = "program closure link relocation violates target parameter type";
                     return std::nullopt;
@@ -526,48 +638,22 @@ public:
                 const auto target_root = target_slot < target_table.local_type_roots.size()
                     ? target_table.local_type_roots[target_slot] : 0u;
                 if ((caller_root == 0) != (target_root == 0) ||
-                    (caller_root != 0 && !linked->checked_types_.equivalent(
+                    (caller_root != 0 && !linked->checked_types_.relocatable_equivalent(
                         caller_root - 1, target_root - 1))) {
                     error = "program closure link relocation violates target canonical parameter type";
                     return std::nullopt;
                 }
             }
         }
-        // Source lowering uses a disjoint external identity range while the
-        // dependency package is still separate. Resolve those function-value
-        // identities after the package-local catalogue has been assigned its
-        // final linked indices. Calls are handled by authenticated
-        // relocations above; function values need the same treatment.
-        {
-            constexpr std::uint32_t external_base = 1u << 24;
-            for (auto& function : linked->functions_) {
-                for (auto& instruction : function.instructions) {
-                    if (instruction.opcode != VJ_CPP_OPCODE_FUNCTION_ID ||
-                        instruction.target_function < external_base) continue;
-                    if (inputs.size() != 2) {
-                        error = "program closure link cannot infer the owner of an external function value";
-                        return std::nullopt;
-                    }
-                    const auto dependency_identity = inputs[1].identity;
-                    const auto local = instruction.target_function - external_base;
-                    const auto found = functions.find(CheckedFunctionId{dependency_identity, local});
-                    if (found == functions.end()) {
-                        error = "program closure link function value references an unknown dependency body";
-                        return std::nullopt;
-                    }
-                    const auto value_root = instruction.result < function.value_type_roots.size()
-                        ? function.value_type_roots[instruction.result] : 0u;
-                    const auto signature = linked->function_signatures_[found->second];
-                    if (!value_root || !signature || !linked->checked_types_.equivalent(
-                            value_root - 1, signature - 1)) {
-                        error = "program closure link function value has an unauthenticated canonical signature";
-                        return std::nullopt;
-                    }
-                    instruction.target_function = found->second;
-                    instruction.immediate = found->second;
+        // No unresolved compiler token can authorize a function constant.
+        for (const auto& function : linked->functions_)
+            for (const auto& instruction : function.instructions)
+                if (instruction.opcode == VJ_CPP_OPCODE_FUNCTION_ID &&
+                    (instruction.target_function >= linked->functions_.size() ||
+                     instruction.immediate != instruction.target_function)) {
+                    error = "program closure function value has no explicit authenticated relocation";
+                    return std::nullopt;
                 }
-            }
-        }
         if (admitted_functions || admitted_types) {
             if (!admitted_functions || !admitted_types) {
                 error = "linked admission relocation requires both function and type certificates";
@@ -580,8 +666,8 @@ public:
             std::uint32_t function_base = 0;
             for (std::size_t package_index = 0; package_index < inputs.size(); ++package_index) {
                 const auto& input = inputs[package_index];
-                if (!input.admitted_functions || !input.admitted_types ||
-                    input.admitted_functions->size() != input.tables->functions_.size() ||
+                if (!input.admitted_storage_types || !input.admitted_types ||
+                    input.admitted_storage_types->size() != input.tables->functions_.size() ||
                     input.admitted_types->values.size() != input.tables->functions_.size() ||
                     input.admitted_types->locals.size() != input.tables->functions_.size() ||
                     package_index >= remaps.size()) {
@@ -593,46 +679,19 @@ public:
                 const auto relocate_word = [&](std::uint32_t word) -> std::optional<std::uint32_t> {
                     return relocate_type_word(source.checked_types_, linked->checked_types_, remap, word);
                 };
-                for (std::size_t local = 0; local < input.admitted_functions->size(); ++local) {
-                    auto function = (*input.admitted_functions)[local];
-                    std::size_t instruction = 0;
-                    for (std::size_t block_index = 0; block_index < function.blocks.size(); ++block_index) {
-                        auto& block = function.blocks[block_index];
-                        for (auto& operation : block.instructions) {
-                            if (instruction >= linked->functions_[function_base + local].instructions.size()) {
-                                error = "linked admission relocation function instruction count differs";
-                                return std::nullopt;
-                            }
-                            const auto& linked_operation =
-                                linked->functions_[function_base + local].instructions[instruction++];
-                            operation.opcode = static_cast<Opcode>(linked_operation.opcode);
-                            operation.result = linked_operation.result;
-                            operation.result_type = static_cast<ScalarType>(linked_operation.result_type);
-                            operation.left = linked_operation.left;
-                            operation.right = linked_operation.right;
-                            operation.local_slot = linked_operation.local_slot;
-                            operation.target_function = linked_operation.target_function;
-                            operation.immediate = linked_operation.immediate;
-                            operation.host_module_index = linked_operation.host_module_index;
-                            operation.host_function_ordinal = linked_operation.host_function_ordinal;
-                            operation.host_result_type_index = linked_operation.host_result_type_index;
-                            operation.source_module_index = linked_operation.source_module_index;
-                            operation.source_start = linked_operation.source_start;
-                            operation.source_end = linked_operation.source_end;
-                        }
-                        if (block_index >= source.functions_[local].blocks.size()) {
-                            error = "linked admission relocation block count differs";
-                            return std::nullopt;
-                        }
-                        const auto relocated = relocate_word(
-                            source.functions_[local].blocks[block_index].terminator.result_type_index);
-                        if (!relocated) {
-                            error = "linked admission relocation found an invalid terminator type identity";
-                            return std::nullopt;
-                        }
-                        block.terminator.result_type_index = *relocated;
+                for (std::size_t local = 0; local < input.admitted_storage_types->size(); ++local) {
+                    const auto& body = linked->functions_[function_base + local];
+                    const auto view = body.view();
+                    std::vector<ScalarType> storage;
+                    auto function = admit_cfg_function(&view, error, storage, true,
+                        linked->captures_.data(), static_cast<std::uint32_t>(linked->captures_.size()), true);
+                    if (!function) return std::nullopt;
+                    if (storage != (*input.admitted_storage_types)[local]) {
+                        error = "linked canonical body differs from admitted scalar storage facts";
+                        return std::nullopt;
                     }
-                    admitted_functions->push_back(std::move(function));
+                    function->value_types = std::move(storage);
+                    admitted_functions->push_back(std::move(*function));
                 }
                 for (const auto& values : input.admitted_types->values) {
                     std::vector<std::uint32_t> relocated;
@@ -664,6 +723,8 @@ public:
                 function_base += static_cast<std::uint32_t>(source.functions_.size());
             }
         }
+        if (storage_type_remaps) *storage_type_remaps = std::move(remaps);
+        if (storage_global_maps) *storage_global_maps = std::move(global_maps);
         return linked;
     }
 };

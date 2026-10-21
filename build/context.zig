@@ -38,7 +38,6 @@ pub const BuildContext = struct {
     use_ubsan: bool,
     use_tsan: bool,
     l5_sanitizer_minimal: bool,
-    single_file_native: bool,
     use_zstd: bool,
     use_utf8proc: bool,
     use_xxhash: bool,

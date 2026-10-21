@@ -7,6 +7,7 @@ candidate_vj="${VJ_CANDIDATE_BIN:-$artifact_root/bin/vj}"
 fixture="$repo_root/vjblog/tests/integration/publishWorkerProductContract.vj"
 work_root="$(mktemp -d "${TMPDIR:-/tmp}/vjblog-publish-worker.XXXXXX")"
 program="$work_root/publish-worker.vjp"
+aot_program="$work_root/publish-worker-aot.vjp"
 trap 'rm -rf "$work_root"' EXIT
 
 if [[ ! -x "$candidate_vj" ]]; then
@@ -26,5 +27,7 @@ run_lane() {
 run_lane source "$fixture"
 VJ_ENV=test VJBLOG_ROOT="$work_root/program" "$candidate_vj" build "$fixture" --emit program -o "$program"
 run_lane program "$program"
+VJ_ENV=test VJBLOG_ROOT="$work_root/aot-build" "$candidate_vj" build "$fixture" --emit program --aot -o "$aot_program"
+run_lane aot "$aot_program"
 
-printf '%s\n' 'VJBlog publish worker: source/program due scheduling, future retention, idempotence and reconnect PASS'
+printf '%s\n' 'VJBlog publish worker: source/program/AOT due scheduling, future retention, idempotence and reconnect PASS'

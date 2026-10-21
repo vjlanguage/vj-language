@@ -1,0 +1,9 @@
+import io from "std.io"
+func identity<T>(value: T) -> T { return value }
+let number: int = identity(41)
+let text: string = identity("checked")
+func main() -> int {
+    if number != 41 || text != "checked" { return 1 }
+    io.print("GENERIC_GLOBAL_CALLS_PASS")
+    return 0
+}

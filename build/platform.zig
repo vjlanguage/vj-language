@@ -218,14 +218,23 @@ pub fn buildCppDirectCodeOwner(
     optimize: std.builtin.OptimizeMode,
     sanitizers: []const u8,
 ) DirectCodeOwnerBuild {
-    if (target.os.tag != .macos)
-        @panic("direct C++ code memory is currently qualified only on macOS");
+    if (target.os.tag != .macos and target.os.tag != .linux)
+        @panic("direct C++ code memory is currently qualified only on macOS and Linux");
     if (sanitizers.len != 0)
         @panic("direct C++ product sanitizer runtime qualification is pending");
     const directory = b.pathJoin(&.{ b.install_prefix, "deps", "cpp-direct-code" });
     const configure = b.addSystemCommand(&.{ "cmake", "-G", "Unix Makefiles", "-S" });
     configure.addDirectoryArg(b.path("engine/cpp/direct-code"));
-    configure.addArgs(&.{ "-B", directory, "-DCMAKE_CXX_COMPILER=/usr/bin/clang++", "-DCMAKE_CXX_FLAGS=-stdlib=libc++ -D_LIBCPP_ABI_VERSION=1" });
+    // Resolve the compiler through PATH so Linux LLVM installations that only
+    // provide versioned binaries (for example clang++-18) remain usable. A
+    // target-toolchain wrapper may override this for cross builds so the
+    // direct owner and the Zig product use the same libc/sysroot.
+    const cxx_compiler = b.graph.environ_map.get("VJ_DIRECT_CXX_COMPILER") orelse "clang++";
+    const cxx_flags = if (target.os.tag == .linux)
+        "-stdlib=libc++ -D_LIBCPP_ABI_VERSION=1 -D__GLIBC_USE_ISOC23=0"
+    else
+        "-stdlib=libc++ -D_LIBCPP_ABI_VERSION=1";
+    configure.addArgs(&.{ "-B", directory, b.fmt("-DCMAKE_CXX_COMPILER={s}", .{cxx_compiler}), b.fmt("-DCMAKE_CXX_FLAGS={s}", .{cxx_flags}) });
     configure.addArg(b.fmt("-DCMAKE_BUILD_TYPE={s}", .{switch (optimize) {
         .Debug => "Debug",
         .ReleaseFast => "Release",
@@ -234,9 +243,11 @@ pub fn buildCppDirectCodeOwner(
     }}));
     configure.addArg(b.fmt("-DVJ_DIRECT_SANITIZERS={s}", .{sanitizers}));
     configure.addArg(b.fmt("-DVJ_DIRECT_TRAP_UNDEFINED={s}", .{if (optimize == .Debug or optimize == .ReleaseSafe) "ON" else "OFF"}));
-    configure.addArg(b.fmt("-DCMAKE_OSX_ARCHITECTURES={s}", .{if (target.cpu.arch == .aarch64) "arm64" else "x86_64"}));
-    const min = target.os.version_range.semver.min;
-    configure.addArg(b.fmt("-DCMAKE_OSX_DEPLOYMENT_TARGET={d}.{d}.{d}", .{ min.major, min.minor, min.patch }));
+    if (target.os.tag == .macos) {
+        configure.addArg(b.fmt("-DCMAKE_OSX_ARCHITECTURES={s}", .{if (target.cpu.arch == .aarch64) "arm64" else "x86_64"}));
+        const min = target.os.version_range.semver.min;
+        configure.addArg(b.fmt("-DCMAKE_OSX_DEPLOYMENT_TARGET={d}.{d}.{d}", .{ min.major, min.minor, min.patch }));
+    }
     const compile = b.addSystemCommand(&.{ "cmake", "--build", directory, "--parallel", "1", "--target", "vj_cpp_direct_code_memory", "vj_cpp_component_code" });
     compile.step.dependOn(&configure.step);
     return .{

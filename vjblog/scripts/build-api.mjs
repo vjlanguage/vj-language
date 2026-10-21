@@ -2,8 +2,10 @@ import { existsSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { writeArtifactManifest } from "./artifact-manifest.mjs";
+import { loadPackageEnv } from "./env-file.mjs";
 
 const packageRoot = resolve(import.meta.dirname, "..");
+loadPackageEnv(packageRoot);
 const repositoryRoot = resolve(packageRoot, "..");
 const configuredArtifactRoot = process.env.VJ_ARTIFACT_ROOT?.trim();
 function resolveConfiguredPath(value) {

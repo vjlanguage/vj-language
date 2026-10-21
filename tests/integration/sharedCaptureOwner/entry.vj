@@ -1,0 +1,19 @@
+import io from "std.io"
+import { makeCounter, makeNested, advanceGlobal } from "./factory.vj"
+
+func main() -> int {
+    let first = makeCounter(10)
+    let second = makeCounter(100)
+    let outer = makeNested(1000)
+    let nestedFirst = outer()
+    let nestedSecond = outer()
+    mut round = 0
+    while round < 300 {
+        if first() != 11 + round || second() != 101 + round { return 1 }
+        if nestedFirst() != 1002 + round * 4 || nestedSecond() != 1004 + round * 4 { return 2 }
+        if advanceGlobal() != 8 + round * 3 { return 3 }
+        round = round + 1
+    }
+    io.print("SHARED_CAPTURE_OWNER_PASS")
+    return 0
+}

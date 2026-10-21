@@ -90,7 +90,6 @@ pub fn build(b: *std.Build) void {
     const use_ubsan = options.use_ubsan;
     const use_tsan = options.use_tsan;
     const l5_sanitizer_minimal = options.l5_sanitizer_minimal;
-    const single_file_native = options.single_file_native;
     const use_zstd = options.use_zstd;
     const use_utf8proc = options.use_utf8proc;
     const use_xxhash = options.use_xxhash;
@@ -117,13 +116,13 @@ pub fn build(b: *std.Build) void {
     // the early-return worker graph below.  This is intentionally based on all
     // code-producing options, not only target and optimization mode.
     const option_fingerprint = b.fmt("{x}", .{std.hash.Wyhash.hash(0, b.fmt(
-        "asan={};ubsan={};tsan={};l5min={};native={};zstd={};utf8={};xxhash={};sodium={};re2={};mimalloc={};spdlog={};cli11={};abseil={};parserstats={};llvm={};trace={};stdlib_lto={}",
+        "asan={};ubsan={};tsan={};l5min={};zstd={};utf8={};xxhash={};sodium={};re2={};mimalloc={};spdlog={};cli11={};abseil={};parserstats={};llvm={};trace={};stdlib_lto={}",
         .{
-            use_asan,              use_ubsan,  use_tsan,            l5_sanitizer_minimal,
-            single_file_native,    use_zstd,   use_utf8proc,        use_xxhash,
-            use_libsodium,         use_re2,    use_mimalloc,        use_spdlog,
-            use_cli11,             use_abseil, enable_parser_stats, enable_llvm,
-            native_pipeline_trace, stdlib_lto,
+            use_asan,   use_ubsan,           use_tsan,    l5_sanitizer_minimal,
+            use_zstd,   use_utf8proc,        use_xxhash,  use_libsodium,
+            use_re2,    use_mimalloc,        use_spdlog,  use_cli11,
+            use_abseil, enable_parser_stats, enable_llvm, native_pipeline_trace,
+            stdlib_lto,
         },
     ))});
 
@@ -155,7 +154,6 @@ pub fn build(b: *std.Build) void {
         target,
         optimize,
         llvm_available,
-        single_file_native,
         use_asan,
         use_ubsan,
         use_tsan,
@@ -173,7 +171,6 @@ pub fn build(b: *std.Build) void {
         .use_ubsan = use_ubsan,
         .use_tsan = use_tsan,
         .l5_sanitizer_minimal = l5_sanitizer_minimal,
-        .single_file_native = single_file_native,
         .use_zstd = use_zstd,
         .use_utf8proc = use_utf8proc,
         .use_xxhash = use_xxhash,
@@ -210,7 +207,7 @@ pub fn build(b: *std.Build) void {
 
     const result = runtime.addSteps(&.{ .base = &base_context });
     const run_step = b.step("run", "Run the checked C++ product");
-    const run = b.addRunArtifact(result.exe);
+    const run = result.exe.run(b);
     if (b.args) |args| run.addArgs(args);
     run.step.dependOn(b.getInstallStep());
     run_step.dependOn(&run.step);

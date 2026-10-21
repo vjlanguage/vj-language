@@ -181,10 +181,7 @@ struct TypeChecker {
     VJModuleLoader* module_loader; // Borrowed loader for imported-module resolution
     vj::PackageCompilationSession* package_session; // Borrowed canonical package interface
     std::vector<CheckedCallFact>* checked_call_facts = nullptr; // Borrowed publication owner
-    std::unordered_set<CheckedCallFactKey, CheckedCallFactKeyHash>* checked_call_fact_keys = nullptr; // Borrowed dedupe owner
-    std::vector<CheckedBodyFact>* checked_body_facts = nullptr; // Borrowed publication owner
-    std::unordered_set<CheckedBodyFactKey, CheckedBodyFactKeyHash>* checked_body_fact_keys = nullptr; // Borrowed dedupe owner
-    std::unordered_map<const ASTFuncDecl*, std::vector<size_t>>* checked_body_fact_indices = nullptr; // Borrowed owner index
+    std::unordered_set<CheckedCallFactKey, CheckedCallFactKeyHash>* checked_call_fact_keys = nullptr; // Borrowed fact-position owner
     std::unordered_map<const ASTFuncDecl*, CheckedBodySummary>* checked_body_summaries = nullptr; // Borrowed lowering summary
     std::unordered_map<const ASTDecl*, CheckedBodySummary>* checked_global_summaries = nullptr; // Borrowed global initializer summaries
     // Statement order is published while the checker recursively visits the
@@ -197,6 +194,11 @@ struct TypeChecker {
     const ASTFuncDecl* current_function_decl = nullptr; // Borrowed semantic body owner
     const ASTDecl* current_global_decl = nullptr; // Borrowed global initializer owner
     const char* source_path;    // Current source file path for relative module recovery
+    bool observe_body_publication;
+    size_t body_publication_attempts;
+    size_t body_publication_inserts;
+    size_t body_publication_refreshes;
+    uint64_t body_publication_wall_ns;
     const ASTProgram* current_program; // Owning program for comptime evaluation
     
     // Function context stack
@@ -269,10 +271,7 @@ void type_checker_set_package_session(TypeChecker* checker,
 void type_checker_set_checked_call_facts(TypeChecker* checker,
                                          std::vector<CheckedCallFact>* facts,
                                          std::unordered_set<CheckedCallFactKey, CheckedCallFactKeyHash>* keys);
-void type_checker_set_checked_body_facts(TypeChecker* checker,
-                                         std::vector<CheckedBodyFact>* facts,
-    std::unordered_set<CheckedBodyFactKey, CheckedBodyFactKeyHash>* keys,
-    std::unordered_map<const ASTFuncDecl*, std::vector<size_t>>* indices,
+void type_checker_set_checked_body_summaries(TypeChecker* checker,
     std::unordered_map<const ASTFuncDecl*, CheckedBodySummary>* summaries,
     std::unordered_map<const ASTDecl*, CheckedBodySummary>* global_summaries);
 void type_checker_set_source_path(TypeChecker* checker, const char* source_path);

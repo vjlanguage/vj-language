@@ -198,6 +198,16 @@ struct Principal {
     authVersion: int,
 }
 
+// Authentication state is shared by the session endpoint and internal route
+// guards. The row is retained only for the session response; admin guards use
+// the status and avoid constructing a discarded user payload.
+struct AuthLookup {
+    status: int,
+    code: string,
+    message: string,
+    row: [SqlValue],
+}
+
 func invalidPrincipal(expired: bool) -> Principal {
     return Principal { valid: false, expired: expired, userId: "", role: "", authVersion: 0 }
 }
@@ -253,18 +263,22 @@ func verifyAccessToken(config: LoginConfig, token: string, now: int) -> Principa
     return Principal { valid: true, expired: false, userId: userId, role: role, authVersion: authVersion }
 }
 
-export async func authenticate(database: Database, config: LoginConfig, request: Request) -> Response {
+func failedAuthLookup(status: int, code: string, message: string) -> AuthLookup {
+    return AuthLookup { status: status, code: code, message: message, row: [] }
+}
+
+async func lookupAuthenticatedUser(database: Database, config: LoginConfig, request: Request) -> AuthLookup {
     let token = bearerToken(request)
     if token == "" {
         authenticationFailureTelemetry(request, "missing_bearer")
-        return errorResponse(401, "unauthorized", "Authentication required.")
+        return failedAuthLookup(401, "unauthorized", "Authentication required.")
     }
     let principal = verifyAccessToken(config, token, clock.now())
     if !principal.valid {
         if principal.expired {
-            return errorResponse(401, "access_expired", "The access token has expired.")
+            return failedAuthLookup(401, "access_expired", "The access token has expired.")
         }
-        return errorResponse(401, "unauthorized", "Authentication required.")
+        return failedAuthLookup(401, "unauthorized", "Authentication required.")
     }
     let rows = await db.query(database,
         "SELECT id, username, password_hash, role, COALESCE(display_name, ''), COALESCE(bio, ''), COALESCE(website_url, ''), COALESCE(github_url, ''), COALESCE(x_url, ''), COALESCE(avatar_media_id, 0), COALESCE(is_active, 1), COALESCE(auth_version, 0) FROM users WHERE id = ? LIMIT 1",
@@ -272,15 +286,33 @@ export async func authenticate(database: Database, config: LoginConfig, request:
     if rows.length == 0 || sqlText(rows[0][0]) != principal.userId || sqlInteger(rows[0][10]) == 0 ||
         sqlText(rows[0][3]) != principal.role ||
         sqlInteger(rows[0][11]) != principal.authVersion {
-        return errorResponse(403, "forbidden", "The account is not authorized.")
+        return failedAuthLookup(403, "forbidden", "The account is not authorized.")
+    }
+    return AuthLookup { status: 200, code: "", message: "", row: rows[0] }
+}
+
+export async func authenticate(database: Database, config: LoginConfig, request: Request) -> Response {
+    let checked = await lookupAuthenticatedUser(database, config, request)
+    if checked.status != 200 {
+        return errorResponse(checked.status, checked.code, checked.message)
     }
     return Response {
         status: 200,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
         body: json.stringifyValue(JsonValue::Object([
-            JsonField { key: "user", value: publicUser(rows[0]) },
+            JsonField { key: "user", value: publicUser(checked.row) },
         ])),
     }
+}
+
+/// Internal authorization boundary for routes that do not need session data.
+/// It preserves the same failure contract while avoiding discarded user JSON.
+export async func authorize(database: Database, config: LoginConfig, request: Request) -> Response {
+    let checked = await lookupAuthenticatedUser(database, config, request)
+    if checked.status != 200 {
+        return errorResponse(checked.status, checked.code, checked.message)
+    }
+    return Response { status: 200, headers: [], body: "" }
 }
 
 async func session(database: Database, config: LoginConfig, request: Request) -> Response {

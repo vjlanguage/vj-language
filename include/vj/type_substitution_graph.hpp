@@ -21,10 +21,13 @@ public:
 
     Type* resolve(Type* type);
     bool failed() const noexcept { return failed_; }
+    // Capture existing mappings and the transitive materialized output closure.
+    // No substitution, source mutation or arena allocation occurs here.
+    bool capture_resolutions(std::unordered_map<const Type*, const Type*>& output) const;
 
 private:
     bool prepare(Type* root);
-    bool edges(Type* type, std::vector<Type*>& children, bool& changed);
+    bool edges(Type* type, std::vector<Type*>& children, bool& changed, std::size_t edge_budget) const;
     Type* replacement(Type* variable) const;
     Type* resolve_impl(Type* type, size_t depth);
     Type* failure();

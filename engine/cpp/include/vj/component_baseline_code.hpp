@@ -9,6 +9,8 @@
 
 namespace vj::engine::cpp {
 
+class ComponentTracePlan;
+
 // Immutable machine catalog. Entry addresses never cross the activation owner.
 class ComponentBaselineCode final {
     friend class ComponentJobFrames;
@@ -16,6 +18,7 @@ class ComponentBaselineCode final {
     friend class ComponentExecutionTiers;
     struct Storage;
     std::shared_ptr<const CheckedComponentProgram> program_;
+    const std::shared_ptr<const std::uint8_t> identity_;
     std::unique_ptr<Storage> storage_;
     explicit ComponentBaselineCode(std::shared_ptr<const CheckedComponentProgram> program);
     bool ensure_compiled(std::uint32_t function, std::string& error) const;
@@ -27,15 +30,14 @@ public:
         std::shared_ptr<const CheckedComponentProgram> program, std::string& error,
         VjCppStartupTraceEventFn trace = nullptr, void* trace_context = nullptr,
         bool eager = false);
-    // Create a separate feedback-driven JIT catalog and materialize only the
-    // function that crossed the promotion threshold. The catalog deliberately
-    // shares the checked program but owns independent executable memory, so a
-    // JIT publication can evolve without aliasing or invalidating baseline
-    // code. Additional optimizing lowering belongs behind this boundary.
-    static std::shared_ptr<const ComponentBaselineCode> compile_jit(
-        std::shared_ptr<const CheckedComponentProgram> program, std::uint32_t function,
-        std::string& error, VjCppStartupTraceEventFn trace = nullptr,
-        void* trace_context = nullptr);
+    class Version;
+private:
+    std::shared_ptr<const Version> prepare_version(std::uint32_t function,
+        std::string& error, std::shared_ptr<const ComponentTracePlan> trace = {}) const;
+    bool publish_version(std::uint32_t function,
+        std::shared_ptr<const Version> version) const noexcept;
+public:
+    std::uint64_t removed_scalar_loads(std::uint32_t function) const noexcept;
     static std::optional<ComponentNativeImage> emit_image(
         std::shared_ptr<const CheckedComponentProgram> program, std::string& error);
     static std::shared_ptr<const ComponentBaselineCode> load_image(

@@ -6,7 +6,6 @@ pub const Options = struct {
     use_tsan: bool,
     tsan_runtime_path: ?[]const u8,
     l5_sanitizer_minimal: bool,
-    single_file_native: bool,
     l5_worker_only: bool,
     use_zstd: bool,
     use_utf8proc: bool,
@@ -49,14 +48,6 @@ pub fn parse(b: *std.Build, target_os: std.Target.Os.Tag) Options {
         .use_tsan = b.option(bool, "tsan", "Enable ThreadSanitizer (incompatible with asan)") orelse false,
         .tsan_runtime_path = b.option([]const u8, "tsan_runtime_path", "Override the macOS ThreadSanitizer runtime used by the focused L5 gate") orelse null,
         .l5_sanitizer_minimal = b.option(bool, "l5_sanitizer_minimal", "Build the L5 sanitizer target without unused raylib/GL dependencies") orelse false,
-        // Keep the ordinary CLI's application runtime in the executable by
-        // default.  `vj run` is a process-startup path, not an installed
-        // plugin boundary; making the VM/GC/event-loop image a second dylib
-        // forces dyld to map and initialize another large image before a
-        // source-free startup image can execute.  The option remains
-        // explicit so package builders can opt back into the legacy split
-        // layout for size/debugging experiments.
-        .single_file_native = b.option(bool, "single_file_native", "Link the application runtime statically into VJ hosts") orelse true,
         .l5_worker_only = b.option(bool, "l5_worker_only", "Build only the isolated L5 native worker (useful for cross-target validation)") orelse false,
         .use_zstd = b.option(bool, "zstd", "Enable zstd compression backend for bytecode cache/snapshots (requires src/vendor/zstd)") orelse true,
         .use_utf8proc = b.option(bool, "utf8proc", "Enable utf8proc Unicode normalization (requires src/vendor/utf8proc/)") orelse true,
@@ -76,7 +67,12 @@ pub fn parse(b: *std.Build, target_os: std.Target.Os.Tag) Options {
         .install_aux_tools = b.option(bool, "install_aux_tools", "Install opt-in vjpm/vjc/vjbuild/vjfmt/vjdoc tool binaries on default zig build") orelse false,
         .install_profiler_backend = b.option(bool, "install_profiler_backend", "Install the optional native profiler backend") orelse false,
         .release_subpath = release_subpath,
-        .require_llvm = b.option(bool, "require_llvm", "Fail when target-compatible LLVM native codegen is unavailable") orelse (release_subpath != null),
+        // A release only requires LLVM when its target has a qualified native
+        // emitter.  Linux currently ships the checked typed-slot runtime with
+        // an explicit native/AOT capability fallback, so cross-target package
+        // creation must not be blocked by the host's LLVM slice.
+        .require_llvm = b.option(bool, "require_llvm", "Fail when target-compatible LLVM native codegen is unavailable") orelse
+            (release_subpath != null and target_os == .macos),
         .enable_llvm = b.option(bool, "llvm", "Enable LLVM native code generation (default: auto-detect)") orelse true,
         .native_pipeline_trace = b.option(bool, "native_pipeline_trace", "Emit native pipeline stage diagnostics from build-time VJ invocations") orelse false,
         .stdlib_lto = b.option(bool, "stdlib_lto", "Build and install the optional native stdlib LLVM bitcode artifact") orelse false,

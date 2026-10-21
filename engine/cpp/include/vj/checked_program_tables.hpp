@@ -3,6 +3,7 @@
 
 #include "vj/checked_type_graph.hpp"
 #include "vj/checked_program_literals.hpp"
+#include "vj/checked_global_identity.hpp"
 
 namespace vj::engine::cpp {
 
@@ -18,11 +19,15 @@ struct CheckedProgramTables {
     std::vector<std::string> function_names_;
     std::vector<VjCppScalarCfgGlobal> globals_;
     std::vector<uint32_t> global_types_; // Canonical graph identities, parallel to globals.
+    // Empty only for anonymous embedding construction. Named source and units
+    // retain every local global view's exact data declaration and ownership role.
+    std::vector<CheckedGlobalBinding> global_bindings_;
     std::vector<uint32_t> initializers_;
     std::vector<VjCppScalarCfgCapture> captures_;
     std::vector<uint32_t> capture_types_; // Canonical declaration types, parallel to captures.
     CheckedProgramLiterals literals_;
     CheckedTypeGraph checked_types_;
+    // UINT32_MAX denotes storage with no product entry (for example initializers only).
     uint32_t entry_ = 0;
     std::vector<CheckedFunctionTables> functions_;
 };

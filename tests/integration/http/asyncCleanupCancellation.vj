@@ -1,0 +1,18 @@
+import bytes from "std.bytes";
+import clock from "std.clock";
+import env from "std.env";
+import fs from "std.fs";
+import io from "std.io";
+
+async func main() -> int {
+    let path = env.get("VJ_CLEANUP_PATH");
+    if path == "" { return 2; }
+    defer {
+        let removed = await fs.removeFileAsync(path);
+        if !removed { io.print("cleanup-failed"); }
+    }
+    if !await fs.writeBytesNewAsync(path, bytes.fromString("owned-upload")) { return 3; }
+    io.print("cleanup-owner-ready");
+    await clock.sleep(60000);
+    return 0;
+}

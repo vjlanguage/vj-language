@@ -5,21 +5,13 @@
 #include "vj/startup_trace_event.h"
 #include "vj/runtime/startup_trace_impl.hpp"
 #include <chrono>
-#include <csignal>
+#include <exception>
 
 namespace vj::engine::cpp {
 
 // Product ownership for the replacement runtime. The public session facade
 // remains stable for the C ABI, while execution is owned by the job runtime.
 class ComponentProductSession final {
-    inline static volatile std::sig_atomic_t product_shutdown_requested_=0;
-    static void receive_product_shutdown(int) noexcept { product_shutdown_requested_=1; }
-    class ProductWake final : public NativeCompletionWake {
-        HostLoop* loop_;
-    public:
-        explicit ProductWake(HostLoop& loop):loop_(&loop){}
-        void notify() noexcept override { loop_->wake(); }
-    };
     enum class Phase { New, Ready, Faulted, Closed };
     std::shared_ptr<const CheckedComponentProgram> program_;
     std::shared_ptr<ComponentJobRuntime> runtime_;
@@ -51,49 +43,6 @@ class ComponentProductSession final {
         if(!canonical){error="product function has no canonical result shape";return false;}
         result=*canonical;return true;
     }
-    static bool function_has_http_effect(const CheckedComponentProgram& program,unsigned function,
-        std::vector<std::uint8_t>& visited) {
-        if (function >= program.functions().size() || visited[function]) return false;
-        visited[function] = 1;
-        const auto body_owner=program.executable_body(function);
-        if(!body_owner)return false;
-        for (const auto& instruction : body_owner->instructions) {
-            if ((instruction.opcode == VJ_CPP_OPCODE_CALL_HOST ||
-                 instruction.opcode == VJ_CPP_OPCODE_HOST_FUNCTION_ID) &&
-                instruction.host_module_index == vj_http_host_module &&
-                instruction.host_function_ordinal == static_cast<unsigned>(VJCompilerHostIdentity::HttpServe))
-                return true;
-            if (instruction.opcode == VJ_CPP_OPCODE_CALL_DIRECT &&
-                instruction.target_function < program.functions().size() &&
-                function_has_http_effect(program, instruction.target_function, visited))
-                return true;
-            if (instruction.opcode == VJ_CPP_OPCODE_CALL_INDIRECT) {
-                if (instruction.target_function < program.functions().size() &&
-                    function_has_http_effect(program, instruction.target_function, visited))
-                    return true;
-                // An unresolved indirect edge can target an admitted HTTP
-                // handler. Keep the product on the coordinator path until
-                // the runtime has resolved the callable identity; sending it
-                // through an effect-free pump would reject a valid HTTP
-                // boundary before the coordinator can observe it.
-                return true;
-            }
-        }
-        return false;
-    }
-    static bool entry_has_http_effect(const CheckedComponentProgram& program,unsigned function) {
-        // An asynchronous product entry owns a persistent activation. Its
-        // admitted callable graph may resolve route handlers through runtime
-        // function values after submission, so a static direct-edge walk
-        // cannot soundly prove that HTTP is absent. Keep the coordinator as
-        // the owner for every async product; it also handles async entries
-        // that finish without opening a listener.
-        if (function < program.functions().size() && program.functions()[function].executable &&
-            program.functions()[function].executable->target &&
-            program.functions()[function].executable->target->asynchronous()) return true;
-        std::vector<std::uint8_t> visited(program.functions().size(), 0);
-        return function_has_http_effect(program, function, visited);
-    }
     bool ensure_initializers(std::string& error){
         if(initializers_done_)return true;
         const auto initializers = program_->source()->initializers_snapshot();
@@ -107,19 +56,38 @@ class ComponentProductSession final {
             const auto initializer_begin_event = initializer_prefix + ".begin";
             vj::runtime::startup_trace_process_event(initializer_begin_event.c_str(), 0.0);
             std::optional<ComponentJobScheduler::Id> completed;
+            auto terminal_failure=ComponentTaskStore::FailureKind::None;
+            std::string terminal_diagnostic;
+            const auto fail=[&]{
+                if(error.empty())error="execution failed";
+                error="initializer "+std::to_string(function)+": "+error;
+                const auto failed_event=initializer_prefix+".failed";
+                vj::runtime::startup_trace_process_event(failed_event.c_str(),0.0);
+                return false;
+            };
             auto submission=runtime_->scheduler().submit_synchronous_root(function,arguments,error,runtime_->tiers(),runtime_->operations());
-            if(!submission){
-                const auto initializer_failed_event = initializer_prefix + ".failed";
-                vj::runtime::startup_trace_process_event(initializer_failed_event.c_str(), 0.0);
-                return false;
+            if(!submission)return fail();
+            ComponentJobPump pump(*runtime_,{},[&](auto id,auto failure){
+                if(id==submission->id){
+                    completed=id;
+                    terminal_failure=failure;
+                    // The callback sees this root's diagnostic before another
+                    // job or turn can overwrite the pump's error argument.
+                    if(failure!=ComponentTaskStore::FailureKind::None)
+                        terminal_diagnostic=error;
+                }
+            });
+            bool pump_failed=false;
+            while(!completed){
+                if(!pump.pump(ComponentJobRuntime::product_quantum,error)){
+                    pump_failed=true;
+                    break;
+                }
             }
-            ComponentJobPump pump(*runtime_,{},[&](auto id,auto){completed=id;});
-            while(!completed)if(!pump.pump(ComponentJobRuntime::product_quantum,error)){
-                error = "initializer " + std::to_string(function) + ": " + error;
-                const auto initializer_failed_event = initializer_prefix + ".failed";
-                vj::runtime::startup_trace_process_event(initializer_failed_event.c_str(), 0.0);
-                return false;
-            }
+            if(terminal_failure!=ComponentTaskStore::FailureKind::None)
+                error=std::move(terminal_diagnostic);
+            if(pump_failed || terminal_failure!=ComponentTaskStore::FailureKind::None)
+                return fail();
             const auto initializer_elapsed = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - initializer_started).count();
             const auto initializer_complete_event = initializer_prefix + ".complete";
@@ -129,7 +97,8 @@ class ComponentProductSession final {
             std::chrono::steady_clock::now() - initializers_started).count();
         vj::runtime::startup_trace_process_event(
             "cpp.initializers.complete", initializers_elapsed);
-        initializers_done_=true;return true;
+        initializers_done_=true;
+        return true;
     }
     std::optional<ComponentProductResult> drive(unsigned function,std::string& error,bool standalone){
         vj::runtime::startup_trace_process_event("cpp.scheduler-drive.begin", 0.0);
@@ -144,7 +113,7 @@ class ComponentProductSession final {
         unsigned result_word=0;
         if(!result_shape(*program_,function,result_word,error))return {};
         const bool asynchronous=program_->functions()[function].executable->target->asynchronous();
-        if(asynchronous && entry_has_http_effect(*program_, function)){
+        if(asynchronous){
             const auto task_shape=program_->shapes()->graph().identity(
                 program_->functions()[function].executable->target->result_shape());
             if(!task_shape || program_->shapes()->graph().nodes()[*task_shape-1].kind!=IR_TYPE_TASK){
@@ -163,11 +132,40 @@ class ComponentProductSession final {
             }
             result_word=*completion;
         }
-        busy_=true;struct Guard{bool& busy;~Guard(){busy=false;}} guard{busy_};
+        busy_=true;
+        // Once admitted, initialization, execution and result publication are
+        // one activation. Unwinding must not leave that work eligible to replay.
+        struct ActivationGuard {
+            bool& busy;
+            Phase& phase;
+            const int exceptions=std::uncaught_exceptions();
+            ~ActivationGuard() noexcept {
+                if(std::uncaught_exceptions()>exceptions)phase=Phase::Faulted;
+                busy=false;
+            }
+        } guard{busy_,phase_};
         vj::runtime::startup_trace_process_event("cpp.scheduler-drive.before-initializers", 0.0);
         if(!ensure_initializers(error)){phase_=Phase::Faulted;return {};}
         vj::runtime::startup_trace_process_event("cpp.scheduler-drive.after-initializers", 0.0);
-        if(asynchronous && entry_has_http_effect(*program_, function)){
+        // All products share one post-initialization execution boundary.
+        // Packaged AOT code is available now; source/program compilation
+        // remains feedback-driven and may promote before this root ends.
+        if(runtime_->tiers())runtime_->tiers()->enable_native_promotion();
+        // An authenticated AOT package must publish its complete optimized
+        // catalog before an asynchronous listener becomes observable. Leaving
+        // this work to the first HTTP requests makes the promotion window race
+        // with ordinary traffic and creates avoidable tail-latency spikes.
+        if (asynchronous && runtime_->tiers() && runtime_->tiers()->aot_package()) {
+            std::string promotion_error;
+            if (!runtime_->tiers()->prepare_native_optimized(promotion_error)) {
+                error = promotion_error.empty()
+                    ? "authenticated AOT optimized tier failed before listener startup"
+                    : promotion_error;
+                phase_ = Phase::Faulted;
+                return {};
+            }
+        }
+        if(asynchronous){
             if(function!=program_->source()->entry_function()){
                 error="asynchronous product submission cannot bypass its admitted entry";
                 phase_=Phase::Faulted;return {};
@@ -185,14 +183,13 @@ class ComponentProductSession final {
             auto result=ComponentProductResult::admit_job(runtime_,completed->first,completed->second,error);
             phase_=result?Phase::Ready:Phase::Faulted;return result;
         }
-        // A completed product result may retain only its published value, but
-        // the previous activation can still have left unreachable managed
-        // entries in the heap. Reclaim at this quiescent boundary before
-        // constructing the next activation, when no current frame needs to
-        // remain rooted.
+        // A completed product result may leave unreachable managed entries in
+        // the heap. Reclaim at this quiescent boundary once an ownership
+        // domain's debt threshold is reached; allocation kernels still force
+        // collection when capacity is exhausted before publishing a value.
         if (phase_ == Phase::Ready) {
             ComponentJobPump collector(*runtime_);
-            if(!collector.collect_now(error)){phase_=Phase::Faulted;return {};}
+            if(!collector.collect_if_due(error)){phase_=Phase::Faulted;return {};}
             if (runtime_->tiers() && runtime_->tiers()->promotion_enabled() && runtime_->tiers()->aot_package()) {
                 std::string promotion_error;
                 (void)runtime_->tiers()->prepare_native_optimized(promotion_error);
@@ -201,9 +198,8 @@ class ComponentProductSession final {
         std::optional<ComponentJobScheduler::Id> completed_id;
         ComponentTaskStore::FailureKind terminal_failure=ComponentTaskStore::FailureKind::None;
         const std::array<std::span<const std::uint64_t>,0> arguments{};
-        auto submission=asynchronous
-            ? runtime_->scheduler().submit_root(function,arguments,error,runtime_->tiers(),runtime_->operations())
-            : runtime_->scheduler().submit_synchronous_root(function,arguments,error,runtime_->tiers(),runtime_->operations());
+        auto submission=runtime_->scheduler().submit_synchronous_root(
+            function,arguments,error,runtime_->tiers(),runtime_->operations());
         if(!submission){phase_=Phase::Faulted;return {};}
         const auto synchronous_result = submission->synchronous_result;
         // A product root may spawn scheduler child slots for async function
@@ -212,116 +208,8 @@ class ComponentProductSession final {
         ComponentJobPump pump(*runtime_,{},[&](auto id,auto failure){
             if(id==submission->id){ completed_id=id; terminal_failure=failure; }
         });
-        if (asynchronous && standalone) {
-            // Ordinary async products (workers, migrations and other CLI
-            // services) need the same host ownership contract as HTTP. The
-            // previous path had no signal owner and consequently died with
-            // SIGTERM/143 instead of cancelling its root and closing cleanly.
-            HostLoop loop;
-            auto wake=std::make_shared<ProductWake>(loop);
-            if(!runtime_->host().set_native_wakeup(wake,error)){phase_=Phase::Faulted;return {};}
-            int source_key=0;
-            bool shutdown_requested=false, cancellation_applied=false;
-            bool loop_failed=false;
-            bool work_released=false;
-            std::string loop_error;
-            // Generated startup code may install a process handler during its
-            // first scheduler turn. Install the component owner after that
-            // turn and refresh it before each later turn; long-lived workers
-            // must cancel through the scheduler instead of exiting by signal.
-                if(!pump.pump(ComponentJobRuntime::product_quantum,error)){phase_=Phase::Faulted;return {};}
-            if(completed_id){
-                std::string ignored;
-                if(!runtime_->host().set_native_wakeup(nullptr,ignored)){phase_=Phase::Faulted;error=ignored;return {};}
-            } else {
-            loop.retain_work();
-            auto release_work=[&]{if(!work_released){loop.release_work();work_released=true;}};
-            product_shutdown_requested_=0;
-            const auto previous_term=std::signal(SIGTERM,receive_product_shutdown);
-            const auto previous_int=std::signal(SIGINT,receive_product_shutdown);
-            try {
-                loop.watch(&source_key,[&]{
-                    if(loop_failed)return;
-                    std::string detail;
-                    std::signal(SIGTERM,receive_product_shutdown);
-                    std::signal(SIGINT,receive_product_shutdown);
-                    if(product_shutdown_requested_)shutdown_requested=true;
-                    if(shutdown_requested && !cancellation_applied){
-                        cancellation_applied=true;
-                        if(!runtime_->scheduler().cancel(submission->id,detail)){
-                            loop_error=detail.empty()?"product shutdown cancellation failed":detail;
-                            loop_failed=true;release_work();return;
-                        }
-                    }
-                    if(!pump.pump(ComponentJobRuntime::product_quantum,detail)){
-                        loop_error=detail.empty()?"product scheduler drive failed":detail;
-                        loop_failed=true;release_work();return;
-                    }
-                    if(shutdown_requested){
-                        // Cancellation is the terminal lifecycle action for a
-                        // standalone worker. Do not wait for the cancelled
-                        // timer to become due again after its root is closed.
-                        release_work();return;
-                    }
-                    if(completed_id || loop_failed){
-                        release_work();return;
-                    }
-                    auto pending=runtime_->host().native_pending(detail);
-                    if(!pending){loop_error=detail.empty()?"native pending state failed":detail;loop_failed=true;release_work();return;}
-                    if(*pending){
-                        auto deadline=runtime_->host().deadline(detail);
-                        if(!detail.empty()){loop_error=detail;loop_failed=true;release_work();return;}
-                        if(deadline){
-                            const auto now=ComponentTimerService::Clock::now();
-                            auto delay=std::chrono::duration_cast<std::chrono::milliseconds>(*deadline-now);
-                            if(delay.count()<=0)delay=std::chrono::milliseconds(1);
-                            loop.arm_wakeup(&source_key,delay);
-                        }
-                    }
-                });
-                loop.wake();
-                loop.run();
-            } catch(const std::exception& exception) {
-                loop_error=exception.what();loop_failed=true;
-            }
-            std::signal(SIGTERM,previous_term);
-            std::signal(SIGINT,previous_int);
-            if(loop_failed){
-                std::string ignored;
-                loop.unwatch(&source_key);
-                (void)runtime_->host().set_native_wakeup(nullptr,ignored);
-                phase_=Phase::Faulted;error=loop_error;return {};
-            }
-            loop.unwatch(&source_key);
-            std::string ignored;
-            if(!runtime_->host().set_native_wakeup(nullptr,ignored)){phase_=Phase::Faulted;error=ignored;return {};}
-            if(shutdown_requested){
-                const auto completion=program_->shapes()->graph().identity(
-                    program_->functions()[function].executable->target->completion_shape());
-                if(!completion){phase_=Phase::Faulted;error="standalone shutdown has no canonical completion shape";return {};}
-                const auto kind=program_->shapes()->graph().nodes()[*completion-1].kind;
-                if(kind!=IR_TYPE_VOID && kind!=IR_TYPE_I1 && kind!=IR_TYPE_I64 && kind!=IR_TYPE_F64){
-                    phase_=Phase::Faulted;error="standalone shutdown requires a scalar or void product result";return {};
-                }
-                const auto words=program_->shapes()->layouts()[*completion-1].words;
-                std::vector<std::uint64_t> shutdown_words(words,0);
-                auto result=ComponentProductResult::admit_job(runtime_,*completion,shutdown_words,error);
-                phase_=result?Phase::Ready:Phase::Faulted;return result;
-            }
-            }
-        } else {
-            while(!completed_id){
-                if(!pump.pump(ComponentJobRuntime::product_quantum,error)){phase_=Phase::Faulted;return {};}
-                if(!completed_id){
-                    if(submission->task.tag != VJ_VALUE_INVALID){
-                        auto state=runtime_->tasks()->state(submission->task,error);
-                        if(!state || *state!=ComponentTaskStore::State::Pending){
-                            if(error.empty())error="product task stopped before completion";
-                            phase_=Phase::Faulted;return {};
-                        }
-                    }
-                }
-            }
+        while(!completed_id){
+            if(!pump.pump(ComponentJobRuntime::product_quantum,error)){phase_=Phase::Faulted;return {};}
         }
         if(terminal_failure!=ComponentTaskStore::FailureKind::None){
             if(error.empty() && !pump.terminal_error().empty()) error=pump.terminal_error();
@@ -329,44 +217,13 @@ class ComponentProductSession final {
             phase_=Phase::Faulted;
             return {};
         }
-        std::vector<std::uint64_t> words;
-        if (!asynchronous && !synchronous_result) {
+        if (!synchronous_result) {
             error = "synchronous product lost its result container";
             phase_ = Phase::Faulted;
             return {};
         }
-        if(asynchronous){
-            auto state=runtime_->tasks()->state(submission->task,error);
-            if(!state || *state!=ComponentTaskStore::State::Fulfilled){
-                if(state && *state==ComponentTaskStore::State::Rejected){
-                    auto diagnostic=runtime_->tasks()->diagnostic(submission->task,error);
-                    if(diagnostic && !diagnostic->empty())error=*diagnostic;
-                    else if(error.empty())error="asynchronous product entry did not fulfill its Task";
-                }else if(state && *state==ComponentTaskStore::State::Cancelled){
-                    error="asynchronous product entry Task was cancelled";
-                }else if(state && *state==ComponentTaskStore::State::Pending){
-                    error="asynchronous product entry Task remained pending after scheduler completion";
-                }else if(error.empty()){
-                    error="asynchronous product entry did not fulfill its Task";
-                }
-                phase_=Phase::Faulted;return {};
-            }
-            if(!runtime_->tasks()->borrow_result(submission->task,[&](auto value,std::string& detail){
-                (void)detail; words.assign(value.begin(),value.end());return true;
-            },error)){phase_=Phase::Faulted;return {};}
-        }else{
-            words=synchronous_result ? *synchronous_result : std::vector<std::uint64_t>{};
-        }
+        const auto& words=*synchronous_result;
         auto result=ComponentProductResult::admit_job(runtime_,result_word,words,error);
-        if (result && runtime_->tiers()) {
-            // The first product activation is the cold correctness boundary.
-            // Only after its result has been published may ordinary
-            // synchronous products begin feedback-driven native promotion.
-            // This keeps compilation and tier selection out of the first
-            // observable result while allowing later submissions to use the
-            // same checked program and frame contract.
-            runtime_->tiers()->enable_native_promotion();
-        }
         phase_=result?Phase::Ready:Phase::Faulted;return result;
     }
 public:
@@ -400,6 +257,7 @@ public:
         if(thread_!=std::this_thread::get_id() || busy_){error="product close requires its idle owner thread";return false;}
         if(phase_==Phase::Closed)return true;
         if(http_ && !http_->close(error)){phase_=Phase::Faulted;return false;}
+        if(!runtime_->scheduler().shutdown(error)){phase_=Phase::Faulted;return false;}
         http_.reset();http_loop_.reset();phase_=Phase::Closed;return true;
     }
     const std::shared_ptr<ComponentJobRuntime>& runtime() const noexcept { return runtime_; }

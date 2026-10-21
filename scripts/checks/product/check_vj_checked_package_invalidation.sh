@@ -4,16 +4,13 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 artifact_root="${VJ_ARTIFACT_ROOT:-}"
 vj_binary="${VJ_BIN:-${artifact_root:+$artifact_root/bin/vj}}"
+evidence_dir="${VJ_INVALIDATION_EVIDENCE_DIR:-}"
 if [[ -z "$vj_binary" || ! -x "$vj_binary" ]]; then
     echo "VJ_BIN or VJ_ARTIFACT_ROOT/bin/vj is required" >&2
     exit 1
 fi
-
 check_root="$(mktemp -d "$repo_root/.vj-checked-package-invalidation.XXXXXX")"
-cleanup() {
-    rm -rf "$check_root"
-}
-trap cleanup EXIT
+trap 'rm -rf "$check_root"' EXIT
 
 cat >"$check_root/dep.vj" <<'EOF'
 export let value: int = 1;
@@ -21,94 +18,111 @@ EOF
 cat >"$check_root/entry.vj" <<'EOF'
 import io from "std.io";
 import { value } from "./dep.vj";
-
 func main() -> int {
-    if value == 1 {
-        io.print("ONE");
-    } else if value == 2 {
-        io.print("TWO");
-    } else {
-        io.print("THREE");
-    }
+    if value == 1 { io.print("ONE"); }
+    else if value == 2 { io.print("TWO"); }
+    else { io.print("THREE"); }
     return 0;
 }
 EOF
 
-export VJ_ARTIFACT_ROOT="$artifact_root"
-"$vj_binary" build "$check_root/entry.vj" --emit program -o "$check_root/entry.vjp" \
-    >"$check_root/build.log"
+# A legacy vj.lock is deliberately present before the first ordinary source
+# execution. The cold source must still resolve from the explicit manifest.
+cat >"$check_root/vj.lock" <<'EOF'
+# legacy selector decoy; ordinary vj run must ignore this file
+lockfile_version: 999
 
-"$vj_binary" run "$check_root/entry.vj" >"$check_root/first.log"
-if ! rg -q "Checked package: .*entry\.vjp" "$check_root/first.log" ||
-   ! rg -q '^ONE$' "$check_root/first.log"; then
-    cat "$check_root/first.log"
-    echo "fresh checked package was not used" >&2
-    exit 1
-fi
+[[package]]
+name = "dep"
+version = "99.99.99"
+source = "legacy://selector"
+EOF
+cp "$check_root/entry.vj" "$check_root/cold-entry.vj"
 
-# A valid adjacent package is the ordinary runtime owner. Its startup must
-# restore the immutable execution image directly; re-entering checked-graph
-# admission or source lowering would recreate the retired source owner.
-trace_file="$check_root/adjacent-startup.trace"
-VJ_STARTUP_TRACE_FILE="$trace_file" "$vj_binary" run "$check_root/entry.vj" \
-    >"$check_root/adjacent.log"
-if ! rg -q "Checked package: .*entry\.vjp" "$check_root/adjacent.log" ||
-   rg -q 'cpp\.checked-(graph-admission|program-lowering|program-admission)' "$trace_file"; then
-    cat "$check_root/adjacent.log"
-    cat "$trace_file"
-    echo "valid checked package re-entered source graph admission or lowering" >&2
-    exit 1
-fi
-python3 - "$trace_file" <<'PY'
+# Trace events establish the owner; program stdout is checked independently.
+check_lane() {
+    python3 - "$1" "$2" <<'PYCODE'
 import json
 import sys
 from pathlib import Path
 
-trace = Path(sys.argv[1])
-events = [json.loads(line) for line in trace.read_text().splitlines()]
-digest_events = [event for event in events if event.get("phase") == "artifact.file-read.digest"]
-if not digest_events:
-    raise SystemExit("checked-package launch did not report artifact digest accounting")
-if not any(float(event.get("duration_ms", 0.0)) > 0.0 for event in digest_events):
-    raise SystemExit("checked-package launch did not perform artifact digest validation")
-PY
+events = [json.loads(line) for line in Path(sys.argv[1]).read_text().splitlines()]
+phases = {event.get("phase") for event in events}
+source_phases = {"source.parse", "cpp.checked-graph-admission",
+                 "cpp.checked-program-lowering", "cpp.checked-program-admission"}
+digests = [event for event in events if event.get("phase") == "artifact.file-read.digest"]
+if sys.argv[2] == "artifact":
+    if phases & source_phases:
+        raise SystemExit("valid artifact re-entered source checking or lowering")
+    if not any(float(event.get("duration_ms", 0)) > 0 for event in digests):
+        raise SystemExit("artifact did not perform digest validation")
+else:
+    if not {"source.parse", "cpp.checked-program-lowering"} <= phases:
+        raise SystemExit("stale package did not enter source parsing and lowering")
+    if digests:
+        raise SystemExit("stale package reached executable artifact loading")
+PYCODE
+}
+run_checked() {
+    local entry="$1" expected="$2" lane="$3" tag="$4"
+    VJ_STARTUP_TRACE_FILE="$check_root/$tag.trace" "$vj_binary" run "$entry" >"$check_root/$tag.log"
+    if ! cmp -s "$check_root/$tag.log" <(printf '%s\n' "$expected"); then
+        cat "$check_root/$tag.log"
+        echo "unexpected program output for $tag" >&2
+        exit 1
+    fi
+    check_lane "$check_root/$tag.trace" "$lane"
+}
+
+export VJ_ARTIFACT_ROOT="$artifact_root"
+run_checked "$check_root/cold-entry.vj" ONE source lockfile-decoy-source
+"$vj_binary" build "$check_root/entry.vj" --emit program -o "$check_root/entry.vjp" >"$check_root/build.log"
+"$vj_binary" build "$check_root/entry.vj" --emit program --aot -o "$check_root/entry-aot.vjp" >"$check_root/aot-build.log"
+run_checked "$check_root/entry.vj" ONE artifact first
+run_checked "$check_root/entry.vj" ONE artifact adjacent
+run_checked "$check_root/entry-aot.vjp" ONE artifact aot-first
+
+# A legacy vj.lock must not become an implicit selector for explicit checked
+# artifact execution either.
+run_checked "$check_root/entry.vjp" ONE artifact lockfile-decoy-artifact
 
 printf '%s\n' 'export let value: int = 2;' >"$check_root/dep.vj"
-"$vj_binary" run "$check_root/entry.vj" >"$check_root/second.log"
-if rg -q "Checked package:" "$check_root/second.log" ||
-   ! rg -q 'Phase 1: Parsing source file' "$check_root/second.log" ||
-   ! rg -q '^TWO$' "$check_root/second.log"; then
-    cat "$check_root/second.log"
-    echo "stale checked package was accepted after dependency mutation" >&2
-    exit 1
-fi
-
-"$vj_binary" build "$check_root/entry.vj" --emit program -o "$check_root/entry-v2.vjp" \
-    >"$check_root/rebuild.log"
-"$vj_binary" run "$check_root/entry-v2.vjp" >"$check_root/artifact-v2.log"
-if ! rg -q "Checked artifact: .*entry-v2\.vjp" "$check_root/artifact-v2.log" ||
-   ! rg -q '^TWO$' "$check_root/artifact-v2.log"; then
-    cat "$check_root/artifact-v2.log"
-    echo "rebuilt checked artifact did not preserve the updated dependency value" >&2
-    exit 1
-fi
+run_checked "$check_root/entry.vj" TWO source second
+"$vj_binary" build "$check_root/entry.vj" --emit program -o "$check_root/entry-v2.vjp" >"$check_root/rebuild.log"
+"$vj_binary" build "$check_root/entry.vj" --emit program --aot -o "$check_root/entry-aot-v2.vjp" >"$check_root/aot-rebuild.log"
+run_checked "$check_root/entry-v2.vjp" TWO artifact artifact-v2
+run_checked "$check_root/entry-aot-v2.vjp" TWO artifact artifact-aot-v2
+run_checked "$check_root/entry-aot.vjp" ONE artifact aot-v1-again
 
 printf '%s\n' 'export let value: int = 3;' >"$check_root/dep.vj"
-"$vj_binary" run "$check_root/entry.vj" >"$check_root/third.log"
-if rg -q "Checked package:" "$check_root/third.log" ||
-   ! rg -q 'Phase 1: Parsing source file' "$check_root/third.log" ||
-   ! rg -q '^THREE$' "$check_root/third.log"; then
-    cat "$check_root/third.log"
-    echo "second stale checked package was accepted after another dependency mutation" >&2
-    exit 1
+run_checked "$check_root/entry.vj" THREE source third
+run_checked "$check_root/entry-v2.vjp" TWO artifact artifact-v2-again
+run_checked "$check_root/entry-aot-v2.vjp" TWO artifact artifact-aot-v2-again
+
+if [[ -n "$evidence_dir" ]]; then
+    mkdir -p "$evidence_dir"
+    cp "$check_root"/*.vj "$check_root"/*.vjp "$check_root"/*.trace "$check_root"/*.log "$evidence_dir/"
+    python3 - "$evidence_dir" "$vj_binary" <<'PYCODE'
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+out = Path(sys.argv[1])
+files = {}
+for path in sorted(out.iterdir()):
+    if path.is_file():
+        files[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+(out / "acceptance.json").write_text(json.dumps({
+    "schema": "checked-package-invalidation/v1",
+    "status": "passed-vj-only",
+    "nodeComparisons": "not run",
+    "runtimeBinary": str(Path(sys.argv[2]).resolve()),
+    "mutations": 2,
+    "checks": ["stale source re-entered checking", "explicit program artifact remained immutable", "explicit AOT artifact remained immutable", "artifact digest admission", "legacy vj.lock decoy was ignored by source and explicit artifact execution"],
+    "files": files,
+}, indent=2) + "\n")
+PYCODE
 fi
 
-"$vj_binary" run "$check_root/entry-v2.vjp" >"$check_root/artifact-v2-again.log"
-if ! rg -q "Checked artifact: .*entry-v2\.vjp" "$check_root/artifact-v2-again.log" ||
-   ! rg -q '^TWO$' "$check_root/artifact-v2-again.log"; then
-    cat "$check_root/artifact-v2-again.log"
-    echo "checked artifact changed after its source dependency was mutated" >&2
-    exit 1
-fi
-
-echo "checked package invalidation: PASS (two dependency mutations rejected stale packages; rebuilt artifact remained immutable)"
+echo "checked package invalidation: PASS (two mutations rejected stale packages; explicit program and AOT artifacts remained immutable)"

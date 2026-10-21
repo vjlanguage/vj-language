@@ -16,6 +16,7 @@
 
 #include "vj/semantic_declaration_catalogue.hpp"
 #include "vj/type.hpp"
+#include "vj/checked_parameter_environment.hpp"
 #include "vj/symbol_table.hpp"
 #include "vj/scope.hpp"
 #include "vj/arena.hpp"
@@ -264,9 +265,6 @@ struct SemanticAnalyzer {
     // immutable index instead of rediscovering call targets from source bodies.
     std::vector<CheckedCallFact> checked_call_facts;
     std::unordered_set<CheckedCallFactKey, CheckedCallFactKeyHash> checked_call_fact_keys;
-    std::vector<CheckedBodyFact> checked_body_facts;
-    std::unordered_set<CheckedBodyFactKey, CheckedBodyFactKeyHash> checked_body_fact_keys;
-    std::unordered_map<const ASTFuncDecl*, std::vector<size_t>> checked_body_fact_indices;
     std::unordered_map<const ASTFuncDecl*, CheckedBodySummary> checked_body_summaries;
     // Global initializers are expression owners without a function frame.
     // Keep their checked topology separate from function body ownership so
@@ -285,6 +283,8 @@ struct SemanticAnalyzer {
     // on the analyzer avoids rebuilding the checker once per function while
     // preserving the existing single-target API.
     std::vector<struct ASTDecl*> body_materialization_targets;
+    // Borrowed only during scoped declaration signature resolution.
+    std::vector<vj::semantic::CheckedParameterBound> parameter_assumptions;
 
     // Imported function signatures are immutable within one analyzer and one
     // package query generation. Reusing the authenticated Type* prevents
@@ -329,7 +329,9 @@ void semantic_analyzer_reset(SemanticAnalyzer* analyzer);
  * @return true if registration was successful
  * 
  * This should be called after creating the analyzer and before analyzing
- * user code. Registers built-in functions like print, println, len, str, etc.
+ * user code. The component product publishes builtin types and callable core
+ * capabilities from their checked host contracts. Library operations enter
+ * through ordinary checked imports; legacy VM declarations are a separate scope.
  */
 bool semantic_register_builtins(SemanticAnalyzer* analyzer);
 

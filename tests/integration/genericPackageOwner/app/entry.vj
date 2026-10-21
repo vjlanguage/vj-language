@@ -1,0 +1,14 @@
+import io from "std.io"
+import { exercise as exerciseBlue } from "blue"
+import { exercise as exerciseRed } from "red"
+
+func main() -> int {
+    mut round = 0
+    while round < 80 {
+        if exerciseBlue() != 0 { return 1 }
+        if exerciseRed() != 0 { return 2 }
+        round = round + 1
+    }
+    io.print("GENERIC_PACKAGE_OWNER_PASS")
+    return 0
+}

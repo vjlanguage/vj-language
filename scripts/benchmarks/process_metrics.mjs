@@ -1,4 +1,32 @@
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+
+let linuxClockTicks = null;
+
+function linuxProcessCpuTimeMs(pid) {
+  if (process.platform !== "linux") return null;
+  try {
+    // The comm field may contain spaces and parentheses. Split only after its
+    // closing delimiter so utime/stime retain their procfs field positions.
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const closingParen = stat.lastIndexOf(")");
+    if (closingParen < 0) return null;
+    const fields = stat.slice(closingParen + 2).trim().split(/\s+/);
+    // fields[11] and fields[12] are procfs fields 14 and 15: utime/stime.
+    const userTicks = Number(fields[11]);
+    const systemTicks = Number(fields[12]);
+    if (!Number.isSafeInteger(userTicks) || !Number.isSafeInteger(systemTicks) ||
+        userTicks < 0 || systemTicks < 0) return null;
+    if (linuxClockTicks === null) {
+      const value = Number(execFileSync("getconf", ["CLK_TCK"], { encoding: "utf8" }).trim());
+      linuxClockTicks = Number.isFinite(value) && value > 0 ? value : 0;
+    }
+    if (!linuxClockTicks) return null;
+    return (userTicks + systemTicks) * 1000 / linuxClockTicks;
+  } catch {
+    return null;
+  }
+}
 
 export function parseProcessResourceSnapshot(text, expectedPid) {
   const raw = JSON.parse(text);
@@ -108,6 +136,8 @@ export function parsePsCpuTime(value) {
 }
 
 export function readProcessCpuTimeMs(pid) {
+  const linuxTime = linuxProcessCpuTimeMs(pid);
+  if (linuxTime !== null) return linuxTime;
   try {
     return parsePsCpuTime(execFileSync(
       "ps",

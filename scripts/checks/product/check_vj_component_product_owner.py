@@ -64,6 +64,7 @@ def main() -> int:
         "engine/cpp/include/vj/compiled_continuation.hpp",
         "engine/cpp/include/vj/trace_codegen.hpp",
         "engine/cpp/cmake/CompilerProvider.cmake",
+        "engine/cpp/include/vj/function_catalogue_admission.hpp",
     )
     for relative in retired_files:
         if (ROOT / relative).exists():
@@ -77,6 +78,18 @@ def main() -> int:
         return fail("the C++ product runner does not enter ComponentProductSession")
     if "vj_cpp_product_run" not in launcher:
         return fail("the CLI launcher does not call the component product C ABI")
+
+    # Source authority cannot be replaced by the retired migration aggregate.
+    for path in (ROOT / "src/main.cpp", ROOT / "engine/cpp/src/cpp_product_compile.cpp"):
+        if "VJ_APPLICATION_BYTECODE_AGGREGATE" in path.read_text(encoding="utf-8"):
+            return fail(f"retired application selector owns product admission: {path.relative_to(ROOT)}")
+
+    # Native calls must execute emitted code or enter the common checked frame.
+    # The former private C++ opcode evaluators duplicated the runtime owner.
+    frames = (ROOT / "engine/cpp/include/vj/component_job_frames.hpp").read_text(encoding="utf-8")
+    for owner in ("run_native_scalar_leaf_call", "run_native_linear_body_call", "run_native_linear_frame_call"):
+        if owner in frames:
+            return fail(f"retired native-call instruction evaluator remains: {owner}")
 
     component_roots = [ROOT / "engine/cpp/include/vj", ROOT / "engine/cpp/src"]
     legacy_include = 'cpp_native_baseline.hpp'
@@ -97,6 +110,10 @@ def main() -> int:
             text = path.read_text(encoding="utf-8")
             if legacy_include in text or legacy_abi in text:
                 return fail(f"checked header depends on the legacy backend ABI: {path.relative_to(ROOT)}")
+
+    source_program = (ROOT / "engine/cpp/include/vj/checked_source_program.hpp").read_text(encoding="utf-8")
+    if "CheckedProgramInstance" in source_program:
+        return fail("checked source program retains the retired CheckedProgramInstance owner")
 
     product_sources = (
         ROOT / "engine/cpp/src/cpp_product_compile.cpp",

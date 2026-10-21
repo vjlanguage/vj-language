@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <limits>
 #include <chrono>
-#include <unordered_set>
 #include "vj/startup_trace_event.h"
 
 namespace vj::engine::cpp {
@@ -103,20 +102,41 @@ namespace vj::engine::cpp {
         return function;
     }
 
-    std::vector<std::size_t> block_indices(
-        view->block_count, std::numeric_limits<std::size_t>::max());
-    std::vector<std::unordered_set<std::uint32_t>> predecessors(view->block_count);
+    auto topology = CheckedCfgTopology::build(
+        std::span<const VjCppScalarCfgBlock>(view->blocks, view->block_count), view->entry_block, error);
+    if (!topology) return std::nullopt;
+    // Cleanup bodies are lowered into the same checked function table but
+    // have a void joined-return boundary.  Mark their admitted CFG regions so
+    // artifact re-admission does not apply the enclosing function's result
+    // type to a cleanup-only return block.
+    std::vector<bool> cleanup_blocks(topology->size(), false);
+    if (view->cleanup_regions) {
+        for (std::uint32_t region_index = 0; region_index < view->cleanup_region_count; ++region_index) {
+            const auto& region = view->cleanup_regions[region_index];
+            if (region.site_identity == std::numeric_limits<std::uint32_t>::max()) continue;
+            if (region.site_identity != region_index || region.body_block >= topology->size()) {
+                error = "typed-slot CFG cleanup region identity or body block is invalid";
+                return std::nullopt;
+            }
+            std::vector<std::uint32_t> pending{region.body_block};
+            while (!pending.empty()) {
+                const auto block_id = pending.back();
+                pending.pop_back();
+                if (cleanup_blocks[block_id]) continue;
+                cleanup_blocks[block_id] = true;
+                for (const auto successor : topology->successors(block_id))
+                    if (successor != CheckedCfgTopology::absent) pending.push_back(successor);
+            }
+        }
+    }
     function.blocks.reserve(view->block_count);
     for (std::uint32_t index = 0; index < view->block_count; ++index) {
         const auto& block = view->blocks[index];
-        if (block.id >= view->block_count ||
-            block_indices[block.id] != std::numeric_limits<std::size_t>::max() ||
-            !cfg_valid_slice(block.first_instruction, block.instruction_count,
+        if (!cfg_valid_slice(block.first_instruction, block.instruction_count,
                          view->instruction_count)) {
             error = "typed-slot CFG block identity or instruction range is invalid";
             return std::nullopt;
         }
-        block_indices[block.id] = index;
         CfgBlock copy{
             .id = block.id,
             .instructions = {},
@@ -133,6 +153,7 @@ namespace vj::engine::cpp {
         for (std::uint32_t offset = 0; offset < block.instruction_count; ++offset) {
             const auto& instruction = view->instructions[block.first_instruction + offset];
             const bool is_make_closure = instruction.opcode == VJ_CPP_OPCODE_MAKE_CLOSURE;
+            const bool is_register_cleanup = instruction.opcode == VJ_CPP_OPCODE_REGISTER_CLEANUP;
             if ((instruction.opcode != VJ_CPP_OPCODE_NOT_BOOL && instruction.opcode != VJ_CPP_OPCODE_EQUAL_BOOL &&
                 instruction.opcode != VJ_CPP_OPCODE_FLOAT_CONSTANT &&
                 instruction.opcode != VJ_CPP_OPCODE_ADD_FLOAT &&
@@ -142,6 +163,8 @@ namespace vj::engine::cpp {
                 instruction.opcode != VJ_CPP_OPCODE_NEGATE_FLOAT &&
                 instruction.opcode != VJ_CPP_OPCODE_LESS_THAN_FLOAT &&
                 instruction.opcode != VJ_CPP_OPCODE_EQUAL_FLOAT &&
+                instruction.opcode != VJ_CPP_OPCODE_INT_TO_FLOAT &&
+                !is_register_cleanup &&
                 !(allow_strings && (instruction.opcode == VJ_CPP_OPCODE_RECORD_PRIMITIVE ||
                     instruction.opcode == VJ_CPP_OPCODE_ARRAY_PRIMITIVE)) && instruction.opcode > (allow_closures ? VJ_CPP_OPCODE_MAKE_CLOSURE :
                 allow_strings ? VJ_CPP_OPCODE_CALL_INDIRECT : VJ_CPP_OPCODE_HOST_FUNCTION_ID)) ||
@@ -149,11 +172,20 @@ namespace vj::engine::cpp {
                     ? instruction.result_type > VJ_CPP_SCALAR_NULLABLE_HANDLE
                     : instruction.result_type > VJ_CPP_SCALAR_FUNCTION &&
                         instruction.result_type != VJ_CPP_SCALAR_FLOAT) ||
-                (!is_make_closure &&
+                (!is_make_closure && !is_register_cleanup &&
                  (instruction.reserved != 0 || instruction.reserved2 != 0)) ||
                 (is_make_closure && !allow_closures) ||
                 (is_make_closure && !cfg_valid_slice(
                     instruction.reserved, instruction.reserved2, capture_count)) ||
+                (is_register_cleanup && (instruction.result != UINT32_MAX ||
+                    instruction.result_type != VJ_CPP_SCALAR_VOID || instruction.reserved2 == UINT32_MAX ||
+                    instruction.immediate < 0 || static_cast<std::uint64_t>(instruction.immediate) > UINT32_MAX ||
+                    instruction.first_phi_input != 0 || instruction.phi_input_count != 0 ||
+                    instruction.first_call_argument != 0 || instruction.call_argument_count != 0 ||
+                    !view->cleanup_regions || instruction.reserved >= view->cleanup_region_count ||
+                    view->cleanup_regions[instruction.reserved].site_identity != instruction.reserved ||
+                    view->cleanup_regions[instruction.reserved].body_block != static_cast<std::uint32_t>(instruction.immediate) ||
+                    view->cleanup_regions[instruction.reserved].parent_block != instruction.reserved2)) ||
                 !cfg_valid_slice(instruction.first_phi_input, instruction.phi_input_count,
                              view->phi_input_count) ||
                 !cfg_valid_slice(instruction.first_call_argument, instruction.call_argument_count,
@@ -168,9 +200,10 @@ namespace vj::engine::cpp {
                 (opcode == Opcode::CallDirect || opcode == Opcode::CallIndirect ||
                  opcode == Opcode::CallHost || is_aggregate_primitive(opcode) || opcode == Opcode::ResumeValue) &&
                 instruction.result_type == VJ_CPP_SCALAR_VOID;
-            if (((is_store_local || is_store_global || is_void_result) &&
+            const bool metadata_only = opcode == Opcode::RegisterCleanup;
+            if (((is_store_local || is_store_global || is_void_result || metadata_only) &&
                  instruction.result != std::numeric_limits<std::uint32_t>::max()) ||
-                (!(is_store_local || is_store_global || is_void_result) &&
+                (!(is_store_local || is_store_global || is_void_result || metadata_only) &&
                  (instruction.result >= view->value_count || defined[instruction.result]))) {
                 error = "typed-slot CFG result identity is invalid or duplicated";
                 return std::nullopt;
@@ -230,14 +263,14 @@ namespace vj::engine::cpp {
                 item.incoming.push_back({input.predecessor, input.value});
             }
             copy.instructions.push_back(std::move(item));
-            if (!(is_store_local || is_store_global || is_void_result)) {
+            if (!(is_store_local || is_store_global || is_void_result || metadata_only)) {
                 value_types[instruction.result] = static_cast<ScalarType>(instruction.result_type);
                 defined[instruction.result] = true;
             }
         }
         function.blocks.push_back(std::move(copy));
     }
-    if (view->entry_block >= block_indices.size() ||
+    if (view->entry_block >= topology->size() ||
         (allow_strings
             ? view->result_type > VJ_CPP_SCALAR_NULLABLE_HANDLE
             : view->result_type > VJ_CPP_SCALAR_INT &&
@@ -273,33 +306,6 @@ namespace vj::engine::cpp {
             local_types[instruction.local_slot] = instruction.result_type;
         }
     }
-    for (const auto& block : function.blocks) {
-        const auto& term = block.terminator;
-        if (term.kind == TerminatorKind::Branch) {
-            if (term.first_block >= block_indices.size()) {
-                error = "typed-slot CFG branch target is missing";
-                return std::nullopt;
-            }
-            predecessors[term.first_block].insert(block.id);
-        } else if (term.kind == TerminatorKind::ConditionalBranch) {
-            if (term.first_block >= block_indices.size() ||
-                term.second_block >= block_indices.size()) {
-                error = "typed-slot CFG conditional branch target is missing";
-                return std::nullopt;
-            }
-            predecessors[term.first_block].insert(block.id);
-            predecessors[term.second_block].insert(block.id);
-        } else if (term.kind == TerminatorKind::Suspend) {
-            if (term.first_block >= block_indices.size()) {
-                error = "typed-slot CFG suspension resume block is missing";
-                return std::nullopt;
-            }
-            predecessors[term.first_block].insert(block.id);
-        } else if (term.kind != TerminatorKind::Return && term.kind != TerminatorKind::Failure) {
-            error = "typed-slot CFG terminator is unsupported";
-            return std::nullopt;
-        }
-    }
     const auto undefined_slot = std::find(defined.begin(), defined.end(), false);
     if (undefined_slot != defined.end()) {
         error = "typed-slot CFG contains undefined value slot " +
@@ -308,6 +314,8 @@ namespace vj::engine::cpp {
         return std::nullopt;
     }
 
+    std::vector<std::uint32_t> phi_seen;
+    std::uint32_t phi_epoch = 0;
     for (const auto& block : function.blocks) {
         bool ordinary_instruction_seen = false;
         for (const auto& instruction : block.instructions) {
@@ -316,16 +324,27 @@ namespace vj::engine::cpp {
                     error = "typed-slot CFG phi instructions must lead their block";
                     return std::nullopt;
                 }
-                std::unordered_set<std::uint32_t> incoming_blocks;
+                if (phi_seen.empty()) phi_seen.resize(topology->size(), 0);
+                if (++phi_epoch == 0) { std::fill(phi_seen.begin(), phi_seen.end(), 0); phi_epoch = 1; }
+                const auto predecessors = topology->predecessors(block.id);
                 for (const auto& incoming : instruction.incoming) {
                     if (incoming.value >= view->value_count ||
-                        value_types[incoming.value] != instruction.result_type ||
-                        !incoming_blocks.insert(incoming.predecessor).second) {
+                        value_types[incoming.value] != instruction.result_type) {
                         error = "typed-slot CFG phi input is invalid or duplicated";
                         return std::nullopt;
                     }
+                    if (incoming.predecessor >= topology->size() ||
+                        !std::binary_search(predecessors.begin(), predecessors.end(), incoming.predecessor)) {
+                        error = "typed-slot CFG phi inputs do not match predecessors";
+                        return std::nullopt;
+                    }
+                    if (phi_seen[incoming.predecessor] == phi_epoch) {
+                        error = "typed-slot CFG phi input is invalid or duplicated";
+                        return std::nullopt;
+                    }
+                    phi_seen[incoming.predecessor] = phi_epoch;
                 }
-                if (incoming_blocks != predecessors[block.id]) {
+                if (instruction.incoming.size() != predecessors.size()) {
                     error = "typed-slot CFG phi inputs do not match predecessors";
                     return std::nullopt;
                 }
@@ -443,6 +462,10 @@ namespace vj::engine::cpp {
             }
         }
         const auto& term = block.terminator;
+        const bool cleanup_return = cleanup_blocks[block.id] &&
+            term.kind == TerminatorKind::Return &&
+            term.value == std::numeric_limits<std::uint32_t>::max() &&
+            term.result_type == ScalarType::Void;
         if ((term.kind == TerminatorKind::ConditionalBranch &&
              (term.value >= value_types.size() || value_types[term.value] != ScalarType::Bool)) ||
             (term.kind != TerminatorKind::Suspend && term.result_type_index != 0) ||
@@ -451,7 +474,7 @@ namespace vj::engine::cpp {
               term.first_block >= function.blocks.size() ||
               static_cast<std::uint32_t>(term.result_type) > VJ_CPP_SCALAR_NULLABLE_HANDLE)) ||
             (term.kind == TerminatorKind::Return &&
-             (function.result_type == ScalarType::Void
+             (cleanup_return ? false : function.result_type == ScalarType::Void
                   ? term.value != std::numeric_limits<std::uint32_t>::max()
                   : term.value >= value_types.size() ||
                         value_types[term.value] != function.result_type))) {
@@ -466,7 +489,7 @@ namespace vj::engine::cpp {
             return std::nullopt;
         }
         if (term.kind == TerminatorKind::Suspend) {
-            const auto resume_index = block_indices[term.first_block];
+            const auto resume_index = topology->position(term.first_block);
             if (resume_index >= function.blocks.size() ||
                 std::none_of(
                     function.blocks[resume_index].instructions.begin(),
@@ -482,7 +505,7 @@ namespace vj::engine::cpp {
     }
     emit("cpp.admission.cfg-copy-validate", phase_started);
     phase_started = trace ? Clock::now() : Clock::time_point{};
-    if (!validate_cfg_dominance(function, error)) return std::nullopt;
+    if (!validate_cfg_dominance(function, *topology, error)) return std::nullopt;
     if (!validate_aggregate_borrows(function, error)) return std::nullopt;
     emit("cpp.admission.cfg-dominance-borrow", phase_started);
     function.local_types = std::move(local_types);

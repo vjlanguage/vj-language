@@ -1,6 +1,10 @@
 import { createRequire } from "node:module";
 
-const require = createRequire(new URL("../../website/package.json", import.meta.url));
+// Resolve the checked-in benchmark dependency set next to this fixture. The
+// website package has no installed runtime dependency tree in the migrated
+// checkout, so using its package.json makes the ordinary middleware lane fail
+// before readiness even though benchmarks/http/node_modules contains Express.
+const require = createRequire(new URL("./package.json", import.meta.url));
 const express = require("express");
 
 const port = Number(process.env.BENCHMARK_PORT ?? 39223);

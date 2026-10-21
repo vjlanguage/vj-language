@@ -119,12 +119,7 @@ pub fn addCoreTool(context: *const Context, options: Options) Artifact {
             .flags = context.base.c_flags,
         });
     }
-    compiler_core.linkInstalledVjCore(
-        executable,
-        context.vj_core,
-        context.base.target.result.os.tag == .windows,
-        context.base.target.result.os.tag == .windows and context.base.single_file_native,
-    );
+    compiler_core.linkInstalledVjCore(executable, context.vj_core);
     executable.root_module.link_libc = true;
     executable.root_module.linkSystemLibrary("c++", .{});
     if (context.base.target.result.os.tag == .windows) {

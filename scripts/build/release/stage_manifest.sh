@@ -63,8 +63,8 @@ release_optional_backend_libraries_for_target() {
     release_workflow_backend_library_for_target "$1"
 }
 release_core_library_for_target() {
-    # Formal release builds pass -Dsingle_file_native=true.  The compiler
-    # core is therefore an archive consumed by the self-contained CLI, not a
+    # Formal release builds use the statically linked compiler core. It is an
+    # archive consumed by the self-contained CLI, not a
     # runtime dylib/so that every `vj run` process must map before execution.
     case "$1" in
         linux-*|macos-*) printf '%s\n' 'libvj_core.a' ;;

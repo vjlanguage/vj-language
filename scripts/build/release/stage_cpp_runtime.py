@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage or verify a selected C++ runtime for native macOS relocation.
+"""Stage or verify a selected C++ runtime for a native release target.
 
 A runtime stage is not an accepted formal release. Public tooling and product
 surface acceptance remain separate gates. Sources and existing stages are never
@@ -58,8 +58,10 @@ def command(arguments: list[str]) -> str:
 
 def native_target(target: str) -> None:
     architecture = {"arm64": "aarch64", "x86_64": "x86_64"}.get(platform.machine())
-    if platform.system() != "Darwin" or target != f"macos-{architecture}":
-        raise ValueError("native macOS target required; other target staging is not qualified")
+    system = platform.system()
+    expected = f"macos-{architecture}" if system == "Darwin" else f"linux-{architecture}"
+    if system not in {"Darwin", "Linux"} or target != expected:
+        raise ValueError("native macOS or Linux target required; other target staging is not qualified")
 
 
 def identity(binary: Path, solution: str, startup: str) -> Identity:

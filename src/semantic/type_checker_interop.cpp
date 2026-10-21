@@ -19,14 +19,11 @@ void type_checker_set_checked_call_facts(TypeChecker* checker,
                                          std::unordered_set<CheckedCallFactKey, CheckedCallFactKeyHash>* keys) {
     vj::semantic::type_checker_set_checked_call_facts_impl(checker, facts, keys);
 }
-void type_checker_set_checked_body_facts(TypeChecker* checker,
-                                         std::vector<CheckedBodyFact>* facts,
-                                         std::unordered_set<CheckedBodyFactKey, CheckedBodyFactKeyHash>* keys,
-                                         std::unordered_map<const ASTFuncDecl*, std::vector<size_t>>* indices,
+void type_checker_set_checked_body_summaries(TypeChecker* checker,
                                          std::unordered_map<const ASTFuncDecl*, CheckedBodySummary>* summaries,
                                          std::unordered_map<const ASTDecl*, CheckedBodySummary>* global_summaries) {
-    vj::semantic::type_checker_set_checked_body_facts_impl(
-        checker, facts, keys, indices, summaries, global_summaries);
+    vj::semantic::type_checker_set_checked_body_summaries_impl(
+        checker, summaries, global_summaries);
 }
 void type_checker_set_source_path(TypeChecker* checker, const char* source_path) {
     vj::semantic::type_checker_set_source_path_impl(checker, source_path);

@@ -11,6 +11,7 @@ struct Arena;
 #include <array>
 #include <cstdio>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace vj::engine::cpp { class CheckedSourceProgram; class CheckedComponentProgram; class ComponentProductResult; struct ComponentNativeImage; }
@@ -132,6 +133,19 @@ VjCppProductResultOwner vj_cpp_product_run(
     bool aot_package = false);
 
 VjCppProductResultOwner vj_cpp_product_run_component(
+    std::shared_ptr<const vj::engine::cpp::CheckedComponentProgram> checked_program,
+    const char* entry_source_path, char* error_buffer, std::size_t error_buffer_size,
+    VjCppStartupTraceEventFn startup_trace_event = nullptr,
+    void* startup_trace_context = nullptr,
+    bool standalone_signal_shutdown = false,
+    VjCppSqliteProfile sqlite_profile = VjCppSqliteProfile::RollbackFull,
+    bool aot_package = false,
+    std::shared_ptr<const vj::engine::cpp::ComponentNativeImage> native_image = {});
+
+// Standalone processes admit void/int completion before user effects. After
+// acknowledged shutdown, void maps to zero and int must be in [0, 255].
+// Embedding callers keep the general retained-result/session interfaces above.
+std::optional<int> vj_cpp_product_run_process(
     std::shared_ptr<const vj::engine::cpp::CheckedComponentProgram> checked_program,
     const char* entry_source_path, char* error_buffer, std::size_t error_buffer_size,
     VjCppStartupTraceEventFn startup_trace_event = nullptr,

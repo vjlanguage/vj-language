@@ -59,7 +59,15 @@ struct CheckedTypeTransferResult {
     // available through the checked tables and dedicated diagnostics.
     phase_started = trace ? Clock::now() : Clock::time_point{};
     const auto root = [&](std::size_t at) {
+        if (at >= parent.size()) {
+            error = "checked type transfer references an invalid state index " + std::to_string(at);
+            return std::size_t{0};
+        }
         while (at != parent[at]) {
+            if (parent[at] >= parent.size()) {
+                error = "checked type transfer contains an invalid parent state index";
+                return std::size_t{0};
+            }
             parent[at] = parent[parent[at]];
             at = parent[at];
         }
@@ -80,37 +88,7 @@ struct CheckedTypeTransferResult {
         at = root(at);
         if (!identity) return true;
         if (identities[at] && identities[at] != identity) {
-            const auto structurally_equal = [&](auto&& self, uint32_t left, uint32_t right,
-                                                std::unordered_set<uint64_t>& seen) -> bool {
-                if (!left || !right) return left == right;
-                const auto l = left - 1, r = right - 1;
-                if (l >= tables.checked_types_.nodes().size() || r >= tables.checked_types_.nodes().size()) return false;
-                if (!seen.insert((static_cast<uint64_t>(l) << 32) | r).second) return true;
-                const auto& a = tables.checked_types_.nodes()[l];
-                const auto& b = tables.checked_types_.nodes()[r];
-                if (a.kind != b.kind || a.metadata_kind != b.metadata_kind ||
-                    a.visibility != b.visibility || a.is_variant != b.is_variant ||
-                    a.variadic != b.variadic || a.array_fixed_length != b.array_fixed_length ||
-                    a.array_length != b.array_length || a.children.size() != b.children.size() ||
-                    a.field_names != b.field_names || a.variant_tags != b.variant_tags ||
-                    a.nominal_arguments.size() != b.nominal_arguments.size()) return false;
-                if (a.kind == IR_TYPE_STRUCT && a.nominal_declaration_id && b.nominal_declaration_id &&
-                    (a.name != b.name || a.defining_module != b.defining_module ||
-                     a.declaration_offset != b.declaration_offset)) return false;
-                for (std::size_t index = 0; index < a.children.size(); ++index) {
-                    const auto li = tables.checked_types_.identity(a.children[index]).value_or(0);
-                    const auto ri = tables.checked_types_.identity(b.children[index]).value_or(0);
-                    if (!self(self, li, ri, seen)) return false;
-                }
-                for (std::size_t index = 0; index < a.nominal_arguments.size(); ++index) {
-                    const auto li = tables.checked_types_.identity(a.nominal_arguments[index]).value_or(0);
-                    const auto ri = tables.checked_types_.identity(b.nominal_arguments[index]).value_or(0);
-                    if (!self(self, li, ri, seen)) return false;
-                }
-                return true;
-            };
-            std::unordered_set<uint64_t> seen;
-            if (structurally_equal(structurally_equal, identities[at], identity, seen)) {
+            if (tables.checked_types_.relocatable_equivalent(identities[at] - 1, identity - 1)) {
                 identities[at] = std::min(identities[at], identity);
                 awaken(at);
                 return true;
@@ -134,7 +112,8 @@ struct CheckedTypeTransferResult {
     const auto unify = [&](std::size_t left, std::size_t right) {
         left = root(left); right = root(right);
         if (left == right) return true;
-        if (identities[left] && identities[right] && identities[left] != identities[right]) {
+        if (identities[left] && identities[right] && identities[left] != identities[right] &&
+            !tables.checked_types_.relocatable_equivalent(identities[left] - 1, identities[right] - 1)) {
             error = "checked type transfer joins different nominal or callable identities"; return false;
         }
         if (sizes[left] < sizes[right]) std::swap(left, right);
@@ -147,7 +126,14 @@ struct CheckedTypeTransferResult {
         }
         awaken(left); return true;
     };
-    const auto value = [&](std::size_t f, uint32_t v) { return offsets[f] + v; };
+    const auto value = [&](std::size_t f, uint32_t v) {
+        if (f >= functions.size() || v >= functions[f].value_count) {
+            error = "checked type transfer references invalid SSA value " + std::to_string(v) +
+                " in function " + std::to_string(f);
+            return std::size_t{0};
+        }
+        return offsets[f] + v;
+    };
     const auto local = [&](std::size_t f, uint32_t s) { return offsets[f] + functions[f].value_count + s; };
     const auto word = [&](uint32_t node) { return *tables.checked_types_.identity(node); };
     const auto nodes = tables.checked_types_.nodes();
@@ -273,11 +259,9 @@ struct CheckedTypeTransferResult {
             if (!bind(at, identity)) return false;
         }
         if (plan.layout(identity - 1) != layout) {
-            const auto layout_identity = layout < layout_roots.size() ? layout_roots[layout - 1] : 0;
+            const auto layout_identity = layout <= layout_roots.size() ? layout_roots[layout - 1] : 0;
             if (!layout_identity || layout_identity == ambiguous ||
-                nodes[identity - 1].kind != nodes[layout_identity - 1].kind ||
-                nodes[identity - 1].is_variant != nodes[layout_identity - 1].is_variant ||
-                nodes[identity - 1].name != nodes[layout_identity - 1].name)
+                !tables.checked_types_.relocatable_equivalent(identity - 1, layout_identity - 1))
             { error = "checked aggregate receiver or result has a different exact layout"; return false; }
             identity = layout_identity;
             if (!bind(at, identity)) return false;
@@ -346,6 +330,27 @@ struct CheckedTypeTransferResult {
         }
         std::vector<uint32_t> resume_types(functions[f].blocks.size());
         std::vector<bool> ordinary_incoming(functions[f].blocks.size());
+        std::vector<bool> cleanup_blocks(functions[f].blocks.size(), false);
+        for (const auto& registration_block : functions[f].blocks) for (const auto& instruction : registration_block.instructions) {
+            if (instruction.opcode != Opcode::RegisterCleanup || instruction.immediate < 0) continue;
+            const auto body_block = static_cast<std::uint64_t>(instruction.immediate);
+            if (body_block >= cleanup_blocks.size())
+                return reject("checked cleanup region body block is outside type-transfer CFG");
+            std::vector<uint32_t> pending_cleanup{static_cast<uint32_t>(body_block)};
+            while (!pending_cleanup.empty()) {
+                const auto block_id = pending_cleanup.back();
+                pending_cleanup.pop_back();
+                if (cleanup_blocks[block_id]) continue;
+                cleanup_blocks[block_id] = true;
+                for (const auto& successor : functions[f].blocks[block_id].terminator.kind == TerminatorKind::Branch
+                        ? std::array<std::uint32_t, 2>{functions[f].blocks[block_id].terminator.first_block, UINT32_MAX}
+                        : functions[f].blocks[block_id].terminator.kind == TerminatorKind::ConditionalBranch
+                            ? std::array<std::uint32_t, 2>{functions[f].blocks[block_id].terminator.first_block,
+                                functions[f].blocks[block_id].terminator.second_block}
+                            : std::array<std::uint32_t, 2>{UINT32_MAX, UINT32_MAX})
+                    if (successor != UINT32_MAX && successor < cleanup_blocks.size()) pending_cleanup.push_back(successor);
+            }
+        }
         for (const auto& block : functions[f].blocks) {
             const auto& term = block.terminator;
             if (term.kind == TerminatorKind::Branch || term.kind == TerminatorKind::ConditionalBranch) {
@@ -554,7 +559,10 @@ struct CheckedTypeTransferResult {
             }
             if (block.terminator.kind == TerminatorKind::ConditionalBranch)
                 primitive(value(f, block.terminator.value), PrimitiveKind::Boolean);
-            if (block.terminator.kind == TerminatorKind::Return && functions[f].result_type != ScalarType::Void &&
+            const bool cleanup_return =
+                block.terminator.kind == TerminatorKind::Return &&
+                block.terminator.value == UINT32_MAX && block.terminator.result_type == ScalarType::Void;
+            if (block.terminator.kind == TerminatorKind::Return && !cleanup_return && functions[f].result_type != ScalarType::Void &&
                 !bind(value(f, block.terminator.value), tables.function_results_[f])) return std::nullopt;
             if (block.terminator.kind == TerminatorKind::Failure &&
                 (block.terminator.value >= functions[f].value_types.size() ||
@@ -679,8 +687,10 @@ struct CheckedTypeTransferResult {
                         if (!required(capture.source_local_slot, true)) return false;
             }
             const auto& term = block.terminator;
+            const bool cleanup_return = term.kind == TerminatorKind::Return &&
+                term.value == UINT32_MAX && term.result_type == ScalarType::Void;
             if ((term.kind == TerminatorKind::ConditionalBranch || term.kind == TerminatorKind::Suspend ||
-                (term.kind == TerminatorKind::Return && function.result_type != ScalarType::Void)) &&
+                (term.kind == TerminatorKind::Return && function.result_type != ScalarType::Void && !cleanup_return)) &&
                 !required(term.value, false)) return false;
         }
     }

@@ -94,7 +94,7 @@ function parseMultipart(request) {
     });
     parser.on("error", reject);
     parser.on("close", () => failure ? reject(failure) : resolve({ fields, files }));
-    request.pipe(parser);
+    parser.end(request.rawBody);
   });
 }
 

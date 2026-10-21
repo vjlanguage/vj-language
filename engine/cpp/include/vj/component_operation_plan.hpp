@@ -174,6 +174,7 @@ public:
     // an opcode or from the destination shape at a later boundary.
     bool requires_allocation() const noexcept {
         switch(kind_){
+        case Kind::Literal:return true;
         case Kind::String:return ComponentStringContract::allocates(string_);
         case Kind::ArrayBuild:case Kind::ArrayUpdate:case Kind::ArrayAppend:return true;
         default:return false;

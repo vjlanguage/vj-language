@@ -3,16 +3,10 @@
 /// @category Basic Examples
 ///
 /// This is the traditional "Hello, World!" program in VJ.
-/// It demonstrates the basic structure of a VJ program.
-/// The main entry point of the program.
-/// Every VJ program starts execution from the main function.
-func main() {
-    // Use println to output text to the console
-    println("Hello, World!");
-    // You can also print without a newline using print
-    print("Hello, ");
-    println("VJ Language!");
-    // Print with multiple values
-    let name = "Developer";
-    println("Welcome, " + name + "!");
+/// It uses the same standard-library host contract as ordinary applications.
+import io from "std.io"
+
+func main() -> int {
+    io.print("Hello, World!")
+    return 0
 }

@@ -1,6 +1,7 @@
 #pragma once
 #include "vj/checked_function_tables.hpp"
 #include "vj/root_live_set.hpp"
+#include "vj/checked_cfg_topology.hpp"
 #include <optional>
 #include <span>
 #include <deque>
@@ -18,17 +19,27 @@ struct ComponentRootLiveness final {
         std::vector<Incoming> incoming;
     };
     std::vector<Block> blocks;
+    // Conservative-at-entry dependency sets for authenticated cleanup
+    // regions.  Each set contains the values and local slots read by the
+    // cleanup body reachable from that region's entry block.  Cleanup may
+    // suspend and restore its ordinary cursor, so these dependencies remain
+    // rooted for the whole joined unwind rather than only at one instruction.
+    std::vector<RootLiveSet> cleanup_entry;
+    // Runtime maps pin the exact complete body used to compute these points.
+    std::shared_ptr<const CheckedFunctionTables> body_owner;
     // All result bitsets borrow this stable arena. Keeping the arena with the
     // immutable analysis result removes one heap allocation per set while
     // preserving RootLiveSet's value-like public behavior.
     std::shared_ptr<std::vector<std::uint64_t>> storage;
     static std::optional<ComponentRootLiveness> build(const CheckedFunctionTables& body,
         std::span<const VjCppScalarCfgCapture> captures,std::string& error){
+        if(body.descriptor.entry_block==VJ_CPP_LAZY_FUNCTION_ENTRY || body.blocks.empty()){
+            error="component root map requires a complete checked body";return {};
+        }
         const auto values=body.descriptor.value_count,locals=body.descriptor.local_count;
         const std::size_t width=std::size_t(values)+locals,count=body.blocks.size();
-        // The current frame protocol uses the complete slot map to clear
-        // initialization flags. Keep all slots in the admitted map until that
-        // protocol is changed atomically with its collector contract.
+        // Track every SSA/local slot so the collection boundary can clear
+        // precisely the initialization flags outside this complete live set.
         const auto tracked=[&](unsigned slot){
             return slot < width;
         };
@@ -38,8 +49,9 @@ struct ComponentRootLiveness final {
         const auto local_slot=[&](std::size_t slot){
             return std::span<std::uint64_t>(local_storage).subspan(slot * word_width, word_width);
         };
-        std::vector<std::size_t> indices(count,SIZE_MAX);
-        for(std::size_t b=0;b<count;++b)indices[body.blocks[b].id]=b;
+        auto topology = CheckedCfgTopology::build(
+            std::span<const VjCppScalarCfgBlock>(body.blocks), body.descriptor.entry_block, error);
+        if (!topology) return {};
         const auto visit_facts=[&](const VjCppScalarCfgInstruction& op,auto&& use,auto&& define){
             const auto value=[&](unsigned id){if(id<values)use(id);};
             const auto local=[&](unsigned id){if(id<locals)use(static_cast<unsigned>(std::size_t(values)+id));};
@@ -60,7 +72,11 @@ struct ComponentRootLiveness final {
             case VJ_CPP_OPCODE_BOOL_CONSTANT:case VJ_CPP_OPCODE_INT_CONSTANT:case VJ_CPP_OPCODE_FLOAT_CONSTANT:
             case VJ_CPP_OPCODE_STRING_CONSTANT:
             case VJ_CPP_OPCODE_FUNCTION_ID:case VJ_CPP_OPCODE_HOST_FUNCTION_ID:case VJ_CPP_OPCODE_LOAD_GLOBAL:
-            case VJ_CPP_OPCODE_RESUME_VALUE:case VJ_CPP_OPCODE_PHI:break;
+            case VJ_CPP_OPCODE_RESUME_VALUE:case VJ_CPP_OPCODE_PHI:
+            case VJ_CPP_OPCODE_REGISTER_CLEANUP:
+                // Registration carries only authenticated control metadata;
+                // it defines and consumes no value or local slot.
+                break;
             default:error="component root dataflow encountered an unsupported admitted opcode";return false;
             }
             if(op.result!=UINT32_MAX && op.result<values)define(op.result);
@@ -78,26 +94,7 @@ struct ComponentRootLiveness final {
             in.emplace_back(width, local_slot(count * 2 + b));
             out.emplace_back(width, local_slot(count * 3 + b));
         }
-        bool precise = false;
-        for (const auto& block : body.blocks) {
-            if (block.terminator.kind == VJ_CPP_TERMINATOR_SUSPEND) precise = true;
-            for (unsigned i = 0; i < block.instruction_count; ++i) {
-                switch (body.instructions[block.first_instruction + i].opcode) {
-                case VJ_CPP_OPCODE_CALL_DIRECT:
-                case VJ_CPP_OPCODE_CALL_INDIRECT:
-                case VJ_CPP_OPCODE_CALL_HOST:
-                case VJ_CPP_OPCODE_RECORD_PRIMITIVE:
-                case VJ_CPP_OPCODE_ARRAY_PRIMITIVE:
-                case VJ_CPP_OPCODE_MAKE_CLOSURE:
-                case VJ_CPP_OPCODE_RESUME_VALUE:
-                    precise = true;
-                    break;
-                default:
-                    break;
-                }
-            }
-        }
-        if (precise) for(std::size_t b=0;b<count;++b){
+        for(std::size_t b=0;b<count;++b){
             const auto& block=body.blocks[b];
             for(unsigned i=0;i<block.instruction_count;++i){
                 const auto record_use=[&](unsigned slot){if(tracked(slot) && !defs[b][slot])uses[b][slot]=true;};
@@ -109,8 +106,8 @@ struct ComponentRootLiveness final {
         }
         const auto edge=[&](std::size_t predecessor,unsigned successor,RootLiveSet& live){
             live.reset();
-            live.assign_from(in[indices[successor]]);
-            const auto& block=body.blocks[indices[successor]];
+            live.assign_from(in[topology->position(successor)]);
+            const auto& block=body.blocks[topology->position(successor)];
             for(unsigned i=0;i<block.instruction_count;++i){
                 const auto& phi=body.instructions[block.first_instruction+i];if(phi.opcode!=VJ_CPP_OPCODE_PHI)break;
                 live[phi.result]=false;
@@ -124,23 +121,16 @@ struct ComponentRootLiveness final {
             }
         };
         const auto successors=[&](std::size_t b,auto&& visit){
-            const auto& term=body.blocks[b].terminator;
-            if(term.kind==VJ_CPP_TERMINATOR_BRANCH || term.kind==VJ_CPP_TERMINATOR_SUSPEND || term.kind==VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH)visit(term.first_block);
-            if(term.kind==VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH)visit(term.second_block);
+            for (const auto target : topology->successors(body.blocks[b].id))
+                if (target != CheckedCfgTopology::absent) visit(target);
         };
-        std::vector<std::vector<std::size_t>> predecessors(count);
-        for (std::size_t b = 0; b < count; ++b)
-            successors(b, [&](unsigned target) {
-                if (target < indices.size() && indices[target] != SIZE_MAX)
-                    predecessors[indices[target]].push_back(b);
-            });
         std::deque<std::size_t> work;
         std::vector<std::uint8_t> queued(count, 0);
         for (std::size_t b = 0; b < count; ++b) {
             work.push_back(b);
             queued[b] = 1;
         }
-        while (precise && !work.empty()) {
+        while (!work.empty()) {
             const auto b = work.front();
             work.pop_front();
             queued[b] = 0;
@@ -155,14 +145,90 @@ struct ComponentRootLiveness final {
             if(input==in[b] && next==out[b]) continue;
             in[b].assign_from(input);
             out[b].assign_from(next);
-            for (const auto predecessor : predecessors[b])
+            for (const auto predecessor_id : topology->predecessors(body.blocks[b].id)) {
+                const auto predecessor = topology->position(predecessor_id);
                 if (!queued[predecessor]) {
                     work.push_back(predecessor);
                     queued[predecessor] = 1;
                 }
+            }
         }
         ComponentRootLiveness result;
         result.blocks.resize(count);
+        // Packed artifacts intentionally omit redundant cleanup-region rows;
+        // reconstruct the same authenticated rows from their checked
+        // REGISTER_CLEANUP instructions before deriving root liveness.
+        std::vector<VjCppScalarCfgCleanupRegion> derived_cleanup_regions;
+        if (body.cleanup_regions.empty()) {
+            std::size_t required = 0;
+            for (const auto& block : body.blocks) {
+                for (std::uint32_t offset = 0; offset < block.instruction_count; ++offset) {
+                    const auto& instruction = body.instructions[block.first_instruction + offset];
+                    if (instruction.opcode == VJ_CPP_OPCODE_REGISTER_CLEANUP)
+                        required = std::max(required, static_cast<std::size_t>(instruction.reserved) + 1);
+                }
+            }
+            derived_cleanup_regions.assign(required,
+                VjCppScalarCfgCleanupRegion{UINT32_MAX, UINT32_MAX, UINT32_MAX});
+            for (const auto& block : body.blocks) {
+                for (std::uint32_t offset = 0; offset < block.instruction_count; ++offset) {
+                    const auto& instruction = body.instructions[block.first_instruction + offset];
+                    if (instruction.opcode != VJ_CPP_OPCODE_REGISTER_CLEANUP ||
+                        instruction.reserved >= derived_cleanup_regions.size()) continue;
+                    derived_cleanup_regions[instruction.reserved] = {
+                        instruction.reserved, static_cast<std::uint32_t>(instruction.immediate),
+                        instruction.reserved2};
+                }
+            }
+        }
+        const auto& cleanup_regions = body.cleanup_regions.empty()
+            ? derived_cleanup_regions : body.cleanup_regions;
+        result.cleanup_entry.reserve(cleanup_regions.size());
+        for (std::size_t region_index = 0; region_index < cleanup_regions.size(); ++region_index) {
+            const auto& region = cleanup_regions[region_index];
+            RootLiveSet cleanup(width);
+            if (region.site_identity == UINT32_MAX) {
+                result.cleanup_entry.push_back(std::move(cleanup));
+                continue;
+            }
+            if (region.site_identity != region_index) {
+                error = "component cleanup root map site identity is not indexed";
+                return {};
+            }
+            if (region.body_block == UINT32_MAX) {
+                error = "component cleanup root map has no admitted body block";
+                return {};
+            }
+            const auto entry = topology->position(region.body_block);
+            if (entry == CheckedCfgTopology::absent || entry >= count) {
+                error = "component cleanup root map body block is outside the admitted CFG";
+                return {};
+            }
+            std::deque<std::size_t> cleanup_work{entry};
+            std::vector<std::uint8_t> cleanup_seen(count, 0);
+            cleanup_seen[entry] = 1;
+            while (!cleanup_work.empty()) {
+                const auto block_index = cleanup_work.front();
+                cleanup_work.pop_front();
+                const auto& block = body.blocks[block_index];
+                for (unsigned i = 0; i < block.instruction_count; ++i) {
+                    const auto& instruction = body.instructions[block.first_instruction + i];
+                    if (!visit_facts(instruction,
+                        [&](unsigned slot){ if (tracked(slot)) cleanup[slot] = true; },
+                        [&](unsigned){})) return {};
+                }
+                terminal(block.terminator,[&](unsigned slot){if(tracked(slot)) cleanup[slot] = true;});
+                for (const auto successor : topology->successors(block.id)) {
+                    if (successor == CheckedCfgTopology::absent) continue;
+                    const auto successor_index = topology->position(successor);
+                    if (!cleanup_seen[successor_index]) {
+                        cleanup_seen[successor_index] = 1;
+                        cleanup_work.push_back(successor_index);
+                    }
+                }
+            }
+            result.cleanup_entry.push_back(std::move(cleanup));
+        }
         std::vector<std::size_t> before_offsets(count), incoming_offsets(count);
         std::size_t result_set_count = 0;
         for (std::size_t b = 0; b < count; ++b) {
@@ -171,7 +237,7 @@ struct ComponentRootLiveness final {
         }
         for (std::size_t b = 0; b < count; ++b) {
             incoming_offsets[b] = result_set_count;
-            successors(b, [&](unsigned target){ if (target < indices.size() && indices[target] != SIZE_MAX) ++result_set_count; });
+            successors(b, [&](unsigned){ ++result_set_count; });
         }
         result.storage = std::make_shared<std::vector<std::uint64_t>>(result_set_count * word_width);
         const auto result_slot=[&](std::size_t index){
@@ -184,25 +250,25 @@ struct ComponentRootLiveness final {
                 points.emplace_back(width, result_slot(before_offsets[b] + point));
             RootLiveSet live(width,local_slot(count * 4 + 3));
             live.assign_from(out[b]);
-            if (!precise) live.set_all();
             terminal(block.terminator,[&](unsigned slot){if(tracked(slot))live[slot]=true;});
             points.back().assign_from(live);
             for(unsigned i=block.instruction_count;i-->0;){
                 const auto define=[&](unsigned slot){if(tracked(slot))live[slot]=false;};
                 const auto use=[&](unsigned slot){if(tracked(slot))live[slot]=true;};
-                if (precise && !visit_facts(body.instructions[block.first_instruction+i],use,define)) return {};
-                if (!precise) live.set_all();
-                points[i].assign_from(live);
+                if (!visit_facts(body.instructions[block.first_instruction+i],use,define)) return {};
+                    points[i].assign_from(live);
             }
             std::size_t incoming_index = incoming_offsets[b];
             successors(b,[&](unsigned target){
                 RootLiveSet edge_live(width,result_slot(incoming_index++));
                 edge(b,target,edge_live);
-                if (!precise) edge_live.set_all();
-                result.blocks[indices[target]].incoming.push_back({block.id,std::move(edge_live)});
+                result.blocks[topology->position(target)].incoming.push_back({block.id,std::move(edge_live)});
             });
         }
         return result;
+    }
+    [[nodiscard]] const RootLiveSet* cleanup_roots(std::uint32_t site_identity) const noexcept {
+        return site_identity < cleanup_entry.size() ? &cleanup_entry[site_identity] : nullptr;
     }
 };
 }

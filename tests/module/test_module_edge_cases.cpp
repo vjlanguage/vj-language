@@ -941,57 +941,31 @@ TEST(node_modules_search_path_is_anchored_to_project_root) {
     cleanup_temp_module_dir(temp_dir);
 }
 
-TEST(package_manifest_main_resolves_bare_npm_package_name) {
+TEST(package_manifest_declared_dependency_respects_exports) {
     char temp_dir[256];
     ASSERT(make_temp_dir(temp_dir, sizeof(temp_dir)));
-
-    char node_modules_dir[512];
-    snprintf(node_modules_dir, sizeof(node_modules_dir), "%s/node_modules", temp_dir);
-    ASSERT(mkdir(node_modules_dir, 0700) == 0);
-    char package_dir[512];
-    snprintf(package_dir, sizeof(package_dir), "%s/vjblog", node_modules_dir);
-    ASSERT(mkdir(package_dir, 0700) == 0);
-    char source_dir[512];
-    snprintf(source_dir, sizeof(source_dir), "%s/src", package_dir);
-    ASSERT(mkdir(source_dir, 0700) == 0);
-
-    char manifest_path[512];
-    snprintf(manifest_path, sizeof(manifest_path), "%s/vj.json", package_dir);
-    ASSERT(write_text_file(manifest_path,
-                           "{\"scripts\":{\"main\":\"wrong.vj\"},\"name\":\"vjblog\","
-                           "\"main\":\"src/main.vj\"}\n"));
-    char module_path[512];
-    snprintf(module_path, sizeof(module_path), "%s/main.vj", source_dir);
-    ASSERT(write_text_file(module_path, "export func start() -> int { return 7; }\n"));
-
-    char manifest_entry[128];
-    ASSERT(vj_package_manifest_read_entry(manifest_path, manifest_entry,
-                                          sizeof(manifest_entry)));
-    ASSERT_STR_EQ(manifest_entry, "src/main.vj");
-
-    const char* search_paths[] = {"node_modules"}; // NOLINT(misc-const-correctness): resolver ABI uses a pointer array.
-    VJModuleResolverConfig const config = {.search_paths = search_paths,
-                                           .search_path_count = 1,
-                                           .std_lib_path = nullptr,
-                                           .project_root = temp_dir,
-                                           .allow_relative = true,
-                                           .allow_absolute = false};
-
-    char out_path[512];
-    ASSERT(module_resolve_path(&config, "vjblog", nullptr, out_path, sizeof(out_path)));
-    ASSERT_STR_EQ(out_path, module_path);
-
-    unlink(manifest_path);
-    char npm_manifest_path[512];
-    snprintf(npm_manifest_path, sizeof(npm_manifest_path), "%s/package.json", package_dir);
-    ASSERT(write_text_file(npm_manifest_path,
-                           "{\"name\":\"vjblog\",\"main\":\"src/main.vj\"}\n"));
-    ASSERT(module_resolve_path(&config, "vjblog", nullptr, out_path, sizeof(out_path)));
-    ASSERT_STR_EQ(out_path, module_path);
-    unlink(npm_manifest_path);
-
+    const auto root = std::filesystem::path(temp_dir);
+    std::filesystem::create_directories(root / "blue");
+    ASSERT(write_text_file((root / "vj.json").c_str(),
+        R"({"manifestVersion":1,"name":"app","version":"1.0.0","entry":"entry.vj","exports":{".":"entry.vj"},"dependencies":{"blue":{"path":"blue"}}})"));
+    ASSERT(write_text_file((root / "blue/vj.json").c_str(),
+        R"({"manifestVersion":1,"name":"blue","version":"1.0.0","entry":"index.vj","exports":{".":"index.vj"}})"));
+    ASSERT(write_text_file((root / "entry.vj").c_str(), "entry"));
+    ASSERT(write_text_file((root / "blue/index.vj").c_str(), "export func start() -> int { return 7; }"));
+    ASSERT(write_text_file((root / "blue/private.vj").c_str(), "private"));
+    VjPackageManifest manifest;
+    std::string error;
+    ASSERT(vj_package_manifest_read((root / "blue/vj.json").string(), manifest, error));
+    ASSERT_STR_EQ(manifest.entry.c_str(), "index.vj");
+    VJModuleResolverConfig const config = {.search_paths = nullptr,
+        .search_path_count = 0, .std_lib_path = nullptr, .project_root = temp_dir,
+        .allow_relative = true, .allow_absolute = false};
+    char output[1024];
+    ASSERT(module_resolve_path(&config, "blue", (root / "entry.vj").c_str(), output, sizeof(output)));
+    ASSERT_STR_EQ(output, std::filesystem::canonical(root / "blue/index.vj").c_str());
+    ASSERT(!module_resolve_path(&config, "blue/private", (root / "entry.vj").c_str(), output, sizeof(output)));
     std::error_code cleanup_error;
-    std::filesystem::remove_all(temp_dir, cleanup_error);
+    std::filesystem::remove_all(root, cleanup_error);
 }
 
 TEST(package_resolver_supports_scoped_subpath_and_nearest_dependency) {

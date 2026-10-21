@@ -1,3 +1,5 @@
+#include "vj/semantic_body_store.hpp"
+#include "semantic_pack_owner.hpp"
 /**
  * @file module.cpp
  * @brief Module system implementation for vjlanguage
@@ -507,6 +509,14 @@ static char* module_read_resolved_source(const char* resolved_path, size_t* sour
     return source;
 }
 
+bool module_loader_resolution_inputs(const VJModuleLoader* loader, VjResolutionInputs& output) {
+    if (!loader || !loader->resolution_cache) return false;
+    auto* cache = static_cast<VJModuleResolutionCache*>(loader->resolution_cache);
+    if (!cache->packages) return false;
+    output = cache->packages->snapshot_inputs();
+    return true;
+}
+
 static bool module_loader_resolve_cache_key(const VJModuleLoader* loader, const char* module_path,
                                             const char* from_path, char* canonical_path,
                                             size_t canonical_path_size) {
@@ -558,27 +568,9 @@ static bool module_loader_resolve_cache_key(const VJModuleLoader* loader, const 
     if (!module_resolve_path(&loader->config, module_path, from_path, resolved_path,
                              sizeof(resolved_path),
                              resolution_cache ? resolution_cache->packages.get() : nullptr)) {
-        if (!module_path_looks_like_filesystem_path(module_path)) {
-            return false;
-        }
-        if (resolution_cache) {
-            auto canonical = resolution_cache->canonical_paths.find(module_path);
-            if (canonical != resolution_cache->canonical_paths.end()) {
-                if (canonical->second.size() >= canonical_path_size) return false;
-                snprintf(canonical_path, canonical_path_size, "%s",
-                         canonical->second.c_str());
-                resolution_cache->paths.emplace(resolution_key, canonical->second);
-                return true;
-            }
-        }
-        if (!module_cache_key(module_path, canonical_path, canonical_path_size)) {
-            return false;
-        }
-        if (resolution_cache) {
-            resolution_cache->canonical_paths.emplace(module_path, canonical_path);
-            resolution_cache->paths.emplace(resolution_key, canonical_path);
-        }
-        return true;
+        // Policy failure is terminal. A filesystem spelling or a remembered
+        // canonical path cannot confer import authority after rejection.
+        return false;
     }
 
     if (resolution_cache) {
@@ -1152,6 +1144,10 @@ static void module_reset_cached_build_state(VJModule* module) {
     module->compile_phase = MODULE_COMPILE_PHASE_NONE;
     module->source = nullptr;
     module->source_length = 0;
+    module->checked_context_identity = nullptr;
+    module->checked_manifest_identity = nullptr;
+    module->checked_manifest_digest = nullptr;
+    module->checked_source_digest = nullptr;
     module->ast = nullptr;
     module->imports = nullptr;
     module->import_count = 0;
@@ -1500,6 +1496,8 @@ struct ModuleSymbolSyncContext {
     size_t index;
     bool initialize_origin;
     bool valid;
+    const std::unordered_set<const ASTDecl*>* exported_declarations;
+    const std::unordered_set<std::string_view>* exported_bindings;
 };
 
 static void module_foreach_symbol(
@@ -1527,7 +1525,7 @@ static void module_sync_symbol(const char* key, VJModuleSymbol* symbol,
             if (original_length < sizeof(original_key)) {
                 memcpy(original_key, original_name, original_length);
                 original_key[original_length] = '\0';
-                Symbol const* semantic_symbol = symbol_table_lookup(
+                Symbol* semantic_symbol = symbol_table_lookup(
                     static_cast<SymbolTable*>(context->module->semantic_symbol_table),
                     original_key);
                 if (semantic_symbol) {
@@ -1536,6 +1534,16 @@ static void module_sync_symbol(const char* key, VJModuleSymbol* symbol,
                         symbol->declaration = semantic_symbol->declaration;
                     }
                     symbol->is_function = semantic_symbol->kind == SYMBOL_FUNCTION;
+                    if (symbol->is_function) {
+                        symbol->checked_binding = semantic_symbol;
+                        for (auto* candidate = semantic_symbol; candidate;
+                             candidate = candidate->overload_next) {
+                            if (candidate->declaration &&
+                                (context->exported_declarations->contains(candidate->declaration) ||
+                                 context->exported_bindings->contains(original_key)))
+                                candidate->flags |= SYMBOL_FLAG_EXPORTED;
+                        }
+                    }
                     symbol->is_type = semantic_symbol->kind == SYMBOL_STRUCT ||
                                       semantic_symbol->kind == SYMBOL_ENUM ||
                                       semantic_symbol->kind == SYMBOL_INTERFACE ||
@@ -1666,7 +1674,29 @@ static bool module_sync_export_symbols(VJModule* module, Arena* arena, bool init
     }
     memset(symbols, 0, count * sizeof(VJModuleSymbol));
 
-    ModuleSymbolSyncContext context = {module, symbols, 0, initialize_origin, true};
+    std::unordered_set<const ASTDecl*> exported_declarations;
+    std::unordered_set<std::string_view> exported_bindings;
+    if (initialize_origin) {
+        for (size_t i = 0; i < module->export_count; ++i) {
+            const auto& exported = module->exports[i];
+            if (exported.kind == EXPORT_DECLARATION) {
+                exported_declarations.insert(module_unwrap_export_decl(exported.as.decl.declaration));
+            } else if (exported.kind == EXPORT_NAMED && !exported.as.named.from_module) {
+                for (size_t j = 0; j < exported.as.named.specifier_count; ++j) {
+                    const auto& specifier = exported.as.named.specifiers[j];
+                    if (specifier.name)
+                        exported_bindings.emplace(specifier.name, specifier.name_length);
+                }
+            }
+        }
+        if (module->ast) for (size_t i = 0; i < module->ast->decl_count; ++i) {
+            const auto* declaration = module_unwrap_export_decl(module->ast->declarations[i]);
+            if (declaration && declaration->type == DECL_FUNCTION && declaration->as.func.is_exported)
+                exported_declarations.insert(declaration);
+        }
+    }
+    ModuleSymbolSyncContext context = {module, symbols, 0, initialize_origin, true,
+                                      &exported_declarations, &exported_bindings};
     module_foreach_symbol(module->symbol_table, [&context](const char* key,
                                                             VJModuleSymbol* symbol) {
         module_sync_symbol(key, symbol, &context);
@@ -2223,125 +2253,18 @@ bool module_resolve_path(const VJModuleResolverConfig* config, // NOLINT(readabi
         // Fall through to search paths if stdlib not found
     }
 
-    // Handle absolute paths
-    if (path_is_absolute(normalized_path)) {
-        if (!config->allow_absolute) return false;
-
-        snprintf(out_path, out_path_size, "%s", normalized_path);
-        path_normalize(out_path);
-
-        // Add .vj extension if missing (check if path ends with .vj)
-        size_t const len = strlen(out_path);
-        if (len < 3 || strcmp(out_path + len - 3, ".vj") != 0) {
-            if (len + 3 < out_path_size) {
-                memcpy(out_path + len, ".vj", 4);
-            }
-        }
-        return true;
-    }
-
-    // Handle relative paths
-    if (module_is_relative_path(normalized_path)) {
-        if (!config->allow_relative) return false;
-
-        if (from_path) {
-            path_join(out_path, out_path_size, from_path, normalized_path);
-        } else if (config->project_root) {
-            path_join(out_path, out_path_size, config->project_root, normalized_path);
-        } else {
-            snprintf(out_path, out_path_size, "%s", normalized_path);
-        }
-
-        path_normalize(out_path);
-
-        // Add .vj extension if missing (check if path ends with .vj)
-        size_t const len = strlen(out_path);
-        if (len < 3 || strcmp(out_path + len - 3, ".vj") != 0) {
-            if (len + 3 < out_path_size) {
-                memcpy(out_path + len, ".vj", 4);
-            }
-        }
-        return true;
-    }
-
+    // Standard library ownership is handled above. Every remaining source or
+    // package import is authorized by the same manifest resolution session.
+    if (path_is_absolute(module_path) && !config->allow_absolute) return false;
+    if (module_is_relative_path(module_path) && !config->allow_relative) return false;
     VjPackageResolverConfig const package_config = {
         .project_root = config->project_root,
         .search_paths = config->search_paths,
         .search_path_count = config->search_path_count,
         .session = package_session,
     };
-    if (vj_package_resolve(&package_config, normalized_path, from_path, out_path,
-                           out_path_size)) {
-        return true;
-    }
-
-    // Search legacy module paths after package resolution.
-    for (size_t i = 0; i < config->search_path_count; i++) {
-        char test_path[1024];
-        char search_root[1024];
-        const char* configured_search_path = config->search_paths[i];
-        if (!configured_search_path || configured_search_path[0] == '\0') {
-            continue;
-        }
-        if (config->project_root && !path_is_absolute(configured_search_path)) {
-            snprintf(search_root, sizeof(search_root), "%s/%s", config->project_root,
-                     configured_search_path);
-            path_normalize(search_root);
-        } else {
-            snprintf(search_root, sizeof(search_root), "%s", configured_search_path);
-        }
-
-        // Try direct path: <search_path>/<module_name>.vj
-        snprintf(test_path, sizeof(test_path), "%s/%s.vj",
-                 search_root, normalized_path);
-        path_normalize(test_path);
-
-        // Check if file exists
-        FILE* f = fopen(test_path, "r");
-        if (f) {
-            fclose(f);
-            snprintf(out_path, out_path_size, "%s", test_path);
-            return true;
-        }
-
-        // Try package path: <search_path>/<module_name>/<module_name>.vj
-        // For nested paths like "std/math", try "std/math/math.vj"
-        const char* last_component = strrchr(normalized_path, '/');
-        if (last_component) {
-            last_component++; // Skip the '/'
-        } else {
-            last_component = normalized_path;
-        }
-
-        snprintf(test_path, sizeof(test_path), "%s/%s/%s.vj",
-                 search_root, normalized_path, last_component);
-        path_normalize(test_path);
-
-        f = fopen(test_path, "r");
-        if (f) {
-            fclose(f);
-            snprintf(out_path, out_path_size, "%s", test_path);
-            return true;
-        }
-
-    }
-
-    // Search in project root
-    if (config->project_root) {
-        char test_path[1024];
-        snprintf(test_path, sizeof(test_path), "%s/%s.vj",
-                 config->project_root, normalized_path);
-        path_normalize(test_path);
-
-        FILE* f = fopen(test_path, "r");
-        if (f) {
-            fclose(f);
-            snprintf(out_path, out_path_size, "%s", test_path);
-            return true;
-        }
-    }
-
-    return false;
+    return vj_package_resolve(&package_config, module_path, from_path, out_path,
+                              out_path_size);
 }
 
 // ============================================================================
@@ -2419,22 +2342,15 @@ static bool module_loader_package_owns_source(const VJModuleLoader* loader,
 }
 
 void module_loader_attach_package_session(
-    VJModuleLoader* loader, vj::PackageCompilationSession* session,
-    TypeContext* package_type_context) {
+    VJModuleLoader* loader, vj::PackageCompilationSession* session) {
     if (!loader) return;
     loader->package_session = session;
-    // The package semantic owner is the source of truth for type identity.
-    // Keep the loader field only as a compatibility transport for code that
-    // has not yet been migrated to the owner accessor.
-    loader->package_type_context = session && session->semantic_type_context()
-        ? session->semantic_type_context() : package_type_context;
     loader->package_compilation_active = session != nullptr;
 }
 
 void module_loader_detach_package_session(VJModuleLoader* loader) {
     if (!loader) return;
     loader->package_session = nullptr;
-    loader->package_type_context = nullptr;
     loader->package_compilation_active = false;
 }
 
@@ -2531,7 +2447,6 @@ VJModuleLoader* module_loader_create_read_only_view(const VJModuleLoader* source
     view->source_hydration_loader = source->source_hydration_loader;
     view->interface_loader = source->interface_loader;
     view->package_session = source->package_session;
-    view->package_type_context = source->package_type_context;
     view->package_compilation_active = source->package_compilation_active;
     view->resolution_cache = new (std::nothrow) VJModuleResolutionCache();
     if (view->resolution_cache && source->resolution_cache) {
@@ -2565,6 +2480,64 @@ void module_loader_destroy_read_only_view(VJModuleLoader* view) {
     vj_heap_free(view);
 }
 
+namespace {
+using SemanticPackOwners = vj::semantic::SemanticPackOwners;
+}
+bool module_loader_publish_semantic_pack(VJModuleLoader* loader,
+    std::unique_ptr<vj::semantic::SemanticPackOwner> pack) {
+    if (!loader || loader->read_only_view || !loader->cache || !pack || !pack->arena) return false;
+    auto* cache = loader->cache;
+    std::vector<VJModule*> additions;
+    additions.reserve(pack->modules.size());
+    for (auto* module : pack->modules) {
+        if (!module || !module->resolved_path || !module->semantic_interface_only ||
+            module->status != MODULE_STATUS_LOADED ||
+            module->compile_phase != MODULE_COMPILE_PHASE_FINALIZED) return false;
+        if (!hashtable_get(cache->modules, module->resolved_path)) additions.push_back(module);
+    }
+    // Canonical bindings already point at their accepted owners. None of the
+    // duplicate hydrated type/table graph escapes this unpublished generation.
+    if (additions.empty()) return true;
+    if (additions.size() > SIZE_MAX - cache->module_count ||
+        additions.size() > SIZE_MAX - hashtable_size(cache->modules)) return false;
+    const auto count = cache->module_count + additions.size();
+    if (count > SIZE_MAX / sizeof(VJModule*)) return false;
+    using TableOwner = std::unique_ptr<HashTable, decltype(&hashtable_destroy)>;
+    TableOwner prepared(hashtable_create(hashtable_size(cache->modules) + additions.size()), hashtable_destroy);
+    if (!prepared) return false;
+    bool copied = true;
+    vj::utils::hashtable_foreach_impl(cache->modules, [&](const char* key, void* value) {
+        if (!hashtable_set(prepared.get(), key, value)) copied = false;
+    });
+    if (!copied) return false;
+    auto** list = static_cast<VJModule**>(arena_alloc(pack->arena, count * sizeof(VJModule*)));
+    if (!list) return false;
+    std::copy_n(cache->module_list, cache->module_count, list);
+    for (std::size_t i = 0; i < additions.size(); ++i) {
+        auto* module = additions[i];
+        if (hashtable_get(prepared.get(), module->resolved_path) ||
+            !hashtable_set(prepared.get(), module->resolved_path, module)) return false;
+        list[cache->module_count + i] = module;
+    }
+    auto* owners = static_cast<SemanticPackOwners*>(loader->semantic_pack_owners);
+    auto created = owners ? std::unique_ptr<SemanticPackOwners>{}
+                          : std::make_unique<SemanticPackOwners>();
+    if (!owners) owners = created.get();
+    if (owners->packs.size() == owners->packs.max_size()) return false;
+    owners->packs.reserve(owners->packs.size() + 1);
+    // Everything fallible is complete. Compiler admission is synchronous; no
+    // worker can observe these pointer exchanges partway through the commit.
+    owners->packs.push_back(std::move(pack));
+    HashTable* previous = cache->modules;
+    cache->modules = prepared.release();
+    cache->module_list = list;
+    cache->module_count = count;
+    cache->module_capacity = count;
+    if (created) loader->semantic_pack_owners = created.release();
+    hashtable_destroy(previous);
+    return true;
+}
+
 static void module_loader_destroy_source_objects(VJModuleLoader* loader) {
     if (loader->source_hydration_loader) {
         module_loader_destroy_source_objects(loader->source_hydration_loader);
@@ -2589,6 +2562,8 @@ static void module_loader_destroy_source_objects(VJModuleLoader* loader) {
 }
 
 static void module_loader_release_source_storage(VJModuleLoader* loader) {
+    delete static_cast<SemanticPackOwners*>(loader->semantic_pack_owners);
+    loader->semantic_pack_owners = nullptr;
     if (loader->source_hydration_loader) {
         auto* hydration = loader->source_hydration_loader;
         loader->source_hydration_loader = nullptr;
@@ -2807,9 +2782,6 @@ static bool module_loader_publish_intrinsic_owner(VJModuleLoader* loader,
     analyzer->checked_module_edges.clear();
     analyzer->checked_call_facts.clear();
     analyzer->checked_call_fact_keys.clear();
-    analyzer->checked_body_facts.clear();
-    analyzer->checked_body_fact_keys.clear();
-    analyzer->checked_body_fact_indices.clear();
     analyzer->checked_body_summaries.clear();
     for (const auto& binding : bindings) {
         Symbol* symbol = binding.symbol;
@@ -2892,7 +2864,7 @@ static bool module_loader_publish_direct_stdlib_owner(VJModuleLoader* loader,
                 resolved.size() - (owner_path + 12) - 3);
         }();
         for (const auto& contract : vj_compiler_host_contracts()) {
-            if (!contract.source_builtin || !contract.name ||
+            if (contract.publication != VJCompilerHostPublication::SourceIntrinsic || !contract.name ||
                 std::strlen(contract.name) != length ||
                 std::memcmp(contract.name, name, length) != 0) continue;
             const char* contract_owner = vj_compiler_host_source_owner(contract.module);
@@ -3053,9 +3025,6 @@ static bool module_loader_publish_direct_stdlib_owner(VJModuleLoader* loader,
     analyzer->checked_module_edges.clear();
     analyzer->checked_call_facts.clear();
     analyzer->checked_call_fact_keys.clear();
-    analyzer->checked_body_facts.clear();
-    analyzer->checked_body_fact_keys.clear();
-    analyzer->checked_body_fact_indices.clear();
     analyzer->checked_body_summaries.clear();
 
     // Imports are syntax for the wrapper's compiler-owned bindings. They are
@@ -3183,7 +3152,7 @@ static bool module_loader_analyze_parsed_source(VJModuleLoader* loader, VJModule
     TypeContext* type_ctx = loader->package_session &&
             loader->package_session->semantic_type_context()
         ? loader->package_session->semantic_type_context()
-        : loader->package_type_context;
+        : nullptr;
     if (!type_ctx) {
         type_ctx = static_cast<TypeContext*>(
             arena_alloc(module_arena, sizeof(TypeContext)));
@@ -3749,7 +3718,7 @@ VJModule* module_loader_load_source(VJModuleLoader* loader, const char* source,
     TypeContext* type_ctx = loader->package_session &&
             loader->package_session->semantic_type_context()
         ? loader->package_session->semantic_type_context()
-        : loader->package_type_context;
+        : nullptr;
     if (!type_ctx) {
         type_ctx = static_cast<TypeContext*>(arena_alloc(module_arena, sizeof(TypeContext)));
         if (!type_ctx) {
@@ -4362,13 +4331,13 @@ bool module_loader_resolve_canonical_path(VJModuleLoader* loader, const char* mo
 static bool module_is_current_package_owner(const VJModuleLoader* loader,
                                             const VJModule* module) noexcept {
     if (!loader || !module || !loader->package_compilation_active ||
-        !loader->package_session || !module_is_body_complete_owner(module) ||
-        !module->semantic_analyzer) {
-        return false;
-    }
+        !loader->package_session || !module->resolved_path ||
+        loader->package_session->definition_owner(module->resolved_path)!=module) return false;
+    if (module_is_authenticated_executable_owner(module))
+        return module_is_ready_for_semantic_reuse(module);
+    if (!module_is_body_complete_owner(module) || !module->semantic_analyzer) return false;
     return module->semantic_analyzer->package_session == loader->package_session &&
-           module->semantic_analyzer->type_ctx ==
-               loader->package_session->semantic_type_context();
+           module->semantic_analyzer->type_ctx == loader->package_session->semantic_type_context();
 }
 
 VJModule* module_loader_resolve_symbol_owner(VJModuleLoader* loader, const Symbol* module_sym,

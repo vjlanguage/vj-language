@@ -1,5 +1,7 @@
 const std = @import("std");
 const compiler_core = @import("compiler_core.zig");
+const host_link = @import("host_link.zig");
+const host_compile_probe = @import("host_compile_probe.zig");
 
 fn configureRuntimeSanitizer(
     module: *std.Build.Module,
@@ -56,42 +58,6 @@ fn resolveMacOsSdkRoot(b: *std.Build) ?[]const u8 {
     return sdk_root;
 }
 
-fn resolveMacOsSdkLibDir(b: *std.Build) ?[]const u8 {
-    const sdk_root = resolveMacOsSdkRoot(b) orelse return null;
-    const allocator = b.allocator;
-    return std.fmt.allocPrint(allocator, "{s}/usr/lib", .{sdk_root}) catch null;
-}
-
-fn resolveMacOsSdkUsrIncludeDir(b: *std.Build) ?[]const u8 {
-    const sdk_root = resolveMacOsSdkRoot(b) orelse return null;
-    const allocator = b.allocator;
-    return std.fmt.allocPrint(allocator, "{s}/usr/include", .{sdk_root}) catch null;
-}
-
-pub fn configureMacOsSdkInputs(
-    b: *std.Build,
-    target: std.Target,
-    artifact: *std.Build.Step.Compile,
-) void {
-    if (target.os.tag != .macos) return;
-    if (resolveMacOsSdkRoot(b)) |sdk_root| {
-        const framework_dir = b.fmt("{s}/System/Library/Frameworks", .{sdk_root});
-        // Zig's system framework search path is intentionally not always
-        // forwarded to ld64.lld for a cross-target static link.  Keep the
-        // system classification, but also add the explicit framework path so
-        // release builds can resolve CoreFoundation/Security from the SDK
-        // instead of accidentally relying on the host linker environment.
-        artifact.root_module.addSystemFrameworkPath(.{ .cwd_relative = framework_dir });
-        artifact.root_module.addFrameworkPath(.{ .cwd_relative = framework_dir });
-    }
-    if (resolveMacOsSdkUsrIncludeDir(b)) |sdk_include_dir| {
-        artifact.root_module.addSystemIncludePath(.{ .cwd_relative = sdk_include_dir });
-    }
-    if (resolveMacOsSdkLibDir(b)) |sdk_lib_dir| {
-        artifact.root_module.addLibraryPath(.{ .cwd_relative = sdk_lib_dir });
-    }
-}
-
 fn lipoArchName(arch: std.Target.Cpu.Arch) ?[]const u8 {
     return switch (arch) {
         .aarch64 => "arm64",
@@ -138,7 +104,7 @@ fn macOsLibraryHasTargetSlice(
 // Every published target must use archives built for its exact object format.
 pub const Context = struct { base: *const build_context.BuildContext };
 pub const Result = struct {
-    exe: *std.Build.Step.Compile,
+    exe: host_link.Executable,
     vj_core: *std.Build.Step.Compile,
     component_scheduler_test_step: *std.Build.Step,
     component_gc_test_step: *std.Build.Step,
@@ -195,7 +161,6 @@ pub fn addSteps(context: *const Context) Result {
     const use_libsodium = base.use_libsodium;
     const use_utf8proc = base.use_utf8proc;
     const use_cli11 = base.use_cli11;
-    const single_file_native = base.single_file_native;
     const llvm_available = base.llvm_available;
     const canonical_release_cli_driver = base.canonical_release_cli_driver;
     const release_subpath = base.release_subpath;
@@ -219,12 +184,10 @@ pub fn addSteps(context: *const Context) Result {
     if (!compiler_core.addLibuvSources(b, vj_libuv_lib, target.result)) {
         @panic("third_party/vendor/libuv submodule required (git submodule update --init)");
     }
-    configureMacOsSdkInputs(b, target.result, vj_libuv_lib);
     // Compiler-only ownership: no legacy VM, bytecode runtime, workflow
     // scheduler, hot-reload service, or diagnostic plugin enters this graph.
     const vj_core = b.addLibrary(.{ .name = "vj_core", .linkage = .static, .root_module = b.createModule(.{ .target = target, .optimize = optimize }) });
     configureRuntimeSanitizer(vj_core.root_module, use_asan, use_ubsan, use_tsan);
-    configureMacOsSdkInputs(b, target.result, vj_core);
     vj_core.root_module.link_libc = true;
     vj_core.root_module.addIncludePath(b.path("include"));
     vj_core.root_module.addIncludePath(b.path("src"));
@@ -247,13 +210,12 @@ pub fn addSteps(context: *const Context) Result {
         }),
     });
     const build_cli_step = b.step("vj-compiler", "Build the VJ command-line compiler without packaging generated standard-library artifacts");
-    build_cli_step.dependOn(&exe.step);
+
     configureRuntimeSanitizer(exe.root_module, use_asan, use_ubsan, use_tsan);
     exe.root_module.addCMacro(
         "VJ_RUN_COMPILER_PROFILE",
         b.fmt("\"{s}\"", .{run_compiler_profile}),
     );
-    configureMacOsSdkInputs(b, target.result, exe);
     exe.root_module.addCSourceFile(.{ .file = b.path(canonical_release_cli_driver), .flags = cpp_flags });
     exe.root_module.addIncludePath(b.path("include"));
 
@@ -261,7 +223,7 @@ pub fn addSteps(context: *const Context) Result {
     const cpp_engine_flags = std.mem.concat(
         b.allocator,
         []const u8,
-        &.{ cpp_flags, &.{"-Wno-missing-field-initializers"} },
+        &.{ cpp_flags, &.{"-Wno-missing-field-initializers", "-DVJ_COMPONENT_TIER_FEEDBACK_REV=2"} },
     ) catch @panic("failed to allocate C++ execution backend compile flags");
     if (!use_utf8proc) @panic("C++ product String semantics require utf8proc");
     exe.root_module.addCSourceFile(.{
@@ -285,7 +247,7 @@ pub fn addSteps(context: *const Context) Result {
     exe.root_module.addCMacro("VJ_CPP_BUILD_TARGET", b.fmt("\"{s}\"", .{artifact_layout.targetName(target.result)}));
     exe.root_module.addCMacro("VJ_CPP_BUILD_TRIPLE", b.fmt("\"{s}\"", .{target.result.zigTriple(b.allocator) catch @panic("target triple unavailable")}));
     exe.root_module.addCMacro("VJ_CPP_BUILD_OPTIMIZATION", b.fmt("\"{s}\"", .{@tagName(optimize)}));
-    exe.root_module.addCMacro("VJ_CPP_BUILD_LINKAGE", if (single_file_native) "\"static\"" else "\"dynamic\"");
+    exe.root_module.addCMacro("VJ_CPP_BUILD_LINKAGE", "\"static\"");
     exe.root_module.addCMacro("VJ_CPP_BUILD_SANITIZER", if (use_asan and use_ubsan) "\"asan,ubsan\"" else if (use_asan) "\"asan\"" else if (use_ubsan) "\"ubsan\"" else if (use_tsan) "\"tsan\"" else "\"none\"");
     exe.root_module.addCMacro("VJ_CPP_BUILD_LLVM", if (llvm_available) "true" else "false");
     exe.root_module.addCMacro(
@@ -345,7 +307,15 @@ pub fn addSteps(context: *const Context) Result {
     // part of the product executable.
     exe.root_module.addCMacro("VJ_CPP_HAS_TASK_SCHEDULER", "1");
 
-    const component_baseline = target.result.os.tag == .macos and target.result.cpu.arch == .aarch64;
+    // The component runtime owns one explicit baseline capability boundary on
+    // every supported Linux release target as well as the current macOS host.
+    // Linux currently binds the unavailable-emitter implementation below, so
+    // native/AOT requests fail at the boundary and typed-slot execution can
+    // remain the shared fallback; omitting the owner would leave unresolved
+    // baseline symbols during cross-target linking.
+    const component_baseline = llvm_available and
+        (target.result.cpu.arch == .aarch64 or target.result.cpu.arch == .x86_64) and
+        (target.result.os.tag == .macos or target.result.os.tag == .linux);
     if (component_baseline) {
         const direct_sanitizers = if (use_tsan) "thread" else if (use_asan and use_ubsan) "address,undefined" else if (use_asan) "address" else if (use_ubsan) "undefined" else "";
         const direct_owner = platform.buildCppDirectCodeOwner(b, target.result, optimize, direct_sanitizers);
@@ -356,14 +326,19 @@ pub fn addSteps(context: *const Context) Result {
             exe.root_module.addIncludePath(b.path("third_party/vendor/asmjit"));
             exe.root_module.addCMacro("VJ_CPP_COMPONENT_BASELINE", "1");
             exe.root_module.addObjectFile(direct_owner.component_archive);
-            exe.root_module.addCSourceFile(.{
-                .file = b.path("engine/cpp/src/component_baseline_code.cpp"),
-                .flags = cpp_engine_flags,
-            });
         }
+    } else if (target.result.os.tag == .linux) {
+        // Linux packaging currently exposes the same checked runtime and
+        // explicit native-capability fallback, but its direct emitter is not
+        // yet qualified.  Link the owner boundary so native/AOT requests fail
+        // diagnostically instead of leaving unresolved symbols in the CLI.
+        exe.root_module.addCSourceFile(.{
+            .file = b.path("engine/cpp/src/component_baseline_unavailable.cpp"),
+            .flags = cpp_engine_flags,
+        });
     }
 
-    compiler_core.linkInstalledVjCore(exe, vj_core, target.result.os.tag == .windows, single_file_native);
+    compiler_core.linkInstalledVjCore(exe, vj_core);
     addCheckedHostLibraries(b, exe, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
     exe.root_module.link_libc = true;
     exe.root_module.linkSystemLibrary("c++", .{});
@@ -381,24 +356,88 @@ pub fn addSteps(context: *const Context) Result {
     }
 
     // Both installed commands use the same checked source/artifact owner.
-    const command_name = if (target.result.os.tag == .windows) "vj.exe" else "vj";
-    const install_cpp_entry = b.addInstallArtifact(exe, .{
-        .dest_dir = .{ .override = .prefix },
-        .dest_sub_path = if (release_subpath) |sub|
-            b.fmt("{s}/bin/{s}", .{ sub, command_name })
-        else
-            b.fmt("bin/{s}", .{command_name}),
+    const host_sanitizers = if (use_tsan) "thread" else if (use_asan and use_ubsan) "address,undefined" else if (use_asan) "address" else if (use_ubsan) "undefined" else "";
+    const sdk_root = if (target.result.os.tag == .macos) resolveMacOsSdkRoot(b) else null;
+    const host_archiver: ?[]const u8 = if (target.result.os.tag == .macos) blk: {
+        const directory = base.llvm_bindir orelse break :blk null;
+        break :blk b.fmt("{s}/llvm-libtool-darwin", .{directory});
+    } else null;
+    const host_tools: ?host_link.Toolchain = if (target.result.os.tag == .macos) host_link.resolve(b, sdk_root, host_archiver) else null;
+    const prelude_test = b.addExecutable(.{
+        .name = "vj-component-prelude-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
     });
+    configureRuntimeSanitizer(prelude_test.root_module, use_asan, use_ubsan, use_tsan);
+    prelude_test.root_module.link_libc = true;
+    prelude_test.root_module.linkSystemLibrary("c++", .{});
+    prelude_test.root_module.addIncludePath(b.path("include"));
+    prelude_test.root_module.addCMacro("VJ_CPP_PRODUCT_EXECUTION", "1");
+    prelude_test.root_module.addCSourceFile(.{
+        .file = b.path("engine/cpp/tests/component_prelude_test.cpp"),
+        .flags = cpp_flags,
+    });
+    prelude_test.root_module.addCSourceFile(.{
+        .file = b.path("src/vendor/yyjson/src/yyjson.c"),
+        .flags = c_flags,
+    });
+    compiler_core.linkThirdPartyCrypto(b, prelude_test, target.result, cpp_flags, use_libsodium, .{
+        .skip_crypto_c = true,
+        .skip_project_crypto_cpp = true,
+        .skip_modern_uuid = true,
+        .skip_mbedtls = true,
+    });
+    compiler_core.linkInstalledVjCore(prelude_test, vj_core);
+    const run_prelude_test = host_link.finish(b, prelude_test, host_tools, host_sanitizers).run(b);
+    const prelude_test_step = b.step("test-component-prelude", "Validate product prelude declaration ownership");
+    prelude_test_step.dependOn(&run_prelude_test.step);
+    // Installation and executable linking share the same archive producer.
+    const backend_destination = if (release_subpath) |sub|
+        b.fmt("{s}/lib/libnet_backend.a", .{sub})
+    else
+        "lib/libnet_backend.a";
+    if (host_tools) |tools| {
+        const backend_archive = @import("native_compile.zig").archive(b, net_backend_lib, tools, host_sanitizers);
+        const install_backend = b.addInstallFile(backend_archive.output, backend_destination);
+        b.getInstallStep().dependOn(&install_backend.step);
+    } else {
+        const install_backend = b.addInstallArtifact(net_backend_lib, .{
+            .dest_dir = .{ .override = .prefix },
+            .dest_sub_path = backend_destination,
+        });
+        b.getInstallStep().dependOn(&install_backend.step);
+    }
+    host_compile_probe.add(b, target, optimize, host_tools);
+    const linker_test = b.addExecutable(.{
+        .name = "vj-host-linker-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    linker_test.root_module.link_libc = true;
+    linker_test.root_module.linkSystemLibrary("c++", .{});
+    linker_test.root_module.addCSourceFiles(.{ .files = &.{
+        "engine/cpp/tests/host_linker_test.cpp", "engine/cpp/tests/support/host_linker_probe.cpp",
+    }, .flags = cpp_flags });
+    const run_linker_test = host_link.finish(b, linker_test, host_tools, host_sanitizers).run(b);
+    const linker_test_step = b.step("test-host-linker", "Qualify loaded cross-unit host relocation identities");
+    linker_test_step.dependOn(&run_linker_test.step);
+    const product = host_link.finish(b, exe, host_tools, host_sanitizers);
+    // A cross artifact may be compiled here, but cannot qualify itself by
+    // executing on an incompatible build host. Explicit cross test requests
+    // retain their existing runner/emulator requirements.
+    if (target.result.os.tag == b.graph.host.result.os.tag and target.result.cpu.arch == b.graph.host.result.cpu.arch)
+        product.step.dependOn(linker_test_step);
+    build_cli_step.dependOn(product.step);
+    const command_name = if (target.result.os.tag == .windows) "vj.exe" else "vj";
+    const install_cpp_entry = b.addInstallFile(product.output, if (release_subpath) |sub|
+        b.fmt("{s}/bin/{s}", .{ sub, command_name })
+    else
+        b.fmt("bin/{s}", .{command_name}));
     b.getInstallStep().dependOn(&install_cpp_entry.step);
     build_cli_step.dependOn(&install_cpp_entry.step);
-
     const compiler_command_name = if (target.result.os.tag == .windows) "vj-compiler.exe" else "vj-compiler";
-    const install_vj_compiler_artifact = if (release_subpath) |sub| blk: {
-        break :blk b.addInstallArtifact(exe, .{
-            .dest_dir = .{ .override = .prefix },
-            .dest_sub_path = b.fmt("{s}/bin/{s}", .{ sub, compiler_command_name }),
-        });
-    } else b.addInstallArtifact(exe, .{});
+    const install_vj_compiler_artifact = b.addInstallFile(product.output, if (release_subpath) |sub|
+        b.fmt("{s}/bin/{s}", .{ sub, compiler_command_name })
+    else
+        b.fmt("bin/{s}", .{compiler_command_name}));
     b.getInstallStep().dependOn(&install_vj_compiler_artifact.step);
     build_cli_step.dependOn(&install_vj_compiler_artifact.step);
 
@@ -440,8 +479,8 @@ pub fn addSteps(context: *const Context) Result {
         target.result.os.tag == b.graph.host.result.os.tag)
     {
         const stdlib_package = b.addSystemCommand(&.{
-            "python3", "scripts/build/release/build_stdlib_package.py",
-            "--binary", b.fmt("{s}/bin/{s}", .{ content_root, command_name }),
+            "python3",       "scripts/build/release/build_stdlib_package.py",
+            "--binary",      b.fmt("{s}/bin/{s}", .{ content_root, command_name }),
             "--stdlib-root", b.fmt("{s}/{s}/std", .{ content_root, stdlib_resource_subdir }),
             "--output-root", content_root,
         });
@@ -452,13 +491,13 @@ pub fn addSteps(context: *const Context) Result {
         build_cli_step.dependOn(&stdlib_package.step);
     }
 
-    if (cpp_product and target.result.os.tag == .macos and
+    if (cpp_product and (target.result.os.tag == .linux or target.result.os.tag == .macos) and
         target.result.cpu.arch == b.graph.host.result.cpu.arch and
         target.result.os.tag == b.graph.host.result.os.tag)
     {
         const expected_identity = b.fmt(
             "{{\"schema\":\"vj-build-info/v1\",\"executionSolution\":\"{s}\",\"startupPolicy\":\"{s}\",\"buildConfiguration\":{{\"target\":\"{s}\",\"targetTriple\":\"{s}\",\"optimization\":\"{s}\",\"linkage\":\"{s}\",\"sanitizer\":\"{s}\",\"llvmAvailable\":{s}}}}}",
-            .{ "component-runtime", "component", artifact_layout.targetName(target.result), target.result.zigTriple(b.allocator) catch @panic("target triple unavailable"), @tagName(optimize), if (single_file_native) "static" else "dynamic", if (use_asan and use_ubsan) "asan,ubsan" else if (use_asan) "asan" else if (use_ubsan) "ubsan" else if (use_tsan) "tsan" else "none", if (llvm_available) "true" else "false" },
+            .{ "component-runtime", "component", artifact_layout.targetName(target.result), target.result.zigTriple(b.allocator) catch @panic("target triple unavailable"), @tagName(optimize), "static", if (use_asan and use_ubsan) "asan,ubsan" else if (use_asan) "asan" else if (use_ubsan) "ubsan" else if (use_tsan) "tsan" else "none", if (llvm_available) "true" else "false" },
         );
         const receipt = b.addSystemCommand(&.{ "python3", "scripts/build/release/cpp_release_inputs.py", "write-build-receipt", "--root", content_root, "--layout", if (release_subpath != null) "release" else "installed", "--expected", expected_identity });
         receipt.setCwd(b.path("."));
@@ -484,7 +523,6 @@ pub fn addSteps(context: *const Context) Result {
         .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
     });
     configureRuntimeSanitizer(component_scheduler_test.root_module, use_asan, use_ubsan, use_tsan);
-    configureMacOsSdkInputs(b, target.result, component_scheduler_test);
     component_scheduler_test.root_module.addCSourceFile(.{
         .file = b.path("engine/cpp/tests/component_job_scheduler_queue_test.cpp"),
         .flags = cpp_flags,
@@ -505,10 +543,6 @@ pub fn addSteps(context: *const Context) Result {
         component_scheduler_test.root_module.addObjectFile(direct_owner.component_archive);
         component_scheduler_test.root_module.addIncludePath(b.path("third_party/vendor/asmjit"));
         component_scheduler_test.root_module.addCMacro("VJ_CPP_COMPONENT_BASELINE", "1");
-        component_scheduler_test.root_module.addCSourceFile(.{
-            .file = b.path("engine/cpp/src/component_baseline_code.cpp"),
-            .flags = cpp_flags,
-        });
     }
     component_scheduler_test.root_module.addIncludePath(b.path("include"));
     component_scheduler_test.root_module.addIncludePath(b.path("engine/cpp/include"));
@@ -525,9 +559,30 @@ pub fn addSteps(context: *const Context) Result {
     component_scheduler_test.root_module.link_libc = true;
     component_scheduler_test.root_module.linkSystemLibrary("c++", .{});
     addCheckedHostLibraries(b, component_scheduler_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
-    const run_component_scheduler_test = b.addRunArtifact(component_scheduler_test);
+    component_scheduler_test.root_module.linkLibrary(vj_core);
+    const run_component_scheduler_test = host_link.finish(b, component_scheduler_test, host_tools, host_sanitizers).run(b);
+    run_component_scheduler_test.step.dependOn(linker_test_step);
     const component_scheduler_test_step = b.step("test-component-scheduler", "Run the maintained component scheduler regression suite");
     component_scheduler_test_step.dependOn(&run_component_scheduler_test.step);
+
+    // Diagnostic evidence must attribute tier work to the executing function.
+    // Keep its regression executable in the same guarded graph as the runtime.
+    const component_profile_test = b.addExecutable(.{
+        .name = "vj-component-cost-profile-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(component_profile_test.root_module, use_asan, use_ubsan, use_tsan);
+    component_profile_test.root_module.addCSourceFile(.{
+        .file = b.path("engine/cpp/tests/component_cost_profile_test.cpp"),
+        .flags = cpp_flags,
+    });
+    component_profile_test.root_module.addIncludePath(b.path("engine/cpp/include"));
+    component_profile_test.root_module.link_libc = true;
+    component_profile_test.root_module.linkSystemLibrary("c++", .{});
+    const run_component_profile_test = host_link.finish(b, component_profile_test, host_tools, host_sanitizers).run(b);
+    run_component_profile_test.step.dependOn(linker_test_step);
+    const component_profile_test_step = b.step("test-component-cost-profile", "Run function and tier diagnostic attribution regressions");
+    component_profile_test_step.dependOn(&run_component_profile_test.step);
 
     // Keep the GC root/collection regression in the maintained component
     // graph. A parser or product-only test aggregate cannot substitute for
@@ -537,13 +592,14 @@ pub fn addSteps(context: *const Context) Result {
         .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
     });
     configureRuntimeSanitizer(component_gc_test.root_module, use_asan, use_ubsan, use_tsan);
-    configureMacOsSdkInputs(b, target.result, component_gc_test);
     component_gc_test.root_module.addCSourceFile(.{
         .file = b.path("engine/cpp/tests/component_job_gc_test.cpp"),
         .flags = cpp_flags,
     });
     component_gc_test.root_module.addCSourceFiles(.{ .files = &.{
         "engine/cpp/src/value_store.cpp",
+        "engine/cpp/src/component_json.cpp",
+        "engine/cpp/src/sqlite_connection.cpp",
         "engine/cpp/src/string_unicode.cpp",
         "src/semantic/type.cpp",
         "src/semantic/type_impl_interop.cpp",
@@ -558,10 +614,6 @@ pub fn addSteps(context: *const Context) Result {
         component_gc_test.root_module.addObjectFile(direct_owner.component_archive);
         component_gc_test.root_module.addIncludePath(b.path("third_party/vendor/asmjit"));
         component_gc_test.root_module.addCMacro("VJ_CPP_COMPONENT_BASELINE", "1");
-        component_gc_test.root_module.addCSourceFile(.{
-            .file = b.path("engine/cpp/src/component_baseline_code.cpp"),
-            .flags = cpp_flags,
-        });
     }
     component_gc_test.root_module.addIncludePath(b.path("include"));
     component_gc_test.root_module.addIncludePath(b.path("engine/cpp/include"));
@@ -574,19 +626,20 @@ pub fn addSteps(context: *const Context) Result {
     component_gc_test.root_module.link_libc = true;
     component_gc_test.root_module.linkSystemLibrary("c++", .{});
     addCheckedHostLibraries(b, component_gc_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
-    const run_component_gc_test = b.addRunArtifact(component_gc_test);
+    component_gc_test.root_module.linkLibrary(vj_core);
+    const run_component_gc_test = host_link.finish(b, component_gc_test, host_tools, host_sanitizers).run(b);
+    run_component_gc_test.step.dependOn(linker_test_step);
     const component_gc_test_step = b.step("test-component-gc", "Run the maintained component GC root and collection regression suite");
     component_gc_test_step.dependOn(&run_component_gc_test.step);
 
-    // Exercise the database host owner's explicit read-dispatch policy. This
-    // remains a separate gate until a language-level synchronous-read contract
-    // selects the opt-in policy for a product package.
+    // Exercise the unified async database owner, physical cancellation,
+    // storage policy and managed-result/root contracts.
     const component_database_test = b.addExecutable(.{
         .name = "vj-component-database-test",
         .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
     });
     configureRuntimeSanitizer(component_database_test.root_module, use_asan, use_ubsan, use_tsan);
-    configureMacOsSdkInputs(b, target.result, component_database_test);
+    component_database_test.root_module.addCSourceFile(.{ .file = b.path("engine/cpp/tests/support/host_linker_probe.cpp"), .flags = cpp_flags });
     component_database_test.root_module.addCSourceFile(.{
         .file = b.path("engine/cpp/tests/component_database_service_test.cpp"),
         .flags = cpp_flags,
@@ -595,6 +648,7 @@ pub fn addSteps(context: *const Context) Result {
         "engine/cpp/src/string_unicode.cpp",
         "engine/cpp/src/sqlite_connection.cpp",
         "engine/cpp/src/value_store.cpp",
+        "src/runtime/startup_trace.cpp",
     }, .flags = cpp_flags });
     component_database_test.root_module.addIncludePath(b.path("include"));
     component_database_test.root_module.addIncludePath(b.path("engine/cpp/include"));
@@ -607,7 +661,8 @@ pub fn addSteps(context: *const Context) Result {
     component_database_test.root_module.link_libc = true;
     component_database_test.root_module.linkSystemLibrary("c++", .{});
     addCheckedHostLibraries(b, component_database_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
-    const run_component_database_test = b.addRunArtifact(component_database_test);
+    const run_component_database_test = host_link.finish(b, component_database_test, host_tools, host_sanitizers).run(b);
+    run_component_database_test.step.dependOn(linker_test_step);
     const component_database_test_step = b.step("test-component-database", "Run the component database host-owner policy suite");
     component_database_test_step.dependOn(&run_component_database_test.step);
 
@@ -621,6 +676,10 @@ pub fn addSteps(context: *const Context) Result {
         .{ .name = "spawn", .source = "engine/cpp/tests/component_job_scheduler_spawn_test.cpp" },
         .{ .name = "environment", .source = "engine/cpp/tests/component_job_environment_test.cpp" },
         .{ .name = "native-operations", .source = "engine/cpp/tests/component_native_operations_test.cpp" },
+        .{ .name = "host-services", .source = "engine/cpp/tests/component_host_services_test.cpp" },
+        .{ .name = "root-liveness", .source = "engine/cpp/tests/component_root_liveness_test.cpp" },
+        .{ .name = "environment-cells", .source = "engine/cpp/tests/component_environment_cell_access_test.cpp" },
+        .{ .name = "environment-task-capture", .source = "engine/cpp/tests/component_environment_task_capture_test.cpp" },
     };
     for (scheduler_regressions) |regression| {
         const executable = b.addExecutable(.{
@@ -628,7 +687,6 @@ pub fn addSteps(context: *const Context) Result {
             .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
         });
         configureRuntimeSanitizer(executable.root_module, use_asan, use_ubsan, use_tsan);
-        configureMacOsSdkInputs(b, target.result, executable);
         executable.root_module.addCSourceFile(.{ .file = b.path(regression.source), .flags = cpp_flags });
         executable.root_module.addCSourceFiles(.{ .files = &.{
             "engine/cpp/src/value_store.cpp",
@@ -646,10 +704,6 @@ pub fn addSteps(context: *const Context) Result {
             executable.root_module.addObjectFile(direct_owner.component_archive);
             executable.root_module.addIncludePath(b.path("third_party/vendor/asmjit"));
             executable.root_module.addCMacro("VJ_CPP_COMPONENT_BASELINE", "1");
-            executable.root_module.addCSourceFile(.{
-                .file = b.path("engine/cpp/src/component_baseline_code.cpp"),
-                .flags = cpp_flags,
-            });
         }
         executable.root_module.addIncludePath(b.path("include"));
         executable.root_module.addIncludePath(b.path("engine/cpp/include"));
@@ -666,8 +720,18 @@ pub fn addSteps(context: *const Context) Result {
         executable.root_module.link_libc = true;
         executable.root_module.linkSystemLibrary("c++", .{});
         addCheckedHostLibraries(b, executable, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
-        const run = b.addRunArtifact(executable);
+        executable.root_module.linkLibrary(vj_core);
+        const run = host_link.finish(b, executable, host_tools, host_sanitizers).run(b);
+        run.step.dependOn(linker_test_step);
         component_scheduler_test_step.dependOn(&run.step);
+        if (std.mem.eql(u8, regression.name, "host-services")) {
+            const host_services_step = b.step("test-component-host-services", "Run native filesystem and bcrypt service ownership controls");
+            host_services_step.dependOn(&run.step);
+        }
+        if (std.mem.eql(u8, regression.name, "root-liveness") or
+            std.mem.eql(u8, regression.name, "environment-cells") or
+            std.mem.eql(u8, regression.name, "environment-task-capture"))
+            component_gc_test_step.dependOn(&run.step);
     }
 
     // Exercise the public component product session itself. This is the
@@ -679,12 +743,14 @@ pub fn addSteps(context: *const Context) Result {
         .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
     });
     configureRuntimeSanitizer(component_product_test.root_module, use_asan, use_ubsan, use_tsan);
-    configureMacOsSdkInputs(b, target.result, component_product_test);
+    component_product_test.root_module.addCSourceFile(.{ .file = b.path("engine/cpp/tests/support/host_linker_probe.cpp"), .flags = cpp_flags });
     component_product_test.root_module.addCSourceFile(.{
         .file = b.path("engine/cpp/tests/component_product_session_test.cpp"),
         .flags = cpp_http_flags,
     });
-    const component_product_baseline = target.result.os.tag == .macos and target.result.cpu.arch == .aarch64;
+    const component_product_baseline = llvm_available and
+        (target.result.cpu.arch == .aarch64 or target.result.cpu.arch == .x86_64) and
+        (target.result.os.tag == .macos or target.result.os.tag == .linux);
     if (component_product_baseline) {
         const direct_sanitizers = if (use_tsan) "thread" else if (use_asan and use_ubsan) "address,undefined" else if (use_asan) "address" else if (use_ubsan) "undefined" else "";
         const direct_owner = platform.buildCppDirectCodeOwner(b, target.result, optimize, direct_sanitizers);
@@ -694,10 +760,6 @@ pub fn addSteps(context: *const Context) Result {
         component_product_test.root_module.addObjectFile(direct_owner.component_archive);
         component_product_test.root_module.addIncludePath(b.path("third_party/vendor/asmjit"));
         component_product_test.root_module.addCMacro("VJ_CPP_COMPONENT_BASELINE", "1");
-        component_product_test.root_module.addCSourceFile(.{
-            .file = b.path("engine/cpp/src/component_baseline_code.cpp"),
-            .flags = cpp_http_flags,
-        });
     }
     component_product_test.root_module.addIncludePath(b.path("include"));
     component_product_test.root_module.addIncludePath(b.path("engine/cpp/include"));
@@ -723,16 +785,18 @@ pub fn addSteps(context: *const Context) Result {
         "engine/cpp/src/component_json.cpp",
         "engine/cpp/src/sqlite_connection.cpp",
         "engine/cpp/src/markdown_host.cpp",
-        "src/semantic/type.cpp",
-        "src/semantic/type_impl_interop.cpp",
-        "src/utils/arena.cpp",
-        "src/utils/arena_interop.cpp",
-        "src/runtime/startup_trace.cpp",
     }, .flags = cpp_http_flags });
+    // startup_trace.cpp is already owned by vj_core; compiling it again here
+    // creates duplicate symbols when the product test links the checked core.
     addCheckedHostLibraries(b, component_product_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
-    const run_component_product_test = b.addRunArtifact(component_product_test);
+    // Real checked-source lifetime and nested publication must be exercised
+    // with the same compiler library used by the ordinary product.
+    component_product_test.root_module.linkLibrary(vj_core);
+    const run_component_product_test = host_link.finish(b, component_product_test, host_tools, host_sanitizers).run(b);
+    run_component_product_test.step.dependOn(prelude_test_step);
+    run_component_product_test.step.dependOn(linker_test_step);
     const component_product_test_step = b.step("test-component-product", "Run the maintained component product session regression suite");
     component_product_test_step.dependOn(&run_component_product_test.step);
 
-    return .{ .exe = exe, .vj_core = vj_core, .component_scheduler_test_step = component_scheduler_test_step, .component_gc_test_step = component_gc_test_step, .component_product_test_step = component_product_test_step };
+    return .{ .exe = product, .vj_core = vj_core, .component_scheduler_test_step = component_scheduler_test_step, .component_gc_test_step = component_gc_test_step, .component_product_test_step = component_product_test_step };
 }

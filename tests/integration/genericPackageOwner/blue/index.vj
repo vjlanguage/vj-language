@@ -1,0 +1,16 @@
+type Reader = func() -> int
+let firstReader: Reader = () => 10
+let secondReader: Reader = () => 13
+
+func identity<T>(value: T) -> T { return value }
+
+export func exercise() -> int {
+    let local: func(int) -> int = (value: int) => identity(value) + 10
+    let text: string = identity("checked")
+    if text != "checked" { return 1 }
+    let integer: int = identity(7)
+    if integer != 7 { return 4 }
+    if local(7) != 17 { return 2 }
+    if firstReader() != 10 || secondReader() != 13 { return 3 }
+    return 0
+}

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "vj/checked_component_program.hpp"
-#include <cassert>
+#include "require.hpp"
 #include <iostream>
 #include <limits>
 
@@ -59,12 +59,12 @@ inline std::shared_ptr<const CheckedComponentProgram> component_http_program(
     };
     auto graph = CheckedTypeGraph::admit_owned(std::move(nodes),
         {9, 10, 11, 13, 14, 15, 16, 17, 18, 19}, error);
-    assert(graph);
+    VJ_TEST_REQUIRE(graph);
 
     CheckedProgramTables tables;
     tables.checked_types_ = std::move(*graph);
     auto plan = CheckedAggregateLayoutPlan::capture(tables.checked_types_, error);
-    assert(plan);
+    VJ_TEST_REQUIRE(plan);
     tables.host_nominals_ = {
         {static_cast<unsigned>(VJCompilerHostType::HttpRequest), 9},
         {static_cast<unsigned>(VJCompilerHostType::HttpHeader), 7},
@@ -82,7 +82,7 @@ inline std::shared_ptr<const CheckedComponentProgram> component_http_program(
         *tables.checked_types_.identity(15)};
     tables.function_results_ = {
         *tables.checked_types_.identity(2), *tables.checked_types_.identity(10)};
-    assert(tables.literals_.append("ok", error) == 0);
+    VJ_TEST_REQUIRE(tables.literals_.append("ok", error) == 0);
 
     auto& handler = tables.functions_[1];
     handler.descriptor.value_count = 6;
@@ -166,10 +166,10 @@ inline std::shared_ptr<const CheckedComponentProgram> component_http_program(
 
     auto source = CheckedSourceProgram::publish_tables(std::move(tables), error);
     if (!source) std::cerr << error << '\n';
-    assert(source);
+    VJ_TEST_REQUIRE(source);
     auto program = CheckedComponentProgram::freeze(source, 4096, error);
     if (!program) std::cerr << error << '\n';
-    assert(program);
+    VJ_TEST_REQUIRE(program);
     return program;
 }
 

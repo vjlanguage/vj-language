@@ -7,7 +7,6 @@ pub const Context = struct {
 
 pub const Result = struct {
     net_backend_lib: *std.Build.Step.Compile,
-    install_net_backend: *std.Build.Step.InstallArtifact,
     net_backend_cpp_flags: []const []const u8,
 };
 
@@ -20,7 +19,6 @@ pub fn addNetworkBackend(context: *const Context) Result {
     const use_ubsan = context.base.use_ubsan;
     const use_tsan = context.base.use_tsan;
     const use_mimalloc = context.base.use_mimalloc;
-    const release_subpath = context.base.release_subpath;
 
     // =========================================================================
     // Network backend static library (libuv + uSockets + uWebSockets adapters)
@@ -183,22 +181,9 @@ pub fn addNetworkBackend(context: *const Context) Result {
             .flags = &.{ "-std=c11", "-Wall", "-Wno-unused-parameter", "-Wno-sign-compare", "-DLIBUS_USE_LIBUV", "-DLIBUS_NO_SSL", "-DWIN32_LEAN_AND_MEAN", "-fno-sanitize=all" },
         });
     }
-    const install_net_backend = if (release_subpath) |sub| blk: {
-        break :blk b.addInstallArtifact(net_backend_lib, .{
-            .dest_dir = .{ .override = .prefix },
-            .dest_sub_path = b.fmt("{s}/lib/libnet_backend.a", .{sub}),
-        });
-    } else b.addInstallArtifact(net_backend_lib, .{
-        // Native L5 resolution is intentionally stable across sanitizer
-        // modes; the installed archive itself carries the selected mode.
-        .dest_dir = .{ .override = .prefix },
-        .dest_sub_path = "lib/libnet_backend.a",
-    });
-    b.getInstallStep().dependOn(&install_net_backend.step);
 
     return .{
         .net_backend_lib = net_backend_lib,
-        .install_net_backend = install_net_backend,
         .net_backend_cpp_flags = net_backend_cpp_flags,
     };
 }

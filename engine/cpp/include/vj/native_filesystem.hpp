@@ -17,7 +17,7 @@
 namespace vj::engine::cpp {
 enum class NativeFilesystemOperation {
     AbsolutePath, Canonicalize, Exists, Metadata, IsFile, IsDirectory,
-    CreateDirectory, WriteBytes, WriteBytesNew, RemoveFile
+    CreateDirectory, WriteBytes, WriteBytesNew, RemoveFile, CommitFile
 };
 struct NativeFileMetadata {
     bool is_file, is_directory;

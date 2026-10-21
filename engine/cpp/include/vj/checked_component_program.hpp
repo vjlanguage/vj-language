@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vj/checked_source_program.hpp"
+#include "vj/checked_storage_unit.hpp"
 #include "vj/component_frame_layout.hpp"
 #include "vj/component_call_site.hpp"
 #include "vj/component_root_liveness.hpp"
@@ -33,7 +34,7 @@ template <typename T>
 class StableSiteTable final {
     using Index = std::vector<T*>;
     mutable std::mutex mutex_;
-    std::deque<std::unique_ptr<T>> storage_;
+    std::vector<std::unique_ptr<T>> storage_;
     mutable std::shared_ptr<const Index> snapshot_ = std::make_shared<const Index>();
 public:
     StableSiteTable() = default;
@@ -48,22 +49,50 @@ public:
         const auto snapshot = std::atomic_load_explicit(&snapshot_, std::memory_order_acquire);
         return *(*snapshot)[index];
     }
+    class PreparedAppend final {
+        friend class StableSiteTable;
+        StableSiteTable& owner_;
+        std::unique_lock<std::mutex> guard_;
+        std::vector<std::unique_ptr<T>> added_;
+        std::shared_ptr<Index> next_;
+        std::size_t base_;
+        template<class Make>
+        PreparedAppend(StableSiteTable& owner, std::size_t count, Make&& make)
+            : owner_(owner), guard_(owner.mutex_), base_(owner.size()) {
+            if (!count) return;
+            if (count > SIZE_MAX - base_) throw std::length_error("site publication size overflow");
+            added_.reserve(count);
+            for (std::size_t n = 0; n < count; ++n) added_.push_back(make());
+            next_ = std::make_shared<Index>(*std::atomic_load_explicit(&owner.snapshot_, std::memory_order_acquire));
+            next_->reserve(base_ + count);
+            for (const auto& site : added_) next_->push_back(site.get());
+            owner.storage_.reserve(base_ + count);
+        }
+    public:
+        PreparedAppend(const PreparedAppend&) = delete;
+        PreparedAppend& operator=(const PreparedAppend&) = delete;
+        [[nodiscard]] std::size_t base() const noexcept { return base_; }
+        void commit() noexcept {
+            if (!next_) return;
+            for (auto& site : added_) owner_.storage_.push_back(std::move(site));
+            std::atomic_store_explicit(&owner_.snapshot_, std::shared_ptr<const Index>(std::move(next_)), std::memory_order_release);
+        }
+    };
+    [[nodiscard]] PreparedAppend prepare_append(std::size_t count) {
+        return PreparedAppend(*this, count, [] { return std::make_unique<T>(); });
+    }
     template <typename... Args>
     std::size_t emplace_back(Args&&... args) {
-        std::lock_guard guard(mutex_);
-        storage_.push_back(std::make_unique<T>(std::forward<Args>(args)...));
-        auto next = std::make_shared<Index>(*std::atomic_load_explicit(
-            &snapshot_, std::memory_order_acquire));
-        const auto index = next->size();
-        next->push_back(storage_.back().get());
-        std::atomic_store_explicit(&snapshot_, std::shared_ptr<const Index>(std::move(next)),
-            std::memory_order_release);
-        return index;
+        auto pending = PreparedAppend(*this, 1, [&] { return std::make_unique<T>(std::forward<Args>(args)...); });
+        const auto index = pending.base(); pending.commit(); return index;
     }
     void resize(std::size_t size) {
-        while (this->size() < size) emplace_back();
+        // resize is used during private construction; active writers use batches.
+        const auto current = this->size();
+        if (size > current) { auto pending = prepare_append(size - current); pending.commit(); }
     }
 
+    struct Sentinel {};
     class const_iterator {
         std::shared_ptr<const Index> snapshot_;
         std::size_t index_ = 0;
@@ -82,13 +111,23 @@ public:
             return index_ == other.index_;
         }
         bool operator!=(const const_iterator& other) const noexcept { return !(*this == other); }
+        bool operator==(Sentinel) const noexcept { return index_ >= snapshot_->size(); }
+        bool operator!=(Sentinel end) const noexcept { return !(*this == end); }
     };
     [[nodiscard]] const_iterator begin() const noexcept {
         return const_iterator(std::atomic_load_explicit(&snapshot_, std::memory_order_acquire), 0);
     }
-    [[nodiscard]] const_iterator end() const noexcept {
-        const auto snapshot = std::atomic_load_explicit(&snapshot_, std::memory_order_acquire);
-        return const_iterator(snapshot, snapshot->size());
+    [[nodiscard]] Sentinel end() const noexcept { return {}; }
+};
+
+// Closure authority can be learned when a deferred caller is activated.
+// Retained plans and certificates share that atomic fact with the descriptor.
+class ComponentClosureCodeFlag final {
+    std::shared_ptr<std::atomic<bool>> value_ = std::make_shared<std::atomic<bool>>(false);
+public:
+    operator bool() const noexcept { return value_->load(std::memory_order_acquire); }
+    ComponentClosureCodeFlag& operator=(bool value) noexcept {
+        value_->store(value, std::memory_order_release); return *this;
     }
 };
 
@@ -233,7 +272,7 @@ public:
         std::vector<std::size_t> direct_indices;
         std::vector<std::size_t> closure_indices;
         std::vector<std::size_t> indirect_indices;
-        bool closure_code = false;
+        ComponentClosureCodeFlag closure_code;
         std::shared_ptr<const ComponentCallTarget> target = {};
         ComponentOperationTable operations = {};
         // Publication-time dispatch classes for the native synchronous tier.
@@ -248,11 +287,12 @@ public:
         std::uint32_t completion = 0;
         std::uint32_t local_base = 0;
         bool asynchronous = false;
-        bool closure_code = false;
+        ComponentClosureCodeFlag closure_code;
         std::optional<CheckedFunctionId> owner = {};
         // Published exactly once per generation; mutable only so readers can
         // atomically observe the immutable body after certificate admission.
         mutable std::shared_ptr<const CheckedFunctionTables> body;
+        mutable std::shared_ptr<const std::vector<CheckedFunctionRelocation>> references = {};
     };
     struct FunctionDescriptor {
         std::uint32_t signature = 0;
@@ -262,7 +302,7 @@ public:
         std::vector<std::size_t> direct_indices;
         std::vector<std::size_t> closure_indices;
         std::vector<std::size_t> indirect_indices;
-        bool closure_code = false;
+        ComponentClosureCodeFlag closure_code;
         std::shared_ptr<RootState> root_state;
         // Immutable semantic/body facts shared by all execution tiers. This
         // certificate is valid before a frame or operation plan exists.
@@ -281,17 +321,23 @@ public:
         std::size_t destination_offset;
         std::size_t words;
     };
-    // Publication-time route classification.  This is deliberately a
-    // structural fact, not a runtime performance guess: a published call
-    // site already knows whether its target is asynchronous, eligible for
-    // the synchronous native family, or must use the managed boundary.
-    // Keeping the class on the authenticated site follows the stable entry
-    // descriptors used by mature runtimes and prevents the executor from
-    // rediscovering the same tier facts from raw bodies on every call.
+    // Semantic behavior stays independent of execution tier availability.
     enum class DirectDispatchClass : std::uint8_t {
-        Managed,
-        NativeSynchronous,
-        Asynchronous,
+        Synchronous,
+        Asynchronous = 2,
+    };
+    struct NativeCallPlan {
+        std::uint32_t caller = UINT32_MAX;
+        std::uint32_t target = UINT32_MAX;
+        bool activation_candidate = false;
+        std::shared_ptr<const FunctionPlan> caller_plan;
+        std::shared_ptr<const FunctionPlan> target_plan;
+        std::vector<NativeParameterMove> parameter_moves;
+        std::vector<std::uint32_t> scalar_parameter_sources;
+    };
+    struct NativeCallState {
+        mutable std::mutex mutex;
+        std::shared_ptr<const NativeCallPlan> published;
     };
     struct DirectSite {
         std::uint32_t caller;
@@ -302,18 +348,8 @@ public:
         // and its Task result is consumed directly by that block's suspend
         // terminator. Runtime fusion must still authenticate all owners.
         bool continuation_fusion_candidate = false;
-        // Publication-time certificate for the reusable synchronous activation
-        // path. Dynamic instruction budget and operation outcomes remain
-        // runtime concerns; the structural facts are immutable here.
-        bool native_activation_candidate = false;
-        DirectDispatchClass dispatch_class = DirectDispatchClass::Managed;
-        std::vector<NativeParameterMove> native_parameter_moves;
-        // Publication-time parameter order for the narrow scalar-leaf ABI.
-        // The runtime can consume this descriptor directly instead of
-        // rediscovering parameter-to-argument mappings from local slots on
-        // every CALL_DIRECT. An empty vector means the target is not admitted
-        // to this ABI and must use the ordinary native/managed boundary.
-        std::vector<std::uint32_t> native_scalar_parameter_sources;
+        DirectDispatchClass dispatch_class = DirectDispatchClass::Synchronous;
+        std::shared_ptr<NativeCallState> native_state;
         std::shared_ptr<const ComponentCallSite> site;
         // Stable identities are publication facts; local target remains only
         // as an internal index into this linked component.
@@ -323,7 +359,6 @@ public:
         // before package metadata has a relocation record. The publication
         // builder records that package-owner proof once; runtime resolution
         // must not rediscover or guess it.
-        bool deferred_external_target = false;
         // Resolved once at package publication. Runtime CALL_DIRECT must not
         // repeat package-closure or linked-symbol lookup on every invocation.
         std::uint32_t resolved_target = UINT32_MAX;
@@ -346,6 +381,55 @@ public:
         bool published = false;
     };
 private:
+    struct PreparedCallIndices final {
+        const CheckedComponentProgram& owner;
+        std::uint32_t function;
+        const CheckedFunctionTables& body;
+        std::unique_lock<std::mutex> index_guard;
+        std::unique_lock<std::mutex> state_guard;
+        std::vector<std::size_t> direct, closure, indirect;
+        std::vector<std::uint8_t> kinds, published;
+        std::vector<std::string> errors;
+        StableSiteTable<DirectSite>::PreparedAppend direct_batch;
+        StableSiteTable<ClosureSite>::PreparedAppend closure_batch;
+        StableSiteTable<IndirectSite>::PreparedAppend indirect_batch;
+        static std::size_t count(const CheckedFunctionTables& body, std::uint32_t opcode) {
+            return std::count_if(body.instructions.begin(), body.instructions.end(),
+                [&](const auto& instruction) { return instruction.opcode == opcode; });
+        }
+        PreparedCallIndices(const CheckedComponentProgram& owner, std::uint32_t function,
+            const CheckedFunctionTables& body, std::unique_lock<std::mutex> guard)
+            : owner(owner), function(function), body(body), index_guard(std::move(guard)),
+              state_guard(owner.call_site_states_[function]->mutex),
+              direct(body.instructions.size(), SIZE_MAX), closure(body.instructions.size(), SIZE_MAX),
+              indirect(body.instructions.size(), SIZE_MAX), kinds(body.instructions.size(), 0),
+              published(body.instructions.size(), 0), errors(body.instructions.size()),
+              direct_batch(owner.direct_sites_.prepare_append(count(body, VJ_CPP_OPCODE_CALL_DIRECT))),
+              closure_batch(owner.closure_sites_.prepare_append(count(body, VJ_CPP_OPCODE_MAKE_CLOSURE))),
+              indirect_batch(owner.indirect_sites_.prepare_append(count(body, VJ_CPP_OPCODE_CALL_INDIRECT))) {
+            auto d = direct_batch.base(), c = closure_batch.base(), i = indirect_batch.base();
+            for (std::size_t n = 0; n < body.instructions.size(); ++n) {
+                switch (body.instructions[n].opcode) {
+                    case VJ_CPP_OPCODE_CALL_DIRECT: kinds[n] = 1; direct[n] = d++; break;
+                    case VJ_CPP_OPCODE_MAKE_CLOSURE: kinds[n] = 2; closure[n] = c++; break;
+                    case VJ_CPP_OPCODE_CALL_INDIRECT: kinds[n] = 3; indirect[n] = i++; break;
+                    default: break;
+                }
+            }
+        }
+        void commit() noexcept {
+            direct_batch.commit(); closure_batch.commit(); indirect_batch.commit();
+            auto& descriptor = owner.functions_[function];
+            descriptor.direct_indices.swap(direct); descriptor.closure_indices.swap(closure);
+            descriptor.indirect_indices.swap(indirect); owner.call_site_instruction_kinds_[function].swap(kinds);
+            auto& state = *owner.call_site_states_[function];
+            state.published.swap(published); state.errors.swap(errors);
+            state.published_mask.store(0, std::memory_order_release);
+            for (const auto& instruction : body.instructions)
+                if (instruction.opcode == VJ_CPP_OPCODE_MAKE_CLOSURE && instruction.target_function < owner.functions_.size())
+                    owner.functions_[instruction.target_function].closure_code = true;
+        }
+    };
     std::shared_ptr<const CheckedSourceProgram> source_;
     // Package ownership is the semantic authority for a function body.  The
     // component index remains an execution detail while callers migrate to
@@ -353,6 +437,9 @@ private:
     std::shared_ptr<const CheckedPackageUnit> primary_package_unit_;
     std::unordered_map<CheckedPackageId, std::shared_ptr<const CheckedPackageUnit>,
         CheckedPackageIdHash> package_units_;
+    // Frozen deterministic registry order for artifact publication and runtime
+    // diagnostics. The hash map remains an identity lookup index only.
+    std::vector<std::shared_ptr<const CheckedPackageUnit>> package_catalog_;
     // Retained only for image hydration. Operation plans borrow immutable
     // operand records from this authenticated image instead of materializing
     // a second per-function operand array.
@@ -364,17 +451,10 @@ private:
     // Component-local indices are derived from package-owned function
     // identities once at publication. Runtime calls resolve through this
     // immutable map instead of asking the flattened linked image for a slot.
-    std::unordered_map<CheckedFunctionId, std::uint32_t, CheckedFunctionIdHash>
-        package_function_indices_;
-    // Authenticated address-space order used by the linked function/type
-    // tables. `package_sources()` is only a lookup collection and must not be
-    // used to derive relocation positions.
-    std::vector<CheckedPackageId> authenticated_package_order_;
-    std::shared_ptr<const CheckedPackageClosure> package_closure_;
     // Deferred body publication can add call-site slots after source freeze.
-    // Deque storage keeps references and indices stable without requiring a
-    // guessed whole-program reservation or exposing vector reallocation to
-    // concurrent runtime readers.
+    // Individually owned pointees retain stable references; immutable index
+    // snapshots protect readers while ownership storage reserves for a batch.
+    // No guessed whole-program reservation is needed.
     mutable StableSiteTable<DirectSite> direct_sites_;
     mutable StableSiteTable<ClosureSite> closure_sites_;
     mutable StableSiteTable<IndirectSite> indirect_sites_;
@@ -390,7 +470,6 @@ private:
     // Set only by the explicit AOT/image emission boundary. Ordinary source
     // publication keeps callee targets lazy; image serialization requires the
     // complete target catalog and asks the same call-site builder to bind it.
-    mutable bool image_catalog_requested_ = false;
     // Bodies produced after source publication are retained here together
     // with their private resources.  The map is intentionally separate from
     // FunctionPlanState: publishing a body must not imply frame/operation
@@ -399,14 +478,6 @@ private:
     mutable std::condition_variable deferred_body_ready_;
     mutable std::mutex compiler_pool_mutex_;
     mutable std::unique_ptr<CompilerPool> compiler_pool_;
-    // Linked package type remaps are generation-wide immutable data. Building
-    // them while materializing every deferred function repeated the complete
-    // package graph link for each body. Cache the authenticated remaps once;
-    // the cache is never used for a different source generation.
-    mutable std::mutex linked_type_remap_mutex_;
-    mutable std::shared_ptr<const std::vector<std::vector<std::uint32_t>>>
-        linked_type_remaps_;
-    mutable std::string linked_type_remap_error_;
     // Body publication relocates package-owned captures and type roots into
     // the component generation. Those tables are shared by all call-site
     // builders, so publication is one component transaction rather than a
@@ -419,7 +490,6 @@ private:
         mutable std::mutex mutex;
         bool attempted = false;
         std::vector<std::uint8_t> value;
-        std::string error;
     };
     mutable std::vector<std::shared_ptr<SharedLocalsState>> shared_local_states_;
     explicit CheckedComponentProgram(std::shared_ptr<const CheckedSourceProgram> source)
@@ -431,23 +501,21 @@ public:
     [[nodiscard]] static std::shared_ptr<const CheckedComponentProgram> restore(
         std::shared_ptr<const CheckedSourceProgram> source, std::uint32_t max_words,
         std::string& error, const CheckedSourceProgram::LoweringProfile* profile = nullptr,
-        std::shared_ptr<const CheckedLinkedProgramMetadata> linked_metadata = {},
-        std::shared_ptr<const std::vector<CheckedPackageId>> package_order = {}) {
+        std::shared_ptr<const CheckedLinkedProgramMetadata> linked_metadata = {}) {
         if (!source || !source->precomputed_execution_image()) {
             error = "execution image restore requires authenticated runtime metadata";
             return {};
         }
         return build<BuildMode::ImageHydration>(std::move(source), max_words, error, profile,
-            std::move(linked_metadata), std::move(package_order));
+            std::move(linked_metadata));
     }
     [[nodiscard]] static std::shared_ptr<const CheckedComponentProgram> freeze(
         std::shared_ptr<const CheckedSourceProgram> source, std::uint32_t max_words,
         std::string& error,
         const CheckedSourceProgram::LoweringProfile* profile = nullptr,
-        std::shared_ptr<const CheckedLinkedProgramMetadata> linked_metadata = {},
-        std::shared_ptr<const std::vector<CheckedPackageId>> package_order = {}) {
+        std::shared_ptr<const CheckedLinkedProgramMetadata> linked_metadata = {}) {
         return build<BuildMode::SourcePublication>(std::move(source), max_words, error, profile,
-            std::move(linked_metadata), std::move(package_order));
+            std::move(linked_metadata));
     }
     [[nodiscard]] const std::shared_ptr<const CheckedPackageUnit>& primary_package_unit() const noexcept {
         return primary_package_unit_;
@@ -456,6 +524,9 @@ public:
         const CheckedPackageId& identity) const noexcept {
         const auto found = package_units_.find(identity);
         return found == package_units_.end() ? std::shared_ptr<const CheckedPackageUnit>{} : found->second;
+    }
+    [[nodiscard]] std::span<const std::shared_ptr<const CheckedPackageUnit>> package_catalog() const noexcept {
+        return package_catalog_;
     }
     // A null result means this component was restored from a legacy artifact
     // that has identity metadata but no independent owner tables.  Callers
@@ -480,8 +551,7 @@ private:
         std::shared_ptr<const CheckedSourceProgram> source, std::uint32_t max_words,
         std::string& error,
         const CheckedSourceProgram::LoweringProfile* profile = nullptr,
-        std::shared_ptr<const CheckedLinkedProgramMetadata> linked_metadata = {},
-        std::shared_ptr<const std::vector<CheckedPackageId>> package_order = {}) {
+        std::shared_ptr<const CheckedLinkedProgramMetadata> linked_metadata = {}) {
         using Clock = std::chrono::steady_clock;
         auto profile_started = Clock::now();
         constexpr bool image_restore = mode == BuildMode::ImageHydration;
@@ -512,6 +582,7 @@ private:
         }
         if (!linked_metadata) linked_metadata = source->linked_metadata();
         auto result = std::shared_ptr<CheckedComponentProgram>(new CheckedComponentProgram(std::move(source)));
+        const auto publication = result->source_->publication_view();
         if constexpr (image_restore)
             result->execution_image_ = result->source_->precomputed_execution_image();
         if (linked_metadata) {
@@ -521,144 +592,73 @@ private:
                 error = "multi-package linked component requires an explicit primary owner";
                 return {};
             }
-            const auto primary = declared_primary.value_or(*single_package);
+            const auto primary = declared_primary ? *declared_primary : *single_package;
             if (!linked_metadata->contains_package(primary)) {
                 error = "linked component has no authenticated primary package owner";
                 return {};
             }
-            const auto package_sources = result->source_->package_sources();
-            if (!package_sources.empty()) {
-                if (package_sources.size() != linked_metadata->packages().size()) {
-                    error = "linked component package owners differ from authenticated metadata";
-                    return {};
-                }
-                result->package_units_.reserve(package_sources.size());
-                for (const auto& package_source : package_sources) {
-                    if (!package_source.program || !linked_metadata->contains_package(package_source.identity)) {
-                        error = "linked component package owner is missing or unauthenticated";
-                        return {};
-                    }
-                    auto unit = CheckedPackageUnit::create(package_source.identity,
-                        package_source.program, error);
-                    if (!unit || !result->package_units_.emplace(package_source.identity, unit).second) {
-                        if (error.empty()) error = "linked component package owner is duplicated";
-                        return {};
-                    }
-                }
-                if (result->package_units_.size() != linked_metadata->packages().size()) {
-                    error = "linked component package owner set is incomplete";
-                    return {};
-                }
-                const auto found = result->package_units_.find(primary);
-                if (found == result->package_units_.end()) {
-                    error = "linked component primary package owner is missing";
-                    return {};
-                }
-                result->primary_package_unit_ = found->second;
-            } else {
-                if (linked_metadata->packages().size() == 1) {
-                    result->primary_package_unit_ = CheckedPackageUnit::create(
-                        primary, result->source_, error);
-                    if (!result->primary_package_unit_) return {};
-                    result->package_units_.emplace(primary, result->primary_package_unit_);
-                } else {
-                    // VPO2 package records are reduced to identities during
-                    // artifact decode. The linked identity-to-slot map below
-                    // creates exact owner ranges after binding is complete.
-                }
-            }
-            std::shared_ptr<CheckedLinkedProgram> closure;
-            if constexpr (image_restore)
-                closure = CheckedLinkedProgram::from_authenticated_metadata(linked_metadata, error);
-            else
-                closure = std::make_shared<CheckedLinkedProgram>();
+            auto closure = CheckedLinkedProgram::from_metadata(linked_metadata, error);
             if (!closure) return {};
-            if constexpr (!image_restore)
-                if (!closure->add_metadata(*linked_metadata, error)) return {};
             profile_phase("cpp.freeze.linked-program.metadata");
             if (result->source_->functions().size() > UINT32_MAX) {
                 error = "linked component requires a bounded package function owner";
                 return {};
             }
             std::vector<CheckedPackageId> ordered_packages;
-            if (package_order && package_order->size() == linked_metadata->packages().size())
-                ordered_packages = *package_order;
-            else if (!result->source_->package_sources().empty()) {
-                ordered_packages.reserve(result->source_->package_sources().size());
-                for (const auto& package_source : result->source_->package_sources())
-                    ordered_packages.push_back(package_source.identity);
+            const auto& bindings = linked_metadata->body_order();
+            if (bindings.size() != result->source_->functions().size()) {
+                error = "linked binding row count differs from its physical function table"; return {};
             }
-            const auto ordered_valid = ordered_packages.size() == linked_metadata->packages().size() &&
-                std::unordered_set<CheckedPackageId, CheckedPackageIdHash>(ordered_packages.begin(), ordered_packages.end()).size() == ordered_packages.size();
-            if (!ordered_valid) ordered_packages.clear();
-            if (const auto primary = linked_metadata->primary_package()) {
-                const auto primary_count = linked_metadata->primary_function_count();
-                if (primary_count > result->source_->functions().size()) {
-                    error = "linked component primary package exceeds its function table";
-                    return {};
-                }
-                for (std::uint32_t index = 0; index < primary_count; ++index)
-                    if (!closure->bind_function_index({*primary, index}, index, error)) return {};
-                std::uint32_t base = primary_count;
-                if (ordered_packages.empty()) {
-                    ordered_packages.push_back(*primary);
-                    for (const auto& package : linked_metadata->packages())
-                        if (package != *primary) ordered_packages.push_back(package);
-                } else {
-                    std::vector<CheckedPackageId> normalized;
-                    normalized.reserve(ordered_packages.size());
-                    normalized.push_back(*primary);
-                    for (const auto& package : ordered_packages)
-                        if (package != *primary) normalized.push_back(package);
-                    ordered_packages = std::move(normalized);
-                }
-                for (const auto& package : ordered_packages) {
-                    if (package == *primary) continue;
-                    std::uint32_t count = 0;
-                    for (const auto& body : linked_metadata->bodies())
-                        if (body.package == package && body.symbol < UINT32_MAX) count = std::max(count, static_cast<std::uint32_t>(body.symbol + 1));
-                    for (std::uint32_t index = 0; index < count; ++index)
-                        if (!closure->bind_function_index({package, index}, base + index, error)) return {};
-                    base += count;
-                }
-                if (base != result->source_->functions().size()) {
-                    error = "linked component package body counts do not match its function table";
-                    return {};
-                }
-            } else {
-                const auto package = linked_metadata->single_package();
-                if (!package) { error = "linked component package owner is ambiguous"; return {}; }
-                ordered_packages = {*package};
-                for (std::size_t index = 0; index < result->source_->functions().size(); ++index)
-                    if (!closure->bind_function_index({*package, index}, static_cast<std::uint32_t>(index), error)) return {};
+            std::unordered_map<CheckedPackageId, std::uint32_t, CheckedPackageIdHash> body_counts;
+            for (const auto& binding : bindings) ++body_counts[binding.package];
+            if (declared_primary && linked_metadata->primary_function_count() != body_counts[primary]) {
+                error = "linked primary body count differs from its explicit binding layout"; return {};
             }
-            result->authenticated_package_order_ = ordered_packages;
+            std::unordered_set<CheckedPackageId, CheckedPackageIdHash> encountered;
+            std::vector<CheckedPackageId> binding_packages;
+            for (std::uint32_t index = 0; index < bindings.size(); ++index) {
+                if (!closure->bind_function_index(bindings[index], index, error)) return {};
+                if (encountered.insert(bindings[index].package).second)
+                    binding_packages.push_back(bindings[index].package);
+            }
+            const auto& initialization=linked_metadata->module_initialization();
+            if (initialization && !initialization->matches_metadata(*linked_metadata,error)) return {};
+            if (!initialization && encountered.size() != linked_metadata->packages().size()) {
+                error = "linked package catalog contains an owner without a body"; return {};
+            }
+            if (ordered_packages.empty()) ordered_packages = std::move(binding_packages);
             profile_phase("cpp.freeze.linked-program.bindings");
             if (!closure->freeze(error)) return {};
             profile_phase("cpp.freeze.linked-program.freeze");
             result->linked_program_ = std::move(closure);
-            if (result->package_units_.empty() && linked_metadata->packages().size() > 1) {
+            if (result->package_units_.empty()) {
                 for (const auto& package : ordered_packages) {
-                    std::uint32_t count = 0;
-                    for (const auto& body : linked_metadata->bodies())
-                        if (body.package == package && body.symbol < UINT32_MAX)
-                            count = std::max(count, static_cast<std::uint32_t>(body.symbol + 1));
-                    const auto base_identity = CheckedFunctionId{package, 0};
-                    const auto base_index = result->linked_program_->function_index(base_identity);
-                    if (count == 0 || !base_index) {
-                        error = "linked component package view has no authenticated entry";
-                        return {};
+                    const auto count = body_counts.at(package);
+                    if (count == 0) {
+                        error = "linked component package view has no authenticated entry"; return {};
                     }
-                    for (std::uint32_t symbol = 0; symbol < count; ++symbol) {
-                        const auto index = result->linked_program_->function_index(
-                            CheckedFunctionId{package, symbol});
-                        if (!index || *index != *base_index + symbol) {
-                            error = "linked component package view is not contiguous";
-                            return {};
+                    std::vector<CheckedPackageUnit::Binding> slots; slots.reserve(count);
+                    for (std::uint32_t index=0;index<bindings.size();++index)
+                        if (bindings[index].package==package) slots.push_back({bindings[index].symbol,index});
+                    std::vector<CheckedGlobalBinding> globals;
+                    if (const auto& catalog = result->source_->storage_unit_catalog(); catalog && !catalog->empty() && std::any_of(catalog->begin(), catalog->end(), [](const auto& unit) { return unit->has_explicit_global_authority(); })) {
+                        std::unordered_set<CheckedGlobalId, CheckedGlobalIdHash> canonical;
+                        std::unordered_set<CheckedPackageId, CheckedPackageIdHash> explicit_packages;
+                        for (const auto& storage : (*catalog)) if (storage->has_explicit_global_authority()) {
+                            for (const auto& id : storage->canonical_global_owners()) canonical.insert(id);
+                            if (storage->module_owner()) explicit_packages.insert(storage->module_owner()->package);
+                            else if (!storage->identities().empty()) explicit_packages.insert(storage->identities().front().package);
                         }
+                        for (const auto& global : result->source_->owned_tables().global_bindings_)
+                            if (global.role == CheckedGlobalRole::Definition && global.id.package == package &&
+                                (canonical.count(global.id) || !explicit_packages.count(package))) globals.push_back(global);
+                    } else {
+                        for (const auto& global : result->source_->owned_tables().global_bindings_)
+                            if (global.role == CheckedGlobalRole::Definition && global.id.package == package)
+                                globals.push_back(global);
                     }
                     auto unit = CheckedPackageUnit::create_view(
-                        package, result->source_, *base_index, count, error);
+                        package, result->source_, std::move(slots), error, std::move(globals));
                     if (!unit || !result->package_units_.emplace(package, unit).second) {
                         if (error.empty()) error = "linked component package view is duplicated";
                         return {};
@@ -666,11 +666,25 @@ private:
                 }
                 result->primary_package_unit_ = result->package_units_.at(primary);
             }
+            result->package_catalog_.reserve(result->package_units_.size());
+            for (const auto& [package, unit] : result->package_units_) {
+                if (!unit || unit->identity() != package) {
+                    error = "linked component package registry contains an identity mismatch";
+                    return {};
+                }
+                result->package_catalog_.push_back(unit);
+            }
+            std::sort(result->package_catalog_.begin(), result->package_catalog_.end(),
+                [](const auto& left, const auto& right) {
+                    return left->identity().digest < right->identity().digest;
+                });
+            for (std::size_t index = 1; index < result->package_catalog_.size(); ++index) {
+                if (result->package_catalog_[index - 1]->identity() == result->package_catalog_[index]->identity()) {
+                    error = "linked component package registry contains a duplicate identity";
+                    return {};
+                }
+            }
         }
-        if (result->authenticated_package_order_.empty() &&
-            result->source_->package_sources().size() == 1)
-            result->authenticated_package_order_.push_back(
-                result->source_->package_sources().front().identity);
         profile_phase("cpp.freeze.linked-program");
         // The admitted map describes representation requirements; it does not
         // authenticate a NativeResource. Publication/use still require the
@@ -711,6 +725,10 @@ private:
                     std::chrono::steady_clock::now() - shape_owner_move_started).count());
         profile_phase("cpp.freeze.value-layouts");
         const auto bodies = result->source_->functions();
+        if (profile && profile->event) {
+            const auto phase="cpp.runtime-function.count."+std::to_string(bodies.size());
+            profile->event(profile->context,phase.c_str(),0.0);
+        }
         // A deferred body is executable only when one authenticated owner can
         // lower it.  Source publications retain their complete semantic
         // lowering context; linked publications retain package generations
@@ -718,7 +736,7 @@ private:
         // a lazy placeholder without either owner is malformed and must be
         // rejected during admission, rather than surviving until the first
         // request reaches the runtime.
-        if (!result->source_->lowering_context() && result->source_->package_sources().empty()) {
+        if (!result->source_->lowering_context() && result->source_->storage_sources().empty()) {
             const auto deferred = std::find_if(bodies.begin(), bodies.end(), [](const auto& body) {
                 return body.descriptor.entry_block == VJ_CPP_LAZY_FUNCTION_ENTRY;
             });
@@ -842,6 +860,12 @@ private:
             descriptor.root_state = std::make_shared<RootState>();
             if (result->linked_program_)
                 descriptor.owner = result->linked_program_->function_identity(static_cast<std::uint32_t>(index));
+            if (profile && profile->event && descriptor.owner) {
+                constexpr char hex[]="0123456789abcdef"; std::string digest; digest.reserve(64);
+                for (auto byte : descriptor.owner->package.digest) { digest.push_back(hex[byte>>4]); digest.push_back(hex[byte&15]); }
+                const auto phase="cpp.runtime-function.owner."+std::to_string(index)+"."+digest+"."+std::to_string(descriptor.owner->symbol);
+                profile->event(profile->context,phase.c_str(),0.0);
+            }
             if (result->linked_program_ && !descriptor.owner) {
                 error = "component frame layout lacks an authenticated package owner"; return {};
             }
@@ -857,13 +881,14 @@ private:
             // mutexes. Lazy bodies intentionally keep an empty slot until
             // their single authenticated publication completes.
             std::shared_ptr<const CheckedFunctionTables> published_body;
+            const auto materialized = publication.materialized(static_cast<std::uint32_t>(index));
             if (!lazy_body)
-                published_body = std::shared_ptr<const CheckedFunctionTables>(
-                    result->source_, &result->source_->functions()[index]);
+                published_body = materialized.body ? materialized.body :
+                    std::shared_ptr<const CheckedFunctionTables>(result->source_, &bodies[index]);
             descriptor.certificate = std::make_shared<const BodyCertificate>(BodyCertificate{
                 descriptor.signature, descriptor.completion, descriptor.local_base,
                 body.descriptor.asynchronous != 0, descriptor.closure_code, descriptor.owner,
-                std::move(published_body)});
+                std::move(published_body), materialized.references});
             result->functions_[index] = std::move(descriptor);
             auto call_state = std::make_shared<CallSiteState>();
             call_state->published.assign(body.instructions.size(), 0);
@@ -894,10 +919,9 @@ private:
                 error = "function plan index is outside authenticated source tables"; return false;
             }
             auto body_owner = result->executable_body(selected_function);
-            if (!body_owner) { error = "function plan has no executable body owner"; return false; }
             if (selected_function == source->entry_function())
                 vj::runtime::startup_trace_process_event("cpp.plan.entry-body", 0.0);
-            if (body_owner->descriptor.entry_block == VJ_CPP_LAZY_FUNCTION_ENTRY) {
+            if (!body_owner) {
                 if (!result->materialize_deferred_body(selected_function, error)) return false;
                 body_owner = result->executable_body(selected_function);
                 if (!body_owner || body_owner->descriptor.entry_block == VJ_CPP_LAZY_FUNCTION_ENTRY) {
@@ -1110,13 +1134,8 @@ private:
                 if(parameter.value!=UINT32_MAX)parameters.push_back({static_cast<std::uint32_t>(arg),parameter.value});
             }
             const auto target_started = measure_function_parts ? Clock::now() : Clock::time_point{};
-            if constexpr (image_restore) {
-                function.target = ComponentCallTarget::restore_authenticated(function.frame, signatures[index], parameters, error,
-                    body.descriptor.asynchronous ? std::optional(completions[index]) : std::nullopt);
-            } else {
-                function.target = ComponentCallTarget::freeze(function.frame, signatures[index], parameters, error,
-                    body.descriptor.asynchronous ? std::optional(completions[index]) : std::nullopt);
-            }
+            function.target = ComponentCallTarget::freeze(function.frame, signatures[index], parameters, error,
+                body.descriptor.asynchronous ? std::optional(completions[index]) : std::nullopt);
             if(!function.target) {
                 error = "function plan target failed for function=" + std::to_string(index) +
                     " (params=" + std::to_string(body.parameters.size()) +
@@ -1182,9 +1201,13 @@ private:
                     const bool constructs_without_operands = kind == ComponentOperationPlan::Kind::RecordBuild ||
                         kind == ComponentOperationPlan::Kind::ArrayBuild || kind == ComponentOperationPlan::Kind::VariantBuild ||
                         kind == ComponentOperationPlan::Kind::OptionalNone || kind == ComponentOperationPlan::Kind::OptionalWrap;
-                    if (!constructs_without_operands && !encoded.operands.empty() && encoded.operands.front().value < ranges.size())
-                        encoded.aggregate_shape = ranges[encoded.operands.front().value].shape;
-                    else if (encoded.result < ranges.size()) encoded.aggregate_shape = ranges[encoded.result].shape;
+                    const bool aggregate_operation=kind!=ComponentOperationPlan::Kind::Boundary &&
+                        kind!=ComponentOperationPlan::Kind::Literal && kind!=ComponentOperationPlan::Kind::String;
+                    if (aggregate_operation) {
+                        if (!constructs_without_operands && !encoded.operands.empty() && encoded.operands.front().value < ranges.size())
+                            encoded.aggregate_shape = ranges[encoded.operands.front().value].shape;
+                        else if (encoded.result < ranges.size()) encoded.aggregate_shape = ranges[encoded.result].shape;
+                    }
                     const std::span<const VjCppScalarCfgCallArgument> restored_operands(
                         encoded.operands.data(), encoded.operands.size());
                     if (!ComponentOperationPlan::restore(
@@ -1206,10 +1229,7 @@ private:
                     native.result_binding = native.result_slot.binding;
                     native.left_binding = native.left_slot.binding;
                     native.right_binding = native.right_slot.binding;
-                    if (static_cast<std::uint8_t>(native.kind) >
-                            static_cast<std::uint8_t>(NativeInstruction::Kind::InlineString) ||
-                        static_cast<std::uint8_t>(native.binary) >
-                            static_cast<std::uint8_t>(NativeInstruction::Binary::EqualFloat)) {
+                    if (!native.valid_tags()) {
                         error = "execution image native instruction kind is invalid";
                         return false;
                     }
@@ -1371,41 +1391,134 @@ private:
             std::lock_guard guard(state->mutex);
             state->builder = function_plan_builder;
         }
-        result->package_function_indices_.reserve(result->functions_.size());
-        for (std::uint32_t index = 0; index < result->functions_.size(); ++index) {
-            const auto& owner = result->functions_[index].owner;
-            if (owner && !result->package_function_indices_.emplace(*owner, index).second) {
-                error = "component package owner maps to duplicate function slots";
-                return {};
+        // Validate package capabilities against the one frozen closure index.
+        // Every package view borrows the one linked checked program.
+        if (linked_metadata && !result->package_units_.empty()) {
+            std::unordered_set<CheckedPackageId,CheckedPackageIdHash> executable_packages;
+            for (const auto& id:linked_metadata->body_order()) executable_packages.insert(id.package);
+            if (result->package_units_.size()!=executable_packages.size()) {
+                error="component package views do not cover their executable owners";return {};
             }
-        }
-        if (linked_metadata && result->package_units_.size() == linked_metadata->packages().size() &&
-            !result->package_units_.empty()) {
-            std::vector<std::shared_ptr<const CheckedPackageUnit>> units;
-            units.reserve(result->package_units_.size());
-            for (const auto& package : linked_metadata->packages()) {
-                const auto unit = result->package_unit(package);
-                if (!unit) {
-                    error = "component package closure is missing an admitted unit";
-                    return {};
-                }
-                units.push_back(unit);
-            }
-            std::optional<CheckedFunctionId> entry;
             const auto primary = linked_metadata->primary_package();
             if (primary) {
-                for (const auto& function : result->functions_) {
-                    if (function.owner && function.owner->package == *primary &&
-                        function.owner->symbol == 0) {
-                        entry = function.owner;
-                        break;
+                // PublicationView already holds the source body lock. Read
+                // its protected table rather than reacquiring that mutex.
+                const auto entry=result->linked_program_->function_identity(result->source_->owned_tables().entry_);
+                if (!entry || entry->package!=*primary) {
+                    error="linked primary package does not own the program entry";return {};
+                }
+                for (const auto& [package, unit] : result->package_units_) {
+                    if (!unit || !linked_metadata->contains_package(package)) {
+                        error = "component package closure is missing an admitted unit";
+                        return {};
+                    }
+                    for (const auto& binding : unit->bindings()) {
+                        if (result->linked_program_->function_index({package,binding.symbol})!=binding.slot) {
+                            error = "package closure contains an unauthenticated body";
+                            return {};
+                        }
+                    }
+                }
+                const auto& global_rows = result->source_->owned_tables().global_bindings_;
+                std::unordered_set<CheckedGlobalId, CheckedGlobalIdHash> canonical_global_ids;
+                std::unordered_set<CheckedPackageId, CheckedPackageIdHash> explicit_global_packages;
+                if (const auto& storage_catalog = result->source_->storage_unit_catalog(); storage_catalog && !storage_catalog->empty() && std::any_of(storage_catalog->begin(), storage_catalog->end(), [](const auto& unit) { return unit->has_explicit_global_authority(); })) {
+                    for (const auto& storage : *storage_catalog) if (storage->has_explicit_global_authority()) {
+                        for (const auto& id : storage->canonical_global_owners()) canonical_global_ids.insert(id);
+                        if (storage->module_owner()) explicit_global_packages.insert(storage->module_owner()->package);
+                        else if (!storage->identities().empty()) explicit_global_packages.insert(storage->identities().front().package);
+                    }
+                    for (const auto& row : global_rows)
+                        if (row.role == CheckedGlobalRole::Definition && !explicit_global_packages.count(row.id.package)) canonical_global_ids.insert(row.id);
+                } else
+                    for (const auto& row : global_rows)
+                        if (row.role == CheckedGlobalRole::Definition) canonical_global_ids.insert(row.id);
+                std::vector<std::uint8_t> global_owner_seen(global_rows.size(), 0);
+                for (const auto& [package, unit] : result->package_units_) {
+                    for (const auto& owned : unit->global_definitions()) {
+                        if (owned.slot >= global_rows.size() ||
+                            global_rows[owned.slot] != owned.binding ||
+                            owned.binding.role != CheckedGlobalRole::Definition ||
+                            owned.binding.id.package != package || global_owner_seen[owned.slot]) {
+                            error = "component package closure contains an unauthenticated global owner";
+                            return {};
+                        }
+                        global_owner_seen[owned.slot] = 1;
+                    }
+                }
+                for (std::size_t slot = 0; slot < global_rows.size(); ++slot) {
+                    if (global_rows[slot].role == CheckedGlobalRole::Definition && canonical_global_ids.count(global_rows[slot].id) && !global_owner_seen[slot]) {
+                        error = "component package closure omits a global definition owner";
+                        return {};
+                    }
+                }
+                for (const auto& relocation : linked_metadata->relocations()) {
+                    const auto caller = result->package_unit(relocation.caller.package);
+                    const auto target = result->package_unit(relocation.target.package);
+                    if (!caller || !target || !caller->contains_symbol(relocation.caller.symbol) ||
+                        !target->contains_symbol(relocation.target.symbol)) {
+                        error = "package closure relocation has no authenticated body owner";
+                        return {};
+                    }
+                    const auto signature = target->signature_word(relocation.target.symbol);
+                    if (!signature || *signature != relocation.signature_word) {
+                        error = "package closure relocation signature differs from its target unit";
+                        return {};
+                    }
+                    const auto asynchronous = target->asynchronous(relocation.target.symbol);
+                    if (!asynchronous || *asynchronous != relocation.asynchronous) {
+                        error = "package closure relocation differs from its target asynchronous contract";
+                        return {};
                     }
                 }
             }
-            if (entry) {
-                result->package_closure_ = CheckedPackageClosure::create(
-                    units, *linked_metadata, *entry, error);
-                if (!result->package_closure_) return {};
+        }
+        for (std::uint32_t function = 0; function < bodies.size(); ++function) {
+            const auto materialized = publication.materialized(function);
+            if (materialized.body && !result->validate_materialized_references(function,
+                    *materialized.body, materialized.references, error)) return {};
+        }
+        if (linked_metadata && result->linked_program_) {
+            for (const auto& reference:linked_metadata->relocations()) {
+                if (reference.kind!=CheckedFunctionReferenceKind::FunctionValue) continue;
+                const auto caller=result->linked_program_->function_index(reference.caller);
+                const auto target=result->linked_program_->function_index(reference.target);
+                if (!caller || !target || *caller>=bodies.size() || *target>=bodies.size()) {
+                    error="function-value reference has no canonical owner index";return {};
+                }
+                const auto& body=bodies[*caller];
+                if (body.descriptor.entry_block==VJ_CPP_LAZY_FUNCTION_ENTRY) continue;
+                if (reference.caller_instruction>=body.instructions.size()) {
+                    error="function-value reference instruction is outside its owner";return {};
+                }
+                const auto& op=body.instructions[reference.caller_instruction];
+                if (op.opcode!=VJ_CPP_OPCODE_FUNCTION_ID || op.target_function!=*target || op.immediate!=*target) {
+                    error="function-value reference differs from its canonical instruction";return {};
+                }
+            }
+            for (std::uint32_t caller=0;caller<bodies.size();++caller) {
+                const auto owner=result->linked_program_->function_identity(caller);
+                for (std::uint32_t index=0;index<bodies[caller].instructions.size();++index) {
+                    const auto& op=bodies[caller].instructions[index];
+                    if (op.opcode!=VJ_CPP_OPCODE_FUNCTION_ID) continue;
+                    const auto target=result->linked_program_->function_identity(op.target_function);
+                    if (!owner || !target || op.immediate!=op.target_function) {
+                        error="function value has no resolved canonical owner";return {};
+                    }
+                    const auto expected=linked_metadata->relocation_target(*owner,index);
+                    const auto materialized = publication.materialized(caller);
+                    const CheckedFunctionRelocation* deferred = nullptr;
+                    if (materialized.references) {
+                        const auto found = std::lower_bound(materialized.references->begin(), materialized.references->end(), index,
+                            [](const auto& row, std::uint32_t instruction) { return row.caller_instruction < instruction; });
+                        if (found != materialized.references->end() && found->caller_instruction == index) deferred = &*found;
+                    }
+                    if ((expected && (*expected!=*target || linked_metadata->reference_kind(*owner,index)!=CheckedFunctionReferenceKind::FunctionValue)) ||
+                        (deferred && (deferred->caller != *owner || deferred->target != *target || deferred->kind != CheckedFunctionReferenceKind::FunctionValue)) ||
+                        (!expected && !deferred && owner->package!=target->package)) {
+                        error="function value has no exact authenticated package reference";return {};
+                    }
+                }
             }
         }
         profile_phase("cpp.freeze.function-descriptors");
@@ -1496,21 +1609,11 @@ private:
             (std::uint32_t selected_caller, std::uint32_t selected_instruction, std::string& error) -> bool {
         auto result = weak_result.lock();
         if (!result) { error = "call-site owner retired before materialization"; return false; }
-        auto caller_owner = result->executable_body(selected_caller);
-        if (!caller_owner) { error = "call-site caller has no executable body"; return false; }
-        // A lazy caller initially exposes only its parameter descriptor.  A
-        // closure capture is indexed in the caller's complete local frame, so
-        // publishing that call site before the caller body is materialized
-        // makes a valid capture appear to point outside the frame.  Materialize
-        // the caller first, then build its execution plan from the authoritative
-        // body.  This is the same ownership boundary used by runtime entry:
-        // body publication precedes frame and call-site publication.
-        if (caller_owner->descriptor.entry_block == VJ_CPP_LAZY_FUNCTION_ENTRY) {
-            if (!result->materialize_deferred_body(selected_caller, error)) return false;
-            caller_owner = result->executable_body(selected_caller);
-            if (!caller_owner) { error = "materialized call-site caller has no executable body"; return false; }
-        }
+        // Planning is the demand boundary; body lookup never returns a lazy
+        // declaration or performs allocating metadata copies.
         if (!result->ensure_function_plan(selected_caller, error)) return false;
+        const auto caller_owner = result->executable_body(selected_caller);
+        if (!caller_owner) { error = "call-site caller has no executable body"; return false; }
         // Source-owned lazy declarations retain only parameter facts. Once a
         // caller is materialized, its body roots are authoritative for the
         // complete local frame and may include locals introduced by the body.
@@ -1598,12 +1701,11 @@ private:
                         return {};
                     }
                     const auto target_body = result->executable_body(call.target_function);
-                    if (!target_body) {
-                        error = "closure target has no admitted body";
+                    if (!result->body_certificate(call.target_function)) {
+                        error = "closure target has no admitted declaration";
                         return {};
                     }
-                    const bool target_lazy =
-                        target_body->descriptor.entry_block == VJ_CPP_LAZY_FUNCTION_ENTRY;
+                    const bool target_lazy = !target_body;
                     const auto closure_signature =
                         call.result < caller_owner->value_type_roots.size() &&
                         caller_owner->value_type_roots[call.result]
@@ -1757,48 +1859,17 @@ private:
                 }
                 if (call.opcode != VJ_CPP_OPCODE_CALL_DIRECT) continue;
                 auto target = call.target_function;
-                bool deferred_external_target = false;
-                if (target >= bodies.size() && result->linked_program_ &&
+                        if (target >= bodies.size() && result->linked_program_ &&
                     caller < result->functions_.size() && result->functions_[caller].executable) {
                     const auto caller_identity = result->linked_program_->function_identity(caller);
-                    if (caller_identity && result->package_closure_) {
-                        const auto resolved = result->package_closure_->resolve_call(
-                            *caller_identity, static_cast<std::uint32_t>(index));
-                        if (resolved && resolved->target.unit) {
-                            const auto resolved_index = result->linked_program_->function_index(
-                                CheckedFunctionId{resolved->target.unit->identity(), resolved->target.local_symbol});
-                            if (resolved_index) target = *resolved_index;
-                        }
-                    }
-                    if (target >= bodies.size() && caller_identity && result->linked_program_) {
-                        for (const auto& relocation : result->linked_program_->relocations()) {
-                            if (relocation.caller != *caller_identity ||
-                                relocation.caller_instruction != static_cast<std::uint32_t>(index)) continue;
-                            if (const auto resolved_index = result->linked_program_->function_index(relocation.target))
+                    if (caller_identity) {
+                        if (const auto* target_identity = result->linked_program_->relocation_target(
+                                *caller_identity, static_cast<std::uint32_t>(index))) {
+                            if (const auto resolved_index = result->linked_program_->function_index(*target_identity))
                                 target = *resolved_index;
-                            break;
                         }
                     }
-                    if (target >= bodies.size() && caller_identity && result->linked_program_ &&
-                        target >= CheckedExecutionInstances::external_function_base) {
-                        const auto local_symbol = static_cast<std::uint64_t>(target) -
-                            CheckedExecutionInstances::external_function_base;
-                        std::optional<CheckedPackageId> owner;
-                        bool ambiguous = false;
-                        for (const auto& [package, unit] : result->package_units_) {
-                            if (package == caller_identity->package || !unit ||
-                                !unit->contains_symbol(local_symbol)) continue;
-                            if (owner) { ambiguous = true; break; }
-                            owner = package;
-                        }
-                        if (!ambiguous && owner) {
-                            if (const auto resolved_index = result->linked_program_->function_index(
-                                    CheckedFunctionId{*owner, local_symbol})) {
-                                target = *resolved_index;
-                                deferred_external_target = true;
-                            }
-                        }
-                    }
+
                 }
                 if (target >= bodies.size()) {
                     error = "component call target is outside admitted bodies (caller=" +
@@ -1806,32 +1877,17 @@ private:
                         ", bodies=" + std::to_string(bodies.size()) + ")";
                     return {};
                 }
-                // Source publication admits a direct call from the caller's
-                // checked signature and relocation facts alone.  Do not
-                // materialize the callee frame, operation plan, or native
-                // catalog merely because the caller has a call-site.  Image
-                // hydration is different: its authenticated target object is
-                // part of the serialized execution contract and is restored
-                // eagerly by design.
-                const bool restore_target = image_restore || result->image_catalog_requested_;
-                if (restore_target && !result->ensure_function_plan(target, error)) return false;
+                // Semantic publication uses the checked signature and package
+                // relocation in every input mode. Callee frames belong to
+                // actual entry or native-plan demand, never site identity.
                 std::vector<std::uint32_t> arguments;
                 for (std::uint32_t arg = 0; arg < call.call_argument_count; ++arg)
                     arguments.push_back(caller_owner->call_arguments[call.first_call_argument + arg].value);
                 const std::optional<std::uint32_t> receiver = call.result == UINT32_MAX
                     ? std::nullopt : std::optional<std::uint32_t>(call.result);
-                std::shared_ptr<const ComponentCallSite> site;
-                if constexpr (image_restore) {
-                    site = ComponentCallSite::restore_authenticated(result->functions_[caller].executable->frame,
-                        signatures[target], arguments, receiver, result->functions_[target].executable->target, error);
-                } else {
-                    const auto target_plan = result->image_catalog_requested_
-                        ? result->functions_[target].executable : std::shared_ptr<const FunctionPlan>{};
-                    site = ComponentCallSite::freeze_caller(result->functions_[caller].executable->frame,
-                        signatures[target], arguments, receiver, error,
-                        target_plan ? target_plan->target : nullptr,
-                        bodies[target].descriptor.asynchronous != 0);
-                }
+                auto site=ComponentCallSite::freeze_caller(result->functions_[caller].executable->frame,
+                    signatures[target],arguments,receiver,error,nullptr,
+                    bodies[target].descriptor.asynchronous!=0);
                 if (!site) return {};
                 bool continuation_fusion_candidate = false;
                 if (caller_owner->descriptor.asynchronous &&
@@ -1850,78 +1906,13 @@ private:
                         }
                     }
                 }
-                const auto& target_body = bodies[target];
-                const auto& target_descriptor = result->functions_[target];
-                // Native activation metadata depends on the callee frame and
-                // operation plan.  It is therefore a promotion-time fact for
-                // source programs, rather than a reason to expand startup.
-                // Serialized image hydration keeps the old eager certificate.
-                const auto target_layout = image_restore && target_descriptor.executable
-                    ? target_descriptor.executable.get() : nullptr;
-                const bool native_activation_candidate =
-                    image_restore && target_layout && !target_body.descriptor.asynchronous &&
-                    !target_body.blocks.empty() && !target_body.instructions.empty() &&
-                    std::none_of(target_descriptor.shared_locals.begin(),target_descriptor.shared_locals.end(),
-                        [](std::uint8_t shared){return shared != 0;}) &&
-                    target_layout->operations.size() == target_body.instructions.size() &&
-                    target_layout->target && target_layout->target->parameters().size() <= 64;
-                std::vector<NativeParameterMove> native_parameter_moves;
-                std::vector<std::uint32_t> native_scalar_parameter_sources;
-                if (native_activation_candidate) {
-                    const auto& caller_frame = *result->functions_[caller].executable->frame;
-                    const auto& target_frame = *target_layout->frame;
-                    for (const auto parameter : target_layout->target->parameters()) {
-                        const auto source_value = arguments[parameter.argument];
-                        const auto& source_range = caller_frame.ranges().values[source_value];
-                        const auto& destination_range = target_frame.ranges().values[parameter.destination];
-                        native_parameter_moves.push_back({source_value,parameter.destination,
-                            caller_frame.binding_index(source_value),
-                            target_frame.binding_index(parameter.destination),
-                            source_range.offset,destination_range.offset,
-                            result->shapes_->layouts()[destination_range.shape].words});
-                    }
-                    const VjCppScalarCfgBlock* target_block = target_body.blocks.size() == 1
-                        ? &target_body.blocks.front() : nullptr;
-                    const auto scalar_result = target_body.descriptor.result_type != VJ_CPP_SCALAR_VOID &&
-                        target_body.descriptor.result_type != VJ_CPP_SCALAR_STRING &&
-                        target_body.descriptor.result_type != VJ_CPP_SCALAR_HANDLE;
-                    const auto scalar_leaf_shape = target_body.blocks.size() == 1 &&
-                        !target_body.instructions.empty() && scalar_result &&
-                        target_block &&
-                        target_block->terminator.kind == VJ_CPP_TERMINATOR_RETURN &&
-                        target_block->terminator.value != UINT32_MAX &&
-                        target_block->first_instruction == 0 &&
-                        target_block->instruction_count == target_body.instructions.size() &&
-                        target_body.instructions.size() <= 32;
-                    if (scalar_leaf_shape) {
-                        native_scalar_parameter_sources.assign(target_body.parameters.size(), UINT32_MAX);
-                        for (std::size_t parameter_index = 0;
-                             parameter_index < target_body.parameters.size(); ++parameter_index) {
-                            const auto destination = target_descriptor.local_base +
-                                target_body.parameters[parameter_index].local_slot;
-                            const auto move = std::find_if(native_parameter_moves.begin(),
-                                native_parameter_moves.end(),
-                                [&](const auto& item) { return item.destination == destination; });
-                            if (move == native_parameter_moves.end()) {
-                                native_scalar_parameter_sources.clear();
-                                break;
-                            }
-                            native_scalar_parameter_sources[parameter_index] = move->source_value;
-                        }
-                    }
-                }
                 const auto direct_slot=result->functions_[caller].direct_indices[index];
-                const auto dispatch_class = target_body.descriptor.asynchronous
-                    ? DirectDispatchClass::Asynchronous
-                    : native_activation_candidate
-                        ? DirectDispatchClass::NativeSynchronous
-                        : DirectDispatchClass::Managed;
+                const auto dispatch_class = bodies[target].descriptor.asynchronous
+                    ? DirectDispatchClass::Asynchronous : DirectDispatchClass::Synchronous;
                 result->direct_sites_[direct_slot]=DirectSite{static_cast<std::uint32_t>(caller),
                     static_cast<std::uint32_t>(index), target, call.left,
-                    continuation_fusion_candidate, native_activation_candidate,
-                    dispatch_class, std::move(native_parameter_moves),
-                    std::move(native_scalar_parameter_sources),
-                    std::move(site), {}, {}};
+                    continuation_fusion_candidate, dispatch_class,
+                    std::make_shared<NativeCallState>(), std::move(site), {}, {}};
                 auto& published_site = result->direct_sites_[direct_slot];
                 if (result->linked_program_) {
                     const auto caller_identity = result->linked_program_->function_identity(caller);
@@ -1932,7 +1923,6 @@ private:
                     }
                     published_site.caller_identity = *caller_identity;
                     published_site.target_identity = *target_identity;
-                    published_site.deferred_external_target = deferred_external_target;
                 }
                 std::string resolved_target_error;
                 const auto resolved_target = result->resolve_direct_target(
@@ -1963,8 +1953,7 @@ private:
         if (const auto& jobs = result->source_->executable_body_jobs()) {
             const auto generation_for = [&](const CheckedPackageId& package)
                 -> std::optional<std::array<std::uint8_t, 32>> {
-                for (const auto& owner : result->source_->package_sources())
-                    if (owner.identity == package) return owner.generation_digest;
+                if (result->source_->linked_metadata()->contains_package(package)) return package.digest;
                 return std::nullopt;
             };
             for (std::size_t index = 0; index < result->functions_.size(); ++index) {
@@ -1985,8 +1974,21 @@ private:
                     error = "executable body provider has no authenticated package generation";
                     return {};
                 }
-                auto body = std::shared_ptr<const CheckedFunctionTables>(
-                    result->source_, &bodies[index]);
+                // A compiler job owns its private lowering result/resources.
+                // Canonical source publication is a projection of that result;
+                // a later component must not republish it as a different job.
+                CheckedBodyRequest existing_request{};
+                existing_request.package = owner->package;
+                existing_request.function = *owner;
+                existing_request.package_generation = *generation;
+                const auto existing = jobs->published_result(existing_request);
+                if (existing.stale_generation) { error = existing.error; return {}; }
+                if (existing.succeeded()) continue;
+                // The source owns this registry. Its payload must not alias
+                // the source control block. The existing publication lock
+                // retains one independent winner even if registration fails.
+                auto body = publication.eager_body(static_cast<std::uint32_t>(index));
+                if (!body) {error="eager body provider lacks its canonical snapshot";return {}; }
                 // Install the provider before publishing the eager body. The
                 // provider captures only the immutable body owner; later
                 // demand-driven lowering can replace this registration with
@@ -1998,8 +2000,8 @@ private:
                             return CheckedExecutableBodyJobRegistry::Result{
                                 provider_body, {}, false, {}};
                         }, error)) return {};
-                const CheckedBodyPublication publication(*owner, &bodies[index]);
-                if (!jobs->publish_existing(publication, *generation, std::move(body), error)) return {};
+                const CheckedBodyPublication body_publication(*owner, provider_body.get());
+                if (!jobs->publish_existing(body_publication, *generation, std::move(body), error)) return {};
             }
         }
         if (profile && profile->event) {
@@ -2050,7 +2052,9 @@ public:
                 if (frame_count >= value_count && frame_count - value_count <= UINT32_MAX)
                     expected = std::max(expected, static_cast<std::uint32_t>(frame_count - value_count));
             }
-            if (functions_[function].shared_locals.size() == expected) {
+            if (function < execution_image_->frames.size() &&
+                !execution_image_->frames[function].ranges.empty() &&
+                functions_[function].shared_locals.size() == expected) {
                 value = functions_[function].shared_locals;
                 return true;
             }
@@ -2058,63 +2062,22 @@ public:
         auto& state = *shared_local_states_[function];
         std::lock_guard state_guard(state.mutex);
         if (!state.attempted) {
+            std::vector<std::uint32_t> lexical_slots;
+            const CheckedSourceProgram* lexical_owner = source_.get();
+            auto lexical_function = function;
+            if (!source_->lowering_context() && functions_[function].owner) {
+                if (const auto location = source_->locate_storage_function(function)) {
+                    lexical_owner = location->source->program.get(); lexical_function = location->local;
+                }
+            }
+            if (!lexical_owner->lexical_shared_capture_slots(lexical_function, lexical_slots, error)) return false;
+            std::vector<std::uint8_t> built;
+            if (!source_->shared_local_bitmap(function, lexical_slots, built, error)) return false;
+            state.value = std::move(built);
             state.attempted = true;
-            const auto body = executable_body(function);
-            const auto local_count = body ? local_extent(*body) : functions_[function].local_base;
-            state.value.assign(local_count, 0);
-            // A source owner may defer closure-site plan publication. Frame
-            // binding cannot depend on that later call-site order, so derive
-            // shared-cell ownership from the immutable checked tables here.
-            // This is metadata admission only; it does not walk AST or CFG.
-            const auto captures = source_->capture_table_snapshot();
-            const auto mark = [&](std::uint32_t owner, std::uint32_t local) {
-                if (owner == function && local < state.value.size()) state.value[local] = 1;
-            };
-            for (std::uint32_t caller = 0; caller < source_->functions().size(); ++caller) {
-                const auto& caller_body = source_->functions()[caller];
-                for (const auto& instruction : caller_body.instructions) {
-                    if (instruction.opcode != VJ_CPP_OPCODE_MAKE_CLOSURE ||
-                        instruction.target_function >= source_->functions().size() ||
-                        instruction.reserved > captures->size() ||
-                        instruction.reserved2 > captures->size() - instruction.reserved)
-                        continue;
-                    for (std::uint32_t capture = 0; capture < instruction.reserved2; ++capture) {
-                        const auto& spec = captures->at(static_cast<std::size_t>(instruction.reserved) + capture);
-                        if (spec.mode != VJ_CPP_CAPTURE_SHARED_CELL) continue;
-                        mark(caller, spec.source_local_slot);
-                        mark(instruction.target_function, spec.target_local_slot);
-                    }
-                }
-            }
-            // Closure-site plans are still indexed lazily at component
-            // publication. The checked-table pass above derives only shared
-            // cell ownership; it never reparses or lowers a function body.
-            for (const auto& site : closure_sites_) {
-                if (site.caller == function || site.target == function) {
-                    for (const auto& capture : site.captures) {
-                        if (!capture.shared) continue;
-                        const auto local = site.caller == function
-                            ? capture.source_local : capture.target_local;
-                        if (local >= state.value.size()) {
-                            state.error = "shared-local capture slot is outside its admitted body";
-                            break;
-                        }
-                        state.value[local] = 1;
-                    }
-                }
-                if (!state.error.empty()) break;
-            }
         }
         value = state.value;
-        error = state.error;
-        if (error.empty()) {
-            const auto body = executable_body(function);
-            const auto body_local = body ? local_extent(*body) : 0U;
-            if (body_local > value.size()) {
-                value.resize(body_local, 0);
-            }
-        }
-        return state.error.empty();
+        return true;
     }
     [[nodiscard]] bool ensure_function_plan(std::uint32_t function, std::string& error) const {
         error.clear();
@@ -2128,8 +2091,8 @@ public:
         // capture destinations and corrupts aggregate values at runtime.
         // Make body publication the single prerequisite for every plan owner,
         // including closure targets reached through a different caller.
-        if (const auto body = executable_body(function);
-            body && body->descriptor.entry_block == VJ_CPP_LAZY_FUNCTION_ENTRY) {
+        if (functions_[function].certificate &&
+            !std::atomic_load_explicit(&functions_[function].certificate->body, std::memory_order_acquire)) {
             if (!materialize_deferred_body(function, error)) return false;
         }
         const auto& state = *function_plan_states_[function];
@@ -2161,12 +2124,10 @@ public:
             // scheduler owner.
             lock.lock();
             state.building = false;
-            state.error = "function plan materialization ran out of memory";
+            // Allocation pressure is not a semantic rejection of this
+            // immutable body. The local builder publishes only on completion;
+            // leave admission retryable and avoid allocating during cleanup.
             state.ready.notify_all();
-            {
-                std::lock_guard error_guard(materialization_error_mutex_);
-                last_materialization_error_ = state.error;
-            }
             throw;
         }
         catch (...) { error = "function plan materialization failed"; }
@@ -2199,7 +2160,7 @@ public:
         error.clear();
         for (std::uint32_t function = 0; function < functions_.size(); ++function) {
             const auto body = executable_body(function);
-            if (!body || body->descriptor.entry_block != VJ_CPP_LAZY_FUNCTION_ENTRY) continue;
+            if (body) continue;
             if (!materialize_deferred_body(function, error)) return false;
         }
         error.clear();
@@ -2271,6 +2232,81 @@ public:
         }
         return built;
     }
+    // Promotion metadata is built once per reached site in this exact checked
+    // generation. It grants no runtime execution authority or GC permission.
+    [[nodiscard]] std::shared_ptr<const NativeCallPlan> native_call_plan(
+        std::uint32_t caller, std::uint32_t instruction, std::string& error) const {
+        if (!ensure_function_plan(caller,error) || !ensure_call_site(caller,instruction,error)) return {};
+        const auto caller_plan=functions_[caller].executable;
+        if (instruction>=caller_plan->direct_indices.size() ||
+            caller_plan->direct_indices[instruction]==SIZE_MAX) {
+            error="native call plan requires an admitted direct site";return {};
+        }
+        const auto& site=direct_sites_[caller_plan->direct_indices[instruction]];
+        if (!site.site || !site.native_state || site.resolved_target==UINT32_MAX) {
+            error="native call plan lacks its semantic publication";return {};
+        }
+        auto& state=*site.native_state;
+        if (auto published=std::atomic_load_explicit(&state.published,std::memory_order_acquire))
+            return published;
+        std::lock_guard guard(state.mutex);
+        if (auto published=std::atomic_load_explicit(&state.published,std::memory_order_acquire))
+            return published;
+        auto plan=std::make_shared<NativeCallPlan>();
+        plan->caller=caller;plan->target=site.resolved_target;plan->caller_plan=caller_plan;
+        if (site.dispatch_class==DirectDispatchClass::Synchronous) {
+            if (!ensure_function_plan(plan->target,error)) return {};
+            plan->target_plan=functions_[plan->target].executable;
+            const auto body_owner=executable_body(plan->target);
+            const auto caller_body=executable_body(caller);
+            if (!body_owner || !caller_body || instruction>=caller_body->instructions.size()) {
+                error="native call plan has no published checked body";return {};
+            }
+            const auto& body=*body_owner;
+            const auto& target=*plan->target_plan;
+            const auto& call=caller_body->instructions[instruction];
+            plan->activation_candidate=!body.descriptor.asynchronous && !body.blocks.empty() &&
+                std::none_of(target.shared_locals.begin(),target.shared_locals.end(),
+                    [](std::uint8_t shared){return shared!=0;}) &&
+                target.operations.size()==body.instructions.size() && target.target &&
+                target.target->parameters().size()<=64;
+            if (plan->activation_candidate) {
+                plan->parameter_moves.reserve(target.target->parameters().size());
+                for (const auto parameter:target.target->parameters()) {
+                    if (parameter.argument>=call.call_argument_count ||
+                        call.first_call_argument+parameter.argument>=caller_body->call_arguments.size()) {
+                        error="native parameter transfer is outside its admitted arguments";return {};
+                    }
+                    const auto source=caller_body->call_arguments[call.first_call_argument+parameter.argument].value;
+                    const auto& from=caller_plan->frame->ranges().values[source];
+                    const auto& to=target.frame->ranges().values[parameter.destination];
+                    plan->parameter_moves.push_back({source,parameter.destination,
+                        caller_plan->frame->binding_index(source),target.frame->binding_index(parameter.destination),
+                        from.offset,to.offset,shapes_->layouts()[to.shape].words});
+                }
+                const auto* block=body.blocks.size()==1?&body.blocks.front():nullptr;
+                if (block && !body.instructions.empty() && body.instructions.size()<=32 &&
+                    body.descriptor.result_type!=VJ_CPP_SCALAR_VOID &&
+                    body.descriptor.result_type!=VJ_CPP_SCALAR_STRING &&
+                    body.descriptor.result_type!=VJ_CPP_SCALAR_HANDLE &&
+                    block->terminator.kind==VJ_CPP_TERMINATOR_RETURN &&
+                    block->terminator.value!=UINT32_MAX && block->first_instruction==0 &&
+                    block->instruction_count==body.instructions.size()) {
+                    plan->scalar_parameter_sources.assign(body.parameters.size(),UINT32_MAX);
+                    for (std::size_t index=0;index<body.parameters.size();++index) {
+                        const auto destination=target.local_base+body.parameters[index].local_slot;
+                        const auto move=std::find_if(plan->parameter_moves.begin(),plan->parameter_moves.end(),
+                            [&](const auto& item){return item.destination==destination;});
+                        if (move==plan->parameter_moves.end()) {plan->scalar_parameter_sources.clear();break;}
+                        plan->scalar_parameter_sources[index]=move->source_value;
+                    }
+                }
+            }
+        }
+        std::shared_ptr<const NativeCallPlan> published=std::move(plan);
+        std::atomic_store_explicit(&state.published,published,std::memory_order_release);
+        return published;
+    }
     [[nodiscard]] bool ensure_call_sites(std::uint32_t caller, std::string& error) const {
         error.clear();
         std::vector<std::uint32_t> admitted;
@@ -2306,7 +2342,6 @@ public:
         return function < functions_.size() ? functions_[function].owner : none;
     }
     [[nodiscard]] const auto& linked_program() const noexcept { return linked_program_; }
-    [[nodiscard]] const auto& package_closure() const noexcept { return package_closure_; }
     [[nodiscard]] std::string last_materialization_error() const {
         std::lock_guard error_guard(materialization_error_mutex_);
         return last_materialization_error_;
@@ -2318,6 +2353,13 @@ public:
             error = "component root map function is outside its generation";
             return nullptr;
         }
+        // Plan publication materializes a deferred body before root authority
+        // can be cached. A provisional frame/body is never a root-map owner.
+        if(!ensure_function_plan(function,error))return nullptr;
+        const auto body=executable_body(function);
+        if(!body || body->descriptor.entry_block==VJ_CPP_LAZY_FUNCTION_ENTRY){
+            error="component root map has no complete body owner";return nullptr;
+        }
         const auto& state = functions_[function].root_state;
         if (!state) {
             error = "component root map has no lazy owner";
@@ -2325,21 +2367,25 @@ public:
         }
         std::lock_guard guard(state->mutex);
         if (!state->attempted) {
-            state->attempted = true;
             const auto started = std::chrono::steady_clock::now();
             std::string detail;
-            const auto body = executable_body(function);
             const auto captures = source_->capture_table_snapshot();
-            auto built = body
-                ? ComponentRootLiveness::build(*body, *captures, detail)
-                : std::optional<ComponentRootLiveness>{};
+            auto built = ComponentRootLiveness::build(*body, *captures, detail);
             if (built) {
-                state->value = std::make_shared<const ComponentRootLiveness>(std::move(*built));
+                built->body_owner=body;
+                // All throwing construction precedes publication. OOM leaves
+                // the empty state retryable under this same mutex.
+                auto published=std::make_shared<const ComponentRootLiveness>(std::move(*built));
+                state->value = std::move(published);
                 state->build_millis = std::chrono::duration<double, std::milli>(
                     std::chrono::steady_clock::now() - started).count();
             } else {
                 state->error = std::move(detail);
             }
+            state->attempted = true;
+        }
+        if (state->value && state->value->body_owner.get()!=body.get()){
+            error="component root map differs from its complete body generation";return nullptr;
         }
         if (!state->value) {
             error = state->error.empty() ? "component root map materialization failed" : state->error;
@@ -2360,98 +2406,10 @@ public:
         return static_cast<bool>(state->value);
     }
     [[nodiscard]] const auto& source() const noexcept { return source_; }
-    [[nodiscard]] bool admit_materialized_call_indices(std::uint32_t function,
-        const CheckedFunctionTables& body, std::string& error) const {
-        error.clear();
-        if (function >= functions_.size()) {
-            error = "materialized call indices are outside the admitted component";
-            return false;
-        }
-        std::lock_guard guard(call_site_index_mutex_);
-        auto& descriptor = functions_[function];
-        if (!descriptor.direct_indices.empty() || !descriptor.closure_indices.empty() ||
-            !descriptor.indirect_indices.empty()) {
-            if (descriptor.direct_indices.size() == body.instructions.size()) return true;
-            error = "materialized call index state was published twice with a different body";
-            return false;
-        }
-        descriptor.direct_indices.assign(body.instructions.size(), SIZE_MAX);
-        descriptor.closure_indices.assign(body.instructions.size(), SIZE_MAX);
-        descriptor.indirect_indices.assign(body.instructions.size(), SIZE_MAX);
-        if (function >= call_site_instruction_kinds_.size() || function >= call_site_states_.size()) {
-            error = "materialized call-site state is outside the admitted component";
-            return false;
-        }
-        call_site_instruction_kinds_[function].assign(body.instructions.size(), 0);
-        {
-            auto& state = *call_site_states_[function];
-            std::lock_guard state_guard(state.mutex);
-            state.published.assign(body.instructions.size(), 0);
-            state.published_mask.store(0, std::memory_order_relaxed);
-            state.errors.clear();
-            state.errors.resize(body.instructions.size());
-        }
-        for (std::size_t index = 0; index < body.instructions.size(); ++index) {
-            const auto opcode = body.instructions[index].opcode;
-            if (opcode == VJ_CPP_OPCODE_CALL_DIRECT) {
-                call_site_instruction_kinds_[function][index] = 1;
-                descriptor.direct_indices[index] = direct_sites_.size(), direct_sites_.emplace_back();
-            } else if (opcode == VJ_CPP_OPCODE_MAKE_CLOSURE) {
-                call_site_instruction_kinds_[function][index] = 2;
-                descriptor.closure_indices[index] = closure_sites_.size();
-                closure_sites_.emplace_back();
-                if (body.instructions[index].target_function < functions_.size())
-                    functions_[body.instructions[index].target_function].closure_code = true;
-            } else if (opcode == VJ_CPP_OPCODE_CALL_INDIRECT) {
-                call_site_instruction_kinds_[function][index] = 3;
-                descriptor.indirect_indices[index] = indirect_sites_.size(), indirect_sites_.emplace_back();
-            }
-        }
-        return true;
-    }
     [[nodiscard]] CompilerPool* compiler_pool() const {
         std::lock_guard lock(compiler_pool_mutex_);
         if (!compiler_pool_) compiler_pool_ = std::make_unique<CompilerPool>();
         return compiler_pool_->available() ? compiler_pool_.get() : nullptr;
-    }
-    [[nodiscard]] std::shared_ptr<const std::vector<std::vector<std::uint32_t>>>
-    linked_type_remaps(std::string& error) const {
-        std::lock_guard lock(linked_type_remap_mutex_);
-        if (linked_type_remaps_) return linked_type_remaps_;
-        if (!linked_type_remap_error_.empty()) {
-            error = linked_type_remap_error_;
-            return {};
-        }
-        if (!source_) {
-            linked_type_remap_error_ = "linked deferred body has no source generation";
-            error = linked_type_remap_error_;
-            return {};
-        }
-        std::vector<const CheckedTypeGraph*> package_graphs;
-        package_graphs.reserve(authenticated_package_order_.size());
-        for (const auto& identity : authenticated_package_order_) {
-            const auto candidate = std::find_if(source_->package_sources().begin(),
-                source_->package_sources().end(), [&](const auto& item) {
-                    return item.identity == identity;
-                });
-            if (candidate == source_->package_sources().end() || !candidate->program) {
-                linked_type_remap_error_ = "linked deferred body package order has no retained owner";
-                error = linked_type_remap_error_;
-                return {};
-            }
-            package_graphs.push_back(&candidate->program->checked_types());
-        }
-        std::string link_error;
-        const auto linked = CheckedTypeGraphLinker::link(package_graphs, link_error);
-        if (!linked) {
-            linked_type_remap_error_ = link_error.empty()
-                ? "linked deferred body type graph admission failed" : link_error;
-            error = linked_type_remap_error_;
-            return {};
-        }
-        linked_type_remaps_ = std::make_shared<const std::vector<std::vector<std::uint32_t>>>(
-            linked->remaps);
-        return linked_type_remaps_;
     }
     [[nodiscard]] bool materialize_deferred_body(std::uint32_t function,
         std::string& error) const {
@@ -2507,80 +2465,31 @@ public:
             reused.body = published;
             reused.resources = executable_body_resources(function);
             if (!publish_deferred_body(function, reused, error)) return false;
-            if (function < functions_.size() && functions_[function].certificate)
-                std::atomic_store_explicit(&functions_[function].certificate->body,
-                    published, std::memory_order_release);
-            if (!source_->publish_deferred_type_roots(function,
-                    published->value_type_roots, published->local_type_roots)) {
-                error = "published deferred body type roots are outside admitted source facts";
-                return false;
-            }
-            functions_[function].local_base = published->descriptor.value_count;
-            const bool completed = admit_materialized_call_indices(function, *published, error);
             vj::runtime::startup_trace_process_event("cpp.deferred-body.reuse", 0.0);
             vj::runtime::startup_trace_process_event(
                 "cpp.deferred-body.complete",
                 std::chrono::duration<double, std::milli>(
                     std::chrono::steady_clock::now() - materialize_started).count());
-            return completed;
+            return true;
         }
         CheckedExecutableBodyJobRegistry::Result lowered;
-        std::size_t linked_literal_base = 0;
-        std::size_t linked_capture_base = 0;
-        const auto lower_body = [this, function, &error, &linked_literal_base, &linked_capture_base]()
+        const auto linked_location=source_->lowering_context()
+            ? std::optional<CheckedSourceProgram::StorageLocation>{} : source_->locate_storage_function(function);
+        if (!source_->lowering_context() && !linked_location) {
+            error="linked deferred body has no retained storage location"; return false;
+        }
+        const auto linked_literal_base=linked_location ? linked_location->bases.literal : 0;
+        const auto linked_capture_base=linked_location ? linked_location->bases.capture : 0;
+        const auto lower_body = [this, function, &error, linked_location]()
             -> CheckedExecutableBodyJobRegistry::Result {
             CheckedExecutableBodyJobRegistry::Result result;
             if (source_->lowering_context()) {
                 result = source_->lower_deferred_body_result(function, error);
             } else {
-            // Linked source publication keeps each package's lowering owner
-            // separate. Resolve the flattened component slot back to the
-            // authenticated package symbol, then relocate private indices into
-            // the linked generation before exposing the body to execution.
-            if (function >= functions_.size() || !functions_[function].owner) {
-                error = "linked deferred body has no authenticated owner";
-                return {nullptr, error, false, {}};
-            }
-            const auto owner = *functions_[function].owner;
-            const auto package_source = std::find_if(source_->package_sources().begin(),
-                source_->package_sources().end(),
-                [&](const auto& candidate) { return candidate.identity == owner.package; });
-            if (package_source == source_->package_sources().end() || !package_source->program) {
-                error = "linked deferred body owner is not retained by the source generation";
-                return {nullptr, error, false, {}};
-            }
-            const auto base_it = package_function_indices_.find(CheckedFunctionId{owner.package, 0});
-            if (base_it == package_function_indices_.end()) {
-                error = "linked deferred body owner has no authenticated function base";
-                return {nullptr, error, false, {}};
-            }
-            CheckedProgramTablesLinker::FunctionRelocationBases bases;
-            bases.function = base_it->second;
-            // The linker order is authenticated by linked metadata. Reuse it
-            // for deferred relocation; package_sources() is a lookup collection
-            // and is not an address-space ordering contract.
-            const auto add_package_base = [&](CheckedPackageId package) {
-                const auto candidate = std::find_if(source_->package_sources().begin(),
-                    source_->package_sources().end(), [&](const auto& item) {
-                        return item.identity == package;
-                    });
-                if (candidate == source_->package_sources().end() || !candidate->program) return;
-                bases.global += static_cast<std::uint32_t>(candidate->program->owned_tables().globals_.size());
-                bases.capture += static_cast<std::uint32_t>(candidate->program->owned_tables().captures_.size());
-                bases.literal += candidate->program->owned_tables().literals_.strings().size();
-            };
-            // Package identity sets are authentication collections, not an
-            // address-space ordering contract. Resource bases must follow the
-            // same immutable publication order used by the linker and the
-            // package-local-to-linked function index map.
-            for (const auto package : authenticated_package_order_) {
-                if (package == owner.package) break;
-                add_package_base(package);
-            }
-            linked_literal_base = bases.literal;
-            linked_capture_base = bases.capture;
-            result = package_source->program->lower_deferred_body_result(
-                static_cast<std::uint32_t>(owner.symbol), bases, error);
+                const auto& leaf = *linked_location->source->program;
+                result = leaf.request_deferred_body_result(linked_location->local, [&] {
+                    return leaf.lower_deferred_body_result(linked_location->local, error);
+                });
             }
             return result;
         };
@@ -2601,11 +2510,7 @@ public:
             // rejects every stale request.
             std::array<std::uint8_t, 32> body_fingerprint{};
             const auto owner = *functions_[function].owner;
-            for (const auto& candidate : source_->package_sources())
-                if (candidate.identity == owner.package) {
-                    body_fingerprint = candidate.generation_digest;
-                    break;
-                }
+            body_fingerprint = linked_location->source->generation_digest;
             lowered = source_->request_executable_body(
                 owner, body_fingerprint,
                 [&](const CheckedBodyRequest&) {
@@ -2635,6 +2540,14 @@ public:
         std::lock_guard publication_guard(deferred_publication_mutex_);
         std::optional<CheckedFunctionTables> relocated_deferred_body;
         if (lowered.body) relocated_deferred_body = *lowered.body;
+        if (relocated_deferred_body && linked_location) {
+            // Registries retain the same placement-independent private job as
+            // the compiler leaf. Placement belongs to this publication only.
+            relocated_deferred_body = CheckedProgramTablesLinker::relocate_function(
+                *lowered.body, lowered.resources.literals ? lowered.resources.literals->strings().size() : 0,
+                linked_location->bases, error, lowered.resources.captures ? lowered.resources.captures->size() : 0);
+            if (!relocated_deferred_body) return false;
+        }
         if (relocated_deferred_body && source_->lowering_context()) {
             // Source lowering returns indices into private pools. Relocate them
             // exactly once into the source generation's canonical pools before
@@ -2673,26 +2586,16 @@ public:
             // graph.  The flattened linked component has a relocated graph;
             // relocate the deferred body's canonical roots before publishing
             // its frame facts, just as the eager linker does for certificates.
-            const auto owner = *functions_[function].owner;
-            const auto package_source = std::find_if(source_->package_sources().begin(),
-                source_->package_sources().end(),
-                [&](const auto& candidate) { return candidate.identity == owner.package; });
-            if (package_source == source_->package_sources().end() || !package_source->program) {
-                error = "linked deferred body type owner is not retained by the source generation";
+            const auto& location=linked_location;
+            const auto& source_types = location->source->program->checked_types();
+            const auto& linked_types = source_->checked_types();
+            const auto& linked_type_remaps_value = source_->storage_type_remaps();
+            if (!linked_type_remaps_value) {
+                error = "linked deferred body has no published type relocations";
                 return false;
             }
-            const auto& source_types = package_source->program->checked_types();
-            const auto& linked_types = source_->checked_types();
-            const auto linked_type_remaps_value = linked_type_remaps(error);
-            if (!linked_type_remaps_value) return false;
             const auto& linked_type_remap_table = *linked_type_remaps_value;
-            std::size_t owner_graph = SIZE_MAX;
-            for (std::size_t package_position = 0;
-                 package_position < authenticated_package_order_.size(); ++package_position)
-                if (authenticated_package_order_[package_position] == owner.package) {
-                    owner_graph = package_position;
-                    break;
-                }
+            const auto owner_graph = location->index;
             if (owner_graph == SIZE_MAX || owner_graph >= linked_type_remap_table.size()) {
                 error = "linked deferred body type owner has no authenticated remap";
                 return false;
@@ -2725,7 +2628,8 @@ public:
                         return false;
                     }
                     const auto local = static_cast<std::size_t>(instruction.reserved - linked_capture_base);
-                    if (local >= lowered.resources.captures->size() ||
+                    if (local > lowered.resources.captures->size() ||
+                        instruction.reserved2 > lowered.resources.captures->size() - local ||
                         capture_base > static_cast<std::size_t>(UINT32_MAX) - local) {
                         error = "linked deferred body capture identity exceeds its publication table";
                         return false;
@@ -2735,64 +2639,48 @@ public:
             }
             const auto relocate_root = [&](std::uint32_t root) -> std::optional<std::uint32_t> {
                 if (!root) return 0u;
-                if (root - 1 >= source_types.nodes().size()) return std::nullopt;
-                std::size_t source_node = SIZE_MAX;
-                for (std::size_t index = 0; index < source_types.nodes().size(); ++index) {
-                    const auto identity = source_types.identity(static_cast<std::uint32_t>(index));
-                    if (identity && *identity == root) { source_node = index; break; }
-                }
-                if (source_node == SIZE_MAX || source_node >= owner_remap.size()) return std::nullopt;
-                const auto linked_node = owner_remap[source_node];
+                const auto source_node=source_types.canonical_node(root);
+                if (!source_node || *source_node>=owner_remap.size()) return std::nullopt;
+                const auto linked_node = owner_remap[*source_node];
                 if (linked_node >= linked_types.nodes().size()) return std::nullopt;
                 const auto identity = linked_types.identity(linked_node);
                 if (identity) return *identity;
                 return std::nullopt;
             };
-            for (auto& root : relocated_deferred_body->value_type_roots) {
-                const auto relocated = relocate_root(root);
-                if (!relocated) { error = "linked deferred body value type identity cannot be relocated"; return false; }
-                root = *relocated;
-            }
-            for (auto& root : relocated_deferred_body->local_type_roots) {
-                const auto relocated = relocate_root(root);
-                if (!relocated) { error = "linked deferred body local type identity cannot be relocated"; return false; }
-                root = *relocated;
-            }
-            for (auto& instruction : relocated_deferred_body->instructions) {
-                if (instruction.opcode != VJ_CPP_OPCODE_FUNCTION_ID ||
-                    instruction.immediate < CheckedExecutionInstances::external_function_base) continue;
-                const auto symbol = static_cast<std::uint32_t>(
-                    instruction.immediate - CheckedExecutionInstances::external_function_base);
-                std::vector<std::uint32_t> candidates;
-                for (const auto& [package, unit] : package_units_) {
-                    if (!unit || !unit->contains_symbol(symbol)) continue;
-                    const auto found = package_function_indices_.find(CheckedFunctionId{package, symbol});
-                    if (found == package_function_indices_.end()) {
-                        error = "linked function constant owner has no admitted component slot";
-                        return false;
+            if (!CheckedProgramTablesLinker::relocate_function_types(*relocated_deferred_body,
+                    source_types,linked_types,owner_remap,location->source->program->layout_plan(),
+                    source_->layout_plan(),error)) return false;
+            if (lowered.resources.capture_types && !lowered.resources.capture_types->empty()) {
+                auto capture_types=std::make_shared<std::vector<std::uint32_t>>();
+                capture_types->reserve(lowered.resources.capture_types->size());
+                for (const auto root : *lowered.resources.capture_types) {
+                    const auto relocated=relocate_root(root);
+                    if (!relocated || !*relocated) {
+                        error="linked deferred capture type identity cannot be relocated"; return false;
                     }
-                    candidates.push_back(found->second);
+                    capture_types->push_back(*relocated);
                 }
-                if (candidates.empty()) {
-                    error = "linked function constant has no authenticated package owner";
-                    return false;
+                lowered.resources.capture_types=std::move(capture_types);
+            }
+            const auto owner_base=location->bases.function;
+            for (auto& instruction : relocated_deferred_body->instructions) {
+                if (instruction.opcode!=VJ_CPP_OPCODE_FUNCTION_ID && instruction.opcode!=VJ_CPP_OPCODE_CALL_DIRECT) continue;
+                if (instruction.target_function < CheckedExecutionInstances::external_function_base) continue;
+                if (instruction.target_function < owner_base) { error="deferred compiler token is invalid";return false; }
+                const auto target=location->source->program->external_function_identity(instruction.target_function-owner_base);
+                const auto index=target ? linked_program_->function_index(*target) : std::nullopt;
+                if (!index) { error="deferred compiler reference has no exact admitted owner";return false; }
+                instruction.target_function=*index;
+                if (instruction.opcode==VJ_CPP_OPCODE_FUNCTION_ID) {
+                    const auto root=instruction.result<relocated_deferred_body->value_type_roots.size()
+                        ? relocated_deferred_body->value_type_roots[instruction.result] : 0u;
+                    if (!root || !functions_[*index].signature ||
+                        (!source_->checked_types().equivalent(root-1,functions_[*index].signature-1) &&
+                         !source_->checked_types().relocatable_equivalent(root-1,functions_[*index].signature-1))) {
+                        error="deferred function value differs from its exact target signature";return false;
+                    }
+                    instruction.immediate=*index;
                 }
-                const auto expected_root = instruction.result < relocated_deferred_body->value_type_roots.size()
-                    ? relocated_deferred_body->value_type_roots[instruction.result] : 0u;
-                std::vector<std::uint32_t> matching;
-                for (const auto candidate : candidates) {
-                    if (candidate >= functions_.size() || !functions_[candidate].signature) continue;
-                    const auto signature = functions_[candidate].signature;
-                    if (signature == expected_root ||
-                        (expected_root && source_->checked_types().structurally_equivalent(
-                            signature - 1, expected_root - 1))) matching.push_back(candidate);
-                }
-                if (matching.size() != 1) {
-                    error = "linked function constant cannot resolve an authenticated signature";
-                    return false;
-                }
-                instruction.immediate = matching.front();
-                instruction.target_function = matching.front();
             }
         }
         // The flattened linked source owns the artifact's canonical table as
@@ -2808,44 +2696,40 @@ public:
                 ", source_context=" + (source_->lowering_context() ? "yes" : "no") + ")";
             return false;
         }
+        auto references=std::make_shared<std::vector<CheckedFunctionRelocation>>();
+        if (linked_program_ && functions_[function].owner) {
+            const auto& instructions=relocated_deferred_body->instructions;
+            for (std::uint32_t index=0;index<instructions.size();++index) {
+                const auto& op=instructions[index];
+                if (op.opcode!=VJ_CPP_OPCODE_CALL_DIRECT && op.opcode!=VJ_CPP_OPCODE_FUNCTION_ID) continue;
+                const auto target=linked_program_->function_identity(op.target_function);
+                if (!target || op.target_function>=functions_.size() || !functions_[op.target_function].signature) {
+                    error="canonical deferred reference has no admitted target";return false;
+                }
+                if (op.opcode==VJ_CPP_OPCODE_FUNCTION_ID && op.immediate!=op.target_function) {
+                    error="canonical deferred function value is unresolved";return false;
+                }
+                references->push_back({*functions_[function].owner,*target,index,functions_[op.target_function].signature,
+                    op.call_argument_count,functions_[op.target_function].certificate->asynchronous,
+                    op.opcode==VJ_CPP_OPCODE_FUNCTION_ID ? CheckedFunctionReferenceKind::FunctionValue : CheckedFunctionReferenceKind::DirectCall});
+            }
+        }
         if (relocated_deferred_body &&
             !source_->publish_materialized_body(function, *relocated_deferred_body, lowered.resources, error,
-                true)) {
+                true, std::move(references))) {
             return false;
         }
-        if (relocated_deferred_body) lowered.body = std::make_shared<const CheckedFunctionTables>(
-            std::move(*relocated_deferred_body));
-        if (!publish_deferred_body(function, lowered, error)) return false;
-        if (function < functions_.size() && functions_[function].certificate)
-            std::atomic_store_explicit(&functions_[function].certificate->body, lowered.body,
-                std::memory_order_release);
-        // The source declaration intentionally publishes only parameter roots.
-        // The first executable body is the authority for its complete SSA slot
-        // shape; publish those roots into the immutable program facts before
-        // frame/operation planning observes them.
-        if (lowered.body && !source_->publish_deferred_type_roots(function,
-                lowered.body->value_type_roots, lowered.body->local_type_roots)) {
-            error = "deferred body type roots are outside admitted source facts";
-            return false;
-        }
-        // Lazy declarations publish only a provisional frame base.  Once the
-        // body is materialized, its value layout is authoritative for every
-        // formal destination and call-site range.
-        if (lowered.body) {
-            functions_[function].local_base = lowered.body->descriptor.value_count;
-        }
-        const auto body = executable_body(function);
-        const bool completed = body && admit_materialized_call_indices(function, *body, error);
+        lowered.body = source_->published_materialized_body(function);
+        if (!publish_deferred_body(function, std::move(lowered), error)) return false;
         vj::runtime::startup_trace_process_event(
             "cpp.deferred-body.complete",
             std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - materialize_started).count());
-        return completed;
+        return true;
     }
-    // Single executable-body access seam. The returned aliasing shared_ptr
-    // retains the immutable source owner for the complete operation; deferred
-    // lowering will replace the provider without changing frame, native, or
-    // tier call sites.
+    // A body capability exists only after complete CFG publication. Lookup
+    // retains its owner without allocating or starting lowering; checked lazy
+    // declarations remain available through the existing body certificate.
     [[nodiscard]] std::shared_ptr<const CheckedFunctionTables> executable_body(
         std::uint32_t function) const noexcept {
         if (!source_ || function >= source_->functions().size()) return {};
@@ -2865,8 +2749,10 @@ public:
                 if (const auto body = jobs->published_body(*functions_[function].owner))
                     return body;
         }
-        if (source_->function_is_lazy(function))
-            return source_->snapshot_function(function);
+        if (source_->function_is_lazy(function)) return {};
+        // Publication may have completed after the first snapshot lookup.
+        // Preserve its canonical pointer identity before aliasing an eager body.
+        if (const auto published = source_->published_materialized_body(function)) return published;
         return std::shared_ptr<const CheckedFunctionTables>(
             source_, &source_->functions()[function]);
     }
@@ -2885,6 +2771,40 @@ public:
     // Commit a relocated body payload to the component owner. This is the
     // atomic handoff point for future request-time lowering; plan/frame gates
     // remain untouched until the body is actually activated.
+    [[nodiscard]] bool validate_materialized_references(std::uint32_t function,
+        const CheckedFunctionTables& body,
+        const std::shared_ptr<const std::vector<CheckedFunctionRelocation>>& references,
+        std::string& error) const {
+        if (!references) return true;
+        if (!linked_program_ || function >= functions_.size() || !functions_[function].owner) {
+            if (references->empty()) return true;
+            error = "materialized references have no linked caller"; return false;
+        }
+        std::size_t row = 0;
+        for (std::uint32_t index = 0; index < body.instructions.size(); ++index) {
+            const auto& op = body.instructions[index];
+            if (op.opcode != VJ_CPP_OPCODE_CALL_DIRECT && op.opcode != VJ_CPP_OPCODE_FUNCTION_ID) continue;
+            if (row >= references->size() || op.target_function >= functions_.size()) {
+                error = "materialized reference catalog is incomplete"; return false;
+            }
+            const auto& reference = (*references)[row++];
+            const auto target = linked_program_->function_identity(op.target_function);
+            const auto& descriptor = functions_[op.target_function];
+            const auto kind = op.opcode == VJ_CPP_OPCODE_FUNCTION_ID
+                ? CheckedFunctionReferenceKind::FunctionValue : CheckedFunctionReferenceKind::DirectCall;
+            if (!target || reference.caller != *functions_[function].owner || reference.target != *target ||
+                reference.caller_instruction != index || reference.kind != kind ||
+                reference.signature_word != descriptor.signature ||
+                reference.argument_count != op.call_argument_count ||
+                reference.asynchronous != descriptor.certificate->asynchronous ||
+                (kind == CheckedFunctionReferenceKind::FunctionValue &&
+                    (op.immediate != op.target_function || reference.argument_count != 0))) {
+                error = "materialized reference differs from its checked instruction or target"; return false;
+            }
+        }
+        if (row != references->size()) { error = "materialized reference catalog has extra rows"; return false; }
+        return true;
+    }
     [[nodiscard]] bool publish_deferred_body(
         std::uint32_t function, CheckedExecutableBodyJobRegistry::Result result,
         std::string& error) const {
@@ -2899,16 +2819,34 @@ public:
                 std::to_string(function) + ")";
             return false;
         }
+        const auto materialized = source_->published_materialization(function);
+        const auto& canonical = materialized.body;
+        const auto certificate_body = std::atomic_load_explicit(&functions_[function].certificate->body, std::memory_order_acquire);
+        if (certificate_body) {
+            if (certificate_body == result.body || canonical == result.body) return true;
+            error = "component deferred body identity was published twice"; return false;
+        }
+        if (canonical != result.body) {
+            error = "component activation requires its canonical source body"; return false;
+        }
+        if (!validate_materialized_references(function, *result.body, materialized.references, error)) return false;
+        std::unique_lock index_guard(call_site_index_mutex_);
         std::lock_guard guard(deferred_body_mutex_);
-        const auto found = deferred_bodies_.find(function);
-        if (found != deferred_bodies_.end()) {
-            if (found->second.body.get() != result.body.get()) {
-                error = "component deferred body identity was published twice";
-                return false;
-            }
+        if (const auto found = deferred_bodies_.find(function); found != deferred_bodies_.end()) {
+            if (found->second.body != result.body) { error = "component deferred body identity was published twice"; return false; }
             return true;
         }
+        if (function >= call_site_instruction_kinds_.size() || function >= call_site_states_.size()) {
+            error = "materialized call-site state is outside the admitted component"; return false;
+        }
+        PreparedCallIndices pending(*this, function, *result.body, std::move(index_guard));
+        const auto body = result.body;
         deferred_bodies_.emplace(function, std::move(result));
+        pending.commit();
+        functions_[function].local_base = body->descriptor.value_count;
+        std::atomic_store_explicit(&functions_[function].certificate->references,
+            materialized.references, std::memory_order_release);
+        std::atomic_store_explicit(&functions_[function].certificate->body, body, std::memory_order_release);
         return true;
     }
     // Demand boundary for tiers that cannot use a published body directly.
@@ -2955,52 +2893,33 @@ public:
                     error = "package-local direct call target is outside its owner unit";
                     return std::nullopt;
                 }
-                const auto local = package_function_indices_.find(*site.target_identity);
-                if (local == package_function_indices_.end()) {
+                const auto local = linked_program_->function_index(*site.target_identity);
+                if (!local) {
                     error = "package-local direct call target has no component slot";
                     return std::nullopt;
                 }
-                if (package_closure_ && !site.caller_identity) {
-                    error = "package closure direct call has no authenticated caller owner";
+                if (!site.caller_identity || !linked_program_->contains(*site.caller_identity)) {
+                    error = "linked direct call has no authenticated caller owner";
                     return std::nullopt;
                 }
-                if (package_closure_ && site.caller_identity) {
-                    const auto resolved = package_closure_->resolve_call(
-                        *site.caller_identity, site.instruction);
-                    if (!resolved && (site.caller_identity->package == site.target_identity->package ||
-                        site.deferred_external_target)) {
-                        // The source-owned lazy caller may not have a compact
-                        // relocation until its body is demanded. The checked
-                        // site already carries the authenticated same-package
-                        // target, so preserve deferred materialization without
-                        // rebuilding the whole package metadata graph.
-                        const auto local = package_function_indices_.find(*site.target_identity);
-                        if (local != package_function_indices_.end()) return local->second;
-                        if (site.target < functions_.size()) return site.target;
-                    }
-                    if (!resolved ||
-                        !resolved->target.unit ||
-                        resolved->target.unit->identity() != site.target_identity->package ||
-                        resolved->target.local_symbol != site.target_identity->symbol) {
-                        error = "package closure direct call relocation differs from its admitted target";
-                        if (!resolved) {
-                            error += " (no relocation for caller instruction, caller package=" +
-                                std::to_string(site.caller_identity->package.digest[0]) +
-                                ", target package=" + std::to_string(site.target_identity->package.digest[0]) + ")";
-                        }
-                        else if (!resolved->target.unit) error += " (relocation has no target unit)";
-                        else error += " (resolved package/symbol=" +
-                            std::to_string(resolved->target.unit->identity().digest[0]) + "/" +
-                            std::to_string(resolved->target.local_symbol) + ", admitted=" +
-                            std::to_string(site.target_identity->package.digest[0]) + "/" +
-                            std::to_string(site.target_identity->symbol) + ")";
-                        return std::nullopt;
+                const auto expected = linked_program_->relocation_target(
+                    *site.caller_identity, site.instruction);
+                if (!expected) {
+                    // A lazy body's immutable reference proof is published with
+                    // its canonical body, never inferred from package shape.
+                    const auto references=std::atomic_load_explicit(&functions_[site.caller].certificate->references,std::memory_order_acquire);
+                    if (references) {
+                        const auto found=std::lower_bound(references->begin(),references->end(),site.instruction,
+                            [](const auto& ref,std::uint32_t instruction){return ref.caller_instruction<instruction;});
+                        if (found!=references->end() && found->caller_instruction==site.instruction &&
+                            found->kind==CheckedFunctionReferenceKind::DirectCall && found->caller==*site.caller_identity &&
+                            found->target==*site.target_identity) return *local;
                     }
                 }
-                if (site.caller_identity && !package_closure_ && !linked_program_->validate_call(
-                        *site.caller_identity, site.instruction, *site.target_identity, error))
+                if (!linked_program_->validate_call(*site.caller_identity,
+                        site.instruction, *site.target_identity, error))
                     return std::nullopt;
-                return local->second;
+                return *local;
             }
             if (!linked_program_->contains(*site.target_identity) ||
                 !linked_program_->function_index(*site.target_identity)) {
@@ -3118,7 +3037,6 @@ public:
             encoded.kind = 0; encoded.caller = site.caller; encoded.instruction = site.instruction;
             encoded.target = site.target; encoded.function_value = site.function_value;
             encoded.continuation_fusion_candidate = site.continuation_fusion_candidate;
-            encoded.native_activation_candidate = site.native_activation_candidate;
             const auto caller_body = executable_body(site.caller);
             if (!caller_body || site.instruction >= caller_body->instructions.size()) continue;
             const auto& call = caller_body->instructions[site.instruction];

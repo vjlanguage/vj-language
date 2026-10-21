@@ -10,7 +10,7 @@ test("profile comparison uses normal CLI options and rejects adjacent artifact l
   assert.equal(sqliteProfileRequest(undefined), null);
   for (const profile of ["rollback-full", "rollback-persist-full", "wal-full-local"]) {
     assert.equal(sqliteProfileRequest(profile), profile);
-    for (const lane of ["default", "source", "node-equivalent"]) {
+    for (const lane of ["default", "source", "program", "aot", "node-equivalent"]) {
       assert.deepEqual(sqliteProfileArguments(profile, lane, "app.vj"), ["run", `--sqlite-profile=${profile}`, "app.vj"]);
     }
     for (const lane of ["prepared", "linked", "native", "run-cache"]) {

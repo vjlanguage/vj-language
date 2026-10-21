@@ -1,7 +1,7 @@
 #include "vj/component_collection.hpp"
 #include "vj/component_job_frames.hpp"
 #include "vj/component_environment_store.hpp"
-#include <cassert>
+#include "support/require.hpp"
 #include <iostream>
 using namespace vj::engine::cpp;
 
@@ -13,7 +13,7 @@ static CheckedTypeNode type(IRTypeKind kind,std::vector<std::uint32_t> children=
 static std::shared_ptr<const CheckedComponentProgram> task_capture_program(){
     std::string error;
     auto graph=CheckedTypeGraph::admit_owned({type(IR_TYPE_I64),type(IR_TYPE_STRING),type(IR_TYPE_STRUCT,{1}),
-        type(IR_TYPE_TASK,{2}),type(IR_TYPE_FUNCTION,{0,3}),type(IR_TYPE_FUNCTION,{0})},{4,5},error);assert(graph);
+        type(IR_TYPE_TASK,{2}),type(IR_TYPE_FUNCTION,{0,3}),type(IR_TYPE_FUNCTION,{0})},{4,5},error);VJ_TEST_REQUIRE(graph);
     CheckedProgramTables t;t.checked_types_=std::move(*graph);
     const auto i64=*t.checked_types_.identity(0),task=*t.checked_types_.identity(3);
     t.function_signatures_={*t.checked_types_.identity(4),*t.checked_types_.identity(5)};
@@ -29,8 +29,10 @@ static std::shared_ptr<const CheckedComponentProgram> task_capture_program(){
     body.instructions={{.opcode=VJ_CPP_OPCODE_LOAD_LOCAL,.result=0,.result_type=VJ_CPP_SCALAR_TASK,.local_slot=0},
         {.opcode=VJ_CPP_OPCODE_INT_CONSTANT,.result=1,.result_type=VJ_CPP_SCALAR_INT,.immediate=7}};
     body.blocks={{.instruction_count=2,.terminator={.kind=VJ_CPP_TERMINATOR_RETURN,.value=1,.result_type=VJ_CPP_SCALAR_INT}}};
-    auto source=CheckedSourceProgram::publish_tables(std::move(t),error);if(!source)std::cerr<<error<<'\n';assert(source);
-    auto result=CheckedComponentProgram::freeze(source,4096,error);if(!result)std::cerr<<error<<'\n';assert(result);return result;
+    auto source=CheckedSourceProgram::publish_tables(std::move(t),error);if(!source)std::cerr<<error<<'\n';VJ_TEST_REQUIRE(source);
+    auto result=CheckedComponentProgram::freeze(source,4096,error);if(!result)std::cerr<<error<<'\n';VJ_TEST_REQUIRE(result);
+    VJ_TEST_REQUIRE(result->ensure_all_function_plans(error) && result->ensure_all_call_sites(error));
+    return result;
 }
 struct Domain{
     std::shared_ptr<ComponentHeap> heap;std::shared_ptr<ComponentTaskStore> tasks;std::shared_ptr<ComponentEnvironmentStore> env;
@@ -43,36 +45,36 @@ struct Domain{
 };
 int main(){
     auto p=task_capture_program();std::string error;error.reserve(1024);auto d=std::make_shared<Domain>();
-    d->heap=std::make_shared<ComponentHeap>(p->shapes(),32,4096);d->tasks=ComponentTaskStore::create(p->shapes(),32,error);assert(d->tasks);
+    d->heap=std::make_shared<ComponentHeap>(p->shapes(),32,4096);d->tasks=ComponentTaskStore::create(p->shapes(),32,error);VJ_TEST_REQUIRE(d->tasks);
     auto refs=std::make_shared<const ComponentReferenceOwner>(ComponentReferenceOwner{d->heap->arena_id(),d->tasks->arena_id(),d,Domain::validate});
-    auto roots=std::make_shared<ConstructionRoots>(refs);d->env=ComponentEnvironmentStore::create(p,32,error);assert(d->env);
-    assert(d->heap->bind_references(refs,error)&&d->tasks->bind_references(refs,error)&&d->env->bind(refs,roots,error));
+    auto roots=std::make_shared<ConstructionRoots>(refs);d->env=ComponentEnvironmentStore::create(p,32,error);VJ_TEST_REQUIRE(d->env);
+    VJ_TEST_REQUIRE(d->heap->bind_references(refs,error)&&d->tasks->bind_references(refs,error)&&d->env->bind(refs,roots,error));
     const auto record=*p->shapes()->graph().identity(2),task_word=*p->shapes()->graph().identity(3);const auto task_shape=3u;
-    auto publication=d->tasks->pending(task_word,error);assert(publication);const auto task_value=publication->task;
-    auto text=d->heap->make_string(*p->shapes()->graph().identity(1),"task capture",error);assert(text);
-    auto result=ValueConstruction::create(p->shapes(),roots,record,error);assert(result);
-    const std::uint64_t record_words[]{text->payload};assert(result->write({},record_words,error));
-    assert(publication->resolver->fulfill(*result,error));
-    assert(d->tasks->validate(task_shape,task_value,error));
-    assert(d->tasks->borrow_result(task_value,[&](auto words,std::string& detail){
+    auto publication=d->tasks->pending(task_word,error);VJ_TEST_REQUIRE(publication);const auto task_value=publication->task;
+    auto text=d->heap->make_string(*p->shapes()->graph().identity(1),"task capture",error);VJ_TEST_REQUIRE(text);
+    auto result=ValueConstruction::create(p->shapes(),roots,record,error);VJ_TEST_REQUIRE(result);
+    const std::uint64_t record_words[]{text->payload};VJ_TEST_REQUIRE(result->write({},record_words,error));
+    VJ_TEST_REQUIRE(publication->resolver->fulfill(*result,error));
+    VJ_TEST_REQUIRE(d->tasks->validate(task_shape,task_value,error));
+    VJ_TEST_REQUIRE(d->tasks->borrow_result(task_value,[&](auto words,std::string& detail){
         return words.size()==1&&d->heap->string({VJ_VALUE_HEAP_HANDLE,d->heap->arena_id(),words[0]},detail)=="task capture";
     },error));
-    ComponentJobFrames job(p->shapes(),refs,4096,128);auto frame=job.push(p->functions()[0].executable->frame,error);assert(frame);
+    ComponentJobFrames job(p->shapes(),refs,4096,128);auto frame=job.push(p->functions()[0].executable->frame,error);VJ_TEST_REQUIRE(frame);
     const auto local=p->functions()[0].local_base;const std::uint64_t task_words[]{task_value.payload};
-    assert(job.publish(*frame,local,task_words,error));
+    VJ_TEST_REQUIRE(job.publish(*frame,local,task_words,error));
     std::optional<VjValue> closure;
-    assert(job.with_canonical_value(*frame,local,[&](const auto& value){
+    VJ_TEST_REQUIRE(job.with_canonical_value(*frame,local,[&](const auto& value){
         closure=d->env->build_closure(0,[&](auto& writer,auto& detail){return writer.copy(value,detail);},error);return bool(closure);
     },error));
-    assert(closure);assert(job.pop(*frame,error));
-    assert(d->env->borrow_closure(*closure,[&](const auto&,const auto& captures,auto&){return captures.size()==1&&captures[0].words.size()==1&&captures[0].words[0]==task_value.payload;},error));
+    VJ_TEST_REQUIRE(closure);VJ_TEST_REQUIRE(job.pop(*frame,error));
+    VJ_TEST_REQUIRE(d->env->borrow_closure(*closure,[&](const auto&,const auto& captures,auto&){return captures.size()==1&&captures[0].words.size()==1&&captures[0].words[0]==task_value.payload;},error));
     auto base=roots->root_source();
     const VjValue live[]{*closure};const std::span<const VjValue> live_span(live);RootSource source{&base,&live_span,enumerate_root_span};
-    {auto frozen=ConstructionRoots::freeze(roots,error);const bool collected=frozen&&ComponentCollector::collect(*d->heap,d->tasks.get(),&source,error,d->env.get());if(!collected)std::cerr<<"collection: "<<error<<'\n';assert(collected);}
-    assert(d->heap->string(*text,error)=="task capture");
-    assert(d->env->validate_callable(*p->shapes()->graph().identity(5)-1,*closure,error));
-    {auto frozen=ConstructionRoots::freeze(roots,error);const bool collected=frozen&&ComponentCollector::collect(*d->heap,d->tasks.get(),&base,error,d->env.get());if(!collected)std::cerr<<"release collection: "<<error<<'\n';assert(collected);}
-    assert(!d->heap->string(*text,error));assert(!d->tasks->state(task_value,error));
-    assert(!d->env->validate_callable(*p->shapes()->graph().identity(5)-1,*closure,error));
+    {auto frozen=ConstructionRoots::freeze(roots,error);const bool collected=frozen&&ComponentCollector::collect(*d->heap,d->tasks.get(),&source,error,d->env.get());if(!collected)std::cerr<<"collection: "<<error<<'\n';VJ_TEST_REQUIRE(collected);}
+    VJ_TEST_REQUIRE(d->heap->string(*text,error)=="task capture");
+    VJ_TEST_REQUIRE(d->env->validate_callable(*p->shapes()->graph().identity(5)-1,*closure,error));
+    {auto frozen=ConstructionRoots::freeze(roots,error);const bool collected=frozen&&ComponentCollector::collect(*d->heap,d->tasks.get(),&base,error,d->env.get());if(!collected)std::cerr<<"release collection: "<<error<<'\n';VJ_TEST_REQUIRE(collected);}
+    VJ_TEST_REQUIRE(!d->heap->string(*text,error));VJ_TEST_REQUIRE(!d->tasks->state(task_value,error));
+    VJ_TEST_REQUIRE(!d->env->validate_callable(*p->shapes()->graph().identity(5)-1,*closure,error));
     std::cout<<"Task closure capture retains fulfilled heap references and collects after release\n";
 }

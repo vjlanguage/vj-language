@@ -77,6 +77,13 @@ class ComponentAggregateExecutor final {
         return true;
     }
 public:
+    std::optional<std::size_t> literal_allocation_entries(
+        const ComponentOperationPlan& operation, std::string& error) const {
+        if (!literals_ || operation.kind()!=Kind::Literal) {
+            error="literal demand requires an admitted literal operation"; return {};
+        }
+        return literals_->allocation_entries(operation.function(),operation.result_shape(),operation.literal(),error);
+    }
     ComponentAggregateExecutor(std::shared_ptr<const CheckedComponentProgram> program,
         std::shared_ptr<ComponentHeap> heap, std::shared_ptr<const ComponentReferenceOwner> references,
         std::shared_ptr<ConstructionRoots> roots)
@@ -116,6 +123,18 @@ private:
         bool acquire_busy=true,bool trusted_admitted=false){
         const bool admitted=admitted_key!=nullptr;
         error.clear();
+        // Even the admitted fast path must revalidate the immutable operation
+        // identity and exact frame owner at its single executor boundary.  A
+        // borrowed frame mismatch otherwise turns a checked range into an
+        // arbitrary component offset and can fault inside read_admitted().
+        if (!program_ || operation.function() >= program_->functions().size() ||
+            !program_->functions()[operation.function()].executable ||
+            operation.instruction() >= program_->functions()[operation.function()].executable->operations.size() ||
+            &program_->functions()[operation.function()].executable->operations[operation.instruction()] != &operation ||
+            frame.layout().get() != operation.frame() || frame.references().get() != references_.get()) {
+            error = "component aggregate operation does not match its checked frame owner";
+            return false;
+        }
         if(!trusted_admitted && (thread_!=std::this_thread::get_id() || busy_ || !program_ || !literals_)){
             error="synchronous aggregate execution requires its exact borrowed frame owner";return false;
         }
@@ -128,8 +147,8 @@ private:
         if(!trusted_admitted && admitted && (frame.layout().get()!=operation.frame() || frame.references().get()!=references_.get())){
             error="admitted aggregate execution requires its exact checked frame owner";return false;
         }
-        const bool allocating_array=operation.kind()==Kind::ArrayBuild || operation.kind()==Kind::ArrayUpdate || operation.kind()==Kind::ArrayAppend;
-        if(!trusted_admitted && ((!operation.nonallocating() && !(allocating && allocating_array)) || operation.kind()==Kind::String)){
+        const bool allocating_kernel=operation.kind()==Kind::ArrayBuild || operation.kind()==Kind::ArrayUpdate || operation.kind()==Kind::ArrayAppend || operation.kind()==Kind::Literal;
+        if(!trusted_admitted && ((!operation.nonallocating() && !(allocating && allocating_kernel)) || operation.kind()==Kind::String)){
             error="borrowed aggregate operation is outside its nonallocating contract";return false;
         }
         std::optional<Busy> guard;
@@ -169,7 +188,17 @@ private:
                     const auto expected=child==UINT32_MAX ? operation.aggregate_shape() :
                         (child<aggregate.children.size() ? aggregate.children[child] : UINT32_MAX);
                     if(expected==UINT32_MAX || !graph.equivalent(expected,operation.result_shape())){
-                        detail="component admitted projection differs from its checked destination shape";return false;
+                        // A native projection may be more specific than the
+                        // aggregate operation's public result shape.  That is
+                        // a valid deoptimization boundary: preserve the
+                        // checked projection path instead of turning a
+                        // semantically valid request into an internal error.
+                        return frame.with_value(source,[&](const auto& input){
+                            if(child==UINT32_MAX)return frame.publish(operation.result(),input,detail);
+                            return frame.with_child(input,child,[&](const auto& projected){
+                                return frame.publish(operation.result(),projected,detail);
+                            },detail);
+                        },detail);
                     }
                     return frame.publish_admitted(operation.result(),
                         operation.frame()->ranges().values[operation.result()],words,*admitted_key,detail);
@@ -245,7 +274,6 @@ private:
                 }
             } else {
                 const auto aggregate_word = *shapes.graph().identity(aggregate_shape);
-                const auto stride = shapes.layouts()[type.children[0]].words;
                 const auto reference = [&](std::uint64_t payload) { return VjValue{VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), payload}; };
                 if (kind == Kind::ArrayBuild) {
                     const auto components = heap_->array_component_count(aggregate_word, arguments.size(), error);
@@ -274,14 +302,9 @@ private:
                             output.assign(element->begin(), element->end());
                         } else if (kind == Kind::ArrayUpdate || append) {
                             if (append && *count == SIZE_MAX) { error = "component array length overflow"; return false; }
-                            const auto new_count = *count + static_cast<std::size_t>(append);
-                            const auto total = heap_->array_component_count(aggregate_word, new_count, error); if (!total) return false;
-                            const auto words = heap_->array_words(source, error); if (!words) return false;
-                            std::vector<std::uint64_t> elements(words->begin(), words->end());
-                            elements.resize(*total);
                             const auto replacement = arguments[append ? 1 : 2];
-                            std::copy(replacement.begin(), replacement.end(), elements.begin() + index * stride);
-                            const auto value = heap_->make_array(aggregate_word, new_count, elements, error); if (!value) return false;
+                            const auto value = heap_->make_array_update(aggregate_word, source, index, replacement, append, error);
+                            if (!value) return false;
                             output = {value->payload};
                         } else { error = "component array operation is unsupported"; return false; }
                     }

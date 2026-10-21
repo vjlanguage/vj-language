@@ -16,7 +16,11 @@ namespace vj::engine::cpp {
 class ComponentBcryptService final {
     struct Lease {};
     struct Request { std::string password; std::string hash; };
-    struct Job { Request request; std::optional<typename ComponentNativeOperations<bool, Lease>::Ticket> ticket; };
+    struct Job {
+        std::optional<Request> request;
+        std::optional<typename ComponentNativeOperations<bool, Lease>::Ticket> ticket;
+        ~Job() { request.reset(); ticket.reset(); }
+    };
     struct Pool {
         std::mutex mutex;
         std::condition_variable changed;
@@ -34,7 +38,9 @@ class ComponentBcryptService final {
     const std::thread::id thread_ = std::this_thread::get_id();
     ComponentBcryptService() = default;
 
-    static bool verify(std::string_view password, std::string_view hash) noexcept {
+    static bool verify(const Request& request) noexcept {
+        const auto& password = request.password;
+        const auto& hash = request.hash;
         if (password.find('\0') != std::string_view::npos || hash.size() != 60 ||
             hash[0] != '$' || hash[1] != '2' || (hash[2] != 'a' && hash[2] != 'b' && hash[2] != 'y') ||
             hash[3] != '$' || hash[4] < '0' || hash[4] > '9' || hash[5] < '0' || hash[5] > '9' || hash[6] != '$') return false;
@@ -45,7 +51,7 @@ class ComponentBcryptService final {
             if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '/')) return false;
         }
         std::array<char, BCRYPT_HASHSIZE> actual{};
-        const auto status = bcrypt_hashpw(std::string(password).c_str(), std::string(hash).c_str(), actual.data());
+        const auto status = bcrypt_hashpw(password.c_str(), hash.c_str(), actual.data());
         return status == 0 && sodium_memcmp(actual.data(), hash.data(), 60) == 0;
     }
     static void work(const std::shared_ptr<Pool>& pool) noexcept {
@@ -53,10 +59,15 @@ class ComponentBcryptService final {
             std::unique_ptr<Job> job;
             { std::unique_lock lock(pool->mutex); pool->changed.wait(lock, [&] { return pool->stopping || !pool->jobs.empty(); });
               if (pool->jobs.empty()) return; job = std::move(pool->jobs.front()); pool->jobs.pop_front(); }
-            bool value = verify(job->request.password, job->request.hash);
-            const auto cancelled = job->ticket->cancellation_requested();
-            if (cancelled == true) (void)job->ticket->acknowledge_cancel();
-            else (void)job->ticket->post(std::move(value));
+            auto& ticket = *job->ticket;
+            if (ticket.cancellation_requested() == true) {
+                job->request.reset(); (void)ticket.acknowledge_cancel(); continue;
+            }
+            bool value = verify(*job->request);
+            // Native input borrows end before any terminal publication.
+            job->request.reset();
+            if (ticket.cancellation_requested() == true) (void)ticket.acknowledge_cancel();
+            else (void)ticket.post(std::move(value));
         }
     }
     auto builder() { return [this](const bool& result, Lease*, ComponentOwnedValue*, std::uint32_t word, std::string& error) {
@@ -88,8 +99,10 @@ public:
         error.clear();
         if (thread_ != std::this_thread::get_id() || stopping_ || password.size() > 72 || password.find('\0') != std::string_view::npos ||
             hash.size() != 60) { error = "bcrypt submission requires valid native inputs"; return {}; }
+        auto job = std::make_unique<Job>();
+        job->request.emplace(Request{std::string(password), std::string(hash)});
         auto publication = operations_->issue(task_word_, {}, 0, std::make_shared<Lease>(), error); if (!publication) return {};
-        auto job = std::make_unique<Job>(); job->request = {std::string(password), std::string(hash)}; job->ticket.emplace(std::move(publication->ticket));
+        job->ticket.emplace(std::move(publication->ticket));
         { std::lock_guard lock(pool_->mutex); pool_->jobs.push_back(std::move(job)); } pool_->changed.notify_one(); return publication->task;
     }
     bool set_wakeup(std::shared_ptr<NativeCompletionWake> wake, std::string& error) { return operations_->set_wakeup(std::move(wake), error); }

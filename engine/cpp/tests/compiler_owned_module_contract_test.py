@@ -7,7 +7,9 @@ import shutil
 import tempfile
 
 
-def run_case(binary, name, wrapper, source, expected_success, marker=None):
+def run_case(binary: Path, name: str, wrapper: str, source: str,
+             expected_success: bool, marker: str | None = None,
+             artifact: bool = False) -> None:
     with tempfile.TemporaryDirectory(prefix="vj-host-owner-") as directory:
         root = Path(directory)
         stdlib = root / "stdlib" / "std"
@@ -26,7 +28,7 @@ def run_case(binary, name, wrapper, source, expected_success, marker=None):
         if (result.returncode == 0) != expected_success:
             raise AssertionError(f"{name}: exit={result.returncode}\n"
                                  f"stdout={result.stdout}\nstderr={result.stderr}")
-        if expected_success and marker is None and result.stdout.count("owner-ready\n") != 1:
+        if expected_success and marker is None and result.stdout != "owner-ready\n":
             raise AssertionError(f"{name}: output mismatch: {result.stdout!r}")
         if not expected_success and "owner-ready" in result.stdout:
             raise AssertionError(f"{name}: rejected source produced an effect")
@@ -34,6 +36,18 @@ def run_case(binary, name, wrapper, source, expected_success, marker=None):
             raise AssertionError(f"{name}: exact wrapper lost direct owner\nstderr={result.stderr}")
         if marker and marker not in result.stderr:
             raise AssertionError(f"{name}: missing {marker}\nstderr={result.stderr}")
+        if artifact:
+            image = root / "checked.program"
+            built = subprocess.run(
+                [str(binary), "build", str(entry), "--emit", "program", "-o", str(image)],
+                env=environment, capture_output=True, text=True, timeout=60)
+            if built.returncode != 0:
+                raise AssertionError(f"{name}: artifact build failed\n{built.stderr}")
+            executed = subprocess.run([str(binary), "run", str(image)], env=environment,
+                                      capture_output=True, text=True, timeout=60)
+            if executed.returncode != 0 or executed.stdout != result.stdout:
+                raise AssertionError(f"{name}: artifact result mismatch: {executed}; "
+                                     f"source stdout={result.stdout!r}")
         print(f"{name}: passed")
 
 
@@ -69,6 +83,34 @@ def main():
              'func main() -> int { let value: float = asFloat(1); '
              'if (value > 0.5) { runtimeWrite("owner-ready\\n"); return 0; } return 1; }\n',
              True)
+    run_case(binary, "groupedChildConversion",
+             'export func calculate(value: int) -> float { return (value + 2); }\n',
+             'import { calculate } from "std.ownerProbe"\n'
+             'import { writeStdout } from "intrinsic.io"\n'
+             'func main() -> int { let value: float = calculate(3); '
+             'if (value == 5.0) { writeStdout("owner-ready\\n"); return 0; } return 1; }\n',
+             True, artifact=True)
+    run_case(binary, "capturedContextualConversion",
+             'type Transform = func(int) -> float\n'
+             'export func makeTransform(offset: int) -> Transform { '
+             'return (value: int) => (value + offset); }\n',
+             'import { makeTransform } from "std.ownerProbe"\n'
+             'import { writeStdout } from "intrinsic.io"\n'
+             'func main() -> int { let transform = makeTransform(2); '
+             'if (transform(3) == 5.0) { writeStdout("owner-ready\\n"); return 0; } return 1; }\n',
+             True, artifact=True)
+    run_case(binary, "contextualArrayChildren",
+             'export func values(value: int) -> [float] { return [value, value + 1]; }\n',
+             'import { values } from "std.ownerProbe"\n'
+             'import { writeStdout } from "intrinsic.io"\n'
+             'func main() -> int { let numbers = values(3); '
+             'if (numbers[0] == 3.0 && numbers[1] == 4.0) { '
+             'writeStdout("owner-ready\\n"); return 0; } return 1; }\n',
+             True, artifact=True)
+    run_case(binary, "uncalledInvalidChild",
+             imported + 'export func write(text: string) -> void { runtimeWrite(text); }\n'
+             'func invalidChild() -> float { return (missingValue + 1); }\n',
+             entry, False, "missingValue")
 
 
 if __name__ == "__main__":

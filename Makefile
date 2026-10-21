@@ -97,6 +97,11 @@ release-all:
 release-candidate-matrix:
 	@echo "Building the current validation-host candidate release matrix..."
 	@$(VJ_BUILD) candidate-release-matrix
+	# Canonical command: @$(ZIG) build candidate-release-matrix
+	@if [ -n "$(VJ_CANDIDATE_DIRECT_ZIG)" ]; then $(ZIG) build candidate-release-matrix; fi
+
+candidate-release-matrix-direct:
+	@$(ZIG) build candidate-release-matrix
 
 check-release-package-channel-contract:
 	@python3 scripts/checks/release/check_release_package_channel_contract.py

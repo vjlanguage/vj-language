@@ -3,6 +3,7 @@
 #include "vj/value_construction.hpp"
 #include "vj/component_ready_queue.hpp"
 #include "vj/value_store.hpp"
+#include <utility>
 
 namespace vj::engine::cpp {
 
@@ -15,6 +16,37 @@ class ComponentTaskStore final : public std::enable_shared_from_this<ComponentTa
 public:
     enum class State { Pending, Fulfilled, Rejected, Cancelled };
     enum class FailureKind { None, Execution, OutOfMemory };
+    // Logical creation provenance only. Physical retirement remains with the
+    // producer/native owner; scopes contain no managed values or callbacks.
+    class CancellationScope final {
+        friend class ComponentTaskStore;
+        std::uint32_t owner_=0;
+        bool requested_=false;
+        const std::thread::id thread_=std::this_thread::get_id();
+    public:
+        bool requested() const noexcept {
+            if(thread_!=std::this_thread::get_id())std::terminate();
+            return requested_;
+        }
+    };
+    using Scope=std::shared_ptr<CancellationScope>;
+    class ScopeLease final {
+        ComponentTaskStore& owner_;
+        Scope previous_,installed_;
+    public:
+        ScopeLease(ComponentTaskStore& owner,Scope scope):owner_(owner),installed_(std::move(scope)){
+            if(owner_.thread_!=std::this_thread::get_id() || owner_.busy_ || !installed_ ||
+                installed_->owner_!=owner_.arena_.id() || installed_->requested())
+                throw std::logic_error("execution scope requires its live uncancelled Task owner");
+            previous_=std::exchange(owner_.active_scope_,installed_);
+        }
+        ScopeLease(const ScopeLease&)=delete;
+        ~ScopeLease(){
+            if(owner_.thread_!=std::this_thread::get_id() || owner_.active_scope_!=installed_)std::terminate();
+            owner_.active_scope_=std::move(previous_);
+        }
+    };
+
     class Resolver final {
         friend class ComponentTaskStore;
         std::weak_ptr<ComponentTaskStore> store_;
@@ -62,6 +94,7 @@ public:
 private:
     struct Entry {
         std::uint32_t shape;
+        Scope scope;
         State state = State::Pending;
         FailureKind failure = FailureKind::None;
         std::unique_ptr<ComponentOwnedValue> result;
@@ -79,6 +112,8 @@ private:
     const std::thread::id thread_ = std::this_thread::get_id();
     bool busy_ = false;
     std::uint64_t allocation_debt_ = 0;
+    Scope active_scope_;
+    std::uint64_t cancellation_epoch_=0;
     struct Busy { bool& flag; explicit Busy(bool& flag) : flag(flag) { flag = true; } ~Busy() { flag = false; } };
     explicit ComponentTaskStore(std::shared_ptr<const CheckedValueLayouts> shapes, std::uint32_t limit)
         : shapes_(std::move(shapes)), max_entries_(limit) {}
@@ -113,10 +148,20 @@ private:
             if (!value || !value->belongs_to(*shapes_, *authority, completion)) {
                 error = "Task completion crosses canonical shape or reference owners"; return false;
             }
+        }
+        // Builders may cancel their execution while constructing a completion.
+        // Decide at the shared terminal boundary, after canonical owner checks
+        // and before sealing a result or allocating a rejection diagnostic.
+        if (entry->scope && entry->scope->requested()) state = State::Cancelled;
+        if (state == State::Fulfilled) {
             auto result = value->seal(error); if (!result) return false;
             entry->result = std::move(result); // Nonthrowing publication before terminal state.
         } else if (state == State::Rejected) {
             if(failure==FailureKind::Execution){
+                if (owned_diagnostic && owned_diagnostic->empty())
+                    *owned_diagnostic = "execution failure without diagnostic";
+                else if (diagnostic.empty())
+                    diagnostic = "execution failure without diagnostic";
                 if(owned_diagnostic)entry->diagnostic.swap(*owned_diagnostic);
                 else{std::string pending(diagnostic);entry->diagnostic.swap(pending);}
             }
@@ -138,6 +183,38 @@ public:
         return std::shared_ptr<ComponentTaskStore>(new ComponentTaskStore(std::move(shapes), limit));
     }
     std::uint32_t arena_id() const noexcept { return arena_.id(); }
+    Scope execution_scope(std::string& error){
+        error.clear();if(!enter(error))return {};
+        if(active_scope_){
+            if(active_scope_->requested()){error="cannot admit work into a cancelled execution scope";return {};}
+            return active_scope_;
+        }
+        auto scope=std::make_shared<CancellationScope>();scope->owner_=arena_.id();return scope;
+    }
+    bool cancel_execution(const Scope& scope,std::string& error){
+        error.clear();if(!enter(error))return false;
+        if(!scope || scope->owner_!=arena_.id()){error="execution cancellation has a foreign Task owner";return false;}
+        if(scope->requested())return true;
+        if(cancellation_epoch_==UINT64_MAX){error="execution cancellation epoch exhausted";return false;}
+        scope->requested_=true;++cancellation_epoch_;return true;
+    }
+    std::optional<bool> cancellation_requested(VjValue task,std::string& error) const{
+        error.clear();if(!enter(error))return {};
+        const auto* entry=resolve(task,error);if(!entry)return {};
+        return entry->scope && entry->scope->requested();
+    }
+    std::uint64_t cancellation_epoch() const noexcept{
+        if(thread_!=std::this_thread::get_id() || busy_)std::terminate();return cancellation_epoch_;
+    }
+    // Host effects use the current logical scope to attach ownership to a
+    // native resource whose operation has already completed. The scope itself
+    // remains provenance only; the host retains and reconciles resource data.
+    Scope current_scope(std::string& error) const {
+        error.clear();
+        if (!enter(error)) return {};
+        return active_scope_;
+    }
+
     bool bind_references(std::shared_ptr<const ComponentReferenceOwner> references, std::string& error) {
         error.clear(); if (!enter(error)) return false;
         if (bound_ || !references || references->task_arena != arena_.id() ||
@@ -185,9 +262,12 @@ public:
             shapes_->graph().nodes()[type_word - 1].kind != IR_TYPE_TASK) {
             error = "Task publication requires its live authority and canonical Task shape"; return {};
         }
+        if(active_scope_ && active_scope_->requested()){
+            error="Task publication belongs to a cancelled execution scope";return {};
+        }
         Busy guard(busy_);
         if (free_.empty() && slots_.size() >= max_entries_) { error = "Task entry limit reached"; return {}; }
-        auto entry = std::make_unique<Entry>(); entry->shape = type_word - 1;
+        auto entry = std::make_unique<Entry>(); entry->shape = type_word - 1;entry->scope=active_scope_;
         const auto index = free_.empty() ? static_cast<std::uint32_t>(slots_.size()) : free_.back();
         const auto generation = free_.empty() ? 1u : slots_[index].generation;
         const VjValue task{VJ_VALUE_TASK_HANDLE, arena_.id(), (std::uint64_t(generation) << 32) | (std::uint64_t(index) + 1)};

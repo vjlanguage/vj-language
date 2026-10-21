@@ -1,9 +1,12 @@
 #pragma once
 
 #include "vj/ast.hpp"
+#include "vj/checked_typed_body.hpp"
 #include "vj/type_substitution_graph.hpp"
 #include "vj/symbol_table.hpp"
 #include <memory>
+#include <functional>
+#include <optional>
 #include <mutex>
 #include <span>
 #include <unordered_map>
@@ -19,6 +22,8 @@ public:
     struct Argument { const Type* parameter; Type* value; };
     struct FunctionReference { const ASTDecl* declaration; uint32_t identity; const Type* signature; };
     CheckedInstanceTypeView() = default;
+    // Arguments must be concrete checked execution types. The instance owner
+    // authenticates them with CheckedTypeGraph::capture_source before construction.
     explicit CheckedInstanceTypeView(TypeContext& context,
                                      std::span<const Argument> arguments = {})
         {
@@ -57,52 +62,47 @@ public:
             return nullptr;
         }
         resolved_types_.emplace(source, result);
+        // Lowering also consumes concrete child/signature nodes. Re-resolving
+        // an already materialized output is an identity lookup, including in
+        // the frozen view; it must not reopen substitution or fail as unseen.
+        resolved_types_.emplace(result, result);
         return result;
-    }
-    const Type* expression(const ASTExpr* source) {
-        if (!source || failed()) return nullptr;
-        const auto found = callable_uses_.find(source);
-        if (found != callable_uses_.end()) return found->second;
-        const Symbol* binding = nullptr;
-        switch (source->type) {
-            case ASTExprType::EXPR_IDENTIFIER: binding = source->as.identifier.checked_binding; break;
-            case ASTExprType::EXPR_MEMBER: binding = source->as.member.checked_binding; break;
-            case ASTExprType::EXPR_SCOPE_ACCESS: binding = source->as.scope.checked_binding; break;
-            default: break;
-        }
-        if (binding && binding->type) return resolve(binding->type);
-        return resolve(source->inferred_type);
     }
     const Type* binding(const Symbol* source) { return resolve(source ? source->type : nullptr); }
 
-    // A callable's concrete type belongs to the checked use, not its shared
-    // declaration symbol. Conflicting uses at one AST site reject publication.
-    bool publish_callable_use(const ASTExpr* use, const Type* signature) {
-        const auto* concrete = resolve(signature);
-        if (!use || !concrete || concrete->kind != TypeKind::TYPE_FUNCTION) {
+    // Indices belong to one retained immutable body, never to an AST address
+    // or to a range shared by unrelated bodies. Discovery binds before use.
+    bool bind_body(std::shared_ptr<const CheckedTypedBody> body) {
+        if (failed() || !body || body->expressions.size() > UINT32_MAX ||
+            (body_ && body_ != body) || (!body_ && (snapshot_only_ || publication_frozen_))) {
             failed_ = true;
             return false;
         }
-        const auto [found, inserted] = callable_uses_.emplace(use, concrete);
-        if (!inserted && !type_equal(found->second, concrete)) failed_ = true;
-        return !failed_;
+        body_ = std::move(body);
+        return true;
     }
-    const Type* callable_use(const ASTExpr* use) const {
-        if (failed()) return nullptr;
-        const auto found = callable_uses_.find(use);
-        return found == callable_uses_.end() ? nullptr : found->second;
+    [[nodiscard]] const CheckedTypedBody* body() const noexcept { return body_.get(); }
+    const Type* expression_type(const CheckedTypedBody& body, std::uint32_t use) {
+        if (!valid_use(body, use) || failed()) return nullptr;
+        if (const auto* concrete = reference(body, use)) return resolve(concrete->signature);
+        return resolve(body.expressions[use].type);
     }
     bool failed() const noexcept { return failed_ || (graph_ && graph_->failed()); }
-    bool publish_reference(const ASTExpr* use, FunctionReference reference) {
-        if (failed() || !use || !reference.declaration || !reference.signature) return false;
+    bool publish_reference(const CheckedTypedBody& body, std::uint32_t use, FunctionReference reference) {
+        if (failed() || !valid_use(body, use) || snapshot_only_ || publication_frozen_ ||
+            !reference.declaration || !reference.signature ||
+            reference.signature->kind != TypeKind::TYPE_FUNCTION) {
+            failed_ = true;
+            return false;
+        }
         const auto [found, inserted] = references_.emplace(use, reference);
         if (!inserted && (found->second.declaration != reference.declaration ||
                           found->second.identity != reference.identity ||
                           !type_equal(found->second.signature, reference.signature))) failed_ = true;
         return !failed();
     }
-    const FunctionReference* reference(const ASTExpr* use) const {
-        if (failed()) return nullptr;
+    const FunctionReference* reference(const CheckedTypedBody& body, std::uint32_t use) const {
+        if (failed() || !valid_use(body, use)) return nullptr;
         const auto found = references_.find(use);
         return found == references_.end() ? nullptr : &found->second;
     }
@@ -122,23 +122,52 @@ public:
     [[nodiscard]] std::shared_ptr<CheckedInstanceTypeView> lowering_snapshot() const {
         std::lock_guard guard(lowering_mutex_);
         if (!lowering_snapshot_) {
-            auto snapshot = std::shared_ptr<CheckedInstanceTypeView>(new CheckedInstanceTypeView);
-            snapshot->parameters_ = parameters_;
-            snapshot->values_ = values_;
-            snapshot->substitution_.parameter_variables = snapshot->parameters_.data();
-            snapshot->substitution_.param_types = snapshot->values_.data();
-            snapshot->substitution_.count = snapshot->values_.size();
-            snapshot->resolved_types_ = resolved_types_;
-            snapshot->callable_uses_ = callable_uses_;
-            snapshot->references_ = references_;
-            snapshot->failed_ = failed_;
-            snapshot->snapshot_only_ = true;
-            lowering_snapshot_ = std::move(snapshot);
+            auto snapshot=snapshot_locked();
+            if (!snapshot) return {};
+            lowering_snapshot_=std::move(snapshot);
         }
+        publication_frozen_ = true;
         return lowering_snapshot_;
     }
+    // Only private placement facts change. Declaration/signature/type facts
+    // remain the checked collector's immutable authority for every unit.
+    [[nodiscard]] std::shared_ptr<CheckedInstanceTypeView> placed_snapshot(
+        const std::function<std::optional<std::uint32_t>(std::uint32_t)>& placement) const {
+        std::lock_guard guard(lowering_mutex_);
+        if (failed()) return {};
+        auto snapshot = snapshot_locked();
+        if (!snapshot) return {};
+        for (auto& [use, reference] : snapshot->references_) {
+            (void)use;
+            const auto identity = placement(reference.identity);
+            if (!identity) return {};
+            reference.identity = *identity;
+        }
+        publication_frozen_ = true;
+        return snapshot;
+    }
+    [[nodiscard]] const auto& references() const noexcept { return references_; }
 
 private:
+    [[nodiscard]] bool valid_use(const CheckedTypedBody& body, std::uint32_t use) const noexcept {
+        return body_.get() == &body && use < body.expressions.size();
+    }
+    [[nodiscard]] std::shared_ptr<CheckedInstanceTypeView> snapshot_locked() const {
+        if (failed()) return {};
+        auto snapshot = std::shared_ptr<CheckedInstanceTypeView>(new CheckedInstanceTypeView);
+        snapshot->parameters_ = parameters_;
+        snapshot->values_ = values_;
+        snapshot->substitution_.parameter_variables = snapshot->parameters_.data();
+        snapshot->substitution_.param_types = snapshot->values_.data();
+        snapshot->substitution_.count = snapshot->values_.size();
+        snapshot->resolved_types_ = resolved_types_;
+        if (graph_ && !graph_->capture_resolutions(snapshot->resolved_types_)) return {};
+        snapshot->body_ = body_;
+        snapshot->references_ = references_;
+        snapshot->failed_ = failed_;
+        snapshot->snapshot_only_ = true;
+        return snapshot;
+    }
     std::vector<const Type*> parameters_;
     std::vector<Type*> values_;
     TypeSubstitution substitution_{};
@@ -147,11 +176,12 @@ private:
     // many expression facts. Keep the substitution graph out of that hot
     // loop; the view owns the memo for the lifetime of one instance.
     std::unordered_map<const Type*, const Type*> resolved_types_;
-    std::unordered_map<const ASTExpr*, const Type*> callable_uses_;
-    std::unordered_map<const ASTExpr*, FunctionReference> references_;
+    std::shared_ptr<const CheckedTypedBody> body_;
+    std::unordered_map<std::uint32_t, FunctionReference> references_;
     bool failed_ = false;
     mutable std::mutex lowering_mutex_;
     mutable std::shared_ptr<CheckedInstanceTypeView> lowering_snapshot_;
+    mutable bool publication_frozen_ = false;
     bool snapshot_only_ = false;
 };
 

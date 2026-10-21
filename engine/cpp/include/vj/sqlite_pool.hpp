@@ -323,6 +323,9 @@ public:
                 publication.finish(SqliteConnection::Query::Progress::Failed); throw;
             }
         }
+        SqliteConnection::CancellationScope cancellation_scope(const std::atomic<bool>* requested) {
+            return SqliteConnection::CancellationScope(connection(), requested);
+        }
         bool has_query() const noexcept { return bool(query_); }
         int busy_timeout_milliseconds() const noexcept { return connection().busy_timeout_milliseconds(); }
         bool start_query(std::string_view sql, std::span<const SqliteValue> parameters,

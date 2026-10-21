@@ -65,7 +65,7 @@ namespace vj::engine::cpp {
         const bool known_contract = contract && contract->module == module;
         if (!known_contract && !primitive(module, operation_id))
             return reject("checked host operation has an unknown module or operation");
-        if (known_contract && contract->source_builtin &&
+        if (known_contract && contract->publication == VJCompilerHostPublication::SourceIntrinsic &&
             !tables.host_signatures_.contains(operation_id))
             return reject("checked source host operation lacks owned signature metadata");
         if (op.opcode == Opcode::HostFunctionId) continue;

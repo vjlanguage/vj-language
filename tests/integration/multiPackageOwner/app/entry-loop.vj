@@ -1,0 +1,15 @@
+import io from "std.io"
+import { parseValue as parseBlue } from "blue"
+import { parseValue as parseRed } from "red"
+
+func main() -> int {
+    mut i = 0
+    mut observed = 0
+    while i < 200000 {
+        observed = parseBlue("missing", observed)
+        observed = parseRed("missing", observed)
+        i = i + 1
+    }
+    if observed == 0 { io.print("LOOP_PASS") } else { io.print("LOOP_FAIL") }
+    return 0
+}

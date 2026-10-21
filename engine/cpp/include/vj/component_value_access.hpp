@@ -160,7 +160,10 @@ class ComponentValueAccess final {
         bool publish(std::uint32_t destination,const CanonicalValue& value,std::string& error){
             if(!valid(value,error))return false;
             const auto* to=range(destination,error);if(!to)return false;
-            if(to->shape!=value.shape_){error="canonical publication differs from its exact destination shape";return false;}
+            if(to->shape!=value.shape_ &&
+               !owner_->graph().relocatable_equivalent(to->shape, value.shape_)){
+                error="canonical publication differs from its exact destination shape";return false;
+            }
             if(!value.words_.empty())std::memmove(components_.data()+to->offset,
                 value.words_.data(),value.words_.size_bytes());
             mark_initialized(destination);mutated();return true;
@@ -200,8 +203,13 @@ class ComponentValueAccess final {
                 error="component admitted operand is uninitialized";
                 return {};
             }
+            const auto words = owner_->layouts()[at.shape].words;
+            if (at.offset > components_.size() || words > components_.size() - at.offset) {
+                error="component admitted operand range exceeds its borrowed frame";
+                return {};
+            }
             return std::span<const std::uint64_t>(components_).subspan(
-                at.offset,owner_->layouts()[at.shape].words);
+                at.offset,words);
         }
     public:
         bool publish(std::uint32_t value,std::span<const std::uint64_t> words,std::string& error){

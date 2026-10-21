@@ -1,7 +1,7 @@
 #ifndef VJ_CHECKED_CFG_DOMINANCE_HPP
 #define VJ_CHECKED_CFG_DOMINANCE_HPP
 
-#include "vj/component_execution_types.hpp"
+#include "vj/checked_cfg_topology.hpp"
 #include <algorithm>
 #include <array>
 #include <limits>
@@ -11,8 +11,11 @@ namespace vj::engine::cpp {
 // Call after structural admission. Compute reachable dominators with the
 // Lengauer-Tarjan algorithm, iterative DFS/path compression, and local IDs.
 // Unreachable bodies retain structural checking but cannot affect entry execution.
-[[nodiscard]] inline bool validate_cfg_dominance(const Function& function, std::string& error) {
+[[nodiscard]] inline bool validate_cfg_dominance(const Function& function, const CheckedCfgTopology& topology, std::string& error) {
     if (!function.body_materialized) return true;
+    if (!topology.matches(std::span<const CfgBlock>(function.blocks), function.entry_block)) {
+        error = "checked CFG dominance topology differs from its body"; return false;
+    }
     constexpr auto absent = std::numeric_limits<std::uint32_t>::max();
     const auto count = function.blocks.size();
     if (count >= absent || function.entry_block >= count) {
@@ -25,22 +28,6 @@ namespace vj::engine::cpp {
                     error = "checked CFG entry block cannot contain phi instructions";
                     return false;
                 }
-    std::vector<const CfgBlock*> blocks(count);
-    std::vector<std::array<std::uint32_t, 2>> successors(count, {absent, absent});
-    std::vector<std::vector<std::uint32_t>> predecessors(count);
-    for (const auto& block : function.blocks) blocks[block.id] = &block;
-    for (const auto& block : function.blocks) {
-        const auto& term = block.terminator;
-        if (term.kind == TerminatorKind::Branch || term.kind == TerminatorKind::Suspend ||
-            term.kind == TerminatorKind::ConditionalBranch) {
-            successors[block.id][0] = term.first_block;
-            predecessors[term.first_block].push_back(block.id);
-        }
-        if (term.kind == TerminatorKind::ConditionalBranch) {
-            successors[block.id][1] = term.second_block;
-            predecessors[term.second_block].push_back(block.id);
-        }
-    }
     std::vector<std::uint32_t> semi(count), label(count), parent(count, absent), ancestor(count, absent),
         bucket_head(count, absent), bucket_next(count, absent), idom(count, absent), vertex;
     vertex.reserve(count);
@@ -53,7 +40,7 @@ namespace vj::engine::cpp {
     while (!pending.empty()) {
         auto& frame = pending.back();
         if (frame.second == 2) { pending.pop_back(); continue; }
-        const auto next = successors[frame.first][frame.second++];
+        const auto next = topology.successors(frame.first)[frame.second++];
         if (next == absent || semi[next]) continue;
         parent[next] = frame.first; enter(next);
     }
@@ -74,7 +61,7 @@ namespace vj::engine::cpp {
     };
     for (std::size_t offset = vertex.size(); offset > 1; --offset) {
         const auto block = vertex[offset - 1];
-        for (const auto predecessor : predecessors[block]) {
+        for (const auto predecessor : topology.predecessors(block)) {
             if (!semi[predecessor]) continue;
             semi[block] = std::min(semi[block], semi[evaluate(predecessor)]);
         }
@@ -143,7 +130,7 @@ namespace vj::engine::cpp {
                 case Opcode::Phi:
                     for (const auto& input : op.incoming)
                         if (semi[input.predecessor] &&
-                            !available(input.value, input.predecessor, blocks[input.predecessor]->instructions.size()))
+                            !available(input.value, input.predecessor, function.blocks[topology.position(input.predecessor)].instructions.size()))
                             return reject();
                     break;
                 case Opcode::AddInt: case Opcode::SubtractInt: case Opcode::MultiplyInt:
@@ -169,12 +156,14 @@ namespace vj::engine::cpp {
                 case Opcode::BoolConstant: case Opcode::IntConstant: case Opcode::FloatConstant:
                 case Opcode::StringConstant:
                 case Opcode::FunctionId: case Opcode::HostFunctionId: case Opcode::LoadLocal:
-                case Opcode::LoadGlobal: case Opcode::ResumeValue: case Opcode::MakeClosure: break;
+                case Opcode::LoadGlobal: case Opcode::ResumeValue: case Opcode::MakeClosure:
+                case Opcode::RegisterCleanup: break;
                 default: return reject();
             }
         }
         const auto& term = block.terminator;
         if ((term.kind == TerminatorKind::ConditionalBranch || term.kind == TerminatorKind::Suspend ||
+             term.kind == TerminatorKind::Failure ||
              (term.kind == TerminatorKind::Return && function.result_type != ScalarType::Void)) &&
             !available(term.value, block.id, block.instructions.size())) return reject();
     }

@@ -1,0 +1,116 @@
+{
+  "schema": "vjblog-http-fixture-contracts/v1",
+  "source": "current producer approved workload fixtures",
+  "profiles": {
+    "public-read": {
+      "paths": [
+        "GET /health",
+        "GET /api/posts",
+        "GET /api/metadata"
+      ],
+      "dataset": "populated-response-contract-v2",
+      "concurrencies": [
+        1,
+        4
+      ],
+      "statusValidation": "exact fixture status per path (including expected 404)",
+      "persistenceValidation": "read-only fixture",
+      "responseContractSha256": [
+        "1d9e8f3712bc2d4210f32b016e415054b95710960fb0bc702769f818a32cdc32",
+        "295e1ebe8988ea4648ae10eeb958d9a3ef0311df1901268c914ec508089e071f",
+        "757d4991eae515641e30e1f75b974387bd81f3f76a8d8ff12de72729236b417b",
+        "80a717fa15758b9e342d111b7c460147cc086343c9d7321b6f94e09f45d8960c",
+        "b322e584aa8074f8b23bb896ce8f31fde7abbdad61d1a708e10a2c64515303fd",
+        "b6a5e49fb3ab3e2bdea5b4157f928f470d63d07b759514d7c29677a797cb8657",
+        "bd76f21fd0f536d025343e88022eca8b50c724c5c3941d05ed42a31a76a5cfc3",
+        "c080e2ba06922ab5a80aabed43042ee365a2ff01b0f1470eba763a08cfb88f32",
+        "c59556bf1aedcf832bafa8e63a4f62a5b578093fbc6c47b1a30721c0522e7ae8",
+        "dae90487564061b4eb93503c3fd4d874d3bff6c1256b6e559ed0818b16b5c5b4",
+        "eb8d9a7e5cca3e93b9b2ec3cf3b4b362b73e6910a201d6174169adb5ba5489e9",
+        "ef9ab11396692d5476da23ab97e5e9e58c61b4642c5dd494e58e20eaed134a15",
+        "01a1cf66f3b2744038c3195f6f72e60fd4536c154f779c83e4a63b97666f4a41",
+        "b3748121f757bcf94bf11f81c34ce0cf541e1afdefcec68624f8176cf96d2c89",
+        "d14337b421933e4cd590d2a0ca63dc14eea43986eb264e9262e0648316c1e7ed",
+        "29bf04e6767f930fefa24efe33759f8b1fdf979290c4a673329a6ab2589a98fb",
+        "6bb6319b4bf0bd6c15e77eaa48d7053d3884c01351b8ebe68a9760896bf86ec4",
+        "3577ad855146d70b35375b4d2fdee8c0e51a7ea64c0ec292978e63756a6c5a5d",
+        "170d219e4dc697eb3d5af3a2027e51ea6d9116a97740844c3c21ac07294b9f5a",
+        "57bed000c5640f544267ab61cf4373abe08cd9ff1c032c081191e6351a6a5cc4",
+        "90a6ad25681d71b9a6698d414910f39be5a6e03e3e6cfb220d8f40f5ce0e6ca5",
+        "2a23be64bb83fcf4d0e2888aaca49389cfdc8ad4693e55ba87386e6de069b5b4",
+        "7a65272294214ee686e1bed21d37983585853dd9246dfb0c586f059c35c5d8b4",
+        "4a8ba81feef79dc3f88f44aa1f9f978d1377eb14762198177326010c17224ec3",
+        "bc5dd9286e1f5adcf1b0a9eaff8048adcb8e3c97023d2288ceb4f68581d95092",
+        "a4b5b819016ea58f871078a3778cf5c3e5467fc51fbd5795c96efd278d348715",
+        "ad864a9350e0c5fbd0b5b38db42ede4edd304ca5e51bc8b18ef075713366c470",
+        "6ed8c400db031ffc89a41cfc55f6c7d1a62551a523dfc57b8b15c62a110c471a"
+      ]
+    },
+    "admin-read": {
+      "paths": [
+        "GET /api/v1/admin/posts/9001",
+        "GET /api/v1/admin/pages/9201",
+        "GET /api/v1/admin/categories",
+        "GET /api/v1/admin/tags",
+        "GET /api/v1/admin/settings"
+      ],
+      "dataset": "authenticated-admin-read-fixture-v1",
+      "concurrencies": [
+        1,
+        4
+      ],
+      "statusValidation": "every authenticated workload response is exactly 200",
+      "persistenceValidation": "read-only fixture",
+      "responseContractSha256": [
+        "ba36c18e42072a33621a9b9a16cb13c9b1614655b715cad83d650847140191dc",
+        "9ae59db9ba65bf8706098487ab943b0edcdb66d629ad10d06e75fabf4ee88c43"
+      ]
+    },
+    "category-edit": {
+      "paths": [
+        "PATCH /api/v1/admin/categories/:id"
+      ],
+      "dataset": "authenticated-category-edit-v1",
+      "concurrencies": [
+        1,
+        4
+      ],
+      "statusValidation": "every authenticated workload response is exactly 200",
+      "persistenceValidation": "exact per-client DB state before and after graceful shutdown",
+      "responseContractSha256": [
+        "7628481f73a7a019aefe75c4d709e2b544a7b92adcd172fb6df9455c58aabe0d",
+        "b271c017b108219b0cbc37280b8d26407ffef4ceefd23d7fe8e2365f3cad69df",
+        "389b6048121ab48aea2c60976ffec9493ac6c3e74c32d67242efed814fba268a",
+        "7b1c59e2f9e0fafc1ef2c3b4830af4872009907669e1af1b9ab005e1c1dfee8a",
+        "7fec9302e0c49823de3da5dcce25ab6f2da1efcd5340e727466174f4f8eed7ca",
+        "ae4689464c1d82f40cb2bf19a6175ee9ab217ff301e16c2cff062c271d4c2db9",
+        "46f97bd60b62d8df7497b483ec71dfa75703b54e003740e434ae52653d93a86b",
+        "ed81f942f62e92a84f7c340cb8fb8dc2d00eaacaa05884498fdad9d3664bc2ea"
+      ]
+    },
+    "post-edit": {
+      "paths": [
+        "PATCH /api/v1/admin/posts/:id"
+      ],
+      "dataset": "authenticated-post-edit-v1",
+      "concurrencies": [
+        1,
+        4
+      ],
+      "statusValidation": "every authenticated workload response is exactly 200",
+      "persistenceValidation": "exact per-client DB state before and after graceful shutdown",
+      "responseContractSha256": [
+        "0e6da473b8f97eaae704620d2ae48dc4df87ab48e630e3ca78a3652c0aa91e2a",
+        "465025fa962d5a37e38e7b2328b733fd114660301a7b5d54059081dc492253fa",
+        "504ea332483a5f5f35ed65e8d9104140ed17b9aa52f329e36879958147c225cb",
+        "b651d3c09589ef08ae514248a1f3299fc4cfa8c35a428114e41bc8dcee99b44f",
+        "1a7e2bd2a7167740acdfd2809532466905a609f9052ce34370c8ee617760ef41",
+        "8943d959cb3c529e7a6982bfe636a0106930a43333ff2dc41a757e550da313b9",
+        "bb5edbd1c1692de95d03150e6ac9253c8b6e5a1ebd1850dbe320db28f05c65b7",
+        "f27acfedf2775101cb399b99060f2aec99c6f6f651a055dfb92fcbbf406437cd",
+        "06ca9aec4768db579f3d39d9a26fa7d62e609fb122e94ea3178cc95e6c1396d0",
+        "5c25f9c8b4444d673405848a680cf6db69e35ac644643262174d306177bf39db"
+      ]
+    }
+  }
+}

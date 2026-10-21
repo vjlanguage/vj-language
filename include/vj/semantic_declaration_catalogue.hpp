@@ -8,10 +8,28 @@
 struct GenericContext;
 
 namespace vj::semantic {
+class CompilerHostDeclarationPublisher;
 
 // All pointers are borrowed from one admitted source and its symbol table.
 class SemanticDeclarationCatalogue {
 public:
+    SemanticDeclarationCatalogue()=default;
+    SemanticDeclarationCatalogue(const SemanticDeclarationCatalogue&)=delete;
+    SemanticDeclarationCatalogue& operator=(const SemanticDeclarationCatalogue&)=delete;
+    SemanticDeclarationCatalogue(SemanticDeclarationCatalogue&&)=delete;
+    SemanticDeclarationCatalogue& operator=(SemanticDeclarationCatalogue&&)=delete;
+    struct CompilerHostBinding {
+        const Symbol* symbol;
+        const Type* signature;
+        const char* source_owner;
+        const VJModule* definition_owner;
+        const VJModule* module;
+        const Scope* scope;
+        std::uint32_t identity, effects, flags, visibility, overload_index;
+    };
+    const std::unordered_map<std::uint32_t, CompilerHostBinding>& compiler_hosts() const {
+        return compiler_hosts_;
+    }
     enum class BodyCheckState { Unchecked, Checking, Complete, Failed };
     struct Entry {
         const ASTDecl* declaration;
@@ -78,6 +96,26 @@ public:
     const std::vector<Entry>& entries() const { return entries_; }
     void clear() { entries_.clear(); indices_.clear(); functions_.clear(); parameters_.clear(); }
 private:
+    friend class CompilerHostDeclarationPublisher;
+    bool publish_compiler_host(const Symbol* symbol) {
+        if (!symbol || !symbol->compiler_host_identity || !symbol->type || symbol->declaration)
+            return false;
+        const CompilerHostBinding record{symbol, symbol->type, symbol->module_path,
+            symbol->definition_owner, symbol->module,
+            symbol->declaring_scope,
+            symbol->compiler_host_identity, symbol->function_effects, symbol->flags,
+            static_cast<std::uint32_t>(symbol->visibility), symbol->overload_index};
+        const auto [entry, inserted] = compiler_hosts_.emplace(record.identity, record);
+        const auto& previous = entry->second;
+        return inserted || (previous.symbol == record.symbol && previous.signature == record.signature &&
+            previous.definition_owner == record.definition_owner && previous.module == record.module &&
+            previous.scope == record.scope &&
+            previous.source_owner == record.source_owner && previous.effects == record.effects &&
+            previous.flags == record.flags && previous.visibility == record.visibility &&
+            previous.overload_index == record.overload_index);
+    }
+    // Builtins and their types survive declaration reset in this analyzer.
+    std::unordered_map<std::uint32_t, CompilerHostBinding> compiler_hosts_;
     std::vector<Entry> entries_;
     std::unordered_map<const ASTTypeParam*, Type*> parameters_;
     std::unordered_map<const ASTDecl*, size_t> indices_;

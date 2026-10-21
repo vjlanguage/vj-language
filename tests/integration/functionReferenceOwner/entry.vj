@@ -1,0 +1,22 @@
+import io from "std.io"
+import { positiveQueryInteger } from "std.url"
+
+type Parser = func(string, int) -> int
+
+func makeParser() -> Parser {
+    return positiveQueryInteger
+}
+
+func main() -> int {
+    let parseValue = makeParser()
+    mut round = 0
+    while round < 80 {
+        if parseValue("42", 3) != 42 { return 1 }
+        if parseValue(" 19 ", 3) != 19 { return 2 }
+        if parseValue("-5", 7) != 7 { return 3 }
+        if parseValue("0", 9) != 9 { return 4 }
+        round = round + 1
+    }
+    io.print("FUNCTION_REFERENCE_OWNER_PASS")
+    return 0
+}

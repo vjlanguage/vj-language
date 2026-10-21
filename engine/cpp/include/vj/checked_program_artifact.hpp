@@ -1,8 +1,10 @@
+#include "vj/checked_artifact_format.hpp"
 #ifndef VJ_CPP_CHECKED_PROGRAM_ARTIFACT_HPP
 #define VJ_CPP_CHECKED_PROGRAM_ARTIFACT_HPP
 
 #include "vj/checked_program_tables_codec.hpp"
-#include "vj/checked_function_certificate.hpp"
+#include "vj/checked_storage_unit_capture.hpp"
+#include "vj/checked_storage_unit_catalog_codec.hpp"
 #include "vj/checked_component_program.hpp"
 #include "vj/checked_linked_program_codec.hpp"
 #include "vj/checked_source_program.hpp"
@@ -34,6 +36,7 @@ public:
         std::shared_ptr<const CheckedLinkedProgramMetadata> linked_metadata;
         std::shared_ptr<const ComponentNativeImage> native_image;
         bool aot_package = false;
+        Digest storage_generation{};
     };
     struct Limits {
         CheckedProgramTablesCodec::Limits tables;
@@ -99,14 +102,6 @@ private:
         }
         for (unsigned i = 0; i < width; ++i) value |= std::uint64_t(bytes[offset + i]) << (i * 8);
         return value;
-    }
-    static Digest package_generation_digest(std::span<const std::uint8_t> bytes) {
-        Digest digest{};
-        crypto_hash_sha256_state state{};
-        crypto_hash_sha256_init(&state);
-        crypto_hash_sha256_update(&state, bytes.data(), bytes.size());
-        crypto_hash_sha256_final(&state, digest.data());
-        return digest;
     }
     static std::optional<std::vector<std::uint8_t>> encode_native_image(
         const ComponentNativeImage& image, const CheckedProgramTablesCodec::Limits& limits,
@@ -251,242 +246,44 @@ private:
         return bytes;
     }
 
-    static std::optional<std::vector<std::uint8_t>> encode_package_sources(
-        const CheckedSourceProgram& program, const CheckedProgramTablesCodec::Limits& limits,
-        std::string& error) {
-        error.clear();
-        const auto sources = program.package_sources();
-        std::vector<std::uint8_t> bytes;
-        // VPO2 stores each package owner as an independently decodable table,
-        // transfer-fact, and function-certificate record. The old VPO3 compact
-        // index was sufficient for restoring one flattened image, but it made
-        // a multi-package artifact impossible to relink into a new closure.
-        // Persist the owner records at the artifact boundary instead.
-        append(bytes, 0x32504f56, 4); // VPO2: complete owner records
-        append(bytes, sources.empty() ? 1 : sources.size(), 4);
-        const auto append_owner = [&](const CheckedPackageId& identity,
-                                      const CheckedSourceProgram& owner) -> bool {
-            if (!owner.body_owner_complete()) {
-                error = "artifact package owner is not body-complete";
-                return false;
-            }
-            if (owner.lowering_context() && !owner.materialize_all_bodies_for_artifact(error)) return false;
-            bytes.insert(bytes.end(), identity.digest.begin(), identity.digest.end());
-            const auto tables = CheckedProgramTablesCodec::encode(
-                owner.owned_tables(), limits, error);
-            if (!tables) return false;
-            CheckedTypeTransferResult owner_transfer;
-            std::vector<Function> certified_functions;
-            if (owner.lowering_context()) {
-                CheckedAggregateLayoutPlan owner_layouts;
-                const auto certified = admit_program_functions(owner.owned_tables(), error,
-                    &owner_transfer, &owner_layouts);
-                if (!certified) return false;
-                certified_functions = *certified;
-            } else {
-                owner_transfer = owner.admitted_types();
-                const auto admitted = owner.admitted_functions();
-                certified_functions.assign(admitted.begin(), admitted.end());
-                if (certified_functions.empty()) {
-                    const auto certified = admit_program_functions(owner.owned_tables(), error,
-                        &owner_transfer);
-                    if (!certified) return false;
-                    certified_functions = *certified;
-                }
-            }
-            const auto transfer = encode_transfer(owner_transfer, limits, error);
-            if (!transfer) return false;
-            const auto functions = CheckedFunctionCertificateCodec::encode(
-                certified_functions, limits, error);
-            if (!functions) return false;
-            const auto record_begin = bytes.size();
-            append(bytes, tables->size(), 8);
-            append(bytes, transfer->size(), 8);
-            append(bytes, functions->size(), 8);
-            bytes.insert(bytes.end(), tables->begin(), tables->end());
-            bytes.insert(bytes.end(), transfer->begin(), transfer->end());
-            bytes.insert(bytes.end(), functions->begin(), functions->end());
-            const auto generation = package_generation_digest(std::span<const std::uint8_t>(
-                bytes.data() + record_begin, bytes.size() - record_begin));
-            bytes.insert(bytes.begin() + static_cast<std::ptrdiff_t>(record_begin),
-                generation.begin(), generation.end());
-            if (bytes.size() > limits.bytes) {
-                error = "artifact package owner section exceeds its byte limit";
-                return false;
-            }
-            return true;
-        };
-        if (sources.empty()) {
-            auto identity = program.linked_metadata() && program.linked_metadata()->single_package()
-                ? *program.linked_metadata()->single_package() : CheckedPackageId{};
-            if (identity == CheckedPackageId{}) {
-                const auto tables = CheckedProgramTablesCodec::encode(program.owned_tables(), limits, error);
-                if (!tables) return std::nullopt;
-                identity = CheckedLinkedProgramCodec::package_id(*tables);
-            }
-            if (!append_owner(identity, program)) return std::nullopt;
-        } else {
-            for (const auto& source : sources)
-                if (!source.program || !append_owner(source.identity, *source.program)) return std::nullopt;
-        }
-        return bytes;
+    static Digest storage_generation_digest(std::span<const std::uint8_t> catalog) {
+        crypto_hash_sha256_state state{}; crypto_hash_sha256_init(&state);
+        constexpr char domain[] = "VJ complete construction catalog v1";
+        crypto_hash_sha256_update(&state, reinterpret_cast<const unsigned char*>(domain), sizeof(domain));
+        crypto_hash_sha256_update(&state, catalog.data(), catalog.size());
+        Digest digest{}; crypto_hash_sha256_final(&state, digest.data()); return digest;
     }
-
-    static std::optional<std::vector<CheckedSourceProgram::PackageSource>> decode_package_sources(
-        std::span<const std::uint8_t> bytes, const CheckedProgramTablesCodec::Limits& limits,
-        std::string& error) {
-        error.clear();
-        if (bytes.size() < 8 || (read(bytes, 0, 4) != 0x31504f56 &&
-            read(bytes, 0, 4) != 0x32504f56)) {
-            error = "artifact package owner section header is invalid";
-            return std::nullopt;
+    static bool same_linked_layout(const CheckedLinkedProgramMetadata& actual,
+        const CheckedLinkedProgramMetadata& expected) {
+        if (actual.packages() != expected.packages() || actual.body_order() != expected.body_order() ||
+            actual.primary_package() != expected.primary_package() ||
+            actual.primary_function_count() != expected.primary_function_count() ||
+            actual.exports().size() != expected.exports().size() ||
+            actual.module_owners().size()!=expected.module_owners().size() ||
+            actual.relocations().size() != expected.relocations().size()) return false;
+        if (bool(actual.module_initialization())!=bool(expected.module_initialization())) return false;
+        if (const auto& binding=actual.module_initialization()) {
+            const auto& other=*expected.module_initialization();
+            if (binding->entry()!=other.entry() || binding->root()!=other.root() ||
+                binding->graph().modules()!=other.graph().modules()) return false;
         }
-        const auto count = read(bytes, 4, 4);
-        if (!count || count > 1024) {
-            error = "artifact package owner count is invalid";
-            return std::nullopt;
+        for (const auto& owner:actual.module_owners()) {
+            const auto* other=expected.module_owner(owner.identity);
+            if (!other || *other!=owner) return false;
         }
-        const bool has_generation_digest = read(bytes, 0, 4) == 0x32504f56;
-        std::vector<CheckedSourceProgram::PackageSource> result;
-        result.reserve(static_cast<std::size_t>(count));
-        std::size_t offset = 8;
-        for (std::uint64_t index = 0; index < count; ++index) {
-            const std::size_t owner_header_bytes = 32 + (has_generation_digest ? 32 : 0) + 24;
-            if (bytes.size() - offset < owner_header_bytes) {
-                error = "artifact package owner header is truncated";
-                return std::nullopt;
-            }
-            CheckedPackageId identity;
-            std::copy_n(bytes.begin() + offset, identity.digest.size(), identity.digest.begin());
-            offset += identity.digest.size();
-            std::array<std::uint8_t, 32> generation_digest{};
-            if (has_generation_digest) {
-                std::copy_n(bytes.begin() + offset, generation_digest.size(), generation_digest.begin());
-                offset += generation_digest.size();
-            }
-            const auto record_begin = offset;
-            const auto tables_size = read(bytes, offset, 8); offset += 8;
-            const auto transfer_size = read(bytes, offset, 8); offset += 8;
-            const auto functions_size = read(bytes, offset, 8); offset += 8;
-            if (tables_size > limits.bytes || transfer_size > limits.bytes || functions_size > limits.bytes ||
-                tables_size > bytes.size() - offset ||
-                transfer_size > bytes.size() - offset - tables_size ||
-                functions_size > bytes.size() - offset - tables_size - transfer_size) {
-                error = "artifact package owner section is truncated or oversized";
-                return std::nullopt;
-            }
-            auto tables = CheckedProgramTablesCodec::decode(
-                bytes.subspan(offset, static_cast<std::size_t>(tables_size)), limits, error);
-            if (!tables) return std::nullopt;
-            offset += static_cast<std::size_t>(tables_size);
-            auto transfer = decode_transfer(
-                bytes.subspan(offset, static_cast<std::size_t>(transfer_size)), limits, error);
-            if (!transfer) return std::nullopt;
-            offset += static_cast<std::size_t>(transfer_size);
-            auto functions = CheckedFunctionCertificateCodec::decode(
-                bytes.subspan(offset, static_cast<std::size_t>(functions_size)), limits, error);
-            if (!functions) return std::nullopt;
-            offset += static_cast<std::size_t>(functions_size);
-            if (has_generation_digest) {
-                const auto actual = package_generation_digest(bytes.subspan(record_begin,
-                    offset - record_begin));
-                if (actual != generation_digest) {
-                    error = "artifact package owner generation digest differs from its record";
-                    return std::nullopt;
-                }
-            }
-            auto owner = CheckedSourceProgram::publish_tables(std::move(*tables), error,
-                nullptr, CheckedSourceProgram::PublicationTier::Baseline,
-                &*transfer, &*functions);
-            if (!owner) return std::nullopt;
-            result.push_back({identity, generation_digest, std::move(owner)});
+        for (const auto& item : actual.exports())
+            if (expected.find_export(item.module_context, item.link_name, item.overload) != item.target) return false;
+        std::unordered_map<CheckedRelocationKey, const CheckedFunctionRelocation*, CheckedRelocationKeyHash> rows;
+        for (const auto& row : expected.relocations()) rows.emplace(CheckedRelocationKey{row.caller, row.caller_instruction}, &row);
+        for (const auto& row : actual.relocations()) {
+            const auto found = rows.find({row.caller, row.caller_instruction});
+            if (found == rows.end()) return false;
+            const auto& other = *found->second;
+            if (row.target != other.target || row.signature_word != other.signature_word ||
+                row.argument_count != other.argument_count || row.asynchronous != other.asynchronous || row.kind != other.kind)
+                return false;
         }
-        if (offset != bytes.size()) {
-            error = "artifact package owner section has trailing bytes";
-            return std::nullopt;
-        }
-        return result;
-    }
-
-    // VPO2 and VPO3 owners are authenticated by the artifact digest and by
-    // the linked program's single final certificate pass. Restore only
-    // identities here; the component later creates package views over the
-    // flattened linked body table. VPO1 continues through the compatibility
-    // decoder above because it has no generation digest boundary.
-    static std::optional<std::vector<CheckedPackageId>> decode_package_source_identities(
-        std::span<const std::uint8_t> bytes, const CheckedProgramTablesCodec::Limits& limits,
-        std::string& error, bool verify_generation_digest = true) {
-        error.clear();
-        if (bytes.size() < 8 || (read(bytes, 0, 4) != 0x32504f56 &&
-            read(bytes, 0, 4) != 0x33504f56)) return std::nullopt;
-        const auto count = read(bytes, 4, 4);
-        if (!count || count > 1024) {
-            error = "artifact package owner count is invalid";
-            return std::nullopt;
-        }
-        if (read(bytes, 0, 4) == 0x33504f56) {
-            constexpr std::size_t compact_record_bytes = 36;
-            if (bytes.size() - 8 != static_cast<std::size_t>(count) * compact_record_bytes) {
-                error = "artifact compact package owner index has invalid size";
-                return std::nullopt;
-            }
-            std::vector<CheckedPackageId> result;
-            result.reserve(static_cast<std::size_t>(count));
-            std::size_t offset = 8;
-            for (std::uint64_t index = 0; index < count; ++index) {
-                CheckedPackageId identity;
-                std::copy_n(bytes.begin() + offset, identity.digest.size(), identity.digest.begin());
-                offset += identity.digest.size();
-                if (read(bytes, offset, 4) > limits.functions) {
-                    error = "artifact compact package owner function count is invalid";
-                    return std::nullopt;
-                }
-                offset += 4;
-                result.push_back(identity);
-            }
-            return result;
-        }
-        std::vector<CheckedPackageId> result;
-        result.reserve(static_cast<std::size_t>(count));
-        std::size_t offset = 8;
-        for (std::uint64_t index = 0; index < count; ++index) {
-            if (bytes.size() - offset < 32 + 32 + 24) {
-                error = "artifact package owner header is truncated";
-                return std::nullopt;
-            }
-            CheckedPackageId identity;
-            std::copy_n(bytes.begin() + offset, identity.digest.size(), identity.digest.begin());
-            offset += identity.digest.size();
-            std::array<std::uint8_t, 32> generation_digest{};
-            std::copy_n(bytes.begin() + offset, generation_digest.size(), generation_digest.begin());
-            offset += generation_digest.size();
-            const auto record_begin = offset;
-            const auto tables_size = read(bytes, offset, 8); offset += 8;
-            const auto transfer_size = read(bytes, offset, 8); offset += 8;
-            const auto functions_size = read(bytes, offset, 8); offset += 8;
-            if (tables_size > limits.bytes || transfer_size > limits.bytes || functions_size > limits.bytes ||
-                tables_size > bytes.size() - offset ||
-                transfer_size > bytes.size() - offset - tables_size ||
-                functions_size > bytes.size() - offset - tables_size - transfer_size) {
-                error = "artifact package owner section is truncated or oversized";
-                return std::nullopt;
-            }
-            if (verify_generation_digest) {
-                const auto record_size = static_cast<std::size_t>(24 + tables_size + transfer_size + functions_size);
-                const auto actual = package_generation_digest(bytes.subspan(record_begin, record_size));
-                if (actual != generation_digest) {
-                    error = "artifact package owner generation digest differs from its record";
-                    return std::nullopt;
-                }
-            }
-            offset += static_cast<std::size_t>(tables_size + transfer_size + functions_size);
-            result.push_back(identity);
-        }
-        if (offset != bytes.size()) {
-            error = "artifact package owner section has trailing bytes";
-            return std::nullopt;
-        }
-        return result;
+        return true;
     }
     static std::optional<CheckedTypeTransferResult> decode_transfer(
         std::span<const std::uint8_t> bytes,
@@ -606,90 +403,6 @@ private:
         }
         return result;
     }
-    static std::optional<std::vector<std::uint8_t>> encode_frames(
-        const CheckedSourceProgram& program, const CheckedProgramTablesCodec::Limits& limits,
-        std::string& error) {
-        const auto baseline = program.build_frame_baseline();
-        if (!baseline || baseline->type_words.size() != baseline->shared_locals.size() ||
-            baseline->type_words.size() > limits.functions) {
-            error = "checked execution image frame baseline has invalid function count";
-            return std::nullopt;
-        }
-        std::vector<std::uint8_t> bytes;
-        append(bytes, 0x314d5246, 4); // FRM1
-        append(bytes, baseline->type_words.size(), 4);
-        for (std::size_t index = 0; index < baseline->type_words.size(); ++index) {
-            const auto& words = baseline->type_words[index];
-            const auto& shared = baseline->shared_locals[index];
-            if (words.size() > limits.rows || shared.size() > limits.locals) {
-                error = "checked execution image frame baseline exceeds limits";
-                return std::nullopt;
-            }
-            append(bytes, words.size(), 4);
-            for (const auto word : words) append(bytes, word, 4);
-            append(bytes, shared.size(), 4);
-            bytes.insert(bytes.end(), shared.begin(), shared.end());
-        }
-        if (bytes.size() > limits.bytes) {
-            error = "checked execution image frame baseline exceeds byte limit";
-            return std::nullopt;
-        }
-        return bytes;
-    }
-    static std::optional<CheckedSourceProgram::FrameBaseline> decode_frames(
-        std::span<const std::uint8_t> bytes, const CheckedProgramTablesCodec::Limits& limits,
-        std::string& error) {
-        error.clear();
-        if (bytes.size() < 8 || bytes.size() > limits.bytes || read(bytes, 0, 4) != 0x314d5246) {
-            error = "checked execution image frame baseline header is invalid";
-            return std::nullopt;
-        }
-        const auto functions = read(bytes, 4, 4);
-        if (functions > limits.functions) {
-            error = "checked execution image frame baseline exceeds function limit";
-            return std::nullopt;
-        }
-        CheckedSourceProgram::FrameBaseline result;
-        result.type_words.resize(functions);
-        result.shared_locals.resize(functions);
-        std::size_t offset = 8;
-        for (std::uint64_t index = 0; index < functions; ++index) {
-            if (offset > bytes.size() || bytes.size() - offset < 4) {
-                error = "checked execution image frame baseline is truncated";
-                return std::nullopt;
-            }
-            const auto words = read(bytes, offset, 4); offset += 4;
-            if (words > limits.rows || words > (bytes.size() - offset) / 4) {
-                error = "checked execution image frame baseline words exceed limits";
-                return std::nullopt;
-            }
-            result.type_words[index].resize(words);
-            for (auto& word : result.type_words[index]) {
-                word = static_cast<std::uint32_t>(read(bytes, offset, 4)); offset += 4;
-            }
-            if (offset > bytes.size() || bytes.size() - offset < 4) {
-                error = "checked execution image frame baseline flags are truncated";
-                return std::nullopt;
-            }
-            const auto shared = read(bytes, offset, 4); offset += 4;
-            if (shared > limits.locals || shared > bytes.size() - offset) {
-                error = "checked execution image frame baseline flags exceed limits";
-                return std::nullopt;
-            }
-            result.shared_locals[index].assign(bytes.begin() + offset, bytes.begin() + offset + shared);
-            if (std::any_of(result.shared_locals[index].begin(), result.shared_locals[index].end(),
-                    [](std::uint8_t value) { return value > 1; })) {
-                error = "checked execution image frame baseline contains an invalid shared-local flag";
-                return std::nullopt;
-            }
-            offset += shared;
-        }
-        if (offset != bytes.size()) {
-            error = "checked execution image frame baseline contains trailing bytes";
-            return std::nullopt;
-        }
-        return result;
-    }
     static std::optional<std::vector<std::uint8_t>> encode_execution_image(
         const CheckedComponentProgram& component, const CheckedProgramTablesCodec::Limits& limits,
         std::string& error, bool materialize_all = false) {
@@ -708,12 +421,12 @@ private:
             return std::nullopt;
         }
         std::vector<std::uint8_t> bytes;
-        append(bytes, 0x31495845, 4); // EXI1
+        append(bytes, 0x32495845, 4); // EXI2
         append(bytes, image->operations.size(), 4);
         append(bytes, image->call_sites.size(), 4);
         for (const auto& site : image->call_sites) {
             append(bytes, site.kind, 1); append(bytes, site.continuation_fusion_candidate ? 1 : 0, 1);
-            append(bytes, site.native_activation_candidate ? 1 : 0, 1); append(bytes, 0, 1);
+            append(bytes, 0, 2); // Native capability is generation-owned, not serialized.
             append(bytes, site.caller, 4); append(bytes, site.instruction, 4);
             append(bytes, site.target, 4); append(bytes, site.function_value, 4);
             append(bytes, site.signature, 4); append(bytes, site.receiver, 4);
@@ -802,9 +515,9 @@ private:
     }
     static std::optional<CheckedSourceProgram::ExecutionImage> decode_execution_image(
         std::span<const std::uint8_t> bytes, const CheckedProgramTablesCodec::Limits& limits,
-        std::string& error, bool has_blocks = false) {
+        std::string& error) {
         error.clear();
-        if (bytes.size() < 8 || bytes.size() > limits.bytes || read(bytes, 0, 4) != 0x31495845) {
+        if (bytes.size() < 8 || bytes.size() > limits.bytes || read(bytes, 0, 4) != 0x32495845) {
             error = "checked execution image metadata header is invalid";
             return std::nullopt;
         }
@@ -840,9 +553,9 @@ private:
             CheckedSourceProgram::ExecutionImage::CallSite site;
             site.kind = static_cast<std::uint8_t>(read(bytes, offset, 1)); offset += 1;
             const auto continuation = read(bytes, offset, 1); offset += 1;
-            const auto native = read(bytes, offset, 1); offset += 1; offset += 1;
-            if (site.kind > 2 || continuation > 1 || native > 1) { error = "checked execution image call-site flags are invalid"; return std::nullopt; }
-            site.continuation_fusion_candidate = continuation != 0; site.native_activation_candidate = native != 0;
+            const auto reserved = read(bytes, offset, 2); offset += 2;
+            if (site.kind > 2 || continuation > 1 || reserved != 0) { error = "checked execution image call-site flags are invalid"; return std::nullopt; }
+            site.continuation_fusion_candidate = continuation != 0;
             site.caller = static_cast<std::uint32_t>(read(bytes, offset, 4)); offset += 4;
             site.instruction = static_cast<std::uint32_t>(read(bytes, offset, 4)); offset += 4;
             site.target = static_cast<std::uint32_t>(read(bytes, offset, 4)); offset += 4;
@@ -896,7 +609,7 @@ private:
                 binding = static_cast<std::uint32_t>(read(bytes, offset, 4)); offset += 4;
             }
             result.frames.push_back(std::move(frame));
-            if (has_blocks) {
+            {
                 if (!require(4)) { error = "checked execution image block count is truncated"; return std::nullopt; }
                 const auto block_count = read(bytes, offset, 4); offset += 4;
                 if (block_count > limits.rows) { error = "checked execution image block count exceeds limits"; return std::nullopt; }
@@ -961,6 +674,10 @@ private:
                 CheckedSourceProgram::ExecutionImage::NativeInstruction instruction;
                 instruction.kind = static_cast<CheckedSourceProgram::ExecutionImage::NativeInstruction::Kind>(read(bytes, offset, 1)); offset += 1;
                 instruction.binary = static_cast<CheckedSourceProgram::ExecutionImage::NativeInstruction::Binary>(read(bytes, offset, 1)); offset += 1; offset += 2;
+                if (!instruction.valid_tags()) {
+                    error = "execution image native instruction kind is invalid";
+                    return std::nullopt;
+                }
                 instruction.result = static_cast<std::uint32_t>(read(bytes, offset, 4)); offset += 4;
                 instruction.left = static_cast<std::uint32_t>(read(bytes, offset, 4)); offset += 4;
                 instruction.right = static_cast<std::uint32_t>(read(bytes, offset, 4)); offset += 4;
@@ -990,12 +707,59 @@ public:
             return std::nullopt;
         }
         if (!component.materialize_all_bodies_for_artifact(error)) return std::nullopt;
+        auto units = CheckedStorageUnitCapture::capture(component, limits.tables, error);
+        if (!units) return {};
+        const auto primary = component.primary_package_unit()
+            ? std::optional{component.primary_package_unit()->identity()} : std::nullopt;
+        std::optional<CheckedSourceProgram::ExecutionOrder> execution_order;
+        if (const auto& closure=component.linked_program()) {
+            const auto entry=closure->function_identity(program.entry_function());
+            if (!entry) {error="artifact construction lacks its logical execution entry";return {};}
+            execution_order=CheckedSourceProgram::ExecutionOrder{*entry,{}};
+            for (const auto row:program.initializers_snapshot()) {
+                const auto id=closure->function_identity(row);
+                if (!id) {error="artifact construction lacks its logical initializer owner";return {};}
+                execution_order->initializers.push_back(*id);
+            }
+        }
+        auto canonical = CheckedStorageUnit::link(*units, error, primary,
+            execution_order ? &*execution_order : nullptr,
+            program.module_initialization()?&program.module_initialization()->graph():nullptr,
+            program.module_initialization()?&program.module_initialization()->root():nullptr);
+        if (!canonical) return {};
+        auto canonical_wire = CheckedProgramTablesCodec::encode(canonical->owned_tables(), limits.tables, error);
+        auto execution_wire = CheckedProgramTablesCodec::encode(program.owned_tables(), limits.tables, error);
+        if (!canonical_wire || !execution_wire) return {};
+        bool optimized_generation = false;
+        auto derived_layout = canonical->linked_metadata();
+        if (*canonical_wire != *execution_wire) {
+            if (!program.storage_unit_catalog()) {
+                if (native_image) {
+                    error = "native image publication requires the canonical checked layout"; return {};
+                }
+                auto normalized = CheckedComponentProgram::freeze(canonical, 16 * 1024 * 1024, error);
+                if (!normalized) return {};
+                return encode(*normalized, entry_source_path, producer, limits, error, aot_package, nullptr);
+            }
+            auto optimized = canonical->republish_optimized(error);
+            if (!optimized) return {};
+            auto optimized_wire = CheckedProgramTablesCodec::encode(optimized->owned_tables(), limits.tables, error);
+            if (!optimized_wire) return {};
+            if (*optimized_wire != *execution_wire) {
+                error = "checked artifact execution tables differ from their complete-unit derivation"; return {};
+            }
+            optimized_generation = true;
+            derived_layout = optimized->linked_metadata();
+        }
         // Materialize the authenticated execution image before taking the
-        // table, transfer, and function certificates. Lazy source publication
+        // canonical tables and type facts. Lazy source publication
         // may still hold provisional declarations; encoding certificates
         // first would snapshot those dimensions and then disagree with the
         // body-owned frame/CFG published by image construction.
-        auto execution_payload = encode_execution_image(component, limits.tables, error, aot_package);
+        // Explicit artifact publication is canonical, independent of which
+        // function plans prior execution or native emission happened to demand.
+        // Ordinary source startup retains its lazy plan construction boundary.
+        auto execution_payload = encode_execution_image(component, limits.tables, error, true);
         if (!execution_payload) return std::nullopt;
         auto tables_payload = CheckedProgramTablesCodec::encode(program.owned_tables(), limits.tables, error);
         if (!tables_payload) return std::nullopt;
@@ -1010,9 +774,6 @@ public:
         if (!certified_functions) return std::nullopt;
         auto transfer_payload = encode_transfer(artifact_transfer, limits.tables, error);
         if (!transfer_payload) return std::nullopt;
-        auto function_payload = CheckedFunctionCertificateCodec::encode(
-            *certified_functions, limits.tables, error);
-        if (!function_payload) return std::nullopt;
         auto layout_payload = encode_layouts(program, limits.tables, error);
         if (!layout_payload) return std::nullopt;
         // The package identity is a published semantic identity, not a
@@ -1025,96 +786,49 @@ public:
             package = *linked->single_package();
         auto linked_payload = CheckedLinkedProgramCodec::encode_local(component, package, error);
         if (!linked_payload) return std::nullopt;
-        auto package_sources_payload = encode_package_sources(program, limits.tables, error);
-        if (!package_sources_payload) return std::nullopt;
+        auto projection = CheckedLinkedProgramCodec::decode(*linked_payload, error,{},canonical->module_initialization());
+        if (!projection || !derived_layout || !same_linked_layout(**projection, *derived_layout)) {
+            error = "checked artifact metadata differs from its complete-unit derivation"; return {};
+        }
+        auto storage_sources_payload = CheckedStorageUnitCatalogCodec::encode(
+            *units, optimized_generation, limits.tables, error, derived_layout->primary_package(),
+            execution_order ? &*execution_order : nullptr,program.module_initialization().get());
+        if (!storage_sources_payload) return std::nullopt;
         std::optional<std::vector<std::uint8_t>> native_payload;
         if (native_image) {
             native_payload = encode_native_image(*native_image, limits.tables, error);
             if (!native_payload) return std::nullopt;
         }
         std::vector<std::uint8_t> payload;
-        payload.reserve(72 + tables_payload->size() + transfer_payload->size() + function_payload->size() +
+        payload.reserve(72 + tables_payload->size() + transfer_payload->size() +
             layout_payload->size() + execution_payload->size() + linked_payload->size() +
-            package_sources_payload->size() +
+            storage_sources_payload->size() +
             (native_payload ? native_payload->size() : 0));
         append(payload, tables_payload->size(), 8);
         append(payload, transfer_payload->size(), 8);
-        append(payload, function_payload->size(), 8);
+        append(payload, 0, 8); // Reserved: functions come from canonical checked CFG.
         append(payload, layout_payload->size(), 8);
         append(payload, 0, 8); // Frame ranges are part of the execution image.
         append(payload, execution_payload->size(), 8);
         append(payload, native_payload ? native_payload->size() : 0, 8); // Native image section for AOT packages.
         append(payload, linked_payload->size(), 8);
-        append(payload, package_sources_payload->size(), 8);
+        append(payload, storage_sources_payload->size(), 8);
         payload.insert(payload.end(), tables_payload->begin(), tables_payload->end());
         payload.insert(payload.end(), transfer_payload->begin(), transfer_payload->end());
-        payload.insert(payload.end(), function_payload->begin(), function_payload->end());
         payload.insert(payload.end(), layout_payload->begin(), layout_payload->end());
         payload.insert(payload.end(), execution_payload->begin(), execution_payload->end());
         if (native_payload) payload.insert(payload.end(), native_payload->begin(), native_payload->end());
         payload.insert(payload.end(), linked_payload->begin(), linked_payload->end());
-        payload.insert(payload.end(), package_sources_payload->begin(), package_sources_payload->end());
+        payload.insert(payload.end(), storage_sources_payload->begin(), storage_sources_payload->end());
         if (entry_source_path.size() > SIZE_MAX - header_bytes ||
             payload.size() > SIZE_MAX - header_bytes - entry_source_path.size()) {
             error = "checked execution image exceeds addressable size"; return std::nullopt;
         }
         std::vector<std::uint8_t> bytes;
         bytes.reserve(header_bytes + entry_source_path.size() + payload.size());
-        append(bytes, 0x50434a56, 4);
-        append(bytes, 13, 4);
+        append(bytes, vj::checked_artifact_format::magic, 4);
+        append(bytes, vj::checked_artifact_format::version, 4);
         append(bytes, aot_package ? 1 : 0, 4);
-        append(bytes, entry_source_path.size(), 4);
-        append(bytes, payload.size(), 8);
-        bytes.insert(bytes.end(), producer.begin(), producer.end());
-        bytes.resize(header_bytes, 0);
-        bytes.insert(bytes.end(), entry_source_path.begin(), entry_source_path.end());
-        bytes.insert(bytes.end(), payload.begin(), payload.end());
-        const auto digest = content_digest(bytes);
-        std::copy(digest.begin(), digest.end(), bytes.begin() + 56);
-        return bytes;
-    }
-    [[nodiscard]] static std::optional<std::vector<std::uint8_t>> encode(
-        const CheckedSourceProgram& program, std::string_view entry_source_path,
-        const Digest& producer, const Limits& limits, std::string& error,
-        bool aot_package = false) {
-        error.clear();
-        if (!program.execution_admitted() || !program.product_entry_admitted() ||
-            !valid_path(entry_source_path, limits)) {
-            error = "checked artifact requires an admitted product and valid source path";
-            return std::nullopt;
-        }
-        auto tables_payload = CheckedProgramTablesCodec::encode(program.owned_tables(), limits.tables, error);
-        if (!tables_payload) return std::nullopt;
-        auto transfer_payload = encode_transfer(program.admitted_types(), limits.tables, error);
-        if (!transfer_payload) return std::nullopt;
-        auto function_payload = CheckedFunctionCertificateCodec::encode(
-            program.admitted_functions(), limits.tables, error);
-        if (!function_payload) return std::nullopt;
-        auto layout_payload = encode_layouts(program, limits.tables, error);
-        if (!layout_payload) return std::nullopt;
-        auto frame_payload = encode_frames(program, limits.tables, error);
-        if (!frame_payload) return std::nullopt;
-        std::vector<std::uint8_t> payload;
-        payload.reserve(40 + tables_payload->size() + transfer_payload->size() + function_payload->size() + layout_payload->size() + frame_payload->size());
-        append(payload, tables_payload->size(), 8);
-        append(payload, transfer_payload->size(), 8);
-        append(payload, function_payload->size(), 8);
-        append(payload, layout_payload->size(), 8);
-        append(payload, frame_payload->size(), 8);
-        payload.insert(payload.end(), tables_payload->begin(), tables_payload->end());
-        payload.insert(payload.end(), transfer_payload->begin(), transfer_payload->end());
-        payload.insert(payload.end(), function_payload->begin(), function_payload->end());
-        payload.insert(payload.end(), layout_payload->begin(), layout_payload->end());
-        payload.insert(payload.end(), frame_payload->begin(), frame_payload->end());
-        if (entry_source_path.size() > SIZE_MAX - header_bytes ||
-            payload.size() > SIZE_MAX - header_bytes - entry_source_path.size()) {
-            error = "checked artifact exceeds addressable size"; return std::nullopt;
-        }
-        std::vector<std::uint8_t> bytes;
-        bytes.reserve(header_bytes + entry_source_path.size() + payload.size());
-        append(bytes, 0x50434a56, 4); // VJCP
-        append(bytes, aot_package ? 11 : 5, 4);
-        append(bytes, aot_package ? 1 : 0, 4); // Authenticated package mode.
         append(bytes, entry_source_path.size(), 4);
         append(bytes, payload.size(), 8);
         bytes.insert(bytes.end(), producer.begin(), producer.end());
@@ -1129,29 +843,20 @@ public:
         std::span<const std::uint8_t> bytes, const Digest& expected_producer,
         const Limits& limits, std::string& error,
         VjCppStartupTraceEventFn trace = nullptr, void* trace_context = nullptr,
-        const Digest* precomputed_digest = nullptr,
-        bool restore_package_owners = false) {
+        const Digest* precomputed_digest = nullptr) {
         error.clear();
         const auto reject = [&](const char* reason) -> std::optional<Loaded> {
             error = reason; return std::nullopt;
         };
-        if (bytes.size() < header_bytes || read(bytes, 0, 4) != 0x50434a56 ||
-            (read(bytes, 4, 4) != 1 && read(bytes, 4, 4) != 2 && read(bytes, 4, 4) != 3 && read(bytes, 4, 4) != 4 && read(bytes, 4, 4) != 5 && read(bytes, 4, 4) != 6 && read(bytes, 4, 4) != 7 && read(bytes, 4, 4) != 8 && read(bytes, 4, 4) != 9 && read(bytes, 4, 4) != 10 && read(bytes, 4, 4) != 11 && read(bytes, 4, 4) != 12 && read(bytes, 4, 4) != 13) || (read(bytes, 8, 4) & ~std::uint64_t{1}) != 0)
+        if (bytes.size() < header_bytes || read(bytes, 0, 4) != vj::checked_artifact_format::magic ||
+            read(bytes, 4, 4) != vj::checked_artifact_format::version || (read(bytes, 8, 4) & ~std::uint64_t{1}) != 0)
             return reject("invalid checked artifact header or version");
         const auto path_size = read(bytes, 12, 4);
         const auto payload_size = read(bytes, 16, 8);
-        const auto version = read(bytes, 4, 4);
         const bool aot_package = (read(bytes, 8, 4) & 1U) != 0;
-        // Version 12 native images are valid for both ordinary checked
-        // packages and AOT packages.  AOT changes tier publication policy;
-        // it does not change whether the package may carry reusable native
-        // code.  Keeping the image in the ordinary package removes the
-        // startup-time baseline recompilation that otherwise defeats the
-        // published package boundary.
         const auto body_size = bytes.size() - header_bytes;
         if (!path_size || path_size > limits.source_path_bytes || path_size > body_size ||
-            payload_size != body_size - path_size ||
-            (version == 1 && payload_size > limits.tables.bytes))
+            payload_size != body_size - path_size)
             return reject("invalid or oversized checked artifact sections");
         if (!std::equal(expected_producer.begin(), expected_producer.end(), bytes.begin() + 24))
             return reject("checked artifact producer is incompatible with this executable");
@@ -1162,188 +867,107 @@ public:
         integrity_timer.finish();
         const std::string_view path(reinterpret_cast<const char*>(bytes.data() + header_bytes), path_size);
         if (!valid_path(path, limits)) return reject("invalid checked artifact source path");
-        auto payload = bytes.subspan(header_bytes + path_size);
-        std::optional<CheckedTypeTransferResult> precomputed_types;
-        std::optional<std::vector<Function>> precomputed_functions;
-        std::shared_ptr<const std::vector<ValueLayout>> precomputed_layouts;
-        std::shared_ptr<const CheckedSourceProgram::FrameBaseline> precomputed_frames;
-        std::shared_ptr<const CheckedSourceProgram::ExecutionImage> precomputed_execution_image;
-        std::shared_ptr<const CheckedLinkedProgramMetadata> linked_metadata;
-        std::shared_ptr<const std::vector<CheckedSourceProgram::PackageSource>> package_sources;
-        std::optional<std::vector<CheckedPackageId>> package_owner_ids;
-        std::shared_ptr<const ComponentNativeImage> native_image;
-        if (version == 2) {
-            if (payload.size() < 8) return reject("checked execution image has no table section");
-            const auto tables_size = read(payload, 0, 8);
-            if (tables_size > limits.tables.bytes || tables_size > payload.size() - 8)
-                return reject("checked execution image table section is invalid");
-            const auto table_bytes = payload.subspan(8, static_cast<std::size_t>(tables_size));
-            TraceTimer transfer_timer(trace, trace_context, "artifact.transfer-decode");
-            auto transfer = decode_transfer(payload.subspan(8 + static_cast<std::size_t>(tables_size)), limits.tables, error);
-            if (!transfer) return std::nullopt;
-            transfer_timer.finish();
-            precomputed_types = std::move(*transfer);
-            payload = table_bytes;
-        } else if (version == 3 || version == 4 || version == 5 || version == 6 || version == 7 || version == 8 || version == 9 || version == 10 || version == 11 || version == 12 || version == 13) {
-            const std::size_t section_header = version >= 13 ? 72 : (version >= 10 ? 64 : (version >= 7 ? 56 : (version >= 6 ? 48 : (version >= 5 ? 40 : (version == 4 ? 32 : 24)))));
-            if (payload.size() < section_header) return reject("checked execution image section table is truncated");
-            const auto tables_size = read(payload, 0, 8);
-            const auto transfer_size = read(payload, 8, 8);
-            const auto functions_size = read(payload, 16, 8);
-            const auto layouts_size = version >= 4 ? read(payload, 24, 8) : 0;
-            const auto frames_size = version >= 5 ? read(payload, 32, 8) : 0;
-            const auto execution_size = version >= 6 ? read(payload, 40, 8) : 0;
-            const auto reserved_size = version >= 7 ? read(payload, 48, 8) : 0;
-            const auto linked_size = version >= 10 ? read(payload, 56, 8) : 0;
-            const auto native_size = version >= 12 ? read(payload, 48, 8) : 0;
-            const auto package_sources_size = version >= 13 ? read(payload, 64, 8) : 0;
-            const auto section_bytes = payload.size() - section_header;
-            if (tables_size > limits.tables.bytes || transfer_size > limits.tables.bytes ||
-                functions_size > limits.tables.bytes || layouts_size > limits.tables.bytes || frames_size > limits.tables.bytes || execution_size > limits.tables.bytes || tables_size > section_bytes ||
-                transfer_size > section_bytes - tables_size ||
-                functions_size > section_bytes - tables_size - transfer_size ||
-                layouts_size > section_bytes - tables_size - transfer_size - functions_size ||
-                frames_size > section_bytes - tables_size - transfer_size - functions_size - layouts_size ||
-                (version < 12 && reserved_size != 0) || (version >= 10 && linked_size == 0) ||
-                native_size > section_bytes - tables_size - transfer_size - functions_size - layouts_size - frames_size - execution_size ||
-                linked_size > section_bytes - tables_size - transfer_size - functions_size - layouts_size - frames_size - execution_size - native_size ||
-                package_sources_size > limits.tables.bytes ||
-                package_sources_size > section_bytes - tables_size - transfer_size - functions_size - layouts_size - frames_size - execution_size - native_size - linked_size ||
-                execution_size + native_size + linked_size + package_sources_size != section_bytes - tables_size - transfer_size - functions_size - layouts_size - frames_size)
+        const auto payload = bytes.subspan(header_bytes + path_size);
+        constexpr std::size_t section_header = 72;
+        if (payload.size() < section_header)
+            return reject("checked execution image section table is truncated");
+        std::array<std::span<const std::uint8_t>, 9> sections;
+        std::size_t offset = section_header;
+        for (std::size_t index = 0; index < sections.size(); ++index) {
+            const auto size = read(payload, index * 8, 8);
+            if (size > limits.tables.bytes || size > payload.size() - offset)
                 return reject("checked execution image section table is invalid");
-            const auto table_bytes = payload.subspan(section_header, static_cast<std::size_t>(tables_size));
-            const auto transfer_bytes = payload.subspan(section_header + static_cast<std::size_t>(tables_size), static_cast<std::size_t>(transfer_size));
-            const auto function_bytes = payload.subspan(section_header + static_cast<std::size_t>(tables_size) + static_cast<std::size_t>(transfer_size), static_cast<std::size_t>(functions_size));
-            TraceTimer transfer_timer(trace, trace_context, "artifact.transfer-decode");
-            auto transfer = decode_transfer(transfer_bytes, limits.tables, error);
-            if (!transfer) return std::nullopt;
-            transfer_timer.finish();
-            TraceTimer functions_timer(trace, trace_context, "artifact.function-certificates-decode");
-            auto functions = CheckedFunctionCertificateCodec::decode(function_bytes, limits.tables, error);
-            if (!functions) return std::nullopt;
-            functions_timer.finish();
-            precomputed_types = std::move(*transfer);
-            precomputed_functions = std::move(*functions);
-            if (version >= 4) {
-                const auto layout_bytes = payload.subspan(section_header + static_cast<std::size_t>(tables_size) + static_cast<std::size_t>(transfer_size) + static_cast<std::size_t>(functions_size), static_cast<std::size_t>(layouts_size));
-                TraceTimer layouts_timer(trace, trace_context, "artifact.layouts-decode");
-                auto layouts = decode_layouts(layout_bytes, limits.tables, error);
-                if (!layouts) return std::nullopt;
-                layouts_timer.finish();
-                precomputed_layouts = std::make_shared<const std::vector<ValueLayout>>(std::move(*layouts));
-            }
-            if (version >= 5 && frames_size != 0) {
-                const auto frame_bytes = payload.subspan(section_header + static_cast<std::size_t>(tables_size) + static_cast<std::size_t>(transfer_size) + static_cast<std::size_t>(functions_size) + static_cast<std::size_t>(layouts_size), static_cast<std::size_t>(frames_size));
-                TraceTimer frames_timer(trace, trace_context, "artifact.frames-decode");
-                auto frames = decode_frames(frame_bytes, limits.tables, error);
-                if (!frames) return std::nullopt;
-                frames_timer.finish();
-                precomputed_frames = std::make_shared<const CheckedSourceProgram::FrameBaseline>(std::move(*frames));
-            }
-            if (version >= 6) {
-                const auto execution_bytes = payload.subspan(section_header + static_cast<std::size_t>(tables_size) + static_cast<std::size_t>(transfer_size) + static_cast<std::size_t>(functions_size) + static_cast<std::size_t>(layouts_size) + static_cast<std::size_t>(frames_size), static_cast<std::size_t>(execution_size));
-                TraceTimer execution_timer(trace, trace_context, "artifact.execution-image-decode");
-                auto execution = decode_execution_image(execution_bytes, limits.tables, error, version >= 7);
-                if (!execution) return std::nullopt;
-                execution_timer.finish();
-                precomputed_execution_image = std::make_shared<const CheckedSourceProgram::ExecutionImage>(std::move(*execution));
-            }
-            if (version >= 12 && native_size != 0) {
-                const auto native_offset = section_header + static_cast<std::size_t>(tables_size) + static_cast<std::size_t>(transfer_size) +
-                    static_cast<std::size_t>(functions_size) + static_cast<std::size_t>(layouts_size) + static_cast<std::size_t>(frames_size) + static_cast<std::size_t>(execution_size);
-                TraceTimer native_timer(trace, trace_context, "artifact.native-image-decode");
-                auto native = decode_native_image(payload.subspan(native_offset, static_cast<std::size_t>(native_size)), limits.tables, error);
-                if (!native) return std::nullopt;
-                native_timer.finish();
-                native_image = std::make_shared<const ComponentNativeImage>(std::move(*native));
-            }
-            if (version >= 10) {
-                const auto linked_offset = section_header + static_cast<std::size_t>(tables_size) + static_cast<std::size_t>(transfer_size) +
-                    static_cast<std::size_t>(functions_size) + static_cast<std::size_t>(layouts_size) + static_cast<std::size_t>(frames_size) + static_cast<std::size_t>(execution_size) + static_cast<std::size_t>(native_size);
-                // The linked section carries the stable package identity. It
-                // is authenticated by the artifact digest and its relocation
-                // records; do not replace it with a table serialization hash.
-                TraceTimer linked_timer(trace, trace_context, "artifact.linked-metadata-decode");
-                auto linked = CheckedLinkedProgramCodec::decode(payload.subspan(linked_offset, static_cast<std::size_t>(linked_size)), error);
-                if (!linked) return std::nullopt;
-                linked_timer.finish();
-                linked_metadata = std::move(*linked);
-            }
-            if (version >= 13 && package_sources_size != 0) {
-                const auto package_sources_offset = section_header + static_cast<std::size_t>(tables_size) +
-                    static_cast<std::size_t>(transfer_size) + static_cast<std::size_t>(functions_size) +
-                    static_cast<std::size_t>(layouts_size) + static_cast<std::size_t>(frames_size) +
-                    static_cast<std::size_t>(execution_size) + static_cast<std::size_t>(native_size) +
-                    static_cast<std::size_t>(linked_size);
-                TraceTimer owners_timer(trace, trace_context, "artifact.package-owners-decode");
-                const auto owners_bytes = payload.subspan(package_sources_offset,
-                    static_cast<std::size_t>(package_sources_size));
-                if (read(owners_bytes, 0, 4) == 0x33504f56 || !restore_package_owners) {
-                    auto identities = decode_package_source_identities(
-                        owners_bytes, limits.tables, error, restore_package_owners);
-                    if (!identities) return std::nullopt;
-                    package_owner_ids = std::move(*identities);
-                } else {
-                    auto owners = decode_package_sources(owners_bytes, limits.tables, error);
-                    if (!owners) return std::nullopt;
-                    package_sources = std::make_shared<const std::vector<CheckedSourceProgram::PackageSource>>(
-                        std::move(*owners));
-                }
-                owners_timer.finish();
-                if (package_owner_ids) {
-                    if (!linked_metadata || package_owner_ids->size() != linked_metadata->packages().size())
-                        return reject("artifact package owner identities differ from linked metadata");
-                    std::unordered_set<CheckedPackageId, CheckedPackageIdHash> seen;
-                    for (const auto& identity : *package_owner_ids)
-                        if (!linked_metadata->contains_package(identity) || !seen.insert(identity).second)
-                            return reject("artifact package owner identity is missing or duplicated");
-                }
-            }
-            payload = table_bytes;
+            sections[index] = payload.subspan(offset, static_cast<std::size_t>(size));
+            offset += static_cast<std::size_t>(size);
         }
+        if (offset != payload.size() || !sections[2].empty() || !sections[4].empty() ||
+            sections[7].empty())
+            return reject("checked execution image section table is invalid");
+        if (sections[8].empty())
+            return reject("checked artifact has no complete construction catalog");
+        TraceTimer transfer_timer(trace, trace_context, "artifact.transfer-decode");
+        auto transfer = decode_transfer(sections[1], limits.tables, error);
+        if (!transfer) return std::nullopt;
+        transfer_timer.finish();
+        TraceTimer layouts_timer(trace, trace_context, "artifact.layouts-decode");
+        auto layouts = decode_layouts(sections[3], limits.tables, error);
+        if (!layouts) return std::nullopt;
+        layouts_timer.finish();
+        TraceTimer execution_timer(trace, trace_context, "artifact.execution-image-decode");
+        auto execution = decode_execution_image(sections[5], limits.tables, error);
+        if (!execution) return std::nullopt;
+        execution_timer.finish();
+        std::shared_ptr<const ComponentNativeImage> native_image;
+        if (!sections[6].empty()) {
+            TraceTimer native_timer(trace, trace_context, "artifact.native-image-decode");
+            auto native = decode_native_image(sections[6], limits.tables, error);
+            if (!native) return std::nullopt;
+            native_timer.finish();
+            native_image = std::make_shared<const ComponentNativeImage>(std::move(*native));
+        }
+        TraceTimer storage_timer(trace, trace_context, "artifact.complete-unit-decode");
+        TraceTimer catalog_decode_timer(trace, trace_context, "artifact.complete-unit.catalog-decode");
+        auto catalog = CheckedStorageUnitCatalogCodec::decode(sections[8], limits.tables, error);
+        if (!catalog) return {};
+        catalog_decode_timer.finish();
+        if (!catalog->order) return reject("checked artifact lacks its explicit execution order");
+        TraceTimer storage_link_timer(trace, trace_context, "artifact.complete-unit.storage-link");
+        auto canonical = CheckedStorageUnit::link(catalog->units, error,
+            catalog->primary,catalog->order ? &*catalog->order : nullptr,
+            catalog->initialization?&catalog->initialization->graph:nullptr,
+            catalog->initialization?&catalog->initialization->root:nullptr);
+        if (!canonical) return {};
+        storage_link_timer.finish();
+        CheckedSourceProgram::LoweringProfile profile{trace, trace_context};
+        TraceTimer optimized_publish_timer(trace, trace_context, "artifact.complete-unit.optimized-publish");
+        auto derived = catalog->optimized ? canonical->republish_optimized(error, &profile) : canonical;
+        if (!derived) return {};
+        optimized_publish_timer.finish();
+        TraceTimer linked_timer(trace, trace_context, "artifact.linked-metadata-decode");
+        auto linked = CheckedLinkedProgramCodec::decode(sections[7], error,{},canonical->module_initialization());
+        if (!linked) return std::nullopt;
+        linked_timer.finish();
+        auto linked_metadata = std::move(*linked);
+        TraceTimer tables_reencode_timer(trace, trace_context, "artifact.complete-unit.tables-reencode");
+        TraceTimer tables_encode_timer(trace, trace_context, "artifact.complete-unit.tables-encode");
+        auto derived_wire = CheckedProgramTablesCodec::encode_admitted(derived->owned_tables(), limits.tables, error);
+        if (!derived_wire) return {};
+        tables_encode_timer.finish();
+        TraceTimer tables_compare_timer(trace, trace_context, "artifact.complete-unit.tables-compare");
+        if (derived_wire->size() != sections[0].size() ||
+            !std::equal(derived_wire->begin(), derived_wire->end(), sections[0].begin()) ||
+            !derived->linked_metadata() || !same_linked_layout(*linked_metadata, *derived->linked_metadata()))
+            return reject("checked artifact execution layout differs from its complete-unit derivation");
+        tables_compare_timer.finish();
+        tables_reencode_timer.finish();
+        const auto storage_generation = storage_generation_digest(sections[8]);
+        storage_timer.finish();
         TraceTimer tables_timer(trace, trace_context, "artifact.tables-decode");
-        auto tables = CheckedProgramTablesCodec::decode(payload, limits.tables, error,
+        auto tables = CheckedProgramTablesCodec::decode(sections[0], limits.tables, error,
             trace, trace_context);
         if (!tables) return std::nullopt;
         tables_timer.finish();
-        CheckedSourceProgram::LoweringProfile profile{trace, trace_context};
-        // A normal checked artifact is the published baseline image. Do not
-        // rerun forwarding, leaf, and region rewrites while loading it: those
-        // are optional hot/AOT tiers and would recreate compiler work on every
-        // process start. The same immutable checked tables and certificates
-        // remain available for later feedback-driven promotion.
-        const bool artifact_functions_validated = version >= 6 &&
-            precomputed_functions.has_value() && precomputed_execution_image != nullptr;
+        // Source and artifact construct bodies from the same checked CFG.
+        // Persisted type facts avoid repeating graph inference, not structural
+        // or program-body verification. AOT changes tier policy only.
         auto program = CheckedSourceProgram::publish_tables(std::move(*tables), error,
             trace ? &profile : nullptr, CheckedSourceProgram::PublicationTier::Baseline,
-            precomputed_types ? &*precomputed_types : nullptr,
-            precomputed_functions ? &*precomputed_functions : nullptr,
-            std::move(precomputed_layouts), std::move(precomputed_frames),
-            std::move(precomputed_execution_image), linked_metadata, std::move(package_sources),
-            artifact_functions_validated);
+            &*transfer,
+            std::make_shared<const std::vector<ValueLayout>>(std::move(*layouts)), {},
+            std::make_shared<const CheckedSourceProgram::ExecutionImage>(std::move(*execution)),
+            linked_metadata);
         if (!program) return std::nullopt;
-        if (!program->product_entry_admitted()) {
-            error = "checked artifact entry requires closure state or parameters";
-            return std::nullopt;
-        }
-        // Keep the authenticated metadata alive in both the returned artifact
-        // and the component owner. The two owners share one immutable record;
-        // moving it into the component would leave Loaded unable to hand the
-        // linked package identity to a later publication/link step.
-        std::shared_ptr<const std::vector<CheckedPackageId>> package_order;
-        if (package_owner_ids)
-            package_order = std::make_shared<const std::vector<CheckedPackageId>>(std::move(*package_owner_ids));
-        else if (package_sources) {
-            std::vector<CheckedPackageId> identities;
-            identities.reserve(package_sources->size());
-            for (const auto& source : *package_sources) identities.push_back(source.identity);
-            package_order = std::make_shared<const std::vector<CheckedPackageId>>(std::move(identities));
-        }
+        // This new generation is still private; retain construction units
+        // before any restored component or runtime can observe it.
+        program->storage_unit_catalog_ = canonical->storage_unit_catalog();
+        if (!program->product_entry_admitted())
+            return reject("checked artifact entry requires closure state or parameters");
         auto component = CheckedComponentProgram::restore(program, 16 * 1024 * 1024, error,
-            trace ? &profile : nullptr, linked_metadata, std::move(package_order));
+            trace ? &profile : nullptr, linked_metadata);
         if (!component) return std::nullopt;
         program->release_precomputed_execution_image();
-        return Loaded{std::move(program), std::move(component), std::string(path), std::move(linked_metadata), std::move(native_image), aot_package};
+        return Loaded{std::move(program), std::move(component), std::string(path),
+            std::move(linked_metadata), std::move(native_image), aot_package,storage_generation};
     }
 };
 } // namespace vj::engine::cpp

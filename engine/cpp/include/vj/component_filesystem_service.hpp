@@ -5,6 +5,8 @@
 #include "vj/compiler_host_contract.hpp"
 #include <atomic>
 #include <deque>
+#include <map>
+#include <algorithm>
 
 namespace vj::engine::cpp {
 
@@ -24,6 +26,7 @@ class ComponentFilesystemService final {
     struct Job {
         std::unique_ptr<Request> request;
         std::optional<Operations::Ticket> ticket;
+        ComponentTaskStore::Scope scope;
         ~Job() { request.reset(); ticket.reset(); }
     };
     struct NativePool {
@@ -31,6 +34,9 @@ class ComponentFilesystemService final {
         std::mutex mutex;
         std::condition_variable changed;
         std::deque<std::unique_ptr<Job>> jobs;
+        std::map<ComponentTaskStore::Scope, std::vector<std::string>,
+            std::owner_less<ComponentTaskStore::Scope>> owned_files;
+        std::vector<std::weak_ptr<ComponentTaskStore::CancellationScope>> cancelled_scopes;
         bool stopping = false;
         std::atomic<std::int32_t> failure{0};
         explicit NativePool(std::filesystem::path value) : cwd(std::move(value)) {}
@@ -71,14 +77,50 @@ class ComponentFilesystemService final {
             bool value = false; std::int32_t failure = 0;
             try {
                 const auto& request = *job->request;
-                auto result = native_filesystem_call(request.operation, pool->cwd, request.path, request.bytes);
-                if (const auto* boolean = std::get_if<bool>(&result)) value = *boolean;
-                else if (const auto* error = std::get_if<std::error_code>(&result)) failure = error->value();
-                else failure = static_cast<int>(std::errc::invalid_argument);
+                if (request.operation == NativeFilesystemOperation::CommitFile) {
+                    std::lock_guard lock(pool->mutex);
+                    const auto found = pool->owned_files.find(job->scope);
+                    if (found != pool->owned_files.end()) {
+                        auto& paths = found->second;
+                        const auto path = std::find(paths.begin(), paths.end(), request.path);
+                        if (path != paths.end()) { paths.erase(path); value = true; }
+                        if (paths.empty()) pool->owned_files.erase(found);
+                    }
+                } else {
+                    auto result = native_filesystem_call(request.operation, pool->cwd, request.path, request.bytes);
+                    if (const auto* boolean = std::get_if<bool>(&result)) value = *boolean;
+                    else if (const auto* error = std::get_if<std::error_code>(&result)) failure = error->value();
+                    else failure = static_cast<int>(std::errc::invalid_argument);
+                }
             } catch (const std::bad_alloc&) { failure = static_cast<int>(std::errc::not_enough_memory); }
             catch (const std::filesystem::filesystem_error& error) { failure = error.code().value(); }
             catch (...) { failure = static_cast<int>(std::errc::io_error); }
             // Native inputs and descriptor borrows end before acknowledging.
+            bool remove_after_cancel = false;
+            if (!failure && value && job->scope &&
+                job->request->operation == NativeFilesystemOperation::WriteBytesNew) {
+                std::lock_guard lock(pool->mutex);
+                pool->cancelled_scopes.erase(std::remove_if(pool->cancelled_scopes.begin(), pool->cancelled_scopes.end(),
+                    [](const auto& cancelled) { return cancelled.expired(); }), pool->cancelled_scopes.end());
+                const auto cancelled = std::any_of(pool->cancelled_scopes.begin(), pool->cancelled_scopes.end(),
+                    [&](const auto& candidate) { return candidate.lock() == job->scope; });
+                if (cancelled) remove_after_cancel = true;
+                else pool->owned_files[job->scope].push_back(job->request->path);
+            }
+            if (remove_after_cancel) {
+                std::error_code ignored;
+                std::filesystem::remove(pool->cwd / job->request->path, ignored);
+            }
+            if (!failure && value && job->scope &&
+                job->request->operation == NativeFilesystemOperation::RemoveFile) {
+                std::lock_guard lock(pool->mutex);
+                const auto found = pool->owned_files.find(job->scope);
+                if (found != pool->owned_files.end()) {
+                    auto& paths = found->second;
+                    paths.erase(std::remove(paths.begin(), paths.end(), job->request->path), paths.end());
+                    if (paths.empty()) pool->owned_files.erase(found);
+                }
+            }
             job->request.reset();
             if (ticket.cancellation_requested() == true) (void)ticket.acknowledge_cancel();
             else if (failure) {
@@ -109,6 +151,7 @@ public:
         case I::FsWriteBytesAsync: return O::WriteBytes;
         case I::FsWriteBytesNewAsync: return O::WriteBytesNew;
         case I::FsRemoveFileAsync: return O::RemoveFile;
+        case I::FsCommitFileAsync: return O::CommitFile;
         default: return {};
         }
     }
@@ -148,11 +191,41 @@ public:
         }
         auto job = std::make_unique<Job>();
         job->request = std::make_unique<Request>(Request{*selected, std::string(path), {bytes.begin(), bytes.end()}});
+        job->scope = operations_->current_scope(error);
+        if (!error.empty()) return {};
         auto lease = std::make_shared<Lease>(budget_, path.size() + bytes.size() + cwd_bytes);
-        auto publication = operations_->issue(task_word_, {}, 0, std::move(lease), error); if (!publication) return {};
+        auto publication = operations_->issue(task_word_, {}, 0, lease, error);
+        if (!publication) return {};
         job->ticket.emplace(std::move(publication->ticket));
         { std::lock_guard lock(pool_->mutex); pool_->jobs.push_back(std::move(job)); }
         pool_->changed.notify_one(); return publication->task;
+    }
+    bool cancel_scope(const ComponentTaskStore::Scope& scope, std::string& error) {
+        if (!enter(error) || !scope) return error.empty();
+        std::vector<std::string> paths;
+        {
+            std::lock_guard lock(pool_->mutex);
+            pool_->cancelled_scopes.erase(std::remove_if(pool_->cancelled_scopes.begin(), pool_->cancelled_scopes.end(),
+                [](const auto& cancelled) { return cancelled.expired(); }), pool_->cancelled_scopes.end());
+            const auto already_cancelled = std::any_of(pool_->cancelled_scopes.begin(), pool_->cancelled_scopes.end(),
+                [&](const auto& cancelled) { return cancelled.lock() == scope; });
+            if (!already_cancelled) pool_->cancelled_scopes.push_back(scope);
+            const auto found = pool_->owned_files.find(scope);
+            if (found == pool_->owned_files.end()) return true;
+            paths = std::move(found->second);
+            pool_->owned_files.erase(found);
+        }
+        for (const auto& path : paths) {
+            std::error_code ec;
+            std::filesystem::remove(pool_->cwd / path, ec);
+            if (ec) { error = "filesystem scope cleanup failed: " + ec.message(); return false; }
+        }
+        return true;
+    }
+    void retire_scope(const ComponentTaskStore::Scope& scope) noexcept {
+        if (!scope || thread_ != std::this_thread::get_id()) return;
+        std::lock_guard lock(pool_->mutex);
+        pool_->owned_files.erase(scope);
     }
     bool set_wakeup(std::shared_ptr<NativeCompletionWake> wake, std::string& error) {
         return enter(error) && operations_->set_wakeup(std::move(wake), error);

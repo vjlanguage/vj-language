@@ -35,10 +35,6 @@ bool llstar_speculating_impl(const LLStarParser* parser);
 void llstar_get_statistics_impl(LLStarParser* parser, size_t* memo_hits, size_t* backtracks,
                                 int* max_lookahead);
 void llstar_reset_impl(LLStarParser* parser);
-DFACache* dfa_cache_create_impl(Arena* arena, int capacity);
-DFACacheEntry* dfa_cache_lookup_impl(DFACache* cache, int rule_id);
-bool dfa_cache_add_impl(DFACache* cache, int rule_id, int* ll1_table, int entry_count);
-void llstar_get_dfa_cache_stats_impl(LLStarParser* parser, size_t* hits, size_t* misses);
 bool llstar_var_decl_saw_mut_impl(const LLStarParser* parser);
 bool llstar_var_decl_has_type_annotation_impl(const LLStarParser* parser);
 bool llstar_var_decl_has_initializer_impl(const LLStarParser* parser);

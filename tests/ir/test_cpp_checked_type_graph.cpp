@@ -100,8 +100,9 @@ static void test_checked_typed_body_seal_is_fail_closed() {
     expression_structure.kind = EXPR_INTEGER;
     expression_structure.has_literal_value = true;
     expression_structure.integer_value = 1;
+    expression_structure.borrowable_access_chain_complete = true;
     summary.expression_structures.push_back(std::move(expression_structure));
-    summary.expression_structure_keys.insert(&expression);
+    summary.expression_structure_index.emplace(&expression, 0);
 
     CheckedBodyFact fact;
     fact.owner = &owner;
@@ -127,7 +128,7 @@ static void test_checked_typed_body_seal_is_fail_closed() {
     sealed = CheckedTypedBody::seal(&owner, malformed_expression,
         std::span<const CheckedBodyFact>(&fact, 1), error);
     assert(!sealed);
-    assert(error == "typed body seal found a duplicate expression structure owner");
+    assert(error == "typed body seal requires a complete expression structure index");
 
     error.clear();
     sealed = CheckedTypedBody::seal(&owner, summary, {}, error);
@@ -1555,6 +1556,11 @@ static void test_owned_callable_signature_admission() {
 static void test_cfg_dominance() {
     using namespace vj::engine::cpp;
     std::string error;
+    const auto verify = [](const Function& function, std::string& diagnostic) {
+        auto topology = CheckedCfgTopology::build(std::span<const CfgBlock>(function.blocks),
+            function.entry_block, diagnostic);
+        return topology && validate_cfg_dominance(function, *topology, diagnostic);
+    };
     // Exhaust all three-block graphs with at most two successors per block.
     // Compare LT dominance to independent reachability with a definition removed.
     for (unsigned mask = 0; mask < 512; ++mask) {
@@ -1605,9 +1611,9 @@ static void test_cfg_dominance() {
                 }
                 const bool expected = !reaches(use, UINT32_MAX) ||
                     (reaches(definition, UINT32_MAX) && !reaches(use, definition));
-                assert(validate_cfg_dominance(function, error) == expected);
+                assert(verify(function, error) == expected);
                 std::reverse(function.blocks.begin(), function.blocks.end());
-                assert(validate_cfg_dominance(function, error) == expected);
+                assert(verify(function, error) == expected);
             }
     }
     Function linear{}; linear.value_count = 2; linear.entry_block = 0; linear.result_type = ScalarType::Int;
@@ -1615,9 +1621,9 @@ static void test_cfg_dominance() {
     Instruction constant{}; constant.opcode = Opcode::IntConstant; constant.result = 0; constant.result_type = ScalarType::Int;
     Instruction negate{}; negate.opcode = Opcode::NegateInt; negate.result = 1; negate.result_type = ScalarType::Int;
     block.instructions = {constant, negate}; linear.blocks.push_back(block);
-    assert(validate_cfg_dominance(linear, error));
+    assert(verify(linear, error));
     std::reverse(linear.blocks[0].instructions.begin(), linear.blocks[0].instructions.end());
-    assert(!validate_cfg_dominance(linear, error));
+    assert(!verify(linear, error));
     Function diamond{}; diamond.value_count = 4; diamond.entry_block = 0; diamond.result_type = ScalarType::Int;
     diamond.parameters.push_back({0, ScalarType::Bool, 0});
     CfgBlock entry{}; entry.id = 0; entry.terminator = {TerminatorKind::ConditionalBranch, 0, 1, 2};
@@ -1628,17 +1634,17 @@ static void test_cfg_dominance() {
     Instruction phi{}; phi.opcode = Opcode::Phi; phi.result = 3; phi.result_type = ScalarType::Int;
     phi.incoming = {{1, 1}, {2, 2}}; merge.instructions = {phi};
     diamond.blocks = {entry, left, right, merge};
-    assert(validate_cfg_dominance(diamond, error));
+    assert(verify(diamond, error));
     diamond.blocks[3].instructions[0].incoming[1].value = 1;
-    assert(!validate_cfg_dominance(diamond, error));
+    assert(!verify(diamond, error));
     // Loop phi may read its own value at the predecessor exit.
     Function loop{}; loop.value_count = 2; loop.entry_block = 0; loop.result_type = ScalarType::Void;
     entry = {}; entry.id = 0; entry.terminator = {TerminatorKind::Branch, 0, 1};
     constant.result = 0; entry.instructions = {constant};
     merge = {}; merge.id = 1; merge.terminator = {TerminatorKind::Branch, 0, 1};
     phi.result = 1; phi.incoming = {{0, 0}, {1, 1}}; merge.instructions = {phi};
-    loop.blocks = {entry, merge}; assert(validate_cfg_dominance(loop, error));
-    loop.entry_block = 1; assert(!validate_cfg_dominance(loop, error));
+    loop.blocks = {entry, merge}; assert(verify(loop, error));
+    loop.entry_block = 1; assert(!verify(loop, error));
     CheckedFunctionTables entry_phi;
     entry_phi.descriptor.value_count = 1; entry_phi.descriptor.result_type = VJ_CPP_SCALAR_INT;
     entry_phi.blocks.push_back({0, 0, 1,
@@ -1953,7 +1959,10 @@ static void test_artifact_common_execution_owner() {
         auto program = std::move(*lowered).publish(error); assert(program);
         lowered.reset(); source.reset();
         CheckedProgramArtifact::Digest producer{}; producer[0] = 19;
-        auto bytes = CheckedProgramArtifact::encode(*program, path, producer, {}, error); assert(bytes);
+        auto published_component = CheckedComponentProgram::freeze(program, 65536, error);
+        assert(published_component);
+        auto bytes = CheckedProgramArtifact::encode(*published_component, path, producer, {}, error); assert(bytes);
+        published_component.reset();
         program.reset();
         auto decoded = CheckedProgramArtifact::decode(*bytes, producer, {}, error); assert(decoded);
         auto component = CheckedComponentProgram::freeze(decoded->program, 65536, error);
@@ -2022,11 +2031,13 @@ static void test_independent_checked_program_instances() {
     assert(!error.empty());
     assert(!CheckedSourceProgram::publish_tables({}, error));
     CheckedProgramArtifact::Digest producer{}; producer[0] = 7;
-    auto artifact = CheckedProgramArtifact::encode(*compilation, "/fixtures/entry.vj", producer, {}, error);
+    auto published_component = CheckedComponentProgram::freeze(compilation, 65536, error);
+    assert(published_component);
+    auto artifact = CheckedProgramArtifact::encode(*published_component, "/fixtures/entry.vj", producer, {}, error);
     assert(artifact);
     auto restored = CheckedProgramArtifact::decode(*artifact, producer, {}, error);
     assert(restored && restored->entry_source_path == "/fixtures/entry.vj");
-    assert(CheckedProgramArtifact::encode(*restored->program, restored->entry_source_path, producer, {}, error) == artifact);
+    assert(CheckedProgramArtifact::encode(*restored->component, restored->entry_source_path, producer, {}, error) == artifact);
     for (std::size_t end = 0; end < artifact->size(); ++end)
         assert(!CheckedProgramArtifact::decode(std::span(*artifact).first(end), producer, {}, error));
     for (std::size_t index = 0; index < artifact->size(); ++index) {
@@ -2046,7 +2057,7 @@ static void test_independent_checked_program_instances() {
     vj_sha256_final(&context, digest.data());
     std::copy(digest.begin(), digest.end(), old_payload.begin() + 56);
     assert(!CheckedProgramArtifact::decode(old_payload, producer, {}, error));
-    assert(!CheckedProgramArtifact::encode(*compilation, std::string_view("bad\0path", 8), producer, {}, error));
+    assert(!CheckedProgramArtifact::encode(*published_component, std::string_view("bad\0path", 8), producer, {}, error));
     auto small = CheckedProgramArtifact::Limits{}; small.source_path_bytes = 0;
     assert(!CheckedProgramArtifact::decode(*artifact, producer, small, error));
 #ifndef _WIN32
@@ -2091,55 +2102,6 @@ static void test_independent_checked_program_instances() {
         assert(retained[index].immediate == original_instructions[index].immediate);
     assert(!CheckedProgramInstance::instantiate(nullptr, error));
     assert(!CheckedProgramInstance::instantiate(std::make_shared<const CheckedSourceProgram>(), error));
-}
-
-static void test_direct_checked_expression_cfg() {
-    const char* source = "func choose(flag: bool, value: int) -> int { "
-        "return (flag ? (value < 0 ? -value : value) : value + 2) * 3; }";
-    auto* arena = arena_create(4096);
-    assert(arena);
-    TypeContext types{};
-    assert(type_context_init(&types, arena));
-    bool parse_error = false;
-    auto* program = test_parse_program_llstar(source, arena, &parse_error);
-    assert(program && !parse_error);
-    auto* analyzer = semantic_analyzer_create(nullptr, &types, arena);
-    assert(analyzer);
-    semantic_register_builtins(analyzer);
-    assert(semantic_prepare_source_context(analyzer));
-    assert(semantic_analyze(analyzer, program));
-    const auto& function = program->declarations[0]->as.func;
-    const auto* expression = function.body->as.block.statements[0]->as.return_stmt.value;
-    const Symbol* parameters[]{function.params[0].checked_binding, function.params[1].checked_binding};
-    std::string error;
-    auto tables = vj::engine::cpp::CheckedExpressionCfg::lower(*expression, parameters, error);
-    if (!tables) std::fprintf(stderr, "direct producer failed: %s\n", error.c_str());
-    assert(tables);
-    assert(tables->blocks.size() == 7 && tables->phi_inputs.size() == 4);
-    // Reject missing identity rather than resolving names or constructing IR.
-    const Symbol* wrong_parameters[]{parameters[0], parameters[0]};
-    assert(!vj::engine::cpp::CheckedExpressionCfg::lower(*expression, wrong_parameters, error));
-    semantic_analyzer_destroy(analyzer);
-    type_context_destroy(&types);
-    arena_destroy(arena);
-    // Only numeric execution tables survive the complete source session.
-    auto view = tables->view();
-    char diagnostics[1024]{};
-    auto* compiled = vj_cpp_typed_slot_interpreter_compile(&view, diagnostics, sizeof(diagnostics));
-    if (!compiled) std::fprintf(stderr, "direct CFG rejected: %s\n", diagnostics);
-    assert(compiled);
-    for (const auto flag : {false, true}) {
-        for (const int64_t value : {-7, 0, 5}) {
-            const VjValue arguments[]{ {VJ_VALUE_BOOL, 0, static_cast<uint64_t>(flag)},
-                {VJ_VALUE_INT, 0, static_cast<uint64_t>(value)} };
-            VjValue result{};
-            assert(vj_cpp_typed_slot_interpreter_execute(compiled, arguments, 2,
-                &result, diagnostics, sizeof(diagnostics)) == VJ_STATUS_OK);
-            const auto expected = (flag ? (value < 0 ? -value : value) : value + 2) * 3;
-            assert(result.tag == VJ_VALUE_INT && static_cast<int64_t>(result.payload) == expected);
-        }
-    }
-    vj_cpp_typed_slot_interpreter_destroy(compiled);
 }
 
 static void test_direct_checked_function_locals() {
@@ -5998,7 +5960,6 @@ int main(int argc, char** argv) {
     test_shared_program_body_admission();
     test_shared_cfg_admission();
     test_checked_function_table_ownership();
-    test_direct_checked_expression_cfg();
     test_direct_checked_function_locals();
     test_direct_checked_function_control_flow();
     test_direct_checked_short_circuit_effects();

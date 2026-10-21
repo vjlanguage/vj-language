@@ -21,6 +21,7 @@ using enum ASTStmtType;
 #include "vj/type_guard.hpp"
 #include "vj/type_checker.hpp"
 #include "vj/type_view.hpp"
+#include "vj/checked_function_parameters.hpp"
 #include "vj/semantic_analyzer.hpp"
 #include "vj/package_compilation.hpp"
 #include "vj/semantic/match_coverage.hpp"
@@ -239,6 +240,7 @@ static const char* semantic_arena_strdup(Arena* arena, const char* value);
 static bool semantic_stdlib_dir_has_core_modules(const char* stdlib_dir);
 static const char* semantic_find_project_root(Arena* arena, const char* source_path);
 static const char* semantic_resolve_default_stdlib_path(Arena* arena);
+static const char* semantic_project_root_from_stdlib(Arena* arena, const char* stdlib_path);
 static bool semantic_should_defer_function_body(const SemanticAnalyzer* analyzer,
                                                 ASTDecl* declaration);
 static VJModule* semantic_resolve_module_symbol_module(SemanticAnalyzer* analyzer,
@@ -375,12 +377,15 @@ static bool semantic_project_root_has_markers(const char* candidate) {
     char* manifest = vj_platform_path_join(candidate, "vj.json");
     char* packages = vj_platform_path_join(candidate, "vj_packages");
     char* stdlib = vj_platform_path_join(candidate, "stdlib/std");
+    char* bundled_stdlib = vj_platform_path_join(candidate, "cpp-runtime/stdlib/std");
     const bool found = (manifest && vj_path_is_file(manifest)) ||
                        (packages && vj_path_is_dir(packages)) ||
-                       (stdlib && vj_path_is_dir(stdlib));
+                       (stdlib && vj_path_is_dir(stdlib)) ||
+                       (bundled_stdlib && vj_path_is_dir(bundled_stdlib));
     vj_heap_free(manifest);
     vj_heap_free(packages);
     vj_heap_free(stdlib);
+    vj_heap_free(bundled_stdlib);
     return found;
 }
 
@@ -405,6 +410,23 @@ static const char* semantic_find_project_root(Arena* arena, const char* source_p
         vj_heap_free(candidate);
         candidate = parent;
     }
+}
+
+static const char* semantic_project_root_from_stdlib(Arena* arena, const char* stdlib_path) {
+    if (!arena || !stdlib_path || stdlib_path[0] == '\0') return nullptr;
+    std::filesystem::path candidate(stdlib_path);
+    // The configured path owns the final `std/` directory. Walk upward until
+    // the enclosing source/package root exposes its release or workspace
+    // marker. This covers both repository `stdlib/std` and self-contained
+    // bundles using `stdlib/std` or `cpp-runtime/stdlib/std`.
+    for (int depth = 0; depth < 5 && !candidate.empty(); ++depth) {
+        candidate = candidate.parent_path();
+        if (candidate.empty()) break;
+        const std::string value = candidate.string();
+        if (semantic_project_root_has_markers(value.c_str()))
+            return semantic_arena_strdup(arena, value.c_str());
+    }
+    return nullptr;
 }
 
 static const char* semantic_canonical_stdlib_path(Arena* arena, const char* candidate) {
@@ -439,6 +461,15 @@ static const char* semantic_resolve_default_stdlib_path(Arena* arena) {
             if (const char* resolved = semantic_canonical_stdlib_path(arena, candidate)) {
                 return resolved;
             }
+#ifdef VJ_CPP_PRODUCT_EXECUTION
+            // A staged public release bundle keeps the source tree at
+            // `<bundle>/stdlib/std`, while the repository-backed image uses
+            // `<bundle>/cpp-runtime/stdlib/std`.
+            const std::filesystem::path sibling = std::filesystem::path(candidate).parent_path().parent_path().parent_path() / "stdlib/std";
+            if (const char* resolved = semantic_canonical_stdlib_path(arena, sibling.string().c_str())) {
+                return resolved;
+            }
+#endif
         }
     }
 
@@ -1244,9 +1275,6 @@ void semantic_analyzer_reset(SemanticAnalyzer* analyzer) {
     analyzer->checked_module_edges.clear();
     analyzer->checked_call_facts.clear();
     analyzer->checked_call_fact_keys.clear();
-    analyzer->checked_body_facts.clear();
-    analyzer->checked_body_fact_keys.clear();
-    analyzer->checked_body_fact_indices.clear();
     analyzer->checked_body_summaries.clear();
     analyzer->checked_global_summaries.clear();
     analyzer->pending_import_bindings.clear();
@@ -1590,11 +1618,69 @@ private:
     std::array<Type*, std::size(vj_compiler_host_type_nodes)> resolved_{};
 };
 
-static bool semantic_publish_compiler_hosts(SemanticAnalyzer* analyzer) {
-    CompilerHostTypeResolver types(analyzer);
-    std::vector<Type*> params;
+class CompilerHostDeclarationPublisher final {
+public:
+    explicit CompilerHostDeclarationPublisher(SemanticAnalyzer* analyzer)
+        : analyzer_(analyzer), types_(analyzer) {}
+
+    bool publish(const VJCompilerHostContract& declaration, const char* source_owner) {
+        for (const auto dependency : declaration.required_nominals) {
+            if (types_.resolve(dependency)) continue;
+            semantic_add_error(analyzer_, SEMANTIC_ERR_UNDEFINED_TYPE, SEMANTIC_SEVERITY_ERROR,
+                "Compiler host dependency requires a canonical checked declaration", 0, 0);
+            return false;
+        }
+        // Source declarations and explicit imports keep their lexical ownership.
+        if (symbol_table_lookup(analyzer_->symbol_table, declaration.name)) return true;
+        params_.clear();
+        params_.reserve(declaration.parameters.size());
+        for (const auto parameter : declaration.parameters)
+            params_.push_back(types_.resolve(parameter));
+        Type* returned = types_.resolve(declaration.result);
+        if (!returned || std::find(params_.begin(), params_.end(), nullptr) != params_.end()) {
+            semantic_add_error(analyzer_, SEMANTIC_ERR_UNDEFINED_TYPE, SEMANTIC_SEVERITY_ERROR,
+                "Compiler host contract requires finalized canonical types", 0, 0);
+            return false;
+        }
+        register_builtin_function_typed(analyzer_, declaration.name,
+            returned, params_.data(), declaration.arity);
+        Symbol* symbol = symbol_table_lookup(analyzer_->symbol_table, declaration.name);
+        if (!symbol || !symbol->type || !symbol_has_flags(symbol, SYMBOL_FLAG_BUILTIN)) {
+            semantic_add_error(analyzer_, SEMANTIC_ERR_INTERNAL, SEMANTIC_SEVERITY_ERROR,
+                "Compiler host declaration publication failed", 0, 0);
+            return false;
+        }
+        symbol->compiler_host_identity = static_cast<uint32_t>(declaration.identity);
+        symbol->module_path = source_owner;
+        if (!analyzer_->declarations.publish_compiler_host(symbol)) {
+            semantic_add_error(analyzer_, SEMANTIC_ERR_INTERNAL, SEMANTIC_SEVERITY_ERROR,
+                "Compiler host binding publication conflicts with its checked owner", 0, 0);
+            return false;
+        }
+        return true;
+    }
+
+private:
+    SemanticAnalyzer* analyzer_;
+    CompilerHostTypeResolver types_;
+    std::vector<Type*> params_;
+};
+
+static bool semantic_publish_core_prelude(SemanticAnalyzer* analyzer) {
+    CompilerHostDeclarationPublisher publisher(analyzer);
     for (const auto& declaration : vj_compiler_host_contracts()) {
-        if (!declaration.source_builtin) continue;
+        if (declaration.publication != VJCompilerHostPublication::CorePrelude) continue;
+        // Core globals have no source module. Their contract identity, not a
+        // legacy name or manually restated signature, authorizes execution.
+        if (!publisher.publish(declaration, nullptr)) return false;
+    }
+    return true;
+}
+
+static bool semantic_publish_compiler_hosts(SemanticAnalyzer* analyzer) {
+    CompilerHostDeclarationPublisher publisher(analyzer);
+    for (const auto& declaration : vj_compiler_host_contracts()) {
+        if (declaration.publication != VJCompilerHostPublication::SourceIntrinsic) continue;
         const char* source_owner = vj_compiler_host_source_owner(declaration.module);
         if (!source_owner) {
             semantic_add_error(analyzer, SEMANTIC_ERR_INTERNAL, SEMANTIC_SEVERITY_ERROR,
@@ -1610,36 +1696,7 @@ static bool semantic_publish_compiler_hosts(SemanticAnalyzer* analyzer) {
                 [&](auto type) { return !vj_compiler_host_type_available(type, ready); }) ||
             std::any_of(declaration.required_nominals.begin(), declaration.required_nominals.end(),
                 [&](auto type) { return !vj_compiler_host_type_available(type, ready); })) continue;
-        for (auto dependency : declaration.required_nominals) {
-            if (types.resolve(dependency)) continue;
-            semantic_add_error(analyzer, SEMANTIC_ERR_UNDEFINED_TYPE, SEMANTIC_SEVERITY_ERROR,
-                "Compiler host dependency requires a canonical checked declaration", 0, 0);
-            return false;
-        }
-        // Source declarations own their names. Repeated body materialization
-        // retains the already published compiler capability without redefining it.
-        Symbol* existing = symbol_table_lookup(analyzer->symbol_table, declaration.name);
-        if (existing) continue;
-        params.clear();
-        params.reserve(declaration.parameters.size());
-        for (const auto parameter : declaration.parameters)
-            params.push_back(types.resolve(parameter));
-        Type* returned = types.resolve(declaration.result);
-        if (!returned || std::find(params.begin(), params.end(), nullptr) != params.end()) {
-            semantic_add_error(analyzer, SEMANTIC_ERR_UNDEFINED_TYPE, SEMANTIC_SEVERITY_ERROR,
-                "Compiler host contract requires finalized canonical types", 0, 0);
-            return false;
-        }
-        register_builtin_function_typed(analyzer, declaration.name,
-            returned, params.data(), declaration.arity);
-        Symbol* symbol = symbol_table_lookup(analyzer->symbol_table, declaration.name);
-        if (!symbol || !symbol->type || !symbol_has_flags(symbol, SYMBOL_FLAG_BUILTIN)) {
-            semantic_add_error(analyzer, SEMANTIC_ERR_INTERNAL, SEMANTIC_SEVERITY_ERROR,
-                "Compiler host declaration publication failed", 0, 0);
-            return false;
-        }
-        symbol->compiler_host_identity = static_cast<uint32_t>(declaration.identity);
-        symbol->module_path = source_owner;
+        if (!publisher.publish(declaration, source_owner)) return false;
     }
     return true;
 }
@@ -1691,27 +1748,20 @@ bool semantic_register_builtins(SemanticAnalyzer* analyzer) { // NOLINT(readabil
     register_builtin_type(analyzer, "Map", map_type);
     register_builtin_type(analyzer, "Set", set_type);
 
-#ifndef VJ_CPP_PRODUCT_EXECUTION
-    // The legacy VM owns the global variadic I/O surface.  The component
-    // product exposes typed `std.io` capabilities instead; keeping these names
-    // visible there would create source bindings with no component declaration.
+#ifdef VJ_CPP_PRODUCT_EXECUTION
+    return semantic_publish_core_prelude(analyzer);
+#else
+    // This registry belongs only to the separate legacy compiler scope. The
+    // product publishes types and checked core capabilities above, and uses
+    // ordinary standard-library imports for library operations.
     register_builtin_function(analyzer, "print", void_type, -1);
     register_builtin_function(analyzer, "println", void_type, -1);
     register_builtin_function(analyzer, "eprint", void_type, -1);
     register_builtin_function(analyzer, "eprintln", void_type, -1);
-#endif
     register_builtin_function(analyzer, "flush", void_type, 0);
     register_builtin_function(analyzer, "clear", void_type, 0);
     register_builtin_function(analyzer, "readln", string_type, 0);
     register_builtin_function(analyzer, "assert", void_type, -1);
-#ifdef VJ_CPP_PRODUCT_EXECUTION
-    if (auto* assert_symbol = symbol_table_lookup(analyzer->symbol_table, "assert")) {
-        Type* assert_parameters[] = {bool_type, string_type};
-        symbol_set_type(assert_symbol, type_function(analyzer->type_ctx, assert_parameters, 2,
-            void_type, false));
-        assert_symbol->compiler_host_identity = static_cast<uint32_t>(VJCompilerHostIdentity::Assert);
-    }
-#endif
     register_builtin_function(analyzer, "clock", float_type, 0);
     register_builtin_function(analyzer, "type", string_type, 1);
     register_builtin_function(analyzer, "len", int_type, 1);
@@ -1749,7 +1799,6 @@ bool semantic_register_builtins(SemanticAnalyzer* analyzer) { // NOLINT(readabil
     register_builtin_function(analyzer, "vec_capacity", int_type, 1);
     register_builtin_function(analyzer, "vec_free", bool_type, 1);
 
-#ifndef VJ_CPP_PRODUCT_EXECUTION
     // The legacy VM owns these declarations. C++ host capabilities are published
     // separately from checked intrinsic contracts after nominal dependencies exist.
     // Typed collection primitives preserve arbitrary VJ values. The public
@@ -2205,9 +2254,8 @@ bool semantic_register_builtins(SemanticAnalyzer* analyzer) { // NOLINT(readabil
         register_builtin_contract_function(analyzer, spec);
     }
 
-#endif
-
     return true;
+#endif
 }
 
 // ============================================================================
@@ -3510,7 +3558,7 @@ static Type* semantic_apply_implicit_type_defaults(SemanticAnalyzer* analyzer, T
         return type;
     }
 
-    Type* instantiated = type_instantiate(analyzer->type_ctx, type, nullptr, 0);
+    Type* instantiated = type_instantiate(analyzer->type_ctx, type, nullptr, 0, analyzer->parameter_assumptions);
     if (instantiated &&
         vj::TypeView(instantiated).kind() != vj::TypeKindEnum::Error) {
         return instantiated;
@@ -3662,7 +3710,7 @@ static Type* semantic_resolve_type_expr(SemanticAnalyzer* analyzer, ASTTypeExpr*
 
             // Instantiate the generic type with the resolved type arguments
             Type* instantiated =
-                type_instantiate(analyzer->type_ctx, base_type, type_args.data(), arg_count);
+                type_instantiate(analyzer->type_ctx, base_type, type_args.data(), arg_count, analyzer->parameter_assumptions);
             if (!instantiated ||
                 vj::TypeView(instantiated).kind() == vj::TypeKindEnum::Error) {
                 // Surface constraint violation error if available
@@ -3721,6 +3769,48 @@ static bool semantic_attach_interface_bases(SemanticAnalyzer* analyzer,
     return true;
 }
 
+static Type* semantic_declaration_parameter_variable(SemanticAnalyzer* analyzer,
+                                                       const ASTTypeParam* parameter) {
+    if (!analyzer) return nullptr;
+    if (!parameter || !parameter->name || !parameter->name_length) {
+        semantic_add_error(analyzer,SEMANTIC_ERR_INTERNAL,SEMANTIC_SEVERITY_ERROR,
+            "Declaration parameter has no name",0,0);
+        return nullptr;
+    }
+    if (auto* existing=analyzer->declarations.parameter_variable(parameter)) return existing;
+    const std::string name(parameter->name,parameter->name_length);
+    auto* variable=type_var_new(analyzer->type_ctx,name.c_str());
+    if (!variable || !analyzer->declarations.publish_parameter_variable(parameter,variable)) {
+        semantic_add_error(analyzer,SEMANTIC_ERR_INTERNAL,SEMANTIC_SEVERITY_ERROR,
+            "Cannot publish declaration parameter identity",0,0);
+        return nullptr;
+    }
+    return variable;
+}
+
+class SemanticParameterAssumptions final {
+    SemanticAnalyzer* analyzer_;
+    std::size_t previous_;
+public:
+    explicit SemanticParameterAssumptions(SemanticAnalyzer* analyzer)
+        :analyzer_(analyzer),previous_(analyzer->parameter_assumptions.size()) {}
+    SemanticParameterAssumptions(const SemanticParameterAssumptions&)=delete;
+    SemanticParameterAssumptions& operator=(const SemanticParameterAssumptions&)=delete;
+    ~SemanticParameterAssumptions() { analyzer_->parameter_assumptions.resize(previous_); }
+    bool add(const ASTTypeParam* parameters,std::size_t count) {
+        if (count && !parameters) return false;
+        for (std::size_t i=0;i<count;++i) {
+            if (!parameters[i].constraint) continue;
+            auto* variable=semantic_declaration_parameter_variable(analyzer_,&parameters[i]);
+            auto* constraint=semantic_resolve_type_expr(analyzer_,parameters[i].constraint);
+            if (!variable || !constraint || type_is_error(constraint)) return false;
+            analyzer_->parameter_assumptions.push_back({variable,constraint});
+        }
+        return true;
+    }
+};
+
+
 static Type* semantic_resolve_enum_payload_type(SemanticAnalyzer* analyzer,
                                                 const ASTEnumDecl* enum_decl,
                                                 ASTTypeExpr* type_expr) {
@@ -3734,7 +3824,7 @@ static Type* semantic_resolve_enum_payload_type(SemanticAnalyzer* analyzer,
             const ASTTypeParam* param = &enum_decl->type_params[i];
             if (param->name_length == type_expr->as.named.length &&
                 strncmp(param->name, type_expr->as.named.name, param->name_length) == 0) {
-                return type_var_new(analyzer->type_ctx, param->name);
+                return semantic_declaration_parameter_variable(analyzer,param);
             }
         }
         return semantic_resolve_type_expr(analyzer, type_expr);
@@ -3755,7 +3845,7 @@ static Type* semantic_resolve_enum_payload_type(SemanticAnalyzer* analyzer,
                 return type_error(analyzer->type_ctx);
             }
         }
-        return type_instantiate(analyzer->type_ctx, base, args.data(), arg_count);
+        return type_instantiate(analyzer->type_ctx, base, args.data(), arg_count, analyzer->parameter_assumptions);
     }
 
     if (type_expr->kind == AST_TYPE_ARRAY) {
@@ -3935,7 +4025,7 @@ static Type* semantic_resolve_type_expr_from_module(SemanticAnalyzer* analyzer, 
             }
 
             Type* instantiated =
-                type_instantiate(analyzer->type_ctx, base_type, args.data(), arg_count);
+                type_instantiate(analyzer->type_ctx, base_type, args.data(), arg_count, analyzer->parameter_assumptions);
             if (!instantiated ||
                 vj::TypeView(instantiated).kind() == vj::TypeKindEnum::Error) {
                 if (analyzer->type_ctx && analyzer->type_ctx->last_constraint_error.has_error) {
@@ -4039,6 +4129,10 @@ static Type* semantic_build_imported_function_type(SemanticAnalyzer* analyzer, V
         }
     }
 #ifdef VJ_CPP_PRODUCT_EXECUTION
+    // Without a defining owner, only the closed shapes above are meaningful.
+    // Resolving a foreign annotation in the importer's scope can capture an
+    // unrelated same-name nominal and poison the session signature cache.
+    if (analyzer->package_session && !module) return nullptr;
     if (module) {
         const auto* definition = vj::semantic::checked_module_function(module, func_decl);
         if (definition) return cache_concrete_type(definition->type);
@@ -4414,6 +4508,24 @@ static VJModule* semantic_imported_symbol_owner(SemanticAnalyzer* analyzer,
     return owner ? owner : imported_module;
 }
 
+static const Symbol* semantic_imported_function_definition(const VJModule* owner,
+                                                          const ASTDecl* declaration,
+                                                          const char* name) {
+    if (!owner || !owner->semantic_symbol_table || !declaration || !name ||
+        (!module_is_ready_for_semantic_reuse(owner) && !module_is_authenticated_executable_owner(owner))) return nullptr;
+    for (const auto* candidate=symbol_table_lookup(static_cast<SymbolTable*>(owner->semantic_symbol_table),name);
+         candidate;candidate=symbol_table_overload_next(candidate)) {
+        if (candidate->kind!=SYMBOL_FUNCTION || candidate->declaration!=declaration) continue;
+        if (candidate->definition_owner==owner) return candidate;
+        if (!candidate->definition_owner && owner->semantic_analyzer) {
+            const auto* record=owner->semantic_analyzer->declarations.find(declaration);
+            if (record && record->symbol==candidate && record->signature_resolved && record->body_checked)
+                return candidate;
+        }
+    }
+    return nullptr;
+}
+
 static void semantic_set_imported_symbol_linkage(Symbol* symbol,
                                                  const VJModuleSymbol* sym_info,
                                                  VJModule* defining_owner) {
@@ -4436,13 +4548,16 @@ static void semantic_set_imported_symbol_linkage(Symbol* symbol,
     // still lowered as a host call instead of an executable source function.
     if (defining_owner && defining_owner->semantic_symbol_table) {
         const char* owner_name = sym_info->link_name ? sym_info->link_name : sym_info->name;
-        Symbol* owner_symbol = owner_name
+        const Symbol* owner_symbol = sym_info->is_function
+            ? semantic_imported_function_definition(defining_owner,sym_info->declaration,owner_name)
+            : owner_name
             ? symbol_table_lookup(static_cast<SymbolTable*>(defining_owner->semantic_symbol_table),
                                   owner_name)
             : nullptr;
         if (owner_symbol) {
             symbol->compiler_host_identity = owner_symbol->compiler_host_identity;
             symbol->function_effects = owner_symbol->function_effects;
+            symbol->overload_index = owner_symbol->overload_index;
             if (owner_symbol->declaration) symbol->declaration = owner_symbol->declaration;
         }
     }
@@ -4469,6 +4584,14 @@ static void semantic_set_imported_function_effect(SemanticAnalyzer* analyzer, Sy
                                                    size_t exported_name_length) {
     if (!analyzer || !analyzer->module_loader || !symbol ||
         symbol->kind != SYMBOL_FUNCTION || !symbol->module_path || !symbol->name) {
+        return;
+    }
+    // An admitted declaration owns effects for every import spelling. Trusted
+    // category tables must not overwrite that checked contract with UNKNOWN.
+    const char* definition_name=symbol->link_name && *symbol->link_name?symbol->link_name:symbol->name;
+    if (const auto* canonical=semantic_imported_function_definition(
+            symbol->definition_owner,symbol->declaration,definition_name)) {
+        symbol->function_effects=canonical->function_effects;
         return;
     }
     VJModuleResolverConfig const* config =
@@ -4547,6 +4670,19 @@ static void semantic_set_imported_enum_declaration(Symbol* symbol,
     if (declaration && declaration->type == DECL_ENUM) {
         symbol->enum_decl = &declaration->as.enum_decl;
     }
+}
+
+static Symbol* semantic_publish_named_import(SemanticAnalyzer* analyzer,
+                                             const char* name, SymbolKind kind,
+                                             uint32_t flags, SourceLocation location) {
+    // Explicit imports shadow the importing scope's prelude. Reuse only a
+    // local builtin slot; dependency and parent-scope symbols are never mutated.
+    if (auto* existing = symbol_table_lookup_local(analyzer->symbol_table, name)) {
+        if (!(existing->flags & SYMBOL_FLAG_BUILTIN)) return nullptr;
+        symbol_rebind_builtin(existing, kind, flags, location);
+        return existing;
+    }
+    return symbol_table_define(analyzer->symbol_table, name, kind, flags, location);
 }
 
 static bool semantic_try_bind_package_import(SemanticAnalyzer* analyzer,
@@ -4637,8 +4773,17 @@ static bool semantic_try_bind_package_import(SemanticAnalyzer* analyzer,
         switch (unwrapped->type) {
             case DECL_FUNCTION:
                 imported_kind = SYMBOL_FUNCTION;
-                imported_type = semantic_build_imported_function_type(
-                    analyzer, nullptr, &unwrapped->as.func);
+                if (const char* origin = analyzer->package_session->origin_path(declaration)) {
+                    const VJModule* owner = analyzer->package_session->definition_owner(origin);
+                    if (const Symbol* definition = semantic_imported_function_definition(
+                            owner, declaration->declaration, declaration->name.c_str())) {
+                        imported_type = definition->type;
+                    }
+                }
+                if (!imported_type) {
+                    imported_type = semantic_build_imported_function_type(
+                        analyzer, nullptr, &unwrapped->as.func);
+                }
                 if (!imported_type || vj::TypeView(type_resolve(imported_type)).kind() !=
                                               vj::TypeKindEnum::Function ||
                     !semantic_has_concrete_function_signature(imported_type)) {
@@ -4672,8 +4817,9 @@ static bool semantic_try_bind_package_import(SemanticAnalyzer* analyzer,
             default:
                 return false;
         }
-        if (symbol_table_lookup_local(analyzer->symbol_table,
-                                      std::string(local_name, local_length).c_str())) {
+        const auto* existing = symbol_table_lookup_local(analyzer->symbol_table,
+                                      std::string(local_name, local_length).c_str());
+        if (existing && !(existing->flags & SYMBOL_FLAG_BUILTIN)) {
             return false;
         }
         candidates.push_back({declaration, local_name, local_length, imported_type, imported_kind});
@@ -4685,7 +4831,7 @@ static bool semantic_try_bind_package_import(SemanticAnalyzer* analyzer,
         static_cast<uint32_t>(import_declaration->location.offset));
     for (const Candidate& candidate : candidates) {
         const std::string local_name(candidate.local_name, candidate.local_length);
-        Symbol* symbol = symbol_table_define(analyzer->symbol_table, local_name.c_str(),
+        Symbol* symbol = semantic_publish_named_import(analyzer, local_name.c_str(),
                                              candidate.kind,
                                              SYMBOL_FLAG_IMPORTED | SYMBOL_FLAG_PACKAGE_INDEXED,
                                              location);
@@ -4783,6 +4929,19 @@ static bool semantic_admit_package_indexed_owners(SemanticAnalyzer* analyzer) {
             Symbol* symbol = symbol_table_lookup_local(
                 analyzer->symbol_table, std::string(local_name, local_length).c_str());
             if (!symbol || !(symbol->flags & SYMBOL_FLAG_PACKAGE_INDEXED)) continue;
+            // Publish only for bindings admitted here; the ordinary path may
+            // already own this import. The edge retains the imported facade,
+            // independently of each symbol's terminal declaration owner.
+            if (!edge_owner) {
+                edge_owner = package_owner(canonical_module);
+                if (!edge_owner || !module_is_ready_for_semantic_reuse(edge_owner)) {
+                    semantic_add_error(analyzer, SEMANTIC_ERR_UNDEFINED_SYMBOL,
+                        SEMANTIC_SEVERITY_ERROR, "Package import module owner admission failed",
+                        static_cast<uint32_t>(import_declaration->location.line),
+                        static_cast<uint32_t>(import_declaration->location.column));
+                    return false;
+                }
+            }
             const auto* declaration = analyzer->package_session->lookup_export_canonical(
                 canonical_module, spec.name, spec.name_length);
             const char* origin = declaration
@@ -4805,7 +4964,9 @@ static bool semantic_admit_package_indexed_owners(SemanticAnalyzer* analyzer) {
             const char* link_name = declaration->name.c_str();
             const VJModuleSymbol* module_symbol = module_get_symbol(
                 owner, link_name, declaration->name.size());
-            Symbol* owner_symbol = module_symbol && owner->semantic_symbol_table
+            const Symbol* owner_symbol = module_symbol && module_symbol->is_function
+                ? semantic_imported_function_definition(owner,module_symbol->declaration,link_name)
+                : module_symbol && owner->semantic_symbol_table
                 ? symbol_table_lookup(static_cast<SymbolTable*>(owner->semantic_symbol_table), link_name)
                 : nullptr;
             if (!module_symbol || !owner_symbol || !owner_symbol->type) {
@@ -4823,6 +4984,7 @@ static bool semantic_admit_package_indexed_owners(SemanticAnalyzer* analyzer) {
             symbol->compiler_host_identity = module_symbol->compiler_host_identity
                 ? module_symbol->compiler_host_identity : owner_symbol->compiler_host_identity;
             symbol->function_effects = owner_symbol->function_effects;
+            symbol->overload_index = owner_symbol->overload_index;
             symbol->link_name = owner_symbol->link_name ? owner_symbol->link_name : owner_symbol->name;
             ASTDecl* imported_decl = semantic_unwrap_export_decl(owner_symbol->declaration);
             const SourceLocation import_location = source_location_create(
@@ -4837,7 +4999,6 @@ static bool semantic_admit_package_indexed_owners(SemanticAnalyzer* analyzer) {
                 semantic_import_impl_methods_for_struct(analyzer, owner,
                     &imported_decl->as.struct_decl, symbol->name, import_location);
             }
-            edge_owner = owner;
         }
         if (edge_owner) analyzer->checked_module_edges.push_back({import_declaration, edge_owner});
     }
@@ -4846,7 +5007,8 @@ static bool semantic_admit_package_indexed_owners(SemanticAnalyzer* analyzer) {
 
 static void semantic_publish_package_owner_symbol(Symbol* symbol, void* userdata) {
     auto* owner = static_cast<VJModule*>(userdata);
-    if (!owner || !symbol || symbol->kind != SYMBOL_FUNCTION || !owner->resolved_path) return;
+    if (!owner || !symbol || symbol->kind != SYMBOL_FUNCTION || !symbol->declaration ||
+        !owner->resolved_path) return;
     // Imported functions already carry an authenticated defining owner from
     // their source or semantic interface. Rewriting that owner to the
     // importing package makes `std.httpRouter.parameter` look like a local
@@ -5127,15 +5289,17 @@ static VJModule* semantic_imported_type_owner(SemanticAnalyzer* analyzer, VJModu
 
 static Type* semantic_imported_owner_type(VJModule* owner,
                                           const VJModuleSymbol* sym_info) {
-    if (!owner || !owner->semantic_symbol_table || !sym_info || !sym_info->is_type) {
+    if (!owner || !owner->semantic_symbol_table || !sym_info ||
+        (!sym_info->is_type && !sym_info->is_function)) {
         return nullptr;
     }
     const char* owner_name = sym_info->link_name ? sym_info->link_name : sym_info->name;
     if (!owner_name) {
         return nullptr;
     }
-    Symbol const* owner_symbol =
-        symbol_table_lookup(static_cast<SymbolTable*>(owner->semantic_symbol_table), owner_name);
+    Symbol const* owner_symbol = sym_info->is_function
+        ? semantic_imported_function_definition(owner,sym_info->declaration,owner_name)
+        : symbol_table_lookup(static_cast<SymbolTable*>(owner->semantic_symbol_table), owner_name);
     return owner_symbol && owner_symbol->type &&
                    vj::TypeView(owner_symbol->type).kind() != vj::TypeKindEnum::Error
                ? owner_symbol->type
@@ -7116,6 +7280,11 @@ bool semantic_prepare_source_context(SemanticAnalyzer* analyzer) {
         module_loader->config.project_root == nullptr) {
         module_loader->config.project_root =
             semantic_find_project_root(analyzer->arena, analyzer->source_path);
+        if (!module_loader->config.project_root) {
+            const char* stdlib_path = semantic_resolve_default_stdlib_path(analyzer->arena);
+            module_loader->config.project_root =
+                semantic_project_root_from_stdlib(analyzer->arena, stdlib_path);
+        }
     }
     return !module_loader || !analyzer->source_path || module_loader->config.project_root != nullptr;
 }
@@ -7125,7 +7294,17 @@ bool semantic_analyze(SemanticAnalyzer* analyzer, ASTProgram* program) {
         return false;
     }
 
+    const bool phase_profile = analyzer->config.enable_profiling &&
+        vj_platform_getenv("VJ_SEMANTIC_PROFILE_PHASES") &&
+        strcmp(vj_platform_getenv("VJ_SEMANTIC_PROFILE_PHASES"), "0") != 0;
+    const char* phase_source = analyzer->source_path ? analyzer->source_path : "<unknown>";
+    uint64_t phase_started = phase_profile ? nanotime() : 0;
     semantic_prepare_source_context(analyzer);
+    if (phase_profile) {
+        fprintf(stderr, "[semantic-phase] source=%s phase=prepare-source-context ms=%.3f\n",
+                phase_source, (double)(nanotime() - phase_started) / 1000000.0);
+        phase_started = nanotime();
+    }
 
     if (analyzer->checked_export_surface) {
         module_free(analyzer->checked_export_surface);
@@ -7140,11 +7319,13 @@ bool semantic_analyze(SemanticAnalyzer* analyzer, ASTProgram* program) {
     analyzer->checked_module_edges.clear();
     analyzer->checked_call_facts.clear();
     analyzer->checked_call_fact_keys.clear();
-    analyzer->checked_body_facts.clear();
-    analyzer->checked_body_fact_keys.clear();
-    analyzer->checked_body_fact_indices.clear();
     analyzer->checked_body_summaries.clear();
     analyzer->checked_global_summaries.clear();
+    if (phase_profile) {
+        fprintf(stderr, "[semantic-phase] source=%s phase=reset-state ms=%.3f\n",
+                phase_source, (double)(nanotime() - phase_started) / 1000000.0);
+        phase_started = nanotime();
+    }
     uint64_t const start_time = analyzer->config.enable_profiling ? nanotime() : 0;
     const char* detail_profile_module =
         vj_platform_getenv("VJ_SEMANTIC_PROFILE_DETAIL_MODULE");
@@ -7173,8 +7354,18 @@ bool semantic_analyze(SemanticAnalyzer* analyzer, ASTProgram* program) {
                            macro_ctx.error_location.column);
         return false;
     }
+    if (phase_profile) {
+        fprintf(stderr, "[semantic-phase] source=%s phase=macro-expansion ms=%.3f\n",
+                phase_source, (double)(nanotime() - phase_started) / 1000000.0);
+        phase_started = nanotime();
+    }
     if (!async_await_prepare_imports(analyzer, program)) {
         return false;
+    }
+    if (phase_profile) {
+        fprintf(stderr, "[semantic-phase] source=%s phase=async-import-preparation ms=%.3f\n",
+                phase_source, (double)(nanotime() - phase_started) / 1000000.0);
+        phase_started = nanotime();
     }
 
     // Run all enabled passes in dependency order
@@ -7273,6 +7464,12 @@ bool semantic_analyze(SemanticAnalyzer* analyzer, ASTProgram* program) {
         }
     }
 
+    if (phase_profile) {
+        fprintf(stderr, "[semantic-phase] source=%s phase=semantic-passes ms=%.3f\n",
+                phase_source, (double)(nanotime() - phase_started) / 1000000.0);
+        phase_started = nanotime();
+    }
+
     if (!analyzer->has_errors) {
         const char* export_error = nullptr;
         if (!module_check_source_exports(analyzer, program, &export_error)) {
@@ -7280,6 +7477,10 @@ bool semantic_analyze(SemanticAnalyzer* analyzer, ASTProgram* program) {
                 SEMANTIC_SEVERITY_ERROR,
                 export_error ? export_error : "Source export contract validation failed", 0, 0);
         }
+    }
+    if (phase_profile) {
+        fprintf(stderr, "[semantic-phase] source=%s phase=export-surface ms=%.3f\n",
+                phase_source, (double)(nanotime() - phase_started) / 1000000.0);
     }
     analyzer->analysis_complete = true;
 
@@ -7605,6 +7806,27 @@ static void semantic_collect_decl(SemanticAnalyzer* analyzer, ASTDecl* decl) {
                 "Declaration collection changed its lexical owner", decl->location.line, decl->location.column);
         return;
     }
+    const auto retain_parameters=[&](const ASTDecl* declaration) {
+        const ASTTypeParam* parameters=nullptr;size_t count=0;
+        switch (declaration->type) {
+            case DECL_FUNCTION:parameters=declaration->as.func.type_params;count=declaration->as.func.type_param_count;break;
+            case DECL_STRUCT:parameters=declaration->as.struct_decl.type_params;count=declaration->as.struct_decl.type_param_count;break;
+            case DECL_ENUM:parameters=declaration->as.enum_decl.type_params;count=declaration->as.enum_decl.type_param_count;break;
+            case DECL_IMPL:parameters=declaration->as.impl.type_params;count=declaration->as.impl.type_param_count;break;
+            case DECL_INTERFACE:parameters=declaration->as.interface_decl.type_params;count=declaration->as.interface_decl.type_param_count;break;
+            case DECL_TYPE_ALIAS:parameters=declaration->as.type_alias.type_params;count=declaration->as.type_alias.type_param_count;break;
+            default:break;
+        }
+        if (count>(1u<<20) || (count && !parameters)) {
+            semantic_add_error(analyzer,SEMANTIC_ERR_INTERNAL,SEMANTIC_SEVERITY_ERROR,
+                "Declaration parameter table is invalid",declaration->location.line,declaration->location.column);
+            return false;
+        }
+        for (size_t index=0;index<count;++index)
+            if (!semantic_declaration_parameter_variable(analyzer,&parameters[index])) return false;
+        return true;
+    };
+    if (!retain_parameters(decl)) return;
     semantic_collect_decl_impl(analyzer, decl);
     const char* declared_name = nullptr; size_t declared_length = 0;
     switch (decl->type) {
@@ -7623,6 +7845,7 @@ static void semantic_collect_decl(SemanticAnalyzer* analyzer, ASTDecl* decl) {
         semantic_add_error(analyzer, SEMANTIC_ERR_INTERNAL, SEMANTIC_SEVERITY_ERROR,
             "Cannot retain declaration lexical owner", decl->location.line, decl->location.column);
     const auto retain = [&](ASTDecl* function, const std::string& name) {
+        if (!retain_parameters(function)) return;
         auto* symbol = symbol_table_lookup_local(analyzer->symbol_table, name.c_str());
         while (symbol && symbol->declaration != function) symbol = symbol->overload_next;
         if (symbol) symbol->visibility = function->visibility.level;
@@ -8329,18 +8552,11 @@ static void semantic_collect_decl_impl(SemanticAnalyzer* analyzer, ASTDecl* decl
                         memcpy(name_buffer, local_name, copy_len);
                         name_buffer[copy_len] = '\0';
 
-                        // Check if already defined (e.g., built-in symbol)
-                        // For built-in symbols like println, print, we skip importing
-                        // since the built-in is already available
-                        Symbol const* existing =
-                            symbol_table_lookup(analyzer->symbol_table, name_buffer);
-                        if (existing) {
-                            // Skip built-in symbols - they're already available
-                            if (existing->flags & SYMBOL_FLAG_BUILTIN) {
-                                continue;
-                            }
-
-                            // Otherwise it's a real conflict
+                        // A valid explicit import replaces a local prelude
+                        // binding only after its export has been resolved.
+                        const Symbol* existing =
+                            symbol_table_lookup_local(analyzer->symbol_table, name_buffer);
+                        if (existing && !(existing->flags & SYMBOL_FLAG_BUILTIN)) {
                             semantic_add_error_symbol(analyzer, SEMANTIC_ERR_DUPLICATE_DECLARATION,
                                                       SEMANTIC_SEVERITY_ERROR, name_buffer,
                                                       "Imported symbol already declared",
@@ -8381,7 +8597,7 @@ static void semantic_collect_decl_impl(SemanticAnalyzer* analyzer, ASTDecl* decl
                                 SymbolKind const kind = semantic_imported_symbol_kind(sym_info);
 
                                 Symbol* sym =
-                                    symbol_table_define(analyzer->symbol_table, name_buffer, kind,
+                                    semantic_publish_named_import(analyzer, name_buffer, kind,
                                                         SYMBOL_FLAG_IMPORTED, loc);
 
                                 if (sym) {
@@ -9256,6 +9472,15 @@ static bool semantic_publish_enum_constructors(SemanticAnalyzer* analyzer, ASTDe
                 parameters.data(),count,owner->type,false)
             : type_function(analyzer->type_ctx,parameters.data(),count,owner->type,false);
         if(!signature) return fail("Cannot allocate checked enum constructor signature");
+        if (owner_type.type_param_count) {
+            std::vector<Type*> variables(owner_type.type_param_count);
+            for (size_t parameter = 0; parameter < variables.size(); ++parameter)
+                variables[parameter] = analyzer->declarations.parameter_variable(
+                    &enumeration.type_params[parameter]);
+            if (!vj::semantic::bind_function_parameter_variables(*analyzer->type_ctx,
+                    *signature, variables))
+                return fail("Cannot bind checked enum constructor parameter ownership");
+        }
         symbol_set_type(constructor,signature);
         checked_constructors[i] = signature;
     }
@@ -9976,7 +10201,7 @@ static void semantic_resolve_decl_body(SemanticAnalyzer* analyzer, ASTDecl* decl
                             type_checker_set_module_loader(&type_checker, analyzer->module_loader);
                             type_checker_set_package_session(&type_checker, analyzer->package_session);
                             type_checker_set_checked_call_facts(&type_checker, &analyzer->checked_call_facts, &analyzer->checked_call_fact_keys);
-    type_checker_set_checked_body_facts(&type_checker, &analyzer->checked_body_facts, &analyzer->checked_body_fact_keys, &analyzer->checked_body_fact_indices, &analyzer->checked_body_summaries, &analyzer->checked_global_summaries);
+    type_checker_set_checked_body_summaries(&type_checker, &analyzer->checked_body_summaries, &analyzer->checked_global_summaries);
                             type_checker_set_source_path(&type_checker, analyzer->source_path);
                             Type* inferred_type = type_check_expr(&type_checker, var->initializer);
                             if (inferred_type &&
@@ -10048,16 +10273,8 @@ static void semantic_resolve_decl_body(SemanticAnalyzer* analyzer, ASTDecl* decl
                                     analyzer->symbol_table, tp_buffer, SYMBOL_TYPE_PARAM, 0, loc);
                                 if (tp_sym) {
                                     // Create a type variable for the generic parameter
-                                    Type* tp_type = analyzer->declarations.parameter_variable(tp);
-                                    if (!tp_type) {
-                                        tp_type = type_var_new(analyzer->type_ctx, tp_buffer);
-                                        if (!analyzer->declarations.publish_parameter_variable(tp, tp_type)) {
-                                            semantic_add_error(analyzer, SEMANTIC_ERR_INTERNAL, SEMANTIC_SEVERITY_ERROR,
-                                                "Cannot publish function parameter identity", (uint32_t)decl->location.line,
-                                                (uint32_t)decl->location.column);
-                                            return;
-                                        }
-                                    }
+                                    Type* tp_type = semantic_declaration_parameter_variable(analyzer,tp);
+                                    if (!tp_type) return;
                                     symbol_set_type(tp_sym, tp_type);
                                 }
 
@@ -10067,6 +10284,9 @@ static void semantic_resolve_decl_body(SemanticAnalyzer* analyzer, ASTDecl* decl
                             }
                         }
                     }
+
+                    SemanticParameterAssumptions assumptions(analyzer);
+                    if (!assumptions.add(func->type_params,func->type_param_count)) return;
 
                     // Resolve return type
                     // First try return_type_expr (handles complex types like func(i32) -> i32)
@@ -10225,6 +10445,17 @@ static void semantic_resolve_decl_body(SemanticAnalyzer* analyzer, ASTDecl* decl
                             function_data->type_params = tps;
                             function_data->type_param_count = tp_count;
                             func_type->flags |= TYPE_FLAG_GENERIC;
+                            std::vector<Type*> variables;
+                            variables.reserve(tp_count);
+                            for (size_t i = 0; i < tp_count; ++i)
+                                variables.push_back(analyzer->declarations.parameter_variable(&func->type_params[i]));
+                            if (!vj::semantic::bind_function_parameter_variables(*analyzer->type_ctx,
+                                    *func_type, variables)) {
+                                semantic_add_error(analyzer, SEMANTIC_ERR_INTERNAL, SEMANTIC_SEVERITY_ERROR,
+                                    "Cannot publish generic signature parameter identities",
+                                    (uint32_t)decl->location.line, (uint32_t)decl->location.column);
+                                return;
+                            }
                         }
 
                         // Infer constraints from function body for params without explicit constraints
@@ -10291,11 +10522,12 @@ static void semantic_resolve_decl_body(SemanticAnalyzer* analyzer, ASTDecl* decl
                             SYMBOL_FLAG_NONE, param_location);
                         if (param_symbol) {
                             symbol_set_type(param_symbol,
-                                            type_var_new(analyzer->type_ctx, param_name));
+                                            semantic_declaration_parameter_variable(analyzer,param));
                         }
                     }
                 }
 
+                SemanticParameterAssumptions assumptions(analyzer);
                 if (sym && sym->type) {
                     auto* struct_data = vj::TypeView(sym->type).mutable_struct();
                     // Resolve type parameter constraints for generic structs
@@ -10330,6 +10562,11 @@ static void semantic_resolve_decl_body(SemanticAnalyzer* analyzer, ASTDecl* decl
                         semantic_validate_type_param_defaults(
                             analyzer, struct_data->type_params, struct_decl->type_param_count,
                             decl->location);
+                    }
+
+                    if (!assumptions.add(struct_decl->type_params,struct_decl->type_param_count)) {
+                        if (entered_type_param_scope) semantic_exit_scope(analyzer);
+                        return;
                     }
 
                     // Resolve field types
@@ -10375,9 +10612,8 @@ static void semantic_resolve_decl_body(SemanticAnalyzer* analyzer, ASTDecl* decl
                                                     memcmp(type_buffer,
                                                            struct_decl->type_params[tp].name,
                                                            type_len) == 0) {
-                                                    // This is a generic type parameter - create a type variable
-                                                    field_type = type_var_new(analyzer->type_ctx,
-                                                                              type_buffer);
+                                                    field_type = semantic_declaration_parameter_variable(
+                                                        analyzer,&struct_decl->type_params[tp]);
                                                     is_type_param = true;
                                                     break;
                                                 }
@@ -10581,15 +10817,16 @@ static void semantic_resolve_decl_body(SemanticAnalyzer* analyzer, ASTDecl* decl
                         analyzer->symbol_table, type_param_name, SYMBOL_TYPE_PARAM,
                         SYMBOL_FLAG_NONE, type_param_location);
                     if (type_param_symbol) {
-                        Type* type_variable = analyzer->declarations.parameter_variable(type_param);
-                        if (!type_variable) {
-                            type_variable = type_var_new(analyzer->type_ctx, type_param_name);
-                            if (!analyzer->declarations.publish_parameter_variable(type_param, type_variable))
-                                type_variable = nullptr;
-                        }
+                        Type* type_variable = semantic_declaration_parameter_variable(analyzer,type_param);
                         if (type_variable) symbol_set_type(type_param_symbol, type_variable);
                     }
                 }
+            }
+
+            SemanticParameterAssumptions impl_assumptions(analyzer);
+            if (!impl_assumptions.add(impl->type_params,impl->type_param_count)) {
+                if (entered_impl_scope) semantic_exit_scope(analyzer);
+                return;
             }
 
             // Resolve the actual target syntax in the canonical impl scope.
@@ -10637,15 +10874,15 @@ static void semantic_resolve_decl_body(SemanticAnalyzer* analyzer, ASTDecl* decl
                             analyzer->symbol_table, type_param_name, SYMBOL_TYPE_PARAM,
                             SYMBOL_FLAG_NONE, type_param_location);
                         if (type_param_symbol) {
-                            Type* type_variable = analyzer->declarations.parameter_variable(type_param);
-                        if (!type_variable) {
-                            type_variable = type_var_new(analyzer->type_ctx, type_param_name);
-                            if (!analyzer->declarations.publish_parameter_variable(type_param, type_variable))
-                                type_variable = nullptr;
-                        }
+                            Type* type_variable = semantic_declaration_parameter_variable(analyzer,type_param);
                             if (type_variable) symbol_set_type(type_param_symbol, type_variable);
                         }
                     }
+                }
+                SemanticParameterAssumptions method_assumptions(analyzer);
+                if (!method_assumptions.add(method->type_params,method->type_param_count)) {
+                    if (entered_method_scope) semantic_exit_scope(analyzer);
+                    return;
                 }
                 bool const explicit_self = method->param_count > 0 && (method->params != nullptr) &&
                                            (method->params[0].name != nullptr) &&
@@ -10719,6 +10956,18 @@ static void semantic_resolve_decl_body(SemanticAnalyzer* analyzer, ASTDecl* decl
                         method_data->type_params = type_params;
                         method_data->type_param_count = type_param_count;
                         method_type->flags |= TYPE_FLAG_GENERIC;
+                        std::vector<Type*> variables;
+                        variables.reserve(type_param_count);
+                        for (size_t index = 0; index < type_param_count; ++index)
+                            variables.push_back(analyzer->declarations.parameter_variable(&method->type_params[index]));
+                        if (!vj::semantic::bind_function_parameter_variables(*analyzer->type_ctx,
+                                *method_type, variables)) {
+                            semantic_add_error(analyzer, SEMANTIC_ERR_INTERNAL, SEMANTIC_SEVERITY_ERROR,
+                                "Cannot publish generic method parameter identities",
+                                (uint32_t)method_decl->location.line, (uint32_t)method_decl->location.column);
+                            if (entered_method_scope) semantic_exit_scope(analyzer);
+                            return;
+                        }
                         semantic_validate_type_param_defaults(
                             analyzer, type_params, type_param_count, method_decl->location);
                     }
@@ -10788,8 +11037,7 @@ static void semantic_resolve_decl_body(SemanticAnalyzer* analyzer, ASTDecl* decl
                                 symbol_table_define(analyzer->symbol_table, param_name,
                                                     SYMBOL_TYPE_PARAM, SYMBOL_FLAG_NONE, tp_loc);
                             if (tp_sym) {
-                                // Create a type variable for this parameter
-                                Type* type_var = type_var_new(analyzer->type_ctx, param_name);
+                                Type* type_var = semantic_declaration_parameter_variable(analyzer,tp);
                                 if (type_var) {
                                     tp_sym->type = type_var;
                                 }
@@ -11072,8 +11320,7 @@ static void semantic_resolve_decl_body(SemanticAnalyzer* analyzer, ASTDecl* decl
                                 symbol_table_define(analyzer->symbol_table, param_name,
                                                     SYMBOL_TYPE_PARAM, SYMBOL_FLAG_NONE, tp_loc);
                             if (tp_sym) {
-                                // Create a type variable for this parameter
-                                Type* type_var = type_var_new(analyzer->type_ctx, param_name);
+                                Type* type_var = semantic_declaration_parameter_variable(analyzer,tp);
                                 if (type_var) {
                                     tp_sym->type = type_var;
                                 }
@@ -12191,7 +12438,7 @@ bool semantic_pass_validation(SemanticAnalyzer* analyzer, ASTProgram* program) {
     type_checker_set_module_loader(&type_checker, analyzer->module_loader);
     type_checker_set_package_session(&type_checker, analyzer->package_session);
     type_checker_set_checked_call_facts(&type_checker, &analyzer->checked_call_facts, &analyzer->checked_call_fact_keys);
-    type_checker_set_checked_body_facts(&type_checker, &analyzer->checked_body_facts, &analyzer->checked_body_fact_keys, &analyzer->checked_body_fact_indices, &analyzer->checked_body_summaries, &analyzer->checked_global_summaries);
+    type_checker_set_checked_body_summaries(&type_checker, &analyzer->checked_body_summaries, &analyzer->checked_global_summaries);
     type_checker_set_source_path(&type_checker, analyzer->source_path);
     type_checker.current_program = program;
     type_checker.declarations = &analyzer->declarations;
@@ -13937,7 +14184,7 @@ Type* semantic_infer_lambda_return_type(SemanticAnalyzer* analyzer, ASTLambdaExp
             type_checker_set_module_loader(&type_checker, analyzer->module_loader);
             type_checker_set_package_session(&type_checker, analyzer->package_session);
             type_checker_set_checked_call_facts(&type_checker, &analyzer->checked_call_facts, &analyzer->checked_call_fact_keys);
-    type_checker_set_checked_body_facts(&type_checker, &analyzer->checked_body_facts, &analyzer->checked_body_fact_keys, &analyzer->checked_body_fact_indices, &analyzer->checked_body_summaries, &analyzer->checked_global_summaries);
+    type_checker_set_checked_body_summaries(&type_checker, &analyzer->checked_body_summaries, &analyzer->checked_global_summaries);
             type_checker.current_function_decl = analyzer->current_function_decl &&
                 analyzer->current_function_decl->type == DECL_FUNCTION
                 ? &analyzer->current_function_decl->as.func : nullptr;
@@ -13960,7 +14207,7 @@ Type* semantic_infer_lambda_return_type(SemanticAnalyzer* analyzer, ASTLambdaExp
         type_checker_set_module_loader(&type_checker, analyzer->module_loader);
         type_checker_set_package_session(&type_checker, analyzer->package_session);
         type_checker_set_checked_call_facts(&type_checker, &analyzer->checked_call_facts, &analyzer->checked_call_fact_keys);
-    type_checker_set_checked_body_facts(&type_checker, &analyzer->checked_body_facts, &analyzer->checked_body_fact_keys, &analyzer->checked_body_fact_indices, &analyzer->checked_body_summaries, &analyzer->checked_global_summaries);
+    type_checker_set_checked_body_summaries(&type_checker, &analyzer->checked_body_summaries, &analyzer->checked_global_summaries);
         type_checker.current_function_decl = analyzer->current_function_decl &&
             analyzer->current_function_decl->type == DECL_FUNCTION
             ? &analyzer->current_function_decl->as.func : nullptr;

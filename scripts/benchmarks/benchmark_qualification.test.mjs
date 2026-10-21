@@ -125,15 +125,18 @@ test("paired runs are kept separate by observed execution mode and cache state",
   const grouped = groupPairsByVjExecutionPath([
     { id: 1, vj: { executionMode: "source-compiled", cacheMode: "cold-cache" } },
     { id: 2, vj: { executionMode: "run-cache-module-graph", cacheMode: "warm-cache" } },
-    { id: 3 },
+    { id: 3, vj: { executionMode: "source-compiled", cacheMode: "cold-cache", promotionWarmupRequired: true } },
+    { id: 4 },
   ]);
   assert.deepEqual([...grouped.keys()], [
-    "source-compiled:cold-cache",
-    "run-cache-module-graph:warm-cache",
+    "source-compiled:cold-cache:ordinary",
+    "run-cache-module-graph:warm-cache:ordinary",
+    "source-compiled:cold-cache:promoted",
     "unclassified:unverified",
   ]);
-  assert.equal(grouped.get("source-compiled:cold-cache").length, 1);
-  assert.equal(grouped.get("run-cache-module-graph:warm-cache").length, 1);
+  assert.equal(grouped.get("source-compiled:cold-cache:ordinary").length, 1);
+  assert.equal(grouped.get("run-cache-module-graph:warm-cache:ordinary").length, 1);
+  assert.equal(grouped.get("source-compiled:cold-cache:promoted").length, 1);
 });
 
 test("ratio gates require enough pairs and confidence intervals entirely beyond the threshold", () => {

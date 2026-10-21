@@ -1,0 +1,9 @@
+{
+  "manifestVersion": 1,
+  "name": "blue",
+  "version": "1.0.0",
+  "entry": "index.vj",
+  "exports": {
+    ".": "index.vj"
+  }
+}

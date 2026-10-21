@@ -16,35 +16,12 @@ STAGE_DIR = ROOT / "scripts" / "loop_stages"
 RUNTIME_DIR = ROOT / "scripts" / "loop_runtime"
 RUNNER = ROOT / "scripts" / "loop-runner.sh"
 
-
-def parse_dotenv(path: Path) -> dict[str, str]:
-    values: dict[str, str] = {}
-    if not path.exists():
-        return values
-
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#"):
-            continue
-        if line.startswith("export "):
-            line = line[len("export ") :].strip()
-        if "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        key = key.strip()
-        value = value.strip()
-        if len(value) >= 2 and ((value[0] == value[-1] == '"') or (value[0] == value[-1] == "'")):
-            value = value[1:-1]
-        values[key] = value
-    return values
+sys.path.insert(0, str(ROOT / "scripts" / "env"))
+from env_file import load_env  # noqa: E402
 
 
 def apply_env_file() -> None:
-    protected = set(os.environ.keys())
-    for key, value in parse_dotenv(ROOT / ".env").items():
-        if key in protected:
-            continue
-        os.environ[key] = value
+    load_env(ROOT / ".env", environment=os.environ)
 
 
 def env_default(env: dict[str, str], key: str, value: str) -> None:
@@ -274,7 +251,11 @@ def main() -> int:
     if len(rest) > 1:
         return print_usage()
 
-    apply_env_file()
+    try:
+        apply_env_file()
+    except (OSError, UnicodeError, ValueError) as error:
+        print(f"loopctl: failed to load {ROOT / '.env'}: {error}", file=sys.stderr)
+        return 2
     stage = rest[0] if rest else os.environ.get("LOOP_STAGE", "").strip()
     if not stage:
         print("loopctl: missing stage; pass <stage> or set LOOP_STAGE in .env", file=sys.stderr)

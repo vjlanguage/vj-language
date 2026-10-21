@@ -147,7 +147,7 @@ inline bool checked_leaf_inline_call(
             if (!left || !right) return false;
             copy.left = *left; copy.right = *right;
         } else if (source.opcode == VJ_CPP_OPCODE_NEGATE_INT || source.opcode == VJ_CPP_OPCODE_NEGATE_FLOAT ||
-                   source.opcode == VJ_CPP_OPCODE_NOT_BOOL) {
+                   source.opcode == VJ_CPP_OPCODE_NOT_BOOL || source.opcode == VJ_CPP_OPCODE_INT_TO_FLOAT) {
             const auto left = operand(source.left); if (!left) return false; copy.left = *left;
         }
         if (source.opcode == VJ_CPP_OPCODE_CALL_HOST ||

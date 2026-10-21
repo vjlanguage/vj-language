@@ -4,20 +4,24 @@
 #include "vj/checked_program_artifact.hpp"
 #include "vj/lexer.hpp"
 #include "vj/module.hpp"
+#include "module/package_resolver.hpp"
 #include "vj/package_compilation.hpp"
 #include "vj/parser/parser_session.hpp"
 #include "vj/platform.hpp"
 #include "vj/preprocessor.hpp"
 #include "vj/process_args.hpp"
 #include "vj/runtime/startup_trace_impl.hpp"
+#include "vj/runtime/env_file.hpp"
 #include "vj/semantic_analyzer.hpp"
 #include "vj/token.hpp"
 #include "vj/type.hpp"
 #include "vj/version.hpp"
 #include "../engine/cpp/src/cpp_product_diagnostics.hpp"
 #include "utils/vj_alloc.hpp"
+// The release CLI must relink when the unified component-tier runtime changes.
 
 #include <array>
+#include <charconv>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
@@ -240,6 +244,7 @@ struct Frontend final {
         }
         if (loader) {
             package_session = std::make_unique<vj::PackageCompilationSession>(loader, types);
+            package_session->set_checked_provider_fingerprint(VJ_SEMANTIC_INPUT_FINGERPRINT);
             package_session->set_startup_trace(&Trace::event, &trace);
             package_session->attach_prelude(analyzer);
             const auto package_discovery_started = std::chrono::steady_clock::now();
@@ -251,7 +256,7 @@ struct Frontend final {
             Trace::event(&trace, "cpp.package-discovery", std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - package_discovery_started).count());
             module_loader_attach_package_session(
-                loader, package_session.get(), package_session->semantic_type_context());
+                loader, package_session.get());
             analyzer->package_session = package_session.get();
             analyzer->defer_import_binding = true;
             // Dependencies are admitted as body-complete owners in one package
@@ -303,6 +308,14 @@ struct Frontend final {
                 analyzer->symbol_table, analyzer))) {
             std::fprintf(stderr, "Error: entry module registration failed: %s\n",
                 loader->last_error ? loader->last_error : "unknown loader error"); return false;
+        }
+        if (entry_owner) {
+            // Borrow the exact parsed bytes from the retained source generation.
+            // Reopening the path here could assign new bytes to checked declarations.
+            entry_owner->source = source;
+            entry_owner->source_length = std::strlen(source);
+            entry_owner->checked_context_identity = nullptr;
+            entry_owner->checked_source_digest = nullptr;
         }
         if (package_session) {
             if (!entry_owner || !package_session->publish_typed_entry(path, entry_owner) ||
@@ -384,7 +397,9 @@ void help() {
         "       vj build <entry.vj> --emit semantic-pack -o <stdlib.vjsi>\n"
         "       vj check <file.vj>\n       vj lex <file.vj>\n"
         "       vj build-info\n       vj version\n"
-        "Run options: --aot and --sqlite-profile=rollback-full|rollback-persist-full|wal-full-local");
+        "Run options: --aot and --sqlite-profile=rollback-full|rollback-persist-full|wal-full-local\n"
+        "Environment options before the entry: --env-file <path> or --no-env\n"
+        "Run loads the entry package's .env defaults; existing process values win.");
 }
 
 bool checked_artifact(const char* path) {
@@ -527,6 +542,54 @@ std::string checked_package_manifest_path(const std::string& artifact) {
     return artifact + ".manifest";
 }
 
+template<class Integer>
+bool parse_input_integer(std::string_view text, Integer& value) {
+    if (text.empty()) return false;
+    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+    return parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size();
+}
+
+bool valid_input_digest(std::string_view text) {
+    if (text.size() != 64) return false;
+    for (const auto ch : text) if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'))) return false;
+    return true;
+}
+
+std::string encode_input(std::string_view bytes) {
+    constexpr char digits[] = "0123456789abcdef";
+    std::string result;
+    result.reserve(bytes.size() * 2);
+    for (unsigned char ch : bytes) { result += digits[ch >> 4]; result += digits[ch & 15]; }
+    return result;
+}
+
+bool decode_input(std::string_view encoded, std::string& output) {
+    if (encoded.size() % 2 || encoded.size() > 32768) return false;
+    output.clear();
+    auto nibble = [](char ch) -> int {
+        if (ch >= '0' && ch <= '9') return ch - '0';
+        if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+        return -1;
+    };
+    for (std::size_t index = 0; index < encoded.size(); index += 2) {
+        const auto high = nibble(encoded[index]), low = nibble(encoded[index + 1]);
+        if (high < 0 || low < 0 || (high == 0 && low == 0)) return false;
+        output += static_cast<char>((high << 4) | low);
+    }
+    return true;
+}
+
+std::vector<std::string_view> input_fields(std::string_view line) {
+    std::vector<std::string_view> result;
+    for (;;) {
+        const auto separator = line.find('\t');
+        result.push_back(line.substr(0, separator));
+        if (separator == std::string_view::npos) break;
+        line.remove_prefix(separator + 1);
+    }
+    return result;
+}
+
 bool write_checked_package_manifest(const std::string& artifact, const std::string& entry,
                                     const VJModuleLoader* loader, std::string& error) {
     error.clear();
@@ -540,6 +603,20 @@ bool write_checked_package_manifest(const std::string& artifact, const std::stri
         std::error_code stat_error;
         if (!source.empty() && std::filesystem::is_regular_file(source, stat_error) && !stat_error)
             sources.insert(source);
+    }
+    VjResolutionInputs resolution;
+    if (!module_loader_resolution_inputs(loader, resolution) || resolution.edges.empty()) {
+        error = "checked package has no authorized resolution inputs";
+        return false;
+    }
+    for (const auto& [root, admitted] : resolution.manifests) {
+        VjPackageManifest current;
+        if (!vj_package_manifest_read(admitted->source_path, current, error) ||
+            current.source_bytes != admitted->source_bytes) {
+            error = "manifest changed during checked package compilation: " + root;
+            return false;
+        }
+        sources.insert(admitted->source_path);
     }
     std::vector<std::pair<std::string, std::string>> records;
     for (const auto& source : sources) {
@@ -565,7 +642,16 @@ bool write_checked_package_manifest(const std::string& artifact, const std::stri
         error = "checked package manifest could not fingerprint artifact";
         return false;
     }
-    output << "format=vj-checked-package/v3\nentry=" << entry << '\n';
+    output << "format=vj-checked-package/v4\nentry=" << encode_input(entry) << '\n';
+    output << "resolution-count=" << resolution.edges.size() << '\n';
+    output << "manifest-count=" << resolution.manifests.size() << '\n';
+    for (const auto& [root, manifest_input] : resolution.manifests)
+        output << "manifest\t" << encode_input(root) << '\t'
+               << encode_input(manifest_input->source_path) << '\n';
+    for (const auto& edge : resolution.edges)
+        output << "resolution\t" << encode_input(edge.project_root) << '\t'
+               << encode_input(edge.importer) << '\t' << encode_input(edge.specifier) << '\t'
+               << encode_input(edge.target) << '\n';
     output << "artifact\t" << artifact_metadata.size << '\t' << artifact_metadata.mtime
            << '\t' << artifact_digest << '\n';
     for (const auto& [source, digest] : records) {
@@ -574,7 +660,7 @@ bool write_checked_package_manifest(const std::string& artifact, const std::stri
             error = "checked package manifest could not stat source: " + source;
             return false;
         }
-        output << "source\t" << source << '\t' << metadata.size << '\t'
+        output << "source\t" << encode_input(source) << '\t' << metadata.size << '\t'
                << metadata.mtime << '\t' << digest << '\n';
     }
     output.close();
@@ -586,50 +672,86 @@ bool write_checked_package_manifest(const std::string& artifact, const std::stri
 }
 
 bool read_checked_package_manifest(const std::string& artifact, const std::string& entry,
-                                   std::string& error,
-                                   vj::engine::cpp::CheckedProgramArtifact::Digest* trusted_artifact_digest = nullptr) {
+                                   std::string& error) {
     error.clear();
-    if (trusted_artifact_digest) trusted_artifact_digest->fill(0);
     std::ifstream input(checked_package_manifest_path(artifact), std::ios::binary);
     if (!input) return false;
     std::string line, format, recorded_entry;
     bool entry_seen = false;
     bool artifact_seen = false;
     std::set<std::string> seen;
-    while (std::getline(input, line)) {
-        if (line == "format=vj-checked-package/v2" || line == "format=vj-checked-package/v3") {
+    std::vector<VjResolutionEdge> edges;
+    std::map<std::string, std::string> manifest_inputs;
+    std::set<std::tuple<std::string, std::string, std::string, std::string>> edge_keys;
+    std::string resolution_count, manifest_count;
+    bool resolution_count_seen = false, manifest_count_seen = false;
+    std::array<char, 131073> line_buffer{};
+    std::size_t acquired_bytes = 0, acquired_records = 0;
+    while (input.getline(line_buffer.data(), line_buffer.size())) {
+        acquired_bytes += static_cast<std::size_t>(input.gcount());
+        if (acquired_bytes > 16 * 1024 * 1024 || ++acquired_records > 200000 ||
+            edges.size() > 100000 || seen.size() > 100000 || manifest_inputs.size() > 100000) return false;
+        line.assign(line_buffer.data(), static_cast<std::size_t>(input.gcount()) - (input.eof() ? 0 : 1));
+        if (line.starts_with("resolution-count=")) {
+            if (resolution_count_seen) return false;
+            resolution_count_seen = true;
+            resolution_count = line.substr(17);
+            continue;
+        }
+        if (line.starts_with("manifest-count=")) {
+            if (manifest_count_seen) return false;
+            manifest_count_seen = true;
+            manifest_count = line.substr(15);
+            continue;
+        }
+        if (line.starts_with("manifest\t")) {
+            const auto fields = input_fields(line);
+            std::string root, path;
+            if (fields.size() != 3 || !decode_input(fields[1], root) || root.empty() ||
+                !decode_input(fields[2], path) || path.empty() ||
+                !manifest_inputs.emplace(root, path).second) return false;
+            continue;
+        }
+        if (line.starts_with("resolution\t")) {
+            const auto fields = input_fields(line);
+            VjResolutionEdge edge;
+            if (fields.size() != 5 || !decode_input(fields[1], edge.project_root) ||
+                !decode_input(fields[2], edge.importer) || !decode_input(fields[3], edge.specifier) ||
+                !decode_input(fields[4], edge.target) || edge.specifier.empty() || edge.target.empty() ||
+                !edge_keys.emplace(edge.project_root, edge.importer, edge.specifier, edge.target).second)
+                return false;
+            edges.push_back(std::move(edge));
+            continue;
+        }
+        if (line == "format=vj-checked-package/v4") {
             if (!format.empty()) return false; format = line; continue;
         }
         if (line.rfind("entry=", 0) == 0) {
             if (entry_seen) return false;
             entry_seen = true;
-            recorded_entry = line.substr(6);
+            if (!decode_input(std::string_view(line).substr(6), recorded_entry)) return false;
             continue;
         }
         if (line.rfind("artifact\t", 0) == 0) {
-            if (artifact_seen || format != "format=vj-checked-package/v3") return false;
+            if (artifact_seen || format != "format=vj-checked-package/v4") return false;
             artifact_seen = true;
             const auto first = line.find('\t', 9);
             const auto second = first == std::string::npos ? std::string::npos : line.find('\t', first + 1);
             if (first == std::string::npos || second == std::string::npos || second + 1 >= line.size()) return false;
             std::uintmax_t recorded_size = 0;
             std::int64_t recorded_mtime = 0;
-            try {
-                recorded_size = std::stoull(line.substr(9, first - 9));
-                recorded_mtime = std::stoll(line.substr(first + 1, second - first - 1));
-            } catch (...) { return false; }
+            if (!parse_input_integer(std::string_view(line).substr(9, first - 9), recorded_size) ||
+                !parse_input_integer(std::string_view(line).substr(first + 1, second - first - 1), recorded_mtime)) return false;
             const auto recorded_digest = line.substr(second + 1);
-            if (recorded_digest.size() != 64) return false;
+            if (!valid_input_digest(recorded_digest)) return false;
             CheckedPackageSourceMetadata current;
             if (!checked_package_source_metadata(artifact, current) ||
                 current.size != recorded_size || current.mtime != recorded_mtime) return false;
-            if (trusted_artifact_digest) {
-                for (std::size_t index = 0; index < trusted_artifact_digest->size(); ++index) {
-                    const auto hex = recorded_digest.substr(index * 2, 2);
-                    (*trusted_artifact_digest)[index] = static_cast<std::uint8_t>(
-                        std::stoul(hex, nullptr, 16));
-                }
-            }
+            // Pair these resolution inputs with the actual checked payload, even
+            // when another valid artifact preserves the recorded size and time.
+            std::string actual_digest;
+            if (!sha256_checked_artifact_content(artifact, actual_digest) ||
+                actual_digest != recorded_digest) return false;
             continue;
         }
         if (line.rfind("source\t", 0) != 0) return false;
@@ -638,15 +760,14 @@ bool read_checked_package_manifest(const std::string& artifact, const std::strin
         const auto third = second == std::string::npos ? std::string::npos : line.find('\t', second + 1);
         if (first == std::string::npos || second == std::string::npos || third == std::string::npos ||
             first == 7 || second == first + 1 || third == second + 1 || third + 1 >= line.size()) return false;
-        const auto source = line.substr(7, first - 7);
+        std::string source;
+        if (!decode_input(std::string_view(line).substr(7, first - 7), source) || source.empty()) return false;
         std::uintmax_t recorded_size = 0;
         std::int64_t recorded_mtime = 0;
-        try {
-            recorded_size = std::stoull(line.substr(first + 1, second - first - 1));
-            recorded_mtime = std::stoll(line.substr(second + 1, third - second - 1));
-        } catch (...) { return false; }
+        if (!parse_input_integer(std::string_view(line).substr(first + 1, second - first - 1), recorded_size) ||
+            !parse_input_integer(std::string_view(line).substr(second + 1, third - second - 1), recorded_mtime)) return false;
         const auto recorded_digest = line.substr(third + 1);
-        if (!seen.insert(source).second || recorded_digest.size() != 64) return false;
+        if (!seen.insert(source).second || !valid_input_digest(recorded_digest)) return false;
         CheckedPackageSourceMetadata current;
         if (!checked_package_source_metadata(source, current) ||
             current.size != recorded_size || current.mtime != recorded_mtime) return false;
@@ -659,8 +780,32 @@ bool read_checked_package_manifest(const std::string& artifact, const std::strin
         if (!sha256_file(source, current_digest) || current_digest != recorded_digest) return false;
     }
     if (!input.eof() || format.empty() || !entry_seen || recorded_entry != entry ||
-        (format == "format=vj-checked-package/v3" && !artifact_seen) ||
-        seen.find(entry) == seen.end()) return false;
+        !artifact_seen || seen.find(entry) == seen.end() || edges.empty() ||
+        resolution_count != std::to_string(edges.size()) ||
+        manifest_count != std::to_string(manifest_inputs.size())) return false;
+    VjPackageResolutionSession replay;
+    auto replay_edge = [&](const VjResolutionEdge& edge) {
+        if (!seen.contains(edge.target) || (!edge.importer.empty() && !seen.contains(edge.importer)))
+            return false;
+        const VjPackageResolverConfig config{edge.project_root.empty() ? nullptr : edge.project_root.c_str(),
+                                           nullptr, 0, &replay};
+        std::array<char, 16384> target{};
+        return vj_package_resolve(&config, edge.specifier.c_str(),
+                                  edge.importer.empty() ? nullptr : edge.importer.c_str(),
+                                  target.data(), target.size()) && edge.target == target.data();
+    };
+    const auto entry_edge = std::find_if(edges.begin(), edges.end(), [&](const auto& edge) {
+        return edge.importer.empty() && edge.target == entry;
+    });
+    if (entry_edge == edges.end() || !replay_edge(*entry_edge)) return false;
+    for (const auto& edge : edges) if (!replay_edge(edge)) return false;
+    const auto fresh = replay.snapshot_inputs();
+    if (fresh.manifests.size() != manifest_inputs.size()) return false;
+    for (const auto& [root, manifest] : fresh.manifests) {
+        const auto known = manifest_inputs.find(root);
+        if (known == manifest_inputs.end() || known->second != manifest->source_path ||
+            !seen.contains(manifest->source_path)) return false;
+    }
     return true;
 }
 
@@ -690,11 +835,15 @@ int main(int argc, char** argv) try {
     int argument_start = argc;
     bool run_after = false;
     bool aot_package = false;
+    const char* env_file = std::getenv("VJ_ENV_FILE");
+    bool no_env = false;
     auto storage = VjCppSqliteProfile::RollbackFull;
     for (int index = 2; index < argc; ++index) {
         const char* argument = argv[index];
         if (std::strcmp(argument, "--") == 0) { argument_start = index + 1; break; }
-        if (command == "build" && std::strcmp(argument, "-o") == 0 && index + 1 < argc) output = argv[++index];
+        if (std::strcmp(argument, "--env-file") == 0 && index + 1 < argc) env_file = argv[++index];
+        else if (std::strcmp(argument, "--no-env") == 0) no_env = true;
+        else if (command == "build" && std::strcmp(argument, "-o") == 0 && index + 1 < argc) output = argv[++index];
         else if (command == "build" && std::strcmp(argument, "--emit") == 0 && index + 1 < argc) {
             emit = argv[++index];
             if (std::strcmp(emit, "program") != 0 &&
@@ -727,12 +876,29 @@ int main(int argc, char** argv) try {
     if (aot_package && command == "build" && std::strcmp(emit, "program") != 0) {
         std::fprintf(stderr, "Error: --aot requires --emit program\n"); return 1;
     }
+    if(!no_env && (command=="run" || run_after || env_file)){
+        std::string error;
+        const auto path=env_file ? std::filesystem::path(env_file) : vj::runtime::entry_env_file(input);
+        if(!vj::runtime::load_env_file(path,env_file!=nullptr,error)){
+            std::fprintf(stderr,"Error: %s\n",error.c_str());return 1;
+        }
+    }
     Trace trace;
     const auto trace_hook = trace.state.output ? Trace::event : nullptr;
     void* trace_context = trace.state.output ? &trace : nullptr;
     const char* executable = vj_platform_get_exe_path();
     if (!executable || !*executable) executable = argv[0];
     char error[1024]{};
+    const auto run_product = [&](std::shared_ptr<const vj::engine::cpp::CheckedComponentProgram> program,
+                                 const std::string& source_path, bool aot_package,
+                                 std::shared_ptr<const vj::engine::cpp::ComponentNativeImage> native_image,
+                                 bool signal_shutdown) {
+        const auto status = vj_cpp_product_run_process(std::move(program), source_path.c_str(),
+            error, sizeof(error), trace_hook, trace_context, signal_shutdown, storage, aot_package,
+            std::move(native_image));
+        if (!status) std::fprintf(stderr, "Error: %s\n", error);
+        return status.value_or(1);
+    };
 #ifndef _WIN32
     constexpr bool standalone = true;
 #else
@@ -751,12 +917,8 @@ int main(int argc, char** argv) try {
         artifact_load_phase.finish();
         if (!program) { std::fprintf(stderr, "Error: %s\n", error); return 1; }
         install_arguments(source_path, argc, argv, argument_start);
-        std::printf("=== VJ Run ===\n  Checked artifact: %s\n  - C++ component engine (build strategy: %s)\n", input, VJ_CPP_EXECUTION_SOLUTION_NAME);
-        auto result = vj_cpp_product_run_component(program, source_path.c_str(),
-            error, sizeof(error), trace_hook, trace_context, standalone, storage, artifact_aot_package,
-            std::move(artifact_native_image));
-        if (!result) std::fprintf(stderr, "Error: %s\n", error);
-        return result ? 0 : 1;
+        return run_product(program, source_path, artifact_aot_package,
+            std::move(artifact_native_image), standalone);
     }
     // A checked program is the normal package form for source launches when
     // its authenticated source manifest still matches the complete reachable
@@ -772,8 +934,7 @@ int main(int argc, char** argv) try {
         const auto manifest_started = std::chrono::steady_clock::now();
         const bool manifest_valid = !entry.empty() &&
             std::filesystem::is_regular_file(artifact_path) &&
-            read_checked_package_manifest(artifact_path.string(), entry, manifest_error,
-                nullptr);
+            read_checked_package_manifest(artifact_path.string(), entry, manifest_error);
         if (trace_hook) {
             trace_hook(trace_context, "package.manifest-validate", std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - manifest_started).count());
@@ -787,13 +948,8 @@ int main(int argc, char** argv) try {
                 &artifact_native_image, nullptr);
             if (program && canonical_path(source_path) == entry) {
                 install_arguments(source_path, argc, argv, argument_start);
-                std::printf("=== VJ Run ===\n  Checked package: %s\n  - C++ component engine (build strategy: %s)\n",
-                    artifact_path.c_str(), VJ_CPP_EXECUTION_SOLUTION_NAME);
-                auto result = vj_cpp_product_run_component(std::move(program), source_path.c_str(),
-                    error, sizeof(error), trace_hook, trace_context, standalone, storage, artifact_aot_package,
-                    std::move(artifact_native_image));
-                if (!result) std::fprintf(stderr, "Error: %s\n", error);
-                return result ? 0 : 1;
+                return run_product(std::move(program), source_path, artifact_aot_package,
+                    std::move(artifact_native_image), standalone);
             }
         }
     }
@@ -813,7 +969,6 @@ int main(int argc, char** argv) try {
             if (token.type == TOKEN_EOF) return 0;
         }
     }
-    std::puts("Phase 1: Parsing source file...");
     std::fflush(stdout);
     if (!frontend.check(trace)) return 1;
     if (command == "check") return 0;
@@ -859,11 +1014,8 @@ int main(int argc, char** argv) try {
             trace_hook, trace_context, &artifact_aot_package, &artifact_native_image);
         if (!component) { std::fprintf(stderr, "Error: %s\n", error); return 1; }
         install_arguments(source_path, argc, argv, argument_start);
-        auto result = vj_cpp_product_run_component(std::move(component), source_path.c_str(),
-            error, sizeof(error), trace_hook, trace_context, standalone, storage, artifact_aot_package,
-            std::move(artifact_native_image));
-        if (!result) std::fprintf(stderr, "Error: %s\n", error);
-        return result ? 0 : 1;
+        return run_product(std::move(component), source_path, artifact_aot_package,
+            std::move(artifact_native_image), standalone);
     }
     // `run` is a product command. Source compilation remains available through
     // `check` and `build`; ordinary execution crosses the same authenticated
@@ -873,36 +1025,13 @@ int main(int argc, char** argv) try {
         std::string source_path = frontend.path;
         bool artifact_aot_package = false;
         std::shared_ptr<const vj::engine::cpp::CheckedComponentProgram> component;
-        if (const char* application = std::getenv("VJ_APPLICATION_BYTECODE_AGGREGATE");
-            application && application[0] != '\0') {
-            // An authenticated application aggregate is already the complete
-            // executable owner. Linking a source copy beside it would publish
-            // duplicate package identities and revive the retired cycle.
-            component = vj_cpp_product_read_artifact(application, executable,
-                source_path, error, sizeof(error), trace_hook, trace_context,
-                &artifact_aot_package, &artifact_native_image);
-            // The configured aggregate is an executable artifact for one
-            // source entry, not a general replacement for every requested
-            // `run` input.  Fail closed if its authenticated entry does not
-            // match the command line source; otherwise a stale or unrelated
-            // aggregate could execute under the wrong product identity.
-            const auto requested_entry = canonical_path(input);
-            const auto artifact_entry = canonical_path(source_path);
-            if (component && (requested_entry.empty() || artifact_entry.empty() ||
-                              artifact_entry != requested_entry)) {
-                component.reset();
-                std::snprintf(error, sizeof(error),
-                    "application aggregate entry does not match requested source");
-            }
-        } else {
-            auto package = vj_cpp_product_compile(frontend.analyzer, "main", executable, error, sizeof(error),
-                trace_hook, trace_context, frontend.generation_token());
-            component = package
-                ? vj_cpp_product_prepare_component(std::move(package), error, sizeof(error), &artifact_native_image,
-                    trace_hook, trace_context, aot_package)
-                : std::shared_ptr<const vj::engine::cpp::CheckedComponentProgram>{};
-            artifact_aot_package = aot_package;
-        }
+        auto package = vj_cpp_product_compile(frontend.analyzer, "main", executable, error, sizeof(error),
+            trace_hook, trace_context, frontend.generation_token());
+        component = package
+            ? vj_cpp_product_prepare_component(std::move(package), error, sizeof(error), &artifact_native_image,
+                trace_hook, trace_context, aot_package)
+            : std::shared_ptr<const vj::engine::cpp::CheckedComponentProgram>{};
+        artifact_aot_package = aot_package;
         if (!component) {
             std::fprintf(stderr, "Error: %s\n", error);
             return 1;
@@ -913,12 +1042,8 @@ int main(int argc, char** argv) try {
         // second time while the product was starting, competing with the
         // runtime and making source-cold startup depend on artifact I/O.
         install_arguments(source_path, argc, argv, argument_start);
-        std::printf("Phase 3: Executing authenticated checked package with the C++ component engine...\n  - C++ component engine (build strategy: %s)\n", VJ_CPP_EXECUTION_SOLUTION_NAME);
-        auto result = vj_cpp_product_run_component(std::move(component), source_path.c_str(),
-            error, sizeof(error), trace_hook, trace_context, standalone, storage, artifact_aot_package,
-            std::move(artifact_native_image));
-        if (!result) std::fprintf(stderr, "Error: %s\n", error);
-        return result ? 0 : 1;
+        return run_product(std::move(component), source_path, artifact_aot_package,
+            std::move(artifact_native_image), standalone);
     }
     std::fprintf(stderr, "Error: command did not select an executable package path\n");
     return 1;

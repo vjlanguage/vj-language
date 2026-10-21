@@ -26,6 +26,6 @@ echo "[WF-POSTGA-010 3/4] generated native dynamic profile"
 
 echo "[WF-POSTGA-010 4/4] generated native static profile"
 "$zig_bin" build test-workflow-native-contextual-controls \
-    -Dsingle_file_native=true -Dre2=false --summary all
+    -Dre2=false --summary all
 
 echo "WF-POSTGA-010 focused gate: PASS"

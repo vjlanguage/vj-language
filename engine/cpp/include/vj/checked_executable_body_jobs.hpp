@@ -12,6 +12,8 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <type_traits>
+#include <utility>
 
 namespace vj::engine::cpp {
 
@@ -75,11 +77,35 @@ public:
     };
     using Lowerer = std::function<Result(const CheckedBodyRequest&)>;
 
-private:
-    struct Job final {
-        std::shared_ptr<std::promise<Result>> promise = std::make_shared<std::promise<Result>>();
-        std::shared_future<Result> result = promise->get_future().share();
+    // Shared settlement contract for authenticated packages and direct sources.
+    struct LoweringJob final {
+        std::promise<Result> promise;
+        std::shared_future<Result> result = promise.get_future().share();
         std::uint64_t epoch = 0;
+
+        template<class Lower>
+        static Result lower(Lower&& invoke) {
+            try { return std::forward<Lower>(invoke)(); }
+            catch (const std::bad_alloc&) { throw; }
+            catch (const std::exception& exception) {
+                return {nullptr, exception.what(), false, {}};
+            }
+            catch (...) {
+                return {nullptr, "executable body lowering failed with an unknown exception", false, {}};
+            }
+        }
+        template<class Prepare, class Retry>
+        void complete(Prepare&& prepare, Retry&& retry) {
+            static_assert(std::is_nothrow_move_constructible_v<Result>);
+            try { promise.set_value(std::forward<Prepare>(prepare)()); }
+            catch (const std::bad_alloc&) { std::forward<Retry>(retry)(std::current_exception()); }
+            catch (...) { promise.set_exception(std::current_exception()); }
+        }
+    };
+private:
+    struct PublishedBody final {
+        std::shared_ptr<const CheckedFunctionTables> body;
+        CheckedExecutableBodyResources resources;
     };
     struct Generation final {
         std::array<std::uint8_t, 32> fingerprint{};
@@ -87,9 +113,8 @@ private:
     };
     mutable std::mutex mutex_;
     std::unordered_map<CheckedPackageId, Generation, CheckedPackageIdHash> generations_;
-    std::unordered_map<CheckedBodyRequest, std::shared_ptr<Job>, CheckedBodyRequestHash> jobs_;
-    std::unordered_map<CheckedFunctionId, std::shared_ptr<const CheckedFunctionTables>, CheckedFunctionIdHash> published_;
-    std::unordered_map<CheckedFunctionId, CheckedExecutableBodyResources, CheckedFunctionIdHash> published_resources_;
+    std::unordered_map<CheckedBodyRequest, std::shared_ptr<LoweringJob>, CheckedBodyRequestHash> jobs_;
+    std::unordered_map<CheckedFunctionId, PublishedBody, CheckedFunctionIdHash> published_;
     std::unordered_map<CheckedFunctionId, Lowerer, CheckedFunctionIdHash> lowerers_;
     std::uint64_t next_epoch_ = 0;
 
@@ -118,6 +143,9 @@ public:
         error.clear();
         const auto found = generations_.find(package);
         if (found != generations_.end() && found->second.fingerprint == fingerprint) return true;
+        // Prepare generation storage before invalidating any previous indices.
+        generations_.insert_or_assign(package, Generation{fingerprint, next_epoch_ + 1});
+        ++next_epoch_;
         // Completed bodies are retained only for the current generation. A
         // running old-generation job is safe to erase from the index: callers
         // already holding its shared Job still receive its result, while new
@@ -130,20 +158,16 @@ public:
             if (it->first.package == package) it = published_.erase(it);
             else ++it;
         }
-        for (auto it = published_resources_.begin(); it != published_resources_.end();) {
-            if (it->first.package == package) it = published_resources_.erase(it);
-            else ++it;
-        }
         for (auto it = lowerers_.begin(); it != lowerers_.end();) {
             if (it->first.package == package) it = lowerers_.erase(it);
             else ++it;
         }
-        generations_[package] = Generation{fingerprint, ++next_epoch_};
         return true;
     }
 
-    // Publish an already-lowered body without copying its tables. The caller
-    // supplies an aliasing shared_ptr whose owner is the immutable package.
+    // Publish an already-lowered immutable payload. Its ownership must not
+    // strongly retain the source that owns this registry; source aliases
+    // would form a cycle. Repeated publication must use the same payload.
     bool publish_existing(const CheckedBodyPublication& publication,
                           const std::array<std::uint8_t, 32>& generation,
                           std::shared_ptr<const CheckedFunctionTables> body,
@@ -169,14 +193,13 @@ public:
         }
         const auto found = published_.find(publication.function_);
         if (found != published_.end()) {
-            if (found->second.get() != body.get()) {
+            if (found->second.body.get() != body.get()) {
                 error = "published executable body identity is duplicated";
                 return false;
             }
             return true;
         }
-        published_.emplace(publication.function_, std::move(body));
-        published_resources_[publication.function_] = std::move(resources);
+        published_.emplace(publication.function_, PublishedBody{std::move(body), std::move(resources)});
         return true;
     }
 
@@ -184,14 +207,24 @@ public:
         const CheckedFunctionId& function) const {
         std::lock_guard lock(mutex_);
         const auto found = published_.find(function);
-        return found == published_.end() ? std::shared_ptr<const CheckedFunctionTables>{} : found->second;
+        return found == published_.end() ? std::shared_ptr<const CheckedFunctionTables>{} : found->second.body;
+    }
+
+    // Authenticate generation and retain the compiler result in one registry
+    // critical section. Absence is distinct from a stale source generation.
+    [[nodiscard]] Result published_result(const CheckedBodyRequest& request) const {
+        std::lock_guard lock(mutex_);
+        if (!current_locked(request))
+            return {nullptr, "published executable body belongs to a stale package generation", true, {}};
+        const auto found = published_.find(request.function);
+        return found == published_.end() ? Result{} : Result{found->second.body, {}, false, found->second.resources};
     }
 
     [[nodiscard]] CheckedExecutableBodyResources published_resources(
         const CheckedFunctionId& function) const {
         std::lock_guard lock(mutex_);
-        const auto found = published_resources_.find(function);
-        return found == published_resources_.end() ? CheckedExecutableBodyResources{} : found->second;
+        const auto found = published_.find(function);
+        return found == published_.end() ? CheckedExecutableBodyResources{} : found->second.resources;
     }
 
     // Install the compiler-owned provider for one authenticated body. The
@@ -240,7 +273,7 @@ public:
     // Exactly one caller performs lowering for a request. All other callers
     // wait on the same shared future and receive the same immutable result.
     [[nodiscard]] Result get_or_lower(const CheckedBodyRequest& request, const Lowerer& lower) {
-        std::shared_ptr<Job> job;
+        std::shared_ptr<LoweringJob> job;
         bool owner = false;
         {
             std::lock_guard lock(mutex_);
@@ -253,48 +286,52 @@ public:
             // through a different execution tier.
             if (const auto found = published_.find(request.function);
                 found != published_.end())
-                return Result{found->second, {}, false, published_resources_[request.function]};
-            const auto [found, inserted] = jobs_.emplace(request, std::make_shared<Job>());
-            job = found->second;
-            owner = inserted;
-            if (owner) job->epoch = epoch;
+                return Result{found->second.body, {}, false, found->second.resources};
+            if (const auto found = jobs_.find(request); found != jobs_.end()) job = found->second;
+            else {
+                job = std::make_shared<LoweringJob>();
+                job->epoch = epoch;
+                jobs_.emplace(request, job);
+                owner = true;
+            }
         }
         if (owner) {
-            Result result;
-            try {
-                result = lower(request);
-            } catch (const std::exception& exception) {
-                result.error = exception.what();
-            } catch (...) {
-                result.error = "executable body lowering failed with an unknown exception";
-            }
-            {
-                std::lock_guard lock(mutex_);
-                std::uint64_t current_epoch = 0;
-                if (!current_locked(request, &current_epoch) || current_epoch != job->epoch) {
-                    result.body.reset();
-                    result.error = "executable body lowering completed after package invalidation";
-                    result.stale_generation = true;
-                } else if (result.succeeded() && !result.resources.coherent()) {
-                    result.body.reset();
-                    result.error = "executable body publication has incoherent capture resources";
-                } else if (result.succeeded()) {
-                    const auto found = published_.find(request.function);
-                    if (found != published_.end() && found->second.get() != result.body.get()) {
+            job->complete([&] {
+                Result result = LoweringJob::lower([&] { return lower(request); });
+                {
+                    std::lock_guard lock(mutex_);
+                    std::uint64_t current_epoch = 0;
+                    if (!current_locked(request, &current_epoch) || current_epoch != job->epoch) {
                         result.body.reset();
-                        result.error = "executable body identity was published with a different owner";
-                    } else {
-                        // A successful deferred job becomes visible through
-                        // the same immutable lookup used by already-published
-                        // bodies. This publication is part of the generation
-                        // check above; callers cannot observe a successful
-                        // future whose body is absent from the owner index.
-                        published_[request.function] = result.body;
-                        published_resources_[request.function] = result.resources;
+                        result.error = "executable body lowering completed after package invalidation";
+                        result.stale_generation = true;
+                    } else if (result.succeeded() && !result.resources.coherent()) {
+                        result.body.reset();
+                        result.error = "executable body publication has incoherent capture resources";
+                    } else if (result.succeeded()) {
+                        const auto found = published_.find(request.function);
+                        if (found != published_.end() && found->second.body.get() != result.body.get()) {
+                            result.body.reset();
+                            result.error = "executable body identity was published with a different owner";
+                        } else {
+                            // A successful deferred job becomes visible through
+                            // the same immutable lookup used by already-published
+                            // bodies. This publication is part of the generation
+                            // check above; callers cannot observe a successful
+                            // future whose body is absent from the owner index.
+                            if (found == published_.end())
+                                published_.emplace(request.function, PublishedBody{result.body, result.resources});
+                            else result.resources = found->second.resources;
+                        }
                     }
                 }
-            }
-            job->promise->set_value(std::move(result));
+                return result;
+            }, [&](std::exception_ptr failure) {
+                std::lock_guard lock(mutex_);
+                job->promise.set_exception(std::move(failure));
+                const auto found = jobs_.find(request);
+                if (found != jobs_.end() && found->second == job) jobs_.erase(found);
+            });
         }
         return job->result.get();
     }

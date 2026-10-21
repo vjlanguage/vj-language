@@ -3,6 +3,7 @@
 #include "vj/component_scalar_cfg_abi.h"
 #include "vj/checked_function_tables.hpp"
 #include "vj/component_value_access.hpp"
+#include "vj/component_task_store.hpp"
 
 namespace vj::engine::cpp {
 
@@ -18,6 +19,12 @@ public:
         std::uint32_t function, const VjCppScalarCfgInstruction& instruction,
         const CheckedFunctionTables& body, ComponentValueAccess& frame,
         std::string& error) = 0;
+    // Host effects that completed before cancellation may retain physical
+    // resources until their logical execution scope is settled. These hooks
+    // are a generic lifecycle boundary; hosts may ignore scopes they do not
+    // own. They must run on the scheduler thread before the scope is released.
+    virtual bool cancel_scope(const ComponentTaskStore::Scope&, std::string&) { return true; }
+    virtual void retire_scope(const ComponentTaskStore::Scope&) noexcept {}
 };
 
 } // namespace vj::engine::cpp

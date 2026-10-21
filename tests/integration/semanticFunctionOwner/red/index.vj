@@ -1,0 +1,17 @@
+type Reader = func() -> int
+let firstReader: Reader = () => 100
+let secondReader: Reader = () => 103
+
+func echoInteger(value: int) -> int { return value }
+func echoText(value: string) -> string { return value }
+
+export func exercise() -> int {
+    let local: func(int) -> int = (value: int) => value + 100
+    let text: string = echoText("checked")
+    if text != "checked" { return 1 }
+    let integer: int = echoInteger(7)
+    if integer != 7 { return 4 }
+    if local(7) != 107 { return 2 }
+    if firstReader() != 100 || secondReader() != 103 { return 3 }
+    return 0
+}

@@ -14,259 +14,19 @@
 
 namespace vj::engine::cpp {
 
-// Compare a decoded certificate with the canonical numeric tables without
-// rebuilding the semantic Function graph. This is the independent structural
-// verifier required before the precomputed admission path may be used.
-[[nodiscard]] inline bool validate_precomputed_functions(
-    const CheckedProgramTables& tables, const std::vector<Function>& functions,
-    std::string& error) {
-    if (functions.size() != tables.functions_.size()) {
-        error = "checked function certificate count differs from program tables (certificates=" +
-            std::to_string(functions.size()) + ", tables=" +
-            std::to_string(tables.functions_.size()) + ")";
-        return false;
-    }
-    const auto scalar = [](ScalarType value) { return static_cast<std::uint32_t>(value); };
-    std::vector<bool> expected_closures(functions.size(), false);
-    std::vector<std::vector<CaptureLayout>> expected_captures(functions.size());
-    for (const auto& body : tables.functions_) {
-        const auto view = body.view();
-        if (view.parameter_count > body.parameters.size() ||
-            view.block_count > body.blocks.size() ||
-            view.instruction_count > body.instructions.size() ||
-            view.phi_input_count > body.phi_inputs.size() ||
-            view.call_argument_count > body.call_arguments.size()) {
-            error = "checked function tables contain an invalid descriptor range";
-            return false;
-        }
-        // Re-run the canonical structural admission over the authenticated
-        // numeric view before comparing the precomputed certificate.  The
-        // certificate comparison below proves equality with the decoded
-        // Function vector, but equality alone cannot prove that block ids,
-        // terminator successors, opcode operands, and SSA definitions are
-        // executable.  Keeping this gate here makes image restoration safe;
-        // a later compact verifier may replace it only after proving the same
-        // invariants.
-        std::vector<ScalarType> structural_value_types;
-        auto structurally_admitted = admit_cfg_function(
-            &view, error, structural_value_types, true,
-            tables.captures_.data(), static_cast<std::uint32_t>(tables.captures_.size()), true);
-        if (!structurally_admitted) {
-            error = "checked function certificate structural admission failed: " + error;
-            return false;
-        }
-        for (std::uint32_t block_index = 0; block_index < view.block_count; ++block_index) {
-            const auto& block = view.blocks[block_index];
-            if (block.first_instruction > body.instructions.size() ||
-                block.instruction_count > body.instructions.size() - block.first_instruction) {
-                error = "checked function tables contain an invalid instruction range";
-                return false;
-            }
-            for (std::uint32_t instruction_index = 0; instruction_index < block.instruction_count; ++instruction_index) {
-                const auto& instruction = view.instructions[block.first_instruction + instruction_index];
-                if (instruction.opcode != VJ_CPP_OPCODE_MAKE_CLOSURE ||
-                    instruction.target_function >= functions.size()) continue;
-                if (instruction.reserved > tables.captures_.size() ||
-                    instruction.reserved2 > tables.captures_.size() - instruction.reserved) {
-                    error = "checked function tables contain an invalid closure capture range";
-                    return false;
-                }
-                auto& captures = expected_captures[instruction.target_function];
-                std::vector<CaptureLayout> site_captures;
-                site_captures.reserve(instruction.reserved2);
-                for (std::uint32_t capture = 0; capture < instruction.reserved2; ++capture) {
-                    const auto& source = tables.captures_[instruction.reserved + capture];
-                    site_captures.push_back({source.target_local_slot,
-                        static_cast<ScalarType>(source.scalar_type), static_cast<CaptureMode>(source.mode)});
-                }
-                if (expected_closures[instruction.target_function]) {
-                    if (captures.size() != site_captures.size()) {
-                        error = "checked function certificate has inconsistent closure capture layouts";
-                        return false;
-                    }
-                    for (std::size_t capture = 0; capture < captures.size(); ++capture) {
-                        if (captures[capture].local_slot != site_captures[capture].local_slot ||
-                            captures[capture].type != site_captures[capture].type ||
-                            captures[capture].mode != site_captures[capture].mode) {
-                            error = "checked function certificate has inconsistent closure capture layouts";
-                            return false;
-                        }
-                    }
-                }
-                expected_closures[instruction.target_function] = true;
-                captures = std::move(site_captures);
-            }
-        }
-    }
-    for (std::size_t index = 0; index < functions.size(); ++index) {
-        const auto& raw = tables.functions_[index];
-        const auto& function = functions[index];
-        const auto view = raw.view();
-        if (!function.body_materialized || function.value_count != view.value_count ||
-            function.local_count != view.local_count || function.entry_block != view.entry_block ||
-            scalar(function.result_type) != view.result_type ||
-            static_cast<std::uint32_t>(function.asynchronous) != view.asynchronous ||
-            function.parameters.size() != view.parameter_count ||
-            function.blocks.size() != view.block_count ||
-            function.value_types.size() != view.value_count ||
-            function.local_types.size() != view.local_count ||
-            raw.value_type_roots.size() != view.value_count ||
-            raw.local_type_roots.size() != view.local_count) {
-            error = tables.function_names_[index] +
-                ": checked function certificate dimensions differ"+
-                " (materialized="+std::to_string(function.body_materialized)+
-                ", values="+std::to_string(function.value_count)+"/"+std::to_string(view.value_count)+
-                ", locals="+std::to_string(function.local_count)+"/"+std::to_string(view.local_count)+
-                ", params="+std::to_string(function.parameters.size())+"/"+std::to_string(view.parameter_count)+
-                ", blocks="+std::to_string(function.blocks.size())+"/"+std::to_string(view.block_count)+
-                ", value_types="+std::to_string(function.value_types.size())+"/"+std::to_string(view.value_count)+
-                ", local_types="+std::to_string(function.local_types.size())+"/"+std::to_string(view.local_count)+
-                ", value_roots="+std::to_string(raw.value_type_roots.size())+"/"+std::to_string(view.value_count)+
-                ", local_roots="+std::to_string(raw.local_type_roots.size())+"/"+std::to_string(view.local_count)+")";
-            return false;
-        }
-        for (std::size_t parameter = 0; parameter < function.parameters.size(); ++parameter) {
-            const auto& left = function.parameters[parameter];
-            const auto& right = view.parameters[parameter];
-            if (left.value != right.value || scalar(left.type) != right.scalar_type ||
-                left.local_slot != right.local_slot) {
-                error = tables.function_names_[index] + ": checked function certificate parameter differs";
-                return false;
-            }
-        }
-        for (std::size_t block_index = 0; block_index < function.blocks.size(); ++block_index) {
-            const auto& block = function.blocks[block_index];
-            const auto& raw_block = view.blocks[block_index];
-            if (block.id != raw_block.id || block.instructions.size() != raw_block.instruction_count ||
-                block.terminator.kind != static_cast<TerminatorKind>(raw_block.terminator.kind) ||
-                block.terminator.value != raw_block.terminator.value ||
-                block.terminator.first_block != raw_block.terminator.first_block ||
-                block.terminator.second_block != raw_block.terminator.second_block ||
-                scalar(block.terminator.result_type) != raw_block.terminator.result_type ||
-                block.terminator.result_type_index != raw_block.terminator.result_type_index) {
-                error = tables.function_names_[index] + ": checked function certificate block differs";
-                return false;
-            }
-            for (std::size_t instruction_index = 0; instruction_index < block.instructions.size(); ++instruction_index) {
-                const auto& left = block.instructions[instruction_index];
-                const auto& right = view.instructions[raw_block.first_instruction + instruction_index];
-                if (static_cast<std::uint32_t>(left.opcode) != right.opcode || left.result != right.result ||
-                    scalar(left.result_type) != right.result_type || left.left != right.left ||
-                    left.right != right.right || left.local_slot != right.local_slot ||
-                    left.immediate != right.immediate || left.target_function != right.target_function ||
-                    left.host_module_index != right.host_module_index ||
-                    left.host_function_ordinal != right.host_function_ordinal ||
-                    left.host_result_type_index != right.host_result_type_index ||
-                    left.source_module_index != right.source_module_index || left.source_start != right.source_start ||
-                    left.source_end != right.source_end) {
-                    error = tables.function_names_[index] + ": checked function certificate instruction differs";
-                    return false;
-                }
-                if (left.call_arguments.size() != right.call_argument_count ||
-                    left.incoming.size() != right.phi_input_count) {
-                    error = tables.function_names_[index] + ": checked function certificate operand dimensions differ";
-                    return false;
-                }
-                if (right.first_call_argument > raw.call_arguments.size() ||
-                    right.call_argument_count > raw.call_arguments.size() - right.first_call_argument ||
-                    right.first_phi_input > raw.phi_inputs.size() ||
-                    right.phi_input_count > raw.phi_inputs.size() - right.first_phi_input ||
-                    right.reserved > tables.captures_.size() ||
-                    right.reserved2 > tables.captures_.size() - right.reserved) {
-                    error = tables.function_names_[index] + ": checked function table operand range is invalid";
-                    return false;
-                }
-                for (std::size_t argument = 0; argument < left.call_arguments.size(); ++argument)
-                    if (left.call_arguments[argument] != view.call_arguments[right.first_call_argument + argument].value) {
-                        error = tables.function_names_[index] + ": checked function certificate call argument differs";
-                        return false;
-                    }
-                for (std::size_t phi = 0; phi < left.incoming.size(); ++phi) {
-                    const auto& expected = view.phi_inputs[right.first_phi_input + phi];
-                    if (left.incoming[phi].predecessor != expected.predecessor ||
-                        left.incoming[phi].value != expected.value) {
-                        error = tables.function_names_[index] + ": checked function certificate phi differs";
-                        return false;
-                    }
-                }
-                if (left.captures.size() != right.reserved2) {
-                    error = tables.function_names_[index] + ": checked function certificate capture dimensions differ";
-                    return false;
-                }
-                for (std::size_t capture = 0; capture < left.captures.size(); ++capture) {
-                    const auto& expected = tables.captures_[right.reserved + capture];
-                    const auto& actual = left.captures[capture];
-                    if (actual.source_local_slot != expected.source_local_slot ||
-                        actual.target_local_slot != expected.target_local_slot ||
-                        scalar(actual.type) != expected.scalar_type ||
-                        static_cast<std::uint32_t>(actual.mode) != expected.mode) {
-                        error = tables.function_names_[index] + ": checked function certificate capture differs";
-                        return false;
-                    }
-                }
-            }
-        }
-        for (std::size_t value = 0; value < function.value_types.size(); ++value) {
-            const auto identity = raw.value_type_roots[value];
-            if (identity && checked_type_storage(tables.checked_types_, identity - 1) != scalar(function.value_types[value])) {
-                error = tables.function_names_[index] + ": checked function certificate value type differs";
-                return false;
-            }
-        }
-        for (std::size_t local = 0; local < function.local_types.size(); ++local) {
-            const auto identity = raw.local_type_roots[local];
-            if (identity && (!function.local_types[local] ||
-                checked_type_storage(tables.checked_types_, identity - 1) != scalar(*function.local_types[local]))) {
-                error = tables.function_names_[index] + ": checked function certificate local type differs";
-                return false;
-            }
-        }
-        bool captures_match = function.captures.size() == expected_captures[index].size();
-        for (std::size_t capture = 0; captures_match && capture < expected_captures[index].size(); ++capture)
-            captures_match = function.captures[capture].local_slot == expected_captures[index][capture].local_slot &&
-                function.captures[capture].type == expected_captures[index][capture].type &&
-                function.captures[capture].mode == expected_captures[index][capture].mode;
-        if (function.closure_code != expected_closures[index] || !captures_match) {
-            error = tables.function_names_[index] + ": checked function certificate closure state differs";
-            return false;
-        }
-    }
-    auto capture_validated_functions = functions;
-    if (!admit_cfg_capture_layouts(capture_validated_functions.size(), 0,
-            [&](std::size_t index) -> Function& {
-                return capture_validated_functions[index];
-            }, error)) {
-        return false;
-    }
-    for (std::size_t index = 0; index < capture_validated_functions.size(); ++index) {
-        const auto& raw = tables.functions_[index];
-        const auto view = raw.view();
-        const bool image_backed_lazy_body =
-            view.entry_block == VJ_CPP_LAZY_FUNCTION_ENTRY && view.block_count == 0 &&
-            view.instruction_count == 0 && view.phi_input_count == 0 &&
-            view.call_argument_count == 0 && capture_validated_functions[index].body_materialized;
-        if (image_backed_lazy_body) continue;
-        if (!admit_cfg_program_body(capture_validated_functions[index], index,
-                capture_validated_functions.size(),
-                [&](std::size_t target) -> const Function& {
-                    return capture_validated_functions[target];
-                },
-                tables.globals_.size(), [&](std::size_t global) {
-                    return static_cast<ScalarType>(tables.globals_[global].scalar_type);
-                }, error)) {
-            error = tables.function_names_[index] + ": checked function body admission failed: " + error;
-            return false;
-        }
-    }
-    return true;
+// Stage every allocating operation before moving facts out of private graphs.
+// Callers prepare this result before committing any generation proof fields.
+[[nodiscard]] inline std::vector<std::vector<ScalarType>> extract_cfg_storage_types(
+    std::vector<Function>& functions) {
+    std::vector<std::vector<ScalarType>> result;
+    result.reserve(functions.size());
+    for (auto& function : functions) result.push_back(std::move(function.value_types));
+    return result;
 }
 
-// Numeric CFG admission result only, not an executable publication capability.
-// Host anchor authority and per-value nominal/layout contracts remain separate.
-// Own all temporary derived functions; a failure discards the whole catalogue.
-// Complete artifacts cannot contain deferred declarations, even when uncalled.
-// A precomputed function vector is accepted only from the future checked-image
-// verifier; callers must not treat this parameter as an unchecked cache path.
+// Verification graphs are ephemeral views reconstructed from canonical bodies.
+// Linked publication may pass its freshly constructed graphs internally; no
+// source owner or artifact retains/transports a second Function graph.
 template <bool image_restore>
 [[nodiscard]] inline std::optional<std::vector<Function>> admit_program_functions_mode(
     const CheckedProgramTables& tables, std::string& error,
@@ -274,8 +34,7 @@ template <bool image_restore>
     CheckedAggregateLayoutPlan* admitted_layouts = nullptr,
     VjCppStartupTraceEventFn trace = nullptr, void* trace_context = nullptr,
     CheckedTypeTransferResult* precomputed_types = nullptr,
-    std::vector<Function>* precomputed_functions = nullptr,
-    bool precomputed_functions_validated = false) {
+    std::vector<Function>* precomputed_functions = nullptr) {
     const auto emit = [&](const char* phase, const auto started) noexcept {
         if (trace) trace(trace_context, phase, std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - started).count());
@@ -288,22 +47,32 @@ template <bool image_restore>
     phase_started = trace ? Clock::now() : Clock::time_point{};
     std::vector<Function> functions;
     if constexpr (image_restore) {
-        if (!precomputed_functions || !precomputed_types) {
-            error = "image admission requires authenticated function and type certificates";
+        if (!precomputed_types) {
+            error = "image admission requires authenticated type facts";
             return std::nullopt;
         }
-        // Package owners validate their body, capture, and local invariants
-        // before entering the immutable owner set. The linker may then pass
-        // its relocated certificate vector with this capability set; it has
-        // already checked cross-package relocation and signature contracts.
-        // Keep the default conservative for every other image restore path.
-        if (!precomputed_functions_validated &&
-            !validate_precomputed_functions(tables, *precomputed_functions, error)) return std::nullopt;
+    }
+    const bool reuse_live_functions = image_restore && precomputed_functions;
+    if (reuse_live_functions) {
+        // The internal linker just reconstructed these graphs from the exact
+        // relocated canonical tables. Artifact publication always builds here.
         functions = std::move(*precomputed_functions);
     } else {
         functions.reserve(tables.functions_.size());
         for (std::size_t index = 0; index < tables.functions_.size(); ++index) {
-            const auto view = tables.functions_[index].view();
+            const auto& body = tables.functions_[index];
+            const auto view = body.view();
+            if constexpr (image_restore) {
+                if (view.entry_block == VJ_CPP_LAZY_FUNCTION_ENTRY) {
+                    error = "image admission requires complete canonical bodies";
+                    return std::nullopt;
+                }
+                if (body.value_type_roots.size() != view.value_count ||
+                    body.local_type_roots.size() != view.local_count) {
+                    error = "image admission requires dense canonical type roots";
+                    return std::nullopt;
+                }
+            }
             std::vector<ScalarType> value_types;
             auto function = admit_cfg_function(&view, error, value_types, true,
                 tables.captures_.data(), static_cast<std::uint32_t>(tables.captures_.size()), true,
@@ -320,7 +89,31 @@ template <bool image_restore>
     }
     emit("cpp.admission.functions", phase_started);
     phase_started = trace ? Clock::now() : Clock::time_point{};
-    if constexpr (!image_restore) if (!admit_cfg_capture_layouts(functions.size(), 0,
+    // Structural admission knows lazy parameters, while the canonical source
+    // declaration also owns its checked capture prefix. Restore that storage
+    // before strict constructor validation, for raw and relocated admission.
+    for (std::size_t index = 0; index < functions.size(); ++index) {
+        auto& function = functions[index];
+        if (function.body_materialized) continue;
+        const auto& body = tables.functions_[index];
+        if (body.local_type_roots.size() != function.local_types.size()) {
+            error = "lazy function requires dense canonical local prefix roots";
+            return std::nullopt;
+        }
+        for (std::size_t slot = 0; slot < body.local_type_roots.size(); ++slot) {
+            const auto root = body.local_type_roots[slot];
+            if (!root) continue;
+            const auto storage = checked_type_storage(tables.checked_types_, root - 1);
+            if (!storage || *storage == VJ_CPP_SCALAR_VOID ||
+                (function.local_types[slot] &&
+                 static_cast<std::uint32_t>(*function.local_types[slot]) != *storage)) {
+                error = "lazy function local prefix has an invalid canonical storage root";
+                return std::nullopt;
+            }
+            function.local_types[slot] = static_cast<ScalarType>(*storage);
+        }
+    }
+    if (!admit_cfg_capture_layouts(functions.size(), 0,
             [&](std::size_t i) -> Function& { return functions[i]; }, error)) return std::nullopt;
     for (const auto index : tables.initializers_)
         if (functions[index].closure_code) {
@@ -328,7 +121,7 @@ template <bool image_restore>
         }
     emit("cpp.admission.capture-layout", phase_started);
     phase_started = trace ? Clock::now() : Clock::time_point{};
-    if constexpr (!image_restore) {
+    {
         for (std::size_t index = 0; index < functions.size(); ++index)
             if (!admit_cfg_program_body(functions[index], index, functions.size(),
                     [&](std::size_t i) -> const Function& { return functions[i]; },
@@ -347,7 +140,11 @@ template <bool image_restore>
             const auto identity = anchors.value_type_roots[value];
             if (identity && checked_type_storage(tables.checked_types_, identity - 1) !=
                 static_cast<uint32_t>(function.value_types[value])) {
-                error = "owned SSA type anchor disagrees with admitted storage"; return std::nullopt;
+                error = tables.function_names_[index] + ": owned SSA type anchor disagrees with admitted storage"
+                    " (value=" + std::to_string(value) + ", root=" + std::to_string(identity) +
+                    ", anchor=" + std::to_string(checked_type_storage(tables.checked_types_, identity - 1).value_or(UINT32_MAX)) +
+                    ", storage=" + std::to_string(static_cast<uint32_t>(function.value_types[value])) + ")";
+                return std::nullopt;
             }
         }
         for (std::size_t slot = 0; slot < anchors.local_type_roots.size(); ++slot) {
@@ -397,6 +194,9 @@ template <bool image_restore>
     const CheckedProgramTables& tables, std::string& error) {
     auto functions = admit_program_functions(tables, error);
     if (!functions) return std::nullopt;
+    if (tables.entry_ >= functions->size()) {
+        error = "program launch requires an explicit entry"; return std::nullopt;
+    }
     if ((*functions)[tables.entry_].closure_code || !(*functions)[tables.entry_].parameters.empty()) {
         error = "program entry requires closure state or parameters"; return std::nullopt;
     }

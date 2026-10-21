@@ -25,7 +25,7 @@ private:
         VjValue task{};
         Handle handle;
         std::uint32_t completion_word = 0;
-        bool settled = false;
+        bool settled = false,cancellation_requested=false;
         static bool enumerate(const void* opaque, RootSink sink, void* context, std::string& error) {
             const auto& self = *static_cast<const Operation*>(opaque);
             if (!sink(context, std::span<const VjValue>(&self.task, 1), error)) return false;
@@ -51,6 +51,7 @@ private:
     std::vector<std::unique_ptr<Operation>> operations_;
     std::optional<typename Inbox::Delivery> delivery_;
     std::uint32_t active_ = 0;
+    std::uint64_t cancellation_epoch_=0;
     bool closing_ = false, busy_ = false;
     const std::thread::id thread_ = std::this_thread::get_id();
     bool enter(std::string& error) const {
@@ -87,6 +88,14 @@ public:
     bool set_wakeup(std::shared_ptr<NativeCompletionWake> wake, std::string& error) {
         return enter(error) && inbox_.set_wakeup(std::move(wake), error);
     }
+    ComponentTaskStore::Scope current_scope(std::string& error) const {
+        error.clear();
+        if (thread_ != std::this_thread::get_id() || busy_) {
+            error = "native operations require their idle execution owner";
+            return {};
+        }
+        return tasks_->current_scope(error);
+    }
     // Captured ownership transfers on invocation, including failure. No
     // collection occurs between incoming transfer and registration/publication.
     std::optional<Publication> issue(std::uint32_t task_word,
@@ -97,15 +106,17 @@ public:
         if ((captured && !captured->belongs_to(*shapes_, *references_, captured_word)) ||
             (!captured && captured_word)) { error = "native captured value has a foreign canonical owner"; return {}; }
         if (captured && !captured->borrow([](auto, auto&) { return true; }, error)) return {};
+        auto reserved = inbox_.reserve(error);
+        if (!reserved) return {};
         Busy guard(busy_);
         auto op = std::make_unique<Operation>(); op->roots = roots_;
         op->captured = std::move(captured); op->lease = std::move(lease);
-        auto task = tasks_->pending(task_word, error); if (!task) return {};
+        auto task = tasks_->pending(task_word, error);
+        if (!task) { (void)reserved->ticket.discard_reserved(); return {}; }
         op->task = task->task; op->resolver = std::move(task->resolver);
         op->completion_word = *shapes_->graph().identity(shapes_->graph().nodes()[task_word - 1].children[0]);
         op->registration.source = {nullptr, op.get(), Operation::enumerate};
         roots_->attach(op->registration);
-        auto reserved = inbox_.reserve(error); if (!reserved) return {};
         op->handle = reserved->handle;
         const auto slot = op->handle.slot();
         if (slot >= operations_.size() || operations_[slot]) std::terminate();
@@ -138,6 +149,16 @@ public:
     template<class Builder>
     std::optional<std::uint32_t> drain(Builder&& builder, std::string& error) {
         if (!enter(error)) return {};
+        if(cancellation_epoch_!=tasks_->cancellation_epoch()){
+            for(auto& operation:operations_){
+                if(!operation || operation->cancellation_requested)continue;
+                const auto requested=tasks_->cancellation_requested(operation->task,error);if(!requested)return {};
+                if(!*requested)continue;
+                if(!cancel(operation->handle,error))return {};
+                operation->cancellation_requested=true;
+            }
+            cancellation_epoch_=tasks_->cancellation_epoch();
+        }
         Busy guard(busy_); std::uint32_t count = 0;
         for (;;) {
             if (!delivery_) {

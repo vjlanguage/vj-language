@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { VjblogDbWorkerPool } from "./nodeVjblogDbWorkerPool.mjs";
+import { VjblogDatabase } from "./nodeVjblogDatabase.mjs";
 import { healthSchemaSql, healthCountsSql, prepareHealthQueries, readHealthProbe } from "./nodeVjblogHealthProbe.mjs";
 
 function prepare(db) {
@@ -45,24 +45,20 @@ test("health awaits schema before counts and propagates either query failure", a
   }
 });
 
-for (const mode of ["sync", "workers"]) {
+{
   for (const missingTable of ["users", "posts", "pages", "site_settings", "vjblog_schema_migrations"]) {
-    test(`health ${mode} skips aggregates after ${missingTable} removal and recovers`, { timeout: 10_000 }, async () => {
+    test(`health asynchronous owner skips aggregates after ${missingTable} removal and recovers`, { timeout: 10_000 }, async () => {
       const root = mkdtempSync(join(tmpdir(), "health-probe-"));
       const db = new DatabaseSync(join(root, "health.sqlite"));
       let pool;
       try {
         prepare(db);
-        if (mode === "workers") {
-          pool = new VjblogDbWorkerPool(join(root, "health.sqlite"), { size: 2 });
-          await pool.ready();
-        }
-        const queries = prepareHealthQueries(db);
+        pool = new VjblogDatabase(join(root, "health.sqlite"), { readConnections: 1 });
+        await pool.ready();
         const calls = [];
         const readOne = async sql => {
           calls.push(sql);
-          return pool ? pool.execute(sql === healthSchemaSql ? "healthSchema" : "healthCounts")
-            : (sql === healthSchemaSql ? queries.schema : queries.counts).get();
+          return pool.readOne(sql);
         };
         const healthy = await readHealthProbe(readOne);
         assert.equal(healthy.published_post_count, 2);

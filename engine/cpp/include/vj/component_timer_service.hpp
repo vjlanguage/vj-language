@@ -17,7 +17,7 @@ private:
     std::shared_ptr<ComponentServiceTask::Counter> counter_=std::make_shared<ComponentServiceTask::Counter>();
     std::vector<Entry> heap_;
     unsigned task_word_,limit_;
-    std::uint64_t sequence_=0;
+    std::uint64_t sequence_=0,cancellation_epoch_=0;
     bool closed_=false;
     const std::thread::id thread_=std::this_thread::get_id();
     ComponentTimerService(std::shared_ptr<const CheckedValueLayouts> shapes,std::shared_ptr<ConstructionRoots> roots,
@@ -57,6 +57,17 @@ public:
     }
     bool drain(std::string& error){
         if(!owner(error))return false;
+        if(cancellation_epoch_!=tasks_->cancellation_epoch()){
+            bool valid=true;
+            std::erase_if(heap_,[&](const auto& entry){
+                if(!valid)return false;
+                const auto requested=entry.lease->cancellation_requested(error);
+                if(!requested){valid=false;return false;}return *requested;
+            });
+            std::make_heap(heap_.begin(),heap_.end(),Later{});
+            if(!valid)return false;
+            cancellation_epoch_=tasks_->cancellation_epoch();
+        }
         const auto now=Clock::now();
         while(!heap_.empty() && heap_.front().deadline<=now){
             if(!heap_.front().lease->fulfill(error))return false;

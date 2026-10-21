@@ -12,6 +12,16 @@ using vj::engine::cpp::ComponentProductResult;
 using vj::engine::cpp::CheckedComponentProgram;
 using vj::engine::cpp::CheckedSourceProgram;
 
+// Match the standard-library SQLite owner.  A 100 ms product-only timeout
+// turns ordinary concurrent write contention into a spurious HTTP 500, while
+// the shared database contract already uses a 5 s cancellable busy budget.
+static constexpr int kProductSqliteBusyTimeoutMs = vj::engine::cpp::SqliteStorageConfig::default_busy_timeout_milliseconds;
+// Product requests may materialize large, validated JSON aggregates before
+// their host effects run. Keep one named heap/task/environment budget for
+// source, checked-program, and AOT lanes; database capability issuance keeps
+// its separate safety cap in ComponentDatabaseCapabilities.
+static constexpr std::uint32_t kProductComponentEntryCapacity = 262144;
+
 // Allocate the opaque publication slot before effects; sealing is a noexcept move.
 class VjCppProductResult final {
 public:
@@ -49,8 +59,8 @@ public:
         std::string error;
         const CheckedSourceProgram::LoweringProfile profile{startup_trace_event,startup_trace_context};
         auto program=CheckedComponentProgram::freeze(std::move(source),16*1024*1024,error,&profile);
-        if(program)execution_=ComponentProductSession::create(std::move(program),65536,16*1024*1024,error,
-            {storage,100},output,path,startup_trace_event,startup_trace_context,aot_package);
+        if(program)execution_=ComponentProductSession::create(std::move(program),kProductComponentEntryCapacity,16*1024*1024,error,
+            {storage,kProductSqliteBusyTimeoutMs},output,path,startup_trace_event,startup_trace_context,aot_package);
         set_error(buffer,size,error);return static_cast<bool>(execution_);
     }
     bool initialize_component(std::shared_ptr<const vj::engine::cpp::CheckedComponentProgram> program,
@@ -62,8 +72,8 @@ public:
         }
         Busy guard(busy_);standalone_=standalone;
         std::string error;
-        execution_=ComponentProductSession::create(std::move(program),65536,16*1024*1024,error,
-            {storage,100},output,path,startup_trace_event,startup_trace_context,aot_package,std::move(native_image));
+        execution_=ComponentProductSession::create(std::move(program),kProductComponentEntryCapacity,16*1024*1024,error,
+            {storage,kProductSqliteBusyTimeoutMs},output,path,startup_trace_event,startup_trace_context,aot_package,std::move(native_image));
         set_error(buffer,size,error);return static_cast<bool>(execution_);
     }
     VjCppProductResultOwner drive(std::optional<unsigned> function,char* buffer,std::size_t size){
@@ -182,4 +192,39 @@ VjCppProductResultOwner vj_cpp_product_run_component(
         return {};
     }
     if(status){set_error(buffer,size,shutdown_error);return {};} return result;
+}
+
+std::optional<int> vj_cpp_product_run_process(
+    std::shared_ptr<const CheckedComponentProgram> program,const char* path,
+    char* buffer,std::size_t size,VjCppStartupTraceEventFn trace,void* context,bool standalone,
+    VjCppSqliteProfile storage,bool aot_package,
+    std::shared_ptr<const vj::engine::cpp::ComponentNativeImage> native_image) {
+    if(!program || !program->source()){
+        set_error(buffer,size,"process entry requires an authenticated component program");return {};
+    }
+    const auto& source=*program->source();
+    const auto completions=source.function_result_type_indices();
+    const auto entry=source.entry_function();
+    const auto node=entry<completions.size()?source.checked_types().canonical_node(completions[entry]):std::nullopt;
+    if(!node){set_error(buffer,size,"process entry has invalid checked completion metadata");return {};}
+    const auto kind=source.checked_types().nodes()[*node].kind;
+    if(kind!=IR_TYPE_VOID && kind!=IR_TYPE_I64){
+        set_error(buffer,size,"process entry must complete with void or int");return {};
+    }
+    auto result=vj_cpp_product_run_component(std::move(program),path,buffer,size,trace,context,
+        standalone,storage,aot_package,std::move(native_image));
+    if(!result)return {};
+    const auto* value=vj_cpp_product_result_value(result.get(),buffer,size);
+    if(!value)return {};
+    std::string error;
+    const auto scalar=value->scalar(error);
+    if(!scalar){set_error(buffer,size,error);return {};}
+    if(kind==IR_TYPE_VOID && scalar->kind==ComponentProductResult::Scalar::Kind::Void)return 0;
+    if(kind==IR_TYPE_I64 && scalar->kind==ComponentProductResult::Scalar::Kind::Integer){
+        // Canonical signed integers use their two's-complement word. This
+        // unsigned bound also rejects every negative value without narrowing.
+        if(scalar->bits<=255)return static_cast<int>(scalar->bits);
+        set_error(buffer,size,"process entry integer status must be in [0, 255]");return {};
+    }
+    set_error(buffer,size,"process result differs from its checked completion type");return {};
 }

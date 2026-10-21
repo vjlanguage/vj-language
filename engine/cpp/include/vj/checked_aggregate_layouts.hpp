@@ -39,6 +39,7 @@ public:
                     return std::nullopt;
                 }
                 result.layouts_[index] = static_cast<std::uint32_t>(++next);
+                result.layout_nodes_.push_back(static_cast<std::uint32_t>(index));
             }
             for (std::size_t index = 0; index < nodes.size(); ++index)
                 if (nodes[index].kind == IR_TYPE_ARRAY || nodes[index].kind == IR_TYPE_STRUCT)
@@ -139,10 +140,16 @@ public:
         return layouts_[node];
     }
 
+    [[nodiscard]] std::optional<std::uint32_t> canonical_node(std::uint32_t identity) const noexcept {
+        if (!identity || identity>layout_nodes_.size()) return std::nullopt;
+        return layout_nodes_[identity-1];
+    }
+
     [[nodiscard]] std::span<const AggregateLayout> descriptors() const noexcept { return descriptors_; }
     [[nodiscard]] std::span<const std::uint32_t> identities() const noexcept { return layouts_; }
 private:
     std::vector<std::uint32_t> layouts_;
+    std::vector<std::uint32_t> layout_nodes_;
     std::vector<AggregateLayout> descriptors_;
 };
 

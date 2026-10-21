@@ -1,0 +1,3096 @@
+{
+  "completedAt": "2026-10-21T17:34:31.686005+00:00",
+  "scope": "User-requested VJ data cleanup following identification of external archives. Removed archived experiment payloads/manifests and temporary toolchain download archives; retained extracted toolchains, active cache, source and Git history.",
+  "removed": [
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-source-package-authority-v2.manifest.json",
+      "bytes": 11220,
+      "allocatedBytes": 12288,
+      "sha256": "ef2cf12d89ec2d733fe03acb9b50c49aa36787e6d6d5b28d41b43875f82cd063"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/http-computation-cancellation-current-20261021T.tar.gz",
+      "bytes": 44759976,
+      "allocatedBytes": 44761088,
+      "sha256": "77bb168b3f872ddffb976ad1012407b0ff419aac16cb9e051455fcd57a59d7ed"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-express-middleware-stateful-20261021T-v3.manifest.json",
+      "bytes": 893,
+      "allocatedBytes": 4096,
+      "sha256": "a85058034ec22dc8962da5b40a873b7801d0bd056b34cafa5952067db3520db0"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-trace-admission-blog-source-20261021T-v3.tar.gz",
+      "bytes": 2553537,
+      "allocatedBytes": 2555904,
+      "sha256": "90da16091db13df5c73dbb1b291724ba4e1464e02d0e5b88d13f5074f2440cc4"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/startup-requalification-current-20261021T.manifest.json",
+      "bytes": 1006,
+      "allocatedBytes": 4096,
+      "sha256": "8f4b38693b52a4c71ecdc65d68b6acfc0221c3f1db55e27186495696f60d66a6"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-aot-requal-20261021T-v1.manifest.json",
+      "bytes": 4232,
+      "allocatedBytes": 8192,
+      "sha256": "20ee63aace734be30896e7af66b3c17d891057a7d12db9dd01e9e4fb9d396e09"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-trace-admission-blog-program-20261021T-v3.tar.gz",
+      "bytes": 2603668,
+      "allocatedBytes": 2605056,
+      "sha256": "d98c58cf703fc90d38cc552c4d1372a3fc4d9b1da62d6f07650da21dc43a929a"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-current-package-authority-20261021T-v1.manifest.json",
+      "bytes": 11225,
+      "allocatedBytes": 12288,
+      "sha256": "c2d5c7070d4fdf067546211b15df0bf550345bd1ece954bb5f209f42be88cc51"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-vj-complete-prerequisite-20261021T.tar.gz",
+      "bytes": 992,
+      "allocatedBytes": 4096,
+      "sha256": "ece65e6186ea2915ff5317ce8ec25be633c93abe4dcfc27e5c8b23ed688ad287"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-public-read-observed-source-live-20261021T-v1.manifest.json",
+      "bytes": 892,
+      "allocatedBytes": 4096,
+      "sha256": "e6ce309ba89db8399602ffacf82f8dc5c508333cbbd6ecf95d1d07ecc1100064"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-package-invalidation-v2.tar.gz",
+      "bytes": 608465,
+      "allocatedBytes": 610304,
+      "sha256": "679d0edaa9e449b314e7551b89ee9bfbd2c39323d19e6fb9c933b0a803dfb3dd"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-http-test-suite-20261021T-v4.manifest.json",
+      "bytes": 992,
+      "allocatedBytes": 4096,
+      "sha256": "78033f3fdce8bc02d43a352961816741051fb49134879d1b6b9279006cdbbb77"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/performance-post-cleanup-20261021T-v1.manifest.json",
+      "bytes": 1764,
+      "allocatedBytes": 4096,
+      "sha256": "3fc95bf3472e66c3d22efdc7c0f9c0645c358e61155102698c954cfd937bb28f"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/performance-requalification-current-20261021T.manifest.json",
+      "bytes": 2320,
+      "allocatedBytes": 4096,
+      "sha256": "bae79608fc269db4762e78a6025d4dfedffcd0c3ad3b54352e35dc4ddfac2f6b"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-stateful-middleware-live-20261021T-v1.manifest.json",
+      "bytes": 888,
+      "allocatedBytes": 4096,
+      "sha256": "41b383d8e952a30ba60ddc53847d195d16a7bda5aa2d7cc7390e565a774976c8"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-category-edit-steady-source-live-20261021T-v3.tar.gz",
+      "bytes": 547022,
+      "allocatedBytes": 548864,
+      "sha256": "05dbfdbdc81e4395a59bcace601eca5ef9744553d2aa62a878f4ae0ed1dcd993"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/upload-cancel-vj-only-requal-20261021T.tar.gz",
+      "bytes": 3193944,
+      "allocatedBytes": 3194880,
+      "sha256": "52c8151a457c39304badb35ffb5e3f9fd35619fc4d1e9e206da9127eaf13c7fa"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-trace-performance-program-20261021T-v2.tar.gz",
+      "bytes": 363250,
+      "allocatedBytes": 364544,
+      "sha256": "9ceb00f01c69e74230d878ef16b231cba787c922d1cc614b6d114793e06dae12"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-post-edit-program-20261021T-v1.tar.gz",
+      "bytes": 657159,
+      "allocatedBytes": 659456,
+      "sha256": "ac8f90f9816fd123533987c4d2f50aedf387ae6237a3978e5b632f3442188176"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-trace-admission-blog-aot-20261021T-v2.tar.gz",
+      "bytes": 3497259,
+      "allocatedBytes": 3497984,
+      "sha256": "00176bef843165ddb73b5498c0c3433a61a04cea88b7b92545449607cbd66e5c"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-cleanup-tiered-current-releasesafe.tar.gz",
+      "bytes": 3286527,
+      "allocatedBytes": 3289088,
+      "sha256": "4e8d989807ca8b226cbccaff02e6d266ea448ad0bb91ad82b50c2e7c2d26101e"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-trace-performance-blog-program-20261021T-v2.tar.gz",
+      "bytes": 173936,
+      "allocatedBytes": 176128,
+      "sha256": "5d4cda9ab003a849848a87b00c1278537da0e97671b05c4456764adef97dad39"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-trace-performance-blog-program-20261021T-v5.manifest.json",
+      "bytes": 4353,
+      "allocatedBytes": 8192,
+      "sha256": "3314b801de615ac48a6cd0cec846d0ece1d6fd68c93452d2f5d0595c6f02b4f3"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-tier-coverage-v2.manifest.json",
+      "bytes": 1268,
+      "allocatedBytes": 4096,
+      "sha256": "a858ea8f0e48608922a44ecb89b0e306e5dd9f96001296c2e718037bd2b5cb8d"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-express-stateful-middleware-20261021T-v3.tar.gz",
+      "bytes": 2431,
+      "allocatedBytes": 4096,
+      "sha256": "9fe5f8321b0f14ddcbdea6b32eebeaf7fd5811df68929c7aed87eb362ca0048a"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/performance-post-cleanup-20261021T-v1.tar.gz",
+      "bytes": 4226139,
+      "allocatedBytes": 4227072,
+      "sha256": "e9193d77b2feb32ff60651e094c09281daff68f364d1fbb9b1d1c032b4227993"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/vjblog-component-promotion-current-20261021T.tar.gz",
+      "bytes": 1171652,
+      "allocatedBytes": 1175552,
+      "sha256": "4fe00bee1c6400e96b6af89d3b6959d18cbb8c353261680265f8f89cc9cfb655"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-trace-performance-program-20261021T-v2.manifest.json",
+      "bytes": 4515,
+      "allocatedBytes": 8192,
+      "sha256": "60ec216428c1e732dbd9bd5bccf4c8b39404cf6c30b5076efe3855a15fbc06b2"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-startup-attribution-v2.tar.gz",
+      "bytes": 1709,
+      "allocatedBytes": 4096,
+      "sha256": "0a9bd412f6cd65819419835c7ca9c79fa6aaaa2e3c0b25dd07b8c5bf84536a6f"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-portable-callable-v1.tar.gz",
+      "bytes": 43221904,
+      "allocatedBytes": 43225088,
+      "sha256": "61be0cfd7d92df306d0deb6988ae1771e4894d6dbc2d7ca7335a15c095572075"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-source-promoted-drain-20261021T-v1.tar.gz",
+      "bytes": 137575,
+      "allocatedBytes": 139264,
+      "sha256": "808d36f96afb3e687a75ee28bf285b5397911d937a799684ef546d5317d31c64"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-current-provider-invalidation-20261020T-v1.tar.gz",
+      "bytes": 239873,
+      "allocatedBytes": 241664,
+      "sha256": "a9d0c39cc829f63756dd6929767e44b8a941ad3d9887b97b793dc2ca00230013"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-source-package-authority-static-core-20261021T-v1.tar.gz",
+      "bytes": 676795,
+      "allocatedBytes": 679936,
+      "sha256": "a2cdbd1c759c6c4c3e80fcd0fa8722bb72edd76d7f53c31f2da1d6b5ad830ed3"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-blog-category-trace-source-20261021T-v2.tar.gz",
+      "bytes": 665987,
+      "allocatedBytes": 667648,
+      "sha256": "615677298321a348f08909876893f744cfb765b3e40ffde9dae53bd968965d43"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-worker-loop-20261021T-v1.tar.gz",
+      "bytes": 823,
+      "allocatedBytes": 4096,
+      "sha256": "b9f2d00ad5efe195ec14e55b71904b202c4b6f5974e76fd9f2d9a6f7b7e81a03"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-upload-cancel-equivalence-20261021T-v2.tar.gz",
+      "bytes": 3197399,
+      "allocatedBytes": 3198976,
+      "sha256": "d2310339f678a7286b53676096acc912f36f3d5398aa54313174f52a7f52b64e"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-blog-post-trace-source-20261021T-v1.manifest.json",
+      "bytes": 886,
+      "allocatedBytes": 4096,
+      "sha256": "d7ab78ab086469ad01436a9333a8b0777f6f1e673af744f114d9762d1437ca64"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-category-edit-source-20261021T-v1.tar.gz",
+      "bytes": 674070,
+      "allocatedBytes": 675840,
+      "sha256": "fa0d7964e35adf61c785993c911acd1632e29f2a45357c66ef83c267a2d5e681"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-package-authority-20261021T-v1.manifest.json",
+      "bytes": 19431,
+      "allocatedBytes": 20480,
+      "sha256": "4b4f9fa1072dede88fa3908ffe7896388dbf18d47f6344d5225abb9b3bc49eed"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-performance-http-20261021T-v1.manifest.json",
+      "bytes": 1059,
+      "allocatedBytes": 4096,
+      "sha256": "1e697664624ce711be79f1995e37abe0977f69188903a9926b7bf23d2c230fd1"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/vjblog-component-promotion-multiroute-current-20261021T-v4.manifest.json",
+      "bytes": 1319,
+      "allocatedBytes": 4096,
+      "sha256": "357a07247e435eb71244137b4f19dffef5a2e0cf12874a8adb917044d462416e"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-manifest-provider-diamond-v10.manifest.json",
+      "bytes": 197945,
+      "allocatedBytes": 200704,
+      "sha256": "c5ed6b48b2f28f8ff7aad3aed0278f141496e4c5df5e1c31660440c91f22844e"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/blog-steady-requalification-current-20261021T.tar.gz",
+      "bytes": 492493,
+      "allocatedBytes": 495616,
+      "sha256": "d7dfe779439835554701819efe407c12f519e27615ee35d1192b64a0e87ed1a2"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-trace-admission-program-20261021T-v1.tar.gz",
+      "bytes": 161083,
+      "allocatedBytes": 163840,
+      "sha256": "117630315e602548bb38e417eb41187f94bafb19cc3ef66157229fa935014596"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-manifest-provider-diamond-v8.manifest.json",
+      "bytes": 197943,
+      "allocatedBytes": 200704,
+      "sha256": "064bacc0b35fef84d2fd0c4d41481334fe0d489be9c97e1ce4834eba856095ed"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-correctness-gate-20261021T-v1.tar.gz",
+      "bytes": 1599,
+      "allocatedBytes": 4096,
+      "sha256": "7fe2b353bc09a7348d20b85893de9c714d55cffb8bb55ec9d0871e94df5d5674"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/vjblog-component-mutation-promotion-current-20261021T-v2.tar.gz",
+      "bytes": 1206384,
+      "allocatedBytes": 1208320,
+      "sha256": "68200f20dc0a933e8da416566e2f8f49e6ed0d6b06cf7e2ab09780b38b5c3646"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/performance-promoted-express-c64-20261021T-v1.manifest.json",
+      "bytes": 703,
+      "allocatedBytes": 4096,
+      "sha256": "1d5dc79015c7f12402cf03e9be1de1f4175cdba7614c53de0c3df7c12fc9f19b"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-shared-env-v1.manifest.json",
+      "bytes": 838,
+      "allocatedBytes": 4096,
+      "sha256": "d118f56de770bd23fb5f70a3be2f39a3df1becba238d974c194c5a0b9936a99d"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-blog-program-promoted-20261021T-v1.manifest.json",
+      "bytes": 886,
+      "allocatedBytes": 4096,
+      "sha256": "348c50f2c37dc39dd69846914ec572633c32b3ad45ec1e20dcdf63fb1bae2cb3"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/worker-cross-runtime-current-20261021T-v7.manifest.json",
+      "bytes": 53897,
+      "allocatedBytes": 57344,
+      "sha256": "4d141ae2beb3b3cc0446be188814e3d70c21e3f6699a0bc1c7c09fbdf28246d9"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-host-effects-failure-v1.manifest.json",
+      "bytes": 3612,
+      "allocatedBytes": 4096,
+      "sha256": "67190532572824c0872cc6e2681b61e9b649c960ba232356202454bd11f963fd"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-post-edit-tier-workload-20261020T-v1.tar.gz",
+      "bytes": 1256196,
+      "allocatedBytes": 1257472,
+      "sha256": "698ae7d1bd55a38ef1cd340f96cd834ebed414319f685b19992c22fd170bafa2"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-manifest-provider-diamond-v6.tar.gz",
+      "bytes": 52694558,
+      "allocatedBytes": 52695040,
+      "sha256": "6e7f8d8a23247d760e147ef92f65e0b2e9fef00f0984840878940da1a9176543"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-source-cold-blog-20261021T-v1.tar.gz",
+      "bytes": 122388,
+      "allocatedBytes": 122880,
+      "sha256": "dcca4fb9be068aec044783623e4be81378b66e4579934cf24d32b3f0699cacef"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/blog-admin-read-requalification-current-20261021T.manifest.json",
+      "bytes": 1155,
+      "allocatedBytes": 4096,
+      "sha256": "0968db8fa60a17bb544dfdd5c9c2c20c94cbfa683d739f9628a462d5e9fcb878"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-category-edit-program-20261021T-v1.tar.gz",
+      "bytes": 672590,
+      "allocatedBytes": 675840,
+      "sha256": "f0155054da6f7932b5d3dbe3d813fa7feea363e3691976993c677a05746db03d"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-public-abi-export-audit-20261021T-v1.tar.gz",
+      "bytes": 5276,
+      "allocatedBytes": 8192,
+      "sha256": "4a2d3d59197986377720ece833d1b6700ac644004425edc75b00497aee362877"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/vjblog-component-promotion-multiroute-current-20261021T.tar.gz",
+      "bytes": 1169500,
+      "allocatedBytes": 1171456,
+      "sha256": "72b05e7d26fd6de2540a276fb8ebf009bd4f7a38c501b28ab6a0611cb7a454ee"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-provider-rollback-20261021T-v2.tar.gz",
+      "bytes": 252554,
+      "allocatedBytes": 253952,
+      "sha256": "0bb5dc76a40b00250ffeec9ec97096a7c4a6d60c55c7656bc1de7071fbaa31ee"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-source-promoted-20261021T-v2.manifest.json",
+      "bytes": 870,
+      "allocatedBytes": 4096,
+      "sha256": "900ba3030ddb5348e862a3fde1f1459277a904b20c722f71389ce19490e81c88"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/correctness-refresh-current-20261020T-v4.manifest.json",
+      "bytes": 1492,
+      "allocatedBytes": 4096,
+      "sha256": "c3160e18353c08daec9b1f5bd2e5ef6df1b21a520522a9cf14213150c72fce2f"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-current-public-abi-exports-20261021T-v1.manifest.json",
+      "bytes": 720,
+      "allocatedBytes": 4096,
+      "sha256": "391d485f11046aed8f5f4f868f03fbb585ab80c802f9ab8e7d542c8fc3fe6172"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-trace-admission-source-20261021T-v4.tar.gz",
+      "bytes": 285711,
+      "allocatedBytes": 286720,
+      "sha256": "49f5c9e1dbe9571d87cd4c47145fcee32d1083c2e94b38911f74eaff0722713c"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-blog-admin-read-promoted-program-20261021T-v1.tar.gz",
+      "bytes": 181610,
+      "allocatedBytes": 184320,
+      "sha256": "893037d5847aea05d9fad2f1a5b438888167aad5b3fc09505d5cb7c6e9450fe6"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-express-shape-20261021T-v1.manifest.json",
+      "bytes": 696,
+      "allocatedBytes": 4096,
+      "sha256": "725582da18072b329835d9e44caafd0eb16f16b2a51151f77c0d2023ff0f988a"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-service-correctness-v2.tar.gz",
+      "bytes": 44727603,
+      "allocatedBytes": 44728320,
+      "sha256": "30e63042119dd8f370d8fa21f18bbe546023f2a11024faf9cea8541262a1317b"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-post-edit-program-20261021T-v1.manifest.json",
+      "bytes": 876,
+      "allocatedBytes": 4096,
+      "sha256": "43e23d9ee0b50013f7c2e12a11036c1ede488949eb3e0621a8c1eb157cde5c00"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-current-producer-cleanup-gc-20261021T-v2.tar.gz",
+      "bytes": 3270579,
+      "allocatedBytes": 3272704,
+      "sha256": "8a7190f75409f9a118108feedb72b0e4dc31bb1b75de770ed8ae33ed7ed1940e"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-current-producer-cleanup-gc-20261021T-v1.manifest.json",
+      "bytes": 6193,
+      "allocatedBytes": 8192,
+      "sha256": "c1dd2b038929a26496ce53d91bf29740b4440ca38afb0b8832275fd913de286d"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-tier-coverage-v3.tar.gz",
+      "bytes": 1362,
+      "allocatedBytes": 4096,
+      "sha256": "e86506468a724747b1ff6f6fa95da788f379b481a015b586fa11e0e43df40aa5"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-manifest-provider-diamond-v4.tar.gz",
+      "bytes": 52615520,
+      "allocatedBytes": 52617216,
+      "sha256": "45f9db24a2b6ea44bcc3eef4f4b087fc6a7656c0d49916a514217b82bf0c17d5"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-public-abi-export-audit-20261021T-v1.manifest.json",
+      "bytes": 1240,
+      "allocatedBytes": 4096,
+      "sha256": "cdaf5db1bed12acd2791f9162c5369a59b595782d70ef0ffa2b92f9ac2ba1b58"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-global-segment-reuse-v1.tar.gz",
+      "bytes": 2703666,
+      "allocatedBytes": 2707456,
+      "sha256": "9333b9d3c16997e26f84950f4bece76d8e7f234be5d36bd978091b2a7cc1c283"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-performance-blog-category-edit-20261021T-v1.tar.gz",
+      "bytes": 1977474,
+      "allocatedBytes": 1978368,
+      "sha256": "a7837f836548de01f27a46675ff7791020ebc6229f900d90f4fec02eeb04d247"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-combined-provider-invalidation-v1.manifest.json",
+      "bytes": 2070,
+      "allocatedBytes": 4096,
+      "sha256": "d2e7a13e260dbd9abcd45d2dafb0a768cf1312adb6a49507eab0b5ae550669d6"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/vjblog-component-mutation-promotion-current-20261021T-v2.manifest.json",
+      "bytes": 1315,
+      "allocatedBytes": 4096,
+      "sha256": "6aefd4ca5eabe8b71207c1b68d739261e45f0971e0b45c1893f3ef9c90fe0f58"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-global-loop-metrics-v1.manifest.json",
+      "bytes": 566,
+      "allocatedBytes": 4096,
+      "sha256": "d16c1e77b41b7844685b11f237e1e3af2e21167869c94631832a973a383bb8b9"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/correctness-refresh-current-20261020T-v3.manifest.json",
+      "bytes": 1343,
+      "allocatedBytes": 4096,
+      "sha256": "ce34a1883cd344d6eab55e17f09b19fb42efc27667ff1e37a11387342a3a28fa"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-aot-artifact-20261021T-v1.manifest.json",
+      "bytes": 716,
+      "allocatedBytes": 4096,
+      "sha256": "7623238b9c0e3b3ce500b10aa10eee11a3ddc92821785fe236d201888c7fb9b8"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-shared-env-v2.manifest.json",
+      "bytes": 1280,
+      "allocatedBytes": 4096,
+      "sha256": "b1c486359ed85a973588c49c43a5e8f68fb03c9db20048616ff4dc8dcecf5e2d"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-manifest-provider-diamond-v8.tar.gz",
+      "bytes": 52736970,
+      "allocatedBytes": 52740096,
+      "sha256": "865989864d67143ca488f7157dd64eee27a90600394e106ead8e26a651f2a7bc"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-resolution-artifact-identity-v2.manifest.json",
+      "bytes": 44125,
+      "allocatedBytes": 45056,
+      "sha256": "207df184516303c6908ed0e687abe7bb7b8d9e1b3a24c5e9f54c490098aadf81"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/vjblog-component-promotion-multiroute-current-20261021T-v3.tar.gz",
+      "bytes": 1171130,
+      "allocatedBytes": 1171456,
+      "sha256": "c40c66972f58a8ef59489080fb4201700402b2b463717f93ca1d303162992a16"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-combined-provider-invalidation-v1.tar.gz",
+      "bytes": 230146,
+      "allocatedBytes": 233472,
+      "sha256": "33f093510ec66cf82a38be4245b9aedf4ec5caa9dc7b27973eb9d63fd9bc0eed"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-current-producer-computation-cancellation-20261021T-v1.manifest.json",
+      "bytes": 897436,
+      "allocatedBytes": 901120,
+      "sha256": "669a0372c147e962ca25bbd7bfe2365d58de7e4dc9c0682923878322d5e8b4f9"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-category-edit-program-wal-20261021T-v3.tar.gz",
+      "bytes": 672693,
+      "allocatedBytes": 675840,
+      "sha256": "a497c6b236d674304999383ea02875d2253bfcbdaf495abb1ce8b63faa1829a6"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/vjblog-component-promotion-multiroute-current-20261021T-v3.manifest.json",
+      "bytes": 1174,
+      "allocatedBytes": 4096,
+      "sha256": "21d37125a5c6f66d5cac4f85e723651703e39d07fe9176b6ec9aacf16d2f12b1"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-worker-owner-v2.tar.gz",
+      "bytes": 651223,
+      "allocatedBytes": 651264,
+      "sha256": "fdb6429d40a37a68c5b72243cad63fc551cbf099f1ed8d5c06b126d3af1ca74e"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/upload-cancel-vj-only-requal-20261021T.manifest.json",
+      "bytes": 9768,
+      "allocatedBytes": 12288,
+      "sha256": "0d849c3d83c9d0f6e704e8ac33b8f0f25576ca3c6d647d9cc654f2c87da5dd07"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/blog-category-edit-requalification-current-20261021T.manifest.json",
+      "bytes": 1162,
+      "allocatedBytes": 4096,
+      "sha256": "7878632959655322c3cfb11b2b739383e0bb26e9c290202385c34067f1d1bc14"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-admin-read-program-20261021T-v1.tar.gz",
+      "bytes": 188022,
+      "allocatedBytes": 188416,
+      "sha256": "05eab36e461ba0b729e28212b2d33075d65a2fd93ebb04e2518e3bdf057a1e61"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-promotion-invalidation-20261021T-v1.tar.gz",
+      "bytes": 10694658,
+      "allocatedBytes": 10698752,
+      "sha256": "0eb0ac6d5c019d77be94c638cd11299b75b5b33aa090e5a812c5b18e93556447"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-blog-category-trace-source-20261021T-v2.manifest.json",
+      "bytes": 894,
+      "allocatedBytes": 4096,
+      "sha256": "b0203ddb82d7dab8a9f727c9d36588120ee63b8e0847222d9a56fc347c23d070"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-express-shape-20261021T-v2.manifest.json",
+      "bytes": 698,
+      "allocatedBytes": 4096,
+      "sha256": "bff2b2ce04068dc1325c5e1e14ffe2b13acd5a13021dc8402e869a71750e0314"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-current-producer-cleanup-gc-20261021T-v2.manifest.json",
+      "bytes": 6194,
+      "allocatedBytes": 8192,
+      "sha256": "b3056ee127771449e4978f104167f7e0c291bfbe6be2d1533123c22327b6223c"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-worker-vj-only-20261021T-v4.tar.gz",
+      "bytes": 880519,
+      "allocatedBytes": 880640,
+      "sha256": "c351dc8072f780d9b5ce63e4e6c25281b8f3b11c1cb51a4dcd73f024ac2b9b28"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-global-segment-reuse-v1.manifest.json",
+      "bytes": 931,
+      "allocatedBytes": 4096,
+      "sha256": "234e7e930867da21ca48c582a10a785315ee15172b6d569307e89fe61d51b884"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-vjblog-application-program-vj-only-current-releasesafe.manifest.json",
+      "bytes": 16930,
+      "allocatedBytes": 20480,
+      "sha256": "f899e0f095f53f670e0b9d20e418ad7bcd40e93e23db956b408b1aec917e8c5d"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-trace-admission-aot-20261021T-v1.tar.gz",
+      "bytes": 206764,
+      "allocatedBytes": 208896,
+      "sha256": "10b882bfdba6c9fad0d88ed5999e2695c86a09c57dcc0614ee245b3823a385a4"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-category-edit-steady-wal-source-live-20261021T-v1.tar.gz",
+      "bytes": 557237,
+      "allocatedBytes": 561152,
+      "sha256": "f30c9502e3bfe0f83c824b44259e3d8e6142174c49d3d0c0afd34a970d7e2a02"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-blog-post-trace-source-20261021T-v1.tar.gz",
+      "bytes": 650302,
+      "allocatedBytes": 651264,
+      "sha256": "18fa4df9b6e18c1056953162d9554b21b31f870a66f00c33f4c9fc7c32fa3b1e"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-database-profile-v2.tar.gz",
+      "bytes": 2015,
+      "allocatedBytes": 4096,
+      "sha256": "32bdf0cd40211d2f8d13426574f197b23c8c65a0f598bb60e3f0e444555d46ea"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-new-producer-package-authority-20261021T-v1.tar.gz",
+      "bytes": 677418,
+      "allocatedBytes": 679936,
+      "sha256": "77cc562ec46e4ad61948db115c6a4c4710cccec9404551a232db3ee593a4b6f5"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-performance-blog-admin-read-20261021T-v1.manifest.json",
+      "bytes": 1053,
+      "allocatedBytes": 4096,
+      "sha256": "a2263fc9e4802772f8fa4d23a3e05c9bd915c19370b5863fd4f987d4b29bacf9"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-source-promoted-20261021T-v1.manifest.json",
+      "bytes": 872,
+      "allocatedBytes": 4096,
+      "sha256": "68e49afc88e1099d678d5100bde023f2ee2c19752ee0ebf17c686a20de6a0f06"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/blog-post-edit-requalification-current-20261021T.manifest.json",
+      "bytes": 1153,
+      "allocatedBytes": 4096,
+      "sha256": "6255572a07741121603ca2d70cff4c2aaf86a7b4df8a66e4f8835878526525db"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-program-promoted-20261021T-v1.tar.gz",
+      "bytes": 134519,
+      "allocatedBytes": 135168,
+      "sha256": "ac5846ce89a3382a1b39f49019a1de70f5a3c301f4c728288b6320fdf03c40a0"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/correctness-refresh-current-20261020T-v3.tar.gz",
+      "bytes": 385307,
+      "allocatedBytes": 389120,
+      "sha256": "662f22e9ed56c06055b865e19a98cda0d02faf64ad39a15c4ac1e86875ba82ef"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-admin-read-tier-workload-20261020T-v1.manifest.json",
+      "bytes": 1182,
+      "allocatedBytes": 4096,
+      "sha256": "92ccc448eed2cb22674c9548d92ee3c95c2c66ddc5596bdd29c8a54a3c0bcb45"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-drain-20261021T-v1.manifest.json",
+      "bytes": 30428,
+      "allocatedBytes": 32768,
+      "sha256": "1ea07aad01c5e072e0a0e4d414373ac4e251aee2db48c7bcf89b8ce4b59837e5"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-blog-post-trace-aot-20261021T-v1.manifest.json",
+      "bytes": 881,
+      "allocatedBytes": 4096,
+      "sha256": "aa4372231bc7a8e670a75b8dfb1a1a540dc34b80016a7c42d5b9c0bbe93fdae5"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-blog-aot-20261021T-v2.tar.gz",
+      "bytes": 123184,
+      "allocatedBytes": 126976,
+      "sha256": "4cea10af92f1dd24c6a0979e15909b232a95d9689e96b617375c95c48dd71ab7"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-blog-admin-read-promoted-source-20261021T-v1.tar.gz",
+      "bytes": 183140,
+      "allocatedBytes": 184320,
+      "sha256": "32186660ab64bb971d3350078381ae227c54a4dbcabac6d4217b909e40787c7f"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/correctness-requalification-current-20261021T-v7.tar.gz",
+      "bytes": 55863965,
+      "allocatedBytes": 55865344,
+      "sha256": "682c108ee6ca84aa5320d77bb5e45ce41f5eb18ea0c9aba7f8605735d94155e3"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-category-edit-steady-wal-aot-live-20261021T-v1.tar.gz",
+      "bytes": 556590,
+      "allocatedBytes": 557056,
+      "sha256": "086f2c024973d8404829918f70b26667efcc92697cbf49f91ffa649d39c353d9"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-stateful-middleware-observed-live-20261021T-v1.manifest.json",
+      "bytes": 904,
+      "allocatedBytes": 4096,
+      "sha256": "f82cb69bb11758d4c316f5cb1d97fdb40e57aeb8a53ff5cce43f00e673d773d6"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-trace-performance-blog-program-20261021T-v2.manifest.json",
+      "bytes": 879,
+      "allocatedBytes": 4096,
+      "sha256": "694bc22a16fd7a00b4a777632a6a8375e698f4eb1ad3495d55052c6ee6f162fe"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-tier-coverage-20261021T-v2.manifest.json",
+      "bytes": 950978,
+      "allocatedBytes": 954368,
+      "sha256": "8459f48772abcec7b0dda9f3e504d164b4cd3904d17df108e0d2fed59bcec75c"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/performance-post-cleanup-20261021T-v2.manifest.json",
+      "bytes": 1817,
+      "allocatedBytes": 4096,
+      "sha256": "f9cd1e9be0af7040013298eadff6f12fcf93d4d23f9f3372ffc00565cdc14b39"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-single-invocation-promotion-20261020T-v1.tar.gz",
+      "bytes": 4953463,
+      "allocatedBytes": 4956160,
+      "sha256": "002d1622e3dfadcfd026b5eb5810ac732213f3b2b263e2a58d0f809995a39849"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/steady-requalification-current-20261021T.tar.gz",
+      "bytes": 3713648,
+      "allocatedBytes": 3715072,
+      "sha256": "1b4980a85da1632e43078051592eb384b5307ca1c2ad90f778ff15a1b177ba8e"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-tier-workload-20261020T-v1.tar.gz",
+      "bytes": 1173218,
+      "allocatedBytes": 1175552,
+      "sha256": "62616bb988aab1759db95cdf27cddbdfd626bfb66b1c37004e34fbebd969cf0c"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-express-middleware-stateful-20261021T-v4.manifest.json",
+      "bytes": 892,
+      "allocatedBytes": 4096,
+      "sha256": "882d1183ded0c8368403343f67a2a86fcb1ada0f9b969824e5f36e07945ac62a"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-trace-performance-blog-program-20261021T-v6.manifest.json",
+      "bytes": 4499,
+      "allocatedBytes": 8192,
+      "sha256": "7482e55e236e48f464ba806fa4e44502d94147d094a3d9371de0b732c9b17e39"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/correctness-equivalence-current-20261020T.manifest.json",
+      "bytes": 99856,
+      "allocatedBytes": 102400,
+      "sha256": "f38827739772c6e04302a37ec74bec28f075e0abe8abaa5a287d85d9d888974e"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-public-read-observed-program-live-20261021T-v1.manifest.json",
+      "bytes": 895,
+      "allocatedBytes": 4096,
+      "sha256": "7faeb1d818488ef586d8255d2f0322abf59fc7189cae85f001eb82019669723a"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-admin-read-aot-20261021T-v1.manifest.json",
+      "bytes": 871,
+      "allocatedBytes": 4096,
+      "sha256": "05ae872f054114237d354094e1cbe9ee6d64667c500560b32dbd91ea7bc9d873"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-blog-category-trace-program-20261021T-v1.manifest.json",
+      "bytes": 896,
+      "allocatedBytes": 4096,
+      "sha256": "ca355ae2cdbfbdf26e00ec8472a0fecff42bbee1f2912353c16224bed3a997e0"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-post-edit-aot-20261021T-v1.tar.gz",
+      "bytes": 657521,
+      "allocatedBytes": 659456,
+      "sha256": "bceb6c15467c9921ac28ea1299095d9107b20b96ad56dd2d33b40885db940f8f"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-host-effects-20261021T-v1.tar.gz",
+      "bytes": 2165,
+      "allocatedBytes": 4096,
+      "sha256": "81c369a1c381a0ab0f48938c82ce2cf8f3ade11f9201b4cdd9d1b6656dbdb6c2"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-program-requal-20261021T-v1.tar.gz",
+      "bytes": 304997,
+      "allocatedBytes": 307200,
+      "sha256": "be69ef4b9b6583baf7334eefabef15ba6a79f390e78a71ffe6bcf41cc88c6458"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-express-stateful-middleware-20261021T-v1.tar.gz",
+      "bytes": 4208,
+      "allocatedBytes": 8192,
+      "sha256": "284e2321c02d9c92bdf8cae43b40f1a4d0ff58a404c94d690bc33ee283979598"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/native-http-promotion-fallback-current-20261021T.tar.gz",
+      "bytes": 814,
+      "allocatedBytes": 4096,
+      "sha256": "0cb90cf52b7fc5a9162b8e7648a044fcdfbe7b8837ca0ccd0824217ed3ef44ba"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-correctness-gate-20261021T-v1.manifest.json",
+      "bytes": 863,
+      "allocatedBytes": 4096,
+      "sha256": "bade6aa7fc0d4af4e92e27fabcbecb0d821e47a5b282e3f46c26347e1ef15f09"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-category-edit-steady-source-live-20261021T-v1.tar.gz",
+      "bytes": 574,
+      "allocatedBytes": 4096,
+      "sha256": "2765bdb5b48a54abe8eff814fb972a29a8f7fcb411a2bdb1c8dc43a7856b8d45"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-blog-complete-v1.tar.gz",
+      "bytes": 395690,
+      "allocatedBytes": 397312,
+      "sha256": "fbedc54dc635c20a5645f78762f473fc3f7a68b9c8222b4dcfe56a08c5d2c779"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/cleanup-tiered-current-20261021T.tar.gz",
+      "bytes": 3226710,
+      "allocatedBytes": 3227648,
+      "sha256": "fc1f58b5a338fa52119317781f4681f586b12eb1d68b5a87e5412592180a07ec"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-aot-promoted-drain-20261021T-v1.tar.gz",
+      "bytes": 137024,
+      "allocatedBytes": 139264,
+      "sha256": "e16654c135a1f8584b12f8deeb8302004a359f1dd19e186a617b79dc77e5df17"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-program-artifact-20261021T-v1.tar.gz",
+      "bytes": 120878,
+      "allocatedBytes": 122880,
+      "sha256": "ff41bbd4bc7d59614f6bf072880c223a5be4fa0c8e9098fcfc50855eb5ed5748"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-blog-category-trace-aot-20261021T-v1.manifest.json",
+      "bytes": 888,
+      "allocatedBytes": 4096,
+      "sha256": "37022cd697ec3383f11e333c7e955fa86beb9ba5e8cae45e1044da2ae4f6b99e"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-current-producer-computation-cancellation-20261021T-v1.tar.gz",
+      "bytes": 44780684,
+      "allocatedBytes": 44781568,
+      "sha256": "c510f29a6a8cd24a0a53935e1fd9a63c825840486a2d403a7b24e5fa330ae3fb"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-source-promoted-20261021T-v1.tar.gz",
+      "bytes": 135961,
+      "allocatedBytes": 139264,
+      "sha256": "64f41eb0cb1f2b7582851ac0e1a3d241e4d43b1898ffccf936207239cb171fc1"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-combined-provider-20261021T-v1.manifest.json",
+      "bytes": 2071,
+      "allocatedBytes": 4096,
+      "sha256": "e0fb2c6d103a4d4c50fc87d4cd32bb264f4083d76fb5db03ca2863f3412d6735"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-cleanup-tiered-v2.manifest.json",
+      "bytes": 6165,
+      "allocatedBytes": 8192,
+      "sha256": "c701c91dff8b0ce4ac79caf9662e0fb5f6524f8935d87420882a43fe5a265bca"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-program-promoted-drain-20261021T-v1.tar.gz",
+      "bytes": 136297,
+      "allocatedBytes": 139264,
+      "sha256": "827ea8d08c81ec933e6aece2ac3d9b3596105097b14d601b63beb0bb49697dcd"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-blog-aot-20261021T-v1.tar.gz",
+      "bytes": 2143001,
+      "allocatedBytes": 2146304,
+      "sha256": "d4ccf67c07be19dbf61ab4cd4088e931c72dd5d9beacecfcf154782c00b6a13f"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-trace-admission-aot-20261021T-v1.manifest.json",
+      "bytes": 1231,
+      "allocatedBytes": 4096,
+      "sha256": "749e81f15a56b0c49c473e7e1e800f835c6f615d4cf113ffe3b84cea17bb027f"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-category-edit-steady-program-live-20261021T-v1.tar.gz",
+      "bytes": 545657,
+      "allocatedBytes": 548864,
+      "sha256": "c9a8932e52bc5bcd666560958dc22b91558d47da1ac69d15d19bd045f931cc3a"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-category-edit-source-wal-20261021T-v2.tar.gz",
+      "bytes": 673697,
+      "allocatedBytes": 675840,
+      "sha256": "42ded63efef6e70b5188e4551469d38d704cb9c3eaefac1b8a4658f8decd5ee1"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-trace-performance-aot-20261021T-v1.tar.gz",
+      "bytes": 361086,
+      "allocatedBytes": 364544,
+      "sha256": "c5e3b711679ec849a25a272e4c5951d33f20a1d7fbdb63f579cbce93e7ea5cd9"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-multi-process-20261021T-v1.tar.gz",
+      "bytes": 127262,
+      "allocatedBytes": 131072,
+      "sha256": "d095bb908276d0e5a3ba4f7f1df685290bb3e17f737ffbdd502e24d2733f653d"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-trace-performance-blog-program-20261021T-v8.manifest.json",
+      "bytes": 4351,
+      "allocatedBytes": 8192,
+      "sha256": "b600eab743390877ae7ec8f6d492d9743f3ab61eefc5b2094047e7cea510c25d"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-cleanup-tiered-v1.tar.gz",
+      "bytes": 3143324,
+      "allocatedBytes": 3145728,
+      "sha256": "54a115f316eb5abb640cd43b92b37944e4124824b5e6ca2f9f9e84189b84b888"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-express-shape-20261021T-v1.tar.gz",
+      "bytes": 1314387,
+      "allocatedBytes": 1314816,
+      "sha256": "2614bb5476811d6e9a830c9d667958f410a98b64b52447cac62bfd60fd5b6166"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-trace-performance-blog-aot-20261021T-v1.tar.gz",
+      "bytes": 381775,
+      "allocatedBytes": 385024,
+      "sha256": "f1c750ceb0f9d41c66b67450ef8b5e8c042439e677fcd635f602390cbdc6daf6"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-resolution-artifact-identity-v2.tar.gz",
+      "bytes": 1577123,
+      "allocatedBytes": 1581056,
+      "sha256": "25bd03ab4c86d4f9081f85e1f417178fd0aa8c77e6182bf52bc94f0553616223"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-post-edit-tier-workload-20261020T-v1.manifest.json",
+      "bytes": 1180,
+      "allocatedBytes": 4096,
+      "sha256": "642df6168a2fac82abb229aadbf546c12a8a5704f18f7f414da90d073d53144c"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-tier-coverage-20261021T-v2.tar.gz",
+      "bytes": 44574637,
+      "allocatedBytes": 44576768,
+      "sha256": "c10e49921163df96f3dc85f9c022e4c5248169b093418c6b3a56722519f3982c"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/combined-provider-invalidation-current-20261021T.manifest.json",
+      "bytes": 2041,
+      "allocatedBytes": 4096,
+      "sha256": "332578dba57d64ecedcd77d26600f78f14ff1d68f34ed5cf1d6b131dea1d7af5"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-performance-blog-admin-read-20261021T-v1.tar.gz",
+      "bytes": 523876,
+      "allocatedBytes": 524288,
+      "sha256": "1ce9ef192d21007c0567ee20c7116faec77c360341caa7999d88676e7f429205"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/performance-promoted-post-cleanup-20261021T-v1.tar.gz",
+      "bytes": 5492498,
+      "allocatedBytes": 5492736,
+      "sha256": "87cde9a9b428b461ee1167ba9ac6f83826b9095419c375ac1469e406462d10a1"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-source-drain-tier-trace-20261021T-v1.tar.gz",
+      "bytes": 232239,
+      "allocatedBytes": 233472,
+      "sha256": "cff5961cb5a77da7ceca9dd6d1625e86767c51b3cf8c98ea02acad6688756bdd"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-blog-program-20261021T-v1.tar.gz",
+      "bytes": 1490454,
+      "allocatedBytes": 1490944,
+      "sha256": "7f0134ca2c51e453336bed582285ee57c64492cde3998c15466143729158264e"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-host-effects-equivalence-20261021T-v1.tar.gz",
+      "bytes": 2824,
+      "allocatedBytes": 4096,
+      "sha256": "61719ca7609dc9e2217befe1c8c07818d0ea8d8c899561cb7a8688065860aff2"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/worker-cross-runtime-current-20261021T-v2.tar.gz",
+      "bytes": 201950,
+      "allocatedBytes": 204800,
+      "sha256": "8d35f7d244303fb3aa0df9b43a1265e860156d095910f7be0d317063be750412"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-category-edit-steady-source-live-20261021T-v1.manifest.json",
+      "bytes": 740,
+      "allocatedBytes": 4096,
+      "sha256": "f68ed4c32e494ae78386e0e6b7f3d873fb3ed5eedf4cdbb8dfe6bdb0f0b8ba46"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-computation-cancellation-v1.tar.gz",
+      "bytes": 44670577,
+      "allocatedBytes": 44670976,
+      "sha256": "e614ac2ae28b18477400267b88889f08e96a2af9ababfdc1883bf6797a22439f"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-portable-template-v1.manifest.json",
+      "bytes": 83744,
+      "allocatedBytes": 86016,
+      "sha256": "33ffa336908032f1e2135d092634d86b0941bf5c5aa4011bac744687ed41cc13"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-blog-admin-read-promoted-program-20261021T-v1.manifest.json",
+      "bytes": 1048,
+      "allocatedBytes": 4096,
+      "sha256": "f3a4ad574c35f00d12cfa84d87099c5af836adcd28235a25bd47a5fbb6518baa"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-trace-performance-blog-program-20261021T-v4.tar.gz",
+      "bytes": 1582332,
+      "allocatedBytes": 1585152,
+      "sha256": "7ad7b29185030808a94bd7e084936c15cc3c9f8fedec947eff7df23bf45602f1"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-worker-loop-20261020T-v1.tar.gz",
+      "bytes": 1213,
+      "allocatedBytes": 4096,
+      "sha256": "675cf06a38975c62dd77445e613d877a4e7efcef4e0ebbc412580233dfba84cb"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-startup-metrics-v2.tar.gz",
+      "bytes": 14707,
+      "allocatedBytes": 16384,
+      "sha256": "77ead3c61a1817bc4e2b1a87eb6bd4bbe5e9e363c69f7b1b970a6d4f67a94345"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261021-single-invocation-promotion-current.tar.gz",
+      "bytes": 4930163,
+      "allocatedBytes": 4931584,
+      "sha256": "35a511380f17e16a391f5f5db8f109bf91e1a1ff052c4110ca40fa09dcb6f52c"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-host-effects-v1.tar.gz",
+      "bytes": 247663,
+      "allocatedBytes": 249856,
+      "sha256": "39513aa5c16f9556ca8816c85fe7548f3d343b1a056a7a5ef25860330e8d8ab1"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-trace-admission-blog-source-20261021T-v3.manifest.json",
+      "bytes": 1021,
+      "allocatedBytes": 4096,
+      "sha256": "3fc1e6809d2e4e4bbec7dfe45f9c49a8473d14eea5603f8906742869c8e3ef41"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-shared-env-v1.tar.gz",
+      "bytes": 1032,
+      "allocatedBytes": 4096,
+      "sha256": "5cf68e8ced5b338da499ad4d55665b26680ac94dbd8485eb9764372272e346b7"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-package-authority-20261021T-v1.tar.gz",
+      "bytes": 1287846,
+      "allocatedBytes": 1290240,
+      "sha256": "c3573b2e14f8a6cda1232c7d724b5b52ba9c00125d4e8d3920946d65e5862d0d"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-category-edit-steady-wal-program-live-20261021T-v1.tar.gz",
+      "bytes": 555609,
+      "allocatedBytes": 557056,
+      "sha256": "29ea52121942f0b242dc11238ac2864dbd54bc9b8cdf84e3d1e5a03908ee92da"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-package-invalidation-v2.manifest.json",
+      "bytes": 5980,
+      "allocatedBytes": 8192,
+      "sha256": "275327f8e521999b3481eb6650af7cf34e82ba3f12ca38283274dca5353b24e0"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/startup-requalification-current-20261021T.tar.gz",
+      "bytes": 967010,
+      "allocatedBytes": 970752,
+      "sha256": "80593fbd326259bd8f16403362ff280f14d7be33f0c51791f2bae65f1110e690"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-manifest-provider-diamond-v5.manifest.json",
+      "bytes": 197943,
+      "allocatedBytes": 200704,
+      "sha256": "9677d395c5318c397c6ee31c58e288ce2dc9ff0656291f99229081b45f934c77"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-trace-performance-blog-program-20261021T-v8.tar.gz",
+      "bytes": 304914,
+      "allocatedBytes": 307200,
+      "sha256": "d5a0c3cdb84c5142da404e578116defcfa465da2a74f191b5320c87d6972f531"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-current-package-invalidation-20261021T-v1.manifest.json",
+      "bytes": 5997,
+      "allocatedBytes": 8192,
+      "sha256": "295d8b69eef73b791d980f1b8b3967a470a92d6524a093d99da8c14d86e8d512"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-express-middleware-stateful-20261021T-v3.tar.gz",
+      "bytes": 34696,
+      "allocatedBytes": 36864,
+      "sha256": "7dce21dad8e30efa092e00f372649df10e57208a052ead9a3a9ce5a1af689d10"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-trace-performance-blog-source-20261021T-v2.tar.gz",
+      "bytes": 365512,
+      "allocatedBytes": 368640,
+      "sha256": "16f77c44a7a522c0835ac40443b5f80dfb791ba941e7d482e497f8c83ce59c06"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/combined-provider-promotion-invalidation-current-20261021T.manifest.json",
+      "bytes": 2062,
+      "allocatedBytes": 4096,
+      "sha256": "193a76447ebecfc6c3bc872acaf31dbb6b21cc4a72e3ce6159c274bb5ef4717f"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-category-edit-aot-wal-20261021T-v1.manifest.json",
+      "bytes": 884,
+      "allocatedBytes": 4096,
+      "sha256": "49f89ecb11cca98fd64c656a831a268003ce3d80cbb744a1033f6f0092867c91"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-stateful-middleware-20261021T-v1.tar.gz",
+      "bytes": 5221233,
+      "allocatedBytes": 5222400,
+      "sha256": "79b3f3c200f45b72b8083d2b8ea2a34c7741f2d91edd0ba8be099d41e6417653"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-post-edit-source-20261021T-v1.tar.gz",
+      "bytes": 658450,
+      "allocatedBytes": 659456,
+      "sha256": "5ceaf409c9754f0a2e68a3f85ab2ae808b852cbc0b70aac474162d56e6162cee"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-blog-complete-v1.manifest.json",
+      "bytes": 15964,
+      "allocatedBytes": 16384,
+      "sha256": "befef1fe68d16ec40d63ccb4db7e758f57c4a7c535d8e7ccb0dfa3d16eb78f12"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-reexport-private-v1.tar.gz",
+      "bytes": 6800141,
+      "allocatedBytes": 6803456,
+      "sha256": "63d30af21ce938181cec6fefe7c79c88628220be6fb84e5cc8f19a9210d630f4"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-semantic-function-provenance-v1.manifest.json",
+      "bytes": 5834,
+      "allocatedBytes": 8192,
+      "sha256": "5058a47108308bfa901a6b63029756486f4eaf6a70bf0447844c2ff9e7e84a00"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-category-edit-steady-wal-program-live-20261021T-v1.manifest.json",
+      "bytes": 904,
+      "allocatedBytes": 4096,
+      "sha256": "d58d48c51502f35f3d115c89276c2ea69daea1218b16a93afd66374ca9195394"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-cleanup-tiered-current-releasesafe.manifest.json",
+      "bytes": 6198,
+      "allocatedBytes": 8192,
+      "sha256": "ca0357597e0f70cf2f835d41ea8fa3d6b24b3f6b07131759aeade0b029808f76"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/combined-provider-invalidation-current-20261021T.tar.gz",
+      "bytes": 230036,
+      "allocatedBytes": 233472,
+      "sha256": "811f35f404bef6450e3147257f22f3613f954e3cfc501cc854f5c1360bd24989"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-single-invocation-promotion-20261020T-v1.manifest.json",
+      "bytes": 9665,
+      "allocatedBytes": 12288,
+      "sha256": "4346708d6163e5e1e674cdec382aca298e17db2ee6bd5f9b7383791582efc78f"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-category-edit-program-wal-20261021T-v3.manifest.json",
+      "bytes": 893,
+      "allocatedBytes": 4096,
+      "sha256": "270f8bac136a6763b781083973da4b946094751517c0ff254eb2ce2c0efb8e98"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-source-cold-20261021T-v1.tar.gz",
+      "bytes": 122267,
+      "allocatedBytes": 122880,
+      "sha256": "8833a1b801519ccf40928c9a9c5fa55d21c4fdf91fcc27f0535c8e061935a5aa"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/correctness-refresh-current-20261021T-v6.tar.gz",
+      "bytes": 202668,
+      "allocatedBytes": 204800,
+      "sha256": "d7a31c8834cd5d1dfdfcf0bbf329caeb8491aa76e80108723c0a7d2dbda7b16b"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-http-computation-cancellation-current-releasesafe.manifest.json",
+      "bytes": 897431,
+      "allocatedBytes": 901120,
+      "sha256": "dda992dac640a5e82928fd0d6a371fde4ffa1af09fcd72e7fb07226e4610f994"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-category-edit-steady-source-live-20261021T-v2.manifest.json",
+      "bytes": 894,
+      "allocatedBytes": 4096,
+      "sha256": "25f35707a31ac563312184b04506e667e0d4a8305e90ed2602f9b39db583d6bf"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-stateful-middleware-observed-live-20261021T-v1.tar.gz",
+      "bytes": 71126,
+      "allocatedBytes": 73728,
+      "sha256": "387dab224144938134baa36144ccc952cca2b901f7f1b3479fa86e932583ac3f"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/correctness-requalification-current-20261021T.manifest.json",
+      "bytes": 1271930,
+      "allocatedBytes": 1273856,
+      "sha256": "017ae4bf3c0a72c0af25bb021e88881faa78ef86991e95d88213b105c9251d5d"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/correctness-refresh-current-20261020T.tar.gz",
+      "bytes": 384743,
+      "allocatedBytes": 385024,
+      "sha256": "612f646b41ede9e89b055f34302fe74ae8cbe517bc75dbc4bb288bdc5bd3fa20"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/cleanup-tiered-current-20261021T.manifest.json",
+      "bytes": 6139,
+      "allocatedBytes": 8192,
+      "sha256": "13c1dc12db319ce0b2bd4237c2d5fbdf58dd7a6d3215e89c9e9564b06129a1f1"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-manifest-provider-diamond-v6.manifest.json",
+      "bytes": 197944,
+      "allocatedBytes": 200704,
+      "sha256": "98b5b9b9dc864bb9ce57b801118f7ff876d1ccf7eb12a74224cb9d55b146df24"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/combined-provider-promotion-invalidation-current-20261021T-v2.manifest.json",
+      "bytes": 2069,
+      "allocatedBytes": 4096,
+      "sha256": "f941022576fe7cff5a497a61eeede083b6ccbaabd797fb8a4a4400d54657b8a8"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-package-invalidation-v1.manifest.json",
+      "bytes": 5982,
+      "allocatedBytes": 8192,
+      "sha256": "0d42a7f1c14c296c06ff1c998b09fd931263cdc3510bdbe72b7046e86718bfbc"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/steady-requalification-current-20261021T.manifest.json",
+      "bytes": 698,
+      "allocatedBytes": 4096,
+      "sha256": "0589ac5898b51b18cbae19404e45d060c368902d66ce8aeabc39471f62f60375"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-blog-admin-read-promoted-source-20261021T-v1.manifest.json",
+      "bytes": 1047,
+      "allocatedBytes": 4096,
+      "sha256": "34bc80ff52f32c96bce2253cb58ff4d4efd7fecfab666b1f2d863ee2b3008901"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-provider-wal-20261021T-v1.tar.gz",
+      "bytes": 302058,
+      "allocatedBytes": 303104,
+      "sha256": "de704cefca429f00a51132cad3d3519a4a2ac22754b971dd96aa7e55aa27f2d0"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/correctness-requalification-current-20261021T.tar.gz",
+      "bytes": 54816116,
+      "allocatedBytes": 54816768,
+      "sha256": "2369f29d3a53171405fd2d0be8a9c0706814b9defd4c5d0c237c028c4be8782d"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/performance-promoted-express-c64-20261021T-v1.tar.gz",
+      "bytes": 2342939,
+      "allocatedBytes": 2347008,
+      "sha256": "41464d26215a6ac2b7e797ca33a7c63df1abd211ddd9abd018b1e489aba8643c"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-trace-performance-blog-program-20261021T-v6.tar.gz",
+      "bytes": 384257,
+      "allocatedBytes": 385024,
+      "sha256": "c1d8080ffc73a5289042bdaba4fdc18a1ad83c5f0d2aa2024b0bbaf1f122c309"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-source-cold-blog-20261021T-v1.manifest.json",
+      "bytes": 702,
+      "allocatedBytes": 4096,
+      "sha256": "955a1cba9c394cb74698139772fa2b9ee269c93ac94c43b0dcf9693c887549dd"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-single-invocation-promotion-v2.manifest.json",
+      "bytes": 9670,
+      "allocatedBytes": 12288,
+      "sha256": "dcef923672902a5a26b2bb33897f0910dccd7f4546e3da45a498ee99c209ce79"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-source-authority-20261021T-v2.tar.gz",
+      "bytes": 676794,
+      "allocatedBytes": 679936,
+      "sha256": "740c63e6eda01c3ee33ab78b69db3195cca6a46b9786752b55ef48dfb0cf28a8"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-blog-post-trace-program-20261021T-v1.tar.gz",
+      "bytes": 649443,
+      "allocatedBytes": 651264,
+      "sha256": "3bd8a1766e6913ac4600ad0a24bf708a4fa0071f2e78fb4f4286f9b4083d5525"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-new-producer-package-invalidation-20261021T-v1.manifest.json",
+      "bytes": 6009,
+      "allocatedBytes": 8192,
+      "sha256": "4d311aa0ea4ccc0cfc8c85de1debd747e266518f28d9e0c67898681468be1e4d"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-performance-http-20261021T-v1.tar.gz",
+      "bytes": 11867117,
+      "allocatedBytes": 11870208,
+      "sha256": "ca1e512f3a7d1aca15983a83214b5106c6bf4e6a25d30bcec02705be370fef59"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-source-promoted-drain-20261021T-v1.manifest.json",
+      "bytes": 883,
+      "allocatedBytes": 4096,
+      "sha256": "6673d01a8e6e9e8960cead9dea01a30a68ac1cbed398bd05a6e767d1132e661b"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-current-package-authority-20261021T-v1.tar.gz",
+      "bytes": 676979,
+      "allocatedBytes": 679936,
+      "sha256": "d8866d1eb4b04945ce7d906b21c9cf1ed74002f4eea293a851c7944f51e5f3cf"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-blog-source-cold-20261021T-v3.tar.gz",
+      "bytes": 123524,
+      "allocatedBytes": 126976,
+      "sha256": "3ad319f61ec18fb611197a6b5a4b013d4dc3d9768940f70262a62cbffa9374c9"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/correctness-refresh-current-20261020T-v5.tar.gz",
+      "bytes": 386524,
+      "allocatedBytes": 389120,
+      "sha256": "45f1fa29bccd253bb5c74c4d8a93d70cbac11cba005fe4f182b18f162e85a9f6"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-blog-program-promoted-20261021T-v1.tar.gz",
+      "bytes": 122713,
+      "allocatedBytes": 122880,
+      "sha256": "34b050f33ffa92041325513dd84946b6c885cfa963e5b93996ff2fbf599086e7"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-category-edit-source-20261021T-v1.manifest.json",
+      "bytes": 882,
+      "allocatedBytes": 4096,
+      "sha256": "b760d0dbd7b662f991d83060df987d05ad78eb4980ef4604aa1466f5fa4e6c7c"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-express-stateful-middleware-20261021T-v1.manifest.json",
+      "bytes": 1556,
+      "allocatedBytes": 4096,
+      "sha256": "46e312e7391bf9056dc49c33b78ff34a770aa6d93a55ffa73f6505afb60e49de"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-aot-artifact-20261021T-v1.tar.gz",
+      "bytes": 121647,
+      "allocatedBytes": 122880,
+      "sha256": "6188d03a7c9f286dddcf63fd98437698eb5ce9f65025afed58374192607f5807"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-express-middleware-stateful-20261021T-v1.tar.gz",
+      "bytes": 34738,
+      "allocatedBytes": 36864,
+      "sha256": "2133cf415d524dd11c548e63617393a6640c8a555b75e84326727beb9f159407"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/performance-final-current-20261020T.manifest.json",
+      "bytes": 1504,
+      "allocatedBytes": 4096,
+      "sha256": "d054a688e9e51dcb73c67959f2c5d01edbe54cded71147ddebdface37004b3b1"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/vjblog-lifecycle-current-20261021T.manifest.json",
+      "bytes": 1284,
+      "allocatedBytes": 4096,
+      "sha256": "2aa0de3022326aaaa882980e33cacf54b2d425854c8695733c3ee044a373479e"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-performance-blog-post-edit-20261021T-v1.manifest.json",
+      "bytes": 1053,
+      "allocatedBytes": 4096,
+      "sha256": "e8a50ccb53ab67fc77cb4b0df6c246aa9b6a087e5e089aeb7281f769216431cf"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-manifest-provider-diamond-v2.manifest.json",
+      "bytes": 192206,
+      "allocatedBytes": 192512,
+      "sha256": "297a7979192a7645498bb730c598f04667d03d9043c82fe9099ffd4eac299aee"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-trace-performance-blog-source-20261021T-v2.manifest.json",
+      "bytes": 4526,
+      "allocatedBytes": 8192,
+      "sha256": "f602e69d691edba579a3fb114c6263827ccc08858fbe2d15eef2bfe38ad5d0b5"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-cleanup-tiered-v1.manifest.json",
+      "bytes": 6165,
+      "allocatedBytes": 8192,
+      "sha256": "e80d9275d084226fa6a95d6a99aa6a3883d12dc154b46059544b3a43b2356311"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-database-profile-v2.manifest.json",
+      "bytes": 1283,
+      "allocatedBytes": 4096,
+      "sha256": "95261b75c52cf94ca1b66c925280c31e68c344e76d770163f307a207a44b6dfc"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-combined-provider-invalidation-current-releasesafe.manifest.json",
+      "bytes": 2103,
+      "allocatedBytes": 4096,
+      "sha256": "2e66434754d53e7f66584a9b783f8d7cf7123741f3a29c74d8e17d92097d9e45"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-category-edit-steady-program-live-20261021T-v1.manifest.json",
+      "bytes": 897,
+      "allocatedBytes": 4096,
+      "sha256": "abbe7441745085ad6492fed3ee8ff703f12a7b6a46c5cf99757edcc3981ce9b8"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-trace-performance-blog-aot-20261021T-v3.manifest.json",
+      "bytes": 4264,
+      "allocatedBytes": 8192,
+      "sha256": "35b730d695c874a25638aaed5614f68f0b461b38dff24a19dc7225fba1f001fa"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-package-cycle-v2.tar.gz",
+      "bytes": 1614,
+      "allocatedBytes": 4096,
+      "sha256": "9d75a8c4e59a5cdd8074450e92e6c86debccda2170316d6f6b6287ff4cb0fbfb"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/blog-steady-requalification-current-20261021T.manifest.json",
+      "bytes": 1145,
+      "allocatedBytes": 4096,
+      "sha256": "374b2104257266aa4193e10f5b3697f0b81a02e4fa0c454c09427df80e17b68c"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-worker-owner-v3.manifest.json",
+      "bytes": 15031,
+      "allocatedBytes": 16384,
+      "sha256": "560a05a1c7e4e62b25f49c0bbdf436b324e8c14f74fd6852d46a80b8799dbfb5"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-http-drain-live-20261021T-v1.manifest.json",
+      "bytes": 54317,
+      "allocatedBytes": 57344,
+      "sha256": "2c5b43e7751f159fda585b4d1098063e7962f8ea509b77e61425606a3ee880cc"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/blog-admin-read-requalification-current-20261021T.tar.gz",
+      "bytes": 525287,
+      "allocatedBytes": 528384,
+      "sha256": "1b93d0c1b1b92396a3a903b71918efa04f3c0c5c7118226fa9f6be478cd5b877"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-blog-20261021T-v1.manifest.json",
+      "bytes": 15971,
+      "allocatedBytes": 16384,
+      "sha256": "d78703b85e831f55243d44582798d6edbfd83ed854bc9b580b1117c8f4dcf2c9"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-performance-blog-post-edit-20261021T-v1.tar.gz",
+      "bytes": 1927363,
+      "allocatedBytes": 1929216,
+      "sha256": "228f33c8267add034327de737ec1326dc70fcee92b5b144acbb37717d034f813"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-category-edit-steady-wal-source-live-20261021T-v1.manifest.json",
+      "bytes": 904,
+      "allocatedBytes": 4096,
+      "sha256": "37ad7faaed6b48f353f0183b382bd51d66dc83ac9f641e1dbcbe4ecaf2590259"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/blog-full-equivalence-current-20261021T.manifest.json",
+      "bytes": 145249,
+      "allocatedBytes": 147456,
+      "sha256": "4ceca51dc6e036c73a5669b202cb9fb528f64a691784b0a3ceafb2eb228b7713"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-reexport-effects-v1.tar.gz",
+      "bytes": 6144992,
+      "allocatedBytes": 6148096,
+      "sha256": "3fa8b7032090a74a3993b935e472f37778a00028d05fbf06089e1188c0f7f00c"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-computation-cancel-20261021T-v1.manifest.json",
+      "bytes": 897944,
+      "allocatedBytes": 901120,
+      "sha256": "680767c15ca8a2b44ec9b56b00d919fb8b790f9e2316915ece0ac3b72c231c92"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/performance-final-current-20261020T.tar.gz",
+      "bytes": 2377704,
+      "allocatedBytes": 2379776,
+      "sha256": "768b18c9f19c7f1bb7eeaf5325ae605a17863415fdbcdb93124c5eec08bba2a6"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-blog-aot-20261021T-v1.manifest.json",
+      "bytes": 17018,
+      "allocatedBytes": 20480,
+      "sha256": "54bc0a05562fbebf7b7ae1876cc4e9b25a438a8de243c82b263f894192ad805b"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-manifest-provider-diamond-v2.tar.gz",
+      "bytes": 34799276,
+      "allocatedBytes": 34799616,
+      "sha256": "3d1417661d60df29f7f3c16479f96d2f87219c685333fb0842570cbed64312b7"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-manifest-provider-diamond-v10.tar.gz",
+      "bytes": 52797754,
+      "allocatedBytes": 52801536,
+      "sha256": "e5fb818c4e5555fea64040be2859a892e3394b29d44f364abf15c71004a9fe35"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-http-drain-v1.tar.gz",
+      "bytes": 3611128,
+      "allocatedBytes": 3612672,
+      "sha256": "45b8bc2ab95b05f022d60bfe4f005e9e3032543bf2b0ae1e3678af94821af237"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-vjblog-application-aot-vj-only-current-releasesafe.manifest.json",
+      "bytes": 17071,
+      "allocatedBytes": 20480,
+      "sha256": "e501c76decf727e2ec8cdfb82f55b5b22abdefebb5a84b3aab9831c331c2f5c5"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-program-promoted-20261021T-v1.manifest.json",
+      "bytes": 873,
+      "allocatedBytes": 4096,
+      "sha256": "59347d55b6b59406bc60e3fd0f8c8ae2bec4c89e51af20d4e72c149eef40b484"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-public-read-observed-aot-live-20261021T-v1.manifest.json",
+      "bytes": 888,
+      "allocatedBytes": 4096,
+      "sha256": "a5e3ce22ed163ab5d330a921a53f964ce81e3822eca95d27c8bdf0e83ceece1e"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-blog-program-20261021T-v1.tar.gz",
+      "bytes": 170820,
+      "allocatedBytes": 172032,
+      "sha256": "cc5193d02f9b187d12f7cec0b6426e20ad1aeed3037176e4b2704e984c1b497a"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-trace-performance-blog-aot-20261021T-v3.tar.gz",
+      "bytes": 303310,
+      "allocatedBytes": 307200,
+      "sha256": "ddf5bc187dfcb11b6aad88d79dc31e8184382691e263db0888c28feeabc2db9b"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/performance-steady-current-20261020T.manifest.json",
+      "bytes": 1150,
+      "allocatedBytes": 4096,
+      "sha256": "7023a09d17fea3f382d7d33bc2e1d17d1a4a862efa4c8660087e0898acc68cdc"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-worker-vj-only-20261021T-v4.manifest.json",
+      "bytes": 28067,
+      "allocatedBytes": 28672,
+      "sha256": "d7ed1b10afb8875ae94ef63b6aba104cdb6c3c373146f2b5060fb0ea5f3fb839"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-trace-tier-20261021T-v2.manifest.json",
+      "bytes": 1308,
+      "allocatedBytes": 4096,
+      "sha256": "decc75a501fed6393f51de19db94145ea17516bde937687e44b947d692dcc5f7"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/performance-baseline-aot-current-20261021T.tar.gz",
+      "bytes": 228883,
+      "allocatedBytes": 229376,
+      "sha256": "bfc877b18e8e493d2e23f7e93b67d5fd2ed8b87c7c2911aa08d93d8666feea7e"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-current-public-abi-boundary-20261021T-v1.tar.gz",
+      "bytes": 2647,
+      "allocatedBytes": 4096,
+      "sha256": "25bdedb8ea98e0f2ba8808bc7914f08f68e9ad5cd942b7acda3a3cc4be1f777c"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-host-effects-equivalence-20261021T-v1.manifest.json",
+      "bytes": 2253,
+      "allocatedBytes": 4096,
+      "sha256": "bc77ecccb1652a7e3e72e5063cca7c31923bdcd21bf0932da16c9564fb01d243"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-service-20261021T-v1.manifest.json",
+      "bytes": 951172,
+      "allocatedBytes": 954368,
+      "sha256": "8b295c0462879590934254e141500d3cd99b2525a81a03ed3b78c0cf070df094"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-manifest-provider-diamond-v3.manifest.json",
+      "bytes": 197941,
+      "allocatedBytes": 200704,
+      "sha256": "ba31d0b8f5a59a53fc0e625136008e92204b21fc7b75ec2cf268b25873c8b754"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-startup-metrics-v2.manifest.json",
+      "bytes": 1289,
+      "allocatedBytes": 4096,
+      "sha256": "31cccff335a08cdd1bca19d6aab48f36e44a5ce6902f50906821490186e4167c"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-tier-workload-20261020T-v1.manifest.json",
+      "bytes": 1159,
+      "allocatedBytes": 4096,
+      "sha256": "8e8f9c68354e5a313d34d4417e0059be611eab69890cba38609b74eab6059a09"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-blog-aot-20261021T-v1.manifest.json",
+      "bytes": 859,
+      "allocatedBytes": 4096,
+      "sha256": "16fa9e9df67cb8ba9ec4889aa6d07f17d58a48823334f8b6f7bcd22bd5396374"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-computation-cancellation-v1.manifest.json",
+      "bytes": 897742,
+      "allocatedBytes": 901120,
+      "sha256": "cf16be1164f3bd58f372e627e35f10e6b6ea030be3585ed76a549635f88fe273"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-computation-cancel-20261021T-v1.tar.gz",
+      "bytes": 44759109,
+      "allocatedBytes": 44761088,
+      "sha256": "c1f8e209f66ee924a8522f3b20f686fd46c2f579d809345c1bed2d5d4a2e128e"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-worker-owner-v1.tar.gz",
+      "bytes": 651489,
+      "allocatedBytes": 655360,
+      "sha256": "12c0dc6cb25d6ec32856b0e4571604616c0d2da2a2d296405b54e208e8affc60"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-trace-admission-blog-aot-20261021T-v1.manifest.json",
+      "bytes": 863,
+      "allocatedBytes": 4096,
+      "sha256": "3a1df406d49229f92eef771a8c86452030341be3938186239488d9127809bb2b"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-blog-admin-read-promoted-aot-20261021T-v1.manifest.json",
+      "bytes": 1040,
+      "allocatedBytes": 4096,
+      "sha256": "edf9240701d4f270a93dd98febc646029d60ad74b97c72c9c565023854709f55"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-reexport-private-v1.manifest.json",
+      "bytes": 31982,
+      "allocatedBytes": 32768,
+      "sha256": "313ff5fbfbd43adf7f2924ee8b6203bd390c896aa5ae2bc7c9b3e33ac2e040cb"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-http-drain-v1.manifest.json",
+      "bytes": 30778,
+      "allocatedBytes": 32768,
+      "sha256": "f1f61ecffbc560f5e714cf00056c5862815e1fe31c663d4fbb333d30a830a602"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-combined-provider-20261021T-v1.tar.gz",
+      "bytes": 239884,
+      "allocatedBytes": 241664,
+      "sha256": "288654819b61a236e40de97e225a29eb0ee5af8469ddd11e9dab1119d3df09d9"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/source-package-authority-current-20261021T.manifest.json",
+      "bytes": 11193,
+      "allocatedBytes": 12288,
+      "sha256": "9143cf33aa717ecda398c5b6c81c30a19aaee99664a9404003ee65f6f3b7ccb0"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-vjblog-application-program-vj-only-current-releasesafe.tar.gz",
+      "bytes": 1489822,
+      "allocatedBytes": 1490944,
+      "sha256": "e1e8af744d2d0b63211afadfb958610d3d919bab690cd9621f5a8e229e45c307"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-trace-performance-source-20261021T-v1.manifest.json",
+      "bytes": 4491,
+      "allocatedBytes": 8192,
+      "sha256": "80d133d40ca12249e9a56b95d8c6b571a3c9932542f9f9fd6cbc06d2fe9c99df"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-manifest-provider-diamond-v7.manifest.json",
+      "bytes": 197943,
+      "allocatedBytes": 200704,
+      "sha256": "f61d71a5791a6088dea6d1c2f4f0dc809d73b2854c594cff49345ec552f54dd9"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-post-edit-aot-20261021T-v1.manifest.json",
+      "bytes": 868,
+      "allocatedBytes": 4096,
+      "sha256": "87a9b7e4d37955ee0d92ac4fa1188b63dc736e7601ecc0ac8adaea2d7d308c5a"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/vjblog-background-lifecycle-current-20261021T.tar.gz",
+      "bytes": 1252,
+      "allocatedBytes": 4096,
+      "sha256": "40a79bb935b0f1eadc80cb31df65555513c278ba08da51159d29641fa42bbf1e"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/vjblog-lifecycle-current-20261021T.tar.gz",
+      "bytes": 1281,
+      "allocatedBytes": 4096,
+      "sha256": "f666d171625e8e0fa430af3c0c874029610eff76c786bc9f5b376255564c4fe1"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-semantic-function-provenance-v1.tar.gz",
+      "bytes": 319078,
+      "allocatedBytes": 319488,
+      "sha256": "5c1097f8b20f1d58bc37844b667bbfdd9655cbc7feeca0c3f0e3763184e3d228"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-manifest-provider-diamond-v7.tar.gz",
+      "bytes": 52726981,
+      "allocatedBytes": 52727808,
+      "sha256": "fa195522ba898b8c209803a7fb15ad2d73e9d18fa23f229e967956b08899aed3"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-category-edit-aot-wal-20261021T-v1.tar.gz",
+      "bytes": 673092,
+      "allocatedBytes": 675840,
+      "sha256": "0035fbb6fa34aca83b6955d0daf948effbced02af37b94b88988d9d67f785813"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-startup-attribution-v2.manifest.json",
+      "bytes": 855,
+      "allocatedBytes": 4096,
+      "sha256": "c7c6691682ef648bb2bcfa538828825b327b6789995aac27fce6bcd8adb5aa87"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-category-edit-steady-source-live-20261021T-v3.manifest.json",
+      "bytes": 894,
+      "allocatedBytes": 4096,
+      "sha256": "e11a163765a18f673c7f1c27788045096a72fc17b78221de03bc6385141638a6"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-vj-complete-prerequisite-20261021T.manifest.json",
+      "bytes": 693,
+      "allocatedBytes": 4096,
+      "sha256": "ce457e1315de2e391268bd107c8912f0347a8f3db2cdd4bf73175a992ea3c1ea"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/vjblog-component-promotion-current-20261021T.manifest.json",
+      "bytes": 1292,
+      "allocatedBytes": 4096,
+      "sha256": "29a6cec6ca585bca6b31c10e4cdb752421a1285c3136ceb7dc48359157fecf21"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-package-cycle-v1.manifest.json",
+      "bytes": 1405,
+      "allocatedBytes": 4096,
+      "sha256": "15c5768999b7f8584f9e0009b4f3dbbdf93ccdcb1cacca5145cbeb2a53756503"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/blog-category-edit-requalification-current-20261021T.tar.gz",
+      "bytes": 1977618,
+      "allocatedBytes": 1978368,
+      "sha256": "c4ae3c0264b69684418b52879bb54af68e8c128fbf29db56649a9965eefaa363"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-trace-admission-program-20261021T-v1.manifest.json",
+      "bytes": 1247,
+      "allocatedBytes": 4096,
+      "sha256": "d2838264c313de3c70e487783b0ebcfd4cd75696b1be85cf2ff36937d342c9b9"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-admin-read-program-20261021T-v1.manifest.json",
+      "bytes": 879,
+      "allocatedBytes": 4096,
+      "sha256": "851ee65b925133449fade4b1abed24b4749457bc3ca26d4e7a9c8c87341315e0"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-category-edit-steady-aot-live-20261021T-v1.tar.gz",
+      "bytes": 546382,
+      "allocatedBytes": 548864,
+      "sha256": "4e01b6f5099f24558aefc966855a5d58a7ca03a6f775790474b88d8ffc95ffc8"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/combined-provider-promotion-invalidation-current-20261021T-v2.tar.gz",
+      "bytes": 239156,
+      "allocatedBytes": 241664,
+      "sha256": "4d8d4c78bcae57380a0633e6e223f4e4bc472b4c558a5124bc8eeae0669b1252"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-category-edit-steady-source-live-20261021T-v2.tar.gz",
+      "bytes": 420937,
+      "allocatedBytes": 421888,
+      "sha256": "41aa074a5fe43db34c470c2341de561d08f64bd0e950fff4eb94490fa7e80151"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-service-correctness-current-releasesafe-fixed-all.tar.gz",
+      "bytes": 44471530,
+      "allocatedBytes": 44478464,
+      "sha256": "a42757ce06174815db8d030348abc6151349f48042bbb8d44d000eb4a90eb378"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-worker-20261021T-v2.manifest.json",
+      "bytes": 28070,
+      "allocatedBytes": 28672,
+      "sha256": "71523b3f3624af4b49bcab904bfe85daede8796299e7f46adb48c8ca81c8bfbb"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/multi-process-tier-current-20261021T-v3.tar.gz",
+      "bytes": 127248,
+      "allocatedBytes": 131072,
+      "sha256": "97f25439ad91cc384555abbb9c2bcf35f2e94234ca6c458500145f4f03960727"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-public-read-observed-aot-live-20261021T-v1.tar.gz",
+      "bytes": 236213,
+      "allocatedBytes": 237568,
+      "sha256": "c3bd4a1d4ed7c22dcc381e1b732db84fab333e3d243d83bb5170652602d9e661"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-blog-20261021T-v1.tar.gz",
+      "bytes": 394889,
+      "allocatedBytes": 397312,
+      "sha256": "f626c7786f8f412bb55e19ba0a92bf45f7d957207cb682ed12692bf8deb4235b"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-express-middleware-stateful-20261021T-v4.tar.gz",
+      "bytes": 34619,
+      "allocatedBytes": 36864,
+      "sha256": "e9fcf9339039c6a5ba293cb6c8fec9bcbee0e51bd83af6ca25839a20503d1bbc"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-blog-program-20261021T-v2.manifest.json",
+      "bytes": 866,
+      "allocatedBytes": 4096,
+      "sha256": "7c980d93064c616e4bd581a9658ed08486628061342df7ca045754d83ea26090"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261021-single-invocation-promotion-current.manifest.json",
+      "bytes": 9680,
+      "allocatedBytes": 12288,
+      "sha256": "6d042bb3da9454ab4af5df3aa6e501e393f96f04226a697e329b0dfd5660a5de"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-category-edit-observed-aot-live-20261021T-v1.tar.gz",
+      "bytes": 419039,
+      "allocatedBytes": 421888,
+      "sha256": "28bf863afc99416001ac747cf18a171ce0cf547d364d4283abe0523334280da0"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-vjblog-worker-vj-only-current-releasesafe-v2.manifest.json",
+      "bytes": 28115,
+      "allocatedBytes": 28672,
+      "sha256": "68e5cf763c43bd88acff8a054571efdcd9b6844397eaef190e3bba7d1d2bbd23"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-single-invocation-promotion-current-releasesafe.tar.gz",
+      "bytes": 4944140,
+      "allocatedBytes": 4947968,
+      "sha256": "3e415e09e2bebd74461bda39b038b42cf3b33af9d91c896abbaeaaa6972af106"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-worker-owner-v2.manifest.json",
+      "bytes": 15032,
+      "allocatedBytes": 16384,
+      "sha256": "3551d7f19146a8c7e939b399d0d4ba863da05651f59353810062a3ed14bdb609"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-trace-admission-blog-source-20261021T-v2.tar.gz",
+      "bytes": 86423,
+      "allocatedBytes": 90112,
+      "sha256": "1057ec8fcf0f221970b31b01244aa4c8e1be2dca36fe1d5808013927e3c7ccf5"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/multi-process-tier-current-20261021T-v3.manifest.json",
+      "bytes": 1743,
+      "allocatedBytes": 4096,
+      "sha256": "d58e134e94c4482cb965ca4b8fb92d96b7129317b04d20411f7b5c3149e6a4e8"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-program-requal-20261021T-v1.manifest.json",
+      "bytes": 4319,
+      "allocatedBytes": 8192,
+      "sha256": "7a8731156ca4b9172812fb15f02929ae6367168bed47adc046323baff985b6ac"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-source-requal-20261021T-v1.tar.gz",
+      "bytes": 122411,
+      "allocatedBytes": 122880,
+      "sha256": "771e5a42afefde170bd0c02515e2f7c906ef3dec6b7d8043e2b5c6fefe2d3345"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-service-correctness-v2.manifest.json",
+      "bytes": 951489,
+      "allocatedBytes": 954368,
+      "sha256": "6b5846063baddcd5b28a82904f696a5d84ab852e4b0ee03e58963da0a7d801cb"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/vjblog-component-post-edit-promotion-current-20261021T.tar.gz",
+      "bytes": 1251056,
+      "allocatedBytes": 1253376,
+      "sha256": "5e5831a1375a6104074b26b59cb4ef9a37c80af9b717a78fb3bf229cecb140ad"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-program-promoted-drain-20261021T-v1.manifest.json",
+      "bytes": 883,
+      "allocatedBytes": 4096,
+      "sha256": "12e814183906f09ad5fb50c72febed2d5aa86a40f05ed2d7eafab34b83f2241a"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-category-edit-source-wal-20261021T-v2.manifest.json",
+      "bytes": 889,
+      "allocatedBytes": 4096,
+      "sha256": "60fa8adf0614777e40c34f376c1a447c76396acb5d62c76c9bb64f3758ee8cd2"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-http-computation-cancellation-v2.tar.gz",
+      "bytes": 44668691,
+      "allocatedBytes": 44670976,
+      "sha256": "864bf9e960924c0a21cc3b5859dbced3bef85942104b7dab6fc66a268a5d0f3b"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-blog-aot-20261021T-v1.tar.gz",
+      "bytes": 171695,
+      "allocatedBytes": 172032,
+      "sha256": "82a5c6cafe32bffeda082d90f8d96a11afafb7bba680898a2ab237e327c48c08"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-stateful-middleware-live-20261021T-v1.tar.gz",
+      "bytes": 47375,
+      "allocatedBytes": 49152,
+      "sha256": "7a2ac180f24f631d433349f1269824fd80cc2b8d2db2ea8bfc21a3fb658618de"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/performance-post-cleanup-20261021T-v2.tar.gz",
+      "bytes": 7579631,
+      "allocatedBytes": 7581696,
+      "sha256": "1067a58e435b964f5f19a1b2540e209503d4e11ff78b13ee4848bca484827332"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-admin-read-aot-20261021T-v1.tar.gz",
+      "bytes": 188666,
+      "allocatedBytes": 192512,
+      "sha256": "4991968f3dd7da6f6506e3b2c8cff2351fb999993ce2b58159bf36592ee86721"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-blog-program-20261021T-v1.manifest.json",
+      "bytes": 16878,
+      "allocatedBytes": 20480,
+      "sha256": "6c7f074a543df757450cc1b5e53cdb2ad0a37b02ee72bb12c0aca93a443a255b"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-global-loop-metrics-v1.tar.gz",
+      "bytes": 654,
+      "allocatedBytes": 4096,
+      "sha256": "1b348beea132eb689595b4c794e6ed379a08280cd84e4347b7c671a6a4ab8253"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/tier-coordinated-requalification-current-20261021T.tar.gz",
+      "bytes": 44788883,
+      "allocatedBytes": 44789760,
+      "sha256": "adcbd4c173fb45e4c8458dc8e3d98b8222a48b9f263835cd1758f03ec6b5dba3"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-http-drain-live-20261021T-v1.tar.gz",
+      "bytes": 3825183,
+      "allocatedBytes": 3825664,
+      "sha256": "5dad2f5d27e9419db8402923fce7c090efc479a4355969502ee5bd7bb655156c"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/performance-baseline-aot-current-20261021T.manifest.json",
+      "bytes": 712,
+      "allocatedBytes": 4096,
+      "sha256": "719ca83b424a42e45a8f652f3ff7bf046131a52af381aeb3f2d9793093de7646"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-promotion-invalidation-20261021T-v1.manifest.json",
+      "bytes": 2600,
+      "allocatedBytes": 4096,
+      "sha256": "ef6a7ebeb9db08c546671e7871be7b83ca51417a3fe12461065487c84ccde706"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-shared-env-20261021T-v1.manifest.json",
+      "bytes": 1588,
+      "allocatedBytes": 4096,
+      "sha256": "1a859771abdefd2c68a69c31137a5520bddca1c9d72f882ba24438dc8f625ae2"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-single-invocation-promotion-v2.tar.gz",
+      "bytes": 5910304,
+      "allocatedBytes": 5910528,
+      "sha256": "bb6e0db1b1ae1b92f41df8d841764bedf1e60b9178e23b401141ef81fac73df7"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/worker-cross-runtime-current-20261021T-v7.tar.gz",
+      "bytes": 1011488,
+      "allocatedBytes": 1011712,
+      "sha256": "cb74eb8778ee62c2da4a43b9c1578e3dd5338ff96d9b1563ea56147670a927ad"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-trace-admission-blog-aot-20261021T-v1.tar.gz",
+      "bytes": 85190,
+      "allocatedBytes": 86016,
+      "sha256": "952193a23b9c467ce14fbd3c3bdc123e2058c25336fcc9fccba53aaf6d4c27d7"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-host-effects-v1.manifest.json",
+      "bytes": 1465,
+      "allocatedBytes": 4096,
+      "sha256": "0b43fc50b10d1d873d04d81829928a636758a55a0d48a3be8d1fb5acdecff3dd"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-blog-admin-read-promoted-aot-20261021T-v1.tar.gz",
+      "bytes": 182263,
+      "allocatedBytes": 184320,
+      "sha256": "f49ffd3e262379bddc46ef83e20bc6f8cef63d01aa672306e8c71cfd52e68e5c"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-package-invalidation-v1.tar.gz",
+      "bytes": 609341,
+      "allocatedBytes": 610304,
+      "sha256": "135ff4fdaf5f2af4ace6551b5758f7d1bdb68fb6f4a5cc1fc6c670a694805be2"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-current-provider-invalidation-20261020T-v1.manifest.json",
+      "bytes": 2073,
+      "allocatedBytes": 4096,
+      "sha256": "1c0540668410821be6835c963534eca289591b62b4291bd51bcf2c8494f42883"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-worker-loop-20261020T-v1.manifest.json",
+      "bytes": 992,
+      "allocatedBytes": 4096,
+      "sha256": "49178ab3ded61962ddc78c7b0dddd9773217bd2b10336e8113d9088195d4703b"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/performance-promoted-current-20261020T.tar.gz",
+      "bytes": 5500977,
+      "allocatedBytes": 5505024,
+      "sha256": "547efb72dd3494d0a09ae66a8f8ac41025a3501fdc51470424d6099be09d13ab"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-worker-owner-v1.manifest.json",
+      "bytes": 15031,
+      "allocatedBytes": 16384,
+      "sha256": "fbf08929704e6b4baeb5cff8b8bfaa42dddd9617056b7c3fa521089bde8f8bf6"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/correctness-refresh-current-20261020T-v2.tar.gz",
+      "bytes": 384852,
+      "allocatedBytes": 385024,
+      "sha256": "29202ceff82407c4711ac30e9d79a1702e21434e27a49bb0174aa609723a57ae"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-provider-rollback-20261021T-v1.manifest.json",
+      "bytes": 704,
+      "allocatedBytes": 4096,
+      "sha256": "85c7815b9b56255ba2b5090c95246bd237d446f09bb7723180e850f55680b77a"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-provider-rollback-20261021T-v2.manifest.json",
+      "bytes": 720,
+      "allocatedBytes": 4096,
+      "sha256": "bcd9dd2096ab756608a5a5b0253681c05c81a5160b486396dfd2c523906d904d"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-program-artifact-20261021T-v1.manifest.json",
+      "bytes": 724,
+      "allocatedBytes": 4096,
+      "sha256": "4c0309a6e62c763a57266c31751f6d7a9426fe75c1117d03fed878b3239b56d0"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-blog-program-20261021T-v1.manifest.json",
+      "bytes": 868,
+      "allocatedBytes": 4096,
+      "sha256": "fcd4ab850e0aced11d1940fdb7eb66bd55a8145f67de313f8efeb764aa376204"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/vjblog-component-promotion-multiroute-current-20261021T.manifest.json",
+      "bytes": 1167,
+      "allocatedBytes": 4096,
+      "sha256": "b2ab9b3e5418b0e360bc14f92c4aef9a1269591872e0797fb8af99fa46ce5862"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-worker-20261021T-v2.tar.gz",
+      "bytes": 885682,
+      "allocatedBytes": 888832,
+      "sha256": "be7e94b0827c732600ff6bee92086758ba2e7352c8d3561004d0c42df24b6a65"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-vjblog-application-vj-only-current-releasesafe.manifest.json",
+      "bytes": 15870,
+      "allocatedBytes": 16384,
+      "sha256": "5964b2ec8251df075195d7af67790f4c824058e823f76668cd7fcc92b3aabcdf"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-provider-rollback-20261021T-v1.tar.gz",
+      "bytes": 303147,
+      "allocatedBytes": 307200,
+      "sha256": "f8fd35bf3c500ac872ae85153fce30662c734c0e81ea066bbd368009a185e3aa"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-current-public-abi-exports-20261021T-v1.tar.gz",
+      "bytes": 2724,
+      "allocatedBytes": 4096,
+      "sha256": "44f277b291fc33f958c938dfe0d77f65399cd9da7056b2b07861185b3f2f5680"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-trace-performance-blog-aot-20261021T-v1.manifest.json",
+      "bytes": 4413,
+      "allocatedBytes": 8192,
+      "sha256": "d7212b01664da411afc036ebc92817750a70e496dfa43eb8fcd72f6a0b431d7b"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-service-correctness-v1.manifest.json",
+      "bytes": 954646,
+      "allocatedBytes": 958464,
+      "sha256": "c20d8af63425fb5bb77511df6e65af44c4c160a224ad2abe2d73a0b3cc3db746"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/promotion-invalidation-current-20261021T-v2.tar.gz",
+      "bytes": 10637633,
+      "allocatedBytes": 10641408,
+      "sha256": "6ce5b8d49f86181ce06e9390ba44c633e15f8fa569639948b4fa1581faf2de15"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-blog-aot-20261021T-v2.manifest.json",
+      "bytes": 857,
+      "allocatedBytes": 4096,
+      "sha256": "14344794f8732e3dbde6e895df49a73adbba3af32d170ea757572b5969c72195"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-startup-metrics-v1.manifest.json",
+      "bytes": 1290,
+      "allocatedBytes": 4096,
+      "sha256": "406c2dfffc732cf21dec9e23d059ee82e8f94a97841612b24ab775bd75fec859"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-worker-owner-v3.tar.gz",
+      "bytes": 649262,
+      "allocatedBytes": 651264,
+      "sha256": "ecb7a0f57ef31325d07f46da081326fa77faaebf7b1cd4314bbd099fd939211f"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-admin-read-source-20261021T-v1.tar.gz",
+      "bytes": 189592,
+      "allocatedBytes": 192512,
+      "sha256": "86ccc6e3ba05dd2d9bba7fe96cc6a115e5074c31bfaac123429863c44dd36909"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-service-correctness-v1.tar.gz",
+      "bytes": 44792556,
+      "allocatedBytes": 44793856,
+      "sha256": "e6cb27575f28bc00fad935d62c52218b05884659fd879daf3f702eff9d974e28"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-current-producer-cleanup-gc-20261021T-v1.tar.gz",
+      "bytes": 3269058,
+      "allocatedBytes": 3272704,
+      "sha256": "3925f4e3840d516b8b6227336c6a0a20a15007747d28d013ad34c0ca37a7280f"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-trace-performance-source-20261021T-v1.tar.gz",
+      "bytes": 364726,
+      "allocatedBytes": 368640,
+      "sha256": "a77c8ba3fd31ba2a58917db175f4b81b7948523ec963702ccc6fb722cbf331b8"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/performance-promoted-post-cleanup-20261021T-v1.manifest.json",
+      "bytes": 1044,
+      "allocatedBytes": 4096,
+      "sha256": "0ff6b942170756d3a4a8450ae5cf139d6c3eaa3988bcf413652e558cc87e91a1"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-trace-admission-blog-aot-20261021T-v2.manifest.json",
+      "bytes": 1159,
+      "allocatedBytes": 4096,
+      "sha256": "0e6376088ea0ddcd4edab3e5080f1a403324f2b611c4f284699875fab63acbb7"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/host-resource-matrix-current-20261021T.tar.gz",
+      "bytes": 44776553,
+      "allocatedBytes": 44777472,
+      "sha256": "69668a893831a7a33f10144c86d345d00c30cfe4c7f03b9367547703cbbb4de5"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/combined-provider-promotion-invalidation-current-20261021T.tar.gz",
+      "bytes": 239332,
+      "allocatedBytes": 241664,
+      "sha256": "e459029155175897b5da2dcbe098a767ce77eb0c837a0a75699e0f3531c8ebb9"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-express-stateful-middleware-20261021T-v3.manifest.json",
+      "bytes": 1321,
+      "allocatedBytes": 4096,
+      "sha256": "d25729deb3f99eb2f0bda617d0b343bec4c0d5bc4159e28353c593bc6b3bc1a1"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-aot-promoted-20261021T-v2.tar.gz",
+      "bytes": 135196,
+      "allocatedBytes": 139264,
+      "sha256": "dab249d5c6309560551f0b227e620694b6606bc8cbfc5726d8d157a287bb8173"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-tier-coordination-20261021T-v1.tar.gz",
+      "bytes": 1172625,
+      "allocatedBytes": 1175552,
+      "sha256": "1934d33fd07225c50427b44075a1dd5cd62c9bfcc474f13eef37f07e284be539"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/http-computation-cancellation-current-20261021T.manifest.json",
+      "bytes": 897899,
+      "allocatedBytes": 901120,
+      "sha256": "99ef27b729adff39bf0a830589b5bddd55887fef75ec4af181a6e27d53ce725f"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-shape-live-20261021T-v1.tar.gz",
+      "bytes": 47389,
+      "allocatedBytes": 49152,
+      "sha256": "e1ae66b4b3ae78ce789df98b3479325e617e7ab005fea7bcd0f7c03093ec37ef"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-trace-requested-performance-blog-source-20261021T-v2.manifest.json",
+      "bytes": 896,
+      "allocatedBytes": 4096,
+      "sha256": "4192a2cf553d18ce48595bafa62340017a38b9163a02a325a75c3e9930a103b5"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-http-computation-cancellation-v2.manifest.json",
+      "bytes": 898049,
+      "allocatedBytes": 901120,
+      "sha256": "0590a2ec5d56e21b6ea4a32207e60c3a20f29add816c84b7d9e2956f782756ad"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-host-effects-20261021T-v1.tar.gz",
+      "bytes": 2506,
+      "allocatedBytes": 4096,
+      "sha256": "4d06325e51b29fbc1b18dce55f60dc263beeae4e1fc4fccecaf7e16d9d0b6c85"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-manifest-provider-diamond-v4.manifest.json",
+      "bytes": 197943,
+      "allocatedBytes": 200704,
+      "sha256": "176ff051e81efcf90c2ea7a865dabb29b0871e0e70370b5b68ca84b6ddec7e14"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-blog-post-trace-program-20261021T-v1.manifest.json",
+      "bytes": 889,
+      "allocatedBytes": 4096,
+      "sha256": "e345746b59b1eb494b8f49190912755d3fc954420943f684ba26d0823b312a99"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-manifest-provider-diamond-v5.tar.gz",
+      "bytes": 52642126,
+      "allocatedBytes": 52645888,
+      "sha256": "1d87e5d5bbcc00548468ff8d8d788d5d928b130ec772d5728cffada6e134d722"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/performance-promoted-current-20261020T.manifest.json",
+      "bytes": 1154,
+      "allocatedBytes": 4096,
+      "sha256": "6b831a622f03cf1ded360e0cd75f6eccb518a9bdd63e7a075428961160d4b439"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-category-edit-observed-program-live-20261021T-v1.tar.gz",
+      "bytes": 417549,
+      "allocatedBytes": 417792,
+      "sha256": "a167c46ec208ce9c751b412fcbe2de776b162fdfc934b9f2dd2064d9a0b81761"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-aot-promoted-drain-20261021T-v1.manifest.json",
+      "bytes": 877,
+      "allocatedBytes": 4096,
+      "sha256": "dfbdb29a08bf63cf9305f1c7012af1d909506835d71321504a126ba02b975d2c"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-portable-callable-v1.manifest.json",
+      "bytes": 227851,
+      "allocatedBytes": 229376,
+      "sha256": "cca09ab04f25a54350909830a81e335886b319eba7a9cccd48a6eb53bb59dcab"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/vjblog-host-effects-current-20261021T.manifest.json",
+      "bytes": 1716,
+      "allocatedBytes": 4096,
+      "sha256": "deaa5e41b7601593f1cbe7d14a733ff4f3e7a016deefba2adf6441abcca9c610"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-tier-coverage-v2.tar.gz",
+      "bytes": 1729,
+      "allocatedBytes": 4096,
+      "sha256": "abea4bb036bfda1bfa660d7d9c63b8a39772f90cb2bcf5910cf735e5ecbcf78c"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-single-invocation-promotion-replay-20261020T-v2.tar.gz",
+      "bytes": 1440,
+      "allocatedBytes": 4096,
+      "sha256": "46e2fbe09df15de175e5ba5e098a223c63e5fa7a900cac8a3161a7c1e6f3fca7"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-category-edit-steady-aot-live-20261021T-v1.manifest.json",
+      "bytes": 890,
+      "allocatedBytes": 4096,
+      "sha256": "819ba280ca373b1979d31ffe93a9864a4bd87bee5b3ef5164e98a35ec46eeaa0"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-service-correctness-current-releasesafe-fixed-tiered.manifest.json",
+      "bytes": 950885,
+      "allocatedBytes": 954368,
+      "sha256": "ece85026b2815eba9937cbe6b6fea9c5240ae22113ba534a2fa93080e34ac9ee"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-package-cycle-v2.manifest.json",
+      "bytes": 1404,
+      "allocatedBytes": 4096,
+      "sha256": "e0218673269e285291a329d281c494f23fda333d9a5002307672df52fd3ac605"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-manifest-provider-diamond-v9.tar.gz",
+      "bytes": 52793421,
+      "allocatedBytes": 52797440,
+      "sha256": "a8d5a781c1a423703c2a040adbbe00adec05ac204f8feeba17482de944824a8b"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-trace-admission-blog-source-20261021T-v2.manifest.json",
+      "bytes": 870,
+      "allocatedBytes": 4096,
+      "sha256": "3133218e12a789506e0ccc24d0cf4c7b125845d3d0e4a71e2bd1851d91bc4276"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-aot-requal-20261021T-v1.tar.gz",
+      "bytes": 302972,
+      "allocatedBytes": 303104,
+      "sha256": "ecca291bacc52a959e1187454c3465c8afe962514b1a8e0ecd5e614ce0d04344"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-new-producer-package-cycle-20261021T-v1.tar.gz",
+      "bytes": 1619,
+      "allocatedBytes": 4096,
+      "sha256": "96c41d503950fc5aa74ab2a22c6f995df48d98deaa068bed37bde1f3c67bc2a1"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-category-edit-aot-20261021T-v1.tar.gz",
+      "bytes": 672844,
+      "allocatedBytes": 675840,
+      "sha256": "7a4acaf44d3076f7b23fa8810736483bdbb2fcdddbef18b3de7daa19f6685dda"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/performance-requalification-current-20261021T-v2.tar.gz",
+      "bytes": 6637186,
+      "allocatedBytes": 6639616,
+      "sha256": "8ae3107291b766f9c9b6d6465c76004557f2d02dba72b92a35ff2460e95e1438"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-provider-wal-20261021T-v1.manifest.json",
+      "bytes": 695,
+      "allocatedBytes": 4096,
+      "sha256": "823d718c187cd1411d2ea0ec62042970af97f70564ca94be61fa2ef413ba6be8"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-source-requal-20261021T-v1.manifest.json",
+      "bytes": 694,
+      "allocatedBytes": 4096,
+      "sha256": "f2c7721ee916073e0a0cf4dd0667c60ef3f0f6700b9aa4dd5cffe797991cd67a"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-aot-promoted-20261021T-v2.manifest.json",
+      "bytes": 864,
+      "allocatedBytes": 4096,
+      "sha256": "7c5e01733a2f0f41ccf9fa4a7a3170240c25f682f6cce1cfc6dbc7b80834fe50"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-category-edit-observed-source-live-20261021T-v1.tar.gz",
+      "bytes": 421024,
+      "allocatedBytes": 421888,
+      "sha256": "6f09bf9efd6503efd52a6c79eb78ef9376507019e7dca38835ed0712684cff28"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-current-producer-vj-only-invariants-20261021T-v1.manifest.json",
+      "bytes": 739,
+      "allocatedBytes": 4096,
+      "sha256": "2ecad22dbbf932e4bdd7e93b6b366b404edd4585ccd3a00a71f46118925a66b4"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-express-middleware-stateful-20261021T-v2.tar.gz",
+      "bytes": 34995,
+      "allocatedBytes": 36864,
+      "sha256": "d91f9181e8546b60f6501267be190a8a300adb8c096fb2ff091248c2652b3aa2"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-promoted-symmetric-warmup-20261021T-v1.tar.gz",
+      "bytes": 9214,
+      "allocatedBytes": 12288,
+      "sha256": "2e1314a0f7061ca0ecf49d2f255ee877cab36ef73b3803389b5b06ab3ee875cc"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-source-package-authority-v2.tar.gz",
+      "bytes": 677690,
+      "allocatedBytes": 679936,
+      "sha256": "7500bad3536c4d0876673fbe50d7380a82eb6067589435f361fc2778a21124d8"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-provider-wal-20261021T-v1.manifest.json",
+      "bytes": 708,
+      "allocatedBytes": 4096,
+      "sha256": "c2706a61255db00da097c2b30526ce81a3b71e6d06d2fc4129c5484b90c089bf"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-vjblog-worker-vj-only-current-releasesafe-v2.tar.gz",
+      "bytes": 885809,
+      "allocatedBytes": 888832,
+      "sha256": "264b770d79bdea0fdbcc6681e59826cfec82bf04fd8e2ec52242c88a03fdf2f3"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-reexport-effects-v1.manifest.json",
+      "bytes": 29687,
+      "allocatedBytes": 32768,
+      "sha256": "b45f896eadd60e6dbec2721bed1a143137de0c64d49c270c49d79a338e2914fc"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-shared-env-20261021T-v1.tar.gz",
+      "bytes": 3270,
+      "allocatedBytes": 4096,
+      "sha256": "32e6d2e407f962a4f3a525325abcd31c87e7d6b3eb527b5e400768df39766b50"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-promoted-symmetric-warmup-20261021T-v1.manifest.json",
+      "bytes": 729,
+      "allocatedBytes": 4096,
+      "sha256": "b5a529168971791c214d9702de8bb0879607eeee484dd9ecd608a2891eebf096"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-new-producer-package-cycle-20261021T-v1.manifest.json",
+      "bytes": 1431,
+      "allocatedBytes": 4096,
+      "sha256": "b35154a2a99fc212010e8b467fd553eee52a4ce6e93312326fffb93937d361ee"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-shape-live-20261021T-v1.manifest.json",
+      "bytes": 859,
+      "allocatedBytes": 4096,
+      "sha256": "3b33496a8c7e5bd06dfe09cd014f0031861e517b5d8b4fbdb467c16624a51fb4"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-trace-performance-blog-program-20261021T-v5.tar.gz",
+      "bytes": 377328,
+      "allocatedBytes": 380928,
+      "sha256": "98747cdf5d9423d4881e5c19bb12bf38f1a1b478067a95726d82bdfbdad9ac7f"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-source-authority-20261021T-v1.tar.gz",
+      "bytes": 677018,
+      "allocatedBytes": 679936,
+      "sha256": "8945da1b00a9719a67957277e2983f3086c44c9120ab1da94bf2319fb9bcaa1e"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/vjblog-host-effects-current-20261021T.tar.gz",
+      "bytes": 2231,
+      "allocatedBytes": 4096,
+      "sha256": "e0e9d0c924423af1be426a383cfbe729eafe9b9b728eb62147fb5f21edd417af"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-http-test-suite-20261021T-v4.tar.gz",
+      "bytes": 5748,
+      "allocatedBytes": 8192,
+      "sha256": "7f425fe16eca069ea5014f80234d230cbff363572e60c8af6326d24eea199b0f"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-category-edit-aot-20261021T-v1.manifest.json",
+      "bytes": 877,
+      "allocatedBytes": 4096,
+      "sha256": "2b5684fd57500d0f24df05e63a51a2ffc04d4b4cb60d5ec738185c442c555971"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/correctness-refresh-current-20261020T-v2.manifest.json",
+      "bytes": 1012,
+      "allocatedBytes": 4096,
+      "sha256": "8d8706e7447a4cd8cbe16e08d1729b01f9800812442c144c252c70b41fc16571"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-host-effects-failure-v1.tar.gz",
+      "bytes": 252655,
+      "allocatedBytes": 253952,
+      "sha256": "7da1a96eb0bfeb3d3ff319d1d09e6f920b850f09708780621fb4d6590f62ff92"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-trace-admission-source-20261021T-v4.manifest.json",
+      "bytes": 1244,
+      "allocatedBytes": 4096,
+      "sha256": "48d17fce7c95df2333bbbe61c6c6909a1e01d99d950009cf4a07de9ed2e263fd"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/ordinary-path-owner-audit-current-20261021T.tar.gz",
+      "bytes": 1844,
+      "allocatedBytes": 4096,
+      "sha256": "3bc8653d8cf433710269ed096d01130e6766d35a26394ecbbebd903894bdac3f"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-service-20261021T-v1.tar.gz",
+      "bytes": 44788568,
+      "allocatedBytes": 44789760,
+      "sha256": "c7fb2c47a1310ca1d6bc4161a4d900631a1b1edcef5bb8307b14c74f93ac8919"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-source-package-authority-static-core-20261021T-v1.manifest.json",
+      "bytes": 11246,
+      "allocatedBytes": 12288,
+      "sha256": "be89eced9195c6e3c0d4fc67ab24de40e131544db483a4786cb67c7da2b3bbc5"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/performance-requalification-current-20261021T-v2.manifest.json",
+      "bytes": 1371,
+      "allocatedBytes": 4096,
+      "sha256": "c878b31d88836758b0db0d6108692fb68c34738903b02d375b4e2ffe0515aef6"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-new-producer-package-invalidation-20261021T-v1.tar.gz",
+      "bytes": 608691,
+      "allocatedBytes": 610304,
+      "sha256": "376dbc37b08b12364cac415d01fe1908d80257de08fb14156a0bf607c17a1500"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/service-correctness-multiprocess-current-20261021T.tar.gz",
+      "bytes": 44564671,
+      "allocatedBytes": 44568576,
+      "sha256": "47e84702729cd9497d52b318de7e9cb0786c60746e4c18e230bfcc24ad744081"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-blog-program-20261021T-v2.tar.gz",
+      "bytes": 122382,
+      "allocatedBytes": 122880,
+      "sha256": "c24e694711fac394b7783580e0ceddfbde6eafc482746a91345e427c3e9b8bb3"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-service-correctness-current-releasesafe-fixed-tiered.tar.gz",
+      "bytes": 44784766,
+      "allocatedBytes": 44785664,
+      "sha256": "fd86d549f4ace85f9be21ef1e553931ab4f019b37ae055fff3a58bbce43fa435"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-host-effects-20261021T-v1.manifest.json",
+      "bytes": 1906,
+      "allocatedBytes": 4096,
+      "sha256": "43db45d7d02363deeeced444a34c6c7687dfd61d861c18c662dbe918e2de0177"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-host-effects-20261021T-v1.manifest.json",
+      "bytes": 1749,
+      "allocatedBytes": 4096,
+      "sha256": "49af1b893c049dd20cab1a87ae5ce57ec53ee092707c4b39e5eb24abbc9fed1f"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-vjblog-application-vj-only-current-releasesafe.tar.gz",
+      "bytes": 395170,
+      "allocatedBytes": 397312,
+      "sha256": "ea10761a3c78748bce97497aa33df0c74896cef23c90bd5bc7ed2962e015eb45"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-source-cold-20261021T-v1.manifest.json",
+      "bytes": 714,
+      "allocatedBytes": 4096,
+      "sha256": "ab8555eb6af74fd7f0f96453c01c75321321c323360cfb2c4b71853aa5cdca65"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/native-http-promotion-fallback-current-20261021T.manifest.json",
+      "bytes": 695,
+      "allocatedBytes": 4096,
+      "sha256": "a617de665c137f77cc3cc0e0c24c48d823999958b2671b67e9694b4278f3ce04"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-http-computation-cancellation-current-releasesafe.tar.gz",
+      "bytes": 44758518,
+      "allocatedBytes": 44761088,
+      "sha256": "c568ff56d05b252834fa3cbc9caea7a4149e251f1d9af2c57f6258134188d629"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/host-resource-matrix-current-20261021T.manifest.json",
+      "bytes": 968454,
+      "allocatedBytes": 970752,
+      "sha256": "5070e6c96e83083e14e38c70657356c7cd87c9fc3771f617e350662ffb9086cd"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/ordinary-path-owner-audit-current-20261021T.manifest.json",
+      "bytes": 1003,
+      "allocatedBytes": 4096,
+      "sha256": "0db5daf503feee056f726422dfe8d755d537b77aa2642ab8cd6cb96b6e15362f"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-admin-read-tier-workload-20261020T-v1.tar.gz",
+      "bytes": 1198685,
+      "allocatedBytes": 1200128,
+      "sha256": "e11f8ccb62267ac2ce635477a546ff89fa6b16706d6dc1da8b6103b9bf84c56d"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-source-authority-20261021T-v1.manifest.json",
+      "bytes": 11231,
+      "allocatedBytes": 12288,
+      "sha256": "47e08f8e1db64f1b4b0378bb3026dfaae16182c55920e3cad2f193a20e2bcd5b"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-upload-cancel-equivalence-20261021T-v2.manifest.json",
+      "bytes": 10356,
+      "allocatedBytes": 12288,
+      "sha256": "7ccc6da987d4d32c912ebaa00e78ad9f745835e63d510174fb2e9109671296e7"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-current-public-abi-boundary-20261021T-v1.manifest.json",
+      "bytes": 724,
+      "allocatedBytes": 4096,
+      "sha256": "298af05d61b47905c4d0fdb65eded3a829f22bf26be4de11cd81a079ae6a5b8d"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-single-invocation-promotion-replay-20261020T-v2.manifest.json",
+      "bytes": 730,
+      "allocatedBytes": 4096,
+      "sha256": "b7406e1ed5b67ba6bd9a4c6a3d4a48e896395fae9da85e0bb365890c9466c634"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-express-middleware-stateful-20261021T-v1.manifest.json",
+      "bytes": 892,
+      "allocatedBytes": 4096,
+      "sha256": "77e9e237217d9391ba7b7a99dc35b02577e83ce607bb3d7ce0e750361d9f5ea9"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-package-cycle-v1.tar.gz",
+      "bytes": 1576,
+      "allocatedBytes": 4096,
+      "sha256": "8c46e5e92ad434388b544e7f12975b8e23667dd1c8d8afef5b622ae1446cd7a1"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-drain-20261021T-v1.tar.gz",
+      "bytes": 3609787,
+      "allocatedBytes": 3612672,
+      "sha256": "f515148ae7dc49a257a9a8233a29555a7bb81296e68dcf221f4378740fdbdbc7"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-trace-performance-aot-20261021T-v1.manifest.json",
+      "bytes": 4426,
+      "allocatedBytes": 8192,
+      "sha256": "78e47edc6ba65e07610f3840845fa56a2f60a55a2e0576723a5c1008507a76fb"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/performance-express-steady-current-20261020T.manifest.json",
+      "bytes": 846,
+      "allocatedBytes": 4096,
+      "sha256": "f7f84643173be2cad474253910a6f02a6b1e6b8f0883c7a91fe3cddc2fcd23d5"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-manifest-provider-diamond-v11.tar.gz",
+      "bytes": 52815594,
+      "allocatedBytes": 52817920,
+      "sha256": "1e4e38cb6b5fe1f8f0b951b498ec01b7fd3a1497dac67541aa723dc902589d3a"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-category-edit-program-20261021T-v1.manifest.json",
+      "bytes": 885,
+      "allocatedBytes": 4096,
+      "sha256": "36254d417372f081ee85dd5277d417747a74a3ee663e37564e4c4a15923b593e"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/correctness-refresh-current-20261021T-v6.manifest.json",
+      "bytes": 1182,
+      "allocatedBytes": 4096,
+      "sha256": "ae932f63838e926a1f7827a5c451884516a976219eab33e18945daea34741ee1"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-manifest-provider-diamond-v3.tar.gz",
+      "bytes": 34895683,
+      "allocatedBytes": 34897920,
+      "sha256": "315755f1a83ff181c34f91e1563807b0348c640ffa611962f0c7e7fa8dee389b"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-performance-blog-20261021T-v1.tar.gz",
+      "bytes": 727316,
+      "allocatedBytes": 729088,
+      "sha256": "e3199451892324a168c08e423e5dabefa5f4bfd0c7ddacafba4e482aef498d0d"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-blog-category-trace-program-20261021T-v1.tar.gz",
+      "bytes": 664473,
+      "allocatedBytes": 667648,
+      "sha256": "20ee9dc0eb6366d61458c1195b00ee698e0b5c79a3fe49f082ca6910d12880be"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-source-package-authority-post-cleanup-20261021T-v1.manifest.json",
+      "bytes": 11250,
+      "allocatedBytes": 12288,
+      "sha256": "e3d5975925f82e957ba948f5adf5191d9b081b9d4312710b5a7c1d4cd5fb7c28"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-cleanup-tiered-v2.tar.gz",
+      "bytes": 3233517,
+      "allocatedBytes": 3235840,
+      "sha256": "2352c4039f823c71d057b8e6694249ad54f9dfe5bbc7251a8b9b1cf907823d9e"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-tier-coverage-v3.manifest.json",
+      "bytes": 843,
+      "allocatedBytes": 4096,
+      "sha256": "43d4169b678babf827eee3af14d870bb3ee38803e41a8944a90a8dfb65649631"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-vjblog-application-aot-vj-only-current-releasesafe.tar.gz",
+      "bytes": 2142409,
+      "allocatedBytes": 2146304,
+      "sha256": "257ffa6e5e5b2bf53cc5ae6362a5ce0a1458eaf54f04c567de344c6bda37261c"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-single-invocation-promotion-current-releasesafe.manifest.json",
+      "bytes": 9711,
+      "allocatedBytes": 12288,
+      "sha256": "fce2365852b1d8c9760075c16501210bd6532bd09b83123dc264309e7ede766c"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-trace-performance-blog-program-20261021T-v4.manifest.json",
+      "bytes": 4354,
+      "allocatedBytes": 8192,
+      "sha256": "430371b5e4c2f139e05076ebcf08938267b933fd8e54eec3155feb49a4981a49"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-stateful-middleware-20261021T-v1.manifest.json",
+      "bytes": 712,
+      "allocatedBytes": 4096,
+      "sha256": "05dc79d877a1ef054627c18f61ad76a65bd02f264a3229007e53ccf4a71cd449"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-performance-blog-20261021T-v1.manifest.json",
+      "bytes": 1538,
+      "allocatedBytes": 4096,
+      "sha256": "231a9b9e2a2e7a7b9bd725e4dbc89a7ba06a348eef73d2009fd50c780a1a8965"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/blog-post-edit-requalification-current-20261021T.tar.gz",
+      "bytes": 1931270,
+      "allocatedBytes": 1933312,
+      "sha256": "f262d22cfb9adef34f9787b47bb27b7058b999fb35c115c56b60d19c33182d21"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-worker-loop-20261021T-v1.manifest.json",
+      "bytes": 855,
+      "allocatedBytes": 4096,
+      "sha256": "517db302dd7c94f53e7828f447e469c9a33f83b36fdba25b142c3a8c1db31cd1"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/vjblog-component-promotion-multiroute-current-20261021T-v4.tar.gz",
+      "bytes": 1171048,
+      "allocatedBytes": 1171456,
+      "sha256": "47b089d5c199b24a8d484aa3170b483735e63e63867dbe8eef07748800a427c7"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/correctness-refresh-current-20261020T.manifest.json",
+      "bytes": 1007,
+      "allocatedBytes": 4096,
+      "sha256": "d76b8a1b3a6b19f1908c2d113b7bece95c8b3de80cfd9793649be8c6a771c095"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-express-shape-20261021T-v2.tar.gz",
+      "bytes": 4439802,
+      "allocatedBytes": 4440064,
+      "sha256": "5d38e519a621de183f1e21093b50eafe1537126f10cef8f1790ca254fbc5cbf5"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-source-authority-20261021T-v2.manifest.json",
+      "bytes": 11230,
+      "allocatedBytes": 12288,
+      "sha256": "1989f67f5e8c0161cdb347e12ffdd5c1db4820826a858f98a1f74b49da1cab90"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/service-correctness-multiprocess-current-20261021T.manifest.json",
+      "bytes": 951485,
+      "allocatedBytes": 954368,
+      "sha256": "fdee6db919894702aa812c58921010c158ccc9df1b5fa9bd31595895f5fe2caf"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/source-package-authority-current-20261021T.tar.gz",
+      "bytes": 678935,
+      "allocatedBytes": 679936,
+      "sha256": "4357b75ef47162846b07b9de97d4677dad9128ed8c370060c90e9ee1fd6b50d1"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-public-read-observed-program-live-20261021T-v1.tar.gz",
+      "bytes": 234568,
+      "allocatedBytes": 237568,
+      "sha256": "e4105656350549dec32fed8ede7b279fbaf0522e1ae55b0c019335e0b2a93a57"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-admin-read-source-20261021T-v1.manifest.json",
+      "bytes": 877,
+      "allocatedBytes": 4096,
+      "sha256": "468dd2f32dbf169971b5d91b4d96ea653a9feeceb12de433d8d8f389609620e4"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-performance-blog-category-edit-20261021T-v1.manifest.json",
+      "bytes": 1057,
+      "allocatedBytes": 4096,
+      "sha256": "2a0f3fd57ed97e59c268b84ab13c12ca95e3d3b61358169a4ec7bbce7b568983"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/performance-express-steady-current-20261020T.tar.gz",
+      "bytes": 1913476,
+      "allocatedBytes": 1916928,
+      "sha256": "16a80bd437b86978b442bc2d8617a4b6195d224843917d1faa59c73d0dbf4d44"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-category-edit-observed-source-live-20261021T-v1.manifest.json",
+      "bytes": 897,
+      "allocatedBytes": 4096,
+      "sha256": "8f088916c99d5ae5ab403191cd1fceb962780a4b194c64fae2a2a8976353bab9"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-public-read-observed-source-live-20261021T-v1.tar.gz",
+      "bytes": 238390,
+      "allocatedBytes": 241664,
+      "sha256": "e5bd4997bab2e76b54f6127ac6ca94325480a814ddaf488ccee97e22ab793537"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-current-package-invalidation-20261021T-v1.tar.gz",
+      "bytes": 608748,
+      "allocatedBytes": 610304,
+      "sha256": "8a99b9d4b77ee6c23c8662c9dd79b2934969f582ecc409f660544d60f966b470"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/vjblog-background-lifecycle-current-20261021T.manifest.json",
+      "bytes": 1017,
+      "allocatedBytes": 4096,
+      "sha256": "ecb35f54a68a2acfdd5c155cbd3ca1a768bda162b504724e6522890f8e3d466e"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-express-middleware-stateful-20261021T-v2.manifest.json",
+      "bytes": 892,
+      "allocatedBytes": 4096,
+      "sha256": "d33c0de090aad06bc1aaf8977d007e47ab9d915335ebb27dccdc2d2c0eb601cb"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-tier-coordination-20261021T-v1.manifest.json",
+      "bytes": 1165,
+      "allocatedBytes": 4096,
+      "sha256": "f43c0fb946058eddcb4f1253717639ba27c1d431e77fb8d2c8a78f3bae1a3b2c"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-blog-category-trace-aot-20261021T-v1.tar.gz",
+      "bytes": 665249,
+      "allocatedBytes": 667648,
+      "sha256": "9cab37e36152dfbd29e0fbf6fb2d3c28299f054a15c58ca28b68bda8306a6c15"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-current-package-cycle-20261021T-v1.tar.gz",
+      "bytes": 1605,
+      "allocatedBytes": 4096,
+      "sha256": "de8005a44c053c950b23adfc9daf0626811cc15b7d0d4ccfc79b3745a779526a"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/vjblog-component-post-edit-promotion-current-20261021T.manifest.json",
+      "bytes": 1312,
+      "allocatedBytes": 4096,
+      "sha256": "3b4e2a3a32da10e381238a788002437e5c19b7a67247c360cfff4a745512f1e1"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-source-promoted-20261021T-v2.tar.gz",
+      "bytes": 135775,
+      "allocatedBytes": 139264,
+      "sha256": "96bd6a993250f29679abf05793d4671ef23a69d64cfa0ab526fee962136b35bf"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-service-correctness-current-releasesafe-fixed-all.manifest.json",
+      "bytes": 946987,
+      "allocatedBytes": 950272,
+      "sha256": "468e110b9ad04b65b7150063b9b4adb937b252416b5ede90af708fbeabc9662a"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-trace-requested-performance-blog-source-20261021T-v2.tar.gz",
+      "bytes": 172674,
+      "allocatedBytes": 176128,
+      "sha256": "0819ae6479578a5f12d61b8a13fc856b5be6599d818e7b1f204141afd60a415d"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-source-drain-tier-trace-20261021T-v1.manifest.json",
+      "bytes": 886,
+      "allocatedBytes": 4096,
+      "sha256": "b09174c03a9450a85edff723d4cd7590b77bb684b4b8f62f1721a2b9e22eb2e5"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-static-core-multi-process-20261021T-v1.manifest.json",
+      "bytes": 1639,
+      "allocatedBytes": 4096,
+      "sha256": "72cfa40bc7488aa3cddf5096d2f58dd2f86525fd95bfda54d52e0cb7adb5339a"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/correctness-equivalence-current-20261020T.tar.gz",
+      "bytes": 1153167,
+      "allocatedBytes": 1155072,
+      "sha256": "0f287012b174f04911a6331095204b4bbb0fb0c4b10ba483c75b1c576d4c9493"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-category-edit-observed-aot-live-20261021T-v1.manifest.json",
+      "bytes": 892,
+      "allocatedBytes": 4096,
+      "sha256": "a196e95950e22baf5f88a612db7aa33f8cc8bbf3b77b33d8966fff62a19ca02c"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/tier-coordinated-requalification-current-20261021T.manifest.json",
+      "bytes": 951320,
+      "allocatedBytes": 954368,
+      "sha256": "e8c744b134a0e87ff1b6ed994579743f044de31b9622fc04fd169ebc406e67cf"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/correctness-refresh-current-20261020T-v4.tar.gz",
+      "bytes": 385838,
+      "allocatedBytes": 389120,
+      "sha256": "1ad49924fb52bbd35bf02b0eb23929b2c72d22bfaf58dcb6459d3d6ae668d7e0"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-portable-template-v1.tar.gz",
+      "bytes": 18441144,
+      "allocatedBytes": 18444288,
+      "sha256": "ce58730f59632dee9bc2724503dd266ef1bdfb866de55993ebce97813b78c6e1"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-category-edit-observed-program-live-20261021T-v1.manifest.json",
+      "bytes": 899,
+      "allocatedBytes": 4096,
+      "sha256": "4de5ad57732589a74c44fdae6269e6df92c3202f84787e22ec4f3358a974cbf8"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/blog-full-equivalence-current-20261021T.tar.gz",
+      "bytes": 8463844,
+      "allocatedBytes": 8466432,
+      "sha256": "38266390f604c24a0f71f689881f1616385cbee6ce401b411e6201403f84dbf7"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-new-producer-package-authority-20261021T-v1.manifest.json",
+      "bytes": 11234,
+      "allocatedBytes": 12288,
+      "sha256": "676b29795a2ef999b1ba7d5f84d808500187777db1c88bea30399bdf26b470d4"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/correctness-refresh-current-20261020T-v5.manifest.json",
+      "bytes": 1662,
+      "allocatedBytes": 4096,
+      "sha256": "23391dfb01308edd173ca73b84b3107695223ec5bc471c3e4ec9a4761c883c43"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/worker-cross-runtime-current-20261021T-v2.manifest.json",
+      "bytes": 988,
+      "allocatedBytes": 4096,
+      "sha256": "05c97c9743ea176f4353cab0bdeb6df8bd9494c3f5d6a51448127cb43068383f"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-blog-source-cold-20261021T-v3.manifest.json",
+      "bytes": 872,
+      "allocatedBytes": 4096,
+      "sha256": "e5f70b550009de074e02ada7cc863b783191dfef6cfe84b387f398901c1f0bac"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-blog-post-edit-source-20261021T-v1.manifest.json",
+      "bytes": 874,
+      "allocatedBytes": 4096,
+      "sha256": "4d665e8a5559ef873391c9edfc56d17f99fc9cb131ba6f163fcb2fa47ceb0eda"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-current-package-cycle-20261021T-v1.manifest.json",
+      "bytes": 1424,
+      "allocatedBytes": 4096,
+      "sha256": "fab5a8822cbed479abaa2d1f3a6c2397aa8c826818b4125ed97385b9e4c5c1e1"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-current-producer-vj-only-invariants-20261021T-v1.tar.gz",
+      "bytes": 1292,
+      "allocatedBytes": 4096,
+      "sha256": "56319da42a29dbf7e019551131b06794feebed250170b104b71a5b97c9a49826"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-source-package-authority-post-cleanup-20261021T-v1.tar.gz",
+      "bytes": 677605,
+      "allocatedBytes": 679936,
+      "sha256": "d0b6407947e6f183cf68ddc034e3410859def3c05d8d9d30e4da74a5691e9542"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-category-edit-steady-wal-aot-live-20261021T-v1.manifest.json",
+      "bytes": 898,
+      "allocatedBytes": 4096,
+      "sha256": "a80903c0b7dabbf8242e6db3fe17d9f161577901fc81b24580f8405b75241a4c"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-performance-blog-post-trace-aot-20261021T-v1.tar.gz",
+      "bytes": 649739,
+      "allocatedBytes": 651264,
+      "sha256": "23b82669979f37008e4d1dff95cf041ea7059e86a6acccd03bd631ad819550bc"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-combined-provider-invalidation-current-releasesafe.tar.gz",
+      "bytes": 230208,
+      "allocatedBytes": 233472,
+      "sha256": "687a856a2631f7a2e062fb77885a1a3c30155cc9687acbc9fc357b99273aca18"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-vjblog-trace-tier-20261021T-v2.tar.gz",
+      "bytes": 1173909,
+      "allocatedBytes": 1175552,
+      "sha256": "a2ca0a348230abc9770c86e0ebed3af233a16cd412206f7db4b828d667d3bd94"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-manifest-provider-diamond-v9.manifest.json",
+      "bytes": 197942,
+      "allocatedBytes": 200704,
+      "sha256": "12ec7bf43a528415f371f1df05727d14c8e96fe514f5b40133c85ce87e02eae5"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-446250-provider-wal-20261021T-v1.tar.gz",
+      "bytes": 251632,
+      "allocatedBytes": 253952,
+      "sha256": "598a59d0768f52ac3bc5a051d8a3c7f9204514aa399e462783aee15cd993b76a"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/promotion-invalidation-current-20261021T-v2.manifest.json",
+      "bytes": 2566,
+      "allocatedBytes": 4096,
+      "sha256": "607288bc5b99302d3ad05422d9a5150e6aa33a58beac22e1a1013920d981421e"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/performance-steady-current-20261020T.tar.gz",
+      "bytes": 491262,
+      "allocatedBytes": 491520,
+      "sha256": "a2219bd9996068bea0b462292a03c1b0cb61dcefdf0e8d08cd27229fd1c85080"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-manifest-provider-diamond-v11.manifest.json",
+      "bytes": 197944,
+      "allocatedBytes": 200704,
+      "sha256": "0fa440bec5de6456c24c1b9f571d2ddb8fd03c0d55b88013ddc4db14f6799b4d"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/performance-requalification-current-20261021T.tar.gz",
+      "bytes": 18373568,
+      "allocatedBytes": 18374656,
+      "sha256": "f9e45664fb7418addcd6bacb3369465f540666dc01142e01300e04cc771fa0f4"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/current-producer-trace-admission-blog-program-20261021T-v3.manifest.json",
+      "bytes": 1168,
+      "allocatedBytes": 4096,
+      "sha256": "f41bb39b56d5d4d4832a0b31f5198c306a5a4e6080afd1d79c7a549cc72d0fd1"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-shared-env-v2.tar.gz",
+      "bytes": 1927,
+      "allocatedBytes": 4096,
+      "sha256": "86b02d2fe958faa3ff447f5b53beb72776dc22625928d0925eed146d1b3239de"
+    },
+    {
+      "path": "/Users/linkworld01/.local/share/vj/evidence-archive/telemetry-sustained-20261020-startup-metrics-v1.tar.gz",
+      "bytes": 14685,
+      "allocatedBytes": 16384,
+      "sha256": "0dec616d9d354fe58ce882b0fd15e94aa7b55b88ccd511dcf5affe8673c8680c"
+    },
+    {
+      "path": "/private/tmp/vj-zig-x86/zig.tar.xz",
+      "bytes": 55478392,
+      "allocatedBytes": 55480320,
+      "sha256": "70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00"
+    },
+    {
+      "path": "/private/tmp/vj-zig-linux/zig.tar.xz",
+      "bytes": 51211944,
+      "allocatedBytes": 51212288,
+      "sha256": "ea4b09bfb22ec6f6c6ceac57ab63efb6b46e17ab08d21f69f3a48b38e1534f17"
+    },
+    {
+      "path": "/private/tmp/vj-zig-arm/zig-aarch64-linux-0.16.0.tar.xz",
+      "bytes": 51211944,
+      "allocatedBytes": 51212288,
+      "sha256": "ea4b09bfb22ec6f6c6ceac57ab63efb6b46e17ab08d21f69f3a48b38e1534f17"
+    }
+  ],
+  "skipped": [],
+  "freeBytesBefore": 72449966080,
+  "freeBytesAfter": 74238095360,
+  "gitIndexUnchanged": true,
+  "buildRun": false,
+  "evidenceDisposition": "Deleted historical external experiment archives at user request. Their prior archive paths and acceptance records must not be treated as replayable retained evidence; reacquisition is required for replay."
+}

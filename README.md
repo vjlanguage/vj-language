@@ -1,5 +1,13 @@
 # VJ Language
 
+Final Stage 9 GA decision: public onboarding stays on that release bundle path, and the first
+shipped public package-distribution lane may be an explicit npm-style transition path. A
+VJ-owned public registry remains later ecosystem work, not a first-GA requirement.
+
+Its shipped package-source contract is still narrow: `install`, `add`, and `update` only use
+already staged `vj_packages/<name>/` content or `VJPM_REGISTRY=file://...` for focused
+validation, while authenticated remote/private registry flows remain future work.
+
 VJ is being developed for AI agents building backend services and automation tools.
 Its direction is reliable program understanding, modification, verification, and
 delivery, with code that remains readable and reviewable by people.
@@ -45,6 +53,11 @@ promise. Follow [repository rules](AGENTS.md) and inspect the
 The [setup guide](docs/guides/first-time-setup.md) explains the inspected build
 boundaries; verify version-specific prerequisites before using it. No build or test result
 is implied by listing these commands.
+
+For shipped GA `release-*` artifacts, treat the [Supported GA Platform Matrix](docs/project/RELEASE.md#supported-ga-platform-matrix) in `docs/project/RELEASE.md` as the canonical public support list.
+Current implementation/platform docs may mention additional runtime or experimental targets, but shipped GA support claims must stay aligned to the canonical matrix above.
+Buildable non-matrix targets such as WebAssembly/WASI flows or ad-hoc `zig build -Dtarget=...` outputs count only as implementation/runtime coverage until they are promoted into the GA matrix.
+This WebAssembly/WASI lane is buildable repository coverage, not a shipped GA `release-*` platform promise unless it is later promoted into the Supported GA Platform Matrix.
 
 ## Documentation transition
 

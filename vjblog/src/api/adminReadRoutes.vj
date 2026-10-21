@@ -184,7 +184,7 @@ struct AccessCheck {
 }
 
 async func checkAccess(database: Database, config: LoginConfig, request: Request) -> AccessCheck {
-    let checked = await auth.authenticate(database, config, request)
+    let checked = await auth.authorize(database, config, request)
     if checked.status != 200 { return AccessCheck { authorized: false, response: checked }; }
     return AccessCheck { authorized: true, response: checked }
 }

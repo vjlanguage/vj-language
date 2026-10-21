@@ -57,6 +57,10 @@ enum {
     VJ_CPP_OPCODE_LESS_THAN_FLOAT = 31,
     VJ_CPP_OPCODE_EQUAL_FLOAT = 32,
     VJ_CPP_OPCODE_INT_TO_FLOAT = 33,
+    // Authenticated checked cleanup registration.  The instruction carries
+    // the sealed cleanup-site identity in `reserved`, the cleanup entry block
+    // in `immediate`, and the lexical registration block in `reserved2`.
+    VJ_CPP_OPCODE_REGISTER_CLEANUP = 34,
 
     VJ_CPP_CAPTURE_VALUE = 0,
     VJ_CPP_CAPTURE_SHARED_CELL = 1,
@@ -86,6 +90,12 @@ typedef struct VjCppScalarCfgPhiInput {
     uint32_t predecessor;
     uint32_t value;
 } VjCppScalarCfgPhiInput;
+
+typedef struct VjCppScalarCfgCleanupRegion {
+    uint32_t site_identity;
+    uint32_t body_block;
+    uint32_t parent_block;
+} VjCppScalarCfgCleanupRegion;
 
 typedef struct VjCppScalarCfgCallArgument {
     uint32_t value;
@@ -146,6 +156,8 @@ typedef struct VjCppScalarCfgFunctionView {
     uint32_t phi_input_count;
     const VjCppScalarCfgCallArgument* call_arguments;
     uint32_t call_argument_count;
+    const VjCppScalarCfgCleanupRegion* cleanup_regions;
+    uint32_t cleanup_region_count;
 } VjCppScalarCfgFunctionView;
 
 typedef struct VjCppScalarCfgGlobal {

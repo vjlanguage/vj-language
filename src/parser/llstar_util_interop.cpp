@@ -101,15 +101,3 @@ void llstar_get_statistics(LLStarParser* parser, size_t* memo_hits, size_t* back
 }
 #endif
 void llstar_reset(LLStarParser* parser) { vj::parser::llstar_reset_impl(parser); }
-DFACache* dfa_cache_create(Arena* arena, int capacity) {
-    return vj::parser::dfa_cache_create_impl(arena, capacity);
-}
-DFACacheEntry* dfa_cache_lookup(DFACache* cache, int rule_id) {
-    return vj::parser::dfa_cache_lookup_impl(cache, rule_id);
-}
-bool dfa_cache_add(DFACache* cache, int rule_id, int* ll1_table, int entry_count) {
-    return vj::parser::dfa_cache_add_impl(cache, rule_id, ll1_table, entry_count);
-}
-void llstar_get_dfa_cache_stats(LLStarParser* parser, size_t* hits, size_t* misses) {
-    vj::parser::llstar_get_dfa_cache_stats_impl(parser, hits, misses);
-}

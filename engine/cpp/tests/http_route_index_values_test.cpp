@@ -5,7 +5,7 @@
 using namespace vj::engine::cpp;
 int main() {
     for (const auto& contract : vj_compiler_host_contracts()) {
-        if (contract.source_builtin) assert(vj_compiler_host_source_owner(contract.module));
+        if (contract.publication == VJCompilerHostPublication::SourceIntrinsic) assert(vj_compiler_host_source_owner(contract.module));
     }
     assert(std::string_view(vj_compiler_host_source_owner(vj_http_router_host_module)) ==
         "std.httpRouter");
