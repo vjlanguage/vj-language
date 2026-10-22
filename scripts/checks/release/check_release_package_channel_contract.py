@@ -40,7 +40,7 @@ def main() -> int:
         'selected_targets=("${release_candidate_targets[@]}")',
         'production)',
         'selected_targets=("${release_production_targets[@]}")',
-        'bash scripts/build/release/stage_artifacts.sh "${selected_targets[@]}"',
+        'bash scripts/build/release/stage_artifacts.sh "$target"',
     ):
         require(PACKAGE, package, expected, failures)
     require(

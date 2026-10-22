@@ -7,7 +7,7 @@ release_targets=(linux-x86_64 linux-aarch64 macos-x86_64 macos-aarch64)
 # Candidate delivery follows the active migration acceptance scope: Linux and
 # macOS arm64. The package channel selects this explicit set; never infer a
 # target set from whichever stage directories happen to exist on the host.
-release_candidate_targets=(linux-aarch64 macos-aarch64)
+release_candidate_targets=(linux-x86_64 linux-aarch64 macos-aarch64)
 release_production_targets=(linux-x86_64 linux-aarch64 macos-x86_64 macos-aarch64)
 release_tools=(vj vjc vjbuild vjfmt vjdoc)
 # Public lib/ contains only native build inputs still required by vj build.
