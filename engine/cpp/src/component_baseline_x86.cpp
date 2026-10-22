@@ -667,6 +667,20 @@ std::shared_ptr<const ComponentBaselineCode::Version> ComponentBaselineCode::pre
     if (!program_->ensure_function_plan(function, error)) return {};
     auto body = program_->executable_body(function);
     if (!body) { error = "x86 version has no executable body"; return {}; }
+    // A language call is a full activation boundary.  The x86 trace emitter
+    // does not own the callee frame ABI, roots, or continuation registers;
+    // publishing a trace for such a function would leave a handoff stub
+    // attached to the original trace plan and retry the same unsafe version
+    // forever.  Reject before code generation so the checked cursor remains
+    // the single fallback owner and no trace version can be published.
+    if (trace && std::any_of(body->instructions.begin(), body->instructions.end(),
+        [](const auto& instruction) {
+            return instruction.opcode == VJ_CPP_OPCODE_CALL_DIRECT ||
+                instruction.opcode == VJ_CPP_OPCODE_CALL_INDIRECT;
+        })) {
+        error = "x86 trace crosses a managed call boundary";
+        return {};
+    }
     std::lock_guard lock(storage_->mutex);
     const auto started = storage_->trace ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     asmjit::CodeHolder code;
