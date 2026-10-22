@@ -815,6 +815,10 @@ public:
     // keeping the units exclusive avoids accelerating promotion accidentally.
     void observe_native_entry(std::uint32_t function, std::uint64_t budget) const noexcept {
         if (!budget || budget >= work_feedback_quantum || !accepts_feedback(function)) return;
+        // The generic execution observer runs after the boundary and would
+        // otherwise carry this same short activation into a later quantum.
+        // Reset that carry when entry-based accounting charges the activation.
+        if (work_remainders_) work_remainders_[function].store(0, std::memory_order_relaxed);
         (void)record_feedback(function, 1);
     }
 
