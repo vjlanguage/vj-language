@@ -1,7 +1,7 @@
 {
   "schema": "vj.progress.overall.v2",
   "scope": "VJ GA follow-up optimization objective",
-  "producer": "076e4f0cc6b8b2ba57d3237aba6584580d0914c81c8a4635d5d41d67533006a2",
+  "producer": "3bbd4a58",
   "overallState": "incomplete-active",
   "quantifiedState": {
     "objectives": 7,
@@ -9,16 +9,18 @@
     "partial": 4,
     "unstarted": 0,
     "hardAcceptanceComplete": false,
-    "nodeComparisons": "unknown"
+    "nodeComparisons": "unknown",
+    "overallCompletionPercent": 42.9,
+    "completionMethod": "fully complete objectives / 7; partial objectives are not fractionally credited"
   },
   "items": [
     {
       "id": 1,
       "name": "typed-slot to native baseline",
       "status": "partial",
-      "evidence": "Recursive native-machine proof now includes authenticated LOAD_GLOBAL/STORE_GLOBAL when a module owner is bound; current blog/api evidence eliminates the prior 87 opcode-16 machine rejects while retaining typed checked fallback without an owner. Overall native baseline remains partial because other boundaries and Node-equivalent performance are not closed.",
-      "evidencePath": "docs/plan/evidence/ga-followup-global-native-20261022T-1/summary.json",
-      "nextRootCause": "attribute remaining machine rejects by opcode/reason and expand only where the existing native emitter plus typed owner contract already proves safety"
+      "evidence": "Native machine managed-call fallback now publishes the exact caller instruction before enter_admitted_call and maps nested ComponentNativeExit::Continue to CallActivation. Final scoped source/program evidence removes prior reason=9 cursor rejects: nativeMachineRejects={\"6\":14}, nativeMachineCallCompletions=9748, nativeDirectFallbacks=0; correctness passes all 40 Express and 94 Blog validated responses per lane. Native baseline remains partial because reason=6 and full workload/Node performance gates are open.",
+      "evidencePath": "docs/plan/evidence/ga-followup-native-machine-final-20261022T-1/summary.json",
+      "nextRootCause": "close remaining native_for_progress reason=6 and then measure equivalent sustained performance; retain checked fallback for unsupported tiers"
     },
     {
       "id": 2,
@@ -65,11 +67,12 @@
   ],
   "latestCorrectness": {
     "status": "passed-scoped",
-    "source": 134,
-    "program": 134,
-    "aot": 134,
+    "source": 40,
+    "program": 40,
+    "aot": 40,
+    "blogPerLane": 94,
     "inputStability": "verified",
-    "evidence": "docs/plan/evidence/ga-followup-topology-dedup-statement-20261022T-2"
+    "evidence": "docs/plan/evidence/ga-followup-native-machine-final-20261022T-1"
   },
   "remainingGaps": [
     "full workload/error/input equivalence",
@@ -78,7 +81,7 @@
     "quantitative Node.js acceptance"
   ],
   "lastUpdate": "2026-10-22",
-  "latestVerification": "docs/plan/evidence/ga-followup-topology-dedup-statement-20261022T-2/summary.json",
+  "latestVerification": "docs/plan/evidence/ga-followup-native-machine-final-20261022T-1/acceptance.json",
   "reportingContract": {
     "requiredOnEachChange": true,
     "countsMustMatchItems": true,
