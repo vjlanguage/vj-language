@@ -93,6 +93,8 @@ std::optional<PublishedDependency> load_graph_dependencies(
     const char* executable_path, std::string& error,
     VjCppStartupTraceEventFn trace = nullptr, void* trace_context = nullptr) {
     using namespace vj::engine::cpp;
+    StartupPhaseTimer discovery_phase(trace, trace_context,
+        "cpp.lowering.dependencies.discover-provider");
     struct ProviderPath final {
         std::string path;
         std::optional<vj::checked_artifact_format::FileFingerprint> fingerprint;
@@ -141,6 +143,7 @@ std::optional<PublishedDependency> load_graph_dependencies(
         }
     paths.erase(std::unique(paths.begin(), paths.end(),
         [](const auto& a, const auto& b) { return a.path == b.path; }), paths.end());
+    discovery_phase.finish();
     StartupPhaseTimer producer_phase(trace, trace_context,
         "cpp.lowering.dependencies.producer-identity");
     CheckedProgramArtifact::Digest producer{};
@@ -179,6 +182,8 @@ std::optional<PublishedDependency> load_graph_dependencies(
         crypto_hash_sha256_update(&hash, loaded->storage_generation.data(), loaded->storage_generation.size());
         read_phase.finish();
     }
+    StartupPhaseTimer compose_phase(trace, trace_context,
+        "cpp.lowering.dependencies.compose-metadata");
     CheckedLinkedProgramMetadata graph_metadata;
     std::vector<CheckedInitializerOwner> initializer_authority;
     std::map<std::array<std::uint8_t,32>,CheckedStorageUnit::Owner> unique_units;
@@ -207,8 +212,12 @@ std::optional<PublishedDependency> load_graph_dependencies(
     auto schedule=admitted_graph->schedule(*initialization_root,error);
     if (!schedule) return {};
     execution_order->initializers=std::move(*schedule);
+    compose_phase.finish();
+    StartupPhaseTimer link_phase(trace, trace_context,
+        "cpp.lowering.dependencies.link-storage");
     auto program = CheckedStorageUnit::link(units,error,primary,&*execution_order,&*admitted_graph,&*initialization_root);
     if (!program) return {};
+    link_phase.finish();
     StartupPhaseTimer freeze_phase(trace, trace_context,
         "cpp.lowering.dependencies.freeze-component");
     auto component = CheckedComponentProgram::freeze(program, 16 * 1024 * 1024, error);

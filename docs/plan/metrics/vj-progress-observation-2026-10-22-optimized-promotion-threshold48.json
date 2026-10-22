@@ -1,0 +1,58 @@
+{
+  "schema": "vj-progress-observation/v1",
+  "observedAt": "2026-10-22",
+  "change": {
+    "file": "engine/cpp/include/vj/component_execution_tiers.hpp",
+    "optimizedPromotionThresholdBefore": 32,
+    "optimizedPromotionThresholdAfter": 48,
+    "reason": "preserve JIT-before-optimized tier ordering while remaining below the historical 64 threshold"
+  },
+  "producer": {
+    "binary": "zig-out/targets/aarch64-macos.27.0.1...27.0.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+    "sha256": "e7fe3e555279c9899f8287f49bc63138891ac119410fda9409a782d02d209996"
+  },
+  "correctness": {
+    "componentProduct": "passed",
+    "service": "passed-scoped",
+    "validatedResponses": {
+      "source": {
+        "express": 40,
+        "blog": 94
+      },
+      "program": {
+        "express": 40,
+        "blog": 94
+      },
+      "aot": {
+        "express": 40,
+        "blog": 94
+      }
+    },
+    "nodeComparisons": "not run",
+    "fullReplacementGate": false
+  },
+  "phaseEvidence": {
+    "sourceColdProfile": "docs/plan/evidence/startup-profile-discovery48-20261022T/metrics-summary.json",
+    "dependencyPhaseMedianMs": 27.721,
+    "dependencySubphasesRound1Ms": {
+      "discoverProvider": 0.168,
+      "producerIdentity": 0.034,
+      "readArtifact": 5.684,
+      "composeMetadata": 0.036,
+      "linkStorage": 1.187,
+      "freezeComponent": 0.147
+    },
+    "checkedProgramLoweringMs": 23.514,
+    "checkedProgramAdmissionMs": 4.13,
+    "traceEnabledPerturbation": true
+  },
+  "interpretation": "The remaining parent-phase time includes startup trace callback overhead; no source optimization is claimed from this profiled run.",
+  "metrics": {
+    "nodeRatios": "unknown",
+    "throughput": "unknown",
+    "p95": "unknown",
+    "cpuPerValidatedResponse": "unknown",
+    "memory": "unknown"
+  },
+  "status": "implemented-and-verified-tier-ordering; startup-root-cause-attribution-incomplete"
+}
