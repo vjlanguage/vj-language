@@ -225,7 +225,11 @@ public:
                 break;
             }
         }
-        if (!safe_scalar_leaf) {
+        // A trace version is allowed to contain managed neighbors.  The
+        // trace plan owns only its proof-bounded regions; every other
+        // instruction remains an explicit checked handoff.  A baseline
+        // version without a trace still requires the whole scalar CFG.
+        if (!safe_scalar_leaf && !trace_) {
             check(a_.mov(control_, rdx));
             check(a_.mov(remaining_, qword_ptr(control_, offsetof(ComponentNativeControl, remaining))));
             const auto no_budget = a_.new_label();
@@ -778,22 +782,11 @@ bool ComponentBaselineCode::run(std::uint32_t function, ComponentNativeFrame& fr
         const auto phase = std::string("cpp.component-baseline.invoke.before.f") + std::to_string(function);
         storage_->trace(storage_->trace_context, phase.c_str(), 0.0);
     }
-    const auto entry_remaining = control.remaining;
     reinterpret_cast<Entry>(entry)(&frame, &cursor, &control);
-    // Preserve terminal fallback accounting for targets that return before a
-    // trace callback, while subtracting callbacks already reported by this
-    // invocation.  The count lives outside `reserved`, which handoff paths
-    // overwrite with their reason.
-    if (version && version->trace && frame.trace_completed &&
-        control.remaining < entry_remaining) {
-        const auto consumed = entry_remaining - control.remaining;
-        const auto total = std::min<std::uint64_t>(version->trace->total_instruction_count(), consumed);
-        if (total > control.trace_completed_instructions) {
-            const auto missing = total - control.trace_completed_instructions;
-            frame.trace_completed(frame.helper_context, missing);
-            control.trace_completed_instructions += missing;
-        }
-    }
+    // Trace completion is reported only by the emitted region epilogue.  A
+    // handoff, yield, invalid cursor, or helper rejection may have consumed
+    // part of a region, but that work is not a completed trace execution and
+    // must remain attributed to checked fallback.
     if (storage_->trace) {
         const auto phase = std::string("cpp.component-baseline.invoke.after.f") + std::to_string(function);
         storage_->trace(storage_->trace_context, phase.c_str(), 0.0);
