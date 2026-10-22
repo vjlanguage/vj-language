@@ -29,6 +29,9 @@ struct ComponentNativeControl {
     ComponentNativeExit exit = ComponentNativeExit::InvalidCursor;
     std::uint32_t reserved = 0;
     std::uint64_t trace_suffix = 0;
+    // Per-entry accounting owned by the native invocation.  This is separate
+    // from `reserved`, which is overwritten by handoff reasons.
+    std::uint64_t trace_completed_instructions = 0;
 };
 struct ComponentNativeFrame {
     using PublishReference = ComponentNativeHelperStatus (*)(void*, std::uint32_t, std::uint64_t) noexcept;
@@ -65,4 +68,4 @@ static_assert(std::is_standard_layout_v<ComponentNativeFrame> && std::is_trivial
 
 } // namespace vj::engine::cpp
 
-static_assert(std::is_standard_layout_v<vj::engine::cpp::ComponentNativeControl> && sizeof(vj::engine::cpp::ComponentNativeControl) == 24);
+static_assert(std::is_standard_layout_v<vj::engine::cpp::ComponentNativeControl> && sizeof(vj::engine::cpp::ComponentNativeControl) == 32);

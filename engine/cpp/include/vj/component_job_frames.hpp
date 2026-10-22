@@ -2879,7 +2879,6 @@ public:
                 if (cost_profile_) frame.trace_completed=+[](void* raw,std::uint64_t count) noexcept {
                     auto& context=*static_cast<NativeContext*>(raw);
                     context.profile->record_native_trace_completion(count,context.record.execution->function);
-                    context.control.reserved |= 0x80000000u;
                 };
                 const auto native_code = cursor.use_optimized ? tiers_owner_->native_optimized() :
                     (cursor.use_jit ? tiers_owner_->jit_for(cursor.function) : tiers_owner_->native_baseline());

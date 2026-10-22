@@ -60,11 +60,7 @@ class X86ComponentEmitter final {
         check(a_.mov(value_, qword_ptr(frame_, offsetof(ComponentNativeFrame, trace_completed))));
         check(a_.test(value_, value_));
         check(a_.jz(done));
-        const auto already = a_.new_label();
-        check(a_.cmp(qword_ptr(control_, offsetof(ComponentNativeControl, trace_suffix)), 0));
-        check(a_.jne(already));
         check(a_.mov(qword_ptr(control_, offsetof(ComponentNativeControl, trace_suffix)), suffix));
-        bind(already);
         bind(done);
     }
     void trace_complete() {
@@ -78,12 +74,24 @@ class X86ComponentEmitter final {
         check(a_.mov(value_, qword_ptr(frame_, offsetof(ComponentNativeFrame, trace_completed))));
         check(a_.test(value_, value_)); check(a_.jz(done));
         check(a_.mov(rdi, qword_ptr(frame_, offsetof(ComponentNativeFrame, helper_context))));
-        check(a_.mov(rsi, qword_ptr(control_, offsetof(ComponentNativeControl, trace_suffix))));
+        check(a_.mov(right_, qword_ptr(control_, offsetof(ComponentNativeControl, trace_suffix))));
+        check(a_.add(qword_ptr(control_, offsetof(ComponentNativeControl, trace_completed_instructions)), right_));
+        check(a_.mov(rsi, right_));
         check(a_.call(value_));
+        check(a_.mov(qword_ptr(control_, offsetof(ComponentNativeControl, trace_suffix)), 0));
         bind(done);
         check(a_.pop(initialized_)); check(a_.pop(words_)); check(a_.pop(control_));
         check(a_.pop(cursor_)); check(a_.pop(frame_));
         check(a_.mov(remaining_, qword_ptr(control_, offsetof(ComponentNativeControl, remaining))));
+    }
+    const ComponentTracePlan::Region* trace_region(std::uint32_t instruction) const noexcept {
+        if (!trace_) return nullptr;
+        for (const auto& region : trace_->regions()) {
+            if (instruction >= region.first_instruction &&
+                instruction - region.first_instruction < region.instruction_count)
+                return &region;
+        }
+        return nullptr;
     }
     void require(std::uint32_t id) {
         // The initialized/destination tables are indexed by checked value id;
@@ -104,7 +112,8 @@ class X86ComponentEmitter final {
     }
     void advance(std::uint32_t instruction, std::uint32_t block_end) {
         check(a_.mov(dword_ptr(cursor_, offsetof(ComponentNativeCursor, instruction)), instruction + 1));
-        if (trace_ && instruction + 1 == trace_->first_instruction() + trace_->instruction_count())
+        const auto* region = trace_region(instruction);
+        if (region && instruction + 1 == region->first_instruction + region->instruction_count)
             trace_complete();
         (void)block_end;
         check(a_.jmp(dispatch_));
@@ -338,9 +347,9 @@ public:
                     break;
                 }
             }
-            const bool in_trace = trace_ && i >= trace_->first_instruction() &&
-                i - trace_->first_instruction() < trace_->instruction_count();
-            const auto trace_end = in_trace ? trace_->first_instruction() + trace_->instruction_count() : 0;
+            const auto* region = trace_region(i);
+            const bool in_trace = region != nullptr;
+            const auto trace_end = in_trace ? region->first_instruction + region->instruction_count : 0;
             if (in_trace) trace_entry(trace_end - i);
             trace_operation_ = in_trace;
             bool emitted = true;
@@ -735,20 +744,26 @@ bool ComponentBaselineCode::run(std::uint32_t function, ComponentNativeFrame& fr
     using Entry = void (*)(ComponentNativeFrame*, ComponentNativeCursor*, ComponentNativeControl*) noexcept;
     const auto version = std::atomic_load_explicit(&storage_->functions[function].version, std::memory_order_acquire);
     const auto entry = version ? version->entry : storage_->functions[function].entry;
+    control.trace_completed_instructions = 0;
     if (storage_->trace) {
         const auto phase = std::string("cpp.component-baseline.invoke.before.f") + std::to_string(function);
         storage_->trace(storage_->trace_context, phase.c_str(), 0.0);
     }
     const auto entry_remaining = control.remaining;
     reinterpret_cast<Entry>(entry)(&frame, &cursor, &control);
-    // A trace version may finish through the terminal path before the emitted
-    // trace boundary callback runs. Preserve the same checked fallback while
-    // accounting the published trace version exactly once.
+    // Preserve terminal fallback accounting for targets that return before a
+    // trace callback, while subtracting callbacks already reported by this
+    // invocation.  The count lives outside `reserved`, which handoff paths
+    // overwrite with their reason.
     if (version && version->trace && frame.trace_completed &&
         control.remaining < entry_remaining) {
         const auto consumed = entry_remaining - control.remaining;
-        frame.trace_completed(frame.helper_context,
-            std::min<std::uint64_t>(version->trace->instruction_count(), consumed));
+        const auto total = std::min<std::uint64_t>(version->trace->total_instruction_count(), consumed);
+        if (total > control.trace_completed_instructions) {
+            const auto missing = total - control.trace_completed_instructions;
+            frame.trace_completed(frame.helper_context, missing);
+            control.trace_completed_instructions += missing;
+        }
     }
     if (storage_->trace) {
         const auto phase = std::string("cpp.component-baseline.invoke.after.f") + std::to_string(function);

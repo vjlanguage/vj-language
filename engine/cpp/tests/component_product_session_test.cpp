@@ -4231,7 +4231,8 @@ static void trace_local_shapes_follow_admitted_frame() {
         if (reference) {
             VJ_TEST_REQUIRE(!trace && status == ComponentTracePlan::BuildStatus::NoRegion);
         } else {
-            VJ_TEST_REQUIRE(trace && trace->instruction_count() == 2 && error.empty());
+            VJ_TEST_REQUIRE(trace && trace->instruction_count() == 2 &&
+                trace->regions().size() == 1 && trace->total_instruction_count() == 2 && error.empty());
         }
     }
     std::cout << "trace frame shape authority: integer admission and reference rejection in both layout orders passed\n";

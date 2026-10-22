@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace vj::engine::cpp {
 
@@ -11,6 +12,14 @@ namespace vj::engine::cpp {
 // contiguous region inside one basic block; calls, allocation, reference
 // results, and control-flow changes remain on the ordinary checked loop.
 class ComponentTracePlan final {
+public:
+    struct Region final {
+        std::uint32_t block_id;
+        std::size_t block_index;
+        std::uint32_t first_instruction;
+        std::uint32_t instruction_count;
+    };
+private:
     std::shared_ptr<const CheckedComponentProgram> program_;
     std::uint32_t function_;
     std::uint32_t block_id_;
@@ -18,13 +27,14 @@ class ComponentTracePlan final {
     std::uint32_t first_instruction_;
     std::uint32_t instruction_count_;
     bool specialized_operations_;
+    std::vector<Region> regions_;
 
     ComponentTracePlan(std::shared_ptr<const CheckedComponentProgram> program, std::uint32_t function, std::uint32_t block_id,
         std::size_t block_index, std::uint32_t first_instruction,
-        std::uint32_t instruction_count, bool specialized_operations)
+        std::uint32_t instruction_count, bool specialized_operations, std::vector<Region> regions)
         : program_(std::move(program)), function_(function), block_id_(block_id), block_index_(block_index),
           first_instruction_(first_instruction), instruction_count_(instruction_count),
-          specialized_operations_(specialized_operations) {}
+          specialized_operations_(specialized_operations), regions_(std::move(regions)) {}
 
 public:
     enum class BuildStatus : std::uint8_t { Unavailable, AsyncBody, NoBlocks, NoRegion, Ready };
@@ -145,6 +155,7 @@ public:
         std::uint32_t best_block_id = 0;
         std::size_t best_block_index = 0;
         std::uint32_t best_first_instruction = 0;
+        std::vector<Region> regions;
         for (std::size_t block_index = 0; block_index < body.blocks.size(); ++block_index) {
             const auto& block = body.blocks[block_index];
             std::size_t run_start = 0;
@@ -161,9 +172,13 @@ public:
                         best_first_instruction = static_cast<std::uint32_t>(run_start);
                     }
                 } else {
+                    if (run_length >= 2) regions.push_back({block.id, block_index,
+                        static_cast<std::uint32_t>(run_start), static_cast<std::uint32_t>(run_length)});
                     run_length = 0;
                 }
             }
+            if (run_length >= 2) regions.push_back({block.id, block_index,
+                static_cast<std::uint32_t>(run_start), static_cast<std::uint32_t>(run_length)});
         }
         if (best_length < 2) {
             if(status)*status=BuildStatus::NoRegion;
@@ -172,7 +187,7 @@ public:
         }
         auto plan=std::shared_ptr<const ComponentTracePlan>(new ComponentTracePlan(
             program, function, best_block_id, best_block_index, best_first_instruction,
-            static_cast<std::uint32_t>(best_length), true));
+            static_cast<std::uint32_t>(best_length), true, std::move(regions)));
         if(status)*status=BuildStatus::Ready;
         return plan;
     }
@@ -184,6 +199,12 @@ public:
     std::uint32_t first_instruction() const noexcept { return first_instruction_; }
     std::uint32_t instruction_count() const noexcept { return instruction_count_; }
     bool specialized_operations() const noexcept { return specialized_operations_; }
+    const std::vector<Region>& regions() const noexcept { return regions_; }
+    std::uint64_t total_instruction_count() const noexcept {
+        std::uint64_t total = 0;
+        for (const auto& region : regions_) total += region.instruction_count;
+        return total;
+    }
 };
 
 } // namespace vj::engine::cpp

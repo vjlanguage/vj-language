@@ -83,7 +83,20 @@ class ArmComponentEmitter final {
         check(a_.cbz(x16,done));
         check(a_.ldr(x0,ptr(x19,offsetof(ComponentNativeFrame,helper_context))));
         check(a_.ldr(x1,ptr(x21,offsetof(ComponentNativeControl,trace_suffix))));
+        check(a_.mov(x10, x1));
+        check(a_.ldr(x11,ptr(x21,offsetof(ComponentNativeControl,trace_completed_instructions))));
+        check(a_.add(x11, x11, x10));
+        check(a_.str(x11,ptr(x21,offsetof(ComponentNativeControl,trace_completed_instructions))));
         check(a_.blr(x16));bind(done);cached_result_=UINT32_MAX;
+    }
+    const ComponentTracePlan::Region* trace_region(std::uint32_t block, std::uint32_t instruction) const noexcept {
+        if (!trace_) return nullptr;
+        for (const auto& region : trace_->regions()) {
+            if (region.block_id == block && instruction >= region.first_instruction &&
+                instruction - region.first_instruction < region.instruction_count)
+                return &region;
+        }
+        return nullptr;
     }
     void handoff_reason(ComponentNativeHandoffReason reason) {
         imm(x9,static_cast<std::uint32_t>(reason));
@@ -464,19 +477,18 @@ public:
             imm(x10,block.first_instruction);check(a_.sub(x9,x9,x10));table_jump(table,x9);
             for(std::uint32_t relative=0;relative<block.instruction_count;++relative){
                 bind(instructions[relative]);const auto index=block.first_instruction+relative;
-                const bool in_trace=trace_ && block.id==trace_->block_id() &&
-                    index>=trace_->first_instruction() &&
-                    index-trace_->first_instruction()<trace_->instruction_count();
-                const auto trace_end=in_trace ? trace_->first_instruction()+trace_->instruction_count() : 0;
+                const auto* region=trace_region(block.id,index);
+                const bool in_trace=region != nullptr;
+                const auto trace_end=in_trace ? region->first_instruction+region->instruction_count : 0;
                 if (optimizing_) {
                     // A resume enters here; the sequential fast edge skips
                     // this suffix guard, except at the region's first entry.
-                    if (in_trace && index!=trace_->first_instruction())
+                    if (in_trace && index!=region->first_instruction)
                         trace_entry(trace_end-index);
                     if (cached_result_ != UINT32_MAX)
                         load_word(x9,layout.frame->ranges().values[cached_result_].offset);
                     bind(fast_instructions[relative]);
-                    if (in_trace && index==trace_->first_instruction()) {
+                    if (in_trace && index==region->first_instruction) {
                         trace_entry(trace_end-index);
                         if (cached_result_!=UINT32_MAX)
                             load_word(x9,layout.frame->ranges().values[cached_result_].offset);
@@ -489,9 +501,7 @@ public:
                     layout.operations[index].kind()!=ComponentOperationPlan::Kind::RecordRead &&
                     body.instructions[index].opcode!=VJ_CPP_OPCODE_CALL_DIRECT){
                     while(index+batch_count<block.first_instruction+block.instruction_count &&
-                        !(trace_ && block.id==trace_->block_id() &&
-                          index+batch_count>=trace_->first_instruction() &&
-                          index+batch_count-trace_->first_instruction()<trace_->instruction_count()) &&
+                        !trace_region(block.id,index+batch_count) &&
                         layout.operations[index+batch_count].nonallocating() &&
                         layout.operations[index+batch_count].kind()!=ComponentOperationPlan::Kind::RecordRead &&
                         body.instructions[index+batch_count].opcode!=VJ_CPP_OPCODE_CALL_DIRECT)++batch_count;
