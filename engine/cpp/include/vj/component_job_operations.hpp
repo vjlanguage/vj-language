@@ -209,8 +209,15 @@ public:
             program_->shapes()->layouts()[shape].contains_references;
     }
     // Describes borrowed kernel capability, not operation/frame authority.
-    // Rooted host callbacks use their own durable cursor/effect boundary.
+    // A borrowed native frame is still an active checked frame whose slots
+    // remain visible to the root enumerator. Allocation is therefore safe
+    // when the immutable plan is handled by the capacity-checking helper:
+    // exhaustion returns Handoff before publication and the checked cursor
+    // remains the retry boundary. Boundary plans retain their scheduler-owned
+    // host/effect protocol.
     bool supports_borrowed_kernel(const ComponentOperationPlan& operation) const noexcept {
+        if (operation.kind() == ComponentOperationPlan::Kind::Boundary) return false;
+        if (operation.requires_allocation()) return true;
         return operation.nonallocating() && !result_contains_references(operation);
     }
     static bool requires_allocation(const ComponentOperationPlan& operation) noexcept {

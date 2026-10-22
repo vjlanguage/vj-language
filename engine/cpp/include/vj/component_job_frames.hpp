@@ -166,12 +166,16 @@ private:
                     return ComponentNativeHelperStatus::Rejected;
                 }
                 if (!context.operations) return ComponentNativeHelperStatus::Handoff;
+                if (operation->requires_allocation()) {
+                    return context.operations->execute_bounded_allocation(
+                        *operation, *context.access, *context.error);
+                }
                 if (context.operations->supports_borrowed_kernel(*operation))
                     return context.operations->execute(*operation, *context.access, *context.error)
                         ? ComponentNativeHelperStatus::Success
                         : ComponentNativeHelperStatus::Rejected;
-                // Reference-bearing or allocating operations return to the
-                // managed frame before publication.
+                // Reference-bearing operations without the bounded helper
+                // contract return to the managed frame before publication.
                 return ComponentNativeHelperStatus::Handoff;
             } catch (...) {
                 if (context.exception) *context.exception = std::current_exception();
@@ -187,6 +191,9 @@ private:
                     *context.error = "machine host operation is outside its admitted function";
                     return ComponentNativeHelperStatus::Rejected;
                 }
+                if (context.operations && operation->requires_allocation())
+                    return context.operations->execute_bounded_allocation(
+                        *operation, *context.access, *context.error);
                 if (context.operations && context.operations->supports_borrowed_kernel(*operation)) {
                     if (context.operations->execute(*operation, *context.access, *context.error))
                         return ComponentNativeHelperStatus::Success;
@@ -2064,11 +2071,10 @@ public:
                     if(cost_profile_) cost_profile_->record_native_direct_eligibility_opcode(instruction.opcode);
                     state[index]=0; return reject_eligibility(9,index);
                 }
-                // The native helper ABI can execute an operation plan without
-                // leaving the caller-owned activation when it is nonallocating
-                // and has no managed-reference result. Reference-producing
-                // plans remain at the managed boundary until their publication
-                // contract is explicitly admitted by the native ABI.
+                // The native helper ABI can execute nonallocating scalar plans
+                // and capacity-checked allocations while retaining the
+                // caller-owned checked activation. Reference-bearing results
+                // are admitted only through that bounded publication helper.
                 const auto& operation = layout.operations[instruction_index];
                 if (operation.kind() != ComponentOperationPlan::Kind::Boundary &&
                     (!operations_owner_ || !operations_owner_->supports_borrowed_kernel(operation))) {
@@ -2107,22 +2113,11 @@ public:
                 case VJ_CPP_OPCODE_RECORD_PRIMITIVE: case VJ_CPP_OPCODE_ARRAY_PRIMITIVE: {
                     // The immutable operation plan is the typed proof for
                     // aggregate reads, lengths, and nonallocating string
-                    // operations. Native execution already dispatches these
-                    // plans through their specialized helpers; rejecting
-                    // them here would turn every typed access into a job
-                    // boundary merely because it is not a scalar opcode.
-                    // An allocating plan is different: discovering the
-                    // allocation only after entering native code would
-                    // execute a partial body and then repeat it in a managed
-                    // frame. Publish that capability boundary here.
-                    // A bounded allocation can still mutate the heap before a
-                    // later nested call forces managed fallback, which would
-                    // replay the body.
-                    // Keep every allocating operation behind the managed
-                    // frame boundary until native deoptimization can resume
-                    // after the last committed instruction.
-                    if (ComponentJobOperations::requires_allocation(layout.operations[instruction_index]) ||
-                        (!operations_owner_ || !operations_owner_->supports_borrowed_kernel(layout.operations[instruction_index]))) {
+                    // operations. The helper checks capacity before
+                    // publication and returns Handoff without advancing the
+                    // checked cursor, preserving ordinary deoptimization.
+                    if (!operations_owner_ ||
+                        !operations_owner_->supports_borrowed_kernel(layout.operations[instruction_index])) {
                         if(cost_profile_) cost_profile_->record_native_direct_eligibility_opcode(instruction.opcode);
                         state[index]=0; return reject_eligibility(10,index);
                     }
