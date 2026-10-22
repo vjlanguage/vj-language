@@ -1,0 +1,22 @@
+{
+  "schema": "vj.source-cold-seal-reserve.v1",
+  "status": "subphase-improved-total-startup-unchanged",
+  "producerSha256": "46e873016384547fed279ce181cc4108d4d2d7d4cf8033b12a26499afb660c6d",
+  "workload": "VJ Blog API source lane, coordinated service correctness acquisition",
+  "packageIdentity": "vj-component-cost/v5 plus current source package",
+  "evidence": [
+    "docs/plan/evidence/ga-followup-seal-reserve-20261022T-1/source/blog/api/trace.jsonl",
+    "docs/plan/evidence/ga-followup-seal-reserve-20261022T-2/source/blog/api/trace.jsonl"
+  ],
+  "rounds": [
+    {"round": 1, "packageAdmissionMs": 185.843, "bodyScanMs": 89.237, "typedBodyMaterializationMs": 82.962, "bodySummarySealMs": 82.432},
+    {"round": 2, "packageAdmissionMs": 185.252, "bodyScanMs": 89.435, "typedBodyMaterializationMs": 83.187, "bodySummarySealMs": 82.668}
+  ],
+  "comparisonBaseline": {"packageAdmissionMs": 185.052, "bodyScanMs": 92.301, "typedBodyMaterializationMs": 86.096, "bodySummarySealMs": 85.563},
+  "result": "Seal subphase is 3.5% lower on the two-round mean (82.550 ms vs 85.563 ms baseline), and body-scan is 3.2% lower (89.336 ms vs 92.301 ms). Package admission is unchanged within measurement variation (185.548 ms vs 185.052 ms), so source-cold startup has not yet improved.",
+  "rootCause": "The measured improvement comes from reserving CheckedTypedBody result vectors and pointer-index maps from authenticated summary sizes; the remaining total cost is still semantic body sealing and surrounding admission work.",
+  "invariants": "Only container capacity changes were made. Checked body identity, validation, topology, generic/call facts, host effects, cancellation and checked fallback are unchanged.",
+  "correctness": "passed-scoped for source/program/AOT; Express 40 and Blog 94 validated responses per lane; input stability verified",
+  "nodeComparisons": "not run",
+  "nextStep": "Profile the remaining seal loops and allocation cost; require a matched multi-round package-admission improvement before claiming source-cold startup progress."
+}

@@ -1,7 +1,7 @@
 {
   "schema": "vj.progress.overall.v2",
   "scope": "VJ GA follow-up optimization objective",
-  "producer": "54e319e146e9ac521d7638ee791b48982c9d269d1dc80e5b5643a2f75d38b122",
+  "producer": "46e873016384547fed279ce181cc4108d4d2d7d4cf8033b12a26499afb660c6d",
   "overallState": "incomplete-active",
   "quantifiedState": {
     "objectives": 7,
@@ -45,9 +45,9 @@
       "id": 5,
       "name": "source-cold startup",
       "status": "partial",
-      "evidence": "Source-cold attribution now proves semantic CheckedTypedBody::seal is the dominant owner: 85.563 ms of 86.096 ms typed-body materialization and 92.301 ms body scan across 266 bodies. Package image admission, validation, and construction are 0 ms on this path. Component/release builds and source/program/AOT correctness passed; no performance gain is claimed from diagnostics.",
-      "evidencePath": "docs/plan/evidence/ga-followup-body-materialization-phases-20261022T-3/summary.json",
-      "nextRootCause": "split CheckedTypedBody::seal into allocation, topology copy, fact/index construction, then optimize the dominant subphase with matched multi-round source-cold evidence"
+      "evidence": "Seal container reservations are implemented and verified. Two matched Blog API source rounds reduced the seal subphase from 85.563 ms baseline to 82.550 ms mean (-3.5%) and body-scan from 92.301 ms to 89.336 ms (-3.2%). Total package admission remains 185.548 ms vs 185.052 ms baseline, so source-cold startup itself is not yet improved. Correctness remains passed-scoped across source/program/AOT.",
+      "evidencePath": "docs/plan/evidence/ga-followup-seal-reserve-20261022T-2/summary.json",
+      "nextRootCause": "attribute remaining CheckedTypedBody::seal loop and allocation costs; require package-admission improvement across matched multi-round source-cold cohorts"
     },
     {
       "id": 6,
@@ -69,7 +69,7 @@
     "program": 134,
     "aot": 134,
     "inputStability": "verified",
-    "evidence": "docs/plan/evidence/ga-followup-body-materialization-phases-20261022T-3"
+    "evidence": "docs/plan/evidence/ga-followup-seal-reserve-20261022T-2"
   },
   "remainingGaps": [
     "full workload/error/input equivalence",
@@ -78,7 +78,7 @@
     "quantitative Node.js acceptance"
   ],
   "lastUpdate": "2026-10-22",
-  "latestVerification": "docs/plan/evidence/ga-followup-body-materialization-phases-20261022T-3/summary.json",
+  "latestVerification": "docs/plan/evidence/ga-followup-seal-reserve-20261022T-2/summary.json",
   "reportingContract": {
     "requiredOnEachChange": true,
     "countsMustMatchItems": true,

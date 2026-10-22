@@ -136,6 +136,22 @@ struct CheckedTypedBody final {
         result->owner = owner;
         result->initializer_owner = initializer_owner;
         result->expression_order.reserve(summary.expression_order.size());
+        result->expression_order_index.reserve(summary.expression_order.size());
+        result->expression_structures.reserve(summary.expression_structures.size());
+        result->expression_structure_index.reserve(summary.expression_structures.size());
+        result->statements.reserve(summary.control_flow.size());
+        result->statement_structure_index.reserve(summary.statement_structures.size());
+        std::size_t expression_fact_count = 0;
+        std::size_t pattern_fact_count = 0;
+        for (const auto& fact : facts) {
+            if (fact.owner != owner) continue;
+            if (fact.kind == CheckedBodyFact::Kind::Expression && fact.expression) ++expression_fact_count;
+            if (fact.kind == CheckedBodyFact::Kind::Pattern && fact.pattern) ++pattern_fact_count;
+        }
+        result->expressions.reserve(expression_fact_count);
+        result->expression_index.reserve(expression_fact_count);
+        result->patterns.reserve(pattern_fact_count);
+        result->pattern_index.reserve(pattern_fact_count);
         std::unordered_set<const ASTExpr*> expression_set;
         expression_set.reserve(summary.expression_order.size());
         for (const auto* expression : summary.expression_order) {
@@ -180,7 +196,6 @@ struct CheckedTypedBody final {
                 return {};
             }
         }
-        result->statements.reserve(summary.control_flow.size());
         for (const auto& fact : summary.control_flow)
             result->statements.push_back({fact.statement, fact.parent, fact.kind, fact.ordinal});
         std::unordered_map<const ASTStmt*, std::uint32_t> statement_ids;
