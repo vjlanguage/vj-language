@@ -1,7 +1,7 @@
 {
   "schema": "vj.progress.overall.v2",
   "scope": "VJ GA follow-up optimization objective",
-  "producer": "eaeed345",
+  "producer": "cf8c8321",
   "overallState": "incomplete-active",
   "quantifiedState": {
     "objectives": 7,
@@ -18,15 +18,15 @@
       "id": 1,
       "name": "typed-slot to native baseline",
       "status": "partial",
-      "evidence": "The checked admission proof and native machine entry now share one capability set. CALL_INDIRECT and MAKE_CLOSURE use the authenticated helpers, and CALL_DIRECT now uses the shared run_native_direct_call scheduler boundary instead of requiring recursive whole-callee native proof. The ReleaseFast source gate passed 40 Express and 94 Blog validated responses. On the same vjblog/api.vj source hash ee657a00fc991eafaaeba3def7bfa9f076605c5325102add94bd4dff35096d3a, current ReleaseFast observed Blog API typedSlot=11,706 and native tier total=303,428 (typed share 3.71%), versus the retained GA baseline typedSlot=64,001 and native tier total=248,605 (typed share 20.98%). The request matrix differs by one additional /health readiness probe, so this is directional matched evidence, not final acceptance. Current API accounting reports directFallbacks=0, nativeMachineRejects={}, and zero indirect fallbacks; the remaining admission/fallback boundary is explicitly preserved for unsupported targets. The change is verified by the full component product test and the ReleaseFast source correctness gate. Two consecutive ReleaseFast source-gate rounds using the same checker and source/package identity reproduced Blog API typedSlot=11,706, directFallbacks=0, directCalls=11,205, directCompletions=6,314, and nativeHandoffs=249; baseline/JIT/optimized/trace instructions were 141,023/66,836/80,503/15,013 and 140,903/66,956/80,503/15,021. This establishes runtime repeatability, while exact historical request-file equivalence remains open.",
-      "evidencePath": "docs/plan/evidence/ga-followup-releasefast-native-direct-20261022T-1; docs/plan/evidence/ga-followup-releasefast-native-direct-20261022T-2",
-      "nextRootCause": "replay the 97 requests with runtime-issued token substitution only where the original sequence issued a valid token; require all statuses, bodies, headers and side effects to pass before using the run for before/after performance",
+      "evidence": "Root cause fixed at the owning lazy call-site publication boundary: native eligibility previously read direct_sites.resolved_target before ensure_call_site materialized the authenticated row, causing valid CALL_DIRECT sites to reject as reason=11. The fix calls ensure_call_site(caller,instruction) before reading the resolved target, preserving the checked scheduler boundary and native fallback. Full component product tests and the ReleaseFast source correctness gate passed (40 Express and 94 Blog validated responses). Strict replay of the retained 97-request Blog API sequence passed 97/97 statuses in two post-fix rounds. On the same sequence, pre-fix measured checked instructions 11,699 and native instructions 292,651 with 69 reason=11/opcode12 eligibility rejects; post-fix measured checked 9,189 and native 296,596 with zero eligibility rejects. Checked work fell 21.5% and native work rose 1.35% in this matched runtime comparison. Response body/header/side-effect semantic replay and Node.js ratios remain separate acceptance work.",
+      "evidencePath": "docs/plan/evidence/ga-followup-exact-replay-20261022T-2/source/blog/api; docs/plan/evidence/ga-followup-exact-replay-20261022T-3/source/blog/api; docs/plan/evidence/ga-followup-exact-replay-20261022T-4/source/blog/api; docs/plan/evidence/ga-followup-callsite-lazy-publication-20261022T-1",
+      "nextRootCause": "complete semantic response/header/side-effect validation for the exact 97-request replay, then close the native baseline objective only if all lanes and repeated rounds retain the zero-reject boundary",
       "measurement": {
         "workload": "VJ Blog blog/api source lane",
         "packageIdentity": "vjblog/api.vj",
         "sourceSha256": "ee657a00fc991eafaaeba3def7bfa9f076605c5325102add94bd4dff35096d3a",
         "beforeProducerSha256": "964540653e8e834886fa095d14f6580ca87511bdf480840688ae283969b0eb3d",
-        "afterProducerSha256": "1a8604f519a8c7d0e31829d6b9ed7de73ad68fc8ca3d2e1ae38cb0f994d6f328",
+        "afterProducerSha256": "f039180c30ac8fb7e9a7f67389729983648c0e8e0be5b0773d37623cc485a025",
         "rounds": 2,
         "nodeRatio": "unknown",
         "equivalence": "directionally matched; one readiness probe differs from retained historical request matrix",
@@ -38,6 +38,28 @@
           "errors": 0,
           "acceptance": "rejected",
           "rootCause": "two retained auth expectations depend on historical access/refresh token rotation; replay must rebuild tokens dynamically before strict equivalence can be claimed"
+        },
+        "exactReplay": {
+          "rounds": 2,
+          "requestCount": 97,
+          "statusMatches": [
+            97,
+            97
+          ],
+          "preFix": {
+            "producerCommit": "085a8d2a",
+            "checkedInstructions": 11699,
+            "nativeInstructions": 292651,
+            "eligibilityRejects": 69,
+            "eligibilityOpcode": "12"
+          },
+          "postFix": {
+            "producerCommit": "cf8c8321",
+            "checkedInstructions": 9189,
+            "nativeInstructions": 296596,
+            "eligibilityRejects": 0,
+            "eligibilityOpcode": null
+          }
         }
       }
     },
@@ -114,47 +136,27 @@
     "full five-tier workload coverage and invalidation",
     "quantitative Node.js acceptance"
   ],
-  "lastUpdate": "2026-10-22T-exact-replay-audit",
+  "lastUpdate": "2026-10-22T-callsite-root-cause-fixed",
   "latestVerification": {
     "status": "passed-scoped",
-    "evidencePath": "docs/plan/evidence/ga-followup-releasefast-native-direct-20261022T-1",
+    "evidencePath": "docs/plan/evidence/ga-followup-callsite-lazy-publication-20261022T-1",
     "sourceValidatedResponses": {
       "express": 40,
       "blog": 94
     },
+    "exactReplay": {
+      "requests": 97,
+      "statusMatches": 97,
+      "rounds": 2
+    },
     "nodeComparisons": "not run",
     "metrics": "unknown",
     "remaining": [
-      "complete workload/error/input equivalence",
+      "semantic body/header/side-effect equivalence for exact replay",
       "active-query cancellation and shutdown races",
       "full five-tier workload coverage and invalidation",
       "quantitative acceptance"
-    ],
-    "repeatability": {
-      "rounds": 2,
-      "blogApi": {
-        "typedSlotInstructions": [
-          11706,
-          11706
-        ],
-        "directFallbacks": [
-          0,
-          0
-        ],
-        "directCalls": [
-          11205,
-          11205
-        ],
-        "directCompletions": [
-          6314,
-          6314
-        ],
-        "nativeHandoffs": [
-          249,
-          249
-        ]
-      }
-    }
+    ]
   },
   "reportingContract": {
     "requiredOnEachChange": true,
