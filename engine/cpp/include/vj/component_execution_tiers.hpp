@@ -54,6 +54,7 @@ private:
     mutable std::shared_ptr<const ComponentBaselineCode> native_baseline_;
     mutable std::shared_ptr<const ComponentBaselineCode> native_optimized_;
     enum class BackgroundResult : std::uint8_t { Settled, Retryable };
+    enum class TraceScheduleResult : std::uint8_t { Rejected, Submitted, Existing };
 
     // Optimizing entries are versions inside the single native catalog.
     mutable std::vector<std::shared_future<BackgroundResult>> jit_tasks_;
@@ -559,14 +560,14 @@ public:
     // request or scheduler thread after feedback crosses the threshold; the
     // typed-slot interpreter and any published baseline remain valid while
     // this immutable plan is built and atomically installed.
-    bool schedule_trace(std::uint32_t function) const noexcept {
-        if (retired_.load(std::memory_order_acquire)) return false;
-        if (function >= traces_.size()) return false;
-        if (std::atomic_load_explicit(&traces_[function], std::memory_order_acquire)) return true;
+    TraceScheduleResult schedule_trace_result(std::uint32_t function) const noexcept {
+        if (retired_.load(std::memory_order_acquire)) return TraceScheduleResult::Rejected;
+        if (function >= traces_.size()) return TraceScheduleResult::Rejected;
+        if (std::atomic_load_explicit(&traces_[function], std::memory_order_acquire)) return TraceScheduleResult::Existing;
         std::lock_guard lock(trace_mutex_);
         if (std::atomic_load_explicit(&traces_[function], std::memory_order_relaxed) ||
-            task_blocks_retry(trace_tasks_[function])) return false;
-        if (!reserve_background_job()) return false;
+            task_blocks_retry(trace_tasks_[function])) return TraceScheduleResult::Rejected;
+        if (!reserve_background_job()) return TraceScheduleResult::Rejected;
         try {
             trace_tasks_[function] = std::async(std::launch::async, [this, function] {
                 auto outcome = BackgroundResult::Settled;
@@ -606,11 +607,15 @@ public:
                 release_background_job();
                 return outcome;
             }).share();
-            return false;
+            return TraceScheduleResult::Submitted;
         } catch (...) {
             release_background_job();
-            return false;
+            return TraceScheduleResult::Rejected;
         }
+    }
+
+    bool schedule_trace(std::uint32_t function) const noexcept {
+        return schedule_trace_result(function) == TraceScheduleResult::Existing;
     }
 
     bool prepare_native_optimized(std::string& error) const noexcept {
@@ -746,12 +751,15 @@ private:
             // consuming trace compilation resources before the sustained
             // trace threshold is reached.
             if (reserve_trace_preadmission()) {
+                const auto result = schedule_trace_result(function);
+                if (result != TraceScheduleResult::Submitted) {
+                    trace_preadmissions_.fetch_sub(1, std::memory_order_acq_rel);
+                    return previous;
+                }
                 // This event records a bounded reservation, not a compiler
-                // start: schedule_trace() may be deferred by the shared
-                // background-job limit or an in-flight task.
+                // start: an existing task may already own this function.
                 report("cpp.component-tier.trace-preadmission-reserved");
                 report_function("cpp.component-tier.trace-preadmission-reserved", function);
-                (void)schedule_trace(function);
             }
         }
         return previous;

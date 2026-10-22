@@ -18,7 +18,7 @@
   "change": {
     "file": "engine/cpp/include/vj/component_execution_tiers.hpp",
     "detail": "Bounded pre-admission at the existing JIT checked-work boundary; trace_promotion_threshold remains 256.",
-    "producerSha256": "2c265e120fa8b69b43ce3e2d7ebcf282879f4b5f916dcf697c246c298923e8b6"
+    "producerSha256": "c94a69a42abd3dd7b5cf4d54ec1dc776e869a0fbe30ae17612e1b2f73d86d0a7"
   },
   "validation": {
     "componentProduct": "passed",
@@ -26,7 +26,14 @@
     "validatedResponsesPerLane": {"express": 40, "blog": 94},
     "lanes": ["source", "program", "aot"],
     "inputStability": "verified",
-    "evidence": "docs/plan/evidence/trace-preadmission-reacquisition-20261022T-releasefast/"
+    "evidence": "docs/plan/evidence/trace-preadmission-reacquisition-20261022T-releasefast-v2/"
+  },
+  "revalidation": {
+    "change": "TraceScheduleResult distinguishes rejected, submitted, and existing tasks; rejected reservations return to the bounded budget.",
+    "componentProduct": "passed",
+    "serviceCorrectness": "passed-scoped",
+    "validatedResponsesPerLane": {"express": 40, "blog": 94},
+    "nodeRatios": "unknown"
   },
   "observed": {
     "sourceApiTraceInstructions": 7188,
