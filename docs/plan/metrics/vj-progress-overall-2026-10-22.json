@@ -33,9 +33,9 @@
       "id": 3,
       "name": "trace specialization coverage",
       "status": "partial",
-      "evidence": "service coverage oracle passes with trace attempts=11843/instructions=36808, and a source long-loop fixture independently publishes trace for loopKernel and main with 1395 attempts and 21962035 completed trace instructions Latest ordinary worker evidence confirms trace attempts=0 because publishWorker::runLoop reached 124 rooted activations, below the trace threshold of 256; no trace-published event was emitted. This is a workload-duration boundary, not evidence for lowering the threshold. A configurable bounded observation run on the ordinary 1000ms worker crossed the existing threshold without a selector: trace published for publishWorker::runLoop and publishWorker::runResult; worker totals were trace attempts 1,628, exits 1,628, completed instructions 278, with source correctness still 40 Express and 94 Blog.",
-      "evidencePath": "docs/plan/evidence/ga-followup-trace-worker-threshold-20261022T-1/source/blog/worker/tier-observations.json",
-      "nextRootCause": "migration and Express still need equivalent sustained ordinary workloads; worker trace cancellation/invalidation and measured steady-state benefit remain to be verified"
+      "evidence": "Service coverage oracle passes with trace attempts=11843/instructions=36808, and a source long-loop fixture independently publishes trace for loopKernel and main. The ordinary worker boundary was reproduced and fixed: a bounded 270-second observation on the current producer crossed the existing threshold without a selector and published trace for publishWorker::runLoop and publishWorker::runResult. Current worker totals are trace attempts=1716, exits=1716, completed trace instructions=366; runLoop has rooted baseline/JIT/optimized attempts 8/1365/225 and 1350 trace exits. Source correctness remained passed-scoped with 40 Express and 94 Blog validated responses, so the previous zero-trace result was a workload-duration observation gap, not a threshold change.",
+      "evidencePath": "docs/plan/evidence/ga-followup-trace-worker-current-20261022T-1/source/blog/worker/tier-observations.json",
+      "nextRootCause": "migration and Express still need equivalent sustained ordinary workloads; trace invalidation/deoptimization, cancellation/shutdown races, and measured steady-state benefit remain to be verified"
     },
     {
       "id": 4,
@@ -67,12 +67,27 @@
   ],
   "latestCorrectness": {
     "status": "passed-scoped",
+    "evidencePath": "docs/plan/evidence/ga-followup-trace-worker-current-20261022T-1",
+    "lanes": {
+      "source": {
+        "expressValidatedResponses": 40,
+        "blogValidatedResponses": 94
+      }
+    },
+    "nodeComparisons": "not run",
+    "metrics": "unknown",
+    "remaining": [
+      "complete workload/error/input equivalence",
+      "active-query cancellation and shutdown races",
+      "full five-tier workload coverage and invalidation",
+      "quantitative acceptance"
+    ],
     "source": 40,
-    "program": 40,
-    "aot": 40,
+    "program": "unknown",
+    "aot": "unknown",
     "blogPerLane": 94,
     "inputStability": "verified",
-    "evidence": "docs/plan/evidence/ga-followup-tier-boundary-regression-20261022T-1"
+    "evidence": "docs/plan/evidence/ga-followup-trace-worker-current-20261022T-1"
   },
   "remainingGaps": [
     "full workload/error/input equivalence",
@@ -81,7 +96,14 @@
     "quantitative Node.js acceptance"
   ],
   "lastUpdate": "2026-10-22",
-  "latestVerification": "docs/plan/evidence/ga-followup-tier-boundary-regression-20261022T-1/acceptance.json",
+  "latestVerification": {
+    "producer": "61a12bb1",
+    "source": "scripts/checks/product/check_vj_service_correctness.py --coordinated-tiers --diagnostic-tiers --lanes source",
+    "status": "passed-scoped",
+    "evidencePath": "docs/plan/evidence/ga-followup-trace-worker-current-20261022T-1",
+    "traceWorker": "trace observed after bounded sustained ordinary workload",
+    "nodeComparisons": "not run"
+  },
   "reportingContract": {
     "requiredOnEachChange": true,
     "countsMustMatchItems": true,
