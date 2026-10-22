@@ -1,0 +1,162 @@
+{
+  "schema": "vj.progress-observation.v1",
+  "date": "2026-10-22",
+  "optimization": "trace specialization coverage attribution",
+  "root_cause": "Missing trace observations are workload-specific: worker only enables promotion and never reaches the 256 checked-work sample threshold; Express and migration reach the threshold and publish traces. Express functions without a trace region are rejected by the proof gate.",
+  "design_decision": "Keep the 256-sample threshold and ComponentTracePlan proof gate; do not lower it or add workload selectors. Trace publication remains asynchronous and checked fallback remains the deoptimization owner.",
+  "invariants": [
+    "trace plan belongs to exact checked generation",
+    "retirement invalidates trace publication",
+    "trace exit returns to checked execution",
+    "no host-effect boundary enters a trace region"
+  ],
+  "rows": [
+    {
+      "lane": "source",
+      "workload": "express",
+      "trace": {
+        "attempts": 38,
+        "exits": 38,
+        "instructions": 92,
+        "status": "observed"
+      },
+      "threshold": 256,
+      "events": {
+        "cpp.component-tier.jit-feedback-threshold": 13,
+        "cpp.component-tier.jit-failed": 10,
+        "cpp.component-tier.trace-published": 2
+      },
+      "classification": "hot-path admitted and published"
+    },
+    {
+      "lane": "source",
+      "workload": "blog/migration",
+      "trace": {
+        "attempts": 22,
+        "exits": 22,
+        "instructions": 40,
+        "status": "observed"
+      },
+      "threshold": 256,
+      "events": {
+        "cpp.component-tier.jit-feedback-threshold": 2,
+        "cpp.component-tier.trace-published": 1,
+        "cpp.component-tier.jit-failed": 1
+      },
+      "classification": "hot-path admitted and published"
+    },
+    {
+      "lane": "source",
+      "workload": "blog/worker",
+      "trace": {
+        "attempts": 0,
+        "exits": 0,
+        "instructions": 0,
+        "status": "not-observed"
+      },
+      "threshold": 256,
+      "events": {},
+      "classification": "feedback enabled but workload stayed below trace threshold"
+    },
+    {
+      "lane": "program",
+      "workload": "express",
+      "trace": {
+        "attempts": 38,
+        "exits": 38,
+        "instructions": 92,
+        "status": "observed"
+      },
+      "threshold": 256,
+      "events": {
+        "cpp.component-tier.jit-feedback-threshold": 13,
+        "cpp.component-tier.jit-failed": 10,
+        "cpp.component-tier.trace-published": 2
+      },
+      "classification": "hot-path admitted and published"
+    },
+    {
+      "lane": "program",
+      "workload": "blog/migration",
+      "trace": {
+        "attempts": 22,
+        "exits": 22,
+        "instructions": 40,
+        "status": "observed"
+      },
+      "threshold": 256,
+      "events": {
+        "cpp.component-tier.jit-feedback-threshold": 2,
+        "cpp.component-tier.trace-published": 1,
+        "cpp.component-tier.jit-failed": 1
+      },
+      "classification": "hot-path admitted and published"
+    },
+    {
+      "lane": "program",
+      "workload": "blog/worker",
+      "trace": {
+        "attempts": 0,
+        "exits": 0,
+        "instructions": 0,
+        "status": "not-observed"
+      },
+      "threshold": 256,
+      "events": {},
+      "classification": "feedback enabled but workload stayed below trace threshold"
+    },
+    {
+      "lane": "aot",
+      "workload": "express",
+      "trace": {
+        "attempts": 34,
+        "exits": 34,
+        "instructions": 136,
+        "status": "observed"
+      },
+      "threshold": 256,
+      "events": {
+        "cpp.component-tier.jit-feedback-threshold": 6,
+        "cpp.component-tier.jit-failed": 3,
+        "cpp.component-tier.trace-published": 2
+      },
+      "classification": "hot-path admitted and published"
+    },
+    {
+      "lane": "aot",
+      "workload": "blog/migration",
+      "trace": {
+        "attempts": 22,
+        "exits": 22,
+        "instructions": 40,
+        "status": "observed"
+      },
+      "threshold": 256,
+      "events": {
+        "cpp.component-tier.jit-feedback-threshold": 2,
+        "cpp.component-tier.trace-published": 1,
+        "cpp.component-tier.jit-failed": 1
+      },
+      "classification": "hot-path admitted and published"
+    },
+    {
+      "lane": "aot",
+      "workload": "blog/worker",
+      "trace": {
+        "attempts": 0,
+        "exits": 0,
+        "instructions": 0,
+        "status": "not-observed"
+      },
+      "threshold": 256,
+      "events": {},
+      "classification": "feedback enabled but workload stayed below trace threshold"
+    }
+  ],
+  "evidence_path": "docs/plan/evidence/jit-baseline-dependency-service-20261022T/",
+  "remaining": [
+    "worker needs a representative sustained message workload before trace coverage can be judged",
+    "trace compile cost and p95 benefit need measured attribution",
+    "Node ratios remain unknown"
+  ]
+}
