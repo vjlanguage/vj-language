@@ -2393,6 +2393,11 @@ public:
         if (instruction >= caller_body.instructions.size()) return unsupported(8);
         const auto& call = caller_body.instructions[instruction];
         auto& parent_execution=*frames_[caller.slot_].execution;
+        // Native dispatch may arrive with a borrowed cursor that has already
+        // advanced past this call.  The managed child admission contract is
+        // keyed by the exact pending direct instruction, so publish the
+        // current call before entering the authenticated child frame.
+        parent_execution.instruction=instruction;
         parent_execution.pending=Boundary{Action::ManagedCall,instruction,
             call.result_type==VJ_CPP_SCALAR_VOID ? std::optional<std::uint32_t>{} :
                 std::optional<std::uint32_t>(call.result),0,parent_execution.function,{}};
@@ -2401,8 +2406,16 @@ public:
             try { auto result=operation();busy_=was_busy;return result; }
             catch (...) {busy_=was_busy;throw;}
         };
-        const auto child=idle([&]{return enter_call_impl(caller,site.site,error,target_layout.target);});
-        if(!child){parent_execution.pending.reset();return unsupported(9);}
+        // The checked native plan already authenticated this exact direct
+        // site, target, signature and frame owner. Reuse that proof at the
+        // machine boundary; enter_admitted_call keeps the dynamic deepest
+        // caller/phase checks while avoiding a second static admission pass.
+        const auto child=idle([&]{return enter_admitted_call(caller,site.site,target_layout.target,error);});
+        if(!child){
+            if (cost_profile_) cost_profile_->record_native_machine_failure(error);
+            parent_execution.pending.reset();
+            return unsupported(9);
+        }
         auto& child_record=frames_[child->slot_];
         auto& execution=*child_record.execution;
         execution.plan=program_owner_->functions()[target].executable;
@@ -2470,6 +2483,8 @@ public:
         execution.predecessor=cursor.predecessor;execution.entered=cursor.entered!=0;
         if(machine_exception){child_record.phase=Phase::Failed;std::rethrow_exception(machine_exception);}
         if(!accepted){child_record.phase=Phase::Failed;return ComponentNativeHelperStatus::Rejected;}
+        if(control.exit==ComponentNativeExit::Continue)
+            return ComponentNativeHelperStatus::CallActivation;
         if(control.exit==ComponentNativeExit::Yield || control.exit==ComponentNativeExit::Handoff)
             return ComponentNativeHelperStatus::CallActivation;
         if(control.exit!=ComponentNativeExit::Return || cursor.block>=target_layout.block_indices.size()){

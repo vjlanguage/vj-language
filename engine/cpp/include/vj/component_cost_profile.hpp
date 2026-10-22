@@ -111,6 +111,7 @@ private:
     std::array<std::uint64_t,16> native_direct_rejects_{};
     std::array<std::uint64_t,16> native_machine_rejects_{};
     std::array<std::uint64_t,256> native_machine_reject_opcodes_{};
+    std::array<char,256> native_machine_last_failure_{};
     std::array<std::uint64_t,65536> native_linear_reject_opcodes_{};
     std::array<char,256> native_linear_last_failure_{};
     std::array<std::uint64_t,256> native_handoff_opcodes_{};
@@ -362,6 +363,11 @@ public:
     }
     void record_native_machine_reject_opcode(std::uint32_t opcode) noexcept {
         if(opcode<native_machine_reject_opcodes_.size())add(native_machine_reject_opcodes_[opcode],1);
+    }
+    void record_native_machine_failure(std::string_view message) noexcept {
+        const auto count=std::min(message.size(),native_machine_last_failure_.size()-1);
+        std::copy_n(message.data(),count,native_machine_last_failure_.data());
+        native_machine_last_failure_[count]='\0';
     }
     void record_native_linear_reject_opcode(std::uint32_t opcode) noexcept {
         if(opcode<native_linear_reject_opcodes_.size())add(native_linear_reject_opcodes_[opcode],1);
@@ -678,7 +684,12 @@ public:
             if(!first_machine_opcode)std::fputc(',',file_); first_machine_opcode=false;
             if(std::fprintf(file_,"\"%u\":%llu",opcode,static_cast<unsigned long long>(count))<0)std::terminate();
         }
-        if(std::fprintf(file_,"},\"nativeDirectEligibilityTransientRejects\":%llu,\"nativeDirectEligibilityTargets\":{",
+        if(std::fprintf(file_,"},\"nativeMachineLastFailure\":\"")<0)std::terminate();
+        for(const char* at=native_machine_last_failure_.data();*at;++at){
+            if(*at=='\\' || *at=='\"')std::fputc('\\',file_);
+            std::fputc(*at,file_);
+        }
+        if(std::fprintf(file_,"\",\"nativeDirectEligibilityTransientRejects\":%llu,\"nativeDirectEligibilityTargets\":{",
             static_cast<unsigned long long>(native_direct_eligibility_transient_rejects_))<0)std::terminate();
         bool first_eligibility_target=true;
         for(unsigned reason=0;reason<16;++reason)for(unsigned function=0;function<1024;++function){
