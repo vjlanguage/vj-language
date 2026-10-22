@@ -100,6 +100,7 @@ private:
     // and avoids attributing every fallback to allocation or scheduling.
     std::array<std::uint64_t,16> native_linear_frame_misses_{};
     std::array<std::uint64_t,16> native_direct_eligibility_rejects_{};
+    std::uint64_t native_direct_eligibility_transient_rejects_=0;
     std::array<std::uint64_t,256> native_direct_eligibility_opcodes_{};
     // Diagnostic cross-tab: reason * 1024 + function id. Product programs
     // currently stay below this bound; out-of-range ids remain in the reason
@@ -336,6 +337,9 @@ public:
     }
     void record_native_direct_eligibility_reject(std::uint32_t reason) noexcept {
         if(reason<native_direct_eligibility_rejects_.size())add(native_direct_eligibility_rejects_[reason],1);
+    }
+    void record_native_direct_eligibility_transient_reject() noexcept {
+        add(native_direct_eligibility_transient_rejects_, 1);
     }
     void record_native_direct_eligibility_target(std::uint32_t reason,std::uint32_t function) noexcept {
         if(reason<16 && function<1024)add(native_direct_eligibility_targets_[reason*1024+function],1);
@@ -647,7 +651,8 @@ public:
             if(!first_eligibility_reject)std::fputc(',',file_); first_eligibility_reject=false;
             if(std::fprintf(file_,"\"%u\":%llu",reason,static_cast<unsigned long long>(count))<0)std::terminate();
         }
-        if(std::fprintf(file_,"},\"nativeDirectEligibilityTargets\":{")<0)std::terminate();
+        if(std::fprintf(file_,"},\"nativeDirectEligibilityTransientRejects\":%llu,\"nativeDirectEligibilityTargets\":{",
+            static_cast<unsigned long long>(native_direct_eligibility_transient_rejects_))<0)std::terminate();
         bool first_eligibility_target=true;
         for(unsigned reason=0;reason<16;++reason)for(unsigned function=0;function<1024;++function){
             const auto count=native_direct_eligibility_targets_[reason*1024+function];

@@ -2000,10 +2000,12 @@ public:
     bool native_direct_call_eligible(std::uint32_t function,std::string& error,
         bool* transient_context=nullptr) const {
         std::uint32_t rejection_reason=0;
-        const auto reject_eligibility=[&](std::uint32_t reason,std::uint32_t culprit){
+        const auto reject_eligibility=[&](std::uint32_t reason,std::uint32_t culprit,bool transient=false){
             if(rejection_reason==0){
                 rejection_reason=reason;
-                if(cost_profile_){
+                if(cost_profile_ && transient)
+                    cost_profile_->record_native_direct_eligibility_transient_reject();
+                if(cost_profile_ && !transient){
                     cost_profile_->record_native_direct_eligibility_reject(reason);
                     cost_profile_->record_native_direct_eligibility_target(reason,culprit);
                     cost_profile_->record_native_direct_eligibility_root(reason,function);
