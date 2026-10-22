@@ -17,10 +17,10 @@
   },
   "producer": {
     "path": "zig-out/targets/aarch64-macos.27.0.1...27.0.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
-    "sha256": "780f8538237f81bb5afe2245bfbcdbac8bf8d5494feafe134f2e3d831e69fcc1"
+    "sha256": "30971210034bd28b3059a208dbf18d1fd95106705007bacc0c19b1833bb5b8e7"
   },
   "evidence": {
-    "serviceCorrectness": "docs/plan/evidence/ga-followup-native-final-20261022T",
+    "serviceCorrectness": "docs/plan/evidence/ga-followup-native-eligibility-detail-rebuilt-20261022T",
     "status": "passed-scoped",
     "validatedResponses": {
       "source": {
@@ -43,7 +43,7 @@
   "followupRootCause": "The remaining reason-10 failures were typed frame storage exhaustion during managed child publication at deep synchronous call depth.",
   "followupFix": "enter_call_impl now retries the admitted frame in the bounded overflow arena when the primary frame arena is full, preserving the same layout, transfer, and identity checks; pop_admitted reclaims a trailing overflow segment after the child retires.",
   "followupEvidence": {
-    "path": "docs/plan/evidence/ga-followup-native-final-20261022T",
+    "path": "docs/plan/evidence/ga-followup-native-eligibility-detail-rebuilt-20261022T",
     "sourceBlogApiNativeDirectRejects": {},
     "sourceBlogApiNativeDirectHandoffTargets": {},
     "sourceBlogApiValidatedResponses": {
@@ -51,7 +51,14 @@
       "blog": 94
     },
     "overflowRetentionRegression": "engine/cpp/tests/component_job_storage_test.cpp:128 cycles retain constant words and covers a zero-width parent record",
-    "fullLaneStatus": "source/program/aot passed; 40 Express and 94 Blog validated responses per lane"
+    "fullLaneStatus": "source/program/aot passed; 40 Express and 94 Blog validated responses per lane",
+    "sourceBlogApiNativeDirectEligibilityRejects": {
+      "11": 17
+    },
+    "sourceBlogApiNativeDirectEligibilityOpcodes": {
+      "12": 17
+    },
+    "interpretation": "All remaining reason-11 admissions are CALL_DIRECT (opcode 12), the intentionally managed checked boundary; no aggregate or host rejection was conflated in this cohort."
   },
   "remainingGap": "Full workload/error/input equivalence, cancellation/shutdown races, five-tier invalidation coverage, and quantitative Node acceptance remain open."
 }

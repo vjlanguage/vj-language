@@ -2147,6 +2147,7 @@ public:
                 case VJ_CPP_OPCODE_LOAD_LOCAL: case VJ_CPP_OPCODE_STORE_LOCAL:
                 case VJ_CPP_OPCODE_LOAD_GLOBAL:
                     if(instruction.opcode==VJ_CPP_OPCODE_LOAD_GLOBAL && !module_owner_){
+                        if(cost_profile_) cost_profile_->record_native_direct_eligibility_opcode(instruction.opcode);
                         state[index]=0; return reject_eligibility(11,index);
                     }
                     break;
@@ -2201,6 +2202,7 @@ public:
                     if(!environment_owner_ || instruction_index>=layout.closure_indices.size() ||
                         layout.closure_indices[instruction_index]==SIZE_MAX ||
                         layout.closure_indices[instruction_index]>=program_owner_->closure_sites().size()){
+                        if(cost_profile_) cost_profile_->record_native_direct_eligibility_opcode(instruction.opcode);
                         state[index]=0; return reject_eligibility(11,index);
                     }
                     break;
@@ -2212,6 +2214,7 @@ public:
                     // site proof before the native entry can be selected.
                     if(!program_owner_->ensure_call_site(index,
                         static_cast<std::uint32_t>(instruction_index),error)){
+                        if(cost_profile_) cost_profile_->record_native_direct_eligibility_opcode(instruction.opcode);
                         state[index]=0; return reject_eligibility(11,index);
                     }
                     break;
@@ -2220,6 +2223,7 @@ public:
                     // machine ABI deliberately hands them back to checked
                     // execution, so do not admit a body whose proof crosses
                     // that boundary.
+                    if(cost_profile_) cost_profile_->record_native_direct_eligibility_opcode(instruction.opcode);
                     state[index]=0; return reject_eligibility(11,index);
                 default:
                     if(cost_profile_) cost_profile_->record_native_direct_eligibility_opcode(instruction.opcode);
