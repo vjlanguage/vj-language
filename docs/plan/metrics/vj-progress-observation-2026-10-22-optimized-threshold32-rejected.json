@@ -1,0 +1,20 @@
+{
+  "schema": "vj.progress-observation.v1",
+  "observationId": "optimized-threshold32-rejected-2026-10-22",
+  "workload": "Express-shaped HTTP and VJ Blog source/program/AOT service lanes",
+  "baselineRevision": "7be7d2032",
+  "experiment": {
+    "change": "optimized_promotion_threshold 48 -> 32",
+    "result": "rejected",
+    "designReason": "The existing tier contract requires a distinct sustained-work boundary after JIT publication; lowering the threshold collapses the observable JIT/optimized separation.",
+    "componentProduct": "failed",
+    "failure": "engine/cpp/tests/component_product_session_test.cpp:4476: requirement failed: work[lane==2?1:(lane==4?2:0)]>0",
+    "serviceCorrectness": "not used as acceptance because the product gate failed"
+  },
+  "decision": "Restore 48. Source/program optimized promotion must be improved through feedback accounting and asynchronous publication, not by collapsing tier thresholds.",
+  "evidence": {
+    "priorServiceEvidence": "docs/plan/evidence/tier-epoch-service-20261022T",
+    "nodeRatios": "unknown",
+    "confidenceInterval": "unknown"
+  }
+}
