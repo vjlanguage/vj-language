@@ -1,0 +1,62 @@
+{
+  "schema": "vj-progress-observation/v1",
+  "observedAt": "2026-10-22",
+  "priority": 5,
+  "status": "profiled-root-cause",
+  "producerSha256": "49b0c503f3096e52c516d38c82440244ef8784d6e0efa58e09a71b24d672947a",
+  "workload": "vjblog/api.vj public-read, two diagnostic rounds per lane and concurrency 1/4",
+  "evidence": {
+    "source": "docs/plan/evidence/p95-vj-profiled-phases-20261022T/metrics-summary.json",
+    "program": "docs/plan/evidence/startup-profile-program-20261022T/metrics-summary.json",
+    "aot": "docs/plan/evidence/startup-profile-aot-20261022T/metrics-summary.json"
+  },
+  "phaseMediansMs": {
+    "sourceColdConcurrency1": {
+      "timeToReady": 87.14,
+      "timeToFirstValidResponse": 95.71,
+      "cpp.package-discovery": 14.367,
+      "cpp.package-admission.total": 17.928,
+      "cpp.lowering.dependencies": 26.925,
+      "cpp.checked-program-lowering": 22.902,
+      "cpp.lowering.plan.instances": 8.038,
+      "cpp.initializers.begin": 19.0
+    },
+    "sourceColdConcurrency4": {
+      "timeToReady": 83.474,
+      "timeToFirstValidResponse": 91.088,
+      "cpp.package-discovery": 13.794,
+      "cpp.package-admission.total": 16.868,
+      "cpp.lowering.dependencies": 24.446,
+      "cpp.checked-program-lowering": 20.669,
+      "cpp.lowering.plan.instances": 6.78,
+      "cpp.initializers.begin": 19.0
+    },
+    "checkedArtifactConcurrency1": {
+      "timeToReady": 47.761,
+      "timeToFirstValidResponse": 55.390,
+      "sourceLoweringPhases": 0.0,
+      "cpp.initializers.begin": 19.0
+    },
+    "aotConcurrency1": {
+      "timeToReady": 67.212,
+      "timeToFirstValidResponse": 75.060,
+      "artifact.load": 51.895,
+      "artifact.complete-unit-decode": 36.575,
+      "artifact.complete-unit.optimized-publish": 15.477,
+      "artifact.optimized.publish-pass": 12.524,
+      "cpp.initializers.begin": 19.0
+    }
+  },
+  "rootCause": "source-cold startup is dominated by dependency lowering and checked-program lowering; checked artifact startup removes those phases, while AOT startup is dominated by complete-unit decode and artifact load",
+  "designDecision": "keep source-cold, checked-artifact, and AOT startup as separate products; optimize each owning phase without merging measurements or using cache hits as source-cold evidence",
+  "invariants": [
+    "startup phase boundaries remain observable and semantically ordered",
+    "initializers run exactly once before readiness",
+    "artifact identity and checked-program ownership remain authenticated",
+    "no startup optimization bypasses semantic validation or package admission"
+  ],
+  "nodeComparison": "not-run: complete replacement correctness gate is not established for this acquisition",
+  "implementationStatus": "profile complete; source lowering implementation change not yet made",
+  "acceptanceResult": "diagnostic root-cause evidence",
+  "remainingGap": "profile and optimize the owning dependency-lowering and checked-program-lowering paths, then rerun equivalent source-cold and artifact startup measurements"
+}
