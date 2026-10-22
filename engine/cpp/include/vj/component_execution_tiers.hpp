@@ -784,20 +784,21 @@ private:
     }
 
 public:
-    // Selection is refreshed at a durable checked cursor. Feedback is charged
-    // by the completed execution boundary, so selection itself is read-only.
+    // Each durable invocation contributes one entry sample. Completed work
+    // adds only full quanta below, so a short activation is not charged twice.
     bool promote_native_for_invocation(std::uint32_t function) const noexcept {
         if (!accepts_feedback(function)) return false;
+        const auto previous = record_feedback(function, 1);
         // A checked AOT catalog is already available. Hotness justifies new
         // compilation; it must not withhold code paid for at package build.
-        return ((aot_package_ && native_baseline()) ||
-                invocations_[function].load(std::memory_order_relaxed) > native_promotion_threshold) &&
+        return ((aot_package_ && native_baseline()) || previous >= native_promotion_threshold) &&
             native_for_progress(function);
     }
 
     // Includes completed checked/native work charged to this frame. Division
     // before addition keeps even UINT64_MAX inputs free from overflow.
-    void observe_execution(std::uint32_t function, std::uint64_t budget) const noexcept {
+    void observe_execution(std::uint32_t function, std::uint64_t budget,
+                           bool entry_already_sampled = false) const noexcept {
         if (!budget || !accepts_feedback(function) || !work_remainders_) return;
         auto& remainder = work_remainders_[function];
         auto previous = remainder.load(std::memory_order_relaxed);
@@ -807,10 +808,9 @@ public:
         } while (!remainder.compare_exchange_weak(previous, total % work_feedback_quantum,
                      std::memory_order_relaxed, std::memory_order_relaxed));
         const auto samples = budget / work_feedback_quantum + total / work_feedback_quantum;
-        // A completed activation is also a feedback unit when it is shorter
-        // than the instruction quantum. This single observer owns both cases,
-        // so native and checked boundaries cannot double-charge one activation.
-        (void)record_feedback(function, samples ? samples : 1);
+        if (samples) (void)record_feedback(function, samples);
+        else if (!entry_already_sampled) (void)record_feedback(function, 1);
+        else remainder.store(0, std::memory_order_relaxed);
     }
 
     // Backedge feedback is advisory optimization data only. The trace builder
@@ -835,13 +835,16 @@ public:
         }
     }
 
-    bool native_for_progress(std::uint32_t function) const noexcept {
+    bool native_for_progress(std::uint32_t function,
+                             bool allow_published_cold = false) const noexcept {
         if (!accepts_feedback(function)) return false;
         // The baseline is one immutable catalog for the checked program, not
         // a separately compiled artifact per function. Once that catalog is
         // published, a cold authenticated callee may execute through it; the
         // per-function threshold only decides when to schedule publication.
-        if (std::atomic_load_explicit(&native_baseline_, std::memory_order_acquire)) return true;
+        if (std::atomic_load_explicit(&native_baseline_, std::memory_order_acquire) &&
+            (aot_package_ || allow_published_cold ||
+             invocations_[function].load(std::memory_order_relaxed) > native_promotion_threshold)) return true;
         if (invocations_[function].load(std::memory_order_relaxed) <= native_promotion_threshold) return false;
         if (!std::atomic_load_explicit(&native_baseline_, std::memory_order_acquire))
             (void)schedule_native_baseline();

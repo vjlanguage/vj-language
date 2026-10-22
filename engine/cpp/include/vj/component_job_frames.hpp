@@ -2377,7 +2377,7 @@ public:
         // Use the same callee feedback owner as a rooted activation. A cold
         // ordinary callee first enters its checked frame; packaged AOT is
         // already available after initialization.
-        if (!tiers_owner_->native_for_progress(target)) return unsupported(6);
+        if (!tiers_owner_->native_for_progress(target,true)) return unsupported(6);
         if (tiers_owner_->jit_candidate(target)) (void)tiers_owner_->schedule_jit(target);
         (void)tiers_owner_->promote_trace_for_invocation(target);
         const bool use_optimized=tiers_owner_->promote_optimized_for_invocation(target);
@@ -2764,6 +2764,7 @@ public:
         // layout.  The checked operation table is owned by this cursor plan;
         // bind value access to that exact immutable frame owner.
         const auto& layout=*function.frame;std::optional<Boundary> output;const auto budget=quantum;
+        bool entry_feedback_sampled=false;
         if(!native_direct_eligibility_cache_ ||
             native_direct_eligibility_cache_->size()!=program_owner_->functions().size()) {
             error="execution eligibility table was not materialized at admission";
@@ -2773,6 +2774,7 @@ public:
             cursor.tier_decided = true;
             cursor.use_native = tiers_owner_ &&
                 tiers_owner_->promote_native_for_invocation(cursor.function);
+            entry_feedback_sampled = tiers_owner_ != nullptr;
         } else if (tiers_owner_ && !cursor.use_native) {
             // Resume the same words/flags/cursor at an existing scheduler
             // boundary. Borrowed callee eligibility does not gate this frame.
@@ -3332,7 +3334,7 @@ public:
                     // target object would turn a valid deferred call into a
                     // null-pointer failure.
                     if (published_site.dispatch_class == CheckedComponentProgram::DirectDispatchClass::Synchronous &&
-                        tiers_owner_ && tiers_owner_->native_for_progress(resolved_target) &&
+                        tiers_owner_ && tiers_owner_->native_for_progress(resolved_target,true) &&
                         native_direct_eligibility_cache_ && resolved_target < native_direct_eligibility_cache_->size()) {
                         auto& eligibility = (*native_direct_eligibility_cache_)[resolved_target];
                         // Checked execution consumes only an already-published
@@ -3403,7 +3405,7 @@ public:
             }
             output=Boundary{Action::Yield,cursor.instruction,{},budget,cursor.function};
         }); }catch(...){record.phase=Phase::Failed;throw;}
-        if(output && tiers_owner_)tiers_owner_->observe_execution(output->function,output->steps);
+        if(output && tiers_owner_)tiers_owner_->observe_execution(output->function,output->steps,entry_feedback_sampled);
         return output;
     }
 
