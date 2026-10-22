@@ -2078,6 +2078,8 @@ public:
                 const bool runtime_boundary_opcode =
                     instruction.opcode == VJ_CPP_OPCODE_PHI ||
                     instruction.opcode == VJ_CPP_OPCODE_CALL_HOST ||
+                    instruction.opcode == VJ_CPP_OPCODE_CALL_INDIRECT ||
+                    instruction.opcode == VJ_CPP_OPCODE_MAKE_CLOSURE ||
                     instruction.opcode == VJ_CPP_OPCODE_RECORD_PRIMITIVE ||
                     instruction.opcode == VJ_CPP_OPCODE_ARRAY_PRIMITIVE ||
                     instruction.opcode == VJ_CPP_OPCODE_STRING_CONSTANT ||
@@ -2162,6 +2164,17 @@ public:
                     if(!environment_owner_ || instruction_index>=layout.closure_indices.size() ||
                         layout.closure_indices[instruction_index]==SIZE_MAX ||
                         layout.closure_indices[instruction_index]>=program_owner_->closure_sites().size()){
+                        state[index]=0; return reject_eligibility(11,index);
+                    }
+                    break;
+                case VJ_CPP_OPCODE_CALL_INDIRECT:
+                    // The native indirect helper authenticates the call site,
+                    // resolves the callable identity, and preserves managed
+                    // or async scheduler boundaries on Unsupported/Handoff.
+                    // Admission therefore requires the same immutable call
+                    // site proof before the native entry can be selected.
+                    if(!program_owner_->ensure_call_site(index,
+                        static_cast<std::uint32_t>(instruction_index),error)){
                         state[index]=0; return reject_eligibility(11,index);
                     }
                     break;
