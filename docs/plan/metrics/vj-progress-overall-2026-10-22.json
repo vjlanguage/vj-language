@@ -18,9 +18,9 @@
       "id": 1,
       "name": "typed-slot to native baseline",
       "status": "partial",
-      "evidence": "Root cause fixed at the owning lazy call-site publication boundary: native eligibility previously read direct_sites.resolved_target before ensure_call_site materialized the authenticated row, causing valid CALL_DIRECT sites to reject as reason=11. The fix calls ensure_call_site(caller,instruction) before reading the resolved target, preserving the checked scheduler boundary and native fallback. Full component product tests and the ReleaseFast source correctness gate passed (40 Express and 94 Blog validated responses). Strict replay of the retained 97-request Blog API sequence passed 97/97 statuses in two post-fix rounds. On the same sequence, pre-fix measured checked instructions 11,699 and native instructions 292,651 with 69 reason=11/opcode12 eligibility rejects; post-fix measured checked 9,189 and native 296,596 with zero eligibility rejects. Checked work fell 21.5% and native work rose 1.35% in this matched runtime comparison. Response body/header/side-effect semantic replay and Node.js ratios remain separate acceptance work.",
+      "evidence": "Root cause fixed at the owning lazy call-site publication boundary: native eligibility previously read direct_sites.resolved_target before ensure_call_site materialized the authenticated row, causing valid CALL_DIRECT sites to reject as reason=11. The fix calls ensure_call_site(caller,instruction) before reading the resolved target, preserving the checked scheduler boundary and native fallback. Full component product tests and the ReleaseFast source correctness gate passed (40 Express and 94 Blog validated responses). Strict replay of the retained 97-request Blog API sequence passed 97/97 statuses in two post-fix rounds. On the same sequence, pre-fix measured checked instructions 11,699 and native instructions 292,651 with 69 reason=11/opcode12 eligibility rejects; post-fix measured checked 9,189 and native 296,596 with zero eligibility rejects. Checked work fell 21.5% and native work rose 1.35% in this matched runtime comparison. Response body/header/side-effect semantic replay now passes for all 94 retained validated responses and all 97 statuses/headers; Node.js ratios and cross-lane quantitative acceptance remain separate work.",
       "evidencePath": "docs/plan/evidence/ga-followup-exact-replay-20261022T-2/source/blog/api; docs/plan/evidence/ga-followup-exact-replay-20261022T-3/source/blog/api; docs/plan/evidence/ga-followup-exact-replay-20261022T-4/source/blog/api; docs/plan/evidence/ga-followup-callsite-lazy-publication-20261022T-1",
-      "nextRootCause": "define an authenticated response-equivalence projection for dynamic timestamps, runtime paths and issued tokens; preserve status, required headers, business payload fields and database side effects, then rerun 97-request replay",
+      "nextRootCause": "retain this zero-reject boundary across Express, migration and worker source/program lanes, then acquire current Node.js-equivalent rounds; VJ-only semantic replay is now closed",
       "measurement": {
         "workload": "VJ Blog blog/api source lane",
         "packageIdentity": "vjblog/api.vj",
@@ -63,9 +63,9 @@
         },
         "semanticReplay": {
           "requestCount": 97,
-          "statusValid": 94,
-          "bodyValid": 89,
-          "headersValid": 97,
+          "statusValid": "97/97",
+          "bodyValid": "94/94 validated responses",
+          "headersValid": "97/97",
           "sideEffects": {
             "integrity": true,
             "correctnessPostAbsent": true,
@@ -74,9 +74,15 @@
             "correctnessTagAbsent": true,
             "cancelledAbsent": true
           },
-          "acceptance": "rejected",
-          "evidence": "docs/plan/evidence/ga-followup-exact-replay-validated-20261022T-1/source/blog/api/replay.json",
-          "gap": "conservative body comparison still differs for startup and media responses; dynamic timestamps/runtime paths must be normalized without ignoring business fields"
+          "dynamicProjection": [
+            "timestamps",
+            "issued tokens",
+            "runtime root/url",
+            "media storage path and preview URL"
+          ],
+          "acceptance": "passed-vj-only",
+          "evidence": "docs/plan/evidence/ga-followup-exact-replay-validated-20261022T-2/source/blog/api/replay.json",
+          "remaining": "Node.js ratio and cross-lane quantitative acceptance remain unknown"
         }
       }
     },
@@ -153,7 +159,7 @@
     "full five-tier workload coverage and invalidation",
     "quantitative Node.js acceptance"
   ],
-  "lastUpdate": "2026-10-22T-semantic-replay-audit",
+  "lastUpdate": "2026-10-22T-semantic-replay-vj-only-passed",
   "latestVerification": {
     "status": "passed-scoped",
     "evidencePath": "docs/plan/evidence/ga-followup-callsite-lazy-publication-20261022T-1",
@@ -164,6 +170,9 @@
     "exactReplay": {
       "requests": 97,
       "statusMatches": 97,
+      "bodyValidatedResponses": 94,
+      "headers": 97,
+      "sideEffects": "passed",
       "rounds": 2
     },
     "nodeComparisons": "not run",
