@@ -1,0 +1,31 @@
+{
+  "schema": "vj.typegraph-hash-evidence.v1",
+  "producerSha256": "c44cc40651ce4531cba14e9b154215220c2832f42d60dac5f043439989c71288",
+  "change": "engine/cpp/include/vj/checked_type_graph.hpp",
+  "status": "passed-scoped",
+  "rootCause": "Source-cold checked type graph hash-consing used an ordered map for pointer-plus-nullability keys even though only lookup and insertion were required.",
+  "design": "Use unordered lookup with pointer/nullability equality; retain pending insertion order so assigned node IDs, roots, edges, aliases, and nullable distinctions remain unchanged.",
+  "verification": {
+    "componentProduct": "passed",
+    "releaseInstall": "passed",
+    "serviceCorrectness": "passed-scoped",
+    "lanes": {
+      "source": 134,
+      "program": 134,
+      "aot": 134
+    },
+    "inputStability": "verified",
+    "nodeComparisons": "not run"
+  },
+  "performance": {
+    "beforeSourceCold": "docs/plan/metrics/vj-progress-observation-2026-10-22-startup-phases.json",
+    "afterImprovement": "unknown",
+    "nodeRatios": "unknown"
+  },
+  "remaining": [
+    "full workload/error/input equivalence",
+    "active-query cancellation and shutdown races",
+    "full five-tier workload coverage and invalidation",
+    "quantitative Node.js acceptance"
+  ]
+}

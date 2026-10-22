@@ -45,9 +45,9 @@
       "id": 5,
       "name": "source-cold startup",
       "status": "partial",
-      "evidence": "phase profile attributes source-cold to dependency lowering and checked-program lowering; source inspection confirms the cost is in CheckedExecutionInstances::collect and admit_program_functions_mode/admit_cfg_function, with no duplicate semantic admission pass",
-      "evidencePath": "docs/plan/metrics/vj-progress-observation-2026-10-22-startup-phases.json",
-      "nextRootCause": "profile and optimize the owning per-declaration admission/type-transfer work; preserve one checked admission boundary and rerun current-producer source-cold/artifact cohorts"
+      "evidence": "Current source-cold owner optimization changed checked type-graph hash-consing from ordered lookup to unordered lookup while preserving insertion-based node IDs and graph semantics; component/release builds and source/program/AOT correctness passed. Quantified startup improvement is still unknown until a current-producer phase cohort is measured.",
+      "evidencePath": "docs/plan/evidence/ga-followup-typegraph-hash-20261022T-2/summary.json",
+      "nextRootCause": "rerun current-producer source-cold/artifact phase cohorts to quantify the type-graph change; keep improvement unknown until measured"
     },
     {
       "id": 6,
@@ -69,7 +69,7 @@
     "program": 134,
     "aot": 134,
     "inputStability": "verified",
-    "evidence": "docs/plan/evidence/ga-followup-nested-direct-20261022T"
+    "evidence": "docs/plan/evidence/ga-followup-typegraph-hash-20261022T-2"
   },
   "remainingGaps": [
     "full workload/error/input equivalence",
@@ -78,7 +78,7 @@
     "quantitative Node.js acceptance"
   ],
   "lastUpdate": "2026-10-22",
-  "latestVerification": "docs/plan/metrics/vj-progress-observation-2026-10-22-startup-phases.json",
+  "latestVerification": "docs/plan/evidence/ga-followup-typegraph-hash-20261022T-2/summary.json",
   "reportingContract": {
     "requiredOnEachChange": true,
     "countsMustMatchItems": true,

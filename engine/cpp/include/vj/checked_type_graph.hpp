@@ -247,11 +247,20 @@ public:
         using Key = std::pair<const Type*, bool>;
         Type unit_payload{};
         unit_payload.kind = TypeKind::TYPE_VOID;
-        const auto key_less = [](Key left, Key right) {
-            if (left.first != right.first) return std::less<const Type*>{}(left.first, right.first);
-            return left.second < right.second;
+        struct KeyHash {
+            std::size_t operator()(const Key& key) const noexcept {
+                const auto pointer = std::hash<const Type*>{}(key.first);
+                const auto nullable = std::hash<bool>{}(key.second);
+                return pointer ^ (nullable + static_cast<std::size_t>(0x9e3779b9) +
+                    (pointer << 6) + (pointer >> 2));
+            }
         };
-        std::map<Key, uint32_t, decltype(key_less)> ids(key_less);
+        struct KeyEqual {
+            bool operator()(const Key& left, const Key& right) const noexcept {
+                return left.first == right.first && left.second == right.second;
+            }
+        };
+        std::unordered_map<Key, uint32_t, KeyHash, KeyEqual> ids;
         std::unordered_map<const Type*, uint32_t> source_ids;
         std::vector<Key> pending;
         const auto intern_key = [&](Key key) -> std::optional<uint32_t> {
