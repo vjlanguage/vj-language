@@ -1,7 +1,7 @@
 {
   "schema": "vj.progress.overall.v2",
   "scope": "VJ GA follow-up optimization objective",
-  "producer": "9f314d2e",
+  "producer": "ee623f6b",
   "overallState": "incomplete-active",
   "quantifiedState": {
     "objectives": 7,
@@ -33,9 +33,9 @@
       "id": 3,
       "name": "trace specialization coverage",
       "status": "partial",
-      "evidence": "service coverage oracle passes with trace attempts=11843/instructions=36808, and a source long-loop fixture independently publishes trace for loopKernel and main with 1395 attempts and 21962035 completed trace instructions Latest ordinary worker evidence confirms trace attempts=0 because publishWorker::runLoop reached 124 rooted activations, below the trace threshold of 256; no trace-published event was emitted. This is a workload-duration boundary, not evidence for lowering the threshold.",
-      "evidencePath": "docs/plan/evidence/ga-followup-trace-loop-20261022T/summary.json",
-      "nextRootCause": "provide a bounded, ordinary sustained worker workload that crosses 256 runLoop activations, then verify trace build/publish/hit/deopt; do not use a selector or alter threshold"
+      "evidence": "service coverage oracle passes with trace attempts=11843/instructions=36808, and a source long-loop fixture independently publishes trace for loopKernel and main with 1395 attempts and 21962035 completed trace instructions Latest ordinary worker evidence confirms trace attempts=0 because publishWorker::runLoop reached 124 rooted activations, below the trace threshold of 256; no trace-published event was emitted. This is a workload-duration boundary, not evidence for lowering the threshold. A configurable bounded observation run on the ordinary 1000ms worker crossed the existing threshold without a selector: trace published for publishWorker::runLoop and publishWorker::runResult; worker totals were trace attempts 1,628, exits 1,628, completed instructions 278, with source correctness still 40 Express and 94 Blog.",
+      "evidencePath": "docs/plan/evidence/ga-followup-trace-worker-threshold-20261022T-1/source/blog/worker/tier-observations.json",
+      "nextRootCause": "migration and Express still need equivalent sustained ordinary workloads; worker trace cancellation/invalidation and measured steady-state benefit remain to be verified"
     },
     {
       "id": 4,
@@ -72,7 +72,7 @@
     "aot": 40,
     "blogPerLane": 94,
     "inputStability": "verified",
-    "evidence": "docs/plan/evidence/ga-followup-feedback-accounting-20261022T-6"
+    "evidence": "docs/plan/evidence/ga-followup-trace-worker-threshold-20261022T-1"
   },
   "remainingGaps": [
     "full workload/error/input equivalence",
@@ -81,7 +81,7 @@
     "quantitative Node.js acceptance"
   ],
   "lastUpdate": "2026-10-22",
-  "latestVerification": "docs/plan/evidence/ga-followup-feedback-accounting-20261022T-6/acceptance.json",
+  "latestVerification": "docs/plan/evidence/ga-followup-trace-worker-threshold-20261022T-1/acceptance.json",
   "reportingContract": {
     "requiredOnEachChange": true,
     "countsMustMatchItems": true,
