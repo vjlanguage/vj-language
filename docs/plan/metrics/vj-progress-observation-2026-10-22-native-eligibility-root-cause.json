@@ -1,0 +1,37 @@
+{
+  "schema": "vj-progress-observation/v1",
+  "observedAt": "2026-10-22",
+  "evidence": "docs/plan/evidence/threshold48-phase-timer-service-20261022T/source/express/cost.json",
+  "workload": "Express-shaped HTTP source lane",
+  "producerSha256": "e7fe3e555279c9899f8287f49bc63138891ac119410fda9409a782d02d209996",
+  "observed": {
+    "nativeDirectCalls": 383,
+    "nativeDirectCompletions": 160,
+    "nativeDirectFallbacks": 0,
+    "nativeIndirectFallbacks": 0,
+    "nativeHandoffs": 0,
+    "eligibilityRejects": {
+      "reason13": 1,
+      "reason14": 4
+    },
+    "eligibilityOpcodes": {
+      "23_RECORD_PRIMITIVE": 1,
+      "24_ARRAY_PRIMITIVE": 2
+    },
+    "rejectedTargets": {
+      "reason13": [
+        59
+      ],
+      "reason14": [
+        20,
+        44,
+        67,
+        73
+      ]
+    }
+  },
+  "rootCause": "Remaining direct eligibility rejections are reference-bearing aggregate primitive operations (record/array), not scalar or bounded-allocation operations. The current borrowed ABI cannot publish those references without crossing the root/ownership boundary.",
+  "decision": "Do not widen eligibility until a checked reference-publication proof and GC/root invariant exist; current scalar and bounded-allocation baseline remains enabled with checked fallback.",
+  "status": "no-safe-expansion-yet",
+  "nodeRatio": "unknown"
+}
