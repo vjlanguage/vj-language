@@ -45,9 +45,9 @@
       "id": 5,
       "name": "source-cold startup",
       "status": "partial",
-      "evidence": "phase attribution and three-round source samples exist; direct profile shows 19 modules and 12.065ms semantic validation; detailed sampling attributes 3.070ms of the first 3 modules to type checking",
-      "evidencePath": "docs/plan/evidence/ga-followup-package-admission-profile-20261022T/summary.json",
-      "nextRootCause": "per-declaration type checking in source package admission; no duplicate semantic admission pass observed"
+      "evidence": "profiled phase evidence attributes source-cold startup to dependency lowering and checked-program lowering: package discovery 14.367ms, package admission 17.928ms, lowering dependencies 26.925ms, checked-program lowering 22.902ms; checked-artifact and AOT retain separate decode/load costs",
+      "evidencePath": "docs/plan/metrics/vj-progress-observation-2026-10-22-startup-phases.json",
+      "nextRootCause": "optimize dependency lowering and checked-program lowering at their owners, then rerun current-producer source-cold and artifact cohorts"
     },
     {
       "id": 6,
@@ -78,7 +78,7 @@
     "quantitative Node.js acceptance"
   ],
   "lastUpdate": "2026-10-22",
-  "latestVerification": "docs/plan/evidence/ga-followup-trace-loop-20261022T/summary.json",
+  "latestVerification": "docs/plan/metrics/vj-progress-observation-2026-10-22-startup-phases.json",
   "reportingContract": {
     "requiredOnEachChange": true,
     "countsMustMatchItems": true,
