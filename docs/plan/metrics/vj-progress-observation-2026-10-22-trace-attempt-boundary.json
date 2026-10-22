@@ -39,6 +39,10 @@
       "result": "passed"
     },
     {
+      "command": "clang++ -std=c++20 -O0 -Iengine/cpp/include -Iengine/include -Iinclude -Isrc -Ithird_party/vendor/asmjit -Iengine/cpp/tests engine/cpp/tests/component_cost_profile_test.cpp -o /tmp/vj-cost-profile-test && /tmp/vj-cost-profile-test",
+      "result": "passed"
+    },
+    {
       "command": "git diff --check",
       "result": "passed"
     }
