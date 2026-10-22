@@ -69,6 +69,14 @@ def main() -> None:
         f"import {{loadPackageEnv}} from '{(ROOT / 'vjblog/scripts/env-file.mjs').as_uri()}';loadPackageEnv(process.cwd());")
     assert json.loads(checked(["node", "--input-type=module", "-e", package_node],
                              dict(environment, VJ_ENV_FILE=str(fixture)))) == expected
+    manifest_probe = subprocess.run(
+        ["node", str(ROOT / "vjblog/scripts/artifact-manifest.mjs")],
+        cwd=ROOT / "vjblog",
+        env=dict(environment, VJ_ENV_FILE=str(fixture),
+                 VJBLOG_ARTIFACT_MANIFEST="from-shared-env.json"),
+        capture_output=True, text=True, timeout=60,
+    )
+    assert manifest_probe.returncode != 0 and "from-shared-env.json" in manifest_probe.stderr
     empty_override = dict(environment, ENV_CONTRACT_OVERRIDE="")
     assert json.loads(checked(["node", "--input-type=module", "-e", node, str(fixture)], empty_override)) == dict(EXPECTED, ENV_CONTRACT_OVERRIDE="")
     python = ("import os,json;print(json.dumps({k:v for k,v in os.environ.items()"

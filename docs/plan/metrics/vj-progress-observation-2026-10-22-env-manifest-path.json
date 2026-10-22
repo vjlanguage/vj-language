@@ -1,0 +1,43 @@
+{
+  "schema": "vj-progress-observation/v1",
+  "date": "2026-10-22",
+  "workItem": "shared-env-vjblog-artifact-manifest-path",
+  "status": "implemented-and-verified",
+  "rootCause": "VJBlog artifact-manifest.mjs read VJBLOG_* configuration directly without loading the package .env contract, so verify:artifacts had a different configuration boundary from start and migrate.",
+  "designDecision": "Load the existing shared package environment contract once at the artifact-manifest CLI entry before resolving VJBLOG_* paths. Preserve process environment precedence and do not log values.",
+  "invariants": [
+    "Explicit process environment values override .env defaults.",
+    "The artifact-manifest CLI, API launcher, migration launcher, Python launcher, and VJ entry use the same literal parser contract.",
+    "Manifest verification remains read-only and does not write secrets to evidence.",
+    "Missing or invalid manifest paths still fail before artifact acceptance."
+  ],
+  "changedFiles": [
+    "vjblog/scripts/artifact-manifest.mjs",
+    "scripts/checks/product/check_shared_env_file.py"
+  ],
+  "testCommands": [
+    {
+      "command": "python3 scripts/checks/product/check_shared_env_file.py zig-out/targets/aarch64-macos.11.0...15.6-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/macos-aarch64/bin/vj",
+      "result": "passed"
+    },
+    {
+      "command": "node --check vjblog/scripts/artifact-manifest.mjs",
+      "result": "passed"
+    },
+    {
+      "command": "python3 -m py_compile scripts/checks/product/check_shared_env_file.py",
+      "result": "passed"
+    }
+  ],
+  "producerSha256": null,
+  "workload": "VJBlog artifact manifest CLI and shared non-secret environment fixture",
+  "before": {
+    "artifactManifestEnvSource": "process environment only",
+    "nodeRatio": "unknown"
+  },
+  "after": {
+    "artifactManifestEnvSource": "shared .env contract plus process overrides",
+    "nodeRatio": "unknown"
+  },
+  "remainingGap": "Fresh producer and full Express-shaped, worker, and AOT service acquisition remain required for runtime performance measurements."
+}

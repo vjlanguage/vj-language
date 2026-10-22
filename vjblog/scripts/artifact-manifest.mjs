@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { loadPackageEnv } from "./env-file.mjs";
 
 export const ARTIFACT_MANIFEST_SCHEMA = 1;
 
@@ -75,6 +76,7 @@ export function verifyArtifactManifest({ packageRoot, manifestFile, apiBinary, m
 
 if (import.meta.main) {
   const packageRoot = resolve(import.meta.dirname, "..");
+  loadPackageEnv(packageRoot);
   const apiBinary = process.env.VJBLOG_API_BINARY?.trim() || resolve(packageRoot, ".vjbuild", "api");
   const migrationBinary = process.env.VJBLOG_MIGRATE_BINARY?.trim() || resolve(packageRoot, ".vjbuild", "migrate");
   const manifestFile = process.env.VJBLOG_ARTIFACT_MANIFEST?.trim() ||
