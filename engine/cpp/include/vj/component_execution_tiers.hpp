@@ -784,14 +784,14 @@ private:
     }
 
 public:
-    // Entry is sampled once; selection may be refreshed later at a durable
-    // checked cursor without replaying that entry or manufacturing hot calls.
+    // Selection is refreshed at a durable checked cursor. Feedback is charged
+    // by the completed execution boundary, so selection itself is read-only.
     bool promote_native_for_invocation(std::uint32_t function) const noexcept {
         if (!accepts_feedback(function)) return false;
-        const auto previous = record_feedback(function, 1);
         // A checked AOT catalog is already available. Hotness justifies new
         // compilation; it must not withhold code paid for at package build.
-        return ((aot_package_ && native_baseline()) || previous >= native_promotion_threshold) &&
+        return ((aot_package_ && native_baseline()) ||
+                invocations_[function].load(std::memory_order_relaxed) > native_promotion_threshold) &&
             native_for_progress(function);
     }
 
@@ -807,19 +807,10 @@ public:
         } while (!remainder.compare_exchange_weak(previous, total % work_feedback_quantum,
                      std::memory_order_relaxed, std::memory_order_relaxed));
         const auto samples = budget / work_feedback_quantum + total / work_feedback_quantum;
-        if (samples) (void)record_feedback(function, samples);
-    }
-
-    // Native resumptions that consume less than one work quantum still need a
-    // feedback sample. Larger activations are charged by observe_execution;
-    // keeping the units exclusive avoids accelerating promotion accidentally.
-    void observe_native_entry(std::uint32_t function, std::uint64_t budget) const noexcept {
-        if (!budget || budget >= work_feedback_quantum || !accepts_feedback(function)) return;
-        // The generic execution observer runs after the boundary and would
-        // otherwise carry this same short activation into a later quantum.
-        // Reset that carry when entry-based accounting charges the activation.
-        if (work_remainders_) work_remainders_[function].store(0, std::memory_order_relaxed);
-        (void)record_feedback(function, 1);
+        // A completed activation is also a feedback unit when it is shorter
+        // than the instruction quantum. This single observer owns both cases,
+        // so native and checked boundaries cannot double-charge one activation.
+        (void)record_feedback(function, samples ? samples : 1);
     }
 
     // Backedge feedback is advisory optimization data only. The trace builder

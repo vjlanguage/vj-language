@@ -3135,7 +3135,7 @@ public:
                     cursor.block=native_cursor.block;cursor.instruction=native_cursor.instruction;cursor.predecessor=native_cursor.predecessor;cursor.entered=native_cursor.entered!=0;
                     quantum=control.remaining;
                     if(!accepted){fail();return;}
-                    tiers_owner_->observe_native_entry(cursor.function,budget-control.remaining);
+                    tiers_owner_->observe_execution(cursor.function,budget-control.remaining);
                     if(control.exit==ComponentNativeExit::Continue){
                         // A synchronous indirect call pushed a managed child
                         // frame into this job. Let the scheduler re-enter the
