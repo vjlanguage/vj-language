@@ -26,6 +26,9 @@ class CheckedPackageBodyBindings final {
     std::vector<Symbol> symbols;
     std::vector<const Symbol*> bindings;
     std::vector<const ASTDecl*> declarations;
+    // Body ownership is authenticated once per admitted store so each body
+    // materialization can resolve its image in O(1) time.
+    std::vector<const vj::semantic::body_image::Image*> bodies_by_owner;
 public:
     ~CheckedPackageBodyBindings() = default;
     CheckedPackageBodyBindings(const CheckedPackageBodyBindings&) = delete;
@@ -60,10 +63,16 @@ inline std::shared_ptr<const CheckedTypedBody> materialize_checked_package_body(
         return fail("package body host symbol lacks authenticated compiler binding");
     const auto& declaration = store->catalogue.declarations[membership->second.value-1];
     const Image* image = nullptr;
-    for (const auto& candidate : store->catalogue.bodies) {
-        if (candidate.entry.owner != membership->second) continue;
-        if (image) return fail("package body repeats its checked declaration");
-        image = &candidate;
+    if (metadata_cache && membership->second.value < metadata_cache->bodies_by_owner.size()) {
+        image = metadata_cache->bodies_by_owner[membership->second.value];
+    } else {
+        // The first materialization builds the authenticated index below; use
+        // the original exact-owner scan only for that bootstrap call.
+        for (const auto& candidate : store->catalogue.bodies) {
+            if (candidate.entry.owner != membership->second) continue;
+            if (image) return fail("package body repeats its checked declaration");
+            image = &candidate;
+        }
     }
     if (!image || image->universe != store->catalogue.universe ||
         image->entry.kind != named_function || image->entry.signature != declaration.signature ||
@@ -90,6 +99,15 @@ inline std::shared_ptr<const CheckedTypedBody> materialize_checked_package_body(
         metadata->symbols.resize(metadata->rows.size());
         metadata->bindings.resize(metadata->rows.size());
         metadata->declarations.resize(store->catalogue.declarations.size());
+        metadata->bodies_by_owner.resize(store->catalogue.declarations.size() + 1);
+        for (const auto& candidate : store->catalogue.bodies) {
+            const auto owner = candidate.entry.owner.value;
+            if (candidate.entry.owner.empty() || owner >= metadata->bodies_by_owner.size())
+                return fail("package body image owner is outside its admitted declaration catalogue");
+            if (metadata->bodies_by_owner[owner])
+                return fail("package body repeats its checked declaration");
+            metadata->bodies_by_owner[owner] = &candidate;
+        }
         auto& declarations = metadata->declarations;
         for (const auto& [pointer, ref] : store->declarations) {
             if (!pointer || ref.empty() || ref.value > declarations.size())

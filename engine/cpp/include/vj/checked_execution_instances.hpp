@@ -187,6 +187,8 @@ public:
                 profile_.event(profile_.context, "cpp.lowering.instances.summary-scan-ms", summary_scan_elapsed_ms);
                 profile_.event(profile_.context, "cpp.lowering.instances.call-fact-retention-ms",
                     call_fact_retention_ms_);
+                profile_.event(profile_.context, "cpp.lowering.instances.typed-body-materialization-ms",
+                    typed_body_materialization_ms_);
             }
         }
         return true;
@@ -541,7 +543,10 @@ private:
                 if (!admitted) return false;
                 if (admitted->parameters().empty()) return true;
             }
+            const auto materialization_started = std::chrono::steady_clock::now();
             body = typed_body_for(&definition->declaration->as.func, error());
+            typed_body_materialization_ms_ += std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - materialization_started).count();
             if (!body) return false;
             ++summary_body_functions_;
         }
@@ -600,6 +605,7 @@ private:
     size_t summary_body_functions_ = 0;
     size_t checked_call_count_ = 0;
     double call_fact_retention_ms_ = 0.0;
+    double typed_body_materialization_ms_ = 0.0;
 
 public:
     [[nodiscard]] bool has_complete_body_product(const ASTFuncDecl* owner) const noexcept {

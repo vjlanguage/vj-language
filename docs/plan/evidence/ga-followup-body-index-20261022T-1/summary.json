@@ -1,0 +1,27 @@
+{
+  "schema": "vj.source-admission-body-index-attribution.v1",
+  "status": "verified-correctness-no-quantified-improvement",
+  "producerSha256": "32ad48d06c6af2bf57390f61f5c3fed11179254b9d1410f1418fcab23967aa09",
+  "workload": "VJ Blog API source lane, current coordinated service correctness acquisition",
+  "packageIdentity": "vj-component-cost/v5 plus current source package",
+  "evidence": "docs/plan/evidence/ga-followup-body-index-20261022T-1/source/blog/api/trace.jsonl",
+  "phaseMs": {
+    "cpp.package-admission.total": 184.969,
+    "cpp.lowering.instances.body-scan": 92.349,
+    "cpp.lowering.instances.typed-body-materialization-ms": 86.138,
+    "cpp.lowering.instances.summary-scan-ms": 2.041,
+    "cpp.lowering.instances.call-fact-retention-ms": 3.059,
+    "cpp.lowering.instances.definition-registration": 0.205,
+    "cpp.lowering.instances.intern": 2.239,
+    "cpp.lowering.instances.global-scan": 0.284
+  },
+  "counters": {
+    "summaryBodyFunctions": 266,
+    "checkedCallCount": 1893
+  },
+  "rootCause": "Authenticated body-owner indexing preserves correctness but does not materially change the matched single acquisition; typed-body materialization remains the dominant measured owner at 86.138 ms of 92.349 ms body-scan time.",
+  "designBoundary": "The body index is authenticated once per admitted store, rejects duplicate/out-of-range owners, and retains immutable CheckedTypedBody ownership, callable identity publication, generic instance interning, checked call signatures, and checked fallback.",
+  "beforeAfter": "Prior diagnostic cohort: package admission 186.075 ms, body-scan 94.876 ms, typed-body materialization not yet split. Current cohort: 184.969 ms, 92.349 ms, and 86.138 ms respectively; the single-round delta is not sufficient to claim improvement.",
+  "nodeComparisons": "not run",
+  "nextStep": "Attribute the remaining typed-body materialization cost into validation, reference resolution, and structure copying; only then implement the next owner-boundary optimization and rerun matched multi-round source-cold cohorts."
+}
