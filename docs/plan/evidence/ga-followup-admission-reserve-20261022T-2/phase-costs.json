@@ -1,0 +1,169 @@
+{
+  "schema": "vj.startup-cost-attribution.v1",
+  "scope": "current ReleaseFast VJ-only Blog API trace attribution",
+  "sourceEvidence": "/Users/linkworld01/lab/vj-v2/docs/plan/evidence/ga-followup-admission-reserve-20261022T-2",
+  "nodeComparisons": "not run",
+  "ratios": "unknown",
+  "performanceAcceptance": "unknown",
+  "lanes": {
+    "source": {
+      "trace": "/Users/linkworld01/lab/vj-v2/docs/plan/evidence/ga-followup-admission-reserve-20261022T-2/source/blog/api/trace.jsonl",
+      "attributedPhases": {
+        "cpp.package-discovery": {
+          "sumMs": 78.42,
+          "samples": 1
+        },
+        "cpp.package-admission.total": {
+          "sumMs": 188.528,
+          "samples": 1
+        },
+        "cpp.admission.initial": {
+          "sumMs": 17.888,
+          "samples": 1
+        },
+        "cpp.admission.functions": {
+          "sumMs": 4.491,
+          "samples": 1
+        },
+        "cpp.scheduler.advance": {
+          "sumMs": 935.91,
+          "samples": 738
+        },
+        "cpp.component-gc.collect.complete": {
+          "sumMs": 846.015,
+          "samples": 547
+        }
+      }
+    },
+    "program": {
+      "trace": "/Users/linkworld01/lab/vj-v2/docs/plan/evidence/ga-followup-admission-reserve-20261022T-2/program/blog/api/trace.jsonl",
+      "attributedPhases": {
+        "artifact.load": {
+          "sumMs": 455.016,
+          "samples": 1
+        },
+        "artifact.complete-unit-decode": {
+          "sumMs": 324.458,
+          "samples": 1
+        },
+        "artifact.complete-unit.catalog-decode": {
+          "sumMs": 56.45,
+          "samples": 1
+        },
+        "artifact.complete-unit.storage-link": {
+          "sumMs": 125.587,
+          "samples": 1
+        },
+        "artifact.complete-unit.optimized-publish": {
+          "sumMs": 0.001,
+          "samples": 1
+        },
+        "artifact.complete-unit.tables-reencode": {
+          "sumMs": 130.51,
+          "samples": 1
+        },
+        "artifact.complete-unit.tables-encode": {
+          "sumMs": 127.086,
+          "samples": 1
+        },
+        "artifact.complete-unit.tables-compare": {
+          "sumMs": 3.406,
+          "samples": 1
+        },
+        "cpp.admission.initial": {
+          "sumMs": 46.707,
+          "samples": 1
+        },
+        "cpp.admission.functions": {
+          "sumMs": 23.749,
+          "samples": 1
+        },
+        "cpp.scheduler.advance": {
+          "sumMs": 729.486,
+          "samples": 738
+        },
+        "cpp.component-gc.collect.complete": {
+          "sumMs": 830.657,
+          "samples": 536
+        }
+      }
+    },
+    "aot": {
+      "trace": "/Users/linkworld01/lab/vj-v2/docs/plan/evidence/ga-followup-admission-reserve-20261022T-2/aot/blog/api/trace.jsonl",
+      "attributedPhases": {
+        "artifact.load": {
+          "sumMs": 678.241,
+          "samples": 1
+        },
+        "artifact.complete-unit-decode": {
+          "sumMs": 519.164,
+          "samples": 1
+        },
+        "artifact.complete-unit.catalog-decode": {
+          "sumMs": 57.583,
+          "samples": 1
+        },
+        "artifact.complete-unit.storage-link": {
+          "sumMs": 126.484,
+          "samples": 1
+        },
+        "artifact.complete-unit.optimized-publish": {
+          "sumMs": 192.382,
+          "samples": 1
+        },
+        "artifact.complete-unit.tables-reencode": {
+          "sumMs": 131.716,
+          "samples": 1
+        },
+        "artifact.complete-unit.tables-encode": {
+          "sumMs": 128.946,
+          "samples": 1
+        },
+        "artifact.complete-unit.tables-compare": {
+          "sumMs": 2.753,
+          "samples": 1
+        },
+        "artifact.optimized.publish-pass": {
+          "sumMs": 149.241,
+          "samples": 1
+        },
+        "artifact.optimized.metadata-rebuild": {
+          "sumMs": 5.591,
+          "samples": 1
+        },
+        "artifact.optimized.baseline-republish": {
+          "sumMs": 35.456,
+          "samples": 1
+        },
+        "cpp.admission.initial": {
+          "sumMs": 136.143,
+          "samples": 3
+        },
+        "cpp.admission.forwarding-rewrite": {
+          "sumMs": 1.962,
+          "samples": 1
+        },
+        "cpp.admission.leaf-rewrite": {
+          "sumMs": 2.311,
+          "samples": 1
+        },
+        "cpp.admission.region-rewrite": {
+          "sumMs": 3.052,
+          "samples": 1
+        },
+        "cpp.admission.functions": {
+          "sumMs": 72.822,
+          "samples": 4
+        },
+        "cpp.scheduler.advance": {
+          "sumMs": 418.202,
+          "samples": 738
+        },
+        "cpp.component-gc.collect.complete": {
+          "sumMs": 869.984,
+          "samples": 546
+        }
+      }
+    }
+  }
+}

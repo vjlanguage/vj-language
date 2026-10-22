@@ -1,0 +1,29 @@
+{
+  "schema": "vj.source-admission-candidate-rejection.v1",
+  "status": "rejected-no-stable-improvement",
+  "candidate": "reserve checked execution admission hash tables before source interning",
+  "candidateProducerSha256": "6a80b76464bbeaa0de8cf6f726f687fc95ac488c39604b8a6d63eb25de851816",
+  "rootCauseHypothesis": "Repeated hash-table growth during source admission",
+  "beforeMs": {
+    "cpp.package-admission.total": [
+      186.075
+    ],
+    "cpp.package-discovery": [
+      76.275
+    ]
+  },
+  "candidateMs": {
+    "cpp.package-admission.total": [
+      193.617,
+      188.528
+    ],
+    "cpp.package-discovery": [
+      75.547,
+      78.42
+    ]
+  },
+  "decision": "reverted; no stable total-admission improvement was demonstrated and the candidate mean exceeded the baseline sample",
+  "semanticVerification": "candidate correctness passed-scoped for source/program/AOT, 134 validated responses per lane",
+  "nodeRatios": "unknown",
+  "nextRootCause": "obtain a matched multi-round source-cold cohort with phase confidence intervals before changing package admission; inspect allocation attribution rather than reserve blindly"
+}
