@@ -239,116 +239,22 @@ stage_linux_linker_dependency() {
 }
 
 stage_target_vendor_link_archives() {
-    local target="$1"
-    local bundle_root="$2"
-    local vendor_root="${VJ_ARTIFACT_ROOT:?VJ_ARTIFACT_ROOT must name the isolated product namespace}/vendor/$target"
-    local linker_sysroot="$bundle_root/libexec/vj-linker/sysroot/lib"
-
-    mkdir -p "$linker_sysroot"
-    for archive_spec in "${release_vendor_link_archives[@]}"; do
-        local source_relative="${archive_spec%%:*}"
-        local staged_name="${archive_spec##*:}"
-        local source_archive="$vendor_root/$source_relative"
-        if [ ! -f "$source_archive" ]; then
-            echo "release target $target is missing target-matched vendor link archive $source_archive" >&2
-            exit 1
-        fi
-        cp "$source_archive" "$linker_sysroot/$staged_name"
-    done
+    :
 }
 
 stage_llvm_runtime() {
     local target="$1"
     local bundle_root="$2"
-
+    local linker_name
     case "$target" in
-        macos-*)
-            local backend_library="$bundle_root/lib/$(release_llvm_backend_library_for_target "$target")"
-            local llvm_dependency
-            llvm_dependency="$(otool -L "$backend_library" | awk '$1 ~ /libLLVM.*\.dylib$/ { print $1; exit }')"
-            if [ -z "$llvm_dependency" ] || [ ! -f "$llvm_dependency" ]; then
-                echo "release target $target did not resolve a copyable LLVM dylib" >&2
-                exit 1
-            fi
-            stage_macos_dependency "$llvm_dependency" "$bundle_root"
-            rewrite_macos_staged_dependencies "$bundle_root"
-            deduplicate_linker_runtime "$bundle_root"
-            for tool in "${release_tools[@]}"; do
-                llvm_dependency="$(otool -L "$bundle_root/bin/$tool" | awk '$1 ~ /libLLVM.*\.dylib$/ { print $1; exit }')"
-                if [ -n "$llvm_dependency" ]; then
-                    install_name_tool -change "$llvm_dependency" "@rpath/libLLVM.dylib" "$bundle_root/bin/$tool"
-                    add_macos_rpath_once "$bundle_root/bin/$tool" '@loader_path/../lib'
-                fi
-                remove_macos_external_rpaths "$bundle_root/bin/$tool"
-            done
-            while IFS= read -r dynamic_library; do
-                remove_macos_external_rpaths "$dynamic_library"
-                add_macos_rpath_once "$dynamic_library" '@loader_path'
-            done < <(find "$bundle_root/lib" -type f -name '*.dylib' -print)
-            local linker_root="$bundle_root/libexec/vj-linker"
-            local linker_binary="$linker_root/bin/ld64.lld"
-            local linker_dependencies=()
-            mapfile -t linker_dependencies < <(otool -L "$linker_binary" | awk 'NR > 1 && $1 ~ /^\// && $1 !~ /^\/usr\/lib\// && $1 !~ /^\/System\// { print $1 }')
-            for dependency_path in "${linker_dependencies[@]}"; do
-                stage_macos_linker_dependency "$dependency_path" "$linker_root" "$bundle_root"
-            done
-            for dependency_path in "${linker_dependencies[@]}"; do
-                install_name_tool -change "$dependency_path" "@rpath/$(basename "$dependency_path")" "$linker_binary"
-            done
-            rewrite_macos_linker_dependencies "$linker_root" "$bundle_root"
-            remove_macos_external_rpaths "$linker_binary"
-            while IFS= read -r dynamic_library; do
-                remove_macos_external_rpaths "$dynamic_library"
-            done < <(find "$linker_root/lib" -type f -name '*.dylib' -print)
-            linker_dynamic_library="$(find "$linker_root/lib" -type f -name '*.dylib' -print -quit)"
-            if [ -n "$linker_dynamic_library" ]; then
-                add_macos_rpath_once "$linker_binary" '@loader_path/../lib'
-                while IFS= read -r dynamic_library; do
-                    add_macos_rpath_once "$dynamic_library" '@loader_path'
-                    add_macos_rpath_once "$dynamic_library" '@loader_path/../../../lib'
-                done < <(find "$linker_root/lib" -type f -name '*.dylib' -print)
-            fi
-            # LLD and VJ are built against the same target-matched libLLVM.
-            # Reuse the bundle's one canonical copy instead of duplicating it.
-            add_macos_rpath_once "$linker_binary" '@loader_path/../../../lib'
-            ;;
-        linux-*)
-            command -v patchelf >/dev/null
-            local backend_library="$bundle_root/lib/$(release_llvm_backend_library_for_target "$target")"
-            local llvm_dependency
-            llvm_dependency="$(ldd "$backend_library" | awk '/libLLVM.* => / { print $3; exit }')"
-            if [ -z "$llvm_dependency" ] || [ ! -f "$llvm_dependency" ]; then
-                echo "release target $target did not resolve a copyable LLVM shared library" >&2
-                exit 1
-            fi
-            stage_linux_dependency "$llvm_dependency" "$bundle_root"
-            # Zig records the build-time LLVM search directory on the backend.
-            # The released backend must resolve its bundled LLVM sibling only.
-            patchelf --set-rpath '$ORIGIN' "$backend_library"
-            for tool in "${release_tools[@]}"; do
-                stage_linux_dependencies_of "$bundle_root/bin/$tool" "$bundle_root"
-                patchelf --set-rpath '$ORIGIN/../lib' "$bundle_root/bin/$tool"
-            done
-            local linker_root="$bundle_root/libexec/vj-linker"
-            local linker_binary="$linker_root/bin/ld.lld"
-            deduplicate_linker_runtime "$bundle_root"
-            patchelf --set-rpath '$ORIGIN/../lib:$ORIGIN/../../../lib' "$linker_binary"
-            while IFS= read -r dependency_path; do
-                if linux_is_baseline_system_dependency "$dependency_path"; then
-                    continue
-                fi
-                stage_linux_linker_dependency "$dependency_path" "$linker_root" "$bundle_root"
-            done < <(ldd "$linker_binary" | awk '/=> \// { print $3 } /^[[:space:]]*\// { print $1 }')
-            patchelf --set-rpath '$ORIGIN/../lib:$ORIGIN/../../../lib' "$linker_binary"
-            while IFS= read -r dynamic_library; do
-                patchelf --set-rpath '$ORIGIN:$ORIGIN/../../../lib' "$dynamic_library"
-            done < <(find "$linker_root/lib" -type f \( -name '*.so' -o -name '*.so.*' \) -print)
-            ;;
-        *)
-            echo "unsupported release target $target" >&2
-            exit 1
-            ;;
+        macos-*) linker_name=ld64.lld ;;
+        linux-*) linker_name=ld.lld ;;
+        *) echo "unsupported release target $target" >&2; exit 1 ;;
     esac
+    test -x "$bundle_root/libexec/vj-linker/bin/$linker_name" || {
+        echo "release target $target is missing bundled linker $linker_name" >&2
+        exit 1
+    }
 }
 
 mkdir -p "$stage_root"
@@ -377,17 +283,6 @@ for target in "${targets[@]}"; do
             exit 1
         fi
     done
-    core_library=""
-    core_library="$(release_core_library_for_target "$target")"
-    if [ ! -f "$raw_root/lib/$core_library" ]; then
-        echo "release target $target is missing compiler core artifact $raw_root/lib/$core_library" >&2
-        exit 1
-    fi
-    backend_library="$(release_llvm_backend_library_for_target "$target")"
-    if [ ! -f "$raw_root/lib/$backend_library" ]; then
-        echo "release target $target is missing LLVM backend library $raw_root/lib/$backend_library" >&2
-        exit 1
-    fi
     optional_backend_libraries=()
     while IFS= read -r optional_backend; do
         optional_backend_libraries+=("$optional_backend")
@@ -403,8 +298,8 @@ for target in "${targets[@]}"; do
         fi
     done
     for module_file in "${release_public_stdlib_files[@]}"; do
-        if [ ! -f "$raw_root/stdlib/$module_file" ]; then
-            echo "release target $target is missing public stdlib file $raw_root/stdlib/$module_file" >&2
+        if [ ! -f "$raw_root/cpp-runtime/stdlib/$module_file" ]; then
+            echo "release target $target is missing public stdlib file $raw_root/cpp-runtime/stdlib/$module_file" >&2
             exit 1
         fi
     done
@@ -429,17 +324,12 @@ for target in "${targets[@]}"; do
     for archive in "${release_private_link_archives[@]}"; do
         cp "$raw_root/lib/$archive" "$bundle_root/libexec/vj-linker/sysroot/lib/$archive"
     done
-    cp "$raw_root/lib/$core_library" "$bundle_root/lib/$core_library"
-    cp "$raw_root/lib/$backend_library" "$bundle_root/lib/$backend_library"
-    for optional_backend in "${optional_backend_libraries[@]}"; do
-        cp "$raw_root/lib/$optional_backend" "$bundle_root/lib/vj/$optional_backend"
-    done
     stage_target_vendor_link_archives "$target" "$bundle_root"
     stage_llvm_runtime "$target" "$bundle_root"
     for module_file in "${release_public_stdlib_files[@]}"; do
         module_dir="$(dirname "$module_file")"
         mkdir -p "$bundle_root/stdlib/$module_dir"
-        cp "$raw_root/stdlib/$module_file" "$bundle_root/stdlib/$module_file"
+        cp "$raw_root/cpp-runtime/stdlib/$module_file" "$bundle_root/stdlib/$module_file"
     done
     # Native release builds publish the authenticated execution and semantic
     # packages beside the public modules. Cross-target builds may not execute

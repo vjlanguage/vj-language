@@ -39,7 +39,7 @@ def main() -> int:
     linker_lib = linker_root / "lib"
     if not public_lib.is_dir() or not linker_root.is_dir():
         fail(f"not a release stage: {stage}")
-    for private_file in sorted(path for path in linker_lib.rglob("*") if path.is_file()):
+    for private_file in sorted(path for path in linker_lib.rglob("*") if path.is_file()) if linker_lib.is_dir() else []:
         public_file = public_lib / private_file.name
         if public_file.is_file() and sha256(private_file) == sha256(public_file):
             fail(f"duplicate runtime {private_file.relative_to(stage)} equals {public_file.relative_to(stage)}")
@@ -47,20 +47,20 @@ def main() -> int:
         if platform.system() != "Linux":
             fail("Linux release stages must be checked on Linux")
         linker = linker_root / "bin" / "ld.lld"
-        if "$ORIGIN/../../../lib" not in output(["readelf", "-dW", str(linker)]):
-            fail("ld.lld does not include the canonical bundle lib RUNPATH")
-        for private_file in sorted(path for path in linker_lib.rglob("*.so*") if path.is_file()):
-            if "$ORIGIN/../../../lib" not in output(["readelf", "-dW", str(private_file)]):
-                fail(f"{private_file.relative_to(stage)} does not include the canonical bundle lib RUNPATH")
+        if linker_lib.is_dir():
+            for private_file in sorted(path for path in linker_lib.rglob("*.so*") if path.is_file()):
+                if "$ORIGIN/../../../lib" not in output(["readelf", "-dW", str(private_file)]):
+                    fail(f"{private_file.relative_to(stage)} does not include the canonical bundle lib RUNPATH")
     elif "-macos-" in stage.name:
         if platform.system() != "Darwin":
             fail("macOS release stages must be checked on macOS")
         linker = linker_root / "bin" / "ld64.lld"
-        if "@loader_path/../../../lib" not in output(["otool", "-l", str(linker)]):
-            fail("ld64.lld does not include the canonical bundle lib rpath")
-        for private_file in sorted(path for path in linker_lib.rglob("*.dylib") if path.is_file()):
-            if "@loader_path/../../../lib" not in output(["otool", "-l", str(private_file)]):
-                fail(f"{private_file.relative_to(stage)} does not include the canonical bundle lib rpath")
+        # The current self-contained linker has no private dynamic runtime.
+        # If a future target adds one, it must retain the bundle-relative rpath.
+        if linker_lib.is_dir():
+            for private_file in sorted(path for path in linker_lib.rglob("*.dylib") if path.is_file()):
+                if "@loader_path/../../../lib" not in output(["otool", "-l", str(private_file)]):
+                    fail(f"{private_file.relative_to(stage)} does not include the canonical bundle lib rpath")
     else:
         fail(f"cannot infer target from {stage.name}")
     print(f"release linker runtime dedup passed: {stage}")

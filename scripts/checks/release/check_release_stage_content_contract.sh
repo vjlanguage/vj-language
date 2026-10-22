@@ -39,23 +39,6 @@ for entry in "$stage_root"/bin/*; do
     esac
 done
 
-for library in "${release_static_libraries[@]}"; do
-    test -f "$stage_root/lib/$library" || fail "missing runtime library lib/$library"
-done
-if [ -f "$stage_root/lib/libvj_core.dylib" ]; then
-    :
-elif [ -f "$stage_root/lib/libvj_core.so" ]; then
-    :
-else
-    fail "missing shared core runtime library"
-fi
-if [ -f "$stage_root/lib/libvj_llvm_backend.dylib" ]; then
-    :
-elif [ -f "$stage_root/lib/libvj_llvm_backend.so" ]; then
-    :
-else
-    fail "missing LLVM native-codegen backend library"
-fi
 bundle_name="$(basename "$stage_root")"
 case "$bundle_name" in
     *-linux-x86_64) release_target="linux-x86_64" ;;
@@ -64,8 +47,6 @@ case "$bundle_name" in
     *-macos-aarch64) release_target="macos-aarch64" ;;
     *) fail "cannot determine platform from $bundle_name" ;;
 esac
-# The optional runtime modules are still formal package content. Their
-# activation remains lazy, but a stage without either one is incomplete.
 optional_backend_count=0
 for backend in $(release_optional_backend_libraries_for_target "$release_target"); do
     test -f "$stage_root/lib/vj/$backend" || fail "missing optional backend lib/vj/$backend"
@@ -79,7 +60,9 @@ for backend in $(release_optional_backend_libraries_for_target "$release_target"
     grep -F "  lib/vj/$backend" "$module_manifest" >/dev/null || \
         fail "optional module integrity manifest is missing lib/vj/$backend"
 done
-if command -v shasum >/dev/null; then
+if [ "$optional_backend_count" -eq 0 ]; then
+    test ! -s "$module_manifest" || fail "empty optional module set has non-empty integrity manifest"
+elif command -v shasum >/dev/null; then
     (cd "$stage_root" && shasum -a 256 -c MODULES.sha256 >/dev/null) || \
         fail "optional module integrity manifest verification failed"
 elif command -v sha256sum >/dev/null; then
@@ -119,6 +102,9 @@ for module_name in "${release_public_stdlib[@]}"; do
 done
 while IFS= read -r staged_file; do
     relative_file="${staged_file#"$stage_root/stdlib/"}"
+    case "$relative_file" in
+        stdlib.vjp|stdlib.vjsi) continue ;;
+    esac
     case " ${release_public_stdlib_files[*]} " in
         *" $relative_file "*) ;;
         *) fail "undeclared public stdlib file $relative_file" ;;
@@ -134,11 +120,6 @@ case "$bundle_name" in
     *) fail "cannot determine platform from $bundle_name" ;;
 esac
 test -x "$stage_root/libexec/vj-linker/bin/$linker_name" || fail "missing private linker $linker_name"
-for archive_spec in "${release_vendor_link_archives[@]}"; do
-    staged_name="${archive_spec##*:}"
-    test -f "$stage_root/libexec/vj-linker/sysroot/lib/$staged_name" || \
-        fail "missing private linker archive $staged_name"
-done
 
 if find "$stage_root" -type f \( -name zig -o -name zig.exe \) -print -quit | grep -q .; then
     fail "contains a Zig executable"

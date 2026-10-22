@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reject a release stage whose stable CLI tools bypass libvj_core."""
+"""Verify that the self-contained VJ CLI has only system dependencies."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import subprocess
 from pathlib import Path
 
 
-TOOLS = ("vj", "vjc", "vjbuild", "vjfmt", "vjdoc")
+TOOLS = ("vj",)
 FORBIDDEN = ("llvm", "vj-linker", "net_backend", "workflow", "debug", "profiler", "observability")
 LINUX_SYSTEM = {
     "libc.so.6",
@@ -42,13 +42,11 @@ def check_macos(tool: Path) -> None:
         dependency = line.strip().split(" ", 1)[0]
         if dependency:
             dependencies.append(dependency)
-    if "@rpath/libvj_core.dylib" not in dependencies:
-        fail(f"{tool.name} does not directly require @rpath/libvj_core.dylib")
     for dependency in dependencies:
         lowered = dependency.lower()
         if any(forbidden in lowered for forbidden in FORBIDDEN):
             fail(f"{tool.name} directly links forbidden module {dependency}")
-        if dependency == "@rpath/libvj_core.dylib" or dependency.startswith("/usr/lib/") or dependency.startswith("/System/Library/"):
+        if dependency.startswith("/usr/lib/") or dependency.startswith("/System/Library/"):
             continue
         fail(f"{tool.name} has undeclared non-system dependency {dependency}")
 
@@ -57,15 +55,11 @@ def check_linux(tool: Path) -> None:
     dynamic = command_output(["readelf", "-dW", str(tool)])
     required = re.findall(r"\(NEEDED\).*?\[([^]]+)\]", dynamic)
     runpaths = re.findall(r"\((?:RUNPATH|RPATH)\).*?\[([^]]+)\]", dynamic)
-    if "libvj_core.so" not in required:
-        fail(f"{tool.name} does not directly require libvj_core.so")
-    if "$ORIGIN/../lib" not in runpaths:
-        fail(f"{tool.name} does not use the required bundle-relative RUNPATH")
     for dependency in required:
         lowered = dependency.lower()
         if any(forbidden in lowered for forbidden in FORBIDDEN):
             fail(f"{tool.name} directly links forbidden module {dependency}")
-        if dependency == "libvj_core.so" or dependency in LINUX_SYSTEM:
+        if dependency in LINUX_SYSTEM:
             continue
         fail(f"{tool.name} has undeclared non-system dependency {dependency}")
 

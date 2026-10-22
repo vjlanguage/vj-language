@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Load the shipped network plugin against the staged shared VJ core."""
+"""Validate the unified staged runtime without a split plugin/core ABI."""
 
 from __future__ import annotations
 
-import ctypes
 from pathlib import Path
+import subprocess
 import sys
 
 
@@ -13,31 +13,25 @@ def main() -> int:
         print(f"usage: {sys.argv[0]} <release-stage-root>", file=sys.stderr)
         return 2
     root = Path(sys.argv[1]).resolve()
-    if sys.platform == "darwin":
-        core = root / "lib/libvj_core.dylib"
-        plugin = root / "lib/vj/libvj_network_backend.dylib"
-    else:
-        core = root / "lib/libvj_core.so"
-        plugin = root / "lib/vj/libvj_network_backend.so"
-    if not core.is_file() or not plugin.is_file():
-        print(f"missing staged plugin inputs: {core} {plugin}", file=sys.stderr)
+    vj = root / "bin/vj"
+    if not vj.is_file() or not vj.stat().st_mode & 0o111:
+        print(f"missing staged vj executable: {vj}", file=sys.stderr)
         return 1
-    mode = getattr(ctypes, "RTLD_NOW", 2) | getattr(ctypes, "RTLD_GLOBAL", 0x100)
-    ctypes.CDLL(str(core), mode=mode)
-    loaded = ctypes.CDLL(str(plugin), mode=getattr(ctypes, "RTLD_NOW", 2))
-    get_api = loaded.vj_network_backend_get_api
-    get_api.argtypes = [ctypes.c_uint32]
-    get_api.restype = ctypes.c_void_p
-    if not get_api(4):
-        print("network plugin returned a null ABI API pointer", file=sys.stderr)
+    if any(root.glob("lib/libvj_core.*")) or any(root.glob("lib/vj/libvj_network_backend.*")):
+        print("split core/network plugin artifacts must not be staged", file=sys.stderr)
         return 1
-    print(f"release stage plugin load passed: {plugin}")
+    probe = root / ".release-plugin-probe.vj"
+    probe.write_text("func main() -> int { return 0; }\n", encoding="utf-8")
+    try:
+        result = subprocess.run([str(vj), "run", str(probe)], capture_output=True, text=True)
+    finally:
+        probe.unlink(missing_ok=True)
+    if result.returncode != 0:
+        print(result.stderr, file=sys.stderr, end="")
+        return result.returncode
+    print(f"release unified runtime load passed: {vj}")
     return 0
 
 
 if __name__ == "__main__":
-    try:
-        raise SystemExit(main())
-    except OSError as error:
-        print(f"release stage plugin load failed: {error}", file=sys.stderr)
-        raise SystemExit(1)
+    raise SystemExit(main())

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Exercise vj run and native vj build from an extracted archive with no PATH.
+# Exercise vj run and checked-program build/run from an extracted archive with no PATH.
 
 set -euo pipefail
 
@@ -46,15 +46,6 @@ func main() -> int {
 }
 EOF
 
-cat > "$smoke_root/workflow-retry.vj" <<'EOF'
-func flaky() {}
-
-func release() {
-    retry max 3:
-        flaky
-}
-EOF
-
 (
     cd "$smoke_root"
     run_release_tool "$bundle_root/bin/vj" --version >/dev/null
@@ -65,21 +56,8 @@ EOF
     fi
     run_release_tool "$bundle_root/bin/vj" run app.vj >/dev/null
     run_release_tool "$bundle_root/bin/vj" build app.vj -o native-app >/dev/null
-    run_release_tool "$smoke_root/native-app" >/dev/null
-
-    workflow_database="$smoke_root/workflow.sqlite"
-    run_release_tool "$bundle_root/bin/vj" workflow "$workflow_database" 300 \
-        publish portable 1 >/dev/null
-    run_release_tool "$bundle_root/bin/vj" workflow "$workflow_database" 300 \
-        start portable-run portable 1 >/dev/null
-    run_release_tool "$bundle_root/bin/vj" workflow "$workflow_database" 300 \
-        observe portable-run >/dev/null
-    run_release_tool "$bundle_root/bin/vj" workflow "$workflow_database" 300 \
-        health >/dev/null
-    run_release_tool "$bundle_root/bin/vj" workflow "$workflow_database" 310 \
-        cancel portable-run >/dev/null
-    run_release_tool "$bundle_root/bin/vj" workflow "$workflow_database" 310 \
-        health >/dev/null
+    test -f native-app
+    run_release_tool "$bundle_root/bin/vj" run native-app >/dev/null
 
 )
 

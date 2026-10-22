@@ -94,20 +94,16 @@ archive, extracts that archive into a fresh directory, and then verifies:
 - dependency closure and relative loader paths
 - no build-machine dependency path
 - stable CLI version and command smoke tests
-- `vj run` and a native `vj build` plus execution with `PATH=/nonexistent`
+- `vj run` and a checked-program `vj build` plus execution through `vj run` with `PATH=/nonexistent`
 - Linux target architecture and `GLIBC_2.35` maximum symbol requirement
 - macOS code-signature validity; Developer ID authority in production mode
 
 ### Stable `vj` CLI contract
 
-- `bin/vj` remains the stable primary CLI after the shared-core split; `libvj_core` changes implementation ownership, not the user command surface.
-- Every extracted archive must preserve successful `vj --version`, `vj --help`, `vj run <program.vj>`, and `vj build <program.vj> -o <output>` behavior; an unknown command must still fail.
+- `bin/vj` is the sole stable primary CLI and owns the unified checked-program runtime.
+- Every extracted archive must preserve successful `vj --version`, `vj --help`, `vj run <program.vj>`, and `vj build <program.vj> -o <output>` behavior. The build output is a checked `VJCP` program package and is executed with `vj run <output>`; an unknown command must still fail.
 - Run `make check-release-vj-cli-contract` after editing `src/main.cpp`, the `vj` release wiring in `build.zig`, or portable CLI contract wording.
-- The durable local workflow control-plane entrypoint is
-  `vj workflow <state.sqlite> <now-unix-ms> <command>`; see
-  Durable Workflow Standalone (unavailable retained target: `workflow-standalone.md`). It uses the bundled
-  Orchestrator and SQLite/WAL state store without adding a separate public
-  release executable.
+- The GA archive gate covers the shipped `vj` command, ordinary source execution, and checked `VJCP` build/run. Workflow-control and optional network-plugin selectors are not part of this package contract; they must not be represented as shipped archive capabilities until they have a current unified-runtime implementation and dedicated evidence.
 
 The final package job only combines these already verified target stages. It
 does not rebuild, restage, or execute a macOS artifact on Linux.
@@ -156,37 +152,19 @@ candidate artifacts. The local assembly route does not satisfy signing or
 notarization by itself; production publication still requires the documented
 signing evidence.
 
-## macOS native-build boundary
+## Checked-program build boundary
 
-The portable bundle supports `vj run` without Xcode, Homebrew, global Zig, or
-global LLVM. `vj build` uses the target-matched bundled LLD and on macOS
-additionally needs an Apple macOS SDK because
-Apple system-library link stubs such as `libz.tbd` are SDK inputs rather than
-runtime files. VJ resolves this boundary in the following order:
+The portable bundle supports `vj run` and `vj build` without Xcode, Homebrew,
+global Zig, or global LLVM. `vj build <entry.vj> -o <output>` emits a portable
+checked `VJCP` package. It is loaded and executed with `vj run <output>`, so
+the release path has one runtime and one value/scheduler contract on every
+target. Zig remains a build-time dependency of VJ itself and is never included
+in a formal release archive.
 
-1. `VJ_MACOS_SDK_ROOT`, when it names an installed SDK.
-2. The standard Command Line Tools SDK location.
-3. The standard Xcode SDK location and `/usr/bin/xcrun` discovery.
-
-VJ never searches `PATH` for an SDK. If none is available, `vj build` fails
-before linking with an instruction to run `xcode-select --install`. Do not copy
-or redistribute Apple SDK content inside a VJ release archive. A future remote
-native-build service is the path for users who need native compilation with no
-local Apple SDK. When an SDK is found, VJ passes it as the native compile
-sysroot and adds its `usr/lib` stub-library directory explicitly for LLD's
-system-library resolution. Zig is used only to build VJ itself and is never
-included in a formal VJ release archive.
-
-## Linux native-build boundary
-
-The Linux bundle includes its target-matched LLD and a private link sysroot:
-CRT startup/end objects, static C++ and compiler runtimes, and the baseline
-`c`, `m`, `dl`, and `z` link inputs. `vj build` resolves those inputs only from
-the extracted bundle. `linux-x86_64` and `linux-aarch64` both target the
-`GLIBC_2.35` ABI baseline, verified against native Ubuntu 22.04 clean-runtime
-containers. A supported runtime at that baseline is still required to execute
-the generated program, but no compiler, linker, headers, or development
-packages are required to build it.
+Linux target stages still carry their documented ABI evidence, including the
+`GLIBC_2.35` baseline, while macOS stages carry their platform dependency and
+signature evidence. Those target checks qualify the shipped `vj` executable;
+they do not introduce a second native-program runtime.
 
 ## Publication rule
 

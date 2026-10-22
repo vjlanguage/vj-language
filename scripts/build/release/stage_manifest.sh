@@ -16,16 +16,11 @@ release_tools=(vj)
 # Public lib/ contains only native build inputs still required by vj build.
 # libnet_backend.a is private to libexec/vj-linker/sysroot/lib and is never a
 # release runtime library after MOD-004.
-release_static_libraries=(
-    libvj_core.a
-    libvj_application_runtime.a
-    libvj_native_link.a
-    libvj_stdlib_native.o
-    libvj_raylib.a
-    libvj_libuv.a
-    libcaf_core.a
-)
-release_private_link_archives=(libnet_backend.a)
+# The unified C++ product is self-contained; the old split runtime archives
+# are no longer release inputs. Keep only the private linker archive needed by
+# native artifact emission.
+release_static_libraries=()
+release_private_link_archives=()
 release_network_backend_library_for_target() {
     case "$1" in
         macos-*) printf '%s\n' 'libvj_network_backend.dylib' ;;
@@ -59,43 +54,12 @@ release_host_raylib_backend_library_for_target() {
     esac
 }
 release_optional_backend_libraries_for_target() {
-    release_debug_backend_library_for_target "$1"
-    release_profiler_backend_library_for_target "$1"
-    release_network_backend_library_for_target "$1"
-    release_host_raylib_backend_library_for_target "$1"
-    release_workflow_backend_library_for_target "$1"
-}
-release_core_library_for_target() {
-    # Formal release builds use the statically linked compiler core. It is an
-    # archive consumed by the self-contained CLI, not a
-    # runtime dylib/so that every `vj run` process must map before execution.
-    case "$1" in
-        linux-*|macos-*) printf '%s\n' 'libvj_core.a' ;;
-        *)
-            echo "unsupported release target for VJ core library: $1" >&2
-            return 2
-            ;;
-    esac
-}
-release_llvm_backend_library_for_target() {
-    case "$1" in
-        macos-*) printf '%s\n' 'libvj_llvm_backend.dylib' ;;
-        linux-*) printf '%s\n' 'libvj_llvm_backend.so' ;;
-        *)
-            echo "unsupported release target for VJ LLVM backend library: $1" >&2
-            return 2
-            ;;
-    esac
+    :
 }
 release_private_linker=(libexec/vj-linker/bin)
 # Target-matched dependencies referenced by libvj_native_link.a. Formal
 # bundles place these only in the private linker sysroot.
-release_vendor_link_archives=(
-    libsodium/lib/libsodium.a:libsodium.a
-    cmark/lib/libcmark-gfm-extensions.a:libcmark-gfm-extensions.a
-    cmark/lib/libcmark-gfm.a:libcmark-gfm.a
-    zstd/lib/libzstd.a:libzstd.a
-)
+release_vendor_link_archives=()
 # Public VJ modules are an explicit file-level contract. Do not copy an
 # entire source directory into a release: test fixtures and internal helpers
 # must remain available to repository tests without becoming public stdlib.

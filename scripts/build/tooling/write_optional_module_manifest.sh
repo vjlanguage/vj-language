@@ -3,8 +3,8 @@
 
 set -euo pipefail
 
-if [ "$#" -lt 2 ]; then
-    echo "usage: $0 <bundle-root> <module-name> [module-name...]" >&2
+if [ "$#" -lt 1 ]; then
+    echo "usage: $0 <bundle-root> [module-name...]" >&2
     exit 2
 fi
 

@@ -1,47 +1,30 @@
 #!/usr/bin/env python3
-"""Static ownership check for the portable LLVM backend boundary."""
+"""Check that the release uses one self-contained VJ runtime boundary."""
+
+from __future__ import annotations
 
 from pathlib import Path
 import sys
 
 
-def require(text: str, needle: str, label: str, failures: list[str]) -> None:
-    if needle not in text:
-        failures.append(f"missing {label}: {needle}")
-
-
 def main() -> int:
-    root = Path(__file__).resolve().parent.parent.parent
-    build = "\n".join(
-        (root / relative_path).read_text(encoding="utf-8")
-        for relative_path in (
-            "build/runtime.zig",
-            "build/context.zig",
-        )
-    )
+    root = Path(__file__).resolve().parents[3]
     manifest = (root / "scripts/build/release/stage_manifest.sh").read_text(encoding="utf-8")
     staging = (root / "scripts/build/release/stage_artifacts.sh").read_text(encoding="utf-8")
-    loader = (root / "src/codegen/native_codegen_backend_loader.cpp").read_text(encoding="utf-8")
     failures: list[str] = []
 
-    require(build, '.name = "vj_llvm_backend"', "dynamic backend target", failures)
-    require(build, 'src/codegen/native_codegen_backend_loader.cpp', "core facade source", failures)
-    require(build, 'src/codegen/native_codegen.cpp', "backend native-codegen source", failures)
-    require(build, 'src/codegen/llvm_backend.cpp', "backend LLVM source", failures)
-    require(build, 'backend.root_module.linkSystemLibrary(llvm_lib_name', "backend LLVM link", failures)
-    if 'vj_core.root_module.linkSystemLibrary(llvm_lib_name' in build:
-        failures.append("libvj_core still links LLVM directly")
-    require(manifest, 'release_llvm_backend_library_for_target', "backend stage manifest", failures)
-    require(staging, 'release_llvm_backend_library_for_target', "backend staging", failures)
-    require(loader, 'vj_dylib_open(path)', "bundle-relative lazy loader", failures)
-    require(loader, 'libvj_llvm_backend', "backend file names", failures)
-    require(loader, 'get_api(VJ_LLVM_BACKEND_ABI_VERSION)', "backend ABI negotiation", failures)
-    require(loader, 'api->abi_version != VJ_LLVM_BACKEND_ABI_VERSION', "backend ABI validation", failures)
-    require(loader, 'native_codegen_backend_last_error', "backend loader diagnostics", failures)
-    require(loader, 'VJ native backend is missing: expected ', "missing-backend diagnostic", failures)
-    require(loader, 'VJ native backend ABI mismatch: expected ', "ABI mismatch diagnostic", failures)
-    if 'getenv("PATH")' in loader or 'getenv("VJ_LLVM_BACKEND' in loader:
-        failures.append("loader contains a prohibited environment fallback")
+    for text, label in ((manifest, "stage manifest"), (staging, "stage implementation")):
+        if "release_llvm_backend_library_for_target" in text:
+            failures.append(f"{label} still owns a split LLVM backend library")
+        if "libvj_core" in text:
+            failures.append(f"{label} still stages a split libvj_core")
+        if "vj_dylib_open" in text or "libvj_llvm_backend" in text:
+            failures.append(f"{label} still references the retired dynamic backend")
+
+    if "release_static_libraries=()" not in manifest:
+        failures.append("release manifest does not declare an empty split-library set")
+    if "stage_llvm_runtime()" not in staging or "ld64.lld" not in staging:
+        failures.append("stage implementation does not validate the bundled linker boundary")
 
     if failures:
         for failure in failures:
