@@ -106,6 +106,7 @@ private:
             :program(owner),function(function_id),block(entry) {}
         std::uint32_t predecessor=UINT32_MAX,instruction=0;bool entered=false,returned=false;
         bool tier_decided=false,use_native=false,use_jit=false,use_optimized=false;
+        std::uint64_t tier_epoch=0;
         std::optional<Boundary> pending;
         bool allocation_retry=false;
         std::optional<Waiting> waiting;
@@ -2630,7 +2631,7 @@ public:
             cursor.tier_decided = true;
             cursor.use_native = tiers_owner_ &&
                 tiers_owner_->promote_native_for_invocation(cursor.function);
-        } else if (tiers_owner_) {
+        } else if (tiers_owner_ && !cursor.use_native) {
             // Resume the same words/flags/cursor at an existing scheduler
             // boundary. Borrowed callee eligibility does not gate this frame.
             cursor.use_native = tiers_owner_->native_for_progress(cursor.function);
@@ -2638,11 +2639,15 @@ public:
         if (tiers_owner_) {
             if (tiers_owner_->jit_candidate(cursor.function))
                 (void)tiers_owner_->schedule_jit(cursor.function);
-            cursor.use_optimized = cursor.use_native &&
-                tiers_owner_->has(ComponentExecutionTiers::Kind::NativeOptimized) &&
-                tiers_owner_->promote_optimized_for_invocation(cursor.function);
-            cursor.use_jit = cursor.use_native && !cursor.use_optimized &&
-                tiers_owner_->promote_jit_for_invocation(cursor.function);
+            const auto epoch = tiers_owner_->publication_epoch();
+            if (cursor.tier_epoch != epoch) {
+                cursor.use_optimized = cursor.use_native &&
+                    tiers_owner_->has(ComponentExecutionTiers::Kind::NativeOptimized) &&
+                    tiers_owner_->promote_optimized_for_invocation(cursor.function);
+                cursor.use_jit = cursor.use_native && !cursor.use_optimized &&
+                    tiers_owner_->promote_jit_for_invocation(cursor.function);
+                cursor.tier_epoch = epoch;
+            }
             (void)tiers_owner_->promote_trace_for_invocation(cursor.function);
         }
         if (cursor.use_native && tiers_owner_ && tiers_owner_->has(ComponentExecutionTiers::Kind::NativeBaseline)) {

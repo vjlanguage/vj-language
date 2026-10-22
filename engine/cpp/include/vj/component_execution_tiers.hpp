@@ -91,6 +91,9 @@ private:
     // promotion or publication. Lifetime and eligibility are separate
     // concerns, as in mature JIT epoch invalidation.
     mutable std::atomic<bool> retired_{false};
+    // Monotonic publication epoch used by resumable cursors to refresh tier
+    // selection only when an immutable artifact or generation state changes.
+    mutable std::atomic<std::uint64_t> publication_epoch_{1};
     mutable std::atomic<bool> traces_prepared_{false};
     static constexpr std::uint32_t max_background_jobs = 2;
     mutable std::atomic<std::uint32_t> background_jobs_{0};
@@ -200,6 +203,9 @@ private:
     }
 
 public:
+    std::uint64_t publication_epoch() const noexcept {
+        return publication_epoch_.load(std::memory_order_acquire);
+    }
     ComponentExecutionTiers(const ComponentExecutionTiers&) = delete;
     ComponentExecutionTiers& operator=(const ComponentExecutionTiers&) = delete;
     ~ComponentExecutionTiers() {
@@ -348,6 +354,7 @@ public:
                 report_function("cpp.component-tier.native-optimized-published", function);
             }
             jit_published_[function].store(true, std::memory_order_release);
+            publication_epoch_.fetch_add(1, std::memory_order_acq_rel);
             report("cpp.component-tier.jit-published");
             report_function("cpp.component-tier.jit-published", function);
         } catch (const std::exception& exception) {
@@ -402,6 +409,7 @@ public:
                             std::atomic_store_explicit(&native_optimized_, catalog,
                                                        std::memory_order_release);
                         jit_published_[function].store(true, std::memory_order_release);
+                        publication_epoch_.fetch_add(1, std::memory_order_acq_rel);
                         report("cpp.component-tier.jit-published");
                         report_function("cpp.component-tier.jit-published", function);
                     } else {
@@ -458,6 +466,7 @@ public:
                 error="trace version differs from its native catalog"; return false;
             }
             if (catalog->removed_scalar_loads(function) && !jit_published_[function].exchange(true,std::memory_order_acq_rel)) {
+                publication_epoch_.fetch_add(1, std::memory_order_acq_rel);
                 report("cpp.component-tier.jit-published");report_function("cpp.component-tier.jit-published",function);
             }
             std::atomic_store_explicit(&traces_[function], std::move(trace), std::memory_order_release);
@@ -491,6 +500,7 @@ public:
             }
             std::atomic_store_explicit(&native_baseline_, std::move(baseline),
                                        std::memory_order_release);
+            publication_epoch_.fetch_add(1, std::memory_order_acq_rel);
             report("cpp.component-tier.native-baseline-published");
             return true;
         } catch (const std::bad_alloc& exception) {
@@ -534,6 +544,7 @@ public:
                     if (baseline && !retired_.load(std::memory_order_acquire)) {
                         std::atomic_store_explicit(&native_baseline_, std::move(baseline),
                                                    std::memory_order_release);
+                        publication_epoch_.fetch_add(1, std::memory_order_acq_rel);
                         published = true;
                         const auto elapsed = std::chrono::duration<double, std::milli>(
                             std::chrono::steady_clock::now() - started).count();
@@ -607,10 +618,12 @@ public:
                     if (version && !retired_.load(std::memory_order_acquire) &&
                         catalog->publish_version(function,std::move(version))) {
                         if (catalog->removed_scalar_loads(function) && !jit_published_[function].exchange(true,std::memory_order_acq_rel)) {
+                            publication_epoch_.fetch_add(1, std::memory_order_acq_rel);
                             report("cpp.component-tier.jit-published");report_function("cpp.component-tier.jit-published",function);
                         }
                         std::atomic_store_explicit(&traces_[function], std::move(plan),
                                                    std::memory_order_release);
+                        publication_epoch_.fetch_add(1, std::memory_order_acq_rel);
                         report("cpp.component-tier.trace-published");
                         report_function("cpp.component-tier.trace-published", function);
                     }
@@ -669,6 +682,7 @@ public:
                 return false;
             }
             std::atomic_store_explicit(&native_optimized_, optimized, std::memory_order_release);
+            publication_epoch_.fetch_add(1, std::memory_order_acq_rel);
             report("cpp.component-tier.native-optimized-published");
             return true;
         } catch (const std::bad_alloc& exception) {
@@ -690,6 +704,7 @@ public:
     void retire() const noexcept {
         std::lock_guard publication_lock(publication_mutex_);
         retired_.store(true, std::memory_order_release);
+        publication_epoch_.fetch_add(1, std::memory_order_acq_rel);
         promotion_enabled_.store(false, std::memory_order_release);
         std::atomic_store_explicit(&native_baseline_,
                                    std::shared_ptr<const ComponentBaselineCode>{},
