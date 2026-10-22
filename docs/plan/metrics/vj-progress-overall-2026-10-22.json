@@ -1,0 +1,26 @@
+{
+  "schema": "vj.progress.overall.v2",
+  "scope": "VJ GA follow-up optimization objective",
+  "producer": "6643516d934a79cbf2e9f525d300b781d5ffb7d9de975d220aab6761089d6830",
+  "overallState": "incomplete-active",
+  "quantifiedState": {
+    "objectives": 7,
+    "complete": 3,
+    "partial": 4,
+    "unstarted": 0,
+    "hardAcceptanceComplete": false,
+    "nodeComparisons": "unknown"
+  },
+  "items": [
+    {"id": 1, "name": "typed-slot to native baseline", "status": "partial", "evidence": "native baseline and safe fallback pass; managed CALL_DIRECT remains intentionally checked", "nextRootCause": "expand only with cross-frame ABI proof"},
+    {"id": 2, "name": "source/program optimized promotion", "status": "complete", "evidence": "source/program/AOT coordinated tier correctness passed; optimized observations present"},
+    {"id": 3, "name": "trace specialization coverage", "status": "partial", "evidence": "trace attempts, completed instructions and exits now represented; workload coverage is uneven"},
+    {"id": 4, "name": "p95 latency and jitter", "status": "partial", "evidence": "VJ-only measurements exist; equivalent current Node ratios remain unknown"},
+    {"id": 5, "name": "source-cold startup", "status": "partial", "evidence": "phase attribution and three-round source samples exist", "nextRootCause": "package dependency admission 17.510ms in Blog API"},
+    {"id": 6, "name": "tier accounting model", "status": "complete", "evidence": "aggregate nativeTraceAttempts added and checked against function totals; oracle 19/19 passed"},
+    {"id": 7, "name": "unified .env contract", "status": "complete", "evidence": "Python, Node.js, C++/VJ source and artifact contract previously passed"}
+  ],
+  "latestCorrectness": {"status": "passed-scoped", "source": 134, "program": 134, "aot": 134, "inputStability": "verified", "evidence": "docs/plan/evidence/ga-followup-tier-accounting-20261022T"},
+  "remainingGaps": ["full workload/error/input equivalence", "active-query cancellation and shutdown races", "full five-tier workload coverage and invalidation", "quantitative Node.js acceptance"],
+  "lastUpdate": "2026-10-22"
+}
