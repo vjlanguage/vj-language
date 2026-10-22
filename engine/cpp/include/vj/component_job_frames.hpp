@@ -2275,6 +2275,16 @@ public:
                     // async activation, or returns Handoff at the exact
                     // cursor. The caller therefore does not need to inherit
                     // the callee's whole-body eligibility proof.
+                    // Materialize the immutable call-site row before reading
+                    // its resolved target.  Direct-site publication is lazy
+                    // on source/program lanes; inspecting the row first
+                    // would reject an authenticated site as reason=11 and
+                    // permanently keep that edge in checked execution.
+                    if (!program_owner_->ensure_call_site(index,
+                        static_cast<std::uint32_t>(instruction_index), error)) {
+                        if(cost_profile_) cost_profile_->record_native_direct_eligibility_opcode(instruction.opcode);
+                        state[index]=0; return reject_eligibility(11,index);
+                    }
                     if (instruction_index >= layout.direct_indices.size() ||
                         layout.direct_indices[instruction_index] == SIZE_MAX ||
                         layout.direct_indices[instruction_index] >= program_owner_->direct_sites().size()) {
