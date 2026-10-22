@@ -28,15 +28,15 @@ public:
     // A long-running checked activation may be cancelled before it reaches
     // another invocation.  With 4096-step feedback quanta, the computation
     // workload produces roughly fifty samples in one activation; publishing
-    // JIT at 32 preserves sustained-work evidence without requiring a second
-    // request to manufacture heat.
-    static constexpr std::uint32_t jit_promotion_threshold = 32;
+    // JIT at 16 preserves sustained-work evidence while allowing ordinary
+    // source/program requests to publish asynchronously.
+    static constexpr std::uint32_t jit_promotion_threshold = 16;
     // Keep the optimizing version behind a second sustained-work boundary;
     // the first JIT publication remains observable as its own tier.
     // Optimized code must require additional feedback after JIT admission;
     // keeping this above the JIT threshold preserves tier ordering while
     // promoting ordinary source/program paths earlier than the old value.
-    static constexpr std::uint32_t optimized_promotion_threshold = 48;
+    static constexpr std::uint32_t optimized_promotion_threshold = 32;
     static constexpr std::uint32_t trace_promotion_threshold = 256;
 
     enum class Kind : std::uint8_t {
