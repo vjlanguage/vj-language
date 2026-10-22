@@ -97,9 +97,9 @@
       "id": 3,
       "name": "trace specialization coverage",
       "status": "partial",
-      "evidence": "Service coverage oracle passes with trace attempts=11843/instructions=36808, and a source long-loop fixture independently publishes trace for loopKernel and main. The ordinary worker boundary was reproduced and fixed: a bounded 270-second observation on the current producer crossed the existing threshold without a selector and published trace for publishWorker::runLoop and publishWorker::runResult. Current worker totals are trace attempts=1716, exits=1716, completed trace instructions=366; runLoop has rooted baseline/JIT/optimized attempts 8/1365/225 and 1350 trace exits. Source correctness remained passed-scoped with 40 Express and 94 Blog validated responses, so the previous zero-trace result was a workload-duration observation gap, not a threshold change.",
-      "evidencePath": "docs/plan/evidence/ga-followup-trace-worker-current-20261022T-1/source/blog/worker/tier-observations.json",
-      "nextRootCause": "migration and Express still need equivalent sustained ordinary workloads; trace invalidation/deoptimization, cancellation/shutdown races, and measured steady-state benefit remain to be verified"
+      "evidence": "Service coverage oracle passes with trace attempts=11843/instructions=36808, and a source long-loop fixture independently publishes trace for loopKernel and main. The ordinary worker boundary was reproduced and fixed: a bounded 270-second observation on the current producer crossed the existing threshold without a selector and published trace for publishWorker::runLoop and publishWorker::runResult. Current worker totals are trace attempts=1716, exits=1716, completed trace instructions=366; runLoop has rooted baseline/JIT/optimized attempts 8/1365/225 and 1350 trace exits. Source correctness remained passed-scoped with 40 Express and 94 Blog validated responses, so the previous zero-trace result was a workload-duration observation gap, not a threshold change. A sustained ordinary Express route replay now validates 300/300 JSON responses and records trace attempts=1,895 with completed trace instructions=9,786; its cost profile reports nativeDirectEligibilityRejects={}, nativeDirectFallbacks=0 and nativeMachineRejects={}. The same current ReleaseFast source gate reports zero direct eligibility and machine rejects for Express, Blog API, worker and migration. Evidence: docs/plan/evidence/ga-followup-express-trace-sustained-20261022T-2.",
+      "evidencePath": "docs/plan/evidence/ga-followup-trace-worker-current-20261022T-1/source/blog/worker/tier-observations.json; docs/plan/evidence/ga-followup-express-trace-sustained-20261022T-2",
+      "nextRootCause": "migration still lacks an equivalent sustained ordinary workload; trace invalidation/deoptimization, cancellation/shutdown races and measured steady-state benefit remain open"
     },
     {
       "id": 4,
@@ -159,7 +159,7 @@
     "full five-tier workload coverage and invalidation",
     "quantitative Node.js acceptance"
   ],
-  "lastUpdate": "2026-10-22T-semantic-replay-vj-only-passed",
+  "lastUpdate": "2026-10-22T-express-trace-sustained",
   "latestVerification": {
     "status": "passed-scoped",
     "evidencePath": "docs/plan/evidence/ga-followup-callsite-lazy-publication-20261022T-1",
@@ -182,7 +182,14 @@
       "active-query cancellation and shutdown races",
       "full five-tier workload coverage and invalidation",
       "quantitative acceptance"
-    ]
+    ],
+    "expressTrace": {
+      "requests": 300,
+      "validResponses": 300,
+      "traceAttempts": 1895,
+      "traceCompletedInstructions": 9786,
+      "eligibilityRejects": 0
+    }
   },
   "reportingContract": {
     "requiredOnEachChange": true,
