@@ -3142,6 +3142,44 @@ public:
                     // authenticated async fact; dereferencing the optional
                     // target object would turn a valid deferred call into a
                     // null-pointer failure.
+                    if (published_site.dispatch_class == CheckedComponentProgram::DirectDispatchClass::Synchronous &&
+                        tiers_owner_ && tiers_owner_->native_for_progress(resolved_target) &&
+                        native_direct_eligibility_cache_ && resolved_target < native_direct_eligibility_cache_->size()) {
+                        auto& eligibility = (*native_direct_eligibility_cache_)[resolved_target];
+                        if (!eligibility) {
+                            std::string eligibility_error;
+                            eligibility = native_direct_call_eligible(resolved_target, eligibility_error) ? 1 : 2;
+                        }
+                        if (eligibility == 1) {
+                            const auto caller_function = cursor.function;
+                            const auto call_instruction = cursor.instruction;
+                            const auto native_call = run_native_machine_call(
+                                handle, call_instruction, resolved_target, quantum, error);
+                            if (native_call) {
+                                if (*native_call == ComponentNativeHelperStatus::Success) {
+                                    // finish_call committed the result and
+                                    // advanced the parent cursor. Resume the
+                                    // same checked activation without replaying
+                                    // the direct call.
+                                    output = Boundary{Action::Continue, call_instruction,
+                                        {}, budget - quantum, caller_function};
+                                    return;
+                                }
+                                if (*native_call == ComponentNativeHelperStatus::CallActivation) {
+                                    // The child retained the authenticated
+                                    // incoming edge but yielded before its
+                                    // return. Let the scheduler resume that
+                                    // deepest frame without replaying CALL_DIRECT.
+                                    output = Boundary{Action::Continue, call_instruction,
+                                        {}, budget - quantum, caller_function};
+                                    return;
+                                }
+                                fail();
+                                return;
+                            }
+                            error.clear();
+                        }
+                    }
                     stop(published_site.dispatch_class==CheckedComponentProgram::DirectDispatchClass::Asynchronous
                         ? Action::Effect : Action::ManagedCall,
                         op.result_type==VJ_CPP_SCALAR_VOID?std::nullopt:std::optional(op.result),
@@ -3161,7 +3199,7 @@ public:
             }
             output=Boundary{Action::Yield,cursor.instruction,{},budget,cursor.function};
         }); }catch(...){record.phase=Phase::Failed;throw;}
-        if(output && tiers_owner_)tiers_owner_->observe_execution(cursor.function,output->steps);
+        if(output && tiers_owner_)tiers_owner_->observe_execution(output->function,output->steps);
         return output;
     }
 
