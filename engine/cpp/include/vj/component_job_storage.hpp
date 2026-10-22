@@ -183,7 +183,8 @@ public:
     }
     bool pop(const Handle& handle){
         on_thread();if(borrow_depth_ || !matches(handle) || handle.slot_+1!=records_.size())return false;
-        records_.pop_back();return true;
+        records_.pop_back();
+        return true;
     }
     // The frame owner may retire the deepest record from inside an admitted
     // synchronous word borrow (a native call completes while its caller's
@@ -192,7 +193,16 @@ public:
     // storage and the borrow itself still controls its lifetime.
     bool pop_admitted(const Handle& handle){
         on_thread();if(!matches(handle) || handle.slot_+1!=records_.size())return false;
-        records_.pop_back();return true;
+        const auto segment = records_.back().segment;
+        const auto offset = records_.back().offset;
+        const auto words = records_.back().words;
+        records_.pop_back();
+        if (segment + 1 == segments_.size() && offset == 0 &&
+            words == segments_.back().capacity) {
+            retained_words_ -= segments_.back().capacity;
+            segments_.pop_back();
+        }
+        return true;
     }
     // The callback must not retain the span, suspend, collect or switch jobs.
     template<class F> void with_words(const Handle& handle,F&& use){

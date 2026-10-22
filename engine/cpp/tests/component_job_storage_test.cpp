@@ -76,6 +76,18 @@ int main(){
         assert(nested.retained_words()==nested_capacity);
     }
     assert(nested.pop(*parent));
+    ComponentJobStorage overflow(64,8);
+    auto overflow_parent=overflow.push(8);assert(overflow_parent);
+    const auto overflow_capacity=overflow.retained_words();
+    for(int i=0;i<128;++i){
+        overflow.with_words(*overflow_parent,[&](auto){
+            auto child=overflow.push_overflow(8);assert(child);
+            assert(overflow.retained_words()==overflow_capacity+8);
+            assert(overflow.pop_admitted(*child));
+        });
+        assert(overflow.retained_words()==overflow_capacity);
+    }
+    assert(overflow.pop(*overflow_parent));
     auto zero=stack.push(0);assert(zero);stack.with_words(*zero,[](auto words){assert(words.empty());});assert(stack.pop(*zero));
     ComponentJobStorage bounded(8,8,2);auto z1=bounded.push(0),z2=bounded.push(0);assert(z1&&z2&&!bounded.push(0));
     bool threw=false;try{stack.with_words(*zero,[](auto){});}catch(const std::logic_error&){threw=true;}assert(threw);
