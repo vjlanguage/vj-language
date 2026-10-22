@@ -166,16 +166,16 @@ public:
             }
         };
         const auto scalar_instruction = [&](const auto& op) {
-            if (!allowed(op.opcode) || !scalar(op.result, layout)) return false;
             switch (op.opcode) {
             case VJ_CPP_OPCODE_BOOL_CONSTANT:
             case VJ_CPP_OPCODE_INT_CONSTANT:
-                return true;
+                return allowed(op.opcode) && scalar(op.result, layout);
             case VJ_CPP_OPCODE_NEGATE_INT:
             case VJ_CPP_OPCODE_NOT_BOOL:
-                return scalar(op.left, layout);
+                return allowed(op.opcode) && scalar(op.result, layout) && scalar(op.left, layout);
             default:
-                return scalar(op.left, layout) && scalar(op.right, layout);
+                return allowed(op.opcode) && scalar(op.result, layout) &&
+                    scalar(op.left, layout) && scalar(op.right, layout);
             }
         };
         for (const auto& block : body.blocks) {
