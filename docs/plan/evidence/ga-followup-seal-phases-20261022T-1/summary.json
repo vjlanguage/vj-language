@@ -1,0 +1,21 @@
+{
+  "schema": "vj.source-cold-seal-phase-attribution.v1",
+  "status": "root-cause-attributed",
+  "producerSha256": "6630bdd391f46ce960070f376762860f32a4923057546044eceba9192b28f257",
+  "workload": "VJ Blog API source lane, coordinated service correctness acquisition",
+  "packageIdentity": "vj-component-cost/v5 plus current source package",
+  "evidence": "docs/plan/evidence/ga-followup-seal-phases-20261022T-1/source/blog/api/trace.jsonl",
+  "phaseMs": {
+    "cpp.package-admission.total": 184.685,
+    "cpp.lowering.instances.body-summary-seal-ms": 82.427,
+    "cpp.lowering.instances.seal-expression-order-ms": 13.545,
+    "cpp.lowering.instances.seal-structure-copy-ms": 11.65,
+    "cpp.lowering.instances.seal-fact-index-ms": 7.072,
+    "cpp.lowering.instances.seal-topology-finalize-ms": 22.373
+  },
+  "rootCause": "Within CheckedTypedBody::seal, topology finalization is the largest attributed subphase at 22.373 ms, followed by expression-order validation/indexing at 13.545 ms and structure copies at 11.650 ms. The current source path is semantic summary sealing, not decoded package materialization.",
+  "designBoundary": "Instrumentation observes existing checked-product stages only; no semantic or runtime boundary changed. Any optimization must preserve immutable checked topology, expression and statement identity, call facts, host effects, cancellation and checked fallback.",
+  "correctness": "passed-scoped for source/program/AOT; Express 40 and Blog 94 validated responses per lane; input stability verified",
+  "nodeComparisons": "not run",
+  "nextStep": "Optimize topology-finalization allocations/index lookups only after a matched before/after cohort; keep expression-order and structure-copy costs separate."
+}

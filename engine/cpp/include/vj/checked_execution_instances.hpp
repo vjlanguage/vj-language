@@ -197,6 +197,16 @@ public:
                     body_materialization_timing_.construction_ms);
                 profile_.event(profile_.context, "cpp.lowering.instances.body-summary-seal-ms",
                     body_summary_seal_ms_);
+                profile_.event(profile_.context, "cpp.lowering.instances.seal-expression-order-ms",
+                    body_seal_timing_.expression_order_ms);
+                profile_.event(profile_.context, "cpp.lowering.instances.seal-structure-copy-ms",
+                    body_seal_timing_.structure_copy_ms);
+                profile_.event(profile_.context, "cpp.lowering.instances.seal-statement-index-ms",
+                    body_seal_timing_.statement_index_ms);
+                profile_.event(profile_.context, "cpp.lowering.instances.seal-fact-index-ms",
+                    body_seal_timing_.fact_index_ms);
+                profile_.event(profile_.context, "cpp.lowering.instances.seal-topology-finalize-ms",
+                    body_seal_timing_.topology_finalize_ms);
             }
         }
         return true;
@@ -616,6 +626,7 @@ private:
     double typed_body_materialization_ms_ = 0.0;
     mutable CheckedBodyMaterializationTiming body_materialization_timing_{};
     mutable double body_summary_seal_ms_ = 0.0;
+    mutable CheckedBodySealTiming body_seal_timing_{};
 
 public:
     [[nodiscard]] bool has_complete_body_product(const ASTFuncDecl* owner) const noexcept {
@@ -668,7 +679,8 @@ public:
         }
         std::string typed_error;
         const auto seal_started = std::chrono::steady_clock::now();
-        auto typed = CheckedTypedBody::seal(owner, summary->second, summary->second.facts(), typed_error);
+        auto typed = CheckedTypedBody::seal(owner, summary->second, summary->second.facts(), typed_error,
+            nullptr, &body_seal_timing_);
         body_summary_seal_ms_ += std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - seal_started).count();
         if (!typed) {

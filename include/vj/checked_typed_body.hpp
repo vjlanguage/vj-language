@@ -7,11 +7,20 @@
 #include <unordered_set>
 #include <vector>
 #include <unordered_map>
+#include <chrono>
 
 // Immutable semantic body product. Source pointers are retained only as
 // provenance during the C++ migration; consumers must use the copied checked
 // fields and the sealed structural indexes instead of re-running semantic
 // discovery.
+struct CheckedBodySealTiming final {
+    double expression_order_ms = 0.0;
+    double structure_copy_ms = 0.0;
+    double statement_index_ms = 0.0;
+    double fact_index_ms = 0.0;
+    double topology_finalize_ms = 0.0;
+};
+
 struct CheckedTypedBody final {
     // Package materialization owns projected compiler symbol metadata here.
     // Types still borrow the retained loader/TypeContext generation.
@@ -103,7 +112,8 @@ struct CheckedTypedBody final {
         const ASTFuncDecl* owner,
         const CheckedBodySummary& summary,
         std::span<const CheckedBodyFact> facts,
-        std::string& error, const ASTDecl* initializer_owner = nullptr) {
+        std::string& error, const ASTDecl* initializer_owner = nullptr,
+        CheckedBodySealTiming* timing = nullptr) {
         error.clear();
         if ((owner == nullptr) == (initializer_owner == nullptr) ||
             summary.initializer_owner != initializer_owner || summary.statements.size() != summary.control_flow.size() ||
@@ -135,6 +145,7 @@ struct CheckedTypedBody final {
         auto result = std::make_shared<CheckedTypedBody>();
         result->owner = owner;
         result->initializer_owner = initializer_owner;
+        const auto expression_order_started = std::chrono::steady_clock::now();
         result->expression_order.reserve(summary.expression_order.size());
         result->expression_order_index.reserve(summary.expression_order.size());
         result->expression_structures.reserve(summary.expression_structures.size());
@@ -169,11 +180,16 @@ struct CheckedTypedBody final {
                 return {};
             }
         }
+        if (timing) timing->expression_order_ms += std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - expression_order_started).count();
         if (summary.expression_structure_index.size() != summary.expression_structures.size()) {
             error = "typed body seal requires a complete expression structure index";
             return {};
         }
+        const auto expression_structure_copy_started = std::chrono::steady_clock::now();
         result->expression_structures = summary.expression_structures;
+        if (timing) timing->structure_copy_ms += std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - expression_structure_copy_started).count();
         std::unordered_set<const ASTExpr*> expression_structure_set;
         expression_structure_set.reserve(result->expression_structures.size());
         for (std::size_t index = 0; index < result->expression_structures.size(); ++index) {
@@ -233,7 +249,10 @@ struct CheckedTypedBody final {
             result->function_entry = entry;
             result->function_entry.root_statement_index = root->second;
         }
+        const auto statement_structure_copy_started = std::chrono::steady_clock::now();
         result->statement_structures = summary.statement_structures;
+        if (timing) timing->structure_copy_ms += std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - statement_structure_copy_started).count();
         result->cleanup_regions.clear();
         std::unordered_set<const ASTStmt*> statement_structure_set;
         statement_structure_set.reserve(result->statement_structures.size());
@@ -295,6 +314,7 @@ struct CheckedTypedBody final {
                 return {};
             }
         }
+        const auto fact_index_started = std::chrono::steady_clock::now();
         for (const auto& fact : facts) {
             if (fact.owner == owner && fact.kind == CheckedBodyFact::Kind::Pattern && fact.pattern) {
                 if (!fact.checked_type) {
@@ -342,6 +362,8 @@ struct CheckedTypedBody final {
             result->expressions.push_back({fact.expression, fact.expression_kind, fact.checked_type,
                 fact.binding, fact.call_target, fact.call_signature});
         }
+        if (timing) timing->fact_index_ms += std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - fact_index_started).count();
         for (const auto& pattern : result->patterns) {
             if (pattern.variant_inner && !result->pattern_index.contains(pattern.variant_inner)) {
                 error = "typed body seal found a variant payload pattern outside the checked product";
@@ -385,6 +407,7 @@ struct CheckedTypedBody final {
             if (id > UINT32_MAX) { error = "typed body expression order exceeds index limits"; return {}; }
             result->expression_order_indices.push_back(static_cast<std::uint32_t>(id));
         }
+        const auto topology_finalize_started = std::chrono::steady_clock::now();
         for (auto& structure : result->expression_structures) {
             if (structure.kind == ASTExprType::EXPR_CALL && !structure.valid_call_instantiation()) {
                 error = "typed body seal found an incomplete checked call instantiation";
@@ -762,6 +785,8 @@ struct CheckedTypedBody final {
             result->discovery_lambdas.push_back({identity, structure.source_offset,
                 static_cast<std::uint32_t>(use->second)});
         }
+        if (timing) timing->topology_finalize_ms += std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - topology_finalize_started).count();
         return result;
     }
 
