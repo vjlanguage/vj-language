@@ -1,0 +1,25 @@
+{
+  "schema": "vj.tier-accounting-optimization.v1",
+  "status": "implemented-and-verified",
+  "rootCause": "The checker exposed instructions without naming whether they represented completed work, making cross-lane accounting ambiguous even though runtime counters were already completed-work counters.",
+  "designDecision": "Add completedInstructions as an explicit additive field equal to the validated instruction total; retain instructions for compatibility. Attempts, exits, fallback, promotion and deoptimization remain separate fields.",
+  "invariants": [
+    "completedInstructions == instructions for current runtime profiles",
+    "completedInstructions requires a corresponding acquisition attempt",
+    "trace exits <= trace attempts",
+    "direct terminal outcomes <= direct calls",
+    "deoptimization remains unknown unless explicitly emitted"
+  ],
+  "files": [
+    "scripts/checks/product/check_vj_service_correctness.py"
+  ],
+  "verification": {
+    "oracle": "python3 -m unittest tests/unit/test_service_correctness_oracle.py tests/unit/test_single_invocation_promotion_oracle.py",
+    "result": "28 tests passed",
+    "service": "docs/plan/evidence/tier-completed-instructions-schema-20261022T",
+    "resultScoped": "source/program/AOT Express 40/40 and Blog 94/94; input stability verified"
+  },
+  "performance": "not applicable; additive accounting schema only",
+  "nodeRatios": "unknown; no Node comparison run",
+  "remaining": "Runtime must eventually emit explicit deoptimization classification and broader five-tier equivalent workload evidence."
+}

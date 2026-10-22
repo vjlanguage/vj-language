@@ -180,10 +180,12 @@ def verify_tier_profile(profile: JSON, process_id: int) -> dict[str, JSON]:
         require(attempts == count(rooted_attempts.get(name)), "inconsistent rooted catalog attempt total")
         instructions = sum(function["rootedTierInstructions"][index] for function in observed_functions)
         tiers[name] = {"attempts": attempts, "instructions": instructions,
+                       "completedInstructions": instructions,
                        "status": "observed" if instructions else "not-observed"}
     tiers["borrowed"] = {"overlapsRootedBudget": True, "catalogs": {
         name: {"attempts": sum(function["borrowedTierAttempts"][index] for function in observed_functions),
-               "instructions": sum(function["borrowedTierInstructions"][index] for function in observed_functions)}
+               "instructions": sum(function["borrowedTierInstructions"][index] for function in observed_functions),
+               "completedInstructions": sum(function["borrowedTierInstructions"][index] for function in observed_functions)}
         for index, name in enumerate(catalog_names)}}
     trace = sum(function["nativeTraceInstructions"] for function in observed_functions)
     trace_attempts = sum(function["nativeTraceAttempts"] for function in observed_functions)
@@ -191,9 +193,11 @@ def verify_tier_profile(profile: JSON, process_id: int) -> dict[str, JSON]:
     require(trace == count(execution.get("nativeTraceCompletedInstructions")), "inconsistent trace instruction total")
     require(not trace or trace_attempts > 0, "trace work lacks an acquired entry")
     require(trace_exits <= trace_attempts, "trace exits exceed trace attempts")
-    tiers["trace"] = {"attempts": trace_attempts, "exits": trace_exits, "instructions": trace,
+    tiers["trace"] = {"attempts": trace_attempts, "exits": trace_exits,
+                       "instructions": trace, "completedInstructions": trace,
                        "status": "observed" if trace else "not-observed"}
     tiers["typedSlot"] = {"instructions": execution["checkedInstructions"],
+                           "completedInstructions": execution["checkedInstructions"],
                           "status": "observed" if execution["checkedInstructions"] else "not-observed"}
     tiers["accounting"] = accounting
     require(execution["checkedInstructions"] + execution["nativeInstructions"] > 0, "profile contains no actual work")
