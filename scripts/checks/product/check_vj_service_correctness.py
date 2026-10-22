@@ -762,6 +762,8 @@ def blog_contract(binary: Path, programs: dict[str, Path], directory: Path, lane
         due = {**post, "slug": "correctness-due", "status": "scheduled", "published_at": "2000-01-01 00:00:00"}
         client.expect("POST", "/api/v1/admin/posts", 201, lambda value: str(value["post"]["id"]).isdigit(), data=due, token=token,
                       effect=lambda: rows(database, "SELECT status FROM posts WHERE slug=?", (due["slug"],)) == [("scheduled",)])
+        feedback_wait_seconds = float(os.environ.get("VJBLOG_WORKER_FEEDBACK_WAIT_SECONDS", "20.2"))
+        require(feedback_wait_seconds >= 0, "worker feedback wait must be non-negative")
         with Process(directory / "worker", [str(binary), "run", str(programs["worker"])],
                      {**env, "VJBLOG_WORKER_INTERVAL_MS": "1000"},
                      diagnostic_tiers=diagnostic_tiers, coordinated_tiers=coordinated_tiers) as worker:
@@ -771,7 +773,12 @@ def blog_contract(binary: Path, programs: dict[str, Path], directory: Path, lane
                 time.sleep(0.02)
             # Keep the ordinary worker loop alive after the first publication
             # so checked feedback observes repeated no-op polling iterations.
-            time.sleep(20.2)
+            # The bounded duration is configurable for threshold-crossing
+            # evidence and exits early if the worker stops.
+            feedback_deadline = time.monotonic() + feedback_wait_seconds
+            while time.monotonic() < feedback_deadline:
+                require(worker.process.poll() is None, "worker stopped during feedback observation")
+                time.sleep(min(0.02, feedback_deadline - time.monotonic()))
             require(rows(database, "SELECT status FROM posts WHERE slug='scheduled-example'") == [("scheduled",)], "worker published future post")
             client.expect("GET", "/health", 200, healthy)
         blocked_write_contract(client, database, token)
