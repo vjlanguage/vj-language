@@ -33,9 +33,9 @@
       "id": 3,
       "name": "trace specialization coverage",
       "status": "partial",
-      "evidence": "service coverage oracle passes with trace attempts=11843/instructions=36808, and a source long-loop fixture independently publishes trace for loopKernel and main with 1395 attempts and 21962035 completed trace instructions",
+      "evidence": "service coverage oracle passes with trace attempts=11843/instructions=36808, and a source long-loop fixture independently publishes trace for loopKernel and main with 1395 attempts and 21962035 completed trace instructions Latest ordinary worker evidence confirms trace attempts=0 because publishWorker::runLoop reached 124 rooted activations, below the trace threshold of 256; no trace-published event was emitted. This is a workload-duration boundary, not evidence for lowering the threshold.",
       "evidencePath": "docs/plan/evidence/ga-followup-trace-loop-20261022T/summary.json",
-      "nextRootCause": "increase sustained hot-path coverage in real Express/migration/worker workloads; do not lower threshold without equivalent workload evidence"
+      "nextRootCause": "provide a bounded, ordinary sustained worker workload that crosses 256 runLoop activations, then verify trace build/publish/hit/deopt; do not use a selector or alter threshold"
     },
     {
       "id": 4,
