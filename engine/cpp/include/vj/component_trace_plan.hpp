@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vj/checked_component_program.hpp"
+#include "vj/component_string_contract.hpp"
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -142,6 +143,18 @@ public:
                 return source.local_slot < function_plan.shared_locals.size() &&
                     !function_plan.shared_locals[source.local_slot] &&
                     scalar_value(opcode == VJ_CPP_OPCODE_LOAD_LOCAL ? source.result : source.left);
+            }
+            // Pure string builtins are represented as CALL_HOST in the
+            // checked body, but their operation plan is an authenticated
+            // nonallocating string contract executed by the same native
+            // helper used by baseline code.  Admit them into a trace only
+            // when the contract proves no allocation or host effect; string
+            // operands remain rooted references owned by the checked frame.
+            if (opcode == VJ_CPP_OPCODE_CALL_HOST &&
+                operation.kind() == ComponentOperationPlan::Kind::String &&
+                operation.nonallocating() &&
+                ComponentStringContract::trace_safe_nonallocating(operation.string_identity())) {
+                return scalar_value(body.instructions[instruction].result);
             }
             return opcode != VJ_CPP_OPCODE_CALL_DIRECT &&
                 opcode != VJ_CPP_OPCODE_CALL_HOST &&

@@ -36,5 +36,27 @@ public:
             id == VJCompilerHostIdentity::StringHostTrim ||
             id == VJCompilerHostIdentity::StringHostIntegerToString;
     }
+    // Trace regions require a stricter contract than the checked baseline:
+    // the operation must return a scalar and publish no heap object. Keep
+    // this separate from baseline_safe(), whose bounded synchronous
+    // allocation is valid only with an admitted heap owner.
+    static bool trace_safe_nonallocating(VJCompilerHostIdentity id) noexcept {
+        using I = VJCompilerHostIdentity;
+        switch (id) {
+        case I::StringEqual:
+        case I::StringNotEqual:
+        case I::StringCompare:
+        case I::StringHostByteLength:
+        case I::StringHostScalarLength:
+        case I::StringHostContains:
+        case I::StringHostStartsWith:
+        case I::StringHostEndsWith:
+        case I::StringHostIndexOf:
+        case I::StringHostIndexOfFrom:
+            return true;
+        default:
+            return false;
+        }
+    }
 };
 } // namespace vj::engine::cpp
