@@ -211,6 +211,35 @@ private:
             }
         }
 
+        static ComponentNativeHelperStatus indirect(void* opaque,
+            std::uint32_t instruction) noexcept {
+            auto& context = *static_cast<NativeMachineContext*>(opaque);
+            if (!context.frames || !context.access || !context.error)
+                return ComponentNativeHelperStatus::Handoff;
+            try {
+                return context.frames->run_native_indirect_call(
+                    context.caller, instruction, *context.access, *context.error);
+            } catch (...) {
+                if (context.exception) *context.exception = std::current_exception();
+                return ComponentNativeHelperStatus::Exception;
+            }
+        }
+
+        static ComponentNativeHelperStatus closure(void* opaque,
+            std::uint32_t) noexcept {
+            auto& context = *static_cast<NativeMachineContext*>(opaque);
+            if (!context.frames || !context.error)
+                return ComponentNativeHelperStatus::Handoff;
+            try {
+                return context.frames->complete_closure_impl(context.caller, *context.error)
+                    ? ComponentNativeHelperStatus::Success
+                    : ComponentNativeHelperStatus::Handoff;
+            } catch (...) {
+                if (context.exception) *context.exception = std::current_exception();
+                return ComponentNativeHelperStatus::Exception;
+            }
+        }
+
         static ComponentNativeHelperStatus reference(void* opaque,
             std::uint32_t value,std::uint64_t word) noexcept {
             auto& context=*static_cast<NativeMachineContext*>(opaque);
@@ -2366,6 +2395,12 @@ public:
                 // scalar callees. The native callback below executes that
                 // callee with the same checked frame and remaining budget.
                 break;
+            case VJ_CPP_OPCODE_CALL_INDIRECT:
+            case VJ_CPP_OPCODE_MAKE_CLOSURE:
+                // These callbacks retain the checked root and preserve the
+                // scheduler boundary on Handoff/Activation. Their immutable
+                // call-site and capture proofs were established by admission.
+                break;
             default:
                 if (cost_profile_) {
                     cost_profile_->record_native_machine_reject(5);
@@ -2450,15 +2485,15 @@ public:
             const ComponentNativeFrame::PublishReference publish_reference = &NativeMachineContext::reference;
             const ComponentNativeFrame::SynchronousOperationBatch reject_operation_batch = [](void*,const ComponentOperationPlan*,std::uint64_t) noexcept { return ComponentNativeHelperStatus::Handoff; };
             const ComponentNativeFrame::DirectCall direct_call = &NativeMachineContext::direct;
-            const ComponentNativeFrame::IndirectCall reject_indirect = [](void*,std::uint32_t) noexcept { return ComponentNativeHelperStatus::Handoff; };
-            const ComponentNativeFrame::ClosureOperation reject_closure = [](void*,std::uint32_t) noexcept { return ComponentNativeHelperStatus::Handoff; };
+            const ComponentNativeFrame::IndirectCall indirect_call = &NativeMachineContext::indirect;
+            const ComponentNativeFrame::ClosureOperation closure_operation = &NativeMachineContext::closure;
             const ComponentNativeFrame::GlobalOperation reject_global = [](void*,std::uint32_t) noexcept { return ComponentNativeHelperStatus::Handoff; };
             ComponentNativeFrame frame{
                 words.data(),flags,words.data()+dimensions.component_words,
                 flags+dimensions.values,dimensions.component_words,dimensions.values,
                 &machine_context,publish_reference,&NativeMachineContext::parallel,&NativeMachineContext::synchronous,
-                reject_operation_batch,&NativeMachineContext::host,direct_call,reject_indirect,
-                reject_closure,reject_global};
+                reject_operation_batch,&NativeMachineContext::host,direct_call,indirect_call,
+                closure_operation,reject_global};
             if (cost_profile_) {
                 cost_profile_->record_borrowed_native_entry(selected_tier,target);
                 frame.trace_attempt=+[](void* raw) noexcept {
