@@ -810,6 +810,14 @@ public:
         if (samples) (void)record_feedback(function, samples);
     }
 
+    // Native resumptions that consume less than one work quantum still need a
+    // feedback sample. Larger activations are charged by observe_execution;
+    // keeping the units exclusive avoids accelerating promotion accidentally.
+    void observe_native_entry(std::uint32_t function, std::uint64_t budget) const noexcept {
+        if (!budget || budget >= work_feedback_quantum || !accepts_feedback(function)) return;
+        (void)record_feedback(function, 1);
+    }
+
     // Backedge feedback is advisory optimization data only. The trace builder
     // still proves the immutable checked region before publication, and every
     // failed or retired candidate falls back to checked execution.

@@ -769,6 +769,9 @@ def blog_contract(binary: Path, programs: dict[str, Path], directory: Path, lane
             while rows(database, "SELECT status FROM posts WHERE slug=?", (due["slug"],)) != [("published",)]:
                 require(worker.process.poll() is None and time.monotonic() < deadline, "worker failed to publish due post")
                 time.sleep(0.02)
+            # Keep the ordinary worker loop alive after the first publication
+            # so checked feedback observes repeated no-op polling iterations.
+            time.sleep(20.2)
             require(rows(database, "SELECT status FROM posts WHERE slug='scheduled-example'") == [("scheduled",)], "worker published future post")
             client.expect("GET", "/health", 200, healthy)
         blocked_write_contract(client, database, token)
