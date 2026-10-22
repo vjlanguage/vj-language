@@ -2,7 +2,7 @@
   "schema": "vj-progress-observation/v1",
   "date": "2026-10-22",
   "workItem": "x86-native-baseline-and-trace-completion-boundary",
-  "status": "implemented-awaiting-binary-verification",
+  "status": "implemented-validated-awaiting-service-reacquisition",
   "rootCause": "The x86 emitter already had checked local load/store and float-constant lowering, but safe_scalar_leaf rejected functions containing local operations or FLOAT_CONSTANT before emission. Trace versions also used the whole-function rejection path, and the post-run counter synthesized completed trace work after an incomplete handoff.",
   "designDecision": "Admit local operations only when the local slot is in the authenticated layout, is not shared, and both the local storage value and operation value are scalar; admit FLOAT_CONSTANT when its result is a one-word scalar. Trace versions may cross mixed-function neighbors only through planned regions; only the emitted region epilogue records completed trace instructions.",
   "invariants": [
@@ -23,7 +23,9 @@
       "cpp.component-baseline.eligibility.rejected.opcode-or-shape.fN",
       "cpp.component-baseline.eligibility.rejected.branch-value.fN"
     ],
-    "newly-admitted-opcodes": ["FLOAT_CONSTANT"],
+    "newly-admitted-opcodes": [
+      "FLOAT_CONSTANT"
+    ],
     "fallbackOwner": "checked cursor execution"
   },
   "validation": {
@@ -32,12 +34,13 @@
     "syntaxCommand": "clang++ -std=c++20 -fsyntax-only -Iengine/cpp/include -Iengine/include -Iinclude -Isrc -Ithird_party/vendor/asmjit engine/cpp/src/component_baseline_x86.cpp",
     "syntaxResult": "passed",
     "runtimeCommand": "scripts/maintenance/vj_build.sh test-component-gc",
-    "runtimeResult": "not-run; guarded build admission below the free-space watermark",
-    "existingRegressionCoverage": "native_scalar_handoff_preserves_global_commits and local-shape tests in component_product_session_test.cpp"
+    "runtimeResult": "passed: scripts/maintenance/vj_build.sh test-component-product (exit 0)",
+    "existingRegressionCoverage": "native_scalar_handoff_preserves_global_commits and local-shape tests in component_product_session_test.cpp",
+    "producerSha256": "cf04ba65f63c6a27cce2fa08fc3ae25d67a0ad5cb66579a739ae894b433ab32e"
   },
   "workload": "x86 Linux component native baseline",
   "packageIdentity": "checked component program generation",
-  "producerSha256": "unknown-no-new-binary-built",
+  "producerSha256": "cf04ba65f63c6a27cce2fa08fc3ae25d67a0ad5cb66579a739ae894b433ab32e",
   "before": {
     "typedSlotInstructions": 880090,
     "nativeBaselineInstructions": 20079,
@@ -48,5 +51,5 @@
     "nativeBaselineInstructions": "unknown-until-service-reacquisition",
     "nodeRatio": "unknown"
   },
-  "remainingGap": "Build and equivalent Express/Blog/worker/AOT service acquisition are required before claiming a measured improvement."
+  "remainingGap": "Equivalent Express/Blog/worker/AOT service acquisition is required before claiming a measured typed-slot/native improvement; Node ratios remain unknown."
 }
