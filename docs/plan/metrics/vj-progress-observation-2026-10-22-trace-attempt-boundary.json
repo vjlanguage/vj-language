@@ -1,0 +1,60 @@
+{
+  "schema": "vj-progress-observation/v1",
+  "date": "2026-10-22",
+  "workItem": "trace-attempt-completion-accounting",
+  "status": "implemented-source-validated",
+  "rootCause": "Per-function traceAttempts was incremented only by the completion callback, so partial trace entries that yielded, handed off, deoptimized, or failed a helper were invisible and the field did not mean an attempt.",
+  "designDecision": "Record an attempt at the immutable published trace-version entry boundary through the native frame callback. Keep completed instruction accounting in the emitted trace-region epilogue and do not charge incomplete regions as completed work.",
+  "invariants": [
+    "Only a published trace version can emit a trace attempt.",
+    "Trace attempts and completed trace instructions are independent counters.",
+    "A partial region remains checked fallback work and does not increment completed trace instructions.",
+    "The callback is diagnostic-only and cannot change tier selection, value ownership, roots, cancellation, or deoptimization behavior.",
+    "The same boundary is wired for AArch64 and x86 native implementations."
+  ],
+  "sourceFiles": [
+    "engine/cpp/include/vj/component_native_invocation.hpp",
+    "engine/cpp/include/vj/component_cost_profile.hpp",
+    "engine/cpp/include/vj/component_job_frames.hpp",
+    "engine/cpp/src/component_baseline_code.cpp",
+    "engine/cpp/src/component_baseline_x86.cpp",
+    "engine/cpp/tests/component_cost_profile_test.cpp",
+    "engine/cpp/tests/component_product_session_test.cpp"
+  ],
+  "tests": [
+    {
+      "command": "clang++ -std=c++20 -fsyntax-only -Iengine/cpp/include -Iengine/include -Iinclude -Isrc -Ithird_party/vendor/asmjit engine/cpp/src/component_baseline_code.cpp",
+      "result": "passed"
+    },
+    {
+      "command": "clang++ -std=c++20 -fsyntax-only -Iengine/cpp/include -Iengine/include -Iinclude -Isrc -Ithird_party/vendor/asmjit engine/cpp/src/component_baseline_x86.cpp",
+      "result": "passed"
+    },
+    {
+      "command": "printf '#include \"vj/component_job_frames.hpp\"\\n' | clang++ -std=c++20 -fsyntax-only -Iengine/cpp/include -Iengine/include -Iinclude -Isrc -Ithird_party/vendor/asmjit -x c++ -",
+      "result": "passed"
+    },
+    {
+      "command": "clang++ -std=c++20 -fsyntax-only -Iengine/cpp/include -Iengine/include -Iinclude -Isrc -Ithird_party/vendor/asmjit -Iengine/cpp/tests engine/cpp/tests/component_cost_profile_test.cpp",
+      "result": "passed"
+    },
+    {
+      "command": "git diff --check",
+      "result": "passed"
+    }
+  ],
+  "producerSha256": null,
+  "before": {
+    "traceAttemptsMeaning": "completion-only",
+    "traceInstructionsMeaning": "completed region instructions",
+    "runtimeMetrics": "unknown"
+  },
+  "after": {
+    "traceAttemptsMeaning": "published trace-version entries",
+    "traceInstructionsMeaning": "completed trace-region instructions",
+    "runtimeMetrics": "unknown"
+  },
+  "nodeRatio": "unknown",
+  "confidence": "high-for-counter-boundary-source-and-syntax-validation",
+  "remainingGap": "A fresh guarded producer build and equivalent service workload are required to quantify changed attempt/completion counts and performance impact."
+}
