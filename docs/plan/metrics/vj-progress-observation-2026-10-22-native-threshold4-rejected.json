@@ -1,0 +1,35 @@
+{
+  "schema": "vj.progress-observation.v1",
+  "observationId": "native-threshold4-rejected-2026-10-22",
+  "workload": "Express-shaped HTTP and VJ Blog source/program/AOT service lanes",
+  "baselineRevision": "7be7d2032",
+  "experiment": {
+    "change": "native_promotion_threshold 8 -> 4",
+    "result": "rejected",
+    "reason": "The maintained component product regression requires native_for_progress(4) to remain false; lowering the threshold violates the existing promotion contract.",
+    "serviceCorrectness": "passed-scoped",
+    "componentProduct": "failed",
+    "failure": "engine/cpp/tests/component_product_session_test.cpp:7594: requirement failed: !work_tiers->native_for_progress(4)"
+  },
+  "observedInstructionCounts": {
+    "source": {
+      "express": {"beforeTypedSlot": 3400, "afterTypedSlot": 2275, "beforeBaseline": 8049, "afterBaseline": 9174},
+      "blog/api": {"beforeTypedSlot": 63983, "afterTypedSlot": 45143, "beforeBaseline": 197095, "afterBaseline": 215566},
+      "blog/migration": {"beforeTypedSlot": 1324, "afterTypedSlot": 1190, "beforeBaseline": 714, "afterBaseline": 848},
+      "blog/worker": {"beforeTypedSlot": 682, "afterTypedSlot": 660, "beforeBaseline": 0, "afterBaseline": 22}
+    },
+    "program": {
+      "express": {"beforeTypedSlot": 3400, "afterTypedSlot": 2255, "beforeBaseline": 8077, "afterBaseline": 9197},
+      "blog/api": {"beforeTypedSlot": 63983, "afterTypedSlot": 45143, "beforeBaseline": 196801, "afterBaseline": 215424},
+      "blog/migration": {"beforeTypedSlot": 1324, "afterTypedSlot": 1190, "beforeBaseline": 714, "afterBaseline": 848},
+      "blog/worker": {"beforeTypedSlot": 682, "afterTypedSlot": 660, "beforeBaseline": 0, "afterBaseline": 22}
+    }
+  },
+  "evidence": {
+    "before": "docs/plan/evidence/tier-epoch-service-20261022T",
+    "experiment": "docs/plan/evidence/native-threshold4-service-20261022T-v2",
+    "nodeRatios": "unknown",
+    "confidenceInterval": "unknown"
+  },
+  "decision": "Do not retain threshold 4. Find a safe eligibility or emitter improvement that preserves the threshold contract and checked fallback."
+}
