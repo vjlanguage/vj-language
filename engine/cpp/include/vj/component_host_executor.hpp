@@ -91,44 +91,6 @@ class ComponentHostExecutor final : public ComponentInlineHost {
         std::shared_ptr<ConstructionRoots> roots)
         : program_(std::move(program)), heap_(std::move(heap)), references_(std::move(references)), roots_(std::move(roots)) {}
 public:
-    bool may_execute_inline(std::uint32_t module, std::uint32_t function) const noexcept override {
-        const auto identity = static_cast<VJCompilerHostIdentity>(function);
-        if (module == vj_fs_host_module)
-            return identity == VJCompilerHostIdentity::FsExists ||
-                identity == VJCompilerHostIdentity::FsIsFile ||
-                identity == VJCompilerHostIdentity::FsIsDirectory;
-        if (module == vj_clock_host_module)
-            return identity != VJCompilerHostIdentity::ClockSleep;
-        if (module == vj_string_host_module)
-            return ComponentStringContract::supports(identity) &&
-                (!ComponentStringContract::allocates(identity) ||
-                 ComponentStringContract::baseline_safe(identity));
-        if (module == vj_bytes_host_module)
-            return identity == VJCompilerHostIdentity::BytesLength ||
-                identity == VJCompilerHostIdentity::BytesStartsWith ||
-                identity == VJCompilerHostIdentity::BytesContains ||
-                identity == VJCompilerHostIdentity::BytesContainsAsciiIgnoreCase;
-        if (module == integer_runtime_module)
-            return function == static_cast<std::uint32_t>(IntegerOperation::Divide) ||
-                function == static_cast<std::uint32_t>(IntegerOperation::Remainder);
-        if (module == vj_crypto_host_module)
-            return identity == VJCompilerHostIdentity::CryptoVerifyEd25519 ||
-                identity == VJCompilerHostIdentity::CryptoUuid;
-        if (module == vj_json_host_module)
-            return identity == VJCompilerHostIdentity::JsonStringifyValue ||
-                identity == VJCompilerHostIdentity::JsonIsValid ||
-                identity == VJCompilerHostIdentity::JsonParseValue;
-        if (module == vj_http_host_module)
-            return identity == VJCompilerHostIdentity::HttpRateLimitConsume;
-        if (module == vj_db_host_module)
-            return identity == VJCompilerHostIdentity::DbQuery ||
-                identity == VJCompilerHostIdentity::DbQuerySync;
-        if (module == vj_url_host_module)
-            return identity == VJCompilerHostIdentity::UrlParseQueryPairs ||
-                identity == VJCompilerHostIdentity::UrlDecodePathSegment;
-        return module == vj_http_router_host_module &&
-            identity == VJCompilerHostIdentity::HttpRouteMatch;
-    }
     bool cancel_scope(const ComponentTaskStore::Scope& scope, std::string& error) override {
         error.clear();
         if (!idle(error)) return false;

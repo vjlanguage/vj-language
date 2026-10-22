@@ -2127,8 +2127,7 @@ public:
                     // native emitter hands the same cursor back to the
                     // scheduler. Without that owner, preserve the old
                     // eligibility rejection.
-                    if (!inline_host_ || !inline_host_->may_execute_inline(
-                            instruction.host_module_index, instruction.host_function_ordinal)) {
+                    if (!inline_host_) {
                         if(cost_profile_) cost_profile_->record_native_direct_eligibility_opcode(instruction.opcode);
                         state[index]=0; return reject_eligibility(13,index);
                     }

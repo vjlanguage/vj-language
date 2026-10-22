@@ -15,12 +15,6 @@ enum class ComponentInlineHostResult : unsigned { Unsupported, Completed, Failed
 class ComponentInlineHost {
 public:
     virtual ~ComponentInlineHost() = default;
-    // Static capability for native admission. A true result means the host
-    // owner has an authenticated inline implementation; runtime capacity or
-    // effect checks may still return Unsupported and hand the checked cursor
-    // back to the scheduler.
-    virtual bool may_execute_inline(std::uint32_t module,
-        std::uint32_t function) const noexcept { (void)module; (void)function; return false; }
     virtual ComponentInlineHostResult try_execute_inline(
         std::uint32_t function, const VjCppScalarCfgInstruction& instruction,
         const CheckedFunctionTables& body, ComponentValueAccess& frame,
