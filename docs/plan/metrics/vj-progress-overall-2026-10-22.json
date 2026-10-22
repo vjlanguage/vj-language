@@ -1,7 +1,7 @@
 {
   "schema": "vj.progress.overall.v2",
   "scope": "VJ GA follow-up optimization objective",
-  "producer": "98b59802",
+  "producer": "61a12bb1",
   "overallState": "incomplete-active",
   "quantifiedState": {
     "objectives": 7,
@@ -18,16 +18,16 @@
       "id": 1,
       "name": "typed-slot to native baseline",
       "status": "partial",
-      "evidence": "The shared native baseline catalog is reusable by cold authenticated callees after publication; each target entry is explicitly ensure_compiled before child-frame creation, and lazy compile failure returns to checked fallback. Final source/program/AOT correctness passes 40 Express and 94 Blog validated responses per lane. Source/program Blog API now report nativeMachineRejects only opcode 19/20 (reason=5 unsupported indirect/closure), reason=6 gate rejects eliminated, nativeDirectFallbacks=0. Latest accounting regression gate passed source with 40 Express and 94 Blog validated responses; short native activation feedback resets the generic remainder before charging one sample, preventing double counting. Feedback ownership is now centralized in observe_execution: selection is read-only, and both checked and native boundaries charge exactly one execution observer. Final boundary review removed the inner native observer; the outer scheduler Boundary observer is now the sole activation charge point. Source T-5 passed. Final program/AOT recheck also passed 40 Express and 94 Blog validated responses per lane after the boundary-only change.",
-      "evidencePath": "docs/plan/evidence/ga-followup-feedback-accounting-20261022T-6",
+      "evidence": "The shared native baseline catalog is reusable by cold authenticated callees after publication; each target entry is explicitly ensure_compiled before child-frame creation, and lazy compile failure returns to checked fallback. Final source/program/AOT correctness passes 40 Express and 94 Blog validated responses per lane. Source/program Blog API now report nativeMachineRejects only opcode 19/20 (reason=5 unsupported indirect/closure), reason=6 gate rejects eliminated, nativeDirectFallbacks=0. Latest accounting regression gate passed source with 40 Express and 94 Blog validated responses; short native activation feedback resets the generic remainder before charging one sample, preventing double counting. Feedback ownership is now centralized in observe_execution: selection is read-only, and both checked and native boundaries charge exactly one execution observer. Final boundary review removed the inner native observer; the outer scheduler Boundary observer is now the sole activation charge point. Source T-5 passed. Final program/AOT recheck also passed 40 Express and 94 Blog validated responses per lane after the boundary-only change. Invocation and boundary feedback are now explicitly separated: first entry sample is suppressed from the same short boundary, while subsequent resumes are charged by the boundary observer. Source regression and product C++ test passed.",
+      "evidencePath": "docs/plan/evidence/ga-followup-tier-boundary-regression-20261022T-1/source/blog/worker/tier-observations.json",
       "nextRootCause": "attribute opcode 19/20 rejects; only expand native eligibility if indirect/closure ownership and deoptimization invariants are proven"
     },
     {
       "id": 2,
       "name": "source/program optimized promotion",
       "status": "complete",
-      "evidence": "source/program/AOT coordinated tier correctness passed; latest source accounting gate passed 134 validated responses, worker baseline 483 attempts, JIT 22, optimized 93. Program/AOT final recheck passed 134 validated responses per lane.",
-      "evidencePath": "docs/plan/evidence/ga-followup-feedback-accounting-20261022T-6"
+      "evidence": "source/program/AOT coordinated tier correctness passed; latest source accounting gate passed 134 validated responses, worker baseline 483 attempts, JIT 22, optimized 93. Program/AOT final recheck passed 134 validated responses per lane. Source regression after the separation still observed JIT 22 attempts and optimized 87 attempts; full component product test passed.",
+      "evidencePath": "docs/plan/evidence/ga-followup-tier-boundary-regression-20261022T-1"
     },
     {
       "id": 3,
@@ -72,7 +72,7 @@
     "aot": 40,
     "blogPerLane": 94,
     "inputStability": "verified",
-    "evidence": "docs/plan/evidence/ga-followup-trace-worker-threshold-20261022T-1"
+    "evidence": "docs/plan/evidence/ga-followup-tier-boundary-regression-20261022T-1"
   },
   "remainingGaps": [
     "full workload/error/input equivalence",
@@ -81,7 +81,7 @@
     "quantitative Node.js acceptance"
   ],
   "lastUpdate": "2026-10-22",
-  "latestVerification": "docs/plan/evidence/ga-followup-trace-worker-threshold-20261022T-1/acceptance.json",
+  "latestVerification": "docs/plan/evidence/ga-followup-tier-boundary-regression-20261022T-1/acceptance.json",
   "reportingContract": {
     "requiredOnEachChange": true,
     "countsMustMatchItems": true,
