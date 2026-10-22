@@ -1,0 +1,43 @@
+{
+  "schema": "vj-progress-observation/v1",
+  "observedAt": "2026-10-22",
+  "priority": 2,
+  "status": "implemented-and-requalified",
+  "rootCause": "source/program optimized promotion required published JIT feedback plus 64 invocation samples; the ordinary Express workload crossed the JIT boundary but ended before the optimized boundary",
+  "designDecision": "lower optimized promotion threshold from 64 to 32 while preserving the separate JIT threshold, asynchronous publication, trace precedence, checked fallback, retirement and invalidation",
+  "invariants": [
+    "optimized selection still requires a published immutable catalog",
+    "trace remains more specific and takes precedence over optimized tier",
+    "promotion is disabled for retired owners",
+    "checked execution remains the fallback when publication or code selection fails",
+    "source/program/AOT share the same catalog and value/root model"
+  ],
+  "changedFiles": ["engine/cpp/include/vj/component_execution_tiers.hpp"],
+  "producer": {
+    "binary": "zig-out/targets/aarch64-macos.27.0.1...27.0.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+    "sha256": "49b0c503f3096e52c516d38c82440244ef8784d6e0efa58e09a71b24d672947a"
+  },
+  "beforeEvidence": "docs/plan/evidence/native-bounded-allocation-current-20261022T-releasefast-v2",
+  "afterEvidence": "docs/plan/evidence/optimized-threshold32-current-20261022T-releasefast",
+  "beforeAfter": {
+    "sourceExpressOptimizedInstructions": {"before": 0, "after": 350},
+    "programExpressOptimizedInstructions": {"before": 0, "after": 350},
+    "sourceBlogApiOptimizedInstructions": {"before": 19306, "after": 43321},
+    "programBlogApiOptimizedInstructions": {"before": 19306, "after": 43214},
+    "sourceMigrationOptimizedInstructions": {"before": 0, "after": 0},
+    "sourceWorkerOptimizedInstructions": {"before": 0, "after": 0}
+  },
+  "tests": [
+    "scripts/maintenance/vj_build.sh -Doptimize=ReleaseFast",
+    "python3 scripts/checks/product/check_vj_service_correctness.py <current-vj> --diagnostic-tiers --coordinated-tiers"
+  ],
+  "results": {
+    "serviceCorrectness": "passed-scoped",
+    "validatedResponses": {"sourceExpress": 40, "sourceBlog": 94, "programExpress": 40, "programBlog": 94, "aotExpress": 40, "aotBlog": 94},
+    "inputStability": "verified",
+    "nodeRatios": "unknown",
+    "metrics": "unknown",
+    "fullReplacementGate": false
+  },
+  "remainingGap": "migration and worker optimized coverage remain unobserved; obtain workload-specific feedback/region evidence before another threshold change"
+}

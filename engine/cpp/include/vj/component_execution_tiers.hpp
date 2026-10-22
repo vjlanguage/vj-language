@@ -33,7 +33,7 @@ public:
     static constexpr std::uint32_t jit_promotion_threshold = 32;
     // Keep the optimizing version behind a second sustained-work boundary;
     // the first JIT publication remains observable as its own tier.
-    static constexpr std::uint32_t optimized_promotion_threshold = 64;
+    static constexpr std::uint32_t optimized_promotion_threshold = 32;
     static constexpr std::uint32_t trace_promotion_threshold = 256;
     // A small bounded pre-admission window lets proven regions compile ahead
     // of the full trace threshold without turning every merely warm function
