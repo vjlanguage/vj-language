@@ -319,6 +319,18 @@ public:
             if (!catalog->publish_version(function,std::move(version))) {
                 error = "jit version differs from its native catalog"; return false;
             }
+            // The synchronous preparation path is another owner of the same
+            // feedback-driven promotion contract.  It must publish the
+            // immutable catalog as the ordinary optimized tier just like the
+            // asynchronous job path; otherwise source/program promotion
+            // would depend on which compiler entry point happened to win.
+            if (!aot_package_ &&
+                !std::atomic_load_explicit(&native_optimized_, std::memory_order_acquire)) {
+                std::atomic_store_explicit(&native_optimized_, catalog,
+                                           std::memory_order_release);
+                report("cpp.component-tier.native-optimized-published");
+                report_function("cpp.component-tier.native-optimized-published", function);
+            }
             jit_published_[function].store(true, std::memory_order_release);
             report("cpp.component-tier.jit-published");
             report_function("cpp.component-tier.jit-published", function);

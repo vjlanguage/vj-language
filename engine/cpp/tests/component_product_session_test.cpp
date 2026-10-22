@@ -3006,6 +3006,39 @@ static void optional_array_layouts_relocate_with_their_type_owner() {
     std::cout << "optional array relocation: four operations, changed array layout, primitive tags and invalid layout rejection passed\n";
 }
 
+static void source_feedback_publishes_optimized_catalog_through_sync_jit() {
+    std::string error;
+    auto program = counter_program();
+    auto baseline = ComponentBaselineCode::compile(program, error, nullptr, nullptr, true);
+    VJ_TEST_REQUIRE(baseline && error.empty());
+    auto tiers = ComponentExecutionTiers::create(program, baseline, error);
+    VJ_TEST_REQUIRE(tiers && error.empty());
+    tiers->enable_native_promotion();
+
+    // A checked execution budget is the only heat source.  It crosses the
+    // JIT threshold without manufacturing request invocations.
+    tiers->observe_execution(0, static_cast<std::uint64_t>(
+        ComponentExecutionTiers::jit_promotion_threshold) *
+        ComponentExecutionTiers::work_feedback_quantum);
+    VJ_TEST_REQUIRE(tiers->jit_candidate(0));
+    VJ_TEST_REQUIRE(tiers->prepare_jit(0, error) && error.empty());
+    VJ_TEST_REQUIRE(tiers->jit_for(0));
+
+    // The same checked feedback state must make the ordinary package
+    // eligible for optimized execution after its second threshold.  This
+    // assertion catches a split compiler publication path where prepare_jit
+    // publishes only the JIT bit and leaves native_optimized_ empty.
+    tiers->observe_execution(0, static_cast<std::uint64_t>(
+        ComponentExecutionTiers::optimized_promotion_threshold -
+        ComponentExecutionTiers::jit_promotion_threshold) *
+        ComponentExecutionTiers::work_feedback_quantum);
+    VJ_TEST_REQUIRE(tiers->promote_optimized_for_invocation(0));
+    VJ_TEST_REQUIRE(tiers->has(ComponentExecutionTiers::Kind::NativeOptimized));
+    tiers->retire();
+    VJ_TEST_REQUIRE(!tiers->promote_optimized_for_invocation(0));
+    std::cout << "source/program feedback publishes optimized catalog through synchronous JIT path passed\n";
+}
+
 static void construction_units_lower_private_domains_before_linking() {
     std::string error;
     const std::string text=
@@ -7440,7 +7473,7 @@ static void execution_scope_suppresses_late_native_publication() {
     std::cout << "execution scopes: provenance, exception restoration, owner rejection, late publication, acknowledged retirement and timer isolation passed\n";
 }
 
-int main(){canonical_package_references_use_checked_declarations();checked_body_catalogues_share_references_and_resource_limits();checked_body_images_are_bounded_and_source_free();checked_source_bodies_capture_without_syntax_payloads();vj::engine::cpp::test::require_host_linker_identity();generic_signature_parameters_survive_semantic_transport();checked_call_instances_ignore_ast_payloads();checked_callable_entries_ignore_declaration_payloads();sealed_declaration_construction_precedes_lowering();module_generations_follow_outgoing_checked_dependencies();checked_exports_define_public_execution_roots();module_initialization_graph_preserves_consumer_reachability();module_ownership_survives_transport_and_rejects_mixed_generations();storage_module_graph_selects_initializers_with_real_unit_authority();logical_global_imports_share_one_storage_definition();native_call_helper_shares_exact_remaining_budget();native_call_partial_cursor_conserves_scheduler_quantum();ordinary_runtime_ignores_retired_tier_selector();pump_returns_scheduler_yield_to_its_host();generated_lowering_types_survive_source_publication();initializer_failure_faults_product_before_entry();initializer_diagnostic_allocation_failure_cannot_retry();accepted_activation_allocation_failure_cannot_retry();coalesced_publication_preserves_terminal_kind();cold_aot_uses_packaged_code_without_hot_feedback();execution_scope_cancels_attached_async_roots_only();defer_cleanup_topology_is_authenticated();
+int main(){canonical_package_references_use_checked_declarations();checked_body_catalogues_share_references_and_resource_limits();checked_body_images_are_bounded_and_source_free();checked_source_bodies_capture_without_syntax_payloads();vj::engine::cpp::test::require_host_linker_identity();generic_signature_parameters_survive_semantic_transport();checked_call_instances_ignore_ast_payloads();checked_callable_entries_ignore_declaration_payloads();sealed_declaration_construction_precedes_lowering();module_generations_follow_outgoing_checked_dependencies();checked_exports_define_public_execution_roots();module_initialization_graph_preserves_consumer_reachability();module_ownership_survives_transport_and_rejects_mixed_generations();storage_module_graph_selects_initializers_with_real_unit_authority();logical_global_imports_share_one_storage_definition();native_call_helper_shares_exact_remaining_budget();native_call_partial_cursor_conserves_scheduler_quantum();ordinary_runtime_ignores_retired_tier_selector();pump_returns_scheduler_yield_to_its_host();generated_lowering_types_survive_source_publication();initializer_failure_faults_product_before_entry();initializer_diagnostic_allocation_failure_cannot_retry();accepted_activation_allocation_failure_cannot_retry();coalesced_publication_preserves_terminal_kind();cold_aot_uses_packaged_code_without_hot_feedback();source_feedback_publishes_optimized_catalog_through_sync_jit();execution_scope_cancels_attached_async_roots_only();defer_cleanup_topology_is_authenticated();
     execution_scope_suppresses_late_native_publication();
     synchronous_root_cancellation_releases_its_actual_owner();
     ordered_body_publication_is_transactional();
