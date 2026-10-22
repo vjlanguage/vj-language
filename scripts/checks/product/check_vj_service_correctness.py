@@ -176,6 +176,8 @@ def verify_tier_profile(profile: JSON, process_id: int) -> dict[str, JSON]:
         identity = str(function["id"])
         function.update(checkedInstructions=checked.get(identity, 0),
                         nativeInstructions=native.get(identity, 0), nativeRuns=runs.get(identity, 0))
+        require(not function["nativeTraceInstructions"] or function["nativeTraceAttempts"] > 0,
+                "trace instructions lack an acquired entry for the same function")
         require(sum(function["rootedTierInstructions"]) <= function["nativeInstructions"] and
                 function["nativeTraceInstructions"] <= function["nativeInstructions"] + sum(function["borrowedTierInstructions"]),
                 "catalog or trace instructions exceed actual native work")

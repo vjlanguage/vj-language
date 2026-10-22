@@ -110,7 +110,7 @@ class TierProfileOracleTests(unittest.TestCase):
                            "rootedTierAttempts": [1, 1, 0],
                            "borrowedTierAttempts": [0, 0, 0], "borrowedTierInstructions": [0, 0, 0],
                            "rootedTierInstructions": [10, 20, 0],
-                           "nativeTraceInstructions": 5}],
+                           "nativeTraceAttempts": 1, "nativeTraceInstructions": 5}],
         }
 
     def verify(self):
@@ -120,7 +120,7 @@ class TierProfileOracleTests(unittest.TestCase):
         self.profile["functions"].append({"id": 1, "nameHex": "helper".encode().hex(),
             "rootedTierAttempts": [0, 0, 0], "rootedTierInstructions": [0, 0, 0],
             "borrowedTierAttempts": [0, 1, 0], "borrowedTierInstructions": [0, 20, 0],
-            "nativeTraceInstructions": 15})
+            "nativeTraceAttempts": 1, "nativeTraceInstructions": 15})
         self.profile["execution"]["nativeTraceCompletedInstructions"] = 20
         observation = self.verify()
         self.assertEqual(observation["tiers"]["jit"]["instructions"], 20)
@@ -149,6 +149,11 @@ class TierProfileOracleTests(unittest.TestCase):
         observation = self.verify()
         for tier in ["baseline", "jit", "optimized", "trace"]:
             self.assertEqual(observation["tiers"][tier]["status"], "not-observed")
+
+    def test_trace_instructions_require_a_trace_attempt_on_the_same_function(self):
+        self.profile["functions"][0]["nativeTraceAttempts"] = 0
+        with self.assertRaises(MODULE.CheckFailure):
+            self.verify()
 
     def test_wrong_process_schema_and_performance_claim_reject(self):
         for key, value in [("processId", 124), ("processId", True),
