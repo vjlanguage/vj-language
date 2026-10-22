@@ -9,7 +9,10 @@ release_targets=(linux-x86_64 linux-aarch64 macos-x86_64 macos-aarch64)
 # target set from whichever stage directories happen to exist on the host.
 release_candidate_targets=(linux-x86_64 linux-aarch64 macos-aarch64)
 release_production_targets=(linux-x86_64 linux-aarch64 macos-x86_64 macos-aarch64)
-release_tools=(vj vjc vjbuild vjfmt vjdoc)
+# Formal release bundles expose the one supported product entrypoint. Auxiliary
+# tools remain on their explicit maintainer/developer install lanes and must not
+# become hidden release dependencies.
+release_tools=(vj)
 # Public lib/ contains only native build inputs still required by vj build.
 # libnet_backend.a is private to libexec/vj-linker/sysroot/lib and is never a
 # release runtime library after MOD-004.

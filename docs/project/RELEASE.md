@@ -55,12 +55,13 @@ automatic-trigger wording elsewhere in this historical release record.
 - Developer instructions that install Zig, LLVM, Homebrew, APT packages, or
   build tools apply only to source checkouts. A promoted archive must work on a
   clean supported host without those prerequisites.
-- The formal portable-release stage carries `vj`, `vjc`, `vjbuild`, `vjfmt`,
-  and `vjdoc`. The current local candidate remains gated on its three native
-  targets and dependency-closure verification; `NATIVE-PLATFORM-002`, `RLS-001`,
-  and `RLS-007` are deferred until August 2026 before four-target production
-  publication. `vjpm` remains a source/developer capability and is deliberately
-  absent from the bundle.
+- The formal portable-release stage carries only the `vj` product entrypoint.
+  `vjc`, `vjbuild`, `vjfmt`, and `vjdoc` remain explicit source/developer
+  install-lane tools, while `vjpm` remains source/developer-only and all are
+  deliberately absent from the public bundle. The current local candidate
+  remains gated on its three native targets and dependency-closure
+  verification; `NATIVE-PLATFORM-002`, `RLS-001`, and `RLS-007` are deferred
+  until August 2026 before four-target production publication.
 - The selected LLVM delivery model is a bundled target-matched shared library
   closure in `lib/`: release executables resolve it through a relative loader
   path, and every non-system dependency of that closure is copied and rewritten

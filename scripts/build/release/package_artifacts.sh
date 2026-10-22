@@ -174,10 +174,6 @@ for target_spec in "${targets[@]}"; do
 
     create_release_archive "$stage_root" "$archive_path" "$bundle_name"
     tar -tzf "$archive_path" | grep -Fx "$bundle_name/bin/$executable_name" >/dev/null
-    tar -tzf "$archive_path" | grep -Fx "$bundle_name/bin/vjc" >/dev/null
-    tar -tzf "$archive_path" | grep -Fx "$bundle_name/bin/vjbuild" >/dev/null
-    tar -tzf "$archive_path" | grep -Fx "$bundle_name/bin/vjfmt" >/dev/null
-    tar -tzf "$archive_path" | grep -Fx "$bundle_name/bin/vjdoc" >/dev/null
     tar -tzf "$archive_path" | grep -Fx "$bundle_name/lib/libvj_stdlib_native.o" >/dev/null
     tar -tzf "$archive_path" | grep -E "^$bundle_name/lib/libLLVM.*$" >/dev/null
     case "$target" in

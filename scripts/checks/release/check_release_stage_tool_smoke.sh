@@ -39,7 +39,7 @@ require_macos_sdk() {
     exit 1
 }
 
-for tool in vj vjc vjbuild vjfmt vjdoc; do
+for tool in vj; do
     if [ ! -x "$stage_root/bin/$tool" ]; then
         echo "release stage is missing executable $stage_root/bin/$tool" >&2
         exit 1
@@ -115,11 +115,6 @@ printf 'not a valid archive\n' > "$smoke_root/fixture-target/deps/libsodium/lib/
     [ ! -e "$network_trace" ]
     VJ_NETWORK_BACKEND_TRACE_FILE="$network_trace" run_release_tool "$stage_root/bin/vj" run network-app.vj >/dev/null
     grep -F 'backend.load.complete:' "$network_trace" >/dev/null
-    run_release_tool "$stage_root/bin/vjc" --check app.vj >/dev/null
-    run_release_tool "$stage_root/bin/vjbuild" version >/dev/null
-    run_release_tool "$stage_root/bin/vjfmt" app.vj >/dev/null
-    run_release_tool "$stage_root/bin/vjfmt" --check app.vj >/dev/null
-    run_release_tool "$stage_root/bin/vjdoc" --format json --output generated-docs app.vj >/dev/null
     workflow_vm_output="$(VJ_WORKFLOW_BACKEND_TRACE_FILE="$workflow_trace" run_release_tool "$stage_root/bin/vj" run --workflow release workflow-app.vj)"
     grep -F 'backend.load.complete:' "$workflow_trace" >/dev/null
     case "$workflow_vm_output" in

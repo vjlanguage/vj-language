@@ -59,10 +59,6 @@ EOF
     cd "$smoke_root"
     run_release_tool "$bundle_root/bin/vj" --version >/dev/null
     run_release_tool "$bundle_root/bin/vj" --help >/dev/null
-    run_release_tool "$bundle_root/bin/vjc" --version >/dev/null
-    run_release_tool "$bundle_root/bin/vjbuild" --version >/dev/null
-    run_release_tool "$bundle_root/bin/vjfmt" --version >/dev/null
-    run_release_tool "$bundle_root/bin/vjdoc" --version >/dev/null
     if run_release_tool "$bundle_root/bin/vj" __vj_cli_contract_unknown_command__ >/dev/null 2>&1; then
         echo "release CLI accepted an unknown command" >&2
         exit 1

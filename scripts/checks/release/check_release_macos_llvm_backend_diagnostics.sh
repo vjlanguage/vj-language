@@ -11,8 +11,8 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
     echo "error: macOS backend diagnostics require a native macOS host" >&2
     exit 2
 fi
-if [[ ! -x "$bundle/bin/vj" || ! -x "$bundle/bin/vjc" ]]; then
-    echo "error: expected staged VJ tools under $bundle/bin" >&2
+if [[ ! -x "$bundle/bin/vj" ]]; then
+    echo "error: expected staged VJ CLI under $bundle/bin" >&2
     exit 2
 fi
 
@@ -45,8 +45,6 @@ copy_probe_bundle missing
 rm "$work_dir/missing/lib/libvj_llvm_backend.dylib"
 expect_failure missing-vj "VJ native backend is missing: expected" \
     "$work_dir/missing/bin/vj" build "$work_dir/app.vj" -o "$work_dir/missing-app"
-expect_failure missing-vjc "VJ native backend is missing: expected" \
-    "$work_dir/missing/bin/vjc" --emit-asm "$work_dir/app.vj" -o "$work_dir/missing-app.s"
 
 copy_probe_bundle missing-symbol
 cat > "$work_dir/no_symbol.cpp" <<'EOF'
