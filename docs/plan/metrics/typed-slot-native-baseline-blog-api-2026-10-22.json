@@ -1,0 +1,60 @@
+{
+  "schema": "vj.typed-slot-native-baseline.v1",
+  "status": "baseline-recorded",
+  "workload": "VJ Blog blog/api",
+  "packageIdentity": "diagnostic service fixture; source/program/AOT lanes",
+  "producerSha256": "964540653e8e834886fa095d14f6580ca87511bdf480840688ae283969b0eb3d",
+  "rows": [
+    {
+      "lane": "source",
+      "typedSlotInstructions": 64001,
+      "nativeInstructions": 241081,
+      "totalMeasuredInstructions": 305082,
+      "typedSlotShare": 0.20978294360204797,
+      "nativeShare": 0.790217056397952,
+      "nativeDirectCalls": 11658,
+      "nativeDirectCompletions": 5332,
+      "nativeDirectFallbacks": 31,
+      "nativeHandoffs": 196,
+      "eligibilityRejects": {
+        "13": 32
+      }
+    },
+    {
+      "lane": "program",
+      "typedSlotInstructions": 64001,
+      "nativeInstructions": 241081,
+      "totalMeasuredInstructions": 305082,
+      "typedSlotShare": 0.20978294360204797,
+      "nativeShare": 0.790217056397952,
+      "nativeDirectCalls": 11658,
+      "nativeDirectCompletions": 5332,
+      "nativeDirectFallbacks": 31,
+      "nativeHandoffs": 196,
+      "eligibilityRejects": {
+        "13": 32
+      }
+    },
+    {
+      "lane": "aot",
+      "typedSlotInstructions": 445,
+      "nativeInstructions": 255776,
+      "totalMeasuredInstructions": 256221,
+      "typedSlotShare": 0.0017367819187342178,
+      "nativeShare": 0.9982632180812658,
+      "nativeDirectCalls": 4232,
+      "nativeDirectCompletions": 8,
+      "nativeDirectFallbacks": 44,
+      "nativeHandoffs": 388,
+      "eligibilityRejects": {
+        "9": 17,
+        "13": 162
+      }
+    }
+  ],
+  "nodeRatios": "unknown",
+  "confidence": "high for this fixed diagnostic acquisition",
+  "rootCause": "Current measured work is dominated by checked instructions in source/program; native direct admission is present but host-boundary rejection and workload duration limit promotion coverage.",
+  "nextChange": "Expand only a proven native baseline subset after root-cause profile; rerun identical workload and compare these exact counters.",
+  "evidence": "docs/plan/evidence/tier-completed-instructions-schema-20261022T"
+}
