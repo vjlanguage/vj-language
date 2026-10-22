@@ -2120,9 +2120,14 @@ public:
                     break;
                 case VJ_CPP_OPCODE_CALL_HOST:
                     // Only the exact leaf kernel contract can execute in this
-                    // borrowed activation. General host presence says nothing
-                    // about collection, effects or resumability of this call.
-                    if (!operations_owner_ || !operations_owner_->supports_borrowed_kernel(operation)) {
+                    // borrowed activation. The frame's authenticated inline
+                    // host owner is the second half of that proof: it either
+                    // completes the synchronous operation while this checked
+                    // root remains registered, or returns Unsupported and the
+                    // native emitter hands the same cursor back to the
+                    // scheduler. Without that owner, preserve the old
+                    // eligibility rejection.
+                    if (!inline_host_) {
                         if(cost_profile_) cost_profile_->record_native_direct_eligibility_opcode(instruction.opcode);
                         state[index]=0; return reject_eligibility(13,index);
                     }
