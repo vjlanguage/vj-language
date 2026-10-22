@@ -785,6 +785,14 @@ def express_contract(binary: Path, program: Path, directory: Path, lane: str, *,
         client.expect("POST", "/api/echo", 400, lambda value: json_equal(value, {"error": "invalid_request"}), raw=b"{")
         client.expect("GET", "/missing", 404, lambda value: value == "not found", media_type="text/plain")
         client.expect("GET", "/api/echo", 405, lambda value: value == "method not allowed", media_type="text/plain")
+        # Keep the ordinary product route hot enough for tier diagnostics to
+        # observe feedback-driven promotion. Every response still goes through
+        # the same status, headers, body, and side-effect validation as the
+        # correctness cases above; this is not a benchmark-only selector.
+        if diagnostic_tiers:
+            for _ in range(32):
+                client.expect("GET", "/api/items/a%20b", 200,
+                              lambda value: json_equal(value, {"id": "a b", "status": "ok"}))
         count = sum(response.validated for response in client.responses)
     verify_lane_trace(directory, lane, diagnostic_tiers=diagnostic_tiers)
     return count
