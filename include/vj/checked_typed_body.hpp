@@ -408,7 +408,10 @@ struct CheckedTypedBody final {
             result->expression_order_indices.push_back(static_cast<std::uint32_t>(id));
         }
         const auto topology_finalize_started = std::chrono::steady_clock::now();
-        for (auto& structure : result->expression_structures) {
+        result->expression_structure_indices.assign(result->expressions.size(), UINT32_MAX);
+        for (std::size_t structure_index = 0;
+             structure_index < result->expression_structures.size(); ++structure_index) {
+            auto& structure = result->expression_structures[structure_index];
             if (structure.kind == ASTExprType::EXPR_CALL && !structure.valid_call_instantiation()) {
                 error = "typed body seal found an incomplete checked call instantiation";
                 return {};
@@ -419,6 +422,13 @@ struct CheckedTypedBody final {
                 error = "typed body seal found an expression structure with a mismatched semantic fact";
                 return {};
             }
+            if (structure_index > UINT32_MAX ||
+                result->expression_structure_indices[expression->second] != UINT32_MAX) {
+                error = "typed body seal found a non-unique expression structure identity";
+                return {};
+            }
+            result->expression_structure_indices[expression->second] =
+                static_cast<std::uint32_t>(structure_index);
             // The copied type anchor is part of the immutable lowering
             // product; consumers must not recover it from the source node.
             structure.checked_type = result->expressions[expression->second].type;
@@ -456,20 +466,6 @@ struct CheckedTypedBody final {
                     return {};
                 }
             }
-        }
-        result->expression_structure_indices.assign(result->expressions.size(), UINT32_MAX);
-        for (std::size_t structure_index = 0;
-             structure_index < result->expression_structures.size(); ++structure_index) {
-            const auto expression = result->expression_index.find(
-                result->expression_structures[structure_index].expression);
-            if (expression == result->expression_index.end() ||
-                structure_index > UINT32_MAX ||
-                result->expression_structure_indices[expression->second] != UINT32_MAX) {
-                error = "typed body seal found a non-unique expression structure identity";
-                return {};
-            }
-            result->expression_structure_indices[expression->second] =
-                static_cast<std::uint32_t>(structure_index);
         }
         for (const auto structure_index : result->expression_structure_indices) {
             if (structure_index == UINT32_MAX || structure_index >= result->expression_structures.size()) {

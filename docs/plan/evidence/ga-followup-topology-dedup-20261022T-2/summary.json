@@ -1,0 +1,22 @@
+{
+  "schema": "vj.source-cold-topology-dedup.v1",
+  "status": "verified-subphase-improvement-total-unchanged",
+  "producerSha256": "1de2d8bbfdf70d64f04ad8393dbc4353bcf31afcb46c8ac1a98658dc4004067f",
+  "workload": "VJ Blog API source lane, coordinated service correctness acquisition",
+  "packageIdentity": "vj-component-cost/v5 plus current source package",
+  "evidence": [
+    "docs/plan/evidence/ga-followup-topology-dedup-20261022T-1/source/blog/api/trace.jsonl",
+    "docs/plan/evidence/ga-followup-topology-dedup-20261022T-2/source/blog/api/trace.jsonl"
+  ],
+  "rounds": [
+    {"round": 1, "packageAdmissionMs": 185.260, "bodySummarySealMs": 80.338, "topologyFinalizeMs": 20.197},
+    {"round": 2, "packageAdmissionMs": 186.486, "bodySummarySealMs": 81.186, "topologyFinalizeMs": 20.333}
+  ],
+  "comparisonBaseline": {"packageAdmissionMs": 185.052, "bodySummarySealMs": 85.563, "topologyFinalizeMs": 22.373},
+  "result": "Merging expression-structure identity construction into the first topology pass reduces topology finalization to a 20.265 ms mean (-9.4%) and seal to 80.762 ms (-5.6% versus the original seal baseline). Package admission is 185.873 ms, so end-to-end source-cold startup remains unchanged within cohort variation.",
+  "rootCause": "The previous seal performed a second full expression-structure hash lookup pass to build expression_structure_indices. The merged pass preserves duplicate and overflow checks while removing that redundant lookup traversal.",
+  "invariants": "Expression structure identity remains one-to-one and bounds-checked; checked facts, topology, ownership, host effects, cancellation and fallback are unchanged.",
+  "correctness": "passed-scoped for source/program/AOT in both rounds; Express 40 and Blog 94 validated responses per lane; input stability verified",
+  "nodeComparisons": "not run",
+  "nextStep": "Profile the remaining statement topology loop and determine whether its repeated expression/pattern lookups can be safely indexed without increasing package admission."
+}
