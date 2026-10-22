@@ -1,0 +1,50 @@
+{
+  "schema": "vj.performance.optimization.v1",
+  "optimization": "admit_checked_inline_host_boundaries",
+  "sourceRevision": "4d56090a1",
+  "producerSha256": "47b3653041c81591a249549af8beca1a8a5ebff50fc7f425052fe118d8d8df78",
+  "workload": "VJ Blog and Express-shaped service correctness workload",
+  "packageIdentity": "native-literal-reference-fixed-service-20261022T112814 -> inline-host-boundary-service-20261022T113110",
+  "rootCause": "CALL_HOST admission rejected every boundary before the existing authenticated inline host callback could either complete the operation or return Handoff.",
+  "designDecision": "Require the current checked frame to have an inline host owner; retain the native callback's Completed, Unsupported-to-Handoff, and Failed paths.",
+  "invariants": [
+    "The checked program and value model remain the only semantic source.",
+    "The active root remains registered while the borrowed native frame runs.",
+    "Unsupported host effects resume through the same checked cursor.",
+    "No host capability is admitted when the inline host owner is absent."
+  ],
+  "fallbackBoundary": "ComponentInlineHostResult::Unsupported returns ComponentNativeHelperStatus::Handoff.",
+  "validation": {
+    "command": "scripts/maintenance/vj_build.sh --release=fast test-component-product",
+    "result": "passed",
+    "serviceCorrectness": "passed-scoped",
+    "validatedResponses": {
+      "source": {"express": 40, "blog": 94},
+      "program": {"express": 40, "blog": 94},
+      "aot": {"express": 40, "blog": 94}
+    },
+    "inputStability": "verified",
+    "evidence": "docs/plan/evidence/inline-host-boundary-service-20261022T113110"
+  },
+  "comparison": {
+    "lane": "program/blog/api",
+    "before": {
+      "checkedInstructions": 64001,
+      "nativeInstructions": 241081,
+      "nativeDirectEligibilityRejects": {"13": 18}
+    },
+    "after": {
+      "checkedInstructions": 64001,
+      "nativeInstructions": 241081,
+      "nativeDirectEligibilityRejects": {}
+    },
+    "result": "admission rejection removed; typed-slot instruction count unchanged in this single equivalent run",
+    "nodeRatio": "unknown",
+    "confidenceInterval": "unknown"
+  },
+  "remaining": [
+    "Attribute the remaining typed-slot instructions to non-admitted function shapes.",
+    "Rerun multiple rounds before claiming latency or throughput improvement.",
+    "Complete Node.js-equivalent quantitative acceptance."
+  ]
+}
