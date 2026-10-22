@@ -1,0 +1,42 @@
+{
+  "schema": "vj.trace-backedge-requalification.v1",
+  "status": "passed-scoped",
+  "producerSha256": "dff4de80d3770fcca345ae8b89387696d483de7acdb365044093f499cf3685aa",
+  "changedFiles": [
+    "engine/cpp/include/vj/component_execution_tiers.hpp",
+    "engine/cpp/include/vj/component_job_frames.hpp"
+  ],
+  "rootCause": "Trace promotion used only coarse per-function checked-work feedback and had no explicit loop backedge signal, so long-loop heat was delayed or mixed with unrelated work.",
+  "designDecision": "Record authenticated checked CFG backedges as advisory per-function feedback; crossing 64 backedges schedules the existing asynchronous immutable trace builder. Trace publication still requires ComponentTracePlan proof.",
+  "invariants": [
+    "backedge feedback cannot execute code or bypass type checks",
+    "trace code belongs to the same checked program and catalog",
+    "retirement cancels eligibility and publication",
+    "failed trace admission returns to checked execution",
+    "host effects, roots, cancellation and deoptimization boundaries are unchanged"
+  ],
+  "beforeAfter": {
+    "sourceBlogApiTraceInstructions": [6744, 17592],
+    "programBlogApiTraceInstructions": [6742, 17590],
+    "sourceExpressTraceInstructions": [0, 0],
+    "sourceMigrationTraceInstructions": [0, 0],
+    "sourceWorkerTraceInstructions": [0, 0]
+  },
+  "backedgeThresholdEvents": {
+    "sourceBlogApi": 1,
+    "programBlogApi": 1,
+    "sourceExpress": 0,
+    "sourceMigration": 0,
+    "sourceWorker": 0
+  },
+  "verification": {
+    "build": "scripts/maintenance/vj_build.sh --release=fast install-vj-release passed",
+    "componentProduct": "passed",
+    "oracleTests": "28 passed",
+    "service": "source/program/AOT passed-scoped; 40 Express and 94 Blog responses per lane; input stability verified",
+    "nodeRatios": "unknown",
+    "fullReplacementGate": false,
+    "evidence": "docs/plan/evidence/ga-followup-backedge-trace-final4-20261022T"
+  },
+  "remainingGap": "Express, migration and worker still need workload-specific proof-bounded hot regions or sufficient checked loop feedback; no global threshold reduction is claimed."
+}

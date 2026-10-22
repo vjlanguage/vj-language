@@ -117,6 +117,12 @@ private:
         // Once runtime cleanup execution is wired, this cursor becomes the
         // sole continuation authority for a cleanup body across await.
         std::optional<CleanupCursor> cleanup_cursor;
+        // Lazily retained dominator facts for advisory backedge feedback.
+        // The fixed storage keeps feedback allocation-free and bounded.
+        std::array<std::uint64_t, 64> cfg_dominators{};
+        std::array<std::uint64_t, 64> cfg_predecessors{};
+        std::uint32_t cfg_dominator_count=0;
+        bool cfg_dominators_ready=false;
         // Stable package identity for this activation. The local index remains
         // an execution-image lookup, while the identity authenticates its
         // package owner across frame and tier transitions.
@@ -2721,7 +2727,75 @@ public:
                 record.phase=Phase::Failed;
                 output.reset();
             };
-            const auto branch=[&](std::uint32_t block){cursor.predecessor=cursor.block;cursor.block=block;cursor.entered=false;};
+            // Compute dominators from the authenticated checked CFG once per
+            // activation. A CFG backedge is an edge to a block that
+            // dominates its source; block-array order is not a valid proxy.
+            if (!cursor.cfg_dominators_ready) {
+                const auto block_count = function.blocks.size();
+                if (block_count <= cursor.cfg_dominators.size()) {
+                    const auto all = block_count == 64 ? UINT64_MAX :
+                        (block_count ? ((UINT64_C(1) << block_count) - 1) : 0);
+                    const auto entry_id = body.descriptor.entry_block;
+                    const auto entry_index = entry_id < function.block_indices.size()
+                        ? function.block_indices[entry_id] : block_count;
+                    std::fill(cursor.cfg_dominators.begin(), cursor.cfg_dominators.end(), 0);
+                    std::fill(cursor.cfg_predecessors.begin(), cursor.cfg_predecessors.end(), 0);
+                    for (std::size_t predecessor_index = 0; predecessor_index < block_count; ++predecessor_index) {
+                        const auto& terminator = body.blocks[predecessor_index].terminator;
+                        const auto add_successor = [&](std::uint32_t successor) {
+                            if (successor >= function.block_indices.size()) return;
+                            const auto successor_index = function.block_indices[successor];
+                            if (successor_index < block_count)
+                                cursor.cfg_predecessors[successor_index] |= UINT64_C(1) << predecessor_index;
+                        };
+                        if (terminator.kind == VJ_CPP_TERMINATOR_BRANCH)
+                            add_successor(terminator.first_block);
+                        else if (terminator.kind == VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH) {
+                            add_successor(terminator.first_block);
+                            add_successor(terminator.second_block);
+                        }
+                    }
+                    if (entry_index < block_count) {
+                        cursor.cfg_dominators[entry_index] = UINT64_C(1) << entry_index;
+                        for (std::size_t index = 0; index < block_count; ++index)
+                            if (index != entry_index)
+                            cursor.cfg_dominators[index] = all;
+                    }
+                    bool changed = true;
+                    while (changed) {
+                        changed = false;
+                        for (std::size_t index = 0; index < block_count; ++index) {
+                            if (index == entry_index) continue;
+                            auto next = all;
+                            const auto predecessors = cursor.cfg_predecessors[index];
+                            if (!predecessors) next = 0;
+                            else for (std::size_t predecessor_index = 0; predecessor_index < block_count; ++predecessor_index)
+                                if (predecessors & (UINT64_C(1) << predecessor_index))
+                                    next &= cursor.cfg_dominators[predecessor_index];
+                            next |= UINT64_C(1) << index;
+                            if (next != cursor.cfg_dominators[index]) {
+                                cursor.cfg_dominators[index] = next;
+                                changed = true;
+                            }
+                        }
+                    }
+                    cursor.cfg_dominator_count = static_cast<std::uint32_t>(block_count);
+                }
+                cursor.cfg_dominators_ready = true;
+            }
+            const auto branch=[&](std::uint32_t block){
+                // Backedge feedback is advisory only and never bypasses trace
+                // proof or checked fallback.
+                if (tiers_owner_) {
+                    const auto current_index = function.block_indices[cursor.block];
+                    const auto target_index = function.block_indices[block];
+                    if (cursor.cfg_dominators_ready && current_index < cursor.cfg_dominator_count &&
+                        target_index < cursor.cfg_dominator_count &&
+                        (cursor.cfg_dominators[current_index] & (UINT64_C(1) << target_index)))
+                        tiers_owner_->observe_backedge(cursor.function);
+                }
+                cursor.predecessor=cursor.block;cursor.block=block;cursor.entered=false;
+            };
             if(cursor.use_native && tiers_owner_ && tiers_owner_->has(ComponentExecutionTiers::Kind::NativeBaseline)){
                 if(cost_profile_)cost_profile_->record_native_run(cursor.function);
                 ComponentNativeCursor native_cursor{cursor.block,cursor.instruction,cursor.predecessor,cursor.entered?1u:0u};

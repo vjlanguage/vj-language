@@ -38,6 +38,10 @@ public:
     // promoting ordinary source/program paths earlier than the old value.
     static constexpr std::uint32_t optimized_promotion_threshold = 32;
     static constexpr std::uint32_t trace_promotion_threshold = 256;
+    // A trace candidate also receives explicit checked backedge feedback. A
+    // loop can cross this boundary without waiting for a second invocation or
+    // for unrelated work in the same function to manufacture heat.
+    static constexpr std::uint32_t trace_backedge_threshold = 64;
 
     enum class Kind : std::uint8_t {
         TypedSlotInterpreter,
@@ -77,6 +81,7 @@ private:
     // invocation statistics. Remainders make feedback independent of quantum.
     std::unique_ptr<std::atomic<std::uint32_t>[]> invocations_;
     std::unique_ptr<std::atomic<std::uint32_t>[]> work_remainders_;
+    std::unique_ptr<std::atomic<std::uint32_t>[]> trace_backedges_;
     std::unique_ptr<std::atomic<bool>[]> promotion_reported_;
     std::unique_ptr<std::atomic<bool>[]> jit_published_;
     std::size_t invocation_count_ = 0;
@@ -121,11 +126,13 @@ private:
         if (invocation_count_) {
             invocations_ = std::make_unique<std::atomic<std::uint32_t>[]>(invocation_count_);
             work_remainders_ = std::make_unique<std::atomic<std::uint32_t>[]>(invocation_count_);
+            trace_backedges_ = std::make_unique<std::atomic<std::uint32_t>[]>(invocation_count_);
             promotion_reported_ = std::make_unique<std::atomic<bool>[]>(invocation_count_);
             jit_published_ = std::make_unique<std::atomic<bool>[]>(invocation_count_);
             for (std::size_t index = 0; index < invocation_count_; ++index) {
                 invocations_[index].store(0, std::memory_order_relaxed);
                 work_remainders_[index].store(0, std::memory_order_relaxed);
+                trace_backedges_[index].store(0, std::memory_order_relaxed);
             }
             for (std::size_t index = 0; index < invocation_count_; ++index)
                 promotion_reported_[index].store(false, std::memory_order_relaxed);
@@ -803,6 +810,28 @@ public:
         if (samples) (void)record_feedback(function, samples);
     }
 
+    // Backedge feedback is advisory optimization data only. The trace builder
+    // still proves the immutable checked region before publication, and every
+    // failed or retired candidate falls back to checked execution.
+    void observe_backedge(std::uint32_t function) const noexcept {
+        if (!accepts_feedback(function) || !trace_backedges_) return;
+        auto& count = trace_backedges_[function];
+        auto previous = count.load(std::memory_order_relaxed);
+        std::uint32_t next = previous;
+        do {
+            next = previous == UINT32_MAX ? previous : previous + 1;
+        } while (previous != next &&
+                 !count.compare_exchange_weak(previous, next,
+                     std::memory_order_relaxed, std::memory_order_relaxed));
+        const auto observed = count.load(std::memory_order_relaxed);
+        if ((previous < trace_backedge_threshold && next >= trace_backedge_threshold) ||
+            (observed >= trace_backedge_threshold && previous < trace_backedge_threshold)) {
+            report("cpp.component-tier.trace-backedge-threshold");
+            report_function("cpp.component-tier.trace-backedge-threshold", function);
+            (void)schedule_trace(function);
+        }
+    }
+
     bool native_for_progress(std::uint32_t function) const noexcept {
         if (!accepts_feedback(function)) return false;
         if (aot_package_ && std::atomic_load_explicit(&native_baseline_, std::memory_order_acquire)) return true;
@@ -839,7 +868,8 @@ public:
         if (retired_.load(std::memory_order_acquire) ||
             !promotion_enabled_.load(std::memory_order_acquire) ||
             function >= invocation_count_ || !invocations_ ||
-            invocations_[function].load(std::memory_order_relaxed) < trace_promotion_threshold)
+            (invocations_[function].load(std::memory_order_relaxed) < trace_promotion_threshold &&
+             (!trace_backedges_ || trace_backedges_[function].load(std::memory_order_relaxed) < trace_backedge_threshold)))
             return false;
         if (!trace_for(function)) {
             (void)schedule_trace(function);
