@@ -520,6 +520,7 @@ public:
         try {
             baseline_task_ = std::async(std::launch::async, [this] {
                 auto outcome = BackgroundResult::Settled;
+                bool published = false;
                 try {
                     if (retired_.load(std::memory_order_acquire)) {
                         release_background_job();
@@ -533,6 +534,7 @@ public:
                     if (baseline && !retired_.load(std::memory_order_acquire)) {
                         std::atomic_store_explicit(&native_baseline_, std::move(baseline),
                                                    std::memory_order_release);
+                        published = true;
                         const auto elapsed = std::chrono::duration<double, std::milli>(
                             std::chrono::steady_clock::now() - started).count();
                         report("cpp.component-tier.native-baseline-published", elapsed);
@@ -547,6 +549,17 @@ public:
                 } catch (...) {
                     // Baseline publication is optional; the typed-slot tier
                     // remains the correctness fallback.
+                }
+                // Baseline publication is a dependency edge for optimizing
+                // compilation.  Wake hot functions here so a JIT task that
+                // raced the baseline admission is retried by the compiler
+                // owner itself, without manufacturing another request or
+                // blocking the request thread on a lower-tier future.
+                if (published && !retired_.load(std::memory_order_acquire)) {
+                    for (std::uint32_t function = 0;
+                         function < invocation_count_; ++function) {
+                        if (jit_candidate(function)) (void)schedule_jit(function);
+                    }
                 }
                 release_background_job();
                 return outcome;

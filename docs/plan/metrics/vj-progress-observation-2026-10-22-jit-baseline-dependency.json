@@ -1,0 +1,91 @@
+{
+  "schema": "vj.progress-observation.v1",
+  "date": "2026-10-22",
+  "optimization": "source-program optimized promotion dependency publication",
+  "root_cause": "JIT background compilation could race an in-flight baseline background compilation and settle before the shared native catalog was published; no later request was required to retry the hot function.",
+  "design_decision": "Baseline publication is an explicit dependency edge. Its background owner wakes already-hot functions and resubmits JIT through the same checked catalog; request execution remains checked fallback while compilation is pending.",
+  "invariants": [
+    "one checked program and native catalog owner",
+    "no request-thread wait for compiler work",
+    "atomic publication after retirement check",
+    "typed-slot fallback remains valid",
+    "promotion remains feedback-driven"
+  ],
+  "changed_files": [
+    "engine/cpp/include/vj/component_execution_tiers.hpp"
+  ],
+  "producer_sha256": "398b1b9779d60ec5004a2b56fee1b9fe4e670e89c97ee69854f7cfbcda48a3c3",
+  "tests": {
+    "component_gate": "passed on baseline-isolated rerun and latest implementation rerun; full output retained in command log",
+    "releasefast_build": "passed",
+    "service_correctness": "passed-scoped",
+    "validated_responses": {
+      "source": {
+        "express": 40,
+        "blog": 94
+      },
+      "program": {
+        "express": 40,
+        "blog": 94
+      },
+      "aot": {
+        "express": 40,
+        "blog": 94
+      }
+    },
+    "node_comparisons": "not run",
+    "quantitative_metrics": "unknown"
+  },
+  "tier_observations": {
+    "source/express": {
+      "typedSlot": 3400,
+      "baseline": 8049,
+      "jit": 902,
+      "optimized": 0,
+      "trace": 92
+    },
+    "source/blog/api": {
+      "typedSlot": 63983,
+      "baseline": 196794,
+      "jit": 15944,
+      "optimized": 28361,
+      "trace": 7492
+    },
+    "program/express": {
+      "typedSlot": 3400,
+      "baseline": 8049,
+      "jit": 902,
+      "optimized": 0,
+      "trace": 92
+    },
+    "program/blog/api": {
+      "typedSlot": 63983,
+      "baseline": 196750,
+      "jit": 15988,
+      "optimized": 28361,
+      "trace": 7490
+    },
+    "aot/express": {
+      "typedSlot": 6,
+      "baseline": 0,
+      "jit": 810,
+      "optimized": 9983,
+      "trace": 136
+    },
+    "aot/blog/api": {
+      "typedSlot": 430,
+      "baseline": 36272,
+      "jit": 0,
+      "optimized": 219519,
+      "trace": 6437
+    }
+  },
+  "evidence_path": "docs/plan/evidence/jit-baseline-dependency-service-20261022T/",
+  "remaining": [
+    "Express and migration source optimized observations remain zero under this workload",
+    "worker has no native tier observations",
+    "full workload/error/input equivalence",
+    "active-query cancellation and shutdown races",
+    "quantitative Node.js acceptance"
+  ]
+}
