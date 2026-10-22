@@ -140,34 +140,66 @@ public:
         terminal_ = a_.new_label();
         const auto unsupported = a_.new_label();
 
-        // Native entry is enabled only for a closed, proof-friendly subset.
-        // Every value is produced locally by scalar arithmetic, the CFG has a
-        // single block, and the terminator is a direct return.  Any function
-        // outside that subset keeps the same checked cursor/fallback boundary;
-        // this prevents a partially initialized resumed frame from entering
-        // native code.
-        bool safe_scalar_leaf = body.blocks.size() == 1 &&
-            body.blocks.front().terminator.kind == VJ_CPP_TERMINATOR_RETURN;
-        if (safe_scalar_leaf) {
-            const auto allowed = [](std::uint16_t opcode) {
-                switch (opcode) {
-                case VJ_CPP_OPCODE_BOOL_CONSTANT:
-                case VJ_CPP_OPCODE_INT_CONSTANT:
-                case VJ_CPP_OPCODE_ADD_INT:
-                case VJ_CPP_OPCODE_SUBTRACT_INT:
-                case VJ_CPP_OPCODE_MULTIPLY_INT:
-                case VJ_CPP_OPCODE_LESS_THAN_INT:
-                case VJ_CPP_OPCODE_EQUAL_INT:
-                case VJ_CPP_OPCODE_EQUAL_BOOL:
-                case VJ_CPP_OPCODE_NEGATE_INT:
-                case VJ_CPP_OPCODE_NOT_BOOL:
-                    return true;
-                default:
-                    return false;
+        // Native entry is enabled only for a closed, proof-friendly scalar
+        // CFG.  Branches and bounded loops are safe because every iteration
+        // consumes the shared scheduler quantum and every unsupported edge
+        // returns through the checked cursor.  PHI nodes, calls, locals that
+        // escape the frame, aggregate values, and host effects stay on the
+        // checked path.  This widens baseline coverage without creating a
+        // second ownership or deoptimization boundary.
+        bool safe_scalar_leaf = !body.blocks.empty();
+        const auto allowed = [](std::uint16_t opcode) {
+            switch (opcode) {
+            case VJ_CPP_OPCODE_BOOL_CONSTANT:
+            case VJ_CPP_OPCODE_INT_CONSTANT:
+            case VJ_CPP_OPCODE_ADD_INT:
+            case VJ_CPP_OPCODE_SUBTRACT_INT:
+            case VJ_CPP_OPCODE_MULTIPLY_INT:
+            case VJ_CPP_OPCODE_LESS_THAN_INT:
+            case VJ_CPP_OPCODE_EQUAL_INT:
+            case VJ_CPP_OPCODE_EQUAL_BOOL:
+            case VJ_CPP_OPCODE_NEGATE_INT:
+            case VJ_CPP_OPCODE_NOT_BOOL:
+                return true;
+            default:
+                return false;
+            }
+        };
+        const auto scalar_instruction = [&](const auto& op) {
+            if (!allowed(op.opcode) || !scalar(op.result, layout)) return false;
+            switch (op.opcode) {
+            case VJ_CPP_OPCODE_BOOL_CONSTANT:
+            case VJ_CPP_OPCODE_INT_CONSTANT:
+                return true;
+            case VJ_CPP_OPCODE_NEGATE_INT:
+            case VJ_CPP_OPCODE_NOT_BOOL:
+                return scalar(op.left, layout);
+            default:
+                return scalar(op.left, layout) && scalar(op.right, layout);
+            }
+        };
+        for (const auto& block : body.blocks) {
+            if (block.terminator.kind != VJ_CPP_TERMINATOR_BRANCH &&
+                block.terminator.kind != VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH &&
+                block.terminator.kind != VJ_CPP_TERMINATOR_RETURN) {
+                safe_scalar_leaf = false;
+                break;
+            }
+            const auto end = std::min<std::size_t>(body.instructions.size(),
+                static_cast<std::size_t>(block.first_instruction) + block.instruction_count);
+            for (std::size_t index = block.first_instruction; index < end; ++index) {
+                const auto& op = body.instructions[index];
+                if (!scalar_instruction(op)) {
+                    safe_scalar_leaf = false;
+                    break;
                 }
-            };
-            for (const auto& op : body.instructions)
-                if (!allowed(op.opcode)) { safe_scalar_leaf = false; break; }
+            }
+            if (!safe_scalar_leaf) break;
+            if (block.terminator.kind == VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH &&
+                !scalar(block.terminator.value, layout)) {
+                safe_scalar_leaf = false;
+                break;
+            }
         }
         if (!safe_scalar_leaf) {
             check(a_.mov(control_, rdx));
