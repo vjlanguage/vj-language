@@ -51,5 +51,40 @@
     "nativeBaselineInstructions": "unknown-until-service-reacquisition",
     "nodeRatio": "unknown"
   },
-  "remainingGap": "Equivalent Express/Blog/worker/AOT service acquisition is required before claiming a measured typed-slot/native improvement; Node ratios remain unknown."
+  "remainingGap": "Reacquire the exact historical workload population for causal before/after comparison; then run independent Node comparison only after the complete replacement correctness gate.",
+  "reacquisition": {
+    "status": "passed-scoped",
+    "producerSha256": "cf04ba65f63c6a27cce2fa08fc3ae25d67a0ad5cb66579a739ae894b433ab32e",
+    "workload": "check_vj_service_correctness.py; Express 40 validated responses plus Blog 94 validated responses per lane",
+    "lanes": {
+      "source": {
+        "typedSlotInstructions": 69337,
+        "nativeBaselineInstructions": 206658,
+        "jitInstructions": 24984,
+        "optimizedInstructions": 19306,
+        "traceInstructions": 6744,
+        "fallbacks": 13
+      },
+      "program": {
+        "typedSlotInstructions": 69337,
+        "nativeBaselineInstructions": 206729,
+        "jitInstructions": 24913,
+        "optimizedInstructions": 19306,
+        "traceInstructions": 6744,
+        "fallbacks": 13
+      },
+      "aot": {
+        "typedSlotInstructions": 502,
+        "nativeBaselineInstructions": 13023,
+        "jitInstructions": 0,
+        "optimizedInstructions": 256075,
+        "traceInstructions": 1626,
+        "fallbacks": 32
+      }
+    },
+    "evidence": "docs/plan/evidence/native-baseline-reacquisition-20261022T-debug/acceptance.json",
+    "comparison": "not-comparable-to-880090/20079 historical population because the prior workload population differs",
+    "nodeRatio": "unknown",
+    "confidence": "high for current VJ-only counters; low for causal before/after attribution until identical population is reacquired"
+  }
 }
