@@ -28,12 +28,13 @@
     "fullReplacementGate": false
   },
   "followupRootCause": "The remaining reason-10 failures were typed frame storage exhaustion during managed child publication at deep synchronous call depth.",
-  "followupFix": "enter_call_impl now retries the admitted frame in the bounded overflow arena when the primary frame arena is full, preserving the same layout, transfer, and identity checks.",
+  "followupFix": "enter_call_impl now retries the admitted frame in the bounded overflow arena when the primary frame arena is full, preserving the same layout, transfer, and identity checks; pop_admitted reclaims a trailing overflow segment after the child retires.",
   "followupEvidence": {
     "path": "docs/plan/evidence/ga-followup-native-overflow-20261022T",
     "sourceBlogApiNativeDirectRejects": {},
     "sourceBlogApiNativeDirectHandoffTargets": {},
-    "sourceBlogApiValidatedResponses": {"express": 40, "blog": 94}
+    "sourceBlogApiValidatedResponses": {"express": 40, "blog": 94},
+    "overflowRetentionRegression": "engine/cpp/tests/component_job_storage_test.cpp:128 cycles retain constant words"
   },
   "remainingGap": "Full workload/error/input equivalence, cancellation/shutdown races, five-tier invalidation coverage, and quantitative Node acceptance remain open."
 }
