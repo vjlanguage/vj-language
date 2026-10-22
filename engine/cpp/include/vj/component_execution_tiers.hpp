@@ -159,6 +159,23 @@ private:
             // Diagnostics must not make optional tier publication fail.
         }
     }
+    void report_jit_failure(std::uint32_t function, const std::string& error) const noexcept {
+        const char* category = "unknown";
+        if (error.find("baseline") != std::string::npos) category = "baseline-unavailable";
+        else if (error.find("profitable") != std::string::npos) category = "no-profitable-version";
+        else if (error.find("assembler") != std::string::npos || error.find("encoding") != std::string::npos)
+            category = "encoder-rejected";
+        else if (error.find("outside") != std::string::npos || error.find("generation") != std::string::npos)
+            category = "identity-rejected";
+        else if (error.find("retired") != std::string::npos) category = "retired-owner";
+        try {
+            std::string phase = "cpp.component-tier.jit-failed.";
+            phase += category;
+            report_function(phase.c_str(), function);
+        } catch (...) {
+            // Failure diagnostics are advisory and cannot affect fallback.
+        }
+    }
     bool reserve_background_job() const noexcept {
         auto count = background_jobs_.load(std::memory_order_relaxed);
         while (count < max_background_jobs &&
@@ -416,12 +433,15 @@ public:
                         report_function("cpp.component-tier.jit-published", function);
                     } else {
                         report("cpp.component-tier.jit-failed");
+                        report_jit_failure(function, compile_error);
                     }
                 } catch (const std::bad_alloc&) {
                     outcome = BackgroundResult::Retryable;
                     report("cpp.component-tier.jit-failed");
+                    report_jit_failure(function, "allocation");
                 } catch (...) {
                     report("cpp.component-tier.jit-failed");
+                    report_jit_failure(function, "unknown");
                 }
                 release_background_job();
                 return outcome;
