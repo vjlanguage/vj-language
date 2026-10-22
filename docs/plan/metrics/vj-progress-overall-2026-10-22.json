@@ -31,9 +31,9 @@
       "id": 3,
       "name": "trace specialization coverage",
       "status": "partial",
-      "evidence": "coverage oracle passed across 12 source/program/AOT observations: trace attempts=11843, instructions=36808; trace is present but source/program coverage is workload-skewed (blog/api hot, Express/migration/worker below trace threshold)",
-      "evidencePath": "docs/plan/evidence/ga-followup-backedge-trace-final4-20261022T/coverage-summary.json",
-      "nextRootCause": "generate equivalent sustained-loop and worker-message workloads, then remeasure before changing trace threshold or admission"
+      "evidence": "service coverage oracle passes with trace attempts=11843/instructions=36808, and a source long-loop fixture independently publishes trace for loopKernel and main with 1395 attempts and 21962035 completed trace instructions",
+      "evidencePath": "docs/plan/evidence/ga-followup-trace-loop-20261022T/summary.json",
+      "nextRootCause": "increase sustained hot-path coverage in real Express/migration/worker workloads; do not lower threshold without equivalent workload evidence"
     },
     {
       "id": 4,
@@ -78,7 +78,7 @@
     "quantitative Node.js acceptance"
   ],
   "lastUpdate": "2026-10-22",
-  "latestVerification": "docs/plan/evidence/ga-followup-backedge-trace-final4-20261022T/coverage-summary.json",
+  "latestVerification": "docs/plan/evidence/ga-followup-trace-loop-20261022T/summary.json",
   "reportingContract": {
     "requiredOnEachChange": true,
     "countsMustMatchItems": true,

@@ -1,0 +1,24 @@
+{
+  "schema": "vj.trace-loop-evidence.v1",
+  "producerSha256": "c44cc40651ce4531cba14e9b154215220c2832f42d60dac5f043439989c71288",
+  "workload": "tests/fixtures/baselineTierLoopBenchmarkWorkload.vj",
+  "lane": "source",
+  "status": "passed",
+  "execution": {
+    "checkedInstructions": 66991,
+    "nativeInstructions": 25958027,
+    "nativeTraceAttempts": 1395,
+    "nativeTraceCompletedInstructions": 21962035,
+    "nativeHandoffs": 275,
+    "rootedNativeEntryAttempts": {"baseline": 2, "jit": 1393, "optimized": 0}
+  },
+  "tracePublication": {
+    "functions": ["loopKernel", "main"],
+    "backedgeThreshold": 64,
+    "published": true,
+    "compilePhasesObserved": ["cpp.component-trace.compile.f0", "cpp.component-trace.compile.f1"]
+  },
+  "finding": "Source execution can publish and execute trace-specialized code when a real sustained loop crosses the checked backedge threshold. The service coverage gap is workload heat, not a missing source/program trace path.",
+  "nodeComparisons": "not run",
+  "evidence": ["cost.json", "startup.trace.jsonl"]
+}
