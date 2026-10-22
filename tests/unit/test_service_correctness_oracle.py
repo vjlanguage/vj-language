@@ -155,6 +155,11 @@ class TierProfileOracleTests(unittest.TestCase):
         with self.assertRaises(MODULE.CheckFailure):
             self.verify()
 
+    def test_trace_attempts_cannot_exceed_native_entries(self):
+        self.profile["functions"][0]["nativeTraceAttempts"] = 3
+        with self.assertRaises(MODULE.CheckFailure):
+            self.verify()
+
     def test_wrong_process_schema_and_performance_claim_reject(self):
         for key, value in [("processId", 124), ("processId", True),
                            ("schema", "vj-component-cost/v3"),

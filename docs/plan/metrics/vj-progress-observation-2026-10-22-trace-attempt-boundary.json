@@ -18,6 +18,7 @@
     "engine/cpp/include/vj/component_job_frames.hpp",
     "engine/cpp/src/component_baseline_code.cpp",
     "engine/cpp/src/component_baseline_x86.cpp",
+    "scripts/checks/product/check_vj_service_correctness.py",
     "engine/cpp/tests/component_cost_profile_test.cpp",
     "engine/cpp/tests/component_product_session_test.cpp"
   ],
@@ -45,6 +46,10 @@
     {
       "command": "git diff --check",
       "result": "passed"
+    },
+    {
+      "command": "python3 -m unittest tests/unit/test_service_correctness_oracle.py",
+      "result": "17 passed"
     }
   ],
   "producerSha256": null,
