@@ -1,0 +1,27 @@
+{
+  "schema": "vj.source-admission-body-scan-attribution.v1",
+  "status": "root-cause-attributed-no-code-change",
+  "producerSha256": "18667afbc5488948d80f86f05ad6269ffcee1fe1b8c8d318e7a951d58edaeaef",
+  "workload": "VJ Blog API source lane, current coordinated service correctness acquisition",
+  "packageIdentity": "vj-component-cost/v5 plus current source package",
+  "evidence": "docs/plan/evidence/ga-followup-global-native-20261022T-1/source/blog/api/trace.jsonl",
+  "phaseMs": {
+    "cpp.package-discovery": 76.275,
+    "cpp.package-admission.total": 186.075,
+    "cpp.lowering.instances.body-scan": 94.876,
+    "cpp.lowering.instances.summary-scan-ms": 2.142,
+    "cpp.lowering.instances.call-fact-retention-ms": 3.209,
+    "cpp.lowering.instances.definition-registration": 0.202,
+    "cpp.lowering.instances.intern": 2.321,
+    "cpp.lowering.instances.global-scan": 0.281
+  },
+  "counters": {
+    "summaryBodyFunctions": 266,
+    "checkedCallCount": 1893
+  },
+  "rootCause": "Source-cold admission cost is dominated by repeated checked-body discovery/retain scanning across 266 body products; hash-table reservation was not the dominant owner.",
+  "designBoundary": "Any optimization must preserve immutable CheckedTypedBody ownership, callable identity publication, generic instance interning, checked call signatures, and checked fallback.",
+  "beforeAfter": "No code change claimed; matched before/after performance remains unknown.",
+  "nodeComparisons": "not run",
+  "nextStep": "Add an authenticated pre-index of checked direct-call discovery identities at body sealing/materialization, then verify source/program/AOT and rerun equivalent source-cold cohorts before claiming improvement."
+}
