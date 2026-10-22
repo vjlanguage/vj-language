@@ -102,6 +102,9 @@ class TierProfileOracleTests(unittest.TestCase):
             "performanceScoresExcluded": True, "entryFunction": 0,
             "execution": {"checkedInstructions": 9, "nativeRuns": 2,
                           "nativeInstructions": 30, "nativeTraceCompletedInstructions": 5,
+                          "nativeDirectCalls": 3, "nativeDirectCompletions": 1,
+                          "nativeDirectFallbacks": 1, "nativeIndirectFallbacks": 2,
+                          "nativeHandoffs": 4,
                           "rootedNativeEntryAttempts": {"baseline": 1, "jit": 1, "optimized": 0},
                           "checkedInstructionsByFunction": {"0": 9},
                           "nativeRunsByFunction": {"0": 2},
@@ -149,6 +152,27 @@ class TierProfileOracleTests(unittest.TestCase):
         observation = self.verify()
         for tier in ["baseline", "jit", "optimized", "trace"]:
             self.assertEqual(observation["tiers"][tier]["status"], "not-observed")
+
+    def test_boundary_accounting_keeps_fallback_and_deoptimization_unknown(self):
+        observation = self.verify()
+        accounting = observation["tiers"]["accounting"]
+        self.assertEqual(accounting["fallbacks"], 3)
+        self.assertEqual(accounting["nativeHandoffs"], 4)
+        self.assertEqual(accounting["deoptimization"], "unknown")
+
+        self.profile["execution"]["nativeDirectCompletions"] = 3
+        with self.assertRaises(MODULE.CheckFailure):
+            self.verify()
+
+    def test_legacy_v5_profile_defaults_new_boundary_counters_to_zero(self):
+        for key in ("nativeDirectCalls", "nativeDirectCompletions",
+                    "nativeDirectFallbacks", "nativeIndirectFallbacks",
+                    "nativeHandoffs"):
+            self.profile["execution"].pop(key)
+        accounting = self.verify()["tiers"]["accounting"]
+        self.assertEqual(accounting["fallbacks"], 0)
+        self.assertEqual(accounting["nativeHandoffs"], 0)
+        self.assertEqual(accounting["deoptimization"], "unknown")
 
     def test_trace_instructions_require_a_trace_attempt_on_the_same_function(self):
         self.profile["functions"][0]["nativeTraceAttempts"] = 0

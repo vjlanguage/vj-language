@@ -150,6 +150,27 @@ def verify_tier_profile(profile: JSON, process_id: int) -> dict[str, JSON]:
     checked = counter_map("checkedInstructionsByFunction", "checkedInstructions")
     native = counter_map("nativeInstructionsByFunction", "nativeInstructions")
     runs = counter_map("nativeRunsByFunction", "nativeRuns")
+    # These counters describe terminal outcomes at the direct/indirect native
+    # boundary.  Keep them separate from trace work: a handoff is not proof of
+    # deoptimization, and a fallback is not proof that the checked body ran.
+    direct_calls = count(execution.get("nativeDirectCalls", 0))
+    direct_completions = count(execution.get("nativeDirectCompletions", 0))
+    direct_fallbacks = count(execution.get("nativeDirectFallbacks", 0))
+    indirect_fallbacks = count(execution.get("nativeIndirectFallbacks", 0))
+    native_handoffs = count(execution.get("nativeHandoffs", 0))
+    require(direct_completions + direct_fallbacks <= direct_calls,
+            "direct terminal outcomes exceed direct calls")
+    accounting = {
+        "directCalls": direct_calls,
+        "directCompletions": direct_completions,
+        "directFallbacks": direct_fallbacks,
+        "indirectFallbacks": indirect_fallbacks,
+        "fallbacks": direct_fallbacks + indirect_fallbacks,
+        "nativeHandoffs": native_handoffs,
+        # The current runtime records handoffs but does not classify every
+        # handoff as a deoptimization. Never infer that classification.
+        "deoptimization": "unknown",
+    }
     rooted_attempts = execution.get("rootedNativeEntryAttempts")
     require(isinstance(rooted_attempts, dict), "missing rooted catalog attempt totals")
     catalog_names = ["baseline", "jit", "optimized"]
@@ -174,6 +195,7 @@ def verify_tier_profile(profile: JSON, process_id: int) -> dict[str, JSON]:
                        "status": "observed" if trace else "not-observed"}
     tiers["typedSlot"] = {"instructions": execution["checkedInstructions"],
                           "status": "observed" if execution["checkedInstructions"] else "not-observed"}
+    tiers["accounting"] = accounting
     require(execution["checkedInstructions"] + execution["nativeInstructions"] > 0, "profile contains no actual work")
     for function in observed_functions:
         identity = str(function["id"])
