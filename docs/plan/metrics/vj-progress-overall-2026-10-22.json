@@ -1,7 +1,7 @@
 {
   "schema": "vj.progress.overall.v2",
   "scope": "VJ GA follow-up optimization objective",
-  "producer": "c44cc40651ce4531cba14e9b154215220c2832f42d60dac5f043439989c71288",
+  "producer": "18667afbc5488948d80f86f05ad6269ffcee1fe1b8c8d318e7a951d58edaeaef",
   "overallState": "incomplete-active",
   "quantifiedState": {
     "objectives": 7,
@@ -16,9 +16,9 @@
       "id": 1,
       "name": "typed-slot to native baseline",
       "status": "partial",
-      "evidence": "nested synchronous CALL_DIRECT now admitted after recursive checked-frame proof; source/blog/api records 5941 direct completions, 0 direct fallbacks, 8 reason-11 eligibility rejects, and 10 opcode-12 eligibility observations; async/effectful/indirect/closure paths remain checked fallback",
-      "evidencePath": "docs/plan/evidence/ga-followup-nested-direct-20261022T/source/blog/api/cost.json",
-      "nextRootCause": "expand only with cross-frame ABI proof for the remaining rejected direct-call shapes"
+      "evidence": "Recursive native-machine proof now includes authenticated LOAD_GLOBAL/STORE_GLOBAL when a module owner is bound; current blog/api evidence eliminates the prior 87 opcode-16 machine rejects while retaining typed checked fallback without an owner. Overall native baseline remains partial because other boundaries and Node-equivalent performance are not closed.",
+      "evidencePath": "docs/plan/evidence/ga-followup-global-native-20261022T-1/summary.json",
+      "nextRootCause": "attribute remaining machine rejects by opcode/reason and expand only where the existing native emitter plus typed owner contract already proves safety"
     },
     {
       "id": 2,
@@ -69,7 +69,7 @@
     "program": 134,
     "aot": 134,
     "inputStability": "verified",
-    "evidence": "docs/plan/evidence/ga-followup-typegraph-hash-20261022T-2"
+    "evidence": "docs/plan/evidence/ga-followup-global-native-20261022T-1"
   },
   "remainingGaps": [
     "full workload/error/input equivalence",
@@ -78,7 +78,7 @@
     "quantitative Node.js acceptance"
   ],
   "lastUpdate": "2026-10-22",
-  "latestVerification": "docs/plan/evidence/ga-followup-typegraph-hash-20261022T-2/summary.json",
+  "latestVerification": "docs/plan/evidence/ga-followup-global-native-20261022T-1/summary.json",
   "reportingContract": {
     "requiredOnEachChange": true,
     "countsMustMatchItems": true,

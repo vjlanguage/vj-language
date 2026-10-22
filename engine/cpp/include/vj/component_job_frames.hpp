@@ -2165,7 +2165,8 @@ public:
                 case VJ_CPP_OPCODE_PHI:
                 case VJ_CPP_OPCODE_LOAD_LOCAL: case VJ_CPP_OPCODE_STORE_LOCAL:
                 case VJ_CPP_OPCODE_LOAD_GLOBAL:
-                    if(instruction.opcode==VJ_CPP_OPCODE_LOAD_GLOBAL && !module_owner_){
+                    if((instruction.opcode==VJ_CPP_OPCODE_LOAD_GLOBAL ||
+                        instruction.opcode==VJ_CPP_OPCODE_STORE_GLOBAL) && !module_owner_){
                         if(cost_profile_) cost_profile_->record_native_direct_eligibility_opcode(instruction.opcode);
                         state[index]=0; return reject_eligibility(11,index);
                     }
@@ -2347,6 +2348,7 @@ public:
             case VJ_CPP_OPCODE_FLOAT_CONSTANT: case VJ_CPP_OPCODE_LOAD_LOCAL:
             case VJ_CPP_OPCODE_STORE_LOCAL: case VJ_CPP_OPCODE_PHI:
             case VJ_CPP_OPCODE_FUNCTION_ID:
+            case VJ_CPP_OPCODE_LOAD_GLOBAL: case VJ_CPP_OPCODE_STORE_GLOBAL:
             case VJ_CPP_OPCODE_ADD_INT:
             case VJ_CPP_OPCODE_SUBTRACT_INT: case VJ_CPP_OPCODE_MULTIPLY_INT:
             case VJ_CPP_OPCODE_LESS_THAN_INT: case VJ_CPP_OPCODE_EQUAL_INT:

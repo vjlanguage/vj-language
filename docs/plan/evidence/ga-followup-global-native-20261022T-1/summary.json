@@ -1,0 +1,64 @@
+{
+  "schema": "vj.native-global-admission-evidence.v1",
+  "producerSha256": "18667afbc5488948d80f86f05ad6269ffcee1fe1b8c8d318e7a951d58edaeaef",
+  "workload": "service correctness fixture: Express-shaped HTTP and VJ Blog (source/program/AOT)",
+  "change": "engine/cpp/include/vj/component_job_frames.hpp",
+  "status": "passed-scoped",
+  "rootCause": "The recursive native-machine admission whitelist omitted LOAD_GLOBAL and STORE_GLOBAL even though the native emitter and authenticated module-owner callback already implemented them. Nested native callees therefore fell back at the machine boundary.",
+  "design": "Admit both global opcodes only with a bound module owner; include them in the native-machine structural proof. Without the owner, retain checked fallback. Global reads/writes still execute through ComponentModuleState and its typed owner/shape checks.",
+  "invariants": [
+    "checked program and module owner remain authoritative",
+    "global callback uses typed ComponentModuleState::execute",
+    "no global access without module owner",
+    "unsupported operations still return to checked execution"
+  ],
+  "before": {
+    "nativeMachineRejects": {
+      "5": 87,
+      "6": 13,
+      "9": 3183
+    },
+    "nativeMachineRejectOpcodes": {
+      "16": 87
+    },
+    "checkedInstructions": 63920,
+    "nativeInstructions": 235750
+  },
+  "after": {
+    "nativeMachineRejects": {
+      "6": 14,
+      "9": 3269
+    },
+    "nativeMachineRejectOpcodes": {},
+    "checkedInstructions": 63920,
+    "nativeInstructions": 235750
+  },
+  "improvement": {
+    "globalMachineRejectsEliminated": 87,
+    "typedSlotRatio": "unknown",
+    "throughput": "unknown",
+    "latency": "unknown",
+    "memory": "unknown",
+    "nodeRatios": "unknown"
+  },
+  "verification": {
+    "componentProduct": "passed",
+    "releaseInstall": "passed",
+    "serviceCorrectness": "passed-scoped",
+    "sourceValidatedResponses": 134,
+    "programValidatedResponses": 134,
+    "aotValidatedResponses": 134,
+    "inputStability": "verified",
+    "nodeComparisons": "not run"
+  },
+  "evidence": [
+    "docs/plan/evidence/ga-followup-global-native-20261022T-1/source/blog/api/cost.json",
+    "docs/plan/evidence/ga-followup-global-native-20261022T-1"
+  ],
+  "remaining": [
+    "full workload/error/input equivalence",
+    "active-query cancellation and shutdown races",
+    "full five-tier workload coverage and invalidation",
+    "quantitative Node.js acceptance"
+  ]
+}
