@@ -1,0 +1,22 @@
+{
+  "schema": "vj.source-cold-seal-index-reserve.v2",
+  "status": "verified-subphase-and-total-improvement",
+  "producerSha256": "3636990fcf1cc813ad9fe34c3762a7050333af05dcac6c8ab31abb083947fa3b",
+  "workload": "VJ Blog API source lane, coordinated service correctness acquisition",
+  "packageIdentity": "vj-component-cost/v5 plus current source package",
+  "evidence": [
+    "docs/plan/evidence/ga-followup-seal-reserve-20261022T-3/source/blog/api/trace.jsonl",
+    "docs/plan/evidence/ga-followup-seal-reserve-20261022T-4/source/blog/api/trace.jsonl"
+  ],
+  "rounds": [
+    {"round": 3, "packageAdmissionMs": 184.065, "bodyScanMs": 89.397, "typedBodyMaterializationMs": 83.168, "bodySummarySealMs": 82.642},
+    {"round": 4, "packageAdmissionMs": 183.497, "bodyScanMs": 89.031, "typedBodyMaterializationMs": 82.835, "bodySummarySealMs": 82.319}
+  ],
+  "priorMatchedMean": {"packageAdmissionMs": 185.548, "bodyScanMs": 89.336, "typedBodyMaterializationMs": 83.075, "bodySummarySealMs": 82.550},
+  "result": "The added statement/lambda index reservations reduce package admission to a 183.781 ms two-round mean (-0.95% versus the prior 185.548 ms mean), body-scan to 89.214 ms (-0.14%), and seal to 82.481 ms (-0.08%). This is a small but reproducible source-cold improvement; Node.js ratios remain unknown.",
+  "rootCause": "Remaining allocation overhead was in statement owner lookup and lambda/statement structure index growth inside CheckedTypedBody::seal. Capacity is now derived from authenticated checked summary sizes.",
+  "invariants": "No semantic checks, source fallback, runtime tier, ownership, host effect, cancellation, or deoptimization boundary changed.",
+  "correctness": "passed-scoped for source/program/AOT; Express 40 and Blog 94 validated responses per lane; input stability verified",
+  "nodeComparisons": "not run",
+  "nextStep": "Keep this change, then profile non-allocation seal loops before attempting another optimization."
+}

@@ -1,7 +1,7 @@
 {
   "schema": "vj.progress.overall.v2",
   "scope": "VJ GA follow-up optimization objective",
-  "producer": "46e873016384547fed279ce181cc4108d4d2d7d4cf8033b12a26499afb660c6d",
+  "producer": "3636990fcf1cc813ad9fe34c3762a7050333af05dcac6c8ab31abb083947fa3b",
   "overallState": "incomplete-active",
   "quantifiedState": {
     "objectives": 7,
@@ -45,9 +45,9 @@
       "id": 5,
       "name": "source-cold startup",
       "status": "partial",
-      "evidence": "Seal container reservations are implemented and verified. Two matched Blog API source rounds reduced the seal subphase from 85.563 ms baseline to 82.550 ms mean (-3.5%) and body-scan from 92.301 ms to 89.336 ms (-3.2%). Total package admission remains 185.548 ms vs 185.052 ms baseline, so source-cold startup itself is not yet improved. Correctness remains passed-scoped across source/program/AOT.",
-      "evidencePath": "docs/plan/evidence/ga-followup-seal-reserve-20261022T-2/summary.json",
-      "nextRootCause": "attribute remaining CheckedTypedBody::seal loop and allocation costs; require package-admission improvement across matched multi-round source-cold cohorts"
+      "evidence": "CheckedTypedBody::seal now reserves statement owner, statement-structure, lambda-structure, expression, pattern, and related index containers from authenticated summary sizes. Two new source rounds reduce package admission from the prior 185.548 ms mean to 183.781 ms (-0.95%); source/program/AOT correctness remains passed-scoped. Node ratios remain unknown.",
+      "evidencePath": "docs/plan/evidence/ga-followup-seal-reserve-20261022T-4/summary.json",
+      "nextRootCause": "profile non-allocation seal loops and retain only changes that improve matched source-cold package admission without semantic drift"
     },
     {
       "id": 6,
@@ -69,7 +69,7 @@
     "program": 134,
     "aot": 134,
     "inputStability": "verified",
-    "evidence": "docs/plan/evidence/ga-followup-seal-reserve-20261022T-2"
+    "evidence": "docs/plan/evidence/ga-followup-seal-reserve-20261022T-4"
   },
   "remainingGaps": [
     "full workload/error/input equivalence",
@@ -78,7 +78,7 @@
     "quantitative Node.js acceptance"
   ],
   "lastUpdate": "2026-10-22",
-  "latestVerification": "docs/plan/evidence/ga-followup-seal-reserve-20261022T-2/summary.json",
+  "latestVerification": "docs/plan/evidence/ga-followup-seal-reserve-20261022T-4/summary.json",
   "reportingContract": {
     "requiredOnEachChange": true,
     "countsMustMatchItems": true,

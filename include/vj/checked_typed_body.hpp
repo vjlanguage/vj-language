@@ -199,6 +199,7 @@ struct CheckedTypedBody final {
         for (const auto& fact : summary.control_flow)
             result->statements.push_back({fact.statement, fact.parent, fact.kind, fact.ordinal});
         std::unordered_map<const ASTStmt*, std::uint32_t> statement_ids;
+        statement_ids.reserve(result->statements.size());
         for (std::size_t index = 0; index < result->statements.size(); ++index) {
             if (index > UINT32_MAX || !result->statements[index].source) continue;
             statement_ids.emplace(result->statements[index].source, static_cast<std::uint32_t>(index));
@@ -236,6 +237,8 @@ struct CheckedTypedBody final {
         result->cleanup_regions.clear();
         std::unordered_set<const ASTStmt*> statement_structure_set;
         statement_structure_set.reserve(result->statement_structures.size());
+        result->statement_structure_index.reserve(result->statement_structures.size());
+        result->lambda_structure_index.reserve(result->expression_structures.size());
         for (std::size_t index = 0; index < result->statement_structures.size(); ++index) {
             const auto* statement = result->statement_structures[index].statement;
             if (!statement || !statement_set.contains(statement)) {
