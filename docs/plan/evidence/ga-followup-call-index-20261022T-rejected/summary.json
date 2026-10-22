@@ -1,0 +1,22 @@
+{
+  "schema": "vj.source-admission-call-index-candidate.v1",
+  "status": "rejected-no-measurable-improvement",
+  "candidateProducerSha256": "6e68e3c06f67423537c32d6ba0f66f4ddbe24b6b0aed0c06f8a1c7953a",
+  "change": "temporary authenticated call-expression index in CheckedTypedBody and source admission scan",
+  "before": {
+    "cpp.package-admission.total": 186.075,
+    "cpp.lowering.instances.body-scan": 94.876,
+    "cpp.lowering.instances.summary-scan-ms": 2.142,
+    "cpp.lowering.instances.call-fact-retention-ms": 3.209
+  },
+  "after": {
+    "cpp.package-admission.total": 192.289,
+    "cpp.lowering.instances.body-scan": 95.035,
+    "cpp.lowering.instances.summary-scan-ms": 2.141,
+    "cpp.lowering.instances.call-fact-retention-ms": 3.124
+  },
+  "verification": "component product, release install, and source/program/AOT correctness passed-scoped with 134 validated responses per lane",
+  "decision": "reverted; current evidence does not justify retaining the extra body index",
+  "nodeRatios": "unknown",
+  "nextRootCause": "attribute body-scan allocations and retained checked-body materialization with a matched multi-round source-cold cohort"
+}
