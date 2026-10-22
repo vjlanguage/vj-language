@@ -189,7 +189,7 @@ private:
             std::uint32_t value,std::uint64_t word) noexcept {
             auto& context=*static_cast<NativeMachineContext*>(opaque);
             try {
-                if (!context.access || !context.error ||
+                if (context.access && context.error &&
                     context.access->publish_reference(value,word,*context.error))
                     return ComponentNativeHelperStatus::Success;
                 return ComponentNativeHelperStatus::Rejected;
