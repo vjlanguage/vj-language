@@ -784,6 +784,7 @@ bool ComponentBaselineCode::run(std::uint32_t function, ComponentNativeFrame& fr
         storage_->trace(storage_->trace_context, phase.c_str(), 0.0);
     }
     reinterpret_cast<Entry>(entry)(&frame, &cursor, &control);
+    if (version && version->trace && frame.trace_exit) frame.trace_exit(frame.helper_context, control.exit);
     // Trace completion is reported only by the emitted region epilogue.  A
     // handoff, yield, invalid cursor, or helper rejection may have consumed
     // part of a region, but that work is not a completed trace execution and

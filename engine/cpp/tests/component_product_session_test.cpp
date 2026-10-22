@@ -431,6 +431,8 @@ static void tier_attribution_records_actual_entry_and_committed_trace() {
     profile.record_rooted_native_entry(ComponentCostProfile::RootedNativeTier::Optimized);
     profile.record_native_trace_attempt(0);
     profile.record_native_trace_attempt(0);
+    profile.record_native_trace_exit(0);
+    profile.record_native_trace_exit(0);
     profile.record_native_trace_completion(1);
     profile.record_native_trace_completion(1);
     profile.close();
@@ -445,6 +447,7 @@ static void tier_attribution_records_actual_entry_and_committed_trace() {
     VJ_TEST_REQUIRE(output.find("\"rootedNativeEntryAttempts\":{\"baseline\":1,\"jit\":1,\"optimized\":1}") != std::string::npos);
     VJ_TEST_REQUIRE(output.find("\"nativeTraceCompletedInstructions\":2") != std::string::npos);
     VJ_TEST_REQUIRE(output.find("\"nativeTraceAttempts\":2") != std::string::npos);
+    VJ_TEST_REQUIRE(output.find("\"nativeTraceExits\":2") != std::string::npos);
     VJ_TEST_REQUIRE(output.find("\"checkedInstructionsByFunction\":{}") != std::string::npos);
 }
 

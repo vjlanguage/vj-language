@@ -60,6 +60,7 @@ struct ComponentNativeFrame {
     ClosureOperation closure_operation;
     GlobalOperation global_operation;
     void (*trace_attempt)(void*) noexcept = nullptr;
+    void (*trace_exit)(void*, ComponentNativeExit) noexcept = nullptr;
     void (*trace_completed)(void*, std::uint64_t) noexcept = nullptr;
 };
 static_assert(std::is_standard_layout_v<ComponentNativeCursor> && std::is_trivially_copyable_v<ComponentNativeCursor>);

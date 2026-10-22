@@ -130,7 +130,8 @@ def verify_tier_profile(profile: JSON, process_id: int) -> dict[str, JSON]:
                                    "rootedTierAttempts": attempts, "rootedTierInstructions": instructions,
                                    "borrowedTierAttempts": borrowed_attempts, "borrowedTierInstructions": borrowed_instructions,
                                    "nativeTraceAttempts": count(function.get("nativeTraceAttempts")),
-                                   "nativeTraceInstructions": count(function.get("nativeTraceInstructions"))})
+                                   "nativeTraceInstructions": count(function.get("nativeTraceInstructions")),
+                                   "nativeTraceExits": count(function.get("nativeTraceExits", 0))})
     require(type(profile.get("entryFunction")) is int and profile["entryFunction"] in identities,
             "profile lacks its admitted entry identity")
     execution = profile.get("execution")
@@ -165,9 +166,11 @@ def verify_tier_profile(profile: JSON, process_id: int) -> dict[str, JSON]:
         for index, name in enumerate(catalog_names)}}
     trace = sum(function["nativeTraceInstructions"] for function in observed_functions)
     trace_attempts = sum(function["nativeTraceAttempts"] for function in observed_functions)
+    trace_exits = sum(function["nativeTraceExits"] for function in observed_functions)
     require(trace == count(execution.get("nativeTraceCompletedInstructions")), "inconsistent trace instruction total")
     require(not trace or trace_attempts > 0, "trace work lacks an acquired entry")
-    tiers["trace"] = {"attempts": trace_attempts, "instructions": trace,
+    require(trace_exits <= trace_attempts, "trace exits exceed trace attempts")
+    tiers["trace"] = {"attempts": trace_attempts, "exits": trace_exits, "instructions": trace,
                        "status": "observed" if trace else "not-observed"}
     tiers["typedSlot"] = {"instructions": execution["checkedInstructions"],
                           "status": "observed" if execution["checkedInstructions"] else "not-observed"}
@@ -181,6 +184,8 @@ def verify_tier_profile(profile: JSON, process_id: int) -> dict[str, JSON]:
         native_entries = sum(function["rootedTierAttempts"]) + sum(function["borrowedTierAttempts"])
         require(function["nativeTraceAttempts"] <= native_entries,
                 "trace attempts exceed native entries for the same function")
+        require(function["nativeTraceExits"] <= function["nativeTraceAttempts"],
+                "trace exits exceed attempts for the same function")
         require(sum(function["rootedTierInstructions"]) <= function["nativeInstructions"] and
                 function["nativeTraceInstructions"] <= function["nativeInstructions"] + sum(function["borrowedTierInstructions"]),
                 "catalog or trace instructions exceed actual native work")

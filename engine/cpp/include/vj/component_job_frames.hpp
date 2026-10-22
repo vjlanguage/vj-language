@@ -2335,6 +2335,10 @@ public:
                     auto& context=*static_cast<NativeMachineContext*>(raw);
                     context.profile->record_native_trace_attempt(context.function);
                 };
+                frame.trace_exit=+[](void* raw,ComponentNativeExit) noexcept {
+                    auto& context=*static_cast<NativeMachineContext*>(raw);
+                    context.profile->record_native_trace_exit(context.function);
+                };
                 frame.trace_completed=+[](void* raw,std::uint64_t count) noexcept {
                     auto& context=*static_cast<NativeMachineContext*>(raw);
                     context.profile->record_native_trace_completion(count,context.function);
@@ -2884,6 +2888,10 @@ public:
                     frame.trace_attempt=+[](void* raw) noexcept {
                         auto& context=*static_cast<NativeContext*>(raw);
                         context.profile->record_native_trace_attempt(context.record.execution->function);
+                    };
+                    frame.trace_exit=+[](void* raw,ComponentNativeExit) noexcept {
+                        auto& context=*static_cast<NativeContext*>(raw);
+                        context.profile->record_native_trace_exit(context.record.execution->function);
                     };
                     frame.trace_completed=+[](void* raw,std::uint64_t count) noexcept {
                         auto& context=*static_cast<NativeContext*>(raw);

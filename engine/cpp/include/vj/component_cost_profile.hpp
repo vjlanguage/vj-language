@@ -121,7 +121,7 @@ private:
     std::uint32_t entry_function_=UINT32_MAX;
     struct TierCounters {
         std::array<std::uint64_t,3> attempts{}, instructions{}, borrowed_attempts{}, borrowed_instructions{};
-        std::uint64_t trace_attempts=0, trace_instructions=0;
+        std::uint64_t trace_attempts=0, trace_instructions=0, trace_exits=0;
     };
     std::vector<TierCounters> function_tiers_;
     std::vector<Counter> functions_;
@@ -258,6 +258,9 @@ public:
     }
     void record_native_trace_attempt(std::uint32_t function) noexcept {
         if(function<function_tiers_.size()) add(function_tiers_[function].trace_attempts,1);
+    }
+    void record_native_trace_exit(std::uint32_t function) noexcept {
+        if(function<function_tiers_.size()) add(function_tiers_[function].trace_exits,1);
     }
     void record_native_trace_completion(std::uint64_t count,std::uint32_t function=UINT32_MAX) noexcept {
         add(native_trace_completed_instructions_,count);
@@ -711,12 +714,13 @@ public:
             if(std::fprintf(file_,"%s{\"id\":%u,\"nameHex\":\"",i?",":"",i)<0)std::terminate();
             for(unsigned char c:names_[i])if(std::fprintf(file_,"%02x",c)<0)std::terminate();
             const auto& tiers=function_tiers_[i];
-            if(std::fprintf(file_,"\",\"rootedTierAttempts\":[%llu,%llu,%llu],\"rootedTierInstructions\":[%llu,%llu,%llu],\"nativeTraceAttempts\":%llu,\"nativeTraceInstructions\":%llu",
+            if(std::fprintf(file_,"\",\"rootedTierAttempts\":[%llu,%llu,%llu],\"rootedTierInstructions\":[%llu,%llu,%llu],\"nativeTraceAttempts\":%llu,\"nativeTraceInstructions\":%llu,\"nativeTraceExits\":%llu",
                 static_cast<unsigned long long>(tiers.attempts[0]),static_cast<unsigned long long>(tiers.attempts[1]),
                 static_cast<unsigned long long>(tiers.attempts[2]),static_cast<unsigned long long>(tiers.instructions[0]),
                 static_cast<unsigned long long>(tiers.instructions[1]),static_cast<unsigned long long>(tiers.instructions[2]),
                 static_cast<unsigned long long>(tiers.trace_attempts),
-                static_cast<unsigned long long>(tiers.trace_instructions))<0)std::terminate();
+                static_cast<unsigned long long>(tiers.trace_instructions),
+                static_cast<unsigned long long>(tiers.trace_exits))<0)std::terminate();
             if(std::fprintf(file_,",\"borrowedTierAttempts\":[%llu,%llu,%llu],\"borrowedTierInstructions\":[%llu,%llu,%llu]",
                 static_cast<unsigned long long>(tiers.borrowed_attempts[0]),static_cast<unsigned long long>(tiers.borrowed_attempts[1]),
                 static_cast<unsigned long long>(tiers.borrowed_attempts[2]),static_cast<unsigned long long>(tiers.borrowed_instructions[0]),

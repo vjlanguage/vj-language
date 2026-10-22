@@ -76,8 +76,8 @@ int main(){
     VJ_TEST_REQUIRE(output.find("\"functionAndPhaseTimesOverlap\":true")!=std::string::npos);
     VJ_TEST_REQUIRE(output.find("\"performanceScoresExcluded\":true")!=std::string::npos);
     VJ_TEST_REQUIRE(output.find("\"entryFunction\":0")!=std::string::npos);
-    VJ_TEST_REQUIRE(output.find("\"nameHex\":\"73616d706c6522006e616d65\",\"rootedTierAttempts\":[0,1,0],\"rootedTierInstructions\":[0,17,0],\"nativeTraceAttempts\":0,\"nativeTraceInstructions\":0,\"borrowedTierAttempts\":[0,0,0],\"borrowedTierInstructions\":[0,0,0],\"scopes\":1025,\"cpuNs\":40,\"segments\":2")!=std::string::npos);
-    VJ_TEST_REQUIRE(output.find("\"nameHex\":\"6368696c64\",\"rootedTierAttempts\":[0,0,0],\"rootedTierInstructions\":[0,0,0],\"nativeTraceAttempts\":1,\"nativeTraceInstructions\":11,\"borrowedTierAttempts\":[0,1,0],\"borrowedTierInstructions\":[0,23,0],\"scopes\":0,\"cpuNs\":30,\"segments\":1")!=std::string::npos);
+    VJ_TEST_REQUIRE(output.find("\"nameHex\":\"73616d706c6522006e616d65\",\"rootedTierAttempts\":[0,1,0],\"rootedTierInstructions\":[0,17,0],\"nativeTraceAttempts\":0,\"nativeTraceInstructions\":0,\"nativeTraceExits\":0,\"borrowedTierAttempts\":[0,0,0],\"borrowedTierInstructions\":[0,0,0],\"scopes\":1025,\"cpuNs\":40,\"segments\":2")!=std::string::npos);
+    VJ_TEST_REQUIRE(output.find("\"nameHex\":\"6368696c64\",\"rootedTierAttempts\":[0,0,0],\"rootedTierInstructions\":[0,0,0],\"nativeTraceAttempts\":1,\"nativeTraceInstructions\":11,\"nativeTraceExits\":0,\"borrowedTierAttempts\":[0,1,0],\"borrowedTierInstructions\":[0,23,0],\"scopes\":0,\"cpuNs\":30,\"segments\":1")!=std::string::npos);
     VJ_TEST_REQUIRE(std::fputc('x',first.get())!=EOF);
     File sampled_file(std::tmpfile(),std::fclose);VJ_TEST_REQUIRE(sampled_file);
     auto sampled_owner=std::make_unique<P>(sampled_file.get(),clock_value,1,17);auto& sampled=*sampled_owner;sampled.bind(names);time_value=0;

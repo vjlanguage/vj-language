@@ -1,13 +1,14 @@
 {
   "schema": "vj-progress-observation/v1",
   "date": "2026-10-22",
-  "workItem": "trace-attempt-completion-accounting",
+  "workItem": "trace-attempt-completion-exit-accounting",
   "status": "implemented-source-validated",
-  "rootCause": "Per-function traceAttempts was incremented only by the completion callback, so partial trace entries that yielded, handed off, deoptimized, or failed a helper were invisible and the field did not mean an attempt.",
-  "designDecision": "Record an attempt at the immutable published trace-version entry boundary through the native frame callback. Keep completed instruction accounting in the emitted trace-region epilogue and do not charge incomplete regions as completed work.",
+  "rootCause": "Per-function traceAttempts was incremented only by the completion callback, so partial trace entries were invisible; trace exits were not represented at all.",
+  "designDecision": "Record an attempt at the immutable published trace-version entry boundary and an exit at its native return boundary through native frame callbacks. Keep completed instruction accounting in the emitted trace-region epilogue.",
   "invariants": [
     "Only a published trace version can emit a trace attempt.",
     "Trace attempts and completed trace instructions are independent counters.",
+    "Every trace attempt has at most one trace exit.",
     "A partial region remains checked fallback work and does not increment completed trace instructions.",
     "The callback is diagnostic-only and cannot change tier selection, value ownership, roots, cancellation, or deoptimization behavior.",
     "The same boundary is wired for AArch64 and x86 native implementations."
@@ -61,6 +62,7 @@
   "after": {
     "traceAttemptsMeaning": "published trace-version entries",
     "traceInstructionsMeaning": "completed trace-region instructions",
+    "traceExitsMeaning": "native returns from published trace versions",
     "runtimeMetrics": "unknown"
   },
   "nodeRatio": "unknown",
