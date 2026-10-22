@@ -1,0 +1,19 @@
+{
+  "schema": "vj.source-cold-topology-reserve-candidate.v1",
+  "status": "rejected-no-stable-improvement",
+  "candidateProducerSha256": "637f04ce18dd71a92923a0b80003c9a50a2c671b902c35817e15d6f0511fc50e",
+  "workload": "VJ Blog API source lane, coordinated service correctness acquisition",
+  "evidence": [
+    "docs/plan/evidence/ga-followup-topology-reserve-20261022T-1/source/blog/api/trace.jsonl",
+    "docs/plan/evidence/ga-followup-topology-reserve-20261022T-2/source/blog/api/trace.jsonl"
+  ],
+  "rounds": [
+    {"round": 1, "packageAdmissionMs": 187.167, "bodySummarySealMs": 83.001, "topologyFinalizeMs": 22.413},
+    {"round": 2, "packageAdmissionMs": 183.486, "bodySummarySealMs": 82.560, "topologyFinalizeMs": 22.235}
+  ],
+  "comparison": {"priorAcceptedMeanPackageAdmissionMs": 183.781, "priorAcceptedMeanBodySummarySealMs": 82.481, "priorAcceptedMeanTopologyFinalizeMs": 22.373},
+  "decision": "Topology reserve additions were reverted because topology finalization remained within noise and package admission did not improve over the accepted prior cohort. No candidate performance gain is claimed.",
+  "correctness": "both candidate rounds passed scoped source/program/AOT correctness with Express 40 and Blog 94 validated responses per lane",
+  "nodeComparisons": "not run",
+  "nextStep": "Investigate algorithmic duplicate lookups in topology finalization rather than adding more capacity hints."
+}

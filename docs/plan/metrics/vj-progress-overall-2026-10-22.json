@@ -47,7 +47,7 @@
       "status": "partial",
       "evidence": "Seal phase instrumentation now attributes the remaining source-cold cost: topology finalization 22.373 ms, expression-order indexing 13.545 ms, structure copies 11.650 ms, and fact indexing 7.072 ms within 82.427 ms total seal. Correctness remains passed-scoped; this turn is attribution only and claims no additional performance gain.",
       "evidencePath": "docs/plan/evidence/ga-followup-seal-phases-20261022T-1/summary.json",
-      "nextRootCause": "optimize CheckedTypedBody::seal topology-finalization allocations/index lookups, then verify matched multi-round package-admission measurements"
+      "nextRootCause": "investigate algorithmic duplicate lookups in CheckedTypedBody::seal topology finalization; capacity-hint candidate was rejected after two rounds"
     },
     {
       "id": 6,
@@ -78,7 +78,7 @@
     "quantitative Node.js acceptance"
   ],
   "lastUpdate": "2026-10-22",
-  "latestVerification": "docs/plan/evidence/ga-followup-seal-phases-20261022T-1/summary.json",
+  "latestVerification": "docs/plan/evidence/ga-followup-topology-reserve-20261022T-2/summary.json",
   "reportingContract": {
     "requiredOnEachChange": true,
     "countsMustMatchItems": true,
