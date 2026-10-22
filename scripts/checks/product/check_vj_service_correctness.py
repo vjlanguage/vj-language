@@ -129,6 +129,7 @@ def verify_tier_profile(profile: JSON, process_id: int) -> dict[str, JSON]:
         observed_functions.append({"id": identity, "name": name,
                                    "rootedTierAttempts": attempts, "rootedTierInstructions": instructions,
                                    "borrowedTierAttempts": borrowed_attempts, "borrowedTierInstructions": borrowed_instructions,
+                                   "nativeTraceAttempts": count(function.get("nativeTraceAttempts")),
                                    "nativeTraceInstructions": count(function.get("nativeTraceInstructions"))})
     require(type(profile.get("entryFunction")) is int and profile["entryFunction"] in identities,
             "profile lacks its admitted entry identity")
@@ -163,8 +164,11 @@ def verify_tier_profile(profile: JSON, process_id: int) -> dict[str, JSON]:
                "instructions": sum(function["borrowedTierInstructions"][index] for function in observed_functions)}
         for index, name in enumerate(catalog_names)}}
     trace = sum(function["nativeTraceInstructions"] for function in observed_functions)
+    trace_attempts = sum(function["nativeTraceAttempts"] for function in observed_functions)
     require(trace == count(execution.get("nativeTraceCompletedInstructions")), "inconsistent trace instruction total")
-    tiers["trace"] = {"instructions": trace, "status": "observed" if trace else "not-observed"}
+    require(not trace or trace_attempts > 0, "trace work lacks an acquired entry")
+    tiers["trace"] = {"attempts": trace_attempts, "instructions": trace,
+                       "status": "observed" if trace else "not-observed"}
     tiers["typedSlot"] = {"instructions": execution["checkedInstructions"],
                           "status": "observed" if execution["checkedInstructions"] else "not-observed"}
     require(execution["checkedInstructions"] + execution["nativeInstructions"] > 0, "profile contains no actual work")
