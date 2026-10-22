@@ -10,6 +10,7 @@ import hashlib
 import http.client
 import importlib.util
 import json
+import math
 import os
 from pathlib import Path
 import signal
@@ -763,7 +764,8 @@ def blog_contract(binary: Path, programs: dict[str, Path], directory: Path, lane
         client.expect("POST", "/api/v1/admin/posts", 201, lambda value: str(value["post"]["id"]).isdigit(), data=due, token=token,
                       effect=lambda: rows(database, "SELECT status FROM posts WHERE slug=?", (due["slug"],)) == [("scheduled",)])
         feedback_wait_seconds = float(os.environ.get("VJBLOG_WORKER_FEEDBACK_WAIT_SECONDS", "20.2"))
-        require(feedback_wait_seconds >= 0, "worker feedback wait must be non-negative")
+        require(math.isfinite(feedback_wait_seconds) and 0 <= feedback_wait_seconds <= 900,
+                "worker feedback wait must be finite and between 0 and 900 seconds")
         with Process(directory / "worker", [str(binary), "run", str(programs["worker"])],
                      {**env, "VJBLOG_WORKER_INTERVAL_MS": "1000"},
                      diagnostic_tiers=diagnostic_tiers, coordinated_tiers=coordinated_tiers) as worker:
