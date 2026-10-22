@@ -1,0 +1,48 @@
+{
+  "schema": "vj.native-indirect-closure-admission.v1",
+  "status": "implemented-correctness-passed-no-measured-instruction-reduction",
+  "recordedAt": "2026-10-22",
+  "producer": {
+    "commit": "b2b1bb19f",
+    "binarySha256": "6bce118581ad37fece0ebcfd710b0d8317032d84e5a699289d335c7b306face7"
+  },
+  "rootCause": "The native emitter had authenticated CALL_INDIRECT and MAKE_CLOSURE helpers, but direct-call admission rejected their Boundary native kinds before the helper-specific proofs ran.",
+  "designDecision": "Admit only after the immutable call-site proof is present; retain the existing indirect resolver, closure owner, scheduler handoff, checked cursor, and fallback paths.",
+  "invariants": [
+    "CALL_INDIRECT requires ensure_call_site before native admission",
+    "MAKE_CLOSURE still requires the bound environment owner and closure site",
+    "unsupported or asynchronous targets return through the existing scheduler boundary",
+    "no value, root, host-effect, cancellation, or deoptimization owner changed"
+  ],
+  "workload": {
+    "lanes": ["source", "program", "aot"],
+    "applications": ["Express-shaped HTTP", "VJ Blog migration", "VJ Blog API", "VJ Blog worker"],
+    "validatedResponses": {"express": 40, "blog": 94},
+    "inputStability": "verified",
+    "evidenceRoot": "docs/plan/evidence/native-admission-indirect-closure-20261022T"
+  },
+  "before": {
+    "checkedInstructions": 139331,
+    "nativeInstructions": 764039,
+    "directFallbacks": 107,
+    "eligibilityRejects": {"3": 2, "9": 25},
+    "rejectOpcodeCounts": {"19": 2, "20": 23}
+  },
+  "after": {
+    "checkedInstructions": 139331,
+    "nativeInstructions": 764039,
+    "directFallbacks": 107,
+    "eligibilityRejects": {"3": 2},
+    "rejectOpcodeCounts": {},
+    "interpretation": "Admission rejection was removed, but the ordinary sample still reached existing helper fallback; no instruction reduction is claimed."
+  },
+  "nodeRatios": "unknown",
+  "performance": "unknown",
+  "acceptance": "scoped correctness passed; no measured performance improvement",
+  "remaining": [
+    "attribute helper fallback reason 3 to the indirect target/host boundary",
+    "find a source/program workload with a synchronous indirect target that can complete natively",
+    "complete full five-tier workload coverage and invalidation",
+    "complete independent Node performance measurements"
+  ]
+}
