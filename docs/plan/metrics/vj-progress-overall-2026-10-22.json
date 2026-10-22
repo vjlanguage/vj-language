@@ -18,8 +18,8 @@
       "id": 1,
       "name": "typed-slot to native baseline",
       "status": "partial",
-      "evidence": "The checked admission proof and native machine entry now share one capability set. CALL_INDIRECT and MAKE_CLOSURE use the authenticated helpers, and CALL_DIRECT now uses the shared run_native_direct_call scheduler boundary instead of requiring recursive whole-callee native proof. The ReleaseFast source gate passed 40 Express and 94 Blog validated responses. On the same vjblog/api.vj source hash ee657a00fc991eafaaeba3def7bfa9f076605c5325102add94bd4dff35096d3a, current ReleaseFast observed Blog API typedSlot=11,706 and native tier total=303,428 (typed share 3.71%), versus the retained GA baseline typedSlot=64,001 and native tier total=248,605 (typed share 20.98%). The request matrix differs by one additional /health readiness probe, so this is directional matched evidence, not final acceptance. Current API accounting reports directFallbacks=0, nativeMachineRejects={}, and zero indirect fallbacks; the remaining admission/fallback boundary is explicitly preserved for unsupported targets. The change is verified by the full component product test and the ReleaseFast source correctness gate.",
-      "evidencePath": "docs/plan/evidence/ga-followup-releasefast-native-direct-20261022T-1/source/blog/api/tier-observations.json",
+      "evidence": "The checked admission proof and native machine entry now share one capability set. CALL_INDIRECT and MAKE_CLOSURE use the authenticated helpers, and CALL_DIRECT now uses the shared run_native_direct_call scheduler boundary instead of requiring recursive whole-callee native proof. The ReleaseFast source gate passed 40 Express and 94 Blog validated responses. On the same vjblog/api.vj source hash ee657a00fc991eafaaeba3def7bfa9f076605c5325102add94bd4dff35096d3a, current ReleaseFast observed Blog API typedSlot=11,706 and native tier total=303,428 (typed share 3.71%), versus the retained GA baseline typedSlot=64,001 and native tier total=248,605 (typed share 20.98%). The request matrix differs by one additional /health readiness probe, so this is directional matched evidence, not final acceptance. Current API accounting reports directFallbacks=0, nativeMachineRejects={}, and zero indirect fallbacks; the remaining admission/fallback boundary is explicitly preserved for unsupported targets. The change is verified by the full component product test and the ReleaseFast source correctness gate. Two consecutive ReleaseFast source-gate rounds using the same checker and source/package identity reproduced Blog API typedSlot=11,706, directFallbacks=0, directCalls=11,205, directCompletions=6,314, and nativeHandoffs=249; baseline/JIT/optimized/trace instructions were 141,023/66,836/80,503/15,013 and 140,903/66,956/80,503/15,021. This establishes runtime repeatability, while exact historical request-file equivalence remains open.",
+      "evidencePath": "docs/plan/evidence/ga-followup-releasefast-native-direct-20261022T-1; docs/plan/evidence/ga-followup-releasefast-native-direct-20261022T-2",
       "nextRootCause": "repeat the matched GA source/program workload with identical request files and rounds; then attribute any remaining cost by checked opcode and close the baseline objective only after exact equivalence and performance evidence"
     },
     {
@@ -95,7 +95,7 @@
     "full five-tier workload coverage and invalidation",
     "quantitative Node.js acceptance"
   ],
-  "lastUpdate": "2026-10-22T-current",
+  "lastUpdate": "2026-10-22T-current-round2",
   "latestVerification": {
     "status": "passed-scoped",
     "evidencePath": "docs/plan/evidence/ga-followup-releasefast-native-direct-20261022T-1",
@@ -110,7 +110,32 @@
       "active-query cancellation and shutdown races",
       "full five-tier workload coverage and invalidation",
       "quantitative acceptance"
-    ]
+    ],
+    "repeatability": {
+      "rounds": 2,
+      "blogApi": {
+        "typedSlotInstructions": [
+          11706,
+          11706
+        ],
+        "directFallbacks": [
+          0,
+          0
+        ],
+        "directCalls": [
+          11205,
+          11205
+        ],
+        "directCompletions": [
+          6314,
+          6314
+        ],
+        "nativeHandoffs": [
+          249,
+          249
+        ]
+      }
+    }
   },
   "reportingContract": {
     "requiredOnEachChange": true,
