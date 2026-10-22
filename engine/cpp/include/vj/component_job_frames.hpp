@@ -1255,7 +1255,14 @@ private:
                 execution.emplace(Execution{cursor->program,resolved_target,target_body->descriptor.entry_block});
             }
         }
-        auto child=push_impl(target->frame_,error,overflow);if(!child)return {};
+        auto child=push_impl(target->frame_,error,overflow);
+        if(!child && !overflow){
+            const auto primary_error=error;
+            error.clear();
+            child=push_impl(target->frame_,error,true,false);
+            if(!child && error.empty()) error=primary_error;
+        }
+        if(!child)return {};
         try {
             if(!transfer_admitted_arguments(*child,caller,*site,*target,error)){retire(*child);return {};}
             if(closure.payload && !install_captures_impl(*child,*execution->program,*indirect_target,closure,error)){retire(*child);return {};}
@@ -2640,11 +2647,15 @@ public:
                 cursor.instruction = instruction;
                 return ComponentNativeHelperStatus::CallActivation;
             }
+            if (cost_profile_ && !error.empty())
+                cost_profile_->record_native_linear_failure(error);
             cursor.pending.reset();
             error.clear();
         }
         if (cost_profile_)
             cost_profile_->record_native_managed_frame_reason(managed_reason);
+        if (cost_profile_)
+            cost_profile_->record_native_direct_handoff_target(target);
         error.clear();
         return reject(10);
     }

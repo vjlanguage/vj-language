@@ -27,5 +27,13 @@
     "metrics": "unknown",
     "fullReplacementGate": false
   },
-  "remainingGap": "The 31 source/program native direct reject reason-10 events remain managed-frame publication failures and require a separate root-cause trace; no unsafe ABI widening was admitted."
+  "followupRootCause": "The remaining reason-10 failures were typed frame storage exhaustion during managed child publication at deep synchronous call depth.",
+  "followupFix": "enter_call_impl now retries the admitted frame in the bounded overflow arena when the primary frame arena is full, preserving the same layout, transfer, and identity checks.",
+  "followupEvidence": {
+    "path": "docs/plan/evidence/ga-followup-native-overflow-20261022T",
+    "sourceBlogApiNativeDirectRejects": {},
+    "sourceBlogApiNativeDirectHandoffTargets": {},
+    "sourceBlogApiValidatedResponses": {"express": 40, "blog": 94}
+  },
+  "remainingGap": "Full workload/error/input equivalence, cancellation/shutdown races, five-tier invalidation coverage, and quantitative Node acceptance remain open."
 }
