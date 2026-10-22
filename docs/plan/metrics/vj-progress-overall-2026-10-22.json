@@ -55,8 +55,8 @@
       "id": 6,
       "name": "tier accounting model",
       "status": "complete",
-      "evidence": "coverage oracle plus final source attribution gate; checkedInstructions now equals the sum of checkedInstructionOpcodes per lane, while trace attempts/instructions/exits remain separately represented",
-      "evidencePath": "docs/plan/evidence/ga-followup-checked-opcode-attribution-final-20261022T-1"
+      "evidence": "coverage oracle plus final source attribution gate; checkedInstructions now equals the sum of checkedInstructionOpcodes per lane, while trace attempts/instructions/exits remain separately represented The product verifier now rejects missing or inconsistent checkedInstructionOpcodes and copies the validated map into typedSlot evidence; verifier commit 65f42c98.",
+      "evidencePath": "docs/plan/evidence/ga-followup-checked-opcode-verifier-20261022T-1"
     },
     {
       "id": 7,
@@ -100,9 +100,10 @@
     "producer": "56366e83",
     "source": "scripts/checks/product/check_vj_service_correctness.py --coordinated-tiers --diagnostic-tiers --lanes source",
     "status": "passed-scoped",
-    "evidencePath": "docs/plan/evidence/ga-followup-checked-opcode-attribution-final-20261022T-1",
+    "evidencePath": "docs/plan/evidence/ga-followup-checked-opcode-verifier-20261022T-1",
     "traceWorker": "trace observed after bounded sustained ordinary workload",
-    "nodeComparisons": "not run"
+    "nodeComparisons": "not run",
+    "verifier": "65f42c98"
   },
   "reportingContract": {
     "requiredOnEachChange": true,
