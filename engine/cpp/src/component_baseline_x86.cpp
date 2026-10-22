@@ -163,6 +163,7 @@ public:
             switch (opcode) {
             case VJ_CPP_OPCODE_BOOL_CONSTANT:
             case VJ_CPP_OPCODE_INT_CONSTANT:
+            case VJ_CPP_OPCODE_FLOAT_CONSTANT:
             case VJ_CPP_OPCODE_ADD_INT:
             case VJ_CPP_OPCODE_SUBTRACT_INT:
             case VJ_CPP_OPCODE_MULTIPLY_INT:
@@ -182,6 +183,7 @@ public:
             switch (op.opcode) {
             case VJ_CPP_OPCODE_BOOL_CONSTANT:
             case VJ_CPP_OPCODE_INT_CONSTANT:
+            case VJ_CPP_OPCODE_FLOAT_CONSTANT:
                 return allowed(op.opcode) && scalar(op.result, layout);
             case VJ_CPP_OPCODE_NEGATE_INT:
             case VJ_CPP_OPCODE_NOT_BOOL:

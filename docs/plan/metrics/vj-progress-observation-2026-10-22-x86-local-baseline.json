@@ -3,10 +3,11 @@
   "date": "2026-10-22",
   "workItem": "x86-native-baseline-and-trace-completion-boundary",
   "status": "implemented-awaiting-binary-verification",
-  "rootCause": "The x86 emitter already had checked local load/store lowering, but safe_scalar_leaf rejected every function containing LOAD_LOCAL or STORE_LOCAL before emission. Trace versions also used the whole-function rejection path, and the post-run counter synthesized completed trace work after an incomplete handoff.",
-  "designDecision": "Admit local operations only when the local slot is in the authenticated layout, is not shared, and both the local storage value and operation value are scalar. Trace versions may cross mixed-function neighbors only through planned regions; only the emitted region epilogue records completed trace instructions.",
+  "rootCause": "The x86 emitter already had checked local load/store and float-constant lowering, but safe_scalar_leaf rejected functions containing local operations or FLOAT_CONSTANT before emission. Trace versions also used the whole-function rejection path, and the post-run counter synthesized completed trace work after an incomplete handoff.",
+  "designDecision": "Admit local operations only when the local slot is in the authenticated layout, is not shared, and both the local storage value and operation value are scalar; admit FLOAT_CONSTANT when its result is a one-word scalar. Trace versions may cross mixed-function neighbors only through planned regions; only the emitted region epilogue records completed trace instructions.",
   "invariants": [
     "No shared local is written or read by the native scalar baseline.",
+    "A float constant is admitted only as a checked one-word scalar value and has no host, allocation, or root effect.",
     "Every native local access still uses the checked frame initialized table and scalar layout.",
     "Unsupported or malformed local accesses return through the existing checked fallback.",
     "Incomplete trace regions never contribute to nativeTraceCompletedInstructions.",
@@ -22,6 +23,7 @@
       "cpp.component-baseline.eligibility.rejected.opcode-or-shape.fN",
       "cpp.component-baseline.eligibility.rejected.branch-value.fN"
     ],
+    "newly-admitted-opcodes": ["FLOAT_CONSTANT"],
     "fallbackOwner": "checked cursor execution"
   },
   "validation": {
