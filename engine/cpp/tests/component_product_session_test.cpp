@@ -3028,10 +3028,12 @@ static void source_feedback_publishes_optimized_catalog_through_sync_jit() {
     // eligible for optimized execution after its second threshold.  This
     // assertion catches a split compiler publication path where prepare_jit
     // publishes only the JIT bit and leaves native_optimized_ empty.
+    const auto feedback_epoch_before_optimized = tiers->feedback_epoch();
     tiers->observe_execution(0, static_cast<std::uint64_t>(
         ComponentExecutionTiers::optimized_promotion_threshold -
         ComponentExecutionTiers::jit_promotion_threshold) *
         ComponentExecutionTiers::work_feedback_quantum);
+    VJ_TEST_REQUIRE(tiers->feedback_epoch() != feedback_epoch_before_optimized);
     VJ_TEST_REQUIRE(tiers->promote_optimized_for_invocation(0));
     VJ_TEST_REQUIRE(tiers->has(ComponentExecutionTiers::Kind::NativeOptimized));
     tiers->retire();

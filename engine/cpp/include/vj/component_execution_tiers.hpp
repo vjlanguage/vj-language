@@ -94,6 +94,11 @@ private:
     // Monotonic publication epoch used by resumable cursors to refresh tier
     // selection only when an immutable artifact or generation state changes.
     mutable std::atomic<std::uint64_t> publication_epoch_{1};
+    // Feedback epoch is independent from artifact publication. A long-lived
+    // checked activation can cross the optimized threshold after JIT has
+    // already published; cursors must observe that durable heat transition
+    // without re-running promotion checks at every scheduler boundary.
+    mutable std::atomic<std::uint64_t> feedback_epoch_{1};
     mutable std::atomic<bool> traces_prepared_{false};
     static constexpr std::uint32_t max_background_jobs = 2;
     mutable std::atomic<std::uint32_t> background_jobs_{0};
@@ -205,6 +210,9 @@ private:
 public:
     std::uint64_t publication_epoch() const noexcept {
         return publication_epoch_.load(std::memory_order_acquire);
+    }
+    std::uint64_t feedback_epoch() const noexcept {
+        return feedback_epoch_.load(std::memory_order_acquire);
     }
     ComponentExecutionTiers(const ComponentExecutionTiers&) = delete;
     ComponentExecutionTiers& operator=(const ComponentExecutionTiers&) = delete;
@@ -793,6 +801,8 @@ private:
                 report_function("cpp.component-tier.trace-preadmission-reserved", function);
             }
         }
+        if (previous < optimized_promotion_threshold && next >= optimized_promotion_threshold)
+            feedback_epoch_.fetch_add(1, std::memory_order_acq_rel);
         return previous;
     }
 
