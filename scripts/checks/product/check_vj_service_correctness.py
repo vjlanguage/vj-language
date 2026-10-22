@@ -149,6 +149,14 @@ def verify_tier_profile(profile: JSON, process_id: int) -> dict[str, JSON]:
         return values
 
     checked = counter_map("checkedInstructionsByFunction", "checkedInstructions")
+    checked_opcodes = execution.get("checkedInstructionOpcodes")
+    require(isinstance(checked_opcodes, dict), "missing checked opcode attribution")
+    for opcode, value in checked_opcodes.items():
+        require(isinstance(opcode, str) and opcode.isascii() and opcode.isdecimal() and
+                0 <= int(opcode) < 256, "invalid checked opcode attribution key")
+        count(value)
+    require(sum(checked_opcodes.values()) == count(execution.get("checkedInstructions")),
+            "inconsistent checked opcode attribution total")
     native = counter_map("nativeInstructionsByFunction", "nativeInstructions")
     runs = counter_map("nativeRunsByFunction", "nativeRuns")
     # These counters describe terminal outcomes at the direct/indirect native
@@ -204,6 +212,7 @@ def verify_tier_profile(profile: JSON, process_id: int) -> dict[str, JSON]:
                        "status": "observed" if trace else "not-observed"}
     tiers["typedSlot"] = {"instructions": execution["checkedInstructions"],
                            "completedInstructions": execution["checkedInstructions"],
+                           "opcodeInstructions": checked_opcodes,
                           "status": "observed" if execution["checkedInstructions"] else "not-observed"}
     tiers["accounting"] = accounting
     require(execution["checkedInstructions"] + execution["nativeInstructions"] > 0, "profile contains no actual work")
