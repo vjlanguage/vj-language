@@ -238,7 +238,7 @@ std::shared_ptr<const vj::engine::cpp::CheckedLinkedProgramMetadata> make_storag
     struct Shape {std::uint32_t signature;bool asynchronous;};
     std::unordered_map<CheckedFunctionId,Shape,CheckedFunctionIdHash> shapes;
     const auto append=[&](const CheckedSourceProgram& source,
-                          const std::vector<CheckedFunctionId>& ids) {
+                          std::span<const CheckedFunctionId> ids) {
         if (ids.size()!=source.functions().size()) {error="source storage lacks exact body identities";return false;}
         for (std::size_t i=0;i<ids.size();++i) {
             const auto& id=ids[i];
@@ -251,7 +251,7 @@ std::shared_ptr<const vj::engine::cpp::CheckedLinkedProgramMetadata> make_storag
     };
     for (const auto& source:sources) {
         const auto ids=source->semantic_function_identities();
-        if (!append(*source,std::vector<CheckedFunctionId>(ids.begin(),ids.end()))) return {};
+        if (!append(*source,ids)) return {};
         if (!source->module_owner() || !metadata->add_module_owner(*source->module_owner(),error)) {
             if (error.empty()) error="ordinary source storage has no sealed module owner";
             return {};
