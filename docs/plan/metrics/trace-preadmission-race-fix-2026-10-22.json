@@ -1,0 +1,18 @@
+{
+  "schema": "vj-optimization-metric/v1",
+  "optimization": "trace-pre-admission-race",
+  "status": "verified",
+  "implementationCommit": "cf5110eb3318ff84974e42aca7f8ca0dd8cedac8",
+  "rootCause": "JIT feedback submitted a background trace task before explicit trace preparation; the explicit preparation path treated the in-flight task as failed.",
+  "decision": "Only the trace promotion path submits trace compilation.",
+  "checkedFallback": true,
+  "testCommand": "scripts/maintenance/vj_build.sh --release=fast test-component-product",
+  "testResult": "passed",
+  "before": "prepare_trace(1) failed in native continuation test",
+  "after": "native continuation test passed across five tiers",
+  "performance": "not remeasured",
+  "producerSha256": "unknown",
+  "nodeRatio": "unknown",
+  "confidenceInterval": "unknown",
+  "remaining": "Requalify the exact GA producer lanes before Node.js comparison."
+}
