@@ -39,6 +39,10 @@ private:
     const std::size_t limit_,segment_words_,frame_limit_;
     std::vector<Segment> segments_;
     std::vector<Record> records_;
+    // Segment capacity changes only when a segment is published. Keep the
+    // ownership total beside that mutation instead of rescanning the arena
+    // at every native scheduler boundary.
+    std::size_t retained_words_=0;
     std::uint64_t generation_=0;
     std::size_t borrow_depth_=0;
     void on_thread()const{if(thread_!=std::this_thread::get_id())throw std::logic_error("job storage requires owner thread");}
@@ -83,13 +87,7 @@ public:
     // mature runtimes that discard oversized goroutine or backing stores.
     std::size_t retained_words()const{
         on_thread();
-        std::size_t total=0;
-        for(const auto& segment:segments_){
-            if(segment.capacity>std::numeric_limits<std::size_t>::max()-total)
-                throw std::overflow_error("job storage capacity overflow");
-            total+=segment.capacity;
-        }
-        return total;
+        return retained_words_;
     }
     std::size_t retained_record_capacity()const{on_thread();return records_.capacity();}
     // Reserve one stable segment for synchronous native nested calls. The
@@ -103,7 +101,7 @@ public:
         // by every reusable job, even when the ordinary product path used one
         // or two frames. reserve_record() grows this vector only when a push
         // genuinely needs another record.
-        const auto retained = [&]{std::size_t total=0;for(const auto& segment:segments_)total+=segment.capacity;return total;}();
+        const auto retained = retained_words_;
         const auto required=std::max(segment_words_,required_words);
         if(!segments_.empty() && !records_.empty()){
             const auto& top=records_.back();
@@ -121,6 +119,7 @@ public:
         if(segments_.size()==segments_.capacity())segments_.reserve(segments_.size()+1);
         auto data=std::make_unique<std::uint64_t[]>(capacity);
         segments_.push_back({std::move(data),capacity});
+        retained_words_+=capacity;
         return true;
     }
     // Admission check for a synchronous native handoff while a caller's
@@ -152,6 +151,7 @@ public:
             auto data=std::make_unique<std::uint64_t[]>(capacity);
             reserve_record();if(segment==segments_.capacity())segments_.reserve(segment?segment+std::min(segment,limit_-segment):std::size_t{1});
             segments_.resize(segment);segments_.push_back({std::move(data),capacity});offset=0;
+            retained_words_+=capacity;
         }else if (records_.size()==records_.capacity()) {
             if (borrow_depth_) return {};
             reserve_record();
@@ -168,14 +168,14 @@ public:
         on_thread();
         if(words>limit_ || records_.size()==frame_limit_ || generation_==UINT64_MAX)return {};
         reserve_record();
-        std::size_t retained=0;
-        for(const auto& segment:segments_)retained+=segment.capacity;
+        const auto retained=retained_words_;
         if(words>limit_-retained)return {};
         const auto capacity=std::max(std::size_t{1},words);
         if(capacity>limit_-retained)return {};
         auto data=std::make_unique<std::uint64_t[]>(capacity);
         if(segments_.size()==segments_.capacity())segments_.reserve(segments_.size()+1);
         segments_.push_back({std::move(data),capacity});
+        retained_words_+=capacity;
         const auto next=generation_+1;
         records_.push_back({next,segments_.size()-1,0,words});
         generation_=next;
