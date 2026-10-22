@@ -1,0 +1,88 @@
+{
+  "schema": "vj-progress-observation/v1",
+  "observedAt": "2026-10-22",
+  "change": {
+    "file": "engine/cpp/include/vj/component_job_operations.hpp",
+    "design": "allow nonallocating non-boundary reference results through existing publish_payload reference validation",
+    "fallback": "boundary, allocating, invalid owner, or failed reference validation returns checked handoff/failure"
+  },
+  "producer": {
+    "sha256": "1922a37c8d792e2cd44b4ac44ce408e06b15c9651805012fdc3356f34d3239fc"
+  },
+  "beforeEvidence": "docs/plan/evidence/threshold48-phase-timer-service-20261022T",
+  "afterEvidence": "docs/plan/evidence/native-reference-publication-service-20261022T",
+  "results": {
+    "sourceExpress": {
+      "directCompletions": [
+        160,
+        187
+      ],
+      "delta": 27,
+      "directFallbacks": [
+        0,
+        0
+      ]
+    },
+    "sourceBlogApi": {
+      "directCompletions": [
+        5433,
+        5689
+      ],
+      "delta": 256,
+      "directFallbacks": [
+        12,
+        12
+      ]
+    },
+    "programBlogApi": {
+      "directCompletions": [
+        5433,
+        5689
+      ],
+      "delta": 256,
+      "directFallbacks": [
+        12,
+        12
+      ]
+    },
+    "aotBlogApi": {
+      "directCompletions": [
+        8,
+        286
+      ],
+      "delta": 278,
+      "directFallbacks": [
+        29,
+        29
+      ]
+    }
+  },
+  "correctness": {
+    "componentProduct": "passed",
+    "service": "passed-scoped",
+    "validatedResponses": {
+      "source": {
+        "express": 40,
+        "blog": 94
+      },
+      "program": {
+        "express": 40,
+        "blog": 94
+      },
+      "aot": {
+        "express": 40,
+        "blog": 94
+      }
+    },
+    "oracleTests": 19,
+    "nodeRatios": "unknown",
+    "fullReplacementGate": false
+  },
+  "invariants": [
+    "same checked operation executor",
+    "publish_payload validates embedded references against exact reference owner",
+    "no boundary host effect enters borrowed kernel",
+    "checked cursor remains handoff/deoptimization boundary"
+  ],
+  "status": "implemented-and-verified"
+}

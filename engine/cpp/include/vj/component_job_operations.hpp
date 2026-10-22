@@ -218,7 +218,15 @@ public:
     bool supports_borrowed_kernel(const ComponentOperationPlan& operation) const noexcept {
         if (operation.kind() == ComponentOperationPlan::Kind::Boundary) return false;
         if (operation.requires_allocation()) return true;
-        return operation.nonallocating() && !result_contains_references(operation);
+        // Nonallocating reference results are safe through the ordinary
+        // operation executor: execute() publishes with publish_payload(),
+        // which validates every embedded reference against this frame's
+        // checked reference owner before marking the destination initialized.
+        // Keep boundary effects out of this path; they retain their scheduler
+        // contract above. This removes an unnecessary handoff for record,
+        // array, variant, optional, and string reads without weakening root
+        // validation or deoptimization.
+        return operation.nonallocating();
     }
     static bool requires_allocation(const ComponentOperationPlan& operation) noexcept {
         return operation.requires_allocation();
