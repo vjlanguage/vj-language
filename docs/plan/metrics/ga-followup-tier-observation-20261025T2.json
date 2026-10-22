@@ -1,0 +1,40 @@
+{
+  "schema": "vj-progress-observation/v1",
+  "observedAt": "2026-10-25",
+  "workItem": "ga-followup-source-program-aot-tier-requalification",
+  "producerSha256": "061ce6a81d40e02f5f9b62a88854b0c4238de87caf9dddfba653adf99808025e",
+  "evidenceRoot": "docs/plan/evidence/ga-followup-current-20261025T2",
+  "correctness": {
+    "status": "passed-scoped",
+    "sourceExpressResponses": 40,
+    "sourceBlogResponses": 94,
+    "programExpressResponses": 40,
+    "programBlogResponses": 94,
+    "aotExpressResponses": 40,
+    "aotBlogResponses": 94,
+    "inputStability": "verified",
+    "fullReplacementGate": false
+  },
+  "observations": {
+    "sourceBlogApi": {"typedSlot": 64001, "baseline": 188114, "jit": 21226, "optimized": 28453, "trace": 6742},
+    "programBlogApi": {"typedSlot": 64001, "baseline": 188149, "jit": 21191, "optimized": 28453, "trace": 6742},
+    "aotBlogApi": {"typedSlot": 445, "baseline": 7186, "jit": 0, "optimized": 248590, "trace": 1572},
+    "sourceExpress": {"typedSlot": 3400, "baseline": 7961, "jit": 878, "optimized": 0, "trace": 0},
+    "programExpress": {"typedSlot": 3400, "baseline": 7963, "jit": 876, "optimized": 0, "trace": 0},
+    "aotExpress": {"typedSlot": 6, "baseline": 0, "jit": 0, "optimized": 10793, "trace": 0},
+    "sourceWorker": {"typedSlot": 682, "baseline": 0, "jit": 0, "optimized": 0, "trace": 0},
+    "programWorker": {"typedSlot": 682, "baseline": 0, "jit": 0, "optimized": 0, "trace": 0},
+    "aotWorker": {"typedSlot": 16, "baseline": 0, "jit": 0, "optimized": 505, "trace": 0}
+  },
+  "rootCause": "Source and program Blog API already reach optimized and trace tiers. Express and worker observations are workload-hotness and operation-boundary limited; no safe threshold reduction is justified. Remaining native admission rejects are reference-bearing aggregate publication boundaries.",
+  "designDecision": "Keep one feedback-driven tier owner and checked fallback. Do not lower thresholds or add workload selectors until a measured ordinary workload shows a safe benefit.",
+  "nodeRatios": "unknown",
+  "performance": "unknown",
+  "remaining": [
+    "complete workload/error/input equivalence",
+    "active-query cancellation and shutdown races",
+    "full five-tier coverage and invalidation",
+    "quantitative Node.js acceptance",
+    "checked reference-publication proof for aggregate native admission"
+  ]
+}
