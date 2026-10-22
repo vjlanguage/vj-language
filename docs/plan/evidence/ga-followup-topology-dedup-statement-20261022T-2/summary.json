@@ -1,0 +1,22 @@
+{
+  "schema": "vj.source-cold-topology-dedup-statement.v1",
+  "status": "verified-subphase-improvement-small-total-improvement",
+  "producerSha256": "076e4f0cc6b8b2ba57d3237aba6584580d0914c81c8a4635d5d41d67533006a2",
+  "workload": "VJ Blog API source lane, coordinated service correctness acquisition",
+  "packageIdentity": "vj-component-cost/v5 plus current source package",
+  "evidence": [
+    "docs/plan/evidence/ga-followup-topology-dedup-statement-20261022T-1/source/blog/api/trace.jsonl",
+    "docs/plan/evidence/ga-followup-topology-dedup-statement-20261022T-2/source/blog/api/trace.jsonl"
+  ],
+  "rounds": [
+    {"round": 1, "packageAdmissionMs": 185.055, "bodySummarySealMs": 79.841, "topologyFinalizeMs": 19.652},
+    {"round": 2, "packageAdmissionMs": 184.566, "bodySummarySealMs": 79.405, "topologyFinalizeMs": 19.431}
+  ],
+  "comparisonBaseline": {"packageAdmissionMs": 185.052, "bodySummarySealMs": 85.563, "topologyFinalizeMs": 22.373},
+  "result": "Merging statement-structure identity construction into the existing statement validation pass reduces topology finalization to 19.542 ms mean (-12.7%) and seal to 79.623 ms (-6.9%). Package admission is 184.811 ms mean (-0.13% versus the original cohort), a small improvement within measurement variation; no Node ratio is claimed.",
+  "rootCause": "The seal previously performed a second statement_ids hash lookup pass to construct statement_structure_indices. The merged pass removes that duplicate traversal while retaining uniqueness and bounds checks.",
+  "invariants": "Statement structure identity remains one-to-one and bounds-checked; checked facts, topology, ownership, host effects, cancellation and fallback are unchanged.",
+  "correctness": "passed-scoped for source/program/AOT in both rounds; Express 40 and Blog 94 validated responses per lane; input stability verified",
+  "nodeComparisons": "not run",
+  "nextStep": "Keep this change and move to the next measured source-cold owner only after a fresh matched baseline."
+}

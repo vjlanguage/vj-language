@@ -616,13 +616,23 @@ struct CheckedTypedBody final {
                 }
             }
         }
-        for (auto& structure : result->statement_structures) {
+        result->statement_structure_indices.assign(result->statements.size(), UINT32_MAX);
+        for (std::size_t structure_index = 0;
+             structure_index < result->statement_structures.size(); ++structure_index) {
+            auto& structure = result->statement_structures[structure_index];
             const auto statement = statement_ids.find(structure.statement);
             if (statement == statement_ids.end() ||
                 result->statements[statement->second].kind != structure.kind) {
                 error = "typed body seal found a statement structure with a mismatched semantic fact";
                 return {};
             }
+            if (structure_index > UINT32_MAX ||
+                result->statement_structure_indices[statement->second] != UINT32_MAX) {
+                error = "typed body seal found a non-unique statement structure identity";
+                return {};
+            }
+            result->statement_structure_indices[statement->second] =
+                static_cast<std::uint32_t>(structure_index);
             const auto validate_expression = [&](const ASTExpr* expression) {
                 return !expression || result->expression_index.contains(expression);
             };
@@ -702,18 +712,6 @@ struct CheckedTypedBody final {
                 }
                 structure.pattern_index = static_cast<std::uint32_t>(pattern->second);
             }
-        }
-        result->statement_structure_indices.assign(result->statements.size(), UINT32_MAX);
-        for (std::size_t structure_index = 0;
-             structure_index < result->statement_structures.size(); ++structure_index) {
-            const auto statement = statement_ids.find(result->statement_structures[structure_index].statement);
-            if (statement == statement_ids.end() || structure_index > UINT32_MAX ||
-                result->statement_structure_indices[statement->second] != UINT32_MAX) {
-                error = "typed body seal found a non-unique statement structure identity";
-                return {};
-            }
-            result->statement_structure_indices[statement->second] =
-                static_cast<std::uint32_t>(structure_index);
         }
         for (const auto structure_index : result->statement_structure_indices) {
             if (structure_index == UINT32_MAX || structure_index >= result->statement_structures.size()) {

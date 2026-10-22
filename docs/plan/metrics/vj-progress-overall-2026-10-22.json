@@ -1,7 +1,7 @@
 {
   "schema": "vj.progress.overall.v2",
   "scope": "VJ GA follow-up optimization objective",
-  "producer": "1de2d8bbfdf70d64f04ad8393dbc4353bcf31afcb46c8ac1a98658dc4004067f",
+  "producer": "076e4f0cc6b8b2ba57d3237aba6584580d0914c81c8a4635d5d41d67533006a2",
   "overallState": "incomplete-active",
   "quantifiedState": {
     "objectives": 7,
@@ -45,9 +45,9 @@
       "id": 5,
       "name": "source-cold startup",
       "status": "partial",
-      "evidence": "Topology finalization now constructs expression_structure_indices during its existing structure pass, removing a redundant full hash-lookup traversal. Two rounds reduce topology finalization from 22.373 ms to 20.265 ms mean (-9.4%) and seal from 85.563 ms to 80.762 ms (-5.6%); package admission is 185.873 ms, so end-to-end source-cold remains unchanged. Correctness passed-scoped across source/program/AOT.",
-      "evidencePath": "docs/plan/evidence/ga-followup-topology-dedup-20261022T-2/summary.json",
-      "nextRootCause": "profile remaining statement topology repeated lookups; require package-admission improvement before claiming end-to-end startup gain"
+      "evidence": "Statement structure identity construction is now merged into the existing validation pass, removing a duplicate statement_ids hash traversal. Two rounds reduce topology finalization from 22.373 ms to 19.542 ms mean (-12.7%) and seal from 85.563 ms to 79.623 ms (-6.9%); package admission is 184.811 ms mean, a small -0.13% change versus the original cohort. Correctness passed-scoped across source/program/AOT.",
+      "evidencePath": "docs/plan/evidence/ga-followup-topology-dedup-statement-20261022T-2/summary.json",
+      "nextRootCause": "refresh matched source-cold baseline and profile the remaining semantic checking/package admission outside seal"
     },
     {
       "id": 6,
@@ -69,7 +69,7 @@
     "program": 134,
     "aot": 134,
     "inputStability": "verified",
-    "evidence": "docs/plan/evidence/ga-followup-topology-dedup-20261022T-2"
+    "evidence": "docs/plan/evidence/ga-followup-topology-dedup-statement-20261022T-2"
   },
   "remainingGaps": [
     "full workload/error/input equivalence",
@@ -78,7 +78,7 @@
     "quantitative Node.js acceptance"
   ],
   "lastUpdate": "2026-10-22",
-  "latestVerification": "docs/plan/evidence/ga-followup-topology-dedup-20261022T-2/summary.json",
+  "latestVerification": "docs/plan/evidence/ga-followup-topology-dedup-statement-20261022T-2/summary.json",
   "reportingContract": {
     "requiredOnEachChange": true,
     "countsMustMatchItems": true,
