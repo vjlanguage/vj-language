@@ -1,7 +1,7 @@
 {
   "schema": "vj.progress.overall.v2",
   "scope": "VJ GA follow-up optimization objective",
-  "producer": "ee623f6b",
+  "producer": "98b59802",
   "overallState": "incomplete-active",
   "quantifiedState": {
     "objectives": 7,
