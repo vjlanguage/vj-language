@@ -185,6 +185,20 @@ private:
             }
         }
 
+        static ComponentNativeHelperStatus reference(void* opaque,
+            std::uint32_t value,std::uint64_t word) noexcept {
+            auto& context=*static_cast<NativeMachineContext*>(opaque);
+            try {
+                if (!context.access || !context.error ||
+                    context.access->publish_reference(value,word,*context.error))
+                    return ComponentNativeHelperStatus::Success;
+                return ComponentNativeHelperStatus::Rejected;
+            } catch (...) {
+                if (context.exception) *context.exception = std::current_exception();
+                return ComponentNativeHelperStatus::Exception;
+            }
+        }
+
         static ComponentNativeHelperStatus host(void* opaque,
             const ComponentOperationPlan* operation) noexcept {
             auto& context = *static_cast<NativeMachineContext*>(opaque);
@@ -2063,6 +2077,7 @@ public:
                     instruction.opcode == VJ_CPP_OPCODE_CALL_HOST ||
                     instruction.opcode == VJ_CPP_OPCODE_RECORD_PRIMITIVE ||
                     instruction.opcode == VJ_CPP_OPCODE_ARRAY_PRIMITIVE ||
+                    instruction.opcode == VJ_CPP_OPCODE_STRING_CONSTANT ||
                     instruction.opcode == VJ_CPP_OPCODE_NEGATE_INT ||
                     instruction.opcode == VJ_CPP_OPCODE_NOT_BOOL ||
                     instruction.opcode == VJ_CPP_OPCODE_NEGATE_FLOAT;
@@ -2253,7 +2268,6 @@ public:
             case VJ_CPP_OPCODE_DIVIDE_FLOAT: case VJ_CPP_OPCODE_LESS_THAN_FLOAT:
             case VJ_CPP_OPCODE_EQUAL_FLOAT: case VJ_CPP_OPCODE_NEGATE_INT:
             case VJ_CPP_OPCODE_NEGATE_FLOAT: case VJ_CPP_OPCODE_NOT_BOOL:
-            case VJ_CPP_OPCODE_INT_TO_FLOAT:
                 break;
             case VJ_CPP_OPCODE_RECORD_PRIMITIVE: case VJ_CPP_OPCODE_ARRAY_PRIMITIVE:
             case VJ_CPP_OPCODE_STRING_CONSTANT: case VJ_CPP_OPCODE_CALL_HOST:
@@ -2314,7 +2328,7 @@ public:
                 {},words.subspan(dimensions.binding_offset,dimensions.binding_words));
             NativeMachineContext machine_context{
                 &access,operations_owner_.get(),&body,&target_layout,&error,&machine_exception,target,cost_profile_};
-            const ComponentNativeFrame::PublishReference reject_reference = [](void*,std::uint32_t,std::uint64_t) noexcept { return ComponentNativeHelperStatus::Handoff; };
+            const ComponentNativeFrame::PublishReference publish_reference = &NativeMachineContext::reference;
             const ComponentNativeFrame::ParallelTransfer reject_transfer = [](void*,const ComponentTransfer*,std::uint64_t) noexcept { return ComponentNativeHelperStatus::Handoff; };
             const ComponentNativeFrame::SynchronousOperationBatch reject_operation_batch = [](void*,const ComponentOperationPlan*,std::uint64_t) noexcept { return ComponentNativeHelperStatus::Handoff; };
             const ComponentNativeFrame::DirectCall reject_direct = [](void*,std::uint32_t,std::uint32_t) noexcept { return ComponentNativeHelperStatus::Handoff; };
@@ -2324,7 +2338,7 @@ public:
             ComponentNativeFrame frame{
                 words.data(),flags,words.data()+dimensions.component_words,
                 flags+dimensions.values,dimensions.component_words,dimensions.values,
-                &machine_context,reject_reference,reject_transfer,&NativeMachineContext::synchronous,
+                &machine_context,publish_reference,reject_transfer,&NativeMachineContext::synchronous,
                 reject_operation_batch,&NativeMachineContext::host,reject_direct,reject_indirect,
                 reject_closure,reject_global};
             if (cost_profile_) {
