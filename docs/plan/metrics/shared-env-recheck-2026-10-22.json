@@ -1,0 +1,9 @@
+{
+  "schema": "vj-shared-env-recheck/v1",
+  "status": "passed",
+  "command": "python3 scripts/checks/product/check_shared_env_file.py zig-out/targets/aarch64-macos.27.0.1...27.0.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+  "result": "Python, Node, C++/VJ source and artifact values, overrides and failure boundaries PASS",
+  "binarySha256": "964540653e8e834886fa095d14f6580ca87511bdf480840688ae283969b0eb3d",
+  "nodeRatio": "unknown",
+  "remaining": "Full Express-shaped, worker and AOT service performance acquisition remains separate from this configuration check."
+}
