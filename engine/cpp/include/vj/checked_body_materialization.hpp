@@ -5,20 +5,28 @@
 #include "vj/compiler_host_contract.hpp"
 #include "vj/checked_enum_binding.hpp"
 #include "vj/checked_package_reference_scope.hpp"
+#include <chrono>
 
 namespace vj::engine::cpp {
+
+struct CheckedBodyMaterializationTiming final {
+    double admission_ms = 0.0;
+    double validation_ms = 0.0;
+    double construction_ms = 0.0;
+};
 
 // One projection per admitted store and compilation owner. Bodies share this
 // immutable metadata instead of copying the entire symbol catalogue per body.
 class CheckedPackageBodyBindings;
 inline std::shared_ptr<const CheckedTypedBody> materialize_checked_package_body(
     const Symbol&, std::shared_ptr<const CheckedPackageBodyBindings>&, std::string&,
-    std::shared_ptr<const CheckedPackageReferenceScope> = {});
+    std::shared_ptr<const CheckedPackageReferenceScope> = {},
+    CheckedBodyMaterializationTiming* = nullptr);
 
 class CheckedPackageBodyBindings final {
     friend std::shared_ptr<const CheckedTypedBody> materialize_checked_package_body(
         const Symbol&, std::shared_ptr<const CheckedPackageBodyBindings>&, std::string&,
-        std::shared_ptr<const CheckedPackageReferenceScope>);
+        std::shared_ptr<const CheckedPackageReferenceScope>, CheckedBodyMaterializationTiming*);
     CheckedPackageBodyBindings() = default;
     const vj::semantic::SemanticBodyStore* store = nullptr;
     std::shared_ptr<const CheckedPackageReferenceScope> scope;
@@ -42,7 +50,7 @@ public:
 // instance references, type substitution, CFG checks and runtime publication.
 inline std::shared_ptr<const CheckedTypedBody> materialize_checked_package_body(
     const Symbol& definition, std::shared_ptr<const CheckedPackageBodyBindings>& metadata_cache, std::string& error,
-    std::shared_ptr<const CheckedPackageReferenceScope> scope) {
+    std::shared_ptr<const CheckedPackageReferenceScope> scope, CheckedBodyMaterializationTiming* timing) {
     using namespace vj::semantic::body_image;
     error.clear();
     const auto fail = [&](const char* message) -> std::shared_ptr<const CheckedTypedBody> {
@@ -55,7 +63,10 @@ inline std::shared_ptr<const CheckedTypedBody> materialize_checked_package_body(
     if (membership == store->declarations.end() || membership->second.empty() ||
         membership->second.value > store->catalogue.declarations.size())
         return fail("package body lacks exact declaration membership");
+    const auto admission_started = std::chrono::steady_clock::now();
     const auto admitted = CheckedCallableDeclaration::admit(definition, nullptr, error);
+    if (timing) timing->admission_ms += std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - admission_started).count();
     if (!admitted) return {};
     const auto definition_symbol = store->symbols.find(&definition);
     if (definition_symbol == store->symbols.end() ||
@@ -79,7 +90,10 @@ inline std::shared_ptr<const CheckedTypedBody> materialize_checked_package_body(
         image->entry.enclosing != declaration.enclosing || image->entry.parameters != declaration.parameters ||
         image->entry.own_parameter_count != declaration.own_parameter_count)
         return fail("package body entry disagrees with its admitted declaration");
+    const auto validation_started = std::chrono::steady_clock::now();
     if (!validate(*image, source_schema, error)) return {};
+    if (timing) timing->validation_ms += std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - validation_started).count();
 
     if (metadata_cache && (metadata_cache->store != store || metadata_cache->scope != scope))
         return fail("package body metadata belongs to another admitted store or compiler scope");
@@ -196,6 +210,7 @@ inline std::shared_ptr<const CheckedTypedBody> materialize_checked_package_body(
     const auto formal = [&](const Formal& f) {
         return CheckedLambdaFormal{symbol(f.binding), type(f.type), symbol(f.alias)};
     };
+    const auto construction_started = std::chrono::steady_clock::now();
     auto body = std::make_shared<CheckedTypedBody>();
     body->metadata_owner = metadata;
     body->owner = &definition.declaration->as.func;
@@ -290,6 +305,8 @@ inline std::shared_ptr<const CheckedTypedBody> materialize_checked_package_body(
     for (const auto& lambda : image->lambdas)
         body->discovery_lambdas.push_back({nullptr, lambda.source_offset, lambda.expression.value});
     if (!resolved) return fail("package body has an unresolved admitted reference");
+    if (timing) timing->construction_ms += std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - construction_started).count();
     return body;
 }
 } // namespace vj::engine::cpp

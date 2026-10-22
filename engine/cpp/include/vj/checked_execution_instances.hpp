@@ -189,6 +189,14 @@ public:
                     call_fact_retention_ms_);
                 profile_.event(profile_.context, "cpp.lowering.instances.typed-body-materialization-ms",
                     typed_body_materialization_ms_);
+                profile_.event(profile_.context, "cpp.lowering.instances.body-admission-ms",
+                    body_materialization_timing_.admission_ms);
+                profile_.event(profile_.context, "cpp.lowering.instances.body-validation-ms",
+                    body_materialization_timing_.validation_ms);
+                profile_.event(profile_.context, "cpp.lowering.instances.body-construction-ms",
+                    body_materialization_timing_.construction_ms);
+                profile_.event(profile_.context, "cpp.lowering.instances.body-summary-seal-ms",
+                    body_summary_seal_ms_);
             }
         }
         return true;
@@ -606,6 +614,8 @@ private:
     size_t checked_call_count_ = 0;
     double call_fact_retention_ms_ = 0.0;
     double typed_body_materialization_ms_ = 0.0;
+    mutable CheckedBodyMaterializationTiming body_materialization_timing_{};
+    mutable double body_summary_seal_ms_ = 0.0;
 
 public:
     [[nodiscard]] bool has_complete_body_product(const ASTFuncDecl* owner) const noexcept {
@@ -639,7 +649,8 @@ public:
                     package_reference_scope_=CheckedPackageReferenceScope::admit(*sources_,error);
                     if (!package_reference_scope_) return {};
                 }
-                auto body = materialize_checked_package_body(*definition->second, bindings, error,package_reference_scope_);
+                auto body = materialize_checked_package_body(*definition->second, bindings, error, package_reference_scope_,
+                    &body_materialization_timing_);
                 if (!body) return {};
                 typed_bodies_.emplace(owner, body);
                 return body;
@@ -656,7 +667,10 @@ public:
             return {};
         }
         std::string typed_error;
+        const auto seal_started = std::chrono::steady_clock::now();
         auto typed = CheckedTypedBody::seal(owner, summary->second, summary->second.facts(), typed_error);
+        body_summary_seal_ms_ += std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - seal_started).count();
         if (!typed) {
             error = typed_error.empty() ? "checked typed body sealing failed" : std::move(typed_error);
             return {};

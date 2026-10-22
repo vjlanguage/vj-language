@@ -1,7 +1,7 @@
 {
   "schema": "vj.progress.overall.v2",
   "scope": "VJ GA follow-up optimization objective",
-  "producer": "32ad48d06c6af2bf57390f61f5c3fed11179254b9d1410f1418fcab23967aa09",
+  "producer": "54e319e146e9ac521d7638ee791b48982c9d269d1dc80e5b5643a2f75d38b122",
   "overallState": "incomplete-active",
   "quantifiedState": {
     "objectives": 7,
@@ -45,9 +45,9 @@
       "id": 5,
       "name": "source-cold startup",
       "status": "partial",
-      "evidence": "Authenticated body-owner indexing now builds one checked per-store owner index and preserves exact duplicate/out-of-range rejection. Component product, release install, and source/program/AOT coordinated correctness passed. Current Blog API source trace is 184.969 ms package admission, 92.349 ms body scan, with 86.138 ms in typed-body materialization across 266 bodies; this is a single cohort and does not establish a performance improvement. Node ratios remain unknown.",
-      "evidencePath": "docs/plan/evidence/ga-followup-body-index-20261022T-1/summary.json",
-      "nextRootCause": "split typed-body materialization into validation, reference resolution, and structure-copy costs, then optimize the dominant owner with matched multi-round source-cold evidence"
+      "evidence": "Source-cold attribution now proves semantic CheckedTypedBody::seal is the dominant owner: 85.563 ms of 86.096 ms typed-body materialization and 92.301 ms body scan across 266 bodies. Package image admission, validation, and construction are 0 ms on this path. Component/release builds and source/program/AOT correctness passed; no performance gain is claimed from diagnostics.",
+      "evidencePath": "docs/plan/evidence/ga-followup-body-materialization-phases-20261022T-3/summary.json",
+      "nextRootCause": "split CheckedTypedBody::seal into allocation, topology copy, fact/index construction, then optimize the dominant subphase with matched multi-round source-cold evidence"
     },
     {
       "id": 6,
@@ -69,7 +69,7 @@
     "program": 134,
     "aot": 134,
     "inputStability": "verified",
-    "evidence": "docs/plan/evidence/ga-followup-body-index-20261022T-1"
+    "evidence": "docs/plan/evidence/ga-followup-body-materialization-phases-20261022T-3"
   },
   "remainingGaps": [
     "full workload/error/input equivalence",
@@ -78,7 +78,7 @@
     "quantitative Node.js acceptance"
   ],
   "lastUpdate": "2026-10-22",
-  "latestVerification": "docs/plan/evidence/ga-followup-body-index-20261022T-1/summary.json",
+  "latestVerification": "docs/plan/evidence/ga-followup-body-materialization-phases-20261022T-3/summary.json",
   "reportingContract": {
     "requiredOnEachChange": true,
     "countsMustMatchItems": true,

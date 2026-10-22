@@ -1,0 +1,26 @@
+{
+  "schema": "vj.source-admission-body-materialization-phases.v1",
+  "status": "root-cause-attributed-no-code-change",
+  "producerSha256": "54e319e146e9ac521d7638ee791b48982c9d269d1dc80e5b5643a2f75d38b122",
+  "workload": "VJ Blog API source lane, current coordinated service correctness acquisition",
+  "packageIdentity": "vj-component-cost/v5 plus current source package",
+  "evidence": "docs/plan/evidence/ga-followup-body-materialization-phases-20261022T-3/source/blog/api/trace.jsonl",
+  "phaseMs": {
+    "cpp.package-admission.total": 185.052,
+    "cpp.lowering.instances.body-scan": 92.301,
+    "cpp.lowering.instances.typed-body-materialization-ms": 86.096,
+    "cpp.lowering.instances.body-summary-seal-ms": 85.563,
+    "cpp.lowering.instances.body-admission-ms": 0.0,
+    "cpp.lowering.instances.body-validation-ms": 0.0,
+    "cpp.lowering.instances.body-construction-ms": 0.0
+  },
+  "counters": {
+    "summaryBodyFunctions": 266,
+    "checkedCallCount": 1893
+  },
+  "rootCause": "The dominant source-cold body-scan cost is semantic CheckedTypedBody::seal from retained body summaries: 85.563 ms of 86.096 ms typed-body materialization. Decoded package-body admission, image validation and image construction are not on this measured path.",
+  "designBoundary": "The seal remains the checked execution boundary; any optimization must preserve immutable body ownership, validated expression/statement topology, call facts, generic identities, host effects, cancellation and checked fallback.",
+  "beforeAfter": "No performance improvement claimed. The diagnostic split changes attribution only; source/program/AOT correctness passed with 40 Express and 94 Blog validated responses per lane.",
+  "nodeComparisons": "not run",
+  "nextStep": "Profile CheckedTypedBody::seal internally (allocation, topology copy, fact/index construction) and optimize only its measured dominant subphase with matched multi-round source-cold evidence."
+}
