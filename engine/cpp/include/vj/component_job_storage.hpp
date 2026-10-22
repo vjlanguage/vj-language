@@ -198,6 +198,7 @@ public:
         const auto words = records_.back().words;
         records_.pop_back();
         if (segment + 1 == segments_.size() && offset == 0 &&
+            (records_.empty() || records_.back().segment != segment) &&
             words == segments_.back().capacity) {
             retained_words_ -= segments_.back().capacity;
             segments_.pop_back();
