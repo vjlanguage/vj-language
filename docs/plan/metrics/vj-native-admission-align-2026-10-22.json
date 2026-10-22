@@ -34,7 +34,7 @@
     "sourceBlogApiNativeDirectRejects": {},
     "sourceBlogApiNativeDirectHandoffTargets": {},
     "sourceBlogApiValidatedResponses": {"express": 40, "blog": 94},
-    "overflowRetentionRegression": "engine/cpp/tests/component_job_storage_test.cpp:128 cycles retain constant words"
+    "overflowRetentionRegression": "engine/cpp/tests/component_job_storage_test.cpp:128 cycles retain constant words and covers a zero-width parent record"
   },
   "remainingGap": "Full workload/error/input equivalence, cancellation/shutdown races, five-tier invalidation coverage, and quantitative Node acceptance remain open."
 }
