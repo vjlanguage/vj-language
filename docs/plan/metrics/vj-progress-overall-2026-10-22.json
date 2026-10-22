@@ -16,7 +16,8 @@
       "id": 1,
       "name": "typed-slot to native baseline",
       "status": "partial",
-      "evidence": "native baseline and safe fallback pass; managed CALL_DIRECT remains intentionally checked",
+      "evidence": "native baseline and safe fallback pass; latest source/blog/api cohort records 17 reason-11 rejects, all opcode 12 CALL_DIRECT, which remains intentionally checked",
+      "evidencePath": "docs/plan/evidence/ga-followup-tier-accounting-20261022T/source/blog/api/cost.json",
       "nextRootCause": "expand only with cross-frame ABI proof"
     },
     {
@@ -29,7 +30,8 @@
       "id": 3,
       "name": "trace specialization coverage",
       "status": "partial",
-      "evidence": "trace attempts, completed instructions and exits now represented; workload coverage is uneven"
+      "evidence": "source/blog/api records nativeTraceAttempts=5588 and nativeTraceCompletedInstructions=17592; workload coverage is uneven",
+      "evidencePath": "docs/plan/evidence/ga-followup-tier-accounting-20261022T/source/blog/api/cost.json"
     },
     {
       "id": 4,
@@ -72,5 +74,10 @@
     "quantitative Node.js acceptance"
   ],
   "lastUpdate": "2026-10-22",
-  "latestVerification": "docs/plan/evidence/ga-followup-tier-accounting-20261022T/source/blog/api/cost.json"
+  "latestVerification": "docs/plan/evidence/ga-followup-tier-accounting-20261022T/source/blog/api/cost.json",
+  "reportingContract": {
+    "requiredOnEachChange": true,
+    "countsMustMatchItems": true,
+    "unknownMetricsRemainUnknown": true
+  }
 }
