@@ -1,7 +1,7 @@
 {
   "schema": "vj.progress.overall.v2",
   "scope": "VJ GA follow-up optimization objective",
-  "producer": "3bbd4a58",
+  "producer": "d2dde441",
   "overallState": "incomplete-active",
   "quantifiedState": {
     "objectives": 7,
@@ -18,9 +18,9 @@
       "id": 1,
       "name": "typed-slot to native baseline",
       "status": "partial",
-      "evidence": "Native machine managed-call fallback now publishes the exact caller instruction before enter_admitted_call and maps nested ComponentNativeExit::Continue to CallActivation. Final scoped source/program evidence removes prior reason=9 cursor rejects: nativeMachineRejects={\"6\":14}, nativeMachineCallCompletions=9748, nativeDirectFallbacks=0; correctness passes all 40 Express and 94 Blog validated responses per lane. Native baseline remains partial because reason=6 and full workload/Node performance gates are open.",
-      "evidencePath": "docs/plan/evidence/ga-followup-native-machine-final-20261022T-1/summary.json",
-      "nextRootCause": "close remaining native_for_progress reason=6 and then measure equivalent sustained performance; retain checked fallback for unsupported tiers"
+      "evidence": "Shared native baseline catalog is now reusable by cold authenticated callees after publication; each target entry is explicitly ensure_compiled before child-frame creation, and compile failure returns to typed-slot fallback. Final source/program evidence passes 40 Express and 94 Blog validated responses per lane; native machine rejects are only reason=5 (unsupported opcode), with reason=6 baseline-gate rejects eliminated and nativeDirectFallbacks=0.",
+      "evidencePath": "docs/plan/evidence/ga-followup-native-baseline-entry-20261022T-1/summary.json",
+      "nextRootCause": "attribute remaining reason=5 opcode rejects and expand only through proven pure operations; then measure equivalent sustained performance"
     },
     {
       "id": 2,
@@ -72,7 +72,7 @@
     "aot": 40,
     "blogPerLane": 94,
     "inputStability": "verified",
-    "evidence": "docs/plan/evidence/ga-followup-native-machine-final-20261022T-1"
+    "evidence": "docs/plan/evidence/ga-followup-native-baseline-entry-20261022T-1"
   },
   "remainingGaps": [
     "full workload/error/input equivalence",
@@ -81,7 +81,7 @@
     "quantitative Node.js acceptance"
   ],
   "lastUpdate": "2026-10-22",
-  "latestVerification": "docs/plan/evidence/ga-followup-native-machine-final-20261022T-1/acceptance.json",
+  "latestVerification": "docs/plan/evidence/ga-followup-native-baseline-entry-20261022T-1/acceptance.json",
   "reportingContract": {
     "requiredOnEachChange": true,
     "countsMustMatchItems": true,
