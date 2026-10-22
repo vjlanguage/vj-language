@@ -1,0 +1,16 @@
+{
+  "schema": "vj.coordinated-tier-coverage.v1",
+  "status": "passed",
+  "observationFiles": 12,
+  "lanes": ["aot", "program", "source"],
+  "tierTotals": {
+    "baseline": {"attempts": 22246, "instructions": 335933},
+    "jit": {"attempts": 7406, "instructions": 111994},
+    "optimized": {"attempts": 11546, "instructions": 316112},
+    "trace": {"attempts": 11843, "instructions": 36808},
+    "typedSlot": {"attempts": 0, "instructions": 139331}
+  },
+  "nodeComparisons": "not run",
+  "finding": "Trace execution is globally present and accounting passes, but source/program trace coverage is workload-skewed: blog/api is hot enough while Express, migration, and worker cohorts did not reach a trace candidate. No scheduler or accounting defect was proven by this check.",
+  "command": "python3 scripts/checks/product/check_vj_tier_coverage.py docs/plan/evidence/ga-followup-backedge-trace-final4-20261022T"
+}

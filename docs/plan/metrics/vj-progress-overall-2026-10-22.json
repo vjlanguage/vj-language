@@ -24,15 +24,16 @@
       "id": 2,
       "name": "source/program optimized promotion",
       "status": "complete",
-    "evidence": "source/program/AOT coordinated tier correctness passed; optimized observations present; latest scoped run passed 134 validated responses per lane",
-    "evidencePath": "docs/plan/evidence/ga-followup-nested-direct-20261022T"
+      "evidence": "source/program/AOT coordinated tier correctness passed; optimized observations present; latest scoped run passed 134 validated responses per lane",
+      "evidencePath": "docs/plan/evidence/ga-followup-nested-direct-20261022T"
     },
     {
       "id": 3,
       "name": "trace specialization coverage",
       "status": "partial",
-      "evidence": "source/blog/api records nativeTraceAttempts=5588 and nativeTraceCompletedInstructions=17592; workload coverage is uneven",
-      "evidencePath": "docs/plan/evidence/ga-followup-tier-accounting-20261022T/source/blog/api/cost.json"
+      "evidence": "coverage oracle passed across 12 source/program/AOT observations: trace attempts=11843, instructions=36808; trace is present but source/program coverage is workload-skewed (blog/api hot, Express/migration/worker below trace threshold)",
+      "evidencePath": "docs/plan/evidence/ga-followup-backedge-trace-final4-20261022T/coverage-summary.json",
+      "nextRootCause": "generate equivalent sustained-loop and worker-message workloads, then remeasure before changing trace threshold or admission"
     },
     {
       "id": 4,
@@ -52,8 +53,8 @@
       "id": 6,
       "name": "tier accounting model",
       "status": "complete",
-    "evidence": "aggregate nativeTraceAttempts=5588 equals function sum=5588 for prior source/blog/api cohort; latest nested-direct run preserves coordinated tier accounting",
-    "evidencePath": "docs/plan/evidence/ga-followup-nested-direct-20261022T"
+      "evidence": "coverage oracle passed with all five tier totals nonzero; trace attempts and instructions are internally represented and cross-lane records are valid",
+      "evidencePath": "docs/plan/evidence/ga-followup-backedge-trace-final4-20261022T/coverage-summary.json"
     },
     {
       "id": 7,
@@ -77,7 +78,7 @@
     "quantitative Node.js acceptance"
   ],
   "lastUpdate": "2026-10-22",
-  "latestVerification": "docs/plan/evidence/ga-followup-nested-direct-20261022T/source/blog/api/cost.json",
+  "latestVerification": "docs/plan/evidence/ga-followup-backedge-trace-final4-20261022T/coverage-summary.json",
   "reportingContract": {
     "requiredOnEachChange": true,
     "countsMustMatchItems": true,
