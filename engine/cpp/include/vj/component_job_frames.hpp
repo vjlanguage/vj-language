@@ -3146,38 +3146,53 @@ public:
                         tiers_owner_ && tiers_owner_->native_for_progress(resolved_target) &&
                         native_direct_eligibility_cache_ && resolved_target < native_direct_eligibility_cache_->size()) {
                         auto& eligibility = (*native_direct_eligibility_cache_)[resolved_target];
-                        if (!eligibility) {
-                            std::string eligibility_error;
-                            eligibility = native_direct_call_eligible(resolved_target, eligibility_error) ? 1 : 2;
-                        }
+                        // Checked execution consumes only an already-published
+                        // proof. First admission remains owned by the native
+                        // boundary, where the complete host/root context is
+                        // available; this path must not change cache timing.
                         if (eligibility == 1) {
-                            const auto caller_function = cursor.function;
-                            const auto call_instruction = cursor.instruction;
-                            const auto native_call = run_native_machine_call(
-                                handle, call_instruction, resolved_target, quantum, error);
-                            if (native_call) {
-                                if (*native_call == ComponentNativeHelperStatus::Success) {
+                            const auto target_body = cursor.program->executable_body(resolved_target);
+                            // A checked caller may borrow the machine callee
+                            // only when this quantum can finish that bounded
+                            // body. Otherwise the native entry would create
+                            // a child that immediately yields, adding a
+                            // managed activation without removing checked
+                            // work; the original managed boundary is cheaper
+                            // and preserves the established continuation path.
+                            if (!target_body || target_body->instructions.size() > quantum) {
+                                // Budget is a transient scheduler condition,
+                                // not an eligibility proof. Leave the cache
+                                // unchanged so a later native caller can
+                                // retry with a larger quantum.
+                            } else {
+                                const auto caller_function = cursor.function;
+                                const auto call_instruction = cursor.instruction;
+                                const auto native_call = run_native_machine_call(
+                                    handle, call_instruction, resolved_target, quantum, error);
+                                if (native_call) {
+                                    if (*native_call == ComponentNativeHelperStatus::Success) {
                                     // finish_call committed the result and
                                     // advanced the parent cursor. Resume the
                                     // same checked activation without replaying
                                     // the direct call.
-                                    output = Boundary{Action::Continue, call_instruction,
-                                        {}, budget - quantum, caller_function};
-                                    return;
-                                }
-                                if (*native_call == ComponentNativeHelperStatus::CallActivation) {
+                                        output = Boundary{Action::Continue, call_instruction,
+                                            {}, budget - quantum, caller_function};
+                                        return;
+                                    }
+                                    if (*native_call == ComponentNativeHelperStatus::CallActivation) {
                                     // The child retained the authenticated
                                     // incoming edge but yielded before its
                                     // return. Let the scheduler resume that
                                     // deepest frame without replaying CALL_DIRECT.
-                                    output = Boundary{Action::Continue, call_instruction,
-                                        {}, budget - quantum, caller_function};
+                                        output = Boundary{Action::Continue, call_instruction,
+                                            {}, budget - quantum, caller_function};
+                                        return;
+                                    }
+                                    fail();
                                     return;
                                 }
-                                fail();
-                                return;
+                                error.clear();
                             }
-                            error.clear();
                         }
                     }
                     stop(published_site.dispatch_class==CheckedComponentProgram::DirectDispatchClass::Asynchronous
