@@ -108,6 +108,8 @@ private:
     std::array<std::uint64_t,16384> native_direct_eligibility_targets_{};
     std::array<std::uint64_t,16384> native_direct_eligibility_roots_{};
     std::array<std::uint64_t,16> native_direct_rejects_{};
+    std::array<std::uint64_t,16> native_machine_rejects_{};
+    std::array<std::uint64_t,256> native_machine_reject_opcodes_{};
     std::array<std::uint64_t,65536> native_linear_reject_opcodes_{};
     std::array<char,256> native_linear_last_failure_{};
     std::array<std::uint64_t,256> native_handoff_opcodes_{};
@@ -352,6 +354,12 @@ public:
     }
     void record_native_direct_reject(std::uint32_t reason) noexcept {
         if(reason<native_direct_rejects_.size())add(native_direct_rejects_[reason],1);
+    }
+    void record_native_machine_reject(std::uint32_t reason) noexcept {
+        if(reason<native_machine_rejects_.size())add(native_machine_rejects_[reason],1);
+    }
+    void record_native_machine_reject_opcode(std::uint32_t opcode) noexcept {
+        if(opcode<native_machine_reject_opcodes_.size())add(native_machine_reject_opcodes_[opcode],1);
     }
     void record_native_linear_reject_opcode(std::uint32_t opcode) noexcept {
         if(opcode<native_linear_reject_opcodes_.size())add(native_linear_reject_opcodes_[opcode],1);
@@ -650,6 +658,22 @@ public:
             if(!count)continue;
             if(!first_eligibility_reject)std::fputc(',',file_); first_eligibility_reject=false;
             if(std::fprintf(file_,"\"%u\":%llu",reason,static_cast<unsigned long long>(count))<0)std::terminate();
+        }
+        if(std::fprintf(file_,"},\"nativeMachineRejects\":{")<0)std::terminate();
+        bool first_machine_reject=true;
+        for(unsigned reason=0;reason<native_machine_rejects_.size();++reason){
+            const auto count=native_machine_rejects_[reason];
+            if(!count)continue;
+            if(!first_machine_reject)std::fputc(',',file_); first_machine_reject=false;
+            if(std::fprintf(file_,"\"%u\":%llu",reason,static_cast<unsigned long long>(count))<0)std::terminate();
+        }
+        if(std::fprintf(file_,"},\"nativeMachineRejectOpcodes\":{")<0)std::terminate();
+        bool first_machine_opcode=true;
+        for(unsigned opcode=0;opcode<native_machine_reject_opcodes_.size();++opcode){
+            const auto count=native_machine_reject_opcodes_[opcode];
+            if(!count)continue;
+            if(!first_machine_opcode)std::fputc(',',file_); first_machine_opcode=false;
+            if(std::fprintf(file_,"\"%u\":%llu",opcode,static_cast<unsigned long long>(count))<0)std::terminate();
         }
         if(std::fprintf(file_,"},\"nativeDirectEligibilityTransientRejects\":%llu,\"nativeDirectEligibilityTargets\":{",
             static_cast<unsigned long long>(native_direct_eligibility_transient_rejects_))<0)std::terminate();

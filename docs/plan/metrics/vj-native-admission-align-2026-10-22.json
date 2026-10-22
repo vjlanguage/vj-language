@@ -1,0 +1,31 @@
+{
+  "schema": "vj-native-admission-requalification/v1",
+  "date": "2026-10-22",
+  "decision": "keep nested direct calls at the checked managed boundary",
+  "rootCause": "borrowed native machine-call eligibility recursively admitted CALL_DIRECT bodies although the machine ABI intentionally hands direct calls back to the checked scheduler; this produced native direct reject reason 10 after failed managed child publication.",
+  "implementation": {
+    "files": [
+      "engine/cpp/include/vj/component_job_frames.hpp",
+      "engine/cpp/include/vj/component_cost_profile.hpp"
+    ],
+    "invariants": [
+      "PHI transfers use the authenticated checked CFG transfer vector and cursor predecessor.",
+      "FUNCTION_ID remains a checked reference publication operation.",
+      "CALL_DIRECT is rejected by borrowed eligibility and therefore deoptimizes to the managed checked boundary.",
+      "native rejection reason and opcode counters are retained in the cost profile."
+    ]
+  },
+  "producer": {
+    "path": "zig-out/targets/aarch64-macos.27.0.1...27.0.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+    "sha256": "72e4c6ddb60ced9426b7b3dca4269dcb5dc0b2f462d2f5a97cc4f5272048bc01"
+  },
+  "evidence": {
+    "serviceCorrectness": "docs/plan/evidence/ga-followup-native-admission-align-20261022T",
+    "status": "passed-scoped",
+    "validatedResponses": {"source": {"express": 40, "blog": 94}, "program": {"express": 40, "blog": 94}, "aot": {"express": 40, "blog": 94}},
+    "nodeComparisons": "not run",
+    "metrics": "unknown",
+    "fullReplacementGate": false
+  },
+  "remainingGap": "The 31 source/program native direct reject reason-10 events remain managed-frame publication failures and require a separate root-cause trace; no unsafe ABI widening was admitted."
+}

@@ -156,6 +156,7 @@ private:
         std::exception_ptr* exception = nullptr;
         std::uint32_t function = UINT32_MAX;
         ComponentCostProfile* profile = nullptr;
+        const ComponentNativeCursor* cursor = nullptr;
 
         static bool admitted(const NativeMachineContext& context,
             const ComponentOperationPlan* operation) noexcept {
@@ -204,6 +205,29 @@ private:
                 return ComponentNativeHelperStatus::Exception;
             }
         }
+
+        static ComponentNativeHelperStatus parallel(void* opaque,
+            const ComponentTransfer* moves, std::uint64_t count) noexcept {
+            auto& context = *static_cast<NativeMachineContext*>(opaque);
+            try {
+                if (!context.access || !context.layout || !context.cursor ||
+                    context.cursor->block >= context.layout->block_indices.size())
+                    return ComponentNativeHelperStatus::Rejected;
+                const auto block_index = context.layout->block_indices[context.cursor->block];
+                if (block_index >= context.layout->blocks.size())
+                    return ComponentNativeHelperStatus::Rejected;
+                const auto& incoming = context.layout->blocks[block_index].incoming;
+                const auto found = incoming.find(context.cursor->predecessor);
+                if (found == incoming.end() || found->second.data() != moves || found->second.size() != count)
+                    return ComponentNativeHelperStatus::Rejected;
+                return context.access->parallel({moves, static_cast<std::size_t>(count)}, *context.error)
+                    ? ComponentNativeHelperStatus::Success : ComponentNativeHelperStatus::Rejected;
+            } catch (...) {
+                if (context.exception) *context.exception = std::current_exception();
+                return ComponentNativeHelperStatus::Exception;
+            }
+        }
+
 
         static ComponentNativeHelperStatus host(void* opaque,
             const ComponentOperationPlan* operation) noexcept {
@@ -2185,17 +2209,11 @@ public:
                     }
                     break;
                 case VJ_CPP_OPCODE_CALL_DIRECT:
-                    // A borrowed synchronous activation cannot suspend or
-                    // publish an owned async child. Prove each synchronous
-                    // edge against this generation's lazy transfer plan.
-                    {
-                        const auto plan=program_owner_->native_call_plan(index,
-                            static_cast<std::uint32_t>(instruction_index),error);
-                        if (!plan || !plan->activation_candidate || !visit(plan->target)) {
-                            state[index]=0; return reject_eligibility(11,index);
-                        }
-                    }
-                    break;
+                    // Nested direct calls are managed boundaries. The borrowed
+                    // machine ABI deliberately hands them back to checked
+                    // execution, so do not admit a body whose proof crosses
+                    // that boundary.
+                    state[index]=0; return reject_eligibility(11,index);
                 default:
                     if(cost_profile_) cost_profile_->record_native_direct_eligibility_opcode(instruction.opcode);
                     state[index] = 0; return reject_eligibility(12,index);
@@ -2240,23 +2258,26 @@ public:
 
 
     // Execute a structurally pure synchronous body through its published
-    // machine entry. The body may contain ordinary branches, but it cannot
-    // cross a host, allocation, reference, closure, PHI, or nested-call
-    // boundary. Admit its checked frame before machine entry so every partial
+    // machine entry. The body may contain ordinary branches and authenticated
+    // PHI transfers, but it cannot cross a host, allocation, reference,
+    // closure, or nested-call boundary. Admit its checked frame before machine entry so every partial
     // exit retains the same slots, roots and resumable cursor.
     std::optional<ComponentNativeHelperStatus> run_native_machine_call(const Handle& caller,
         std::uint32_t instruction,
         std::uint32_t target,std::uint64_t& remaining,std::string& error) {
-        const auto unsupported = [&]() -> std::optional<ComponentNativeHelperStatus> { error.clear(); return std::nullopt; };
+        const auto unsupported = [&](std::uint32_t reason = 0) -> std::optional<ComponentNativeHelperStatus> {
+            if (cost_profile_) cost_profile_->record_native_machine_reject(reason);
+            error.clear(); return std::nullopt;
+        };
         if (!tiers_owner_ || target >= program_owner_->functions().size() ||
             caller.slot_ >= frames_.size() || !frames_[caller.slot_].execution)
-            return unsupported();
+            return unsupported(1);
         if (!program_owner_->ensure_function_plan(target, error)) return ComponentNativeHelperStatus::Rejected;
         const auto& caller_execution = *frames_[caller.slot_].execution;
         const auto& caller_layout = *program_owner_->functions()[caller_execution.function].executable;
-        if (instruction >= caller_layout.direct_indices.size()) return unsupported();
+        if (instruction >= caller_layout.direct_indices.size()) return unsupported(2);
         const auto site_index = caller_layout.direct_indices[instruction];
-        if (site_index == SIZE_MAX || site_index >= program_owner_->direct_sites().size()) return unsupported();
+        if (site_index == SIZE_MAX || site_index >= program_owner_->direct_sites().size()) return unsupported(2);
         const auto& site = program_owner_->direct_sites()[site_index];
         const auto native_plan=program_owner_->native_call_plan(caller_execution.function,instruction,error);
         if (site.resolved_target == UINT32_MAX ||
@@ -2265,21 +2286,13 @@ public:
             (native_plan->parameter_moves.empty() &&
              program_owner_->functions()[target].executable->target &&
              !program_owner_->functions()[target].executable->target->parameters().empty()))
-            return unsupported();
+            return unsupported(3);
         const auto& target_layout = *program_owner_->functions()[target].executable;
         const auto body_ptr = program_owner_->executable_body(target);
-        if (!body_ptr) return unsupported();
+        if (!body_ptr) return unsupported(4);
         const auto& body = *body_ptr;
-        if (body.descriptor.asynchronous || body.blocks.empty() || body.blocks.size() > 64)
-            return unsupported();
-        // Native control flow already carries authenticated block edges. Only
-        // reject joins that require materialising PHI transfers; a branch with
-        // no value merge can stay in the same typed activation. Treating every
-        // CFG edge as a frame boundary needlessly routes ordinary conditionals
-        // through the managed call path.
-        for (std::size_t block_index = 0; block_index < body.blocks.size(); ++block_index)
-            for (const auto& [predecessor, transfers] : target_layout.blocks[block_index].incoming)
-                if (!transfers.empty()) return unsupported();
+        if (body.descriptor.asynchronous || body.blocks.empty())
+            return unsupported(4);
         // Keep the machine-entry cutover limited to operations that cannot
         // allocate, publish references, or suspend.  Those operations can use
         // the same authenticated typed activation without entering the
@@ -2288,7 +2301,9 @@ public:
             switch (operation.opcode) {
             case VJ_CPP_OPCODE_BOOL_CONSTANT: case VJ_CPP_OPCODE_INT_CONSTANT:
             case VJ_CPP_OPCODE_FLOAT_CONSTANT: case VJ_CPP_OPCODE_LOAD_LOCAL:
-            case VJ_CPP_OPCODE_STORE_LOCAL: case VJ_CPP_OPCODE_ADD_INT:
+            case VJ_CPP_OPCODE_STORE_LOCAL: case VJ_CPP_OPCODE_PHI:
+            case VJ_CPP_OPCODE_FUNCTION_ID:
+            case VJ_CPP_OPCODE_ADD_INT:
             case VJ_CPP_OPCODE_SUBTRACT_INT: case VJ_CPP_OPCODE_MULTIPLY_INT:
             case VJ_CPP_OPCODE_LESS_THAN_INT: case VJ_CPP_OPCODE_EQUAL_INT:
             case VJ_CPP_OPCODE_EQUAL_BOOL: case VJ_CPP_OPCODE_ADD_FLOAT:
@@ -2300,26 +2315,31 @@ public:
             case VJ_CPP_OPCODE_RECORD_PRIMITIVE: case VJ_CPP_OPCODE_ARRAY_PRIMITIVE:
             case VJ_CPP_OPCODE_STRING_CONSTANT: case VJ_CPP_OPCODE_CALL_HOST:
                 break;
-            default: return unsupported();
+            default:
+                if (cost_profile_) {
+                    cost_profile_->record_native_machine_reject(5);
+                    cost_profile_->record_native_machine_reject_opcode(operation.opcode);
+                }
+                error.clear(); return std::nullopt;
             }
         }
         // Use the same callee feedback owner as a rooted activation. A cold
         // ordinary callee first enters its checked frame; packaged AOT is
         // already available after initialization.
-        if (!tiers_owner_->native_for_progress(target)) return unsupported();
+        if (!tiers_owner_->native_for_progress(target)) return unsupported(6);
         if (tiers_owner_->jit_candidate(target)) (void)tiers_owner_->schedule_jit(target);
         (void)tiers_owner_->promote_trace_for_invocation(target);
         const bool use_optimized=tiers_owner_->promote_optimized_for_invocation(target);
         const bool use_jit=!use_optimized && tiers_owner_->promote_jit_for_invocation(target);
         auto native_code=use_optimized ? tiers_owner_->native_optimized() :
             (use_jit ? tiers_owner_->jit_for(target) : tiers_owner_->native_baseline());
-        if (!native_code) return unsupported();
+        if (!native_code) return unsupported(7);
         const auto selected_tier=use_optimized ? ComponentCostProfile::RootedNativeTier::Optimized :
             (use_jit ? ComponentCostProfile::RootedNativeTier::Jit : ComponentCostProfile::RootedNativeTier::Baseline);
         const auto caller_body_owner = program_owner_->executable_body(caller_execution.function);
-        if(!caller_body_owner) return unsupported();
+        if(!caller_body_owner) return unsupported(8);
         const auto& caller_body = *caller_body_owner;
-        if (instruction >= caller_body.instructions.size()) return unsupported();
+        if (instruction >= caller_body.instructions.size()) return unsupported(8);
         const auto& call = caller_body.instructions[instruction];
         auto& parent_execution=*frames_[caller.slot_].execution;
         parent_execution.pending=Boundary{Action::ManagedCall,instruction,
@@ -2331,7 +2351,7 @@ public:
             catch (...) {busy_=was_busy;throw;}
         };
         const auto child=idle([&]{return enter_call_impl(caller,site.site,error,target_layout.target);});
-        if(!child){parent_execution.pending.reset();return unsupported();}
+        if(!child){parent_execution.pending.reset();return unsupported(9);}
         auto& child_record=frames_[child->slot_];
         auto& execution=*child_record.execution;
         execution.plan=program_owner_->functions()[target].executable;
@@ -2356,8 +2376,8 @@ public:
                 {},words.subspan(dimensions.binding_offset,dimensions.binding_words));
             NativeMachineContext machine_context{
                 &access,operations_owner_.get(),&body,&target_layout,&error,&machine_exception,target,cost_profile_};
+            machine_context.cursor = &cursor;
             const ComponentNativeFrame::PublishReference publish_reference = &NativeMachineContext::reference;
-            const ComponentNativeFrame::ParallelTransfer reject_transfer = [](void*,const ComponentTransfer*,std::uint64_t) noexcept { return ComponentNativeHelperStatus::Handoff; };
             const ComponentNativeFrame::SynchronousOperationBatch reject_operation_batch = [](void*,const ComponentOperationPlan*,std::uint64_t) noexcept { return ComponentNativeHelperStatus::Handoff; };
             const ComponentNativeFrame::DirectCall reject_direct = [](void*,std::uint32_t,std::uint32_t) noexcept { return ComponentNativeHelperStatus::Handoff; };
             const ComponentNativeFrame::IndirectCall reject_indirect = [](void*,std::uint32_t) noexcept { return ComponentNativeHelperStatus::Handoff; };
@@ -2366,7 +2386,7 @@ public:
             ComponentNativeFrame frame{
                 words.data(),flags,words.data()+dimensions.component_words,
                 flags+dimensions.values,dimensions.component_words,dimensions.values,
-                &machine_context,publish_reference,reject_transfer,&NativeMachineContext::synchronous,
+                &machine_context,publish_reference,&NativeMachineContext::parallel,&NativeMachineContext::synchronous,
                 reject_operation_batch,&NativeMachineContext::host,reject_direct,reject_indirect,
                 reject_closure,reject_global};
             if (cost_profile_) {
