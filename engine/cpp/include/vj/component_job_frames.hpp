@@ -3238,7 +3238,6 @@ public:
                 }
             }
             while(quantum){--quantum;
-                if(cost_profile_)cost_profile_->record_checked_instruction(cursor.function);
                 const auto index = function.block_indices[cursor.block];
                 const auto& block=body.blocks[index];
                 if(!cursor.entered){const auto& plan=function.blocks[index];if(!plan.incoming.empty()){
@@ -3270,6 +3269,10 @@ public:
                 }
                 const auto& op=body.instructions[cursor.instruction];
                 const auto& operation=function.operations[cursor.instruction];
+                if(cost_profile_) {
+                    cost_profile_->record_checked_instruction(cursor.function);
+                    cost_profile_->record_checked_opcode(op.opcode);
+                }
                 if(operations_owner_ && operation.nonallocating()){
                     if(!operations_owner_->execute_admitted(operation,access,error)){fail();return;}
                     ++cursor.instruction;continue;

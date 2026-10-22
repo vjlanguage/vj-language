@@ -118,6 +118,8 @@ private:
     std::array<std::uint64_t,16> native_handoff_reasons_{};
     std::array<std::uint64_t,65536> native_host_handoff_identities_{};
     std::array<std::uint64_t,65536> native_direct_handoff_targets_{};
+    // Diagnostic-only checked execution attribution by immutable opcode.
+    std::array<std::uint64_t,256> checked_instruction_opcodes_{};
     std::FILE* file_=nullptr;
     Clock clock_=nullptr;
     Scope* current_=nullptr;
@@ -283,6 +285,10 @@ public:
         add(checked_instructions_, 1);
         if(function<checked_instructions_by_function_.size())
             add(checked_instructions_by_function_[function], 1);
+    }
+    void record_checked_opcode(std::uint32_t opcode) noexcept {
+        if(opcode<checked_instruction_opcodes_.size())
+            add(checked_instruction_opcodes_[opcode],1);
     }
     void record_native_host_call() noexcept { add(native_host_calls_, 1); }
     void record_native_host_handoff() noexcept { add(native_host_handoffs_, 1); }
@@ -532,6 +538,12 @@ public:
             if(!count)continue;
             if(!first_checked_function)std::fputc(',',file_); first_checked_function=false;
             if(std::fprintf(file_,"\"%u\":%llu",function,static_cast<unsigned long long>(count))<0)std::terminate();
+        }
+        if(std::fprintf(file_,"},\"checkedInstructionOpcodes\":{")<0)std::terminate();
+        bool first_checked_opcode=true;
+        for(unsigned i=0;i<checked_instruction_opcodes_.size();++i)if(checked_instruction_opcodes_[i]){
+            if(!first_checked_opcode)std::fputc(',',file_); first_checked_opcode=false;
+            if(std::fprintf(file_,"\"%u\":%llu",i,static_cast<unsigned long long>(checked_instruction_opcodes_[i]))<0)std::terminate();
         }
         if(std::fprintf(file_,"},\"nativeHostCalls\":%llu,\"nativeHostHandoffs\":%llu,\"nativeHostCompletions\":%llu,\"nativeHandoffOpcodes\":{",
             static_cast<unsigned long long>(native_host_calls_),
