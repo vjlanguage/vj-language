@@ -1,0 +1,35 @@
+{
+  "schema": "vj-progress-observation/v1",
+  "date": "2026-10-22",
+  "workItem": "trace-specialization-threshold-experiment",
+  "status": "rejected-no-coverage-gain",
+  "rootCause": "The API workload reaches trace feedback, but Express string::startsWith has no proof-bounded region and migration/worker do not accumulate enough sustained checked work in the current ordinary workload. A lower global threshold does not change those facts.",
+  "designDecision": "Do not keep a global threshold reduction. Trace admission must remain tied to an immutable checked trace plan; future work should use per-function checked work/backedge evidence before scheduling compilation.",
+  "invariants": [
+    "Trace compilation remains asynchronous and bounded.",
+    "A trace is published only for the same checked program/function identity.",
+    "Unsupported or failed regions return through checked execution.",
+    "Retired generations cannot publish traces.",
+    "No host-effect, GC/root, cancellation, or deoptimization boundary is widened."
+  ],
+  "experiment": {
+    "changedFile": "engine/cpp/include/vj/component_execution_tiers.hpp",
+    "temporaryChange": "trace_promotion_threshold 256 -> 128",
+    "producerSha256": "7bb508202f7d3db8e3f6606cc8ad7ab27392e5af10917d276fe7d2ff886a7ae1",
+    "workload": "check_vj_service_correctness.py; Express 40 and Blog 94 validated responses per source/program/AOT lane",
+    "evidence": "docs/plan/evidence/trace-threshold128-reacquisition-20261022T-releasefast/",
+    "validation": "component product test exit 0; service correctness exit 0; input stability verified"
+  },
+  "observed": {
+    "apiTraceInstructionsBefore": 6744,
+    "apiTraceInstructionsAfter": 10354,
+    "apiTraceAttemptsBefore": 4636,
+    "apiTraceAttemptsAfter": 5472,
+    "expressTrace": "still not-observed; string::startsWith rejected no-region",
+    "migrationTrace": "still not-observed",
+    "workerTrace": "still not-observed",
+    "nodeRatio": "unknown"
+  },
+  "conclusion": "The global threshold reduction increases API trace work but does not expand the requested workload coverage; revert it and pursue proof-guided per-function work/backedge admission.",
+  "remainingGap": "Implement and verify per-function trace candidate feedback for real loop/region work, then rerun the same source/program/AOT acquisition."
+}
