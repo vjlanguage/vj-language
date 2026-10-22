@@ -167,6 +167,8 @@ public:
             case VJ_CPP_OPCODE_LESS_THAN_INT:
             case VJ_CPP_OPCODE_EQUAL_INT:
             case VJ_CPP_OPCODE_EQUAL_BOOL:
+            case VJ_CPP_OPCODE_LOAD_LOCAL:
+            case VJ_CPP_OPCODE_STORE_LOCAL:
             case VJ_CPP_OPCODE_NEGATE_INT:
             case VJ_CPP_OPCODE_NOT_BOOL:
                 return true;
@@ -182,6 +184,14 @@ public:
             case VJ_CPP_OPCODE_NEGATE_INT:
             case VJ_CPP_OPCODE_NOT_BOOL:
                 return allowed(op.opcode) && scalar(op.result, layout) && scalar(op.left, layout);
+            case VJ_CPP_OPCODE_LOAD_LOCAL:
+                return allowed(op.opcode) && op.local_slot < layout.shared_locals.size() &&
+                    !layout.shared_locals[op.local_slot] && scalar(op.result, layout) &&
+                    scalar(layout.local_base + op.local_slot, layout);
+            case VJ_CPP_OPCODE_STORE_LOCAL:
+                return allowed(op.opcode) && op.local_slot < layout.shared_locals.size() &&
+                    !layout.shared_locals[op.local_slot] && scalar(op.left, layout) &&
+                    scalar(layout.local_base + op.local_slot, layout);
             default:
                 return allowed(op.opcode) && scalar(op.result, layout) &&
                     scalar(op.left, layout) && scalar(op.right, layout);
@@ -364,13 +374,13 @@ public:
                 advance(i, block_end);
                 break;
             case VJ_CPP_OPCODE_LOAD_LOCAL:
-                if (layout.shared_locals[op.local_slot] || !scalar(op.result, layout) ||
+                if (op.local_slot >= layout.shared_locals.size() || layout.shared_locals[op.local_slot] || !scalar(op.result, layout) ||
                     !scalar(layout.local_base + op.local_slot, layout)) { emitted = false; break; }
                 budget(); load(layout.local_base + op.local_slot, value_, layout);
                 ++removed_loads_;
                 store(op.result, value_, layout); advance(i, block_end); break;
             case VJ_CPP_OPCODE_STORE_LOCAL:
-                if (layout.shared_locals[op.local_slot] || !scalar(op.left, layout) ||
+                if (op.local_slot >= layout.shared_locals.size() || layout.shared_locals[op.local_slot] || !scalar(op.left, layout) ||
                     !scalar(layout.local_base + op.local_slot, layout)) { emitted = false; break; }
                 budget(); load(op.left, value_, layout);
                 store(layout.local_base + op.local_slot, value_, layout); advance(i, block_end); break;

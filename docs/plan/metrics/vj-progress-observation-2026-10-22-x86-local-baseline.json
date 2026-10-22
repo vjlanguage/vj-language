@@ -1,0 +1,38 @@
+{
+  "schema": "vj-progress-observation/v1",
+  "date": "2026-10-22",
+  "workItem": "x86-native-baseline-local-scalar-eligibility",
+  "status": "implemented-awaiting-binary-verification",
+  "rootCause": "The x86 emitter already had checked local load/store lowering, but safe_scalar_leaf rejected every function containing LOAD_LOCAL or STORE_LOCAL before emission.",
+  "designDecision": "Admit local operations only when the local slot is in the authenticated layout, is not shared, and both the local storage value and operation value are scalar. Keep the existing checked handoff for shared, aggregate, malformed, or unsupported locals.",
+  "invariants": [
+    "No shared local is written or read by the native scalar baseline.",
+    "Every native local access still uses the checked frame initialized table and scalar layout.",
+    "Unsupported or malformed local accesses return through the existing checked fallback.",
+    "No host effect, allocation, GC root, cancellation, or managed call boundary is widened."
+  ],
+  "changedFiles": [
+    "engine/cpp/src/component_baseline_x86.cpp"
+  ],
+  "validation": {
+    "staticCommand": "git diff --check",
+    "staticResult": "passed",
+    "runtimeCommand": "scripts/maintenance/vj_build.sh test-component-gc",
+    "runtimeResult": "not-run; guarded build admission below the free-space watermark",
+    "existingRegressionCoverage": "native_scalar_handoff_preserves_global_commits and local-shape tests in component_product_session_test.cpp"
+  },
+  "workload": "x86 Linux component native baseline",
+  "packageIdentity": "checked component program generation",
+  "producerSha256": "unknown-no-new-binary-built",
+  "before": {
+    "typedSlotInstructions": 880090,
+    "nativeBaselineInstructions": 20079,
+    "nodeRatio": "unknown"
+  },
+  "after": {
+    "typedSlotInstructions": "unknown-until-service-reacquisition",
+    "nativeBaselineInstructions": "unknown-until-service-reacquisition",
+    "nodeRatio": "unknown"
+  },
+  "remainingGap": "Build and equivalent Express/Blog/worker/AOT service acquisition are required before claiming a measured improvement."
+}
