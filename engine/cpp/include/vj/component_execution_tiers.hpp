@@ -31,6 +31,9 @@ public:
     // JIT at 32 preserves sustained-work evidence without requiring a second
     // request to manufacture heat.
     static constexpr std::uint32_t jit_promotion_threshold = 32;
+    // Keep the optimizing version behind a second sustained-work boundary;
+    // the first JIT publication remains observable as its own tier.
+    static constexpr std::uint32_t optimized_promotion_threshold = 64;
     static constexpr std::uint32_t trace_promotion_threshold = 256;
 
     enum class Kind : std::uint8_t {
@@ -361,6 +364,15 @@ public:
                     std::lock_guard publication_lock(publication_mutex_);
                     if (version && !retired_.load(std::memory_order_acquire) &&
                         catalog->publish_version(function,std::move(version))) {
+                        // The JIT version is the ordinary package's
+                        // optimizing version. Publish the same immutable
+                        // catalog as the optimized tier so source/program
+                        // lanes can select it after feedback crosses the
+                        // optimization boundary; no second runtime or value
+                        // owner is introduced.
+                        if (!aot_package_)
+                            std::atomic_store_explicit(&native_optimized_, catalog,
+                                                       std::memory_order_release);
                         jit_published_[function].store(true, std::memory_order_release);
                         report("cpp.component-tier.jit-published");
                         report_function("cpp.component-tier.jit-published", function);
@@ -583,9 +595,10 @@ public:
             error = "optimized owner belongs to a retired checked generation";
             return false;
         }
-        // This package tier is reserved for authenticated AOT programs.
-        // Ordinary optimizing promotion publishes function versions inside
-        // the existing catalog, not another checked generation or runtime.
+        // Explicit AOT packages may materialize the complete catalog before
+        // startup. Ordinary packages publish optimizing function versions
+        // asynchronously from feedback in schedule_jit(); both paths keep
+        // the same checked generation and catalog owner.
         if (!aot_package_) {
             error = "optimized native tier requires an authenticated optimized package";
             return false;
@@ -747,7 +760,12 @@ public:
             !std::atomic_load_explicit(&native_optimized_, std::memory_order_acquire) ||
             !promotion_enabled_.load(std::memory_order_acquire) ||
             function >= invocation_count_ || !invocations_) return false;
-        return aot_package_ || invocations_[function].load(std::memory_order_relaxed) >= jit_promotion_threshold;
+        // A published trace is the more specific hot-path owner and must
+        // retain attribution and deoptimization semantics over the generic
+        // optimizing version.
+        if (trace_for(function)) return false;
+        return aot_package_ || (jit_published_[function].load(std::memory_order_acquire) &&
+            invocations_[function].load(std::memory_order_relaxed) >= optimized_promotion_threshold);
     }
 
     bool jit_candidate(std::uint32_t function) const noexcept {

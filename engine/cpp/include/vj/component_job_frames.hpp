@@ -2269,13 +2269,13 @@ public:
         if (!tiers_owner_->native_for_progress(target)) return unsupported();
         if (tiers_owner_->jit_candidate(target)) (void)tiers_owner_->schedule_jit(target);
         (void)tiers_owner_->promote_trace_for_invocation(target);
-        const bool use_jit=tiers_owner_->promote_jit_for_invocation(target);
-        const bool use_optimized=!use_jit && tiers_owner_->promote_optimized_for_invocation(target);
-        auto native_code=use_jit ? tiers_owner_->jit_for(target) :
-            (use_optimized ? tiers_owner_->native_optimized() : tiers_owner_->native_baseline());
+        const bool use_optimized=tiers_owner_->promote_optimized_for_invocation(target);
+        const bool use_jit=!use_optimized && tiers_owner_->promote_jit_for_invocation(target);
+        auto native_code=use_optimized ? tiers_owner_->native_optimized() :
+            (use_jit ? tiers_owner_->jit_for(target) : tiers_owner_->native_baseline());
         if (!native_code) return unsupported();
-        const auto selected_tier=use_jit ? ComponentCostProfile::RootedNativeTier::Jit :
-            (use_optimized ? ComponentCostProfile::RootedNativeTier::Optimized : ComponentCostProfile::RootedNativeTier::Baseline);
+        const auto selected_tier=use_optimized ? ComponentCostProfile::RootedNativeTier::Optimized :
+            (use_jit ? ComponentCostProfile::RootedNativeTier::Jit : ComponentCostProfile::RootedNativeTier::Baseline);
         const auto caller_body_owner = program_owner_->executable_body(caller_execution.function);
         if(!caller_body_owner) return unsupported();
         const auto& caller_body = *caller_body_owner;
@@ -2635,10 +2635,11 @@ public:
         if (tiers_owner_) {
             if (tiers_owner_->jit_candidate(cursor.function))
                 (void)tiers_owner_->schedule_jit(cursor.function);
-            cursor.use_jit = cursor.use_native && tiers_owner_->promote_jit_for_invocation(cursor.function);
             cursor.use_optimized = cursor.use_native &&
                 tiers_owner_->has(ComponentExecutionTiers::Kind::NativeOptimized) &&
                 tiers_owner_->promote_optimized_for_invocation(cursor.function);
+            cursor.use_jit = cursor.use_native && !cursor.use_optimized &&
+                tiers_owner_->promote_jit_for_invocation(cursor.function);
             (void)tiers_owner_->promote_trace_for_invocation(cursor.function);
         }
         if (cursor.use_native && tiers_owner_ && tiers_owner_->has(ComponentExecutionTiers::Kind::NativeBaseline)) {
@@ -2880,8 +2881,8 @@ public:
                     context.profile->record_native_trace_completion(count,context.record.execution->function);
                     context.control.reserved |= 0x80000000u;
                 };
-                const auto native_code = cursor.use_jit ? tiers_owner_->jit_for(cursor.function) :
-                    (cursor.use_optimized ? tiers_owner_->native_optimized() : tiers_owner_->native_baseline());
+                const auto native_code = cursor.use_optimized ? tiers_owner_->native_optimized() :
+                    (cursor.use_jit ? tiers_owner_->jit_for(cursor.function) : tiers_owner_->native_baseline());
                 if (!native_code) {
                     // Retirement may win after the eligibility check. Nothing
                     // has executed: resume the same checked cursor and budget.
@@ -2889,8 +2890,8 @@ public:
                     cursor.use_jit = false;
                     cursor.use_optimized = false;
                 } else {
-                    const auto selected_tier=cursor.use_jit ? ComponentCostProfile::RootedNativeTier::Jit :
-                        (cursor.use_optimized ? ComponentCostProfile::RootedNativeTier::Optimized :
+                    const auto selected_tier=cursor.use_optimized ? ComponentCostProfile::RootedNativeTier::Optimized :
+                        (cursor.use_jit ? ComponentCostProfile::RootedNativeTier::Jit :
                          ComponentCostProfile::RootedNativeTier::Baseline);
                     if (cost_profile_) cost_profile_->record_rooted_native_entry(selected_tier,cursor.function);
                     native_prepare_scope.reset();
