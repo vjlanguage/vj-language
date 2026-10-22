@@ -834,7 +834,11 @@ public:
 
     bool native_for_progress(std::uint32_t function) const noexcept {
         if (!accepts_feedback(function)) return false;
-        if (aot_package_ && std::atomic_load_explicit(&native_baseline_, std::memory_order_acquire)) return true;
+        // The baseline is one immutable catalog for the checked program, not
+        // a separately compiled artifact per function. Once that catalog is
+        // published, a cold authenticated callee may execute through it; the
+        // per-function threshold only decides when to schedule publication.
+        if (std::atomic_load_explicit(&native_baseline_, std::memory_order_acquire)) return true;
         if (invocations_[function].load(std::memory_order_relaxed) <= native_promotion_threshold) return false;
         if (!std::atomic_load_explicit(&native_baseline_, std::memory_order_acquire))
             (void)schedule_native_baseline();
