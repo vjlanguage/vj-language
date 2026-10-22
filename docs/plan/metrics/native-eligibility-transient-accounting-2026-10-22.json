@@ -1,0 +1,43 @@
+{
+  "schema": "vj.native-eligibility-transient-accounting.v1",
+  "status": "implemented-correctness-passed-performance-not-improved",
+  "recordedAt": "2026-10-22",
+  "producer": {
+    "commit": "58842c8f7",
+    "binarySha256": "b9839ec6f0fec078124703657d4322bd0d7def0a1d92b7d7cf71c043a8774af0"
+  },
+  "rootCause": "Missing inline host context (eligibility reason 13) was counted as a permanent direct-call rejection even though the cache intentionally leaves it eligible for a later bound context.",
+  "designDecision": "Separate transient eligibility observations from permanent structural rejection counters. Execution, fallback, root ownership, and scheduler behavior are unchanged.",
+  "invariants": [
+    "checked cursor remains the fallback boundary",
+    "transient context does not poison the eligibility cache",
+    "structural rejection still records reason, target, root, and opcode",
+    "diagnostics do not affect execution"
+  ],
+  "workload": {
+    "lanes": ["source", "program", "aot"],
+    "applications": ["Express-shaped HTTP", "VJ Blog migration", "VJ Blog API", "VJ Blog worker"],
+    "validatedResponses": {"express": 40, "blog": 94},
+    "inputStability": "verified",
+    "evidenceRoot": "docs/plan/evidence/tier-accounting-transient-rejects-20261022T-v2"
+  },
+  "before": {
+    "field": "nativeDirectEligibilityRejects[13]",
+    "observed": 32,
+    "meaning": "mixed permanent and transient observations"
+  },
+  "after": {
+    "field": "nativeDirectEligibilityTransientRejects",
+    "observedInCurrentServiceLanes": 0,
+    "permanentRejectsRemainSeparate": true,
+    "meaning": "transient observations have a dedicated counter"
+  },
+  "nodeRatios": "unknown",
+  "performance": "unknown",
+  "acceptance": "scoped correctness passed; quantitative acceptance unchanged",
+  "remaining": [
+    "exercise a real ordinary workload with an unbound inline-host context to authenticate a nonzero transient sample",
+    "complete full five-tier workload coverage and invalidation",
+    "complete independent Node performance measurements"
+  ]
+}
