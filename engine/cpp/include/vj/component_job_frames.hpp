@@ -201,10 +201,11 @@ private:
             if (!context.frames || !context.remaining || !context.error)
                 return ComponentNativeHelperStatus::Handoff;
             try {
-                const auto status = context.frames->run_native_machine_call(
+                std::uint32_t resolved_target = UINT32_MAX;
+                const auto status = context.frames->run_native_direct_call(
                     context.caller, instruction, target, *context.remaining,
-                    *context.error);
-                return status ? *status : ComponentNativeHelperStatus::Handoff;
+                    *context.error, resolved_target);
+                return status;
             } catch (...) {
                 if (context.exception) *context.exception = std::current_exception();
                 return ComponentNativeHelperStatus::Exception;
@@ -2268,24 +2269,21 @@ public:
                     }
                     break;
                 case VJ_CPP_OPCODE_CALL_DIRECT:
-                    // A nested direct call is admitted only when its
-                    // authenticated site is synchronous and its complete
-                    // callee body is recursively proven by this same native
-                    // capability set. Async/effectful calls remain scheduler
-                    // boundaries and retain checked fallback.
+                    // The call site is an authenticated scheduler boundary.
+                    // Native direct dispatch validates the target and then
+                    // either continues through a checked child, fuses an
+                    // async activation, or returns Handoff at the exact
+                    // cursor. The caller therefore does not need to inherit
+                    // the callee's whole-body eligibility proof.
                     if (instruction_index >= layout.direct_indices.size() ||
                         layout.direct_indices[instruction_index] == SIZE_MAX ||
                         layout.direct_indices[instruction_index] >= program_owner_->direct_sites().size()) {
                         if(cost_profile_) cost_profile_->record_native_direct_eligibility_opcode(instruction.opcode);
                         state[index]=0; return reject_eligibility(11,index);
                     }
-                    {
-                        const auto& site = program_owner_->direct_sites()[layout.direct_indices[instruction_index]];
-                        if (site.dispatch_class != CheckedComponentProgram::DirectDispatchClass::Synchronous ||
-                            site.resolved_target == UINT32_MAX || !visit(site.resolved_target)) {
-                            if(cost_profile_) cost_profile_->record_native_direct_eligibility_opcode(instruction.opcode);
-                            state[index]=0; return reject_eligibility(11,index);
-                        }
+                    if (program_owner_->direct_sites()[layout.direct_indices[instruction_index]].resolved_target == UINT32_MAX) {
+                        if(cost_profile_) cost_profile_->record_native_direct_eligibility_opcode(instruction.opcode);
+                        state[index]=0; return reject_eligibility(11,index);
                     }
                     break;
                 default:
