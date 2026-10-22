@@ -62,6 +62,7 @@ int main(){
     VJ_TEST_REQUIRE(a.counter(P::Phase::Call).calls==1 && a.clock_reads()==10 && b.clock_reads()==2);
     a.record_rooted_native_entry(P::RootedNativeTier::Jit,0);
     a.record_rooted_native_instructions(P::RootedNativeTier::Jit,17,0);
+    a.record_native_trace_attempt(1);
     a.record_native_trace_completion(11,1);
     a.record_borrowed_native_entry(P::RootedNativeTier::Jit,1);
     a.record_borrowed_native_instructions(P::RootedNativeTier::Jit,23,1);

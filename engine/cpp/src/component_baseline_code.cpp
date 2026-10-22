@@ -710,6 +710,7 @@ bool ComponentBaselineCode::run(std::uint32_t function, ComponentNativeFrame& fr
                                                   std::memory_order_acquire);
     const auto entry = version ? version->entry_ :
         storage_->functions[function].entry.load(std::memory_order_acquire);
+    if (version && version->trace_ && frame.trace_attempt) frame.trace_attempt(frame.helper_context);
     reinterpret_cast<Entry>(entry)(&frame,&cursor,&control);return true;
 }
 std::shared_ptr<const ComponentBaselineCode> ComponentBaselineCode::compile(std::shared_ptr<const CheckedComponentProgram> program,std::string& error,

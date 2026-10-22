@@ -2331,6 +2331,10 @@ public:
                 reject_closure,reject_global};
             if (cost_profile_) {
                 cost_profile_->record_borrowed_native_entry(selected_tier,target);
+                frame.trace_attempt=+[](void* raw) noexcept {
+                    auto& context=*static_cast<NativeMachineContext*>(raw);
+                    context.profile->record_native_trace_attempt(context.function);
+                };
                 frame.trace_completed=+[](void* raw,std::uint64_t count) noexcept {
                     auto& context=*static_cast<NativeMachineContext*>(raw);
                     context.profile->record_native_trace_completion(count,context.function);
@@ -2876,10 +2880,16 @@ public:
                     layout.ranges().words,layout.storage().values,&context,NativeContext::reference,NativeContext::parallel,
                     NativeContext::synchronous,NativeContext::synchronous_batch,NativeContext::host,NativeContext::direct,
                     NativeContext::indirect,NativeContext::closure,NativeContext::global};
-                if (cost_profile_) frame.trace_completed=+[](void* raw,std::uint64_t count) noexcept {
-                    auto& context=*static_cast<NativeContext*>(raw);
-                    context.profile->record_native_trace_completion(count,context.record.execution->function);
-                };
+                if (cost_profile_) {
+                    frame.trace_attempt=+[](void* raw) noexcept {
+                        auto& context=*static_cast<NativeContext*>(raw);
+                        context.profile->record_native_trace_attempt(context.record.execution->function);
+                    };
+                    frame.trace_completed=+[](void* raw,std::uint64_t count) noexcept {
+                        auto& context=*static_cast<NativeContext*>(raw);
+                        context.profile->record_native_trace_completion(count,context.record.execution->function);
+                    };
+                }
                 const auto native_code = cursor.use_optimized ? tiers_owner_->native_optimized() :
                     (cursor.use_jit ? tiers_owner_->jit_for(cursor.function) : tiers_owner_->native_baseline());
                 if (!native_code) {

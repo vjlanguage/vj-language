@@ -256,10 +256,12 @@ public:
     void record_borrowed_native_instructions(RootedNativeTier catalog,std::uint64_t count,std::uint32_t function) noexcept {
         if(function<function_tiers_.size()) add(function_tiers_[function].borrowed_instructions[static_cast<unsigned>(catalog)],count);
     }
+    void record_native_trace_attempt(std::uint32_t function) noexcept {
+        if(function<function_tiers_.size()) add(function_tiers_[function].trace_attempts,1);
+    }
     void record_native_trace_completion(std::uint64_t count,std::uint32_t function=UINT32_MAX) noexcept {
         add(native_trace_completed_instructions_,count);
         if(function<function_tiers_.size()) {
-            add(function_tiers_[function].trace_attempts,1);
             add(function_tiers_[function].trace_instructions,count);
         }
     }

@@ -422,11 +422,15 @@ static void tier_attribution_records_actual_entry_and_committed_trace() {
     const auto file = std::unique_ptr<std::FILE, decltype(&std::fclose)>(std::tmpfile(), std::fclose);
     VJ_TEST_REQUIRE(file);
     ComponentCostProfile profile(file.get(), attribution_test_clock, 1);
+    const std::string names[]{"f0"};
+    profile.bind(names, 0);
     profile.record_native_run();
     profile.record_native_run(); // Setup without a catalog does not count as entry.
     profile.record_rooted_native_entry(ComponentCostProfile::RootedNativeTier::Baseline);
     profile.record_rooted_native_entry(ComponentCostProfile::RootedNativeTier::Jit);
     profile.record_rooted_native_entry(ComponentCostProfile::RootedNativeTier::Optimized);
+    profile.record_native_trace_attempt(0);
+    profile.record_native_trace_attempt(0);
     profile.record_native_trace_completion(1);
     profile.record_native_trace_completion(1);
     profile.close();
@@ -440,6 +444,7 @@ static void tier_attribution_records_actual_entry_and_committed_trace() {
     VJ_TEST_REQUIRE(output.find("\"nativeRuns\":2") != std::string::npos);
     VJ_TEST_REQUIRE(output.find("\"rootedNativeEntryAttempts\":{\"baseline\":1,\"jit\":1,\"optimized\":1}") != std::string::npos);
     VJ_TEST_REQUIRE(output.find("\"nativeTraceCompletedInstructions\":2") != std::string::npos);
+    VJ_TEST_REQUIRE(output.find("\"nativeTraceAttempts\":2") != std::string::npos);
     VJ_TEST_REQUIRE(output.find("\"checkedInstructionsByFunction\":{}") != std::string::npos);
 }
 

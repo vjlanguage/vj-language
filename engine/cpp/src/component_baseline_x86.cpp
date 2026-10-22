@@ -778,6 +778,7 @@ bool ComponentBaselineCode::run(std::uint32_t function, ComponentNativeFrame& fr
     const auto version = std::atomic_load_explicit(&storage_->functions[function].version, std::memory_order_acquire);
     const auto entry = version ? version->entry : storage_->functions[function].entry;
     control.trace_completed_instructions = 0;
+    if (version && version->trace && frame.trace_attempt) frame.trace_attempt(frame.helper_context);
     if (storage_->trace) {
         const auto phase = std::string("cpp.component-baseline.invoke.before.f") + std::to_string(function);
         storage_->trace(storage_->trace_context, phase.c_str(), 0.0);
