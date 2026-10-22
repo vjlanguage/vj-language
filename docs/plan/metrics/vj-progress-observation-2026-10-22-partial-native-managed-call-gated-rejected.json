@@ -1,0 +1,24 @@
+{
+  "schema": "vj.progress-observation/v1",
+  "status": "rejected",
+  "workload": "VJ Blog and Express-shaped HTTP",
+  "experiment": "x86 partial native emission gated to functions without managed direct or indirect calls",
+  "result": "rejected",
+  "failure": {
+    "workload": "VJ Blog source lane",
+    "request": "POST /api/auth/login",
+    "requestIndex": 40,
+    "status": 500,
+    "error": "native_cursor_input_is_uninitialized__function_364__block_0__instruction_2__entered_1_",
+    "evidence": "docs/plan/evidence/current-candidate-partial-native-v2-service-linux/source/blog/api/stderr"
+  },
+  "rootCause": "Instruction-level fallback did not preserve the checked cursor entered-state contract when returning from a partially emitted function. A scalar prefix can leave the cursor in a native block-entry state that the checked loop rejects.",
+  "action": "Reverted the experiment; no production code from this experiment remains.",
+  "requiredDesignBeforeRetry": [
+    "A single cursor transition protocol shared by native and checked block entry.",
+    "Explicit preservation of predecessor and entered state across every handoff.",
+    "Managed-call and host-effect boundaries validated together with cancellation and GC roots."
+  ],
+  "nodeRatio": "unknown",
+  "acceptance": "failed-correctness"
+}
