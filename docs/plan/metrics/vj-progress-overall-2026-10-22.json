@@ -43,8 +43,9 @@
       "id": 5,
       "name": "source-cold startup",
       "status": "partial",
-      "evidence": "phase attribution and three-round source samples exist",
-      "nextRootCause": "package dependency admission 17.510ms in Blog API"
+      "evidence": "phase attribution and three-round source samples exist; direct profile shows 19 modules and 12.065ms semantic validation; detailed sampling attributes 3.070ms of the first 3 modules to type checking",
+      "evidencePath": "docs/plan/evidence/ga-followup-package-admission-profile-20261022T/summary.json",
+      "nextRootCause": "per-declaration type checking in source package admission; no duplicate semantic admission pass observed"
     },
     {
       "id": 6,

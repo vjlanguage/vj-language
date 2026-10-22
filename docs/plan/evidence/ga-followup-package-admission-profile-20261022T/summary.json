@@ -1,0 +1,25 @@
+{
+  "schema": "vj.package-admission.profile.v1",
+  "producerSha256": "6643516d934a79cbf2e9f525d300b781d5ffb7d9de975d220aab6761089d6830",
+  "workload": "VJ Blog source/api direct startup profile",
+  "sourceRevision": "working-tree producer above",
+  "modulesAnalyzed": 19,
+  "semanticAnalysisMs": 17.528,
+  "semanticValidationMs": 12.065,
+  "detailedProfileModules": 3,
+  "detailedProfileTypeCheckingMs": 3.07,
+  "detailedProfileInitializationMs": 0.096,
+  "duplicateAdmission": false,
+  "rootCause": "source package admission spends most of its measured validation time in per-declaration type checking; the profile did not show a second semantic admission pass",
+  "largestModulesMs": [
+    {"module": "vjblog/src/api/mediaMutationRoutes.vj", "validationMs": 2.851},
+    {"module": "vjblog/src/api/authLoginRoutes.vj", "validationMs": 1.36},
+    {"module": "vjblog/src/services/replacementMarkdown.vj", "validationMs": 2.011}
+  ],
+  "evidence": {
+    "directProfile": "docs/plan/evidence/ga-followup-package-admission-profile-20261022T/direct-api-profile-detail/stderr",
+    "serviceCorrectness": "docs/plan/evidence/ga-followup-package-admission-profile-20261022T"
+  },
+  "nodeRatio": "unknown",
+  "improvement": "not_claimed; profiling only"
+}
