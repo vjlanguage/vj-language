@@ -1,7 +1,7 @@
 {
   "schema": "vj.progress.overall.v2",
   "scope": "VJ GA follow-up optimization objective",
-  "producer": "56366e83",
+  "producer": "eaeed345",
   "overallState": "incomplete-active",
   "quantifiedState": {
     "objectives": 7,
@@ -18,9 +18,9 @@
       "id": 1,
       "name": "typed-slot to native baseline",
       "status": "partial",
-      "evidence": "The checked admission proof and native machine entry now share one capability set. CALL_INDIRECT and MAKE_CLOSURE are executed through the existing authenticated indirect/closure helpers while retaining the checked root; Unsupported/Handoff still returns to the scheduler. The former machine-layer mismatch (eligibility accepted these operations but the machine scanner rejected them as reason=5) is removed. The latest source gate passed 40 Express and 94 Blog validated responses; source Blog API reports nativeMachineRejects={} and nativeDirectFallbacks=0 in the retained cost evidence. Eligibility rejection remains explicit for unsupported call-site ownership and closure targets, with checked fallback preserved. Matched 270-second worker recheck produced the same typed/native counts before and after (typed-slot 1,635; native 27,707; ratio 0.05901), so this boundary repair removed machine rejects but did not yet prove a throughput/instruction reduction. The next measurement target is the high typed-slot source/program cohort from the GA baseline, which is not reproduced by this short service fixture. Final source recheck now emits checkedInstructionOpcodes; for every lane, the histogram sum exactly equals checkedInstructions (Express 704, Blog API 11,652, worker 339, migration 289), making opcode attribution auditable.",
-      "evidencePath": "docs/plan/evidence/ga-followup-checked-opcode-attribution-final-20261022T-1/source/blog/api/cost.json",
-      "nextRootCause": "use the opcode histogram on the reproduced GA high-volume source/program cohort; current service slice is dominated by opcode 9 (3,530 Blog API checked steps), but this is not yet the GA 880,090-instruction workload"
+      "evidence": "The checked admission proof and native machine entry now share one capability set. CALL_INDIRECT and MAKE_CLOSURE use the authenticated helpers, and CALL_DIRECT now uses the shared run_native_direct_call scheduler boundary instead of requiring recursive whole-callee native proof. The ReleaseFast source gate passed 40 Express and 94 Blog validated responses. On the same vjblog/api.vj source hash ee657a00fc991eafaaeba3def7bfa9f076605c5325102add94bd4dff35096d3a, current ReleaseFast observed Blog API typedSlot=11,706 and native tier total=303,428 (typed share 3.71%), versus the retained GA baseline typedSlot=64,001 and native tier total=248,605 (typed share 20.98%). The request matrix differs by one additional /health readiness probe, so this is directional matched evidence, not final acceptance. Current API accounting reports directFallbacks=0, nativeMachineRejects={}, and zero indirect fallbacks; the remaining admission/fallback boundary is explicitly preserved for unsupported targets. The change is verified by the full component product test and the ReleaseFast source correctness gate.",
+      "evidencePath": "docs/plan/evidence/ga-followup-releasefast-native-direct-20261022T-1/source/blog/api/tier-observations.json",
+      "nextRootCause": "repeat the matched GA source/program workload with identical request files and rounds; then attribute any remaining cost by checked opcode and close the baseline objective only after exact equivalence and performance evidence"
     },
     {
       "id": 2,
@@ -95,15 +95,22 @@
     "full five-tier workload coverage and invalidation",
     "quantitative Node.js acceptance"
   ],
-  "lastUpdate": "2026-10-22",
+  "lastUpdate": "2026-10-22T-current",
   "latestVerification": {
-    "producer": "56366e83",
-    "source": "scripts/checks/product/check_vj_service_correctness.py --coordinated-tiers --diagnostic-tiers --lanes source",
     "status": "passed-scoped",
-    "evidencePath": "docs/plan/evidence/ga-followup-checked-opcode-verifier-20261022T-1",
-    "traceWorker": "trace observed after bounded sustained ordinary workload",
+    "evidencePath": "docs/plan/evidence/ga-followup-releasefast-native-direct-20261022T-1",
+    "sourceValidatedResponses": {
+      "express": 40,
+      "blog": 94
+    },
     "nodeComparisons": "not run",
-    "verifier": "65f42c98"
+    "metrics": "unknown",
+    "remaining": [
+      "complete workload/error/input equivalence",
+      "active-query cancellation and shutdown races",
+      "full five-tier workload coverage and invalidation",
+      "quantitative acceptance"
+    ]
   },
   "reportingContract": {
     "requiredOnEachChange": true,
