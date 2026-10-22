@@ -1,0 +1,46 @@
+{
+  "schema": "vj-progress-observation/v1",
+  "observedAt": "2026-10-22",
+  "workItem": "worker-trace-heat-requalification",
+  "status": "measured-workload-limited",
+  "producer": {
+    "path": "zig-out/targets/aarch64-macos.27.0.1...27.0.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+    "sha256": "780f8538237f81bb5afe2245bfbcdbac8bf8d5494feafe134f2e3d831e69fcc1"
+  },
+  "workload": "VJBlog publish worker ordinary lifecycle: once, idempotent, loop, missing-schema, SQL failure, native cancellation",
+  "packageIdentity": "vjblog/worker.vj",
+  "lanes": {
+    "source": {
+      "validatedCases": 6,
+      "traceLines": 849,
+      "evidence": "docs/plan/evidence/ga-followup-worker-current-20261022T/source/vj"
+    },
+    "program": {
+      "validatedCases": 6,
+      "traceLines": 643,
+      "evidence": "docs/plan/evidence/ga-followup-worker-current-20261022T/program/vj"
+    },
+    "aot": {
+      "validatedCases": 6,
+      "traceLines": 1553,
+      "evidence": "docs/plan/evidence/ga-followup-worker-current-20261022T/aot/vj"
+    }
+  },
+  "rootCause": "The ordinary worker cohort performs a bounded number of publish iterations and exits after lifecycle validation; it does not accumulate enough checked work to cross the existing JIT/trace thresholds. The trace accounting path is present and emits startup/cancellation events.",
+  "designDecision": "Do not lower the global promotion or trace threshold and do not add a benchmark selector. Preserve checked fallback; acquire a representative sustained message workload before changing runtime admission.",
+  "invariants": [
+    "worker output, database effects, cancellation and shutdown remain validated",
+    "source/program/AOT use the same checked package/runtime contract",
+    "trace admission remains proof-bounded and generation-owned",
+    "performance and Node ratios remain unknown"
+  ],
+  "tests": [
+    "python3 scripts/checks/product/check_vjblog_worker_equivalence.py --vj-only --seed vjblog/data/vjblog.db --evidence docs/plan/evidence/ga-followup-worker-current-20261022T <producer>"
+  ],
+  "result": "worker equivalence passed in all three lanes; no code change justified by this cohort",
+  "remaining": [
+    "sustained ordinary message workload with repeated validated iterations",
+    "trace compile cost and p95 benefit attribution",
+    "full correctness gate and quantitative Node acceptance"
+  ]
+}
