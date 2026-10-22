@@ -1,7 +1,7 @@
 {
   "schema": "vj.progress.overall.v2",
   "scope": "VJ GA follow-up optimization objective",
-  "producer": "6643516d934a79cbf2e9f525d300b781d5ffb7d9de975d220aab6761089d6830",
+  "producer": "c44cc40651ce4531cba14e9b154215220c2832f42d60dac5f043439989c71288",
   "overallState": "incomplete-active",
   "quantifiedState": {
     "objectives": 7,
@@ -16,15 +16,16 @@
       "id": 1,
       "name": "typed-slot to native baseline",
       "status": "partial",
-      "evidence": "native baseline and safe fallback pass; latest source/blog/api cohort records 17 reason-11 rejects, all opcode 12 CALL_DIRECT, which remains intentionally checked",
-      "evidencePath": "docs/plan/evidence/ga-followup-tier-accounting-20261022T/source/blog/api/cost.json",
-      "nextRootCause": "expand only with cross-frame ABI proof"
+      "evidence": "nested synchronous CALL_DIRECT now admitted after recursive checked-frame proof; source/blog/api records 5941 direct completions, 0 direct fallbacks, 8 reason-11 eligibility rejects, and 10 opcode-12 eligibility observations; async/effectful/indirect/closure paths remain checked fallback",
+      "evidencePath": "docs/plan/evidence/ga-followup-nested-direct-20261022T/source/blog/api/cost.json",
+      "nextRootCause": "expand only with cross-frame ABI proof for the remaining rejected direct-call shapes"
     },
     {
       "id": 2,
       "name": "source/program optimized promotion",
       "status": "complete",
-      "evidence": "source/program/AOT coordinated tier correctness passed; optimized observations present"
+    "evidence": "source/program/AOT coordinated tier correctness passed; optimized observations present; latest scoped run passed 134 validated responses per lane",
+    "evidencePath": "docs/plan/evidence/ga-followup-nested-direct-20261022T"
     },
     {
       "id": 3,
@@ -51,7 +52,8 @@
       "id": 6,
       "name": "tier accounting model",
       "status": "complete",
-      "evidence": "aggregate nativeTraceAttempts=5588 equals function sum=5588 for source/blog/api; oracle 19/19 passed"
+    "evidence": "aggregate nativeTraceAttempts=5588 equals function sum=5588 for prior source/blog/api cohort; latest nested-direct run preserves coordinated tier accounting",
+    "evidencePath": "docs/plan/evidence/ga-followup-nested-direct-20261022T"
     },
     {
       "id": 7,
@@ -66,7 +68,7 @@
     "program": 134,
     "aot": 134,
     "inputStability": "verified",
-    "evidence": "docs/plan/evidence/ga-followup-tier-accounting-20261022T"
+    "evidence": "docs/plan/evidence/ga-followup-nested-direct-20261022T"
   },
   "remainingGaps": [
     "full workload/error/input equivalence",
@@ -75,7 +77,7 @@
     "quantitative Node.js acceptance"
   ],
   "lastUpdate": "2026-10-22",
-  "latestVerification": "docs/plan/evidence/ga-followup-tier-accounting-20261022T/source/blog/api/cost.json",
+  "latestVerification": "docs/plan/evidence/ga-followup-nested-direct-20261022T/source/blog/api/cost.json",
   "reportingContract": {
     "requiredOnEachChange": true,
     "countsMustMatchItems": true,

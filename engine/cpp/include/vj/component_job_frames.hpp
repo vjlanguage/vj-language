@@ -157,6 +157,9 @@ private:
         std::uint32_t function = UINT32_MAX;
         ComponentCostProfile* profile = nullptr;
         const ComponentNativeCursor* cursor = nullptr;
+        ComponentJobFrames* frames = nullptr;
+        Handle caller;
+        std::uint64_t* remaining = nullptr;
 
         static bool admitted(const NativeMachineContext& context,
             const ComponentOperationPlan* operation) noexcept {
@@ -186,6 +189,22 @@ private:
                 // Reference-bearing operations without the bounded helper
                 // contract return to the managed frame before publication.
                 return ComponentNativeHelperStatus::Handoff;
+            } catch (...) {
+                if (context.exception) *context.exception = std::current_exception();
+                return ComponentNativeHelperStatus::Exception;
+            }
+        }
+
+        static ComponentNativeHelperStatus direct(void* opaque,
+            std::uint32_t instruction, std::uint32_t target) noexcept {
+            auto& context = *static_cast<NativeMachineContext*>(opaque);
+            if (!context.frames || !context.remaining || !context.error)
+                return ComponentNativeHelperStatus::Handoff;
+            try {
+                const auto status = context.frames->run_native_machine_call(
+                    context.caller, instruction, target, *context.remaining,
+                    *context.error);
+                return status ? *status : ComponentNativeHelperStatus::Handoff;
             } catch (...) {
                 if (context.exception) *context.exception = std::current_exception();
                 return ComponentNativeHelperStatus::Exception;
@@ -2219,12 +2238,26 @@ public:
                     }
                     break;
                 case VJ_CPP_OPCODE_CALL_DIRECT:
-                    // Nested direct calls are managed boundaries. The borrowed
-                    // machine ABI deliberately hands them back to checked
-                    // execution, so do not admit a body whose proof crosses
-                    // that boundary.
-                    if(cost_profile_) cost_profile_->record_native_direct_eligibility_opcode(instruction.opcode);
-                    state[index]=0; return reject_eligibility(11,index);
+                    // A nested direct call is admitted only when its
+                    // authenticated site is synchronous and its complete
+                    // callee body is recursively proven by this same native
+                    // capability set. Async/effectful calls remain scheduler
+                    // boundaries and retain checked fallback.
+                    if (instruction_index >= layout.direct_indices.size() ||
+                        layout.direct_indices[instruction_index] == SIZE_MAX ||
+                        layout.direct_indices[instruction_index] >= program_owner_->direct_sites().size()) {
+                        if(cost_profile_) cost_profile_->record_native_direct_eligibility_opcode(instruction.opcode);
+                        state[index]=0; return reject_eligibility(11,index);
+                    }
+                    {
+                        const auto& site = program_owner_->direct_sites()[layout.direct_indices[instruction_index]];
+                        if (site.dispatch_class != CheckedComponentProgram::DirectDispatchClass::Synchronous ||
+                            site.resolved_target == UINT32_MAX || !visit(site.resolved_target)) {
+                            if(cost_profile_) cost_profile_->record_native_direct_eligibility_opcode(instruction.opcode);
+                            state[index]=0; return reject_eligibility(11,index);
+                        }
+                    }
+                    break;
                 default:
                     if(cost_profile_) cost_profile_->record_native_direct_eligibility_opcode(instruction.opcode);
                     state[index] = 0; return reject_eligibility(12,index);
@@ -2326,6 +2359,11 @@ public:
             case VJ_CPP_OPCODE_RECORD_PRIMITIVE: case VJ_CPP_OPCODE_ARRAY_PRIMITIVE:
             case VJ_CPP_OPCODE_STRING_CONSTANT: case VJ_CPP_OPCODE_CALL_HOST:
                 break;
+            case VJ_CPP_OPCODE_CALL_DIRECT:
+                // The admission proof recursively authenticates synchronous
+                // scalar callees. The native callback below executes that
+                // callee with the same checked frame and remaining budget.
+                break;
             default:
                 if (cost_profile_) {
                     cost_profile_->record_native_machine_reject(5);
@@ -2386,11 +2424,12 @@ public:
                 words.subspan(2*dimensions.component_words+dimensions.flag_words,dimensions.traversal_words),
                 {},words.subspan(dimensions.binding_offset,dimensions.binding_words));
             NativeMachineContext machine_context{
-                &access,operations_owner_.get(),&body,&target_layout,&error,&machine_exception,target,cost_profile_};
+                &access,operations_owner_.get(),&body,&target_layout,&error,&machine_exception,
+                target,cost_profile_,nullptr,this,*child,&control.remaining};
             machine_context.cursor = &cursor;
             const ComponentNativeFrame::PublishReference publish_reference = &NativeMachineContext::reference;
             const ComponentNativeFrame::SynchronousOperationBatch reject_operation_batch = [](void*,const ComponentOperationPlan*,std::uint64_t) noexcept { return ComponentNativeHelperStatus::Handoff; };
-            const ComponentNativeFrame::DirectCall reject_direct = [](void*,std::uint32_t,std::uint32_t) noexcept { return ComponentNativeHelperStatus::Handoff; };
+            const ComponentNativeFrame::DirectCall direct_call = &NativeMachineContext::direct;
             const ComponentNativeFrame::IndirectCall reject_indirect = [](void*,std::uint32_t) noexcept { return ComponentNativeHelperStatus::Handoff; };
             const ComponentNativeFrame::ClosureOperation reject_closure = [](void*,std::uint32_t) noexcept { return ComponentNativeHelperStatus::Handoff; };
             const ComponentNativeFrame::GlobalOperation reject_global = [](void*,std::uint32_t) noexcept { return ComponentNativeHelperStatus::Handoff; };
@@ -2398,7 +2437,7 @@ public:
                 words.data(),flags,words.data()+dimensions.component_words,
                 flags+dimensions.values,dimensions.component_words,dimensions.values,
                 &machine_context,publish_reference,&NativeMachineContext::parallel,&NativeMachineContext::synchronous,
-                reject_operation_batch,&NativeMachineContext::host,reject_direct,reject_indirect,
+                reject_operation_batch,&NativeMachineContext::host,direct_call,reject_indirect,
                 reject_closure,reject_global};
             if (cost_profile_) {
                 cost_profile_->record_borrowed_native_entry(selected_tier,target);

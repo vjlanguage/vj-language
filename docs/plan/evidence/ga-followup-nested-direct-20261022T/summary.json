@@ -1,0 +1,25 @@
+{
+  "schema": "vj.ga-followup.evidence-summary.v1",
+  "producerSha256": "c44cc40651ce4531cba14e9b154215220c2832f42d60dac5f043439989c71288",
+  "command": "python3 scripts/checks/product/check_vj_service_correctness.py --coordinated-tiers --diagnostic-tiers --lanes source program aot",
+  "status": "passed-scoped",
+  "validatedResponsesPerLane": {"source": 134, "program": 134, "aot": 134},
+  "inputStability": "verified",
+  "nodeComparisons": "not run",
+  "apiCounters": {
+    "nativeDirectCalls": 11662,
+    "nativeDirectCompletions": 5941,
+    "nativeDirectFallbacks": 0,
+    "nativeDirectEligibilityRejects": {"11": 8},
+    "nativeDirectEligibilityOpcodes": {"12": 10},
+    "nativeInstructions": 235745,
+    "checkedInstructions": 63925
+  },
+  "fallbackBoundary": "async/effectful/indirect/closure calls remain checked fallback",
+  "evidencePaths": [
+    "source/blog/api/cost.json",
+    "source/express/tier-observations.json",
+    "program/blog/api/tier-observations.json",
+    "aot/blog/api/tier-observations.json"
+  ]
+}
