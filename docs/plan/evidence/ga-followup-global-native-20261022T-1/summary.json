@@ -60,5 +60,26 @@
     "active-query cancellation and shutdown races",
     "full five-tier workload coverage and invalidation",
     "quantitative Node.js acceptance"
-  ]
+  ],
+  "phaseAttribution": {
+    "path": "docs/plan/evidence/ga-followup-global-native-20261022T-1/phase-costs.json",
+    "source": {
+      "cpp.package-discovery": 76.275,
+      "cpp.package-admission.total": 186.075,
+      "cpp.admission.initial": 17.411,
+      "cpp.admission.functions": 4.456
+    },
+    "program": {
+      "artifact.load": 454.414,
+      "cpp.admission.initial": 46.663,
+      "cpp.admission.functions": 24.009
+    },
+    "aot": {
+      "artifact.load": 672.209,
+      "artifact.complete-unit-decode": 514.227,
+      "artifact.complete-unit.optimized-publish": 190.373
+    },
+    "nodeComparisons": "not run",
+    "comparability": "diagnostic attribution only; not a before/after performance cohort"
+  }
 }

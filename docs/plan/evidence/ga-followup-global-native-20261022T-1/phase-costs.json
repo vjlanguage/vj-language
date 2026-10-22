@@ -1,0 +1,169 @@
+{
+  "schema": "vj.startup-cost-attribution.v1",
+  "scope": "current ReleaseFast VJ-only Blog API trace attribution",
+  "sourceEvidence": "/Users/linkworld01/lab/vj-v2/docs/plan/evidence/ga-followup-global-native-20261022T-1",
+  "nodeComparisons": "not run",
+  "ratios": "unknown",
+  "performanceAcceptance": "unknown",
+  "lanes": {
+    "source": {
+      "trace": "/Users/linkworld01/lab/vj-v2/docs/plan/evidence/ga-followup-global-native-20261022T-1/source/blog/api/trace.jsonl",
+      "attributedPhases": {
+        "cpp.package-discovery": {
+          "sumMs": 76.275,
+          "samples": 1
+        },
+        "cpp.package-admission.total": {
+          "sumMs": 186.075,
+          "samples": 1
+        },
+        "cpp.admission.initial": {
+          "sumMs": 17.411,
+          "samples": 1
+        },
+        "cpp.admission.functions": {
+          "sumMs": 4.456,
+          "samples": 1
+        },
+        "cpp.scheduler.advance": {
+          "sumMs": 932.643,
+          "samples": 738
+        },
+        "cpp.component-gc.collect.complete": {
+          "sumMs": 848.22,
+          "samples": 547
+        }
+      }
+    },
+    "program": {
+      "trace": "/Users/linkworld01/lab/vj-v2/docs/plan/evidence/ga-followup-global-native-20261022T-1/program/blog/api/trace.jsonl",
+      "attributedPhases": {
+        "artifact.load": {
+          "sumMs": 454.414,
+          "samples": 1
+        },
+        "artifact.complete-unit-decode": {
+          "sumMs": 324.348,
+          "samples": 1
+        },
+        "artifact.complete-unit.catalog-decode": {
+          "sumMs": 57.127,
+          "samples": 1
+        },
+        "artifact.complete-unit.storage-link": {
+          "sumMs": 125.18,
+          "samples": 1
+        },
+        "artifact.complete-unit.optimized-publish": {
+          "sumMs": 0.001,
+          "samples": 1
+        },
+        "artifact.complete-unit.tables-reencode": {
+          "sumMs": 130.103,
+          "samples": 1
+        },
+        "artifact.complete-unit.tables-encode": {
+          "sumMs": 126.695,
+          "samples": 1
+        },
+        "artifact.complete-unit.tables-compare": {
+          "sumMs": 3.381,
+          "samples": 1
+        },
+        "cpp.admission.initial": {
+          "sumMs": 46.663,
+          "samples": 1
+        },
+        "cpp.admission.functions": {
+          "sumMs": 24.009,
+          "samples": 1
+        },
+        "cpp.scheduler.advance": {
+          "sumMs": 749.535,
+          "samples": 738
+        },
+        "cpp.component-gc.collect.complete": {
+          "sumMs": 857.487,
+          "samples": 535
+        }
+      }
+    },
+    "aot": {
+      "trace": "/Users/linkworld01/lab/vj-v2/docs/plan/evidence/ga-followup-global-native-20261022T-1/aot/blog/api/trace.jsonl",
+      "attributedPhases": {
+        "artifact.load": {
+          "sumMs": 672.209,
+          "samples": 1
+        },
+        "artifact.complete-unit-decode": {
+          "sumMs": 514.227,
+          "samples": 1
+        },
+        "artifact.complete-unit.catalog-decode": {
+          "sumMs": 56.319,
+          "samples": 1
+        },
+        "artifact.complete-unit.storage-link": {
+          "sumMs": 124.456,
+          "samples": 1
+        },
+        "artifact.complete-unit.optimized-publish": {
+          "sumMs": 190.373,
+          "samples": 1
+        },
+        "artifact.complete-unit.tables-reencode": {
+          "sumMs": 132.139,
+          "samples": 1
+        },
+        "artifact.complete-unit.tables-encode": {
+          "sumMs": 129.338,
+          "samples": 1
+        },
+        "artifact.complete-unit.tables-compare": {
+          "sumMs": 2.781,
+          "samples": 1
+        },
+        "artifact.optimized.publish-pass": {
+          "sumMs": 147.398,
+          "samples": 1
+        },
+        "artifact.optimized.metadata-rebuild": {
+          "sumMs": 5.542,
+          "samples": 1
+        },
+        "artifact.optimized.baseline-republish": {
+          "sumMs": 35.338,
+          "samples": 1
+        },
+        "cpp.admission.initial": {
+          "sumMs": 134.606,
+          "samples": 3
+        },
+        "cpp.admission.forwarding-rewrite": {
+          "sumMs": 1.912,
+          "samples": 1
+        },
+        "cpp.admission.leaf-rewrite": {
+          "sumMs": 2.302,
+          "samples": 1
+        },
+        "cpp.admission.region-rewrite": {
+          "sumMs": 3.057,
+          "samples": 1
+        },
+        "cpp.admission.functions": {
+          "sumMs": 72.036,
+          "samples": 4
+        },
+        "cpp.scheduler.advance": {
+          "sumMs": 413.219,
+          "samples": 738
+        },
+        "cpp.component-gc.collect.complete": {
+          "sumMs": 861.272,
+          "samples": 548
+        }
+      }
+    }
+  }
+}

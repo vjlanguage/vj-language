@@ -45,9 +45,9 @@
       "id": 5,
       "name": "source-cold startup",
       "status": "partial",
-      "evidence": "Current source-cold owner optimization changed checked type-graph hash-consing from ordered lookup to unordered lookup while preserving insertion-based node IDs and graph semantics; component/release builds and source/program/AOT correctness passed. Quantified startup improvement is still unknown until a current-producer phase cohort is measured.",
+      "evidence": "Current source-cold owner optimization changed checked type-graph hash-consing from ordered lookup to unordered lookup while preserving insertion-based node IDs and graph semantics; component/release builds and source/program/AOT correctness passed. Quantified startup improvement is still unknown until a current-producer phase cohort is measured. Current producer phase attribution records source package discovery 76.275 ms and package admission 186.075 ms; this is diagnostic-only because the cohort differs from the previous startup profile.",
       "evidencePath": "docs/plan/evidence/ga-followup-typegraph-hash-20261022T-2/summary.json",
-      "nextRootCause": "rerun current-producer source-cold/artifact phase cohorts to quantify the type-graph change; keep improvement unknown until measured"
+      "nextRootCause": "profile package discovery/admission with an equivalent repeated source-cold cohort; do not optimize from this non-comparable diagnostic alone"
     },
     {
       "id": 6,
@@ -78,7 +78,7 @@
     "quantitative Node.js acceptance"
   ],
   "lastUpdate": "2026-10-22",
-  "latestVerification": "docs/plan/evidence/ga-followup-global-native-20261022T-1/summary.json",
+  "latestVerification": "docs/plan/evidence/ga-followup-global-native-20261022T-1/phase-costs.json",
   "reportingContract": {
     "requiredOnEachChange": true,
     "countsMustMatchItems": true,
