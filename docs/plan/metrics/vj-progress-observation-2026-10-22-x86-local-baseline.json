@@ -14,9 +14,20 @@
   "changedFiles": [
     "engine/cpp/src/component_baseline_x86.cpp"
   ],
+  "diagnostics": {
+    "eligibilityEvents": [
+      "cpp.component-baseline.eligibility.accepted.scalar-cfg.fN",
+      "cpp.component-baseline.eligibility.rejected.terminator.fN",
+      "cpp.component-baseline.eligibility.rejected.opcode-or-shape.fN",
+      "cpp.component-baseline.eligibility.rejected.branch-value.fN"
+    ],
+    "fallbackOwner": "checked cursor execution"
+  },
   "validation": {
     "staticCommand": "git diff --check",
     "staticResult": "passed",
+    "syntaxCommand": "clang++ -std=c++20 -fsyntax-only -Iengine/cpp/include -Iengine/include -Iinclude -Isrc -Ithird_party/vendor/asmjit engine/cpp/src/component_baseline_x86.cpp",
+    "syntaxResult": "passed",
     "runtimeCommand": "scripts/maintenance/vj_build.sh test-component-gc",
     "runtimeResult": "not-run; guarded build admission below the free-space watermark",
     "existingRegressionCoverage": "native_scalar_handoff_preserves_global_commits and local-shape tests in component_product_session_test.cpp"

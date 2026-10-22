@@ -23,6 +23,7 @@ class X86ComponentEmitter final {
     const ComponentTracePlan* trace_ = nullptr;
     bool trace_operation_ = false;
     std::uint64_t removed_loads_ = 0;
+    const char* scalar_rejection_ = nullptr;
 
     // SysV caller-saved registers. The emitted code performs no calls, so it
     // does not need a frame; this keeps the entry ABI small and preserves the
@@ -137,6 +138,7 @@ public:
         check(code.attach(&a_));
     }
     std::uint64_t removed_loads() const noexcept { return removed_loads_; }
+    const char* scalar_rejection() const noexcept { return scalar_rejection_; }
 
     DirectFunctionRange emit(const CheckedFunctionTables& body,
                              const CheckedComponentProgram::FunctionLayout& layout) {
@@ -201,6 +203,7 @@ public:
             if (block.terminator.kind != VJ_CPP_TERMINATOR_BRANCH &&
                 block.terminator.kind != VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH &&
                 block.terminator.kind != VJ_CPP_TERMINATOR_RETURN) {
+                scalar_rejection_ = "terminator";
                 safe_scalar_leaf = false;
                 break;
             }
@@ -209,6 +212,7 @@ public:
             for (std::size_t index = block.first_instruction; index < end; ++index) {
                 const auto& op = body.instructions[index];
                 if (!scalar_instruction(op)) {
+                    scalar_rejection_ = "opcode-or-shape";
                     safe_scalar_leaf = false;
                     break;
                 }
@@ -216,6 +220,7 @@ public:
             if (!safe_scalar_leaf) break;
             if (block.terminator.kind == VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH &&
                 !scalar(block.terminator.value, layout)) {
+                scalar_rejection_ = "branch-value";
                 safe_scalar_leaf = false;
                 break;
             }
@@ -613,6 +618,13 @@ bool ComponentBaselineCode::ensure_compiled(std::uint32_t function, std::string&
     X86ComponentEmitter emitter(code, error);
     const auto range = emitter.emit(*body, *program_->functions()[function].executable);
     if (!error.empty()) return false;
+    if (storage_->trace) {
+        const auto phase = std::string("cpp.component-baseline.eligibility.") +
+            (emitter.scalar_rejection() ? "rejected." : "accepted.") +
+            (emitter.scalar_rejection() ? emitter.scalar_rejection() : "scalar-cfg") +
+            ".f" + std::to_string(function);
+        storage_->trace(storage_->trace_context, phase.c_str(), 0.0);
+    }
     auto allocation = storage_->memory->admit(code, std::span<const DirectFunctionRange>(&range, 1), error);
     if (!allocation || allocation->entries().size() != 1) { if (error.empty()) error = "x86 component admission failed"; return false; }
     slot.entry = allocation->entries().front(); slot.allocation = std::move(allocation);
@@ -656,6 +668,13 @@ std::shared_ptr<const ComponentBaselineCode::Version> ComponentBaselineCode::pre
     X86ComponentEmitter emitter(code, error, trace.get());
     const auto range = emitter.emit(*body, *program_->functions()[function].executable);
     if (!error.empty()) return {};
+    if (storage_->trace) {
+        const auto phase = std::string("cpp.component-version.eligibility.") +
+            (emitter.scalar_rejection() ? "rejected." : "accepted.") +
+            (emitter.scalar_rejection() ? emitter.scalar_rejection() : "scalar-cfg") +
+            ".f" + std::to_string(function);
+        storage_->trace(storage_->trace_context, phase.c_str(), 0.0);
+    }
     const bool has_scalar_candidate = std::any_of(body->instructions.begin(), body->instructions.end(),
         [](const auto& instruction) {
             switch (instruction.opcode) {
