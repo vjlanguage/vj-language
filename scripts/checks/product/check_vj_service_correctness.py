@@ -190,6 +190,11 @@ def verify_tier_profile(profile: JSON, process_id: int) -> dict[str, JSON]:
     trace = sum(function["nativeTraceInstructions"] for function in observed_functions)
     trace_attempts = sum(function["nativeTraceAttempts"] for function in observed_functions)
     trace_exits = sum(function["nativeTraceExits"] for function in observed_functions)
+    aggregate_trace_attempts = execution.get("nativeTraceAttempts")
+    if aggregate_trace_attempts is not None:
+        require(trace_attempts == count(aggregate_trace_attempts),
+                "inconsistent trace attempt total")
+        trace_attempts = count(aggregate_trace_attempts)
     require(trace == count(execution.get("nativeTraceCompletedInstructions")), "inconsistent trace instruction total")
     require(not trace or trace_attempts > 0, "trace work lacks an acquired entry")
     require(trace_exits <= trace_attempts, "trace exits exceed trace attempts")

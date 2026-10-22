@@ -44,6 +44,7 @@ private:
     std::array<std::uint64_t,4> boundary_max_steps_{};
     std::uint64_t native_runs_=0;
     std::array<std::uint64_t,3> rooted_native_entry_attempts_{};
+    std::uint64_t native_trace_attempts_=0;
     std::uint64_t native_trace_completed_instructions_=0;
     std::uint64_t native_instructions_=0;
     // Per-function native attribution keeps the diagnostic aligned with the
@@ -260,6 +261,7 @@ public:
         if(function<function_tiers_.size()) add(function_tiers_[function].borrowed_instructions[static_cast<unsigned>(catalog)],count);
     }
     void record_native_trace_attempt(std::uint32_t function) noexcept {
+        add(native_trace_attempts_,1);
         if(function<function_tiers_.size()) add(function_tiers_[function].trace_attempts,1);
     }
     void record_native_trace_exit(std::uint32_t function) noexcept {
@@ -512,10 +514,11 @@ public:
         if(std::fprintf(file_,"],\"execution\":{\"nativeRuns\":%llu,\"nativeHandoffs\":%llu,\"checkedInstructions\":%llu",
             static_cast<unsigned long long>(native_runs_),static_cast<unsigned long long>(native_handoffs_),
             static_cast<unsigned long long>(checked_instructions_))<0)std::terminate();
-        if(std::fprintf(file_, ",\"rootedNativeEntryAttempts\":{\"baseline\":%llu,\"jit\":%llu,\"optimized\":%llu},\"nativeTraceCompletedInstructions\":%llu,\"checkedInstructionsByFunction\":{",
+        if(std::fprintf(file_, ",\"rootedNativeEntryAttempts\":{\"baseline\":%llu,\"jit\":%llu,\"optimized\":%llu},\"nativeTraceAttempts\":%llu,\"nativeTraceCompletedInstructions\":%llu,\"checkedInstructionsByFunction\":{",
             static_cast<unsigned long long>(rooted_native_entry_attempts_[0]),
             static_cast<unsigned long long>(rooted_native_entry_attempts_[1]),
             static_cast<unsigned long long>(rooted_native_entry_attempts_[2]),
+            static_cast<unsigned long long>(native_trace_attempts_),
             static_cast<unsigned long long>(native_trace_completed_instructions_))<0)std::terminate();
         bool first_checked_function=true;
         for(unsigned function=0;function<checked_instructions_by_function_.size();++function){
