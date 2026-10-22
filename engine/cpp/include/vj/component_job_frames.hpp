@@ -2385,6 +2385,11 @@ public:
         auto native_code=use_optimized ? tiers_owner_->native_optimized() :
             (use_jit ? tiers_owner_->jit_for(target) : tiers_owner_->native_baseline());
         if (!native_code) return unsupported(7);
+        // A published catalog is shared by the program, but individual entry
+        // versions may still be lazy.  Compile the exact target before
+        // allocating a child frame; an unavailable entry must take the
+        // ordinary checked fallback and cannot fail a live request.
+        if (!native_code->ensure_compiled(target,error)) return unsupported(7);
         const auto selected_tier=use_optimized ? ComponentCostProfile::RootedNativeTier::Optimized :
             (use_jit ? ComponentCostProfile::RootedNativeTier::Jit : ComponentCostProfile::RootedNativeTier::Baseline);
         const auto caller_body_owner = program_owner_->executable_body(caller_execution.function);
