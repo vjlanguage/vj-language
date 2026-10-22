@@ -45,9 +45,9 @@
       "id": 5,
       "name": "source-cold startup",
       "status": "partial",
-      "evidence": "profiled phase evidence attributes source-cold startup to dependency lowering and checked-program lowering: package discovery 14.367ms, package admission 17.928ms, lowering dependencies 26.925ms, checked-program lowering 22.902ms; checked-artifact and AOT retain separate decode/load costs",
+      "evidence": "phase profile attributes source-cold to dependency lowering and checked-program lowering; source inspection confirms the cost is in CheckedExecutionInstances::collect and admit_program_functions_mode/admit_cfg_function, with no duplicate semantic admission pass",
       "evidencePath": "docs/plan/metrics/vj-progress-observation-2026-10-22-startup-phases.json",
-      "nextRootCause": "optimize dependency lowering and checked-program lowering at their owners, then rerun current-producer source-cold and artifact cohorts"
+      "nextRootCause": "profile and optimize the owning per-declaration admission/type-transfer work; preserve one checked admission boundary and rerun current-producer source-cold/artifact cohorts"
     },
     {
       "id": 6,
