@@ -1,0 +1,64 @@
+{
+  "schema": "vj.optimization.acceptance.v1",
+  "optimization": "native eligibility transient-context requalification",
+  "status": "implemented-correctness-passed-performance-not-improved",
+  "producer": {
+    "sha256": "964540653e8e834886fa095d14f6580ca87511bdf480840688ae283969b0eb3d",
+    "build": "ReleaseFast macOS arm64 component runtime"
+  },
+  "rootCause": "A missing inline host is a transient admission-context condition, but the 0/1/2 eligibility cache previously stored it as permanent rejection 2. Later native entries could not re-prove the immutable callee.",
+  "designDecision": "native_direct_call_eligible reports transient_context separately; only intrinsic eligibility results are cached. Checked execution consumes only published eligibility=1 proofs and retains checked fallback.",
+  "invariants": [
+    "checked CFG and package authority remain the execution boundary",
+    "native entry requires complete host/root context",
+    "transient context failure never becomes permanent eligibility=2",
+    "native rejection, deoptimization, cancellation and scheduler fallback remain available"
+  ],
+  "failureModes": [
+    "missing host leaves cache unpublished and falls back",
+    "intrinsic unsupported opcode publishes rejection 2",
+    "native machine call rejection falls back to checked execution"
+  ],
+  "verification": {
+    "componentTest": {
+      "command": "scripts/maintenance/vj_build.sh --release=fast test-component-product",
+      "result": "passed"
+    },
+    "serviceCorrectness": {
+      "command": "python3 scripts/checks/product/check_vj_service_correctness.py ... --lanes source program aot --diagnostic-tiers --coordinated-tiers",
+      "result": "passed-scoped; Express 40/40 and Blog 94/94 in source/program/AOT; input stability verified"
+    },
+    "evidence": "docs/plan/evidence/native-eligibility-transient-requalification-20261022T"
+  },
+  "beforeAfter": {
+    "checkedInstructions": {
+      "before": 64001,
+      "after": 64001
+    },
+    "nativeInstructions": {
+      "before": 241081,
+      "after": 241081
+    },
+    "nativeMachineCallCompletions": {
+      "before": 5767,
+      "after": 5332
+    },
+    "nativeDirectCompletions": {
+      "before": 5767,
+      "after": 5332
+    },
+    "nativeManagedFrameActivations": {
+      "before": 5637,
+      "after": 6072
+    },
+    "nativeDirectEligibilityRejects": {
+      "before": {},
+      "after": {
+        "13": 32
+      }
+    },
+    "interpretation": "No performance improvement is claimed; this workload does not exercise requalification after host binding. The change is a cache-correctness fix."
+  },
+  "nodeRatios": "unknown; comparison not run for this diagnostic acquisition",
+  "remaining": "Need a workload that first encounters the callee without inline host and later with host bound, then rerun target-native performance matrix."
+}

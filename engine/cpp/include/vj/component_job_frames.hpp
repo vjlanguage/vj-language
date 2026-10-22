@@ -1997,7 +1997,8 @@ public:
     // own admission decision: synchronous native callees are recursively
     // proved; async edges, effectful boundaries and mutable shared locals
     // remain scheduler-owned.
-    bool native_direct_call_eligible(std::uint32_t function,std::string& error) const {
+    bool native_direct_call_eligible(std::uint32_t function,std::string& error,
+        bool* transient_context=nullptr) const {
         std::uint32_t rejection_reason=0;
         const auto reject_eligibility=[&](std::uint32_t reason,std::uint32_t culprit){
             if(rejection_reason==0){
@@ -2129,6 +2130,7 @@ public:
                     // eligibility rejection.
                     if (!inline_host_) {
                         if(cost_profile_) cost_profile_->record_native_direct_eligibility_opcode(instruction.opcode);
+                        if (transient_context) *transient_context=true;
                         state[index]=0; return reject_eligibility(13,index);
                     }
                     break;
@@ -2549,7 +2551,9 @@ public:
             auto& eligibility=(*native_direct_eligibility_cache_)[target];
             if (!eligibility) {
                 std::string eligibility_error;
-                eligibility=native_direct_call_eligible(target,eligibility_error)?1:2;
+                bool transient_context=false;
+                const bool eligible=native_direct_call_eligible(target,eligibility_error,&transient_context);
+                if (!transient_context) eligibility=eligible?1:2;
             }
             if (eligibility==1) {
                 managed_reason=3;
