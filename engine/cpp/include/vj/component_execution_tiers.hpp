@@ -38,10 +38,6 @@ public:
     // promoting ordinary source/program paths earlier than the old value.
     static constexpr std::uint32_t optimized_promotion_threshold = 48;
     static constexpr std::uint32_t trace_promotion_threshold = 256;
-    // A small bounded pre-admission window lets proven regions compile ahead
-    // of the full trace threshold without turning every merely warm function
-    // into an unbounded code-generation request.
-    static constexpr std::uint32_t max_trace_preadmissions = 4;
 
     enum class Kind : std::uint8_t {
         TypedSlotInterpreter,
@@ -102,7 +98,6 @@ private:
     mutable std::atomic<bool> traces_prepared_{false};
     static constexpr std::uint32_t max_background_jobs = 2;
     mutable std::atomic<std::uint32_t> background_jobs_{0};
-    mutable std::atomic<std::uint32_t> trace_preadmissions_{0};
     const bool aot_package_ = false;
 
     ComponentExecutionTiers(std::shared_ptr<const CheckedComponentProgram> program,
@@ -168,14 +163,6 @@ private:
         background_jobs_.fetch_sub(1, std::memory_order_acq_rel);
         report("cpp.component-tier.background-job-released");
     }
-    bool reserve_trace_preadmission() const noexcept {
-        auto count = trace_preadmissions_.load(std::memory_order_relaxed);
-        while (count < max_trace_preadmissions &&
-               !trace_preadmissions_.compare_exchange_weak(
-                   count, count + 1, std::memory_order_acq_rel, std::memory_order_relaxed)) {}
-        return count < max_trace_preadmissions;
-    }
-
     // Called only under the task's admission mutex. Keep running and terminal
     // tasks for lifetime/drain and no-profit suppression; reap only completed
     // retryable work. Never wait for a compiler on the invoking thread.
@@ -783,23 +770,6 @@ private:
             report("cpp.component-tier.jit-feedback-threshold");
             report_function("cpp.component-tier.jit-feedback-threshold", function);
             (void)schedule_jit(function);
-            // Start bounded trace pre-admission from the same durable
-            // checked-work boundary. ComponentTracePlan::build is the proof
-            // gate: it rejects functions without a contiguous scalar region,
-            // while the explicit budget prevents every warm function from
-            // consuming trace compilation resources before the sustained
-            // trace threshold is reached.
-            if (reserve_trace_preadmission()) {
-                const auto result = schedule_trace_result(function);
-                if (result != TraceScheduleResult::Submitted) {
-                    trace_preadmissions_.fetch_sub(1, std::memory_order_acq_rel);
-                    return previous;
-                }
-                // This event records a bounded reservation, not a compiler
-                // start: an existing task may already own this function.
-                report("cpp.component-tier.trace-preadmission-reserved");
-                report_function("cpp.component-tier.trace-preadmission-reserved", function);
-            }
         }
         if (previous < optimized_promotion_threshold && next >= optimized_promotion_threshold)
             feedback_epoch_.fetch_add(1, std::memory_order_acq_rel);
