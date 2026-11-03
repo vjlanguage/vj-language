@@ -150,8 +150,15 @@ const Inputs = struct {
 
 pub fn finish(b: *std.Build, configured: *std.Build.Step.Compile, toolchain: ?Toolchain, sanitizers: []const u8) Executable {
     const target = configured.root_module.resolved_target.?.result;
-    if (target.os.tag != .macos)
+    // Bind the project C++ header graph before either linker owner snapshots
+    // its archive inputs.  The macOS custom linker and the Zig Linux linker
+    // must invalidate the executable when a reachable project header changes;
+    // otherwise a header-only runtime fix can pass rebuilt tests while the
+    // installed CLI remains an older producer.
+    @import("cpp_header_inputs.zig").bind(b, configured);
+    if (target.os.tag != .macos) {
         return .{ .output = configured.getEmittedBin(), .step = &configured.step, .artifact = configured };
+    }
     if (configured.root_module.root_source_file != null)
         @panic("native host executable requires a C/C++ source recipe");
     const tools = toolchain orelse @panic("native macOS host linking requires a qualified toolchain");
@@ -162,6 +169,15 @@ pub fn finish(b: *std.Build, configured: *std.Build.Step.Compile, toolchain: ?To
     const command = b.addSystemCommand(&.{ driver, "-isysroot", sdk, "-stdlib=libc++" });
     native_compile.targetFlags(b, command, target);
     command.addArg(b.fmt("-fuse-ld={s}", .{linker}));
+    // Release artifacts must not retain debug/local symbol names from Zig's
+    // content-addressed cache. Those names contain per-build object paths,
+    // so leaving them in the Mach-O string table makes otherwise equivalent
+    // rebuilds acquire a different producer SHA. Public symbols and runtime
+    // behavior are unchanged; Debug keeps symbols for diagnostics.
+    switch (configured.root_module.optimize orelse .Debug) {
+        .ReleaseFast, .ReleaseSafe, .ReleaseSmall => command.addArgs(&.{ "-Xlinker", "-S", "-Xlinker", "-x" }),
+        .Debug => {},
+    }
     command.addFileInput(.{ .cwd_relative = driver });
     command.addFileInput(.{ .cwd_relative = linker });
     command.addFileInput(tools.sdk_identity);

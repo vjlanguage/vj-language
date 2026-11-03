@@ -56,6 +56,13 @@ compile_commands.json
 # Compiled output
 /bin/
 lib/
+# Keep the maintained evidence owner visible without admitting generated lib files.
+!/scripts/lib/
+/scripts/lib/*
+!/scripts/lib/maintenance/
+/scripts/lib/maintenance/*
+!/scripts/lib/maintenance/evidence_request_inputs.py
+!/scripts/lib/maintenance/bounded_acquisition.py
 dist/
 
 # Target-specific release vendor archives are generated build outputs.

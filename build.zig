@@ -213,8 +213,36 @@ pub fn build(b: *std.Build) void {
     run_step.dependOn(&run.step);
     const test_step = b.step("test", "Run retained parser and checked engine regressions");
     test_step.dependOn(result.component_scheduler_test_step);
+    test_step.dependOn(result.component_operation_table_test_step);
+    test_step.dependOn(result.cfg_feedback_test_step);
     test_step.dependOn(result.component_gc_test_step);
     test_step.dependOn(result.component_product_test_step);
+    const package_resolution_test = b.addExecutable(.{
+        .name = "test_package_resolution_session",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    package_resolution_test.root_module.addCSourceFiles(.{
+        .files = &.{
+            "tests/module/package_resolution_session_test.cpp",
+            "src/module/package_resolver.cpp",
+            "src/module/package_manifest.cpp",
+        },
+        .flags = cpp_flags,
+    });
+    package_resolution_test.root_module.addCSourceFile(.{
+        .file = b.path("src/vendor/yyjson/src/yyjson.c"),
+        .flags = c_flags,
+    });
+    package_resolution_test.root_module.addIncludePath(b.path("src"));
+    package_resolution_test.root_module.linkSystemLibrary("c++", .{});
+    package_resolution_test.root_module.link_libc = true;
+    const run_package_resolution_test = b.addRunArtifact(package_resolution_test);
+    const package_resolution_test_step = b.step(
+        "test-package-resolution-session",
+        "Run package resolution ownership and path-boundary tests",
+    );
+    package_resolution_test_step.dependOn(&run_package_resolution_test.step);
+    test_step.dependOn(&run_package_resolution_test.step);
     _ = parser_tests.addSteps(&.{ .base = &base_context, .aggregate_test_step = test_step });
     _ = standalone_tests.addSteps(&.{ .base = &base_context, .aggregate_test_step = test_step });
     release.addSteps(&.{ .base = &base_context });

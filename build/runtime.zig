@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const compiler_core = @import("compiler_core.zig");
 const host_link = @import("host_link.zig");
 const host_compile_probe = @import("host_compile_probe.zig");
@@ -108,10 +109,13 @@ pub const Result = struct {
     vj_core: *std.Build.Step.Compile,
     component_scheduler_test_step: *std.Build.Step,
     component_gc_test_step: *std.Build.Step,
+    component_operation_table_test_step: *std.Build.Step,
+    cfg_feedback_test_step: *std.Build.Step,
     component_product_test_step: *std.Build.Step,
 };
 
 fn addCheckedHostLibraries(b: *std.Build, artifact: *std.Build.Step.Compile, target: std.Target, cpp_flags: []const []const u8, c_flags: []const []const u8, use_libsodium: bool, net_backend_lib: *std.Build.Step.Compile, vj_libuv_lib: *std.Build.Step.Compile) void {
+    compiler_core.addMacOSFrameworkSearchPath(b, artifact.root_module, target);
     // The checked engine owns its native libraries directly. None of these
     // providers may pull in the retired VM, GC, or native-network bridge.
     artifact.root_module.addCSourceFiles(.{ .files = &.{
@@ -144,6 +148,20 @@ fn addCheckedHostLibraries(b: *std.Build, artifact: *std.Build.Step.Compile, tar
         .skip_modern_uuid = true,
         .skip_mbedtls = true,
     });
+    if (target.cpu.arch == .aarch64 and target.os.tag == .linux) {
+        // The ELF producer digest keeps its SHA-256 contract while the
+        // vendored implementation selects ARM crypto only when available.
+        artifact.root_module.addCMacro("VJ_PRODUCER_FAST_SHA256", "1");
+        artifact.root_module.addIncludePath(b.path("src/vendor/mbedtls/include"));
+        artifact.root_module.addIncludePath(b.path("src/vendor/mbedtls/library"));
+        const sha_flags = b.allocator.alloc([]const u8, c_flags.len + 1) catch @panic("oom");
+        @memcpy(sha_flags[0..c_flags.len], c_flags);
+        sha_flags[c_flags.len] = "-DMBEDTLS_CONFIG_FILE=\"vj/producer_sha256_config.h\"";
+        artifact.root_module.addCSourceFiles(.{ .files = &.{
+            "src/vendor/mbedtls/library/sha256.c",
+            "src/vendor/mbedtls/library/platform_util.c",
+        }, .flags = sha_flags });
+    }
     artifact.root_module.linkLibrary(net_backend_lib);
     artifact.root_module.linkLibrary(vj_libuv_lib);
 }
@@ -204,6 +222,9 @@ pub fn addSteps(context: *const Context) Result {
     for (platform.getPlatformLibs(target.result)) |lib| vj_core.root_module.linkSystemLibrary(lib, .{});
     const exe = b.addExecutable(.{
         .name = "vj-compiler",
+        // Account heavyweight C++ frontends in Zig's memory scheduler. A
+        // zero claim allows these independent compile steps to exhaust RAM.
+        .max_rss = 4 * 1024 * 1024 * 1024,
         .root_module = b.createModule(.{
             .target = target,
             .optimize = optimize,
@@ -223,7 +244,7 @@ pub fn addSteps(context: *const Context) Result {
     const cpp_engine_flags = std.mem.concat(
         b.allocator,
         []const u8,
-        &.{ cpp_flags, &.{"-Wno-missing-field-initializers", "-DVJ_COMPONENT_TIER_FEEDBACK_REV=2"} },
+        &.{ cpp_flags, &.{ "-Wno-missing-field-initializers", "-DVJ_COMPONENT_TIER_FEEDBACK_REV=3" } },
     ) catch @panic("failed to allocate C++ execution backend compile flags");
     if (!use_utf8proc) @panic("C++ product String semantics require utf8proc");
     exe.root_module.addCSourceFile(.{
@@ -313,9 +334,24 @@ pub fn addSteps(context: *const Context) Result {
     // native/AOT requests fail at the boundary and typed-slot execution can
     // remain the shared fallback; omitting the owner would leave unresolved
     // baseline symbols during cross-target linking.
-    const component_baseline = llvm_available and
+    // The direct baseline emitter is an asmjit/C++ owner and does not link
+    // LLVM. Keep its capability independent from the optional LLVM/JIT
+    // backend, but only select it when the build host can actually produce
+    // the target ABI. Cross-target macOS builds retain the explicit fallback.
+    // A cross build may opt into the direct owner only when it supplies an
+    // explicit target C++ compiler wrapper. Without that declaration the
+    // Linux package must keep the unavailable-emitter fallback; silently
+    // claiming native baseline support would produce an artifact whose AOT
+    // operation relocations can never be exercised.
+    const direct_cross_compiler = b.graph.environ_map.get("VJ_DIRECT_CXX_COMPILER") != null;
+    const direct_baseline_host = (builtin.os.tag == .linux and
+        builtin.cpu.arch == .x86_64 and target.result.os.tag == .linux and
+        target.result.cpu.arch == .x86_64) or
+        (direct_cross_compiler and target.result.os.tag == .linux and
+            target.result.cpu.arch == .x86_64);
+    const component_baseline = direct_baseline_host or (llvm_available and
         (target.result.cpu.arch == .aarch64 or target.result.cpu.arch == .x86_64) and
-        (target.result.os.tag == .macos or target.result.os.tag == .linux);
+        (target.result.os.tag == .macos or target.result.os.tag == .linux));
     if (component_baseline) {
         const direct_sanitizers = if (use_tsan) "thread" else if (use_asan and use_ubsan) "address,undefined" else if (use_asan) "address" else if (use_ubsan) "undefined" else "";
         const direct_owner = platform.buildCppDirectCodeOwner(b, target.result, optimize, direct_sanitizers);
@@ -426,6 +462,58 @@ pub fn addSteps(context: *const Context) Result {
     if (target.result.os.tag == b.graph.host.result.os.tag and target.result.cpu.arch == b.graph.host.result.cpu.arch)
         product.step.dependOn(linker_test_step);
     build_cli_step.dependOn(product.step);
+    const task_generics_test = product.run(b);
+    task_generics_test.addArg("run");
+    task_generics_test.addFileArg(b.path("tests/integration/executableGenericRoots/taskForwarding.vj"));
+    const task_close_test = product.run(b);
+    task_close_test.addArg("run");
+    task_close_test.addFileArg(b.path("tests/integration/executableGenericRoots/taskClose.vj"));
+    const task_generics_step = b.step("test-component-task-generics", "Run concrete Task completion inference and alias forwarding through the product compiler");
+    task_generics_step.dependOn(&task_generics_test.step);
+    task_generics_step.dependOn(&task_close_test.step);
+    const forged_task_close = product.run(b);
+    forged_task_close.addArg("check");
+    forged_task_close.addFileArg(b.path("tests/stdlib/std/task.vj"));
+    forged_task_close.expectExitCode(1);
+    forged_task_close.expectStdErrMatch("Private builtin '_task_close' is only available through its owning module");
+    task_generics_step.dependOn(&forged_task_close.step);
+    for ([_]bool{ false, true }) |aot| {
+        const build_task_generics = product.run(b);
+        build_task_generics.addArg("build");
+        build_task_generics.addFileArg(b.path("tests/integration/executableGenericRoots/taskForwarding.vj"));
+        build_task_generics.addArgs(&.{ "--emit", "program", "-o" });
+        const program = build_task_generics.addOutputFileArg(if (aot) "taskForwarding.aot.program" else "taskForwarding.program");
+        if (aot) build_task_generics.addArg("--aot");
+        const run_task_generics = product.run(b);
+        run_task_generics.addArg("run");
+        run_task_generics.addFileArg(program);
+        task_generics_step.dependOn(&run_task_generics.step);
+    }
+    for ([_]bool{ false, true }) |aot| {
+        const build_task_close = product.run(b);
+        build_task_close.addArg("build");
+        build_task_close.addFileArg(b.path("tests/integration/executableGenericRoots/taskClose.vj"));
+        build_task_close.addArgs(&.{ "--emit", "program", "-o" });
+        const program = build_task_close.addOutputFileArg(if (aot) "taskClose.aot.program" else "taskClose.program");
+        if (aot) build_task_close.addArg("--aot");
+        const run_task_close = product.run(b);
+        run_task_close.addArg("run");
+        run_task_close.addFileArg(program);
+        task_generics_step.dependOn(&run_task_close.step);
+    }
+    for ([_]struct { name: []const u8, diagnostic: []const u8 }{
+        .{ .name = "taskScalarRejected", .diagnostic = "expected Task<int>, got int" },
+        .{ .name = "taskStringRejected", .diagnostic = "expected Task<string>, got Task<int>" },
+        .{ .name = "taskWideningRejected", .diagnostic = "expected Task<float>, got Task<int>" },
+    }) |rejection| {
+        const reject_task_generics = product.run(b);
+        reject_task_generics.addArg("run");
+        reject_task_generics.addFileArg(b.path(b.fmt("tests/integration/executableGenericRoots/{s}.vj", .{rejection.name})));
+        reject_task_generics.expectExitCode(1);
+        reject_task_generics.expectStdOutEqual("");
+        reject_task_generics.expectStdErrMatch(rejection.diagnostic);
+        task_generics_step.dependOn(&reject_task_generics.step);
+    }
     const command_name = if (target.result.os.tag == .windows) "vj.exe" else "vj";
     const install_cpp_entry = b.addInstallFile(product.output, if (release_subpath) |sub|
         b.fmt("{s}/bin/{s}", .{ sub, command_name })
@@ -565,6 +653,37 @@ pub fn addSteps(context: *const Context) Result {
     const component_scheduler_test_step = b.step("test-component-scheduler", "Run the maintained component scheduler regression suite");
     component_scheduler_test_step.dependOn(&run_component_scheduler_test.step);
 
+    // Startup tracing must stay bounded and retain audit-critical profile
+    // phases even after dynamic package identities saturate its fixed tables.
+    const startup_trace_test = b.addExecutable(.{
+        .name = "vj-startup-trace-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(startup_trace_test.root_module, use_asan, use_ubsan, use_tsan);
+    startup_trace_test.root_module.addCSourceFiles(.{ .files = &.{
+        "tests/unit/runtime/test_startup_trace_clock.cpp",
+        "src/runtime/startup_trace.cpp",
+    }, .flags = cpp_flags });
+    startup_trace_test.root_module.addIncludePath(b.path("include"));
+    startup_trace_test.root_module.link_libc = true;
+    startup_trace_test.root_module.linkSystemLibrary("c++", .{});
+    const startup_trace_test_host = host_link.finish(
+        b,
+        startup_trace_test,
+        host_tools,
+        host_sanitizers,
+    );
+    const startup_trace_enabled_run = startup_trace_test_host.run(b);
+    startup_trace_enabled_run.addArg("enabled");
+    const startup_trace_disabled_run = startup_trace_test_host.run(b);
+    startup_trace_disabled_run.addArg("disabled");
+    const startup_trace_test_step = b.step(
+        "test-startup-trace",
+        "Verify bounded startup trace retention and artifact phase priority",
+    );
+    startup_trace_test_step.dependOn(&startup_trace_enabled_run.step);
+    startup_trace_test_step.dependOn(&startup_trace_disabled_run.step);
+
     // Diagnostic evidence must attribute tier work to the executing function.
     // Keep its regression executable in the same guarded graph as the runtime.
     const component_profile_test = b.addExecutable(.{
@@ -583,6 +702,45 @@ pub fn addSteps(context: *const Context) Result {
     run_component_profile_test.step.dependOn(linker_test_step);
     const component_profile_test_step = b.step("test-component-cost-profile", "Run function and tier diagnostic attribution regressions");
     component_profile_test_step.dependOn(&run_component_profile_test.step);
+
+    // Operation hydration has no compiler/backend dependency. Keep its
+    // publication/lifetime tests independently runnable in the guarded graph.
+    const component_operation_table_test = b.addExecutable(.{
+        .name = "vj-component-operation-table-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(component_operation_table_test.root_module, use_asan, use_ubsan, use_tsan);
+    component_operation_table_test.root_module.addCSourceFile(.{
+        .file = b.path("engine/cpp/tests/component_operation_table_test.cpp"),
+        .flags = cpp_flags,
+    });
+    component_operation_table_test.root_module.addIncludePath(b.path("engine/cpp/include"));
+    component_operation_table_test.root_module.addIncludePath(b.path("engine/include"));
+    component_operation_table_test.root_module.addIncludePath(b.path("include"));
+    component_operation_table_test.root_module.link_libc = true;
+    component_operation_table_test.root_module.linkSystemLibrary("c++", .{});
+    const run_component_operation_table_test = host_link.finish(b, component_operation_table_test, host_tools, host_sanitizers).run(b);
+    const component_operation_table_test_step = b.step("test-component-operation-table", "Validate immutable operation-table publication and lifetime");
+    component_operation_table_test_step.dependOn(&run_component_operation_table_test.step);
+
+    // CFG feedback facts are pure checked metadata, with no backend dependency.
+    const cfg_feedback_test = b.addExecutable(.{
+        .name = "vj-checked-cfg-feedback-test",
+        .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+    });
+    configureRuntimeSanitizer(cfg_feedback_test.root_module, use_asan, use_ubsan, use_tsan);
+    cfg_feedback_test.root_module.addCSourceFile(.{
+        .file = b.path("engine/cpp/tests/checked_cfg_feedback_test.cpp"),
+        .flags = cpp_flags,
+    });
+    cfg_feedback_test.root_module.addIncludePath(b.path("engine/cpp/include"));
+    cfg_feedback_test.root_module.addIncludePath(b.path("engine/include"));
+    cfg_feedback_test.root_module.addIncludePath(b.path("include"));
+    cfg_feedback_test.root_module.link_libc = true;
+    cfg_feedback_test.root_module.linkSystemLibrary("c++", .{});
+    const run_cfg_feedback_test = host_link.finish(b, cfg_feedback_test, host_tools, host_sanitizers).run(b);
+    const cfg_feedback_test_step = b.step("test-checked-cfg-feedback", "Validate checked CFG feedback facts and generation isolation");
+    cfg_feedback_test_step.dependOn(&run_cfg_feedback_test.step);
 
     // Keep the GC root/collection regression in the maintained component
     // graph. A parser or product-only test aggregate cannot substitute for
@@ -671,6 +829,7 @@ pub fn addSteps(context: *const Context) Result {
     // replacement owner: direct calls, Await wake/resume, and asynchronous
     // child admission all exercise distinct ownership and collection rules.
     const scheduler_regressions = [_]struct { name: []const u8, source: []const u8 }{
+        .{ .name = "frames", .source = "engine/cpp/tests/component_job_frames_test.cpp" },
         .{ .name = "call", .source = "engine/cpp/tests/component_job_scheduler_call_test.cpp" },
         .{ .name = "await", .source = "engine/cpp/tests/component_job_scheduler_await_test.cpp" },
         .{ .name = "spawn", .source = "engine/cpp/tests/component_job_scheduler_spawn_test.cpp" },
@@ -678,6 +837,8 @@ pub fn addSteps(context: *const Context) Result {
         .{ .name = "native-operations", .source = "engine/cpp/tests/component_native_operations_test.cpp" },
         .{ .name = "host-services", .source = "engine/cpp/tests/component_host_services_test.cpp" },
         .{ .name = "root-liveness", .source = "engine/cpp/tests/component_root_liveness_test.cpp" },
+        .{ .name = "task-store", .source = "engine/cpp/tests/component_task_store_test.cpp" },
+        .{ .name = "task-close", .source = "engine/cpp/tests/component_task_close_test.cpp" },
         .{ .name = "environment-cells", .source = "engine/cpp/tests/component_environment_cell_access_test.cpp" },
         .{ .name = "environment-task-capture", .source = "engine/cpp/tests/component_environment_task_capture_test.cpp" },
     };
@@ -691,12 +852,16 @@ pub fn addSteps(context: *const Context) Result {
         executable.root_module.addCSourceFiles(.{ .files = &.{
             "engine/cpp/src/value_store.cpp",
             "engine/cpp/src/string_unicode.cpp",
-            "src/semantic/type.cpp",
-            "src/semantic/type_impl_interop.cpp",
-            "src/utils/arena.cpp",
-            "src/utils/arena_interop.cpp",
-            "src/runtime/startup_trace.cpp",
         }, .flags = cpp_flags });
+        if (!std.mem.eql(u8, regression.name, "frames")) {
+            executable.root_module.addCSourceFiles(.{ .files = &.{
+                "src/semantic/type.cpp",
+                "src/semantic/type_impl_interop.cpp",
+                "src/utils/arena.cpp",
+                "src/utils/arena_interop.cpp",
+                "src/runtime/startup_trace.cpp",
+            }, .flags = cpp_flags });
+        }
         if (scheduler_direct_owner) |direct_owner| {
             executable.step.dependOn(direct_owner.step);
             executable.root_module.addObjectFile(direct_owner.owner_archive);
@@ -724,11 +889,30 @@ pub fn addSteps(context: *const Context) Result {
         const run = host_link.finish(b, executable, host_tools, host_sanitizers).run(b);
         run.step.dependOn(linker_test_step);
         component_scheduler_test_step.dependOn(&run.step);
+        if (std.mem.eql(u8, regression.name, "frames")) {
+            const frames_step = b.step("test-component-job-frames", "Run component frame reuse, transfer and root ownership controls");
+            frames_step.dependOn(&run.step);
+            component_gc_test_step.dependOn(&run.step);
+        }
+        if (std.mem.eql(u8, regression.name, "native-operations")) {
+            const native_operations_step = b.step("test-component-native-operations", "Run native operation ownership and retry controls");
+            native_operations_step.dependOn(&run.step);
+        }
         if (std.mem.eql(u8, regression.name, "host-services")) {
             const host_services_step = b.step("test-component-host-services", "Run native filesystem and bcrypt service ownership controls");
             host_services_step.dependOn(&run.step);
         }
+        if (std.mem.eql(u8, regression.name, "task-store")) {
+            const task_store_step = b.step("test-component-task-store", "Run Task alias, settlement, and collection ownership controls");
+            task_store_step.dependOn(&run.step);
+        }
+        if (std.mem.eql(u8, regression.name, "task-close")) {
+            const task_close_step = b.step("test-component-task-close", "Run checked Task close admission and frame execution controls");
+            task_close_step.dependOn(&run.step);
+        }
         if (std.mem.eql(u8, regression.name, "root-liveness") or
+            std.mem.eql(u8, regression.name, "task-store") or
+            std.mem.eql(u8, regression.name, "task-close") or
             std.mem.eql(u8, regression.name, "environment-cells") or
             std.mem.eql(u8, regression.name, "environment-task-capture"))
             component_gc_test_step.dependOn(&run.step);
@@ -740,6 +924,7 @@ pub fn addSteps(context: *const Context) Result {
     // publication is broken.
     const component_product_test = b.addExecutable(.{
         .name = "vj-component-product-test",
+        .max_rss = 6 * 1024 * 1024 * 1024,
         .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
     });
     configureRuntimeSanitizer(component_product_test.root_module, use_asan, use_ubsan, use_tsan);
@@ -748,9 +933,15 @@ pub fn addSteps(context: *const Context) Result {
         .file = b.path("engine/cpp/tests/component_product_session_test.cpp"),
         .flags = cpp_http_flags,
     });
-    const component_product_baseline = llvm_available and
-        (target.result.cpu.arch == .aarch64 or target.result.cpu.arch == .x86_64) and
-        (target.result.os.tag == .macos or target.result.os.tag == .linux);
+    component_product_test.root_module.addCSourceFile(.{
+        .file = b.path("engine/cpp/tests/crypto_uuid_test.cpp"),
+        .flags = cpp_http_flags,
+    });
+    const component_product_baseline = component_baseline;
+    var run_code_memory_test: ?*std.Build.Step.Run = null;
+    var run_native_cursor_test: ?*std.Build.Step.Run = null;
+    var run_native_trace_test: ?*std.Build.Step.Run = null;
+    var run_native_trace_array_test: ?*std.Build.Step.Run = null;
     if (component_product_baseline) {
         const direct_sanitizers = if (use_tsan) "thread" else if (use_asan and use_ubsan) "address,undefined" else if (use_asan) "address" else if (use_ubsan) "undefined" else "";
         const direct_owner = platform.buildCppDirectCodeOwner(b, target.result, optimize, direct_sanitizers);
@@ -760,6 +951,62 @@ pub fn addSteps(context: *const Context) Result {
         component_product_test.root_module.addObjectFile(direct_owner.component_archive);
         component_product_test.root_module.addIncludePath(b.path("third_party/vendor/asmjit"));
         component_product_test.root_module.addCMacro("VJ_CPP_COMPONENT_BASELINE", "1");
+        if ((target.result.os.tag == .linux and target.result.cpu.arch == .x86_64) or
+            (target.result.os.tag == .macos and target.result.cpu.arch == .aarch64))
+        {
+            // The direct-code memory regression exists only in the Linux
+            // x86_64 CMake owner. Keep it out of the isolated macOS ARM64
+            // graph; that target has its own publication and trace checks.
+            if (target.result.os.tag == .linux and target.result.cpu.arch == .x86_64) {
+                const run_memory_test = b.addSystemCommand(&.{direct_owner.code_memory_test_executable});
+                run_memory_test.step.dependOn(direct_owner.code_memory_test_step);
+                run_code_memory_test = run_memory_test;
+                const code_memory_test_step = b.step("test-component-code-memory", "Verify Linux x86-64 executable publication, reuse and unwind");
+                code_memory_test_step.dependOn(&run_code_memory_test.?.step);
+            }
+            const cursor_test = b.addExecutable(.{
+                .name = "vj-component-native-cursor-test",
+                .max_rss = 4 * 1024 * 1024 * 1024,
+                .root_module = b.createModule(.{ .target = target, .optimize = optimize }),
+            });
+            cursor_test.root_module.addCSourceFile(.{
+                .file = b.path("engine/cpp/tests/component_baseline_cursor_test.cpp"),
+                .flags = cpp_flags,
+            });
+            cursor_test.root_module.addIncludePath(b.path("include"));
+            cursor_test.root_module.addIncludePath(b.path("engine/cpp/include"));
+            cursor_test.root_module.addIncludePath(b.path("engine/include"));
+            cursor_test.root_module.link_libc = true;
+            cursor_test.root_module.linkSystemLibrary("c++", .{});
+            cursor_test.root_module.addObjectFile(direct_owner.owner_archive);
+            cursor_test.root_module.addObjectFile(direct_owner.assembler_archive);
+            cursor_test.root_module.addObjectFile(direct_owner.component_archive);
+            cursor_test.step.dependOn(direct_owner.step);
+            addCheckedHostLibraries(b, cursor_test, target.result, cpp_flags, c_flags, use_libsodium, net_backend_lib, vj_libuv_lib);
+            cursor_test.root_module.linkLibrary(vj_core);
+            if (target.result.os.tag == .linux and target.result.cpu.arch == .x86_64) {
+                const run_cursor_test = host_link.finish(b, cursor_test, host_tools, host_sanitizers).run(b);
+                run_native_cursor_test = run_cursor_test;
+                const native_cursor_step = b.step("test-component-native-cursor", "Verify checked cursor and native quantum boundaries");
+                native_cursor_step.dependOn(&run_cursor_test.step);
+            } else {
+                const publication_lifetime_test = b.addRunArtifact(cursor_test);
+                publication_lifetime_test.addArg("--publication-lifetime");
+                run_native_cursor_test = publication_lifetime_test;
+                const publication_lifetime_step = b.step("test-component-native-publication-lifetime", "Verify ARM64 native version publication and generation lifetime");
+                publication_lifetime_step.dependOn(&publication_lifetime_test.step);
+                const trace_record_test = b.addRunArtifact(cursor_test);
+                trace_record_test.addArg("--trace-record");
+                run_native_trace_test = trace_record_test;
+                const trace_record_step = b.step("test-component-native-trace-record", "Verify ARM64 record-read trace semantics");
+                trace_record_step.dependOn(&trace_record_test.step);
+                const trace_array_test = b.addRunArtifact(cursor_test);
+                trace_array_test.addArg("--trace-array");
+                run_native_trace_array_test = trace_array_test;
+                const trace_array_step = b.step("test-component-native-trace-array", "Verify ARM64 trace array helper and checked fallback");
+                trace_array_step.dependOn(&trace_array_test.step);
+            }
+        }
     }
     component_product_test.root_module.addIncludePath(b.path("include"));
     component_product_test.root_module.addIncludePath(b.path("engine/cpp/include"));
@@ -792,11 +1039,38 @@ pub fn addSteps(context: *const Context) Result {
     // Real checked-source lifetime and nested publication must be exercised
     // with the same compiler library used by the ordinary product.
     component_product_test.root_module.linkLibrary(vj_core);
-    const run_component_product_test = host_link.finish(b, component_product_test, host_tools, host_sanitizers).run(b);
+    const component_product_executable = host_link.finish(b, component_product_test, host_tools, host_sanitizers);
+    const run_component_product_test = component_product_executable.run(b);
     run_component_product_test.step.dependOn(prelude_test_step);
     run_component_product_test.step.dependOn(linker_test_step);
+    if (run_code_memory_test) |run| run_component_product_test.step.dependOn(&run.step);
+    if (run_native_cursor_test) |run| run_component_product_test.step.dependOn(&run.step);
+    if (run_native_trace_test) |run| run_component_product_test.step.dependOn(&run.step);
+    if (run_native_trace_array_test) |run| run_component_product_test.step.dependOn(&run.step);
     const component_product_test_step = b.step("test-component-product", "Run the maintained component product session regression suite");
     component_product_test_step.dependOn(&run_component_product_test.step);
+    // ReleaseFast defines NDEBUG. Fail the maintained runtime test gates if a
+    // registered test uses assert without explicitly enabling it.
+    const assertion_policy = b.addSystemCommand(&.{ "python3", "tests/unit/test_cpp_runtime_assertions.py" });
+    component_scheduler_test_step.dependOn(&assertion_policy.step);
+    component_gc_test_step.dependOn(&assertion_policy.step);
+    component_operation_table_test_step.dependOn(&assertion_policy.step);
+    component_product_test_step.dependOn(&assertion_policy.step);
+    const run_early_baseline_retirement = component_product_executable.run(b);
+    run_early_baseline_retirement.addArg("early-baseline-retirement");
+    const early_baseline_retirement_step = b.step("test-early-baseline-retirement", "Verify early baseline retirement drains in-flight publication");
+    early_baseline_retirement_step.dependOn(&run_early_baseline_retirement.step);
+    early_baseline_retirement_step.dependOn(&assertion_policy.step);
+    const run_jit_partial_cancellation = component_product_executable.run(b);
+    run_jit_partial_cancellation.addArg("jit-partial-cancellation");
+    const jit_partial_cancellation_step = b.step("test-jit-partial-cancellation", "Verify a yielded JIT activation cancels through its checked owner");
+    jit_partial_cancellation_step.dependOn(&run_jit_partial_cancellation.step);
+    jit_partial_cancellation_step.dependOn(&assertion_policy.step);
+    const run_early_baseline_initializer = component_product_executable.run(b);
+    run_early_baseline_initializer.addArg("early-baseline-initializer");
+    const early_baseline_initializer_step = b.step("test-early-baseline-initializer", "Verify initialization failures with early baseline publication");
+    early_baseline_initializer_step.dependOn(&run_early_baseline_initializer.step);
+    early_baseline_initializer_step.dependOn(&assertion_policy.step);
 
-    return .{ .exe = product, .vj_core = vj_core, .component_scheduler_test_step = component_scheduler_test_step, .component_gc_test_step = component_gc_test_step, .component_product_test_step = component_product_test_step };
+    return .{ .exe = product, .vj_core = vj_core, .cfg_feedback_test_step = cfg_feedback_test_step, .component_scheduler_test_step = component_scheduler_test_step, .component_gc_test_step = component_gc_test_step, .component_operation_table_test_step = component_operation_table_test_step, .component_product_test_step = component_product_test_step };
 }

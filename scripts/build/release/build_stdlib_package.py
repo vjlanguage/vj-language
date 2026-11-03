@@ -11,14 +11,34 @@ from __future__ import annotations
 import argparse
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
 
-MODULES = (
-    "env", "io", "json", "jsonValue", "httpRouter", "clock",
-    "httpRouterTypes", "httpTypes", "string", "http", "fs", "db", "crypto",
-)
+def public_modules(stdlib_root: Path, manifest: Path | None = None) -> tuple[str, ...]:
+    """Use the release content contract as the sole public-module inventory."""
+    manifest = manifest or Path(__file__).with_name("stage_manifest.sh")
+    environment = {key: value for key, value in os.environ.items()
+                   if key not in {"BASH_ENV", "ENV"}}
+    result = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         'set -eu; source "$1"; printf "%s\\n" "${release_public_stdlib_files[@]}"',
+         "stdlib-manifest", str(manifest.resolve(strict=True))],
+        env=environment, check=True, capture_output=True, text=True,
+    )
+    modules: list[str] = []
+    for entry in result.stdout.splitlines():
+        match = re.fullmatch(r"std/([A-Za-z][A-Za-z0-9]*)\.vj", entry)
+        if not match or match[1] in modules:
+            raise ValueError("invalid or duplicate public standard-library entry: " + entry)
+        source = stdlib_root / (match[1] + ".vj")
+        if not source.is_file() or source.resolve().parent != stdlib_root.resolve():
+            raise ValueError("missing or external public standard-library source: " + entry)
+        modules.append(match[1])
+    if not modules:
+        raise ValueError("empty public standard-library inventory")
+    return tuple(modules)
 
 
 def main() -> None:
@@ -35,6 +55,7 @@ def main() -> None:
         raise SystemExit("standard-library package producer is not executable")
     if not stdlib_root.is_dir():
         raise SystemExit("standard-library source root is missing")
+    modules = public_modules(stdlib_root)
     output_dir = output_root / "stdlib"
     output_dir.mkdir(parents=True, exist_ok=True)
     # Do not let a package from a previous executable become an input while
@@ -54,7 +75,8 @@ def main() -> None:
         # from "std.io"`). Wildcard imports are intentionally rejected by the
         # current language contract, so the package producer must use the same
         # ordinary import syntax that applications use.
-        imports = "".join(f'import {name} from "std.{name}"\n' for name in MODULES)
+        imports = "".join(f'import module{index} from "std.{name}"\n'
+                          for index, name in enumerate(modules))
         entry.write_text(imports + "func main() -> void {}\n")
         aggregate = temporary_root / "stdlib.vjp"
         semantic = temporary_root / "stdlib.vjsi"

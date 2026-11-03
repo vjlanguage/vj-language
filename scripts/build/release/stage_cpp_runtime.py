@@ -57,10 +57,10 @@ def command(arguments: list[str]) -> str:
 
 
 def native_target(target: str) -> None:
-    architecture = {"arm64": "aarch64", "x86_64": "x86_64"}.get(platform.machine())
+    architecture = {"arm64": "aarch64", "aarch64": "aarch64", "x86_64": "x86_64"}.get(platform.machine())
     system = platform.system()
     expected = f"macos-{architecture}" if system == "Darwin" else f"linux-{architecture}"
-    if system not in {"Darwin", "Linux"} or target != expected:
+    if architecture is None or system not in {"Darwin", "Linux"} or target != expected:
         raise ValueError("native macOS or Linux target required; other target staging is not qualified")
 
 

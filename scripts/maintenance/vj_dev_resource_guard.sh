@@ -8,8 +8,8 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 tmp_root="${TMPDIR:-/tmp}"
 min_free_kb="${VJ_DEV_MIN_FREE_KB:-36700160}"
 max_age_days="${VJ_DEV_TMP_MAX_AGE_DAYS:--1}"
-max_project_cache_kb="${VJ_DEV_ZIG_CACHE_MAX_KB:-20971520}"
 max_vj_native_cache_kb="${VJ_DEV_NATIVE_CACHE_MAX_KB:-20971520}"
+zig_cache_status=0
 
 usage() {
     cat <<'EOF'
@@ -21,10 +21,15 @@ Environment:
   VJ_BUILD_STOP_FREE_KB     Guarded builds stop below a 20 GiB reserve.
   VJ_DEV_TMP_MAX_AGE_DAYS  Negative means prune matching temp roots immediately;
                             otherwise prune roots older than this many days (default: all).
-  VJ_DEV_ZIG_CACHE_MAX_KB  Compiler-cache size threshold (default: 20 GiB).
-  VJ_DEV_PRUNE_ZIG_CACHE    Set to 1 to clear the entire idle compiler cache
-                            when it exceeds the threshold. Partial object
-                            deletion invalidates Zig dependency records.
+  VJ_ZIG_CACHE_ARCH_SOFT_LIMIT_KB
+                            Reclaim least-recently-used idle identities above
+                            this per-architecture size (default: 4 GiB).
+  VJ_ZIG_CACHE_ARCH_HARD_LIMIT_KB
+                            Refuse a guarded build if one architecture remains
+                            above this size after safe reclamation (default: 6 GiB).
+  VJ_ZIG_CACHE_MODE         persistent (default) retains bounded warm caches;
+                            ephemeral uses a unique temporary cache and removes it
+                            when the guarded build exits.
   VJ_DEV_NATIVE_CACHE_MAX_KB
                             Prune old .vj-cache/native entries above this size (default: 20 GiB).
   VJ_DEV_RESOURCE_QUIET    Suppress the post-prune report when set to 1.
@@ -50,9 +55,14 @@ check() {
 report() {
     printf 'VJ resource report\n'
     df -h "$repo_root"
-    printf '\nTracked cache roots:\n'
-    du -sh "$repo_root/.zig-cache" "$repo_root/.vj-cache" "$repo_root/.benchmark-native" \
-        "$repo_root/zig-out" "$HOME/.cache/zig" 2>/dev/null || true
+    printf '\nTarget-isolated Zig caches (read-only inventory):\n'
+    python3 "$repo_root/scripts/maintenance/vj_zig_cache.py" prune \
+        --phase maintenance --check-only || true
+    printf '\nLegacy/unmanaged Zig cache roots (preserved):\n'
+    du -sh "$repo_root/.zig-cache" "$HOME/.cache/zig" 2>/dev/null || true
+    printf '\nOther generated cache/artifact roots:\n'
+    du -sh "$repo_root/.vj-cache" "$repo_root/.benchmark-native" \
+        "$repo_root/zig-out" 2>/dev/null || true
     printf '\nRepository generated/review-only data:\n'
     du -sh "$repo_root/dist" "$repo_root/.docker-cache" "$repo_root/.vj-run-cache" \
         "$repo_root/.cache" "$repo_root/.git" 2>/dev/null || true
@@ -136,7 +146,7 @@ has_active_build() {
     while read -r pid comm args; do
         [[ -n "$pid" && "$pid" != "$$" ]] || continue
         comm="${comm##*/}"
-        [[ "$comm" == "zig" ]] || continue
+        [[ "$comm" == "zig" || "$comm" == zig-* ]] || continue
         [[ "$args" =~ (^|[[:space:]])build([[:space:]]|$) ]] || continue
         # Zig does not keep every cache object open while it compiles. A
         # scheduled prune must honor the live build process itself, including
@@ -145,45 +155,6 @@ has_active_build() {
         return 0
     done < <(ps -axo pid=,comm=,command=)
     return 1
-}
-
-prune_project_cache() {
-    local cache_root="$repo_root/.zig-cache"
-    local cache_size_kb handles_file lsof_status
-    [[ "${VJ_DEV_PRUNE_ZIG_CACHE:-0}" == "1" ]] || return 0
-    [[ -d "$cache_root/o" ]] || return 0
-    cache_size_kb="$(du -sk "$cache_root" 2>/dev/null | awk 'NR==1 {print $1}')"
-    [[ -n "$cache_size_kb" && "$cache_size_kb" -gt "$max_project_cache_kb" ]] || return 0
-
-    if has_active_build; then
-        printf 'project Zig cache: skip pruning while VJ/Zig work is running\n'
-        return 0
-    fi
-    if ! command -v lsof >/dev/null 2>&1; then
-        printf 'project Zig cache: skip pruning while files are open\n'
-        return 0
-    fi
-    handles_file="$(mktemp "${TMPDIR:-/tmp}/vj-zig-cache-handles.XXXXXX")"
-    lsof_status=0
-    lsof -nP +D "$cache_root" >"$handles_file" 2>/dev/null || lsof_status=$?
-    if (( lsof_status > 1 )); then
-        printf 'project Zig cache: skip pruning because open-handle state is uncertain\n'
-        rm -f "$handles_file"
-        return 0
-    fi
-    if [[ -s "$handles_file" ]]; then
-        printf 'project Zig cache: skip pruning while cache files are open\n'
-        rm -f "$handles_file"
-        return 0
-    fi
-
-    # Zig's h/ and z/ records reference paths in o/. Removing individual o/
-    # directories leaves apparently valid records pointing to missing files.
-    # Preserve unrelated overlays and clear compiler-owned state as one unit.
-    rm -f "$handles_file"
-    rm -rf -- "$cache_root/args" "$cache_root/h" "$cache_root/o" \
-        "$cache_root/tmp" "$cache_root/z"
-    printf 'cleared idle Zig compiler cache (%s KB)\n' "$cache_size_kb"
 }
 
 prune_native_cache() {
@@ -251,8 +222,18 @@ prune() {
     fi
 
     if has_active_build; then
+        if [[ "${VJ_ZIG_CACHE_PHASE:-maintenance}" == "before" ]]; then
+            python3 "$repo_root/scripts/maintenance/vj_zig_cache.py" prune \
+                --phase before --check-only || return $?
+        fi
         printf 'temporary VJ cleanup: defer while an active repository build is running\n'
         return 0
+    fi
+
+    python3 "$repo_root/scripts/maintenance/vj_zig_cache.py" prune \
+        --phase "${VJ_ZIG_CACHE_PHASE:-maintenance}" || zig_cache_status=$?
+    if [[ "${VJ_ZIG_CACHE_PHASE:-maintenance}" == "before" && "$zig_cache_status" -ne 0 ]]; then
+        return "$zig_cache_status"
     fi
 
     local temp_root open_handles_file lsof_status candidate_file
@@ -288,7 +269,13 @@ prune() {
             continue
         fi
         while IFS= read -r -d '' candidate; do
-            [[ "$candidate" == "$temp_root/vj-zig-cache."* ]] && continue
+            # An ephemeral Zig cache is created before the guarded build is
+            # launched and is owned by with_vj_build_lock.py. Keep that exact
+            # root alive through the pre-build prune; the build owner removes
+            # it after the compiler process group has exited.
+            if [[ -n "${VJ_ZIG_CACHE_TEMP_ROOT:-}" && "$candidate" == "$VJ_ZIG_CACHE_TEMP_ROOT" ]]; then
+                continue
+            fi
             if ! grep -Fq "$candidate" "$open_handles_file"; then
                 rm -rf -- "$candidate"
                 removed_count=$((removed_count + 1))
@@ -302,13 +289,13 @@ prune() {
     done
 
     prune_benchmark_cache
-    prune_project_cache
     prune_native_cache
 
     printf 'removed temporary roots: %s\n' "$removed_count"
     if [[ "${VJ_DEV_RESOURCE_QUIET:-0}" != "1" ]]; then
         report
     fi
+    return "$zig_cache_status"
 }
 
 throttle() {

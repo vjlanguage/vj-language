@@ -664,6 +664,40 @@ pub fn addRaylibSubmodule(
 
 /// Compile owner-selected libuv from git submodule sources (never Homebrew).
 /// Path: third_party/vendor/libuv (libuv/libuv).
+pub fn addMacOSFrameworkSearchPath(
+    b: *std.Build,
+    module: *std.Build.Module,
+    target: std.Target,
+) void {
+    if (target.os.tag != .macos) return;
+    const sdk_root = b.graph.environ_map.get("SDKROOT") orelse blk: {
+        if (b.graph.host.result.os.tag != .macos) break :blk null;
+        const sdk_result = std.process.run(b.allocator, b.graph.io, .{
+            .argv = &.{ "xcrun", "--sdk", "macosx", "--show-sdk-path" },
+        }) catch break :blk null;
+        defer b.allocator.free(sdk_result.stdout);
+        defer b.allocator.free(sdk_result.stderr);
+        if (switch (sdk_result.term) {
+            .exited => |code| code != 0,
+            else => true,
+        }) break :blk null;
+        const trimmed = std.mem.trim(u8, sdk_result.stdout, " \t\r\n");
+        // sdk_result.stdout is released when this block exits. The SDK path is
+        // retained by the build graph and must therefore have build-allocator
+        // lifetime rather than borrowing the subprocess output buffer.
+        break :blk b.allocator.dupe(u8, trimmed) catch break :blk null;
+    };
+    if (sdk_root) |path| {
+        // The SDK's framework stubs reference absolute system libraries such
+        // as /usr/lib/libobjc.A.dylib. Zig must resolve those against the SDK
+        // sysroot as well as search its framework directory.
+        b.sysroot = path;
+        module.addFrameworkPath(.{
+            .cwd_relative = b.fmt("{s}/System/Library/Frameworks", .{path}),
+        });
+    }
+}
+
 pub fn addLibuvSources(
     b: *std.Build,
     exe: *std.Build.Step.Compile,
@@ -730,6 +764,7 @@ pub fn addLibuvSources(
     };
 
     if (target.os.tag == .macos) {
+        addMacOSFrameworkSearchPath(b, exe.root_module, target);
         for (unix_common) |rel| {
             exe.root_module.addCSourceFile(.{
                 .file = b.path(b.fmt("{s}/{s}", .{ root, rel })),

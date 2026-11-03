@@ -12,6 +12,8 @@ import hashlib
 import json
 import math
 import os
+import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -111,6 +113,63 @@ def free_space(root: str) -> int:
     return int(output.splitlines()[1].split()[3])
 
 
+def acquire_cache_locks(environment: dict[str, str]) -> list[int]:
+    identity = environment.get("VJ_ZIG_CACHE_IDENTITY", "")
+    if not re.fullmatch(r".+-[0-9a-f]{20}", identity):
+        return []
+    bases = sorted({Path(value).expanduser().resolve()
+                    for value in (environment.get("VJ_ZIG_LOCAL_CACHE_BASE_DIR"),
+                                  environment.get("VJ_ZIG_GLOBAL_CACHE_BASE_DIR")) if value})
+    descriptors: list[int] = []
+    try:
+        for base in bases:
+            state = base / ".vj-zig-cache-state"
+            state.mkdir(parents=True, exist_ok=True)
+            lock = state / f"{identity}.lock"
+            descriptor = os.open(lock, os.O_CREAT | os.O_RDWR, 0o600)
+            fcntl.flock(descriptor, fcntl.LOCK_SH)
+            descriptors.append(descriptor)
+        return descriptors
+    except BaseException:
+        release_cache_locks(descriptors)
+        raise
+
+
+def release_cache_locks(descriptors: list[int]) -> None:
+    while descriptors:
+        descriptor = descriptors.pop()
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+        finally:
+            os.close(descriptor)
+
+
+def cleanup_ephemeral_cache(environment: dict[str, str]) -> None:
+    if environment.get("VJ_ZIG_CACHE_MODE") != "ephemeral":
+        return
+    raw_root = environment.get("VJ_ZIG_CACHE_TEMP_ROOT")
+    if not raw_root:
+        return
+    try:
+        root = Path(raw_root).expanduser().resolve()
+        temporary_base = Path(environment.get("TMPDIR") or tempfile.gettempdir()).expanduser().resolve()
+    except OSError as error:
+        print(f"with_vj_build_lock.py: cannot resolve ephemeral Zig cache path ({error})", file=sys.stderr)
+        return
+    if (not root.name.startswith("vj-zig-cache.") or temporary_base not in root.parents
+            or root == temporary_base):
+        print("with_vj_build_lock.py: refusing to remove an ephemeral Zig cache outside the designated temp root",
+              file=sys.stderr)
+        return
+    if not root.exists():
+        return
+    try:
+        shutil.rmtree(root)
+    except OSError as error:
+        print(f"with_vj_build_lock.py: could not remove ephemeral Zig cache {root} ({error})",
+              file=sys.stderr)
+
+
 def main() -> int:
     try:
         separator = sys.argv.index("--")
@@ -151,12 +210,15 @@ def main() -> int:
     receipt: OwnershipReceipt = {"schema": "vj-build-process/v1", "root": root,
         "ownerPid": os.getpid(), "parentPid": parent_pid,
         "command": command, "status": "waiting-for-lock"}
+    cache_lock_descriptors: list[int] = []
+    ephemeral_cleanup_safe = True
     if receipt_path is not None:
         try:
             with receipt_path.open("x") as stream:
                 stream.write(json.dumps(receipt, indent=2) + "\n")
         except OSError as error:
             print(f"with_vj_build_lock.py: cannot create fresh ownership receipt ({error})", file=sys.stderr)
+            cleanup_ephemeral_cache(os.environ)
             return 2
     try:
         with lock_path.open("a+") as lock_file:
@@ -174,7 +236,12 @@ def main() -> int:
                 receipt["status"] = "interrupted-before-launch"
                 publish(receipt_path, receipt)
                 return 128 + interrupted
-            auto_prune(root, prune_zig_cache=True)
+            cache_lock_descriptors = acquire_cache_locks(os.environ)
+            prune_status = auto_prune(root, prune_zig_cache=True)
+            if prune_status != 0:
+                receipt["status"] = "zig-cache-hard-limit"
+                publish(receipt_path, receipt)
+                return prune_status
             if interrupted:
                 receipt["status"] = "interrupted-before-launch"
                 publish(receipt_path, receipt)
@@ -215,14 +282,19 @@ def main() -> int:
                         break
                     except subprocess.TimeoutExpired:
                         pass
-                    if free_space(root) < stop_free_kb:
+                    available_kb = free_space(root)
+                    if available_kb < stop_free_kb:
                         result = 75
                         receipt["status"] = "free-space-aborted"
+                        receipt.update(availableFreeKB=available_kb, stopFreeKB=stop_free_kb)
+                        print(f"with_vj_build_lock.py: stopped build: free space {available_kb} KB "
+                              f"below stop watermark {stop_free_kb} KB", file=sys.stderr)
                         break
             finally:
                 try:
                     retire(process)
                 except BaseException as error:
+                    ephemeral_cleanup_safe = False
                     # Even failed group inspection must submit a final kill.
                     try:
                         terminate_group(process.pid, signal.SIGKILL)
@@ -238,6 +310,7 @@ def main() -> int:
                 receipt.update(childExitCode=process.returncode, childReaped=process.poll() is not None,
                                processGroupExited=True)
                 publish(receipt_path, receipt)
+            release_cache_locks(cache_lock_descriptors)
             auto_prune(root, prune_zig_cache=False)
             return result
     except (OSError, ValueError, IndexError, RuntimeError, subprocess.SubprocessError) as error:
@@ -245,14 +318,21 @@ def main() -> int:
         publish(receipt_path, receipt)
         print(f"with_vj_build_lock.py: build ownership failed ({error})", file=sys.stderr)
         return 75
+    finally:
+        release_cache_locks(cache_lock_descriptors)
+        if ephemeral_cleanup_safe:
+            cleanup_ephemeral_cache(os.environ)
+        elif os.environ.get("VJ_ZIG_CACHE_MODE") == "ephemeral":
+            print("with_vj_build_lock.py: preserving ephemeral Zig cache because process retirement is unverified",
+                  file=sys.stderr)
 
 
-def auto_prune(root: str, *, prune_zig_cache: bool) -> None:
+def auto_prune(root: str, *, prune_zig_cache: bool) -> int:
     if os.environ.get("VJ_BUILD_AUTO_PRUNE", "1") == "0":
-        return
+        return 0
     guard = Path(root) / "scripts/maintenance/vj_dev_resource_guard.sh"
     if not guard.is_file():
-        return
+        return 0
     environment = os.environ.copy()
     environment["VJ_DEV_RESOURCE_QUIET"] = "1"
     # A caller such as the release validator may own a temporary artifact
@@ -263,14 +343,12 @@ def auto_prune(root: str, *, prune_zig_cache: bool) -> None:
     environment["VJ_DEV_TMP_MAX_AGE_DAYS"] = (
         "999999" if os.environ.get("VJ_BUILD_PRESERVE_TEMP_ROOTS") == "1" else "-1"
     )
-    # Keep the normal incremental-build path intact. Before a build, the guard
-    # may reset an oversized idle cache; after a build, only short-lived temp
-    # roots are pruned so the cache is not thrown away on every invocation.
-    if prune_zig_cache:
-        environment.setdefault("VJ_DEV_PRUNE_ZIG_CACHE", "1")
-    else:
-        environment["VJ_DEV_PRUNE_ZIG_CACHE"] = "0"
-    subprocess.run(["bash", str(guard), "prune"], cwd=root, env=environment, check=False)
+    environment["VJ_ZIG_CACHE_PHASE"] = "before" if prune_zig_cache else "after"
+    # Retain warm Zig outputs and let the target-aware cache manager reclaim
+    # complete idle identities when its per-architecture budget is exceeded.
+    environment.pop("VJ_DEV_PRUNE_ZIG_CACHE", None)
+    result = subprocess.run(["bash", str(guard), "prune"], cwd=root, env=environment, check=False)
+    return result.returncode
 
 
 if __name__ == "__main__":

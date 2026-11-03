@@ -10,10 +10,11 @@ const is_zig_16 = @hasDecl(std, "Io") and @hasDecl(std.Io, "Dir");
 const Dir = if (is_zig_16) std.Io.Dir else std.fs.Dir;
 const Io = if (is_zig_16) std.Io else void;
 
-fn initLibConfig(b: *std.Build, target: std.Build.ResolvedTarget, lib: *Compile) void {
+fn initLibConfig(b: *std.Build, target: std.Build.ResolvedTarget, lib: *Compile, headers: std.Build.LazyPath) void {
     lib.root_module.link_libc = true;
     lib.lto = null;
-    lib.root_module.addIncludePath(b.path("src/libsodium/include/sodium"));
+    lib.root_module.addIncludePath(headers);
+    lib.root_module.addIncludePath(headers.path(b, "sodium"));
     lib.root_module.addCMacro("_GNU_SOURCE", "1");
     lib.root_module.addCMacro("CONFIGURED", "1");
     lib.root_module.addCMacro("DEV_MODE", "1");
@@ -237,21 +238,19 @@ pub fn build(b: *std.Build) !void {
         try libs.append(heap.page_allocator, shared_lib);
     }
 
-    const prebuilt_version_file_path = "builds/msvc/version.h";
-    const version_file_path = "include/sodium/version.h";
-
-    if (is_zig_16) {
-        try Dir.copyFile(cwd, prebuilt_version_file_path, src_dir, version_file_path, io, .{});
-    } else {
-        try cwd.copyFile(prebuilt_version_file_path, src_dir, version_file_path, .{});
-    }
+    // Generated headers belong to the cache, including when source is read-only.
+    const generated_headers = b.addWriteFiles();
+    const headers = generated_headers.addCopyDirectory(b.path(src_path ++ "/include"), "include", .{
+        .exclude_extensions = &.{"sodium/version.h"},
+    });
+    _ = generated_headers.addCopyFile(b.path("builds/msvc/version.h"), "include/sodium/version.h");
 
     for (libs.items) |lib| {
         b.installArtifact(lib);
-        lib.installHeader(b.path(src_path ++ "/include/sodium.h"), "sodium.h");
-        lib.installHeadersDirectory(b.path(src_path ++ "/include/sodium"), "sodium", .{});
+        lib.installHeader(headers.path(b, "sodium.h"), "sodium.h");
+        lib.installHeadersDirectory(headers.path(b, "sodium"), "sodium", .{});
 
-        initLibConfig(b, target, lib);
+        initLibConfig(b, target, lib, headers);
 
         const flags = &.{
             "-fvisibility=hidden",
@@ -282,7 +281,6 @@ pub fn build(b: *std.Build) !void {
     }
 
     const test_path = "test/default";
-    const out_bin_path = "zig-out/bin";
     const test_dir = if (is_zig_16)
         try cwd.openDir(io, test_path, .{ .iterate = true })
     else if (@hasField(Dir.OpenOptions, "follow_symlinks"))
@@ -290,36 +288,18 @@ pub fn build(b: *std.Build) !void {
     else
         try cwd.openDir(test_path, .{ .iterate = true, .no_follow = true });
 
-    if (is_zig_16) {
-        cwd.createDirPath(io, out_bin_path) catch {};
-    } else {
-        cwd.makePath(out_bin_path) catch {};
-    }
-    const out_bin_dir = if (is_zig_16)
-        try cwd.openDir(io, out_bin_path, .{})
-    else
-        try cwd.openDir(out_bin_path, .{});
-
-    if (is_zig_16) {
-        try Dir.copyFile(test_dir, "run.sh", out_bin_dir, "run.sh", io, .{});
-    } else {
-        try test_dir.copyFile("run.sh", out_bin_dir, "run.sh", .{});
-    }
-
     const allocator = heap.page_allocator;
     var walker = try test_dir.walk(allocator);
 
     const test_step = b.step("test", "Run all libsodium tests");
 
     if (build_tests) {
+        b.getInstallStep().dependOn(&b.addInstallBinFile(b.path(test_path ++ "/run.sh"), "run.sh").step);
         while (if (is_zig_16) try walker.next(io) else try walker.next()) |entry| {
             const name = entry.basename;
             if (mem.endsWith(u8, name, ".exp")) {
-                if (is_zig_16) {
-                    try Dir.copyFile(test_dir, name, out_bin_dir, name, io, .{});
-                } else {
-                    try test_dir.copyFile(name, out_bin_dir, name, .{});
-                }
+                const expected_path = try fmt.allocPrint(allocator, "{s}/{s}", .{ test_path, entry.path });
+                b.getInstallStep().dependOn(&b.addInstallBinFile(b.path(expected_path), name).step);
                 continue;
             }
             if (!mem.endsWith(u8, name, ".c")) {
@@ -336,7 +316,7 @@ pub fn build(b: *std.Build) !void {
                 }),
             });
             exe.root_module.linkLibrary(static_lib);
-            exe.root_module.addIncludePath(b.path("src/libsodium/include"));
+            exe.root_module.addIncludePath(headers);
             exe.root_module.addIncludePath(b.path("test/quirks"));
             const full_path = try fmt.allocPrint(allocator, "{s}/{s}", .{ test_path, entry.path });
             exe.root_module.addCSourceFiles(.{ .files = &.{full_path} });

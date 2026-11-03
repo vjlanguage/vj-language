@@ -1,8 +1,8 @@
 # Makefile for vjlanguage
 # Convenience wrapper around Zig build system
 
-.PHONY: check-cpp20-source-residue check-cpp20-public-api-docs
-.PHONY: vjblog-native-full check-vjblog-split-native check-vjblog-native-artifact-startup check-vjblog-route-boundary-reason check-vjblog-health-typed-status-lowering check-vjblog-taxonomy-typed-row-lowering check-vjblog-nested-json-response-lowering check-vjblog-direct-response-array-lowering check-vj-startup-trace check-vj-portable-module-cache check-vj-component-tiers check-vj-http-representative-contract check-vj-http-async-route-dispatch check-vj-http-async-route-contract check-vj-http-middleware-contract check-vj-http-cutover check-vj-checked-package-invalidation check-vj-package-cycle-rejection
+.PHONY: check-cpp20-source-residue check-cpp20-public-api-docs check-canonical-progress
+.PHONY: vjblog-native-full check-vjblog-split-native check-vjblog-native-artifact-startup check-vjblog-route-boundary-reason check-vjblog-health-typed-status-lowering check-vjblog-taxonomy-typed-row-lowering check-vjblog-nested-json-response-lowering check-vjblog-direct-response-array-lowering check-vj-startup-trace check-vj-native-feedback-trace-budget check-vj-native-feedback-trace-runtime check-vj-tier-accounting check-vj-portable-module-cache check-vj-component-tiers check-vj-http-representative-contract check-vj-http-async-route-dispatch check-vj-http-async-route-contract check-vj-http-middleware-contract check-vj-http-cutover check-vj-checked-package-invalidation check-vj-package-cycle-rejection
 .PHONY: bench-vj-native-tier bench-vj-baseline-tier
 .PHONY: check-vjblog-jwt-http check-vjblog-graceful-shutdown check-vjblog-schema-lifecycle check-vjblog-publish-worker check-vjblog-publish-worker-loop check-vjblog-host-effects check-server-core-dependency-boundary
 
@@ -88,6 +88,11 @@ check-vj-checked-package-invalidation:
 
 check-vj-package-cycle-rejection:
 	@VJ_ARTIFACT_ROOT="$${VJ_ARTIFACT_ROOT:-$$(scripts/lib/artifacts/resolve_root.sh)}" bash scripts/checks/product/check_vj_package_cycle_rejection.sh
+
+# Verify the single, immutable overall-progress contract against the exact
+# target/configuration artifact supplied by VJ_ARTIFACT_ROOT.
+check-canonical-progress:
+	@python3 scripts/checks/product/check_canonical_progress.py "$(VJ_BIN)"
 
 # Cross-platform release builds
 release-all:
@@ -1768,6 +1773,25 @@ check-vjblog-direct-response-array-lowering:
 
 check-vj-startup-trace:
 	@VJ_ARTIFACT_ROOT="$$(scripts/lib/artifacts/resolve_root.sh)" python3 scripts/checks/stages/check_vj_startup_trace.py
+	@root="$$(VJ_ARTIFACT_ROOT="$${VJ_ARTIFACT_ROOT:-$$(scripts/lib/artifacts/resolve_root.sh)}" scripts/lib/artifacts/resolve_root.sh)"; \
+		python3 scripts/checks/product/check_startup_trace_budget.py "$${root}/bin/vj" --duration "$${VJ_STARTUP_TRACE_BUDGET_DURATION:-10}" --max-bytes "$${VJ_STARTUP_TRACE_MAX_BYTES:-65536}"
+
+# The storage check is intentionally named as such: an ordinary producer may
+# not enable the retired native feedback hook.  Runtime coverage has a
+# separate strict target and requires an explicitly supplied instrumented
+# fixture, so an empty event stream can never be reported as runtime coverage.
+check-vj-native-feedback-trace-budget:
+	@root="$$(VJ_ARTIFACT_ROOT="$${VJ_ARTIFACT_ROOT:-$$(scripts/lib/artifacts/resolve_root.sh)}" scripts/lib/artifacts/resolve_root.sh)"; \
+		python3 scripts/checks/product/check_native_feedback_trace_budget.py "$${root}/bin/vj" --max-bytes "$${VJ_NATIVE_FEEDBACK_MAX_BYTES:-16777216}"
+
+check-vj-native-feedback-trace-runtime:
+	@test -n "$${VJ_NATIVE_FEEDBACK_FIXTURE:-}" || (echo 'VJ_NATIVE_FEEDBACK_FIXTURE is required for strict runtime feedback coverage' >&2; exit 2)
+	@root="$$(VJ_ARTIFACT_ROOT="$${VJ_ARTIFACT_ROOT:-$$(scripts/lib/artifacts/resolve_root.sh)}" scripts/lib/artifacts/resolve_root.sh)"; \
+		python3 scripts/checks/product/check_native_feedback_trace_budget.py "$${root}/bin/vj" --fixture "$${VJ_NATIVE_FEEDBACK_FIXTURE}" --max-bytes "$${VJ_NATIVE_FEEDBACK_MAX_BYTES:-16777216}" --require-runtime-events
+
+check-vj-tier-accounting:
+	@test -n "$${VJ_TIER_EVIDENCE:-}" || (echo 'VJ_TIER_EVIDENCE is required; pass the exact source/program/AOT evidence directory' >&2; exit 2)
+	@python3 scripts/checks/product/check_vj_tier_coverage.py "$${VJ_TIER_EVIDENCE}"
 
 check-vj-portable-module-cache:
 	@VJ_ARTIFACT_ROOT="$${VJ_ARTIFACT_ROOT:-$$(VJ_ARTIFACT_CONFIGURATION=ReleaseFast scripts/lib/artifacts/resolve_root.sh)}" python3 scripts/checks/stages/check_vj_portable_module_cache.py
@@ -1776,7 +1800,7 @@ check-vj-component-tiers:
 	@$(VJ_BUILD) test-component-product
 
 bench-vj-native-tier:
-	@VJ_ARTIFACT_ROOT="$$(scripts/lib/artifacts/resolve_root.sh)" python3 scripts/benchmarks/bench_vj_native_tier.py --iterations $(or $(BENCH_ITERATIONS),3)
+	@VJ_ARTIFACT_ROOT="$$(scripts/lib/artifacts/resolve_root.sh)" python3 scripts/benchmarks/bench_vj_native_tier.py --vj-only --iterations $(or $(BENCH_ITERATIONS),3)
 
 bench-vj-baseline-tier:
 	@VJ_ARTIFACT_ROOT="$$(VJ_ARTIFACT_CONFIGURATION=ReleaseFast scripts/lib/artifacts/resolve_root.sh)" python3 scripts/benchmarks/bench_vj_baseline_tier.py --iterations $(or $(BENCH_ITERATIONS),9)

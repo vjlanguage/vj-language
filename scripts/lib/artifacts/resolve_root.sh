@@ -6,22 +6,9 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 artifact_configuration="${VJ_ARTIFACT_CONFIGURATION:-}"
 
-if [[ -n "${VJ_ARTIFACT_ROOT:-}" ]]; then
-    case "$VJ_ARTIFACT_ROOT" in
-        */zig-out/targets/*/*) ;;
-        *)
-            echo "VJ_ARTIFACT_ROOT is not a canonical target/configuration namespace: $VJ_ARTIFACT_ROOT" >&2
-            exit 1
-            ;;
-    esac
-    if [[ ! -x "$VJ_ARTIFACT_ROOT/bin/vj" ]]; then
-        echo "VJ artifact is missing: $VJ_ARTIFACT_ROOT/bin/vj" >&2
-        exit 1
-    fi
-    printf '%s\n' "$VJ_ARTIFACT_ROOT"
-    exit 0
-fi
-
+# Runtime artifact selection is host-ISA specific.  Cross-target builds may
+# produce other namespaces, but a normal runtime/benchmark command must never
+# consume them implicitly or through an explicit path typo.
 host_target_prefix=""
 case "$(uname -s):$(uname -m)" in
     Darwin:arm64|Darwin:aarch64)
@@ -41,6 +28,28 @@ case "$(uname -s):$(uname -m)" in
         exit 1
         ;;
 esac
+
+if [[ -n "${VJ_ARTIFACT_ROOT:-}" ]]; then
+    case "$VJ_ARTIFACT_ROOT" in
+        */zig-out/targets/*/*) ;;
+        *)
+            echo "VJ_ARTIFACT_ROOT is not a canonical target/configuration namespace: $VJ_ARTIFACT_ROOT" >&2
+            exit 1
+            ;;
+    esac
+    explicit_target_namespace="${VJ_ARTIFACT_ROOT%/*}"
+    explicit_target_name="${explicit_target_namespace##*/}"
+    if [[ "$explicit_target_name" != "$host_target_prefix"* ]]; then
+        echo "VJ_ARTIFACT_ROOT target is not isolated to the host ISA/OS ($host_target_prefix): $VJ_ARTIFACT_ROOT" >&2
+        exit 1
+    fi
+    if [[ ! -x "$VJ_ARTIFACT_ROOT/bin/vj" ]]; then
+        echo "VJ artifact is missing: $VJ_ARTIFACT_ROOT/bin/vj" >&2
+        exit 1
+    fi
+    printf '%s\n' "$VJ_ARTIFACT_ROOT"
+    exit 0
+fi
 
 roots=()
 while IFS= read -r binary; do

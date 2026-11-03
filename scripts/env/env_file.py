@@ -1,5 +1,7 @@
 """Portable .env defaults shared with the VJ startup loader."""
 
+from __future__ import annotations
+
 from pathlib import Path
 import os
 import re
@@ -93,3 +95,17 @@ def load_env(path: Path | str = ".env", *, required: bool = False,
     target = os.environ if environment is None else environment
     for key, value in values.items():
         target.setdefault(key, value)
+
+
+def lookup_env(name: str, *, environment: MutableMapping[str, str] | None = None) -> str | None:
+    """Return a configured value or None when absent; an empty value is present."""
+    target = os.environ if environment is None else environment
+    return target.get(name) if name in target else None
+
+
+def require_env(name: str, *, environment: MutableMapping[str, str] | None = None) -> str:
+    """Return a present value or raise the shared missing-variable diagnostic."""
+    value = lookup_env(name, environment=environment)
+    if value is None:
+        raise ValueError(f"required environment variable is not set: {name}")
+    return value

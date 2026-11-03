@@ -211,6 +211,8 @@ pub const DirectCodeOwnerBuild = struct {
     owner_archive: std.Build.LazyPath,
     assembler_archive: std.Build.LazyPath,
     component_archive: std.Build.LazyPath,
+    code_memory_test_step: *std.Build.Step,
+    code_memory_test_executable: []const u8,
 };
 pub fn buildCppDirectCodeOwner(
     b: *std.Build,
@@ -222,7 +224,14 @@ pub fn buildCppDirectCodeOwner(
         @panic("direct C++ code memory is currently qualified only on macOS and Linux");
     if (sanitizers.len != 0)
         @panic("direct C++ product sanitizer runtime qualification is pending");
-    const directory = b.pathJoin(&.{ b.install_prefix, "deps", "cpp-direct-code" });
+    // Keep CMake state target-local. Reusing one directory across macOS and
+    // Linux leaves host-only flags such as `-arch arm64` in CMakeCache.txt and
+    // can silently invalidate a cross-target direct owner.
+    const directory_name = b.fmt("cpp-direct-code-{s}-{s}", .{
+        @tagName(target.os.tag),
+        @tagName(target.cpu.arch),
+    });
+    const directory = b.pathJoin(&.{ b.install_prefix, "deps", directory_name });
     const configure = b.addSystemCommand(&.{ "cmake", "-G", "Unix Makefiles", "-S" });
     configure.addDirectoryArg(b.path("engine/cpp/direct-code"));
     // Resolve the compiler through PATH so Linux LLVM installations that only
@@ -230,11 +239,41 @@ pub fn buildCppDirectCodeOwner(
     // target-toolchain wrapper may override this for cross builds so the
     // direct owner and the Zig product use the same libc/sysroot.
     const cxx_compiler = b.graph.environ_map.get("VJ_DIRECT_CXX_COMPILER") orelse "clang++";
-    const cxx_flags = if (target.os.tag == .linux)
+    // Make's dependency files compare timestamps, which is insufficient when
+    // an immutable source snapshot replaces another at the same mount path.
+    // Bind the direct-code compiler command to its actual source/include
+    // namespaces before allowing CMake to reuse objects. Do not include the
+    // broader engine/cpp tree: tests are compiled by their own Zig targets and
+    // must not invalidate every AsmJit object through CXX_FLAGS.
+    const inputs = std.process.run(b.allocator, b.graph.io, .{
+        .argv = &.{ "python3", "scripts/build/tooling/cpp_header_inputs.py", "include", "engine/cpp/include", "engine/cpp/src", "engine/include", "src/vendor/utf8proc", "third_party/vendor/asmjit" },
+    }) catch @panic("direct-code input fingerprint acquisition failed");
+    defer b.allocator.free(inputs.stdout);
+    defer b.allocator.free(inputs.stderr);
+    if (switch (inputs.term) {
+        .exited => |code| code != 0,
+        else => true,
+    }) {
+        std.debug.print("direct-code input fingerprint: {s}\n", .{inputs.stderr});
+        @panic("direct-code input fingerprint is unavailable");
+    }
+    const identity = std.mem.trim(u8, inputs.stdout, " \t\r\n");
+    if (identity.len != 129 or identity[64] != ' ' or
+        std.mem.indexOfNone(u8, identity[0..64], "0123456789abcdef") != null or
+        std.mem.indexOfNone(u8, identity[65..129], "0123456789abcdef") != null)
+        @panic("direct-code input fingerprint is malformed");
+    const base_cxx_flags = if (target.os.tag == .linux)
         "-stdlib=libc++ -D_LIBCPP_ABI_VERSION=1 -D__GLIBC_USE_ISOC23=0"
     else
         "-stdlib=libc++ -D_LIBCPP_ABI_VERSION=1";
+    const cxx_flags = b.fmt("{s} -DVJ_DIRECT_INPUT_C0=0x{s} -DVJ_DIRECT_INPUT_C1=0x{s} -DVJ_DIRECT_INPUT_C2=0x{s} -DVJ_DIRECT_INPUT_C3=0x{s} -DVJ_DIRECT_INPUT_N0=0x{s} -DVJ_DIRECT_INPUT_N1=0x{s} -DVJ_DIRECT_INPUT_N2=0x{s} -DVJ_DIRECT_INPUT_N3=0x{s}", .{ base_cxx_flags, identity[0..16], identity[16..32], identity[32..48], identity[48..64], identity[65..81], identity[81..97], identity[97..113], identity[113..129] });
     configure.addArgs(&.{ "-B", directory, b.fmt("-DCMAKE_CXX_COMPILER={s}", .{cxx_compiler}), b.fmt("-DCMAKE_CXX_FLAGS={s}", .{cxx_flags}) });
+    if (b.graph.environ_map.get("VJ_DIRECT_AR")) |ar| {
+        configure.addArg(b.fmt("-DCMAKE_AR={s}", .{ar}));
+    }
+    if (b.graph.environ_map.get("VJ_DIRECT_RANLIB")) |ranlib| {
+        configure.addArg(b.fmt("-DCMAKE_RANLIB={s}", .{ranlib}));
+    }
     configure.addArg(b.fmt("-DCMAKE_BUILD_TYPE={s}", .{switch (optimize) {
         .Debug => "Debug",
         .ReleaseFast => "Release",
@@ -247,13 +286,28 @@ pub fn buildCppDirectCodeOwner(
         configure.addArg(b.fmt("-DCMAKE_OSX_ARCHITECTURES={s}", .{if (target.cpu.arch == .aarch64) "arm64" else "x86_64"}));
         const min = target.os.version_range.semver.min;
         configure.addArg(b.fmt("-DCMAKE_OSX_DEPLOYMENT_TARGET={d}.{d}.{d}", .{ min.major, min.minor, min.patch }));
+    } else if (target.os.tag == .linux) {
+        // Bind emitter selection to this target, independently of the host.
+        // Clear host-only settings even when reconfiguring a target-local cache.
+        configure.addArg("-DCMAKE_SYSTEM_NAME=Linux");
+        configure.addArg(b.fmt("-DCMAKE_SYSTEM_PROCESSOR={s}", .{switch (target.cpu.arch) {
+            .aarch64 => "aarch64",
+            .x86_64 => "x86_64",
+            else => @panic("direct C++ code owner requires aarch64 or x86_64"),
+        }}));
+        configure.addArg("-DCMAKE_OSX_ARCHITECTURES=");
+        configure.addArg("-DCMAKE_OSX_SYSROOT=");
     }
     const compile = b.addSystemCommand(&.{ "cmake", "--build", directory, "--parallel", "1", "--target", "vj_cpp_direct_code_memory", "vj_cpp_component_code" });
     compile.step.dependOn(&configure.step);
+    const compile_test = b.addSystemCommand(&.{ "cmake", "--build", directory, "--parallel", "1", "--target", "vj_cpp_direct_code_memory_test" });
+    compile_test.step.dependOn(&compile.step);
     return .{
         .step = &compile.step,
         .owner_archive = .{ .cwd_relative = b.pathJoin(&.{ directory, "libvj_cpp_direct_code_memory.a" }) },
         .assembler_archive = .{ .cwd_relative = b.pathJoin(&.{ directory, "asmjit", "libasmjit.a" }) },
         .component_archive = .{ .cwd_relative = b.pathJoin(&.{ directory, "libvj_cpp_component_code.a" }) },
+        .code_memory_test_step = &compile_test.step,
+        .code_memory_test_executable = b.pathJoin(&.{ directory, "vj_cpp_direct_code_memory_test" }),
     };
 }

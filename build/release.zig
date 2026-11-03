@@ -82,8 +82,6 @@ pub fn addSteps(context: *const Context) void {
         }
     } else {
         inline for (cross_targets) |ct| {
-            const host_matches = context.base.target.result.cpu.arch == ct.arch and
-                context.base.target.result.os.tag == ct.os;
             const same_host_os_family = context.base.target.result.os.tag == ct.os;
             const candidate_target_enabled = same_host_os_family and
                 !(ct.os == .macos and ct.arch == .x86_64);
@@ -97,12 +95,29 @@ pub fn addSteps(context: *const Context) void {
                 "build",
                 "-Doptimize=ReleaseFast",
             });
+            // Keep release ABI and OS version pinned to the declared matrix
+            // triple, even when the build host has the same ISA and OS. Letting
+            // Zig infer a native target makes glibc/kernel requirements depend
+            // on the builder image and changes the artifact identity.
+            release_cmd.addArg(b.fmt("-Dtarget={s}", .{ct.triple}));
             release_cmd.addArg(b.fmt("-Drelease_subpath={s}", .{ct.name}));
-            if (!host_matches or ct.os == .macos) {
-                release_cmd.addArg(b.fmt("-Dtarget={s}", .{ct.triple}));
-            }
             release_cmd.addArg("install-vj-release");
             release_cmd.setCwd(b.path("."));
+            // Nested target builds must not inherit the outer build's Zig
+            // caches. The per-release target name includes both ISA and OS;
+            // Zig still keys entries within these roots by the full options.
+            const local_cache_base = b.graph.environ_map.get("VJ_ZIG_LOCAL_CACHE_BASE_DIR") orelse
+                (b.build_root.path orelse ".");
+            const global_cache_base = b.graph.environ_map.get("VJ_ZIG_GLOBAL_CACHE_BASE_DIR") orelse
+                (b.graph.global_cache_root.path orelse ".");
+            const release_local_cache = b.pathJoin(&.{
+                local_cache_base, "targets", "release", ct.name,
+            });
+            const release_global_cache = b.pathJoin(&.{
+                global_cache_base, "targets", "release", ct.name,
+            });
+            release_cmd.setEnvironmentVariable("ZIG_LOCAL_CACHE_DIR", release_local_cache);
+            release_cmd.setEnvironmentVariable("ZIG_GLOBAL_CACHE_DIR", release_global_cache);
 
             const target_step = b.step(
                 "release-" ++ ct.name,

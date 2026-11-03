@@ -39,9 +39,7 @@ pub fn build(b: *std.Build) void {
             if (dependency == &child.step) linked = true;
         }
         if (!linked) @panic("release-all dropped target");
-        const explicit_target = target.result.cpu.arch != ct.arch or
-            target.result.os.tag != ct.os or ct.os == .macos;
-        if (explicit_target) requireExactlyOne(child, b.fmt("-Dtarget={s}", .{ct.triple}));
+        requireExactlyOne(child, b.fmt("-Dtarget={s}", .{ct.triple}));
         // The exact Zig-generated argv also contains toolchain-owned arguments
         // that vary across Zig releases. Required product-owned arguments above
         // are the stable contract; retired strategy selectors must not return.
