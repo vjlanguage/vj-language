@@ -1,0 +1,24 @@
+func preserve<T>(value: Task<T>) -> Task<T> { return value }
+func forward<T>(value: Task<T>) -> Task<T> { return preserve(value) }
+
+async func integerResult() -> int { return 41 }
+async func stringResult() -> string { return "retained" }
+async func voidResult() -> void { return }
+
+async func main() -> int {
+    let integerTask = integerResult()
+    let integerAlias = forward(integerTask)
+    let explicitAlias = preserve<int>(integerTask)
+    let stringTask = stringResult()
+    let stringAlias = forward(stringTask)
+    let voidTask = forward(voidResult())
+    let firstInteger = await integerTask
+    let secondInteger = await integerAlias
+    let explicitInteger = await explicitAlias
+    let firstString = await stringTask
+    let secondString = await stringAlias
+    if firstInteger != 41 || secondInteger != 41 || explicitInteger != 41 { return 1 }
+    if firstString != "retained" || secondString != "retained" { return 2 }
+    await voidTask
+    return 0
+}

@@ -1,8 +1,12 @@
 """Acceptance must reject plausible-looking but invalid HTTP responses."""
+import hashlib
 import importlib.util
 from pathlib import Path
 import sys
+import tempfile
+import subprocess
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location(
@@ -14,6 +18,33 @@ SPEC.loader.exec_module(MODULE)
 
 
 class ResponseOracleTests(unittest.TestCase):
+    def test_process_receipt_failure_retires_real_child_and_closes_streams(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            launched=[]
+            real_popen=subprocess.Popen
+            real_write=MODULE.write_json
+            def start(*args,**kwargs):
+                child=real_popen(*args,**kwargs)
+                if args[0][:2]==[sys.executable,'-c']:
+                    launched.append((child,kwargs['stdout'],kwargs['stderr']))
+                return child
+            def fail_receipt(path,value):
+                if path.name=='command.json':raise OSError('injected receipt publication failure')
+                real_write(path,value)
+            with patch.object(MODULE.subprocess,'Popen',side_effect=start),patch.object(MODULE,'write_json',side_effect=fail_receipt):
+                with self.assertRaisesRegex(OSError,'publication failure'):
+                    MODULE.Process(Path(temporary)/'process',[sys.executable,'-c','import time;time.sleep(60)'],{})
+            self.assertEqual(len(launched),1)
+            child,stdout,stderr=launched[0]
+            try:
+                self.assertIsNotNone(child.poll())
+                self.assertFalse(MODULE._group_owner.group_alive(child.pid,1))
+                self.assertTrue(stdout.closed)
+                self.assertTrue(stderr.closed)
+            finally:
+                if child.poll()is None:MODULE._group_owner.retire(child)
+                stdout.close();stderr.close()
+
     def response(self, *, status=200, body=b'{"ok":true}', headers=None):
         return MODULE.Response("probe", status, headers if headers is not None else [
             ("Content-Type", "application/json; charset=utf-8")
@@ -94,19 +125,49 @@ class ResponseOracleTests(unittest.TestCase):
                                          required_headers={"x-request-id": "right"})
             self.assertFalse(response.validated)
 
+    def test_readiness_probes_do_not_shift_business_request_ids(self):
+        process = type("ProcessStub", (), {"process": type("ChildStub", (), {
+            "poll": lambda self: None
+        })()})()
+        client = MODULE.Client(process, 12345, blog=False)
+        seen = []
+
+        def record(label, method, path, status, oracle, *, responses, **_kwargs):
+            seen.append(label)
+            if label == "readiness-0000":
+                raise OSError("listener is not ready yet")
+            response = self.response()
+            response.validated = True
+            responses.append(response)
+            return None
+
+        with patch.object(client, "_expect_label", side_effect=record):
+            client.ready(lambda _: True)
+            client.expect("GET", "/business", 200, lambda _: True)
+
+        self.assertEqual(seen, ["readiness-0000", "readiness-0001", "request-0000"])
+        self.assertEqual(client.readiness_attempts, 2)
+        self.assertEqual(len(client.readiness_responses), 1)
+        self.assertEqual(client.attempts, 1)
+        self.assertEqual(len(client.responses), 1)
+        self.assertEqual(client.validated_response_count(), 2)
+
 
 class TierProfileOracleTests(unittest.TestCase):
     def setUp(self):
         self.profile = {
-            "schema": "vj-component-cost/v5", "processId": 123, "borrowedCountersOverlapRootedBudget": True,
+            "schema": "vj-component-cost/v9", "processId": 123, "borrowedCountersOverlapRootedBudget": True,
+            "inlineHostEffects": {"byIdentity": {}},
             "performanceScoresExcluded": True, "entryFunction": 0,
-            "execution": {"checkedInstructions": 9, "nativeRuns": 2,
+            "execution": {"checkedAttempts": 1, "checkedInstructions": 9, "nativeRuns": 2,
                           "nativeInstructions": 30, "nativeTraceCompletedInstructions": 5,
                           "nativeDirectCalls": 3, "nativeDirectCompletions": 1,
                           "nativeDirectFallbacks": 1, "nativeIndirectFallbacks": 2,
                           "nativeHandoffs": 4,
                           "rootedNativeEntryAttempts": {"baseline": 1, "jit": 1, "optimized": 0},
+                          "checkedAttemptsByFunction": {"0": 1},
                           "checkedInstructionsByFunction": {"0": 9},
+                          "checkedInstructionOpcodes": {"1": 9},
                           "nativeRunsByFunction": {"0": 2},
                           "nativeInstructionsByFunction": {"0": 30}},
             "functions": [{"id": 0, "nameHex": "main".encode().hex(),
@@ -118,6 +179,14 @@ class TierProfileOracleTests(unittest.TestCase):
 
     def verify(self):
         return MODULE.verify_tier_profile(self.profile, 123)
+
+    def test_dispatch_and_budget_counters_do_not_claim_completed_instructions(self):
+        tiers = self.verify()["tiers"]
+        for tier in ("typedSlot", "baseline", "jit", "optimized"):
+            self.assertIsNone(tiers[tier]["completedInstructions"])
+        for tier in ("baseline", "jit", "optimized"):
+            self.assertIsNone(tiers["borrowed"]["catalogs"][tier]["completedInstructions"])
+        self.assertEqual(tiers["trace"]["completedInstructions"], 5)
 
     def test_borrowed_work_is_a_separate_overlapping_target_view(self):
         self.profile["functions"].append({"id": 1, "nameHex": "helper".encode().hex(),
@@ -153,6 +222,51 @@ class TierProfileOracleTests(unittest.TestCase):
         for tier in ["baseline", "jit", "optimized", "trace"]:
             self.assertEqual(observation["tiers"][tier]["status"], "not-observed")
 
+    def test_process_trace_totals_include_unattributed_events(self):
+        self.profile["execution"].update(nativeTraceAttempts=3, nativeTraceExits=2,
+                                         nativeTraceCompletedInstructions=9)
+        self.profile["execution"]["rootedNativeEntryAttempts"].update(baseline=2, jit=2)
+        self.profile["functions"][0].update(nativeTraceAttempts=1,
+                                             nativeTraceInstructions=5,
+                                             nativeTraceExits=1,
+                                             rootedTierAttempts=[2, 2, 0])
+        self.profile["functions"].append({"id": 1, "nameHex": "68656c706572",
+            "rootedTierAttempts": [0, 0, 0], "rootedTierInstructions": [0, 0, 0],
+            "borrowedTierAttempts": [0, 0, 0], "borrowedTierInstructions": [0, 0, 0],
+            "nativeTraceAttempts": 0, "nativeTraceInstructions": 0})
+        observation = self.verify()
+        self.assertEqual(observation["tiers"]["trace"], {
+            "attempts": 3, "exits": 2, "instructions": 9,
+            "completedInstructions": 9, "status": "observed"})
+
+    def test_function_trace_attribution_cannot_exceed_process_totals(self):
+        self.profile["execution"].update(nativeTraceAttempts=0, nativeTraceExits=0,
+                                         nativeTraceCompletedInstructions=0)
+        with self.assertRaisesRegex(MODULE.CheckFailure, "attempts exceed process total"):
+            self.verify()
+        self.profile["execution"].update(nativeTraceAttempts=1, nativeTraceExits=0,
+                                         nativeTraceCompletedInstructions=5)
+        self.profile["functions"][0].update(nativeTraceExits=1)
+        with self.assertRaisesRegex(MODULE.CheckFailure, "exits exceed process total"):
+            self.verify()
+
+    def test_trace_entries_are_independent_of_non_trace_native_entries(self):
+        self.profile["execution"].update(
+            nativeTraceAttempts=3, nativeTraceExits=3,
+            nativeTraceCompletedInstructions=9,
+            rootedNativeEntryAttempts={"baseline": 0, "jit": 0, "optimized": 0})
+        self.profile["functions"][0].update(
+            rootedTierAttempts=[0, 0, 0], rootedTierInstructions=[0, 0, 0],
+            nativeTraceAttempts=3, nativeTraceInstructions=9,
+            nativeTraceExits=3)
+        self.assertEqual(self.verify()["tiers"]["trace"]["attempts"], 3)
+
+    def test_process_trace_instructions_cannot_exceed_native_work(self):
+        self.profile["execution"]["nativeInstructions"] = 4
+        self.profile["execution"]["nativeInstructionsByFunction"] = {"0": 4}
+        with self.assertRaisesRegex(MODULE.CheckFailure, "trace instructions exceed actual native work"):
+            self.verify()
+
     def test_boundary_accounting_keeps_fallback_and_deoptimization_unknown(self):
         observation = self.verify()
         accounting = observation["tiers"]["accounting"]
@@ -164,7 +278,7 @@ class TierProfileOracleTests(unittest.TestCase):
         with self.assertRaises(MODULE.CheckFailure):
             self.verify()
 
-    def test_legacy_v5_profile_defaults_new_boundary_counters_to_zero(self):
+    def test_optional_boundary_counters_default_to_zero(self):
         for key in ("nativeDirectCalls", "nativeDirectCompletions",
                     "nativeDirectFallbacks", "nativeIndirectFallbacks",
                     "nativeHandoffs"):
@@ -179,14 +293,52 @@ class TierProfileOracleTests(unittest.TestCase):
         with self.assertRaises(MODULE.CheckFailure):
             self.verify()
 
-    def test_trace_attempts_cannot_exceed_native_entries(self):
-        self.profile["functions"][0]["nativeTraceAttempts"] = 3
-        with self.assertRaises(MODULE.CheckFailure):
-            self.verify()
+    def test_function_trace_entries_do_not_need_a_non_trace_entry(self):
+        self.profile["execution"].update(
+            nativeTraceAttempts=3, nativeTraceExits=3,
+            nativeTraceCompletedInstructions=9,
+            rootedNativeEntryAttempts={"baseline": 0, "jit": 0, "optimized": 0})
+        self.profile["functions"][0].update(
+            rootedTierAttempts=[0, 0, 0], rootedTierInstructions=[0, 0, 0],
+            nativeTraceAttempts=3, nativeTraceInstructions=9,
+            nativeTraceExits=3)
+        self.assertEqual(self.verify()["functions"][0]["nativeTraceAttempts"], 3)
+
+    def test_v21_requires_a_well_formed_borrowed_leaf_map_counter(self):
+        self.profile["schema"] = "vj-component-cost/v21"
+        self.profile.update(functionExclusiveTimingMode="phase-scope-flat",
+                            phases={"dispatch": {"cpuNs": 0}},
+                            nativeCallChildByFunction={})
+        self.profile["functions"][0]["attributedExclusiveCpuNs"] = 0
+        self.profile["execution"].update(
+            nativeCallFrameTraversalCpuNs=0,
+            nativeCallFrameStoragePushCpuNs=0,
+            nativeCallFrameRecordCpuNs=0,
+            nativeParameterPreflightCpuNs=0,
+            nativeCallStoragePushAttempts=0,
+            nativeCallStoragePushReuses=0,
+            nativeCallStoragePushSegmentGrowths=0,
+            nativeCallStoragePushRecordGrowths=0,
+            nativeCallStoragePushOverflows=0,
+            nativeCallStoragePushRejections=0,
+            nativeParameterOwnerSetupCpuNs=0,
+            nativeParameterInitializedCheckCpuNs=0,
+            nativeParameterStagingCpuNs=0,
+            nativeParameterPublicationCpuNs=0,
+            nativeParameterBorrowedLeafMapValues=2,
+        )
+        self.assertEqual(self.verify()["functions"][0]["id"], 0)
+
+        for invalid in [None, True, -1, "2"]:
+            with self.subTest(invalid=invalid):
+                self.profile["execution"]["nativeParameterBorrowedLeafMapValues"] = invalid
+                with self.assertRaisesRegex(MODULE.CheckFailure,
+                                            "malformed v21 borrowed leaf-map counter"):
+                    self.verify()
 
     def test_wrong_process_schema_and_performance_claim_reject(self):
         for key, value in [("processId", 124), ("processId", True),
-                           ("schema", "vj-component-cost/v3"),
+                           ("schema", "vj-component-cost/v5"),
                            ("performanceScoresExcluded", False), ("entryFunction", 1)]:
             with self.subTest(key=key, value=value):
                 previous = self.profile[key]
@@ -217,7 +369,7 @@ class TierProfileOracleTests(unittest.TestCase):
                     lambda p: p["functions"][0].update(nativeTraceInstructions=-1),
                     lambda p: p["execution"].update(nativeInstructions=31),
                     lambda p: p["execution"].update(checkedInstructions=9.0),
-                    lambda p: p["execution"].update(nativeTraceCompletedInstructions=6),
+                    lambda p: p["execution"].update(nativeTraceCompletedInstructions=4),
                     lambda p: p["execution"].update(nativeInstructions=1 << 64),
                     lambda p: p["execution"]["rootedNativeEntryAttempts"].update(jit=2)]
         for modify in variants:
@@ -251,6 +403,101 @@ class TierProfileOracleTests(unittest.TestCase):
             (directory / "trace.jsonl").write_text("".join(json.dumps(event) + "\n" for event in trace))
             with self.assertRaises(MODULE.CheckFailure):
                 MODULE.verify_lane_trace(directory, "source", diagnostic_tiers=True)
+
+
+class InputArchiveTests(unittest.TestCase):
+    def test_compressed_snapshot_preserves_and_authenticates_each_input(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source.vj"
+            payload = (b"stable checked source input\n" * 4096)
+            source.write_bytes(payload)
+            evidence = root / "evidence"
+            evidence.mkdir()
+            result = MODULE.archive_inputs(evidence, {
+                str(source): hashlib.sha256(payload).hexdigest()
+            })
+
+            archive = evidence / "inputs.tar.gz"
+            with MODULE.tarfile.open(archive, "r:gz") as snapshot:
+                member = snapshot.getmember(str(source).lstrip("/"))
+                restored = snapshot.extractfile(member).read()
+            self.assertEqual(restored, payload)
+            self.assertEqual(result["entries"], 1)
+            self.assertEqual(result["sha256"], MODULE.digest(archive))
+            self.assertEqual(result["expandedBytes"], len(payload))
+            self.assertEqual(result["savedBytes"], len(payload) - archive.stat().st_size)
+            self.assertLess(result["ratio"], 1)
+            self.assertLess(result["bytes"], len(payload))
+            self.assertEqual(source.read_bytes(), payload)
+            manifest = MODULE.strict_json((evidence / "input-archive.json").read_bytes())
+            self.assertEqual(manifest["byteVerification"], "passed")
+
+    def test_snapshot_rejects_changed_source_without_leaving_partial_archive(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source.vj"
+            source.write_bytes(b"changed")
+            evidence = root / "evidence"
+            evidence.mkdir()
+            with self.assertRaises(MODULE.CheckFailure):
+                MODULE.archive_inputs(evidence, {str(source): hashlib.sha256(b"original").hexdigest()})
+            self.assertFalse((evidence / "inputs.tar.gz").exists())
+            self.assertFalse((evidence / ".inputs.tar.gz.tmp").exists())
+
+
+class ProcessDiagnosticModeTests(unittest.TestCase):
+    def test_explicit_stdlib_path_reaches_product_process(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            with patch.dict(MODULE.os.environ, {"VJ_STDLIB_PATH": "/fixture/stdlib"}), \
+                 patch.object(MODULE.subprocess, "Popen") as popen:
+                popen.return_value.pid = 123
+                process = MODULE.Process(Path(temporary) / "stdlib", ["vj", "run", "app.vj"], {})
+                try:
+                    self.assertEqual(process.environment["VJ_STDLIB_PATH"], "/fixture/stdlib")
+                    popen.assert_called_once()
+                finally:
+                    process.stdout.close()
+                    process.stderr.close()
+
+    def test_function_timing_selects_unsampled_profile_without_changing_runtime_mode(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            with patch.object(MODULE.subprocess, "Popen") as popen:
+                popen.return_value.pid = 123
+                profile = MODULE.Process(Path(temporary) / "profile", ["vj", "run", "app.vj"], {},
+                                         diagnostic_tiers=True, function_timing=True)
+                try:
+                    self.assertIn("VJ_COMPONENT_COST_PROFILE_FILE", profile.environment)
+                    self.assertNotIn("VJ_COMPONENT_COST_SAMPLE_PERIOD", profile.environment)
+                    self.assertNotIn("VJ_VM_BASELINE_TIER", profile.environment)
+                    popen.assert_called_once()
+                finally:
+                    profile.stdout.close()
+                    profile.stderr.close()
+
+
+class PackageRootTests(unittest.TestCase):
+    def test_accepts_complete_frozen_application_root(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for relative in (
+                "vj.json",
+                "benchmarks/http/vjExpressBenchmarkServer.vj",
+                "vjblog/migrate.vj",
+                "vjblog/api.vj",
+                "vjblog/worker.vj",
+            ):
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("fixture", encoding="utf-8")
+            self.assertEqual(MODULE.validate_package_root(root), root.resolve())
+
+    def test_rejects_incomplete_root_and_names_missing_package_file(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "vj.json").write_text("{}", encoding="utf-8")
+            with self.assertRaisesRegex(MODULE.CheckFailure, "vjblog/api.vj"):
+                MODULE.validate_package_root(root)
 
 
 if __name__ == "__main__":

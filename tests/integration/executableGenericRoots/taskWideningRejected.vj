@@ -1,0 +1,7 @@
+func preserve<T>(value: Task<T>) -> Task<T> { return value }
+async func integerResult() -> int { return 41 }
+func invalid() { let task = preserve<float>(integerResult()) }
+func main() -> int {
+    assert(false, "INVALID_TASK_MAIN_EXECUTED")
+    return 0
+}

@@ -1,0 +1,14 @@
+func scalarLeaf() -> int {
+    return 42
+}
+
+func main() -> int {
+    mut result = 0
+    for i in 0..120000 {
+        result = scalarLeaf()
+    }
+    if result == 42 {
+        return 0
+    }
+    return 1
+}

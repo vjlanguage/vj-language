@@ -37,6 +37,7 @@ class BlogOracleTests(unittest.TestCase):
         root = Path(self.temp.name); (root / "data").mkdir(); (root / "media/uploads").mkdir(parents=True)
         self.flow = oracle.Flow.__new__(oracle.Flow)
         self.flow.owner = "vj"
+        self.flow.request_input_store = None
         self.flow.runtime = root; self.flow.database = root / "data/vjblog.db"
         self.flow.started = time.time() - 1; self.flow.values = {}; self.flow.jtis = set(); self.flow.access_tokens = set()
         self.flow.fixed_times = {oracle.SEED, "", None}; self.flow.refresh = {}; self.flow.families = {}; self.flow.media = {}
@@ -111,6 +112,50 @@ class BlogOracleTests(unittest.TestCase):
         self.assertTrue(retained.is_relative_to(self.flow.directory.parent))
         self.assertEqual(retained.read_bytes(), body)
         self.assertEqual(record["inputSha256"], hashlib.sha256(body).hexdigest())
+
+    def test_shared_large_witness_preserves_paths_bytes_and_transport(self):
+        body = b"x" * (2 * 1024 * 1024 + 1)
+        self.flow.port = 1234
+        self.flow.request_input_store = self.flow.runtime / "shared-inputs"
+        retained = []
+        with patch.object(oracle, "response", side_effect=RuntimeError("transport probe")) as send:
+            for lane in ("source", "program", "aot"):
+                self.flow.directory = self.flow.runtime / lane / "vj"
+                self.flow.directory.mkdir(parents=True)
+                self.flow.records = []
+                self.flow.step("large-target", "POST", "/api/auth/login", 400, raw=body)
+                record = self.flow.records[0]
+                path = Path(record["inputFile"])
+                self.assertTrue(path.is_relative_to(self.flow.directory.parent))
+                self.assertEqual(path.read_bytes(), body)
+                self.assertEqual(record["inputBytes"], len(body))
+                retained.append(path)
+        self.assertEqual(send.call_count, 3)
+        self.assertTrue(all(call.args[3] == body for call in send.call_args_list))
+        self.assertEqual(len({(p.stat().st_dev, p.stat().st_ino) for p in retained}), 1)
+        self.assertTrue(all(p.stat().st_mode & 0o222 == 0 for p in retained))
+
+    def test_corrupt_shared_input_rejects_before_transport(self):
+        body = b"x" * (2 * 1024 * 1024 + 1)
+        store = self.flow.runtime / "shared-inputs"; store.mkdir()
+        (store / (hashlib.sha256(body).hexdigest() + ".bin")).write_bytes(b"corrupt")
+        self.flow.request_input_store = store
+        self.flow.directory = self.flow.runtime / "source/vj"; self.flow.directory.mkdir(parents=True)
+        self.flow.records = []; self.flow.port = 1234
+        with patch.object(oracle, "response") as send:
+            with self.assertRaisesRegex(ValueError, "retained request input differs"):
+                self.flow.step("large-target", "POST", "/api/auth/login", 400, raw=body)
+        send.assert_not_called()
+
+    def test_fixture_launch_explicitly_disables_ambient_env_file(self):
+        # Exercise the real Process owner; stop only at the OS launch boundary.
+        with patch("check_vj_service_correctness.subprocess.Popen",
+                   side_effect=OSError("launch blocked")) as launch:
+            with self.assertRaisesRegex(OSError, "launch blocked"):
+                oracle.Flow("vj", self.flow.runtime / "run", self.flow.runtime,
+                            Path("/tool/bin/vj"), "", program=Path("/fixture.vjp"))
+        self.assertEqual(launch.call_args.args[0],
+                         ["/tool/bin/vj", "run", "--no-env", "/fixture.vjp"])
 
     def test_failed_prelaunch_database_inventory_does_not_leak_process(self):
         gate = self.flow.runtime / "pinned-gate.json"

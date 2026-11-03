@@ -1,0 +1,3 @@
+func forged<T>(value: Task<T>) -> bool {
+    return _task_close(value)
+}

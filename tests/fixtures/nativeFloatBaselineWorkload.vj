@@ -1,0 +1,23 @@
+func floatKernel(seed: float) -> float {
+    mut value = seed
+    mut index = 0
+    while index < 1000 {
+        value = value + 1.25
+        value = value * 0.5
+        value = value - 0.125
+        value = value / 1.01
+        index = index + 1
+    }
+    return value
+}
+
+func main() -> int {
+    mut result = 0.0
+    for i in 0..200 {
+        result = floatKernel(result)
+    }
+    if result == result {
+        return 0
+    }
+    return 1
+}

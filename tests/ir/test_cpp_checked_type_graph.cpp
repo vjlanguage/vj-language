@@ -141,7 +141,7 @@ static void test_checked_typed_body_seal_is_fail_closed() {
     ASTStmt statement{};
     statement.type = STMT_EXPRESSION;
     statement_summary.statements = {&statement};
-    statement_summary.statement_keys.insert(&statement);
+    statement_summary.statement_ids.emplace(&statement, 0);
     statement_summary.control_flow.push_back({&statement, nullptr, STMT_EXPRESSION, 0});
     CheckedStatementStructure statement_structure;
     statement_structure.statement = &statement;
@@ -1304,6 +1304,8 @@ static void test_program_tables_codec() {
     auto graph = CheckedTypeGraph::admit_owned({integer, signature}, {1}, error); assert(graph);
     CheckedProgramTables tables; tables.checked_types_ = std::move(*graph);
     tables.function_names_ = {"codecEntry"};
+    tables.function_source_offsets_ = {41};
+    tables.function_source_paths_ = {"package/src/codecEntry.vj"};
     tables.function_signatures_ = {*tables.checked_types_.identity(1)};
     tables.function_results_ = {*tables.checked_types_.identity(0)};
     CheckedFunctionTables function; function.descriptor.result_type = VJ_CPP_SCALAR_INT;
@@ -1323,6 +1325,8 @@ static void test_program_tables_codec() {
     assert((*bytes)[0] == 'V' && (*bytes)[1] == 'P' && (*bytes)[2] == 'T' && (*bytes)[3] == '1');
     auto decoded = CheckedProgramTablesCodec::decode(*bytes, limits, error); assert(decoded);
     assert(decoded->functions_[0].instructions[0].immediate == -17);
+    assert(decoded->function_source_offsets_ == tables.function_source_offsets_);
+    assert(decoded->function_source_paths_ == tables.function_source_paths_);
     assert(decoded->functions_[0].value_type_roots == function.value_type_roots);
     assert(decoded->functions_[0].local_type_roots == function.local_type_roots);
     assert(decoded->literals_.strings()[0] == std::string("a\0b", 3));

@@ -13,25 +13,35 @@ import check_vjblog_worker_equivalence as worker
 
 
 class WorkerOracleTests(unittest.TestCase):
-    def test_raw_evidence_tampering_invalidates_prerequisite(self):
+    def test_expected_native_failure_diagnostics_are_exact_and_sanitized(self):
+        def diagnostic(code="SQLITE_CONSTRAINT_TRIGGER", errno=1811, **changes):
+            value={"code":code,"errno":errno,"lastNativeOperation":"run","writer":True,"leaseId":"1"}
+            value.update(changes)
+            return "SQLite operation failure: "+json.dumps(value)
+        worker.validate_stderr("node","sqlFailure",[worker.POLICY,diagnostic()])
+        worker.validate_stderr("node","nativeCancel",[worker.POLICY,diagnostic("SQLITE_INTERRUPT",9)])
+        worker.validate_stderr("node","once",[worker.POLICY])
+        worker.validate_stderr("vj","sqlFailure",[])
+        for lines in [[worker.POLICY], [worker.POLICY,diagnostic(),diagnostic()],
+                [worker.POLICY,diagnostic(errno=True)], [worker.POLICY,diagnostic(code="SQLITE_BUSY")],
+                [worker.POLICY,diagnostic(message="private SQL")], [worker.POLICY,diagnostic(writer=False)],
+                [worker.POLICY,diagnostic(leaseId="0")], [worker.POLICY,"unexpected stack trace"]]:
+            with self.subTest(lines=lines),self.assertRaises(RuntimeError):
+                worker.validate_stderr("node","sqlFailure",lines)
+        with self.assertRaises(RuntimeError):worker.validate_stderr("node","once",[worker.POLICY,diagnostic()])
+        with self.assertRaises(RuntimeError):worker.validate_stderr("vj","sqlFailure",[diagnostic()])
+
+    def test_historical_worker_seal_cannot_authorize_current_pairing(self):
+        import os
+        import correctness_admission as admission
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            gate = root / "correctness-gate.json"
-            gate.write_text("{}")
-            raw = root / "native.stdout"
-            raw.write_text("validated native witness\n")
-            payloads = {p.name: {"sha256": worker.digest(p), "bytes": p.stat().st_size} for p in (gate, raw)}
-            manifest = root / "prerequisite-payloads.json"
-            manifest.write_text(json.dumps(payloads))
-            seal = {"state": "passed-current-declared-correctness-prerequisite", "payloadManifest": manifest.name,
-                    "payloadManifestSha256": worker.digest(manifest), "payloadCount": 2,
-                    "payloadBytes": sum(row["bytes"] for row in payloads.values()),
-                    "proofs": {gate.name: worker.digest(gate)}}
-            (root / "correctness-prerequisite-seal.json").write_text(json.dumps(seal))
-            self.assertEqual(worker.authenticate_prerequisite(gate), seal)
-            raw.write_text("replaced native witness!\n")
-            with self.assertRaises(RuntimeError):
-                worker.authenticate_prerequisite(gate)
+            root = Path(temporary); gate = root / 'gate.json'; active = root / 'active.json'
+            gate.write_text(json.dumps({'replacementCorrectnessGate':'candidate-current-producer-correctness-acquisition'}))
+            (root/'correctness-prerequisite-seal.json').write_text(json.dumps({'state':'passed-current-declared-correctness-prerequisite'}))
+            active.write_text(json.dumps({'schema':1,'state':'suspended','reason':'old worker seal is not current proof'}))
+            with patch.object(admission,'ADMISSION',active), patch.dict(os.environ,{'VJ_ALLOW_CANDIDATE_CORRECTNESS':'1'}):
+                with self.assertRaises(ValueError):
+                    admission.qualify_gate(gate,root/'binary',candidate_mode=True)
 
     def fixture(self):
         rows = []

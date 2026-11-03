@@ -1,0 +1,15 @@
+import strings from "std.string"
+
+func main() -> int {
+    assert(strings.allAsciiIn("req-123._A", "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ._-"), "allowed ASCII characters are accepted")
+    assert(strings.allAsciiIn("", "abc"), "the empty string is an empty subset")
+    assert(!strings.allAsciiIn("req/123", "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ._-"), "disallowed ASCII characters are rejected")
+    assert(!strings.allAsciiIn("café", "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ._-"), "non-ASCII characters are rejected")
+    assert(strings.allAsciiIn("abc", "abc"), "every ASCII character is checked")
+    assert(!strings.allAsciiIn("abd", "abc"), "a disallowed final character is rejected")
+    assert(strings.allAsciiIn("?@~", "~@?"), "ASCII membership crosses bitmap word boundaries")
+    assert(strings.allAsciiIn("a", "éa"), "non-ASCII allowed bytes do not hide ASCII members")
+    assert(strings.allAsciiIn("", ""), "an empty value is a subset of an empty set")
+    assert(!strings.allAsciiIn("a", ""), "a nonempty value is not a subset of an empty set")
+    return 0
+}

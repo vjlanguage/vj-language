@@ -1,0 +1,17 @@
+func scalarKernel(left: int, right: int) -> int {
+    mut value = left + right
+    value = value * 3
+    value = value - 7
+    return value
+}
+
+func main() -> int {
+    mut result = 0
+    for i in 0..120000 {
+        result = scalarKernel(i, 11)
+    }
+    if result == 360023 {
+        return 0
+    }
+    return 1
+}

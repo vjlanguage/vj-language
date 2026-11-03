@@ -1,0 +1,19 @@
+import io from "std.io"
+
+func scalarIdentity(value: int) -> int { return value }
+func scalarConstant() -> int { return 7 }
+
+func main() -> int {
+    mut index = 0
+    mut sum = 0
+    while index < 2048 {
+        sum = sum + scalarIdentity(index) + scalarConstant()
+        index = index + 1
+    }
+    if sum != 2110464 {
+        io.print("NATIVE_BUDGET_VALUE_FAILURE")
+        return 1
+    }
+    io.print("NATIVE_BUDGET_VALUE_PASS")
+    return 0
+}

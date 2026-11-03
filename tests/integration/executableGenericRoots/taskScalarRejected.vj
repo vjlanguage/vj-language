@@ -1,0 +1,6 @@
+func preserve<T>(value: Task<T>) -> Task<T> { return value }
+func invalid() { let task = preserve<int>(41) }
+func main() -> int {
+    assert(false, "INVALID_TASK_MAIN_EXECUTED")
+    return 0
+}

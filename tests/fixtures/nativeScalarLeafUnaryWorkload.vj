@@ -1,0 +1,14 @@
+func scalarLeaf(value: int) -> int {
+    return -value
+}
+
+func main() -> int {
+    mut result = 0
+    for i in 0..120000 {
+        result = scalarLeaf(i)
+    }
+    if result == -119999 {
+        return 0
+    }
+    return 1
+}

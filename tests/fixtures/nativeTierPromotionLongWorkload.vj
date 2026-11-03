@@ -1,0 +1,11 @@
+func hotValue() -> int {
+    return 73
+}
+
+func main() -> int {
+    mut result = 0
+    for i in 0..5000000 {
+        result = hotValue()
+    }
+    return result
+}

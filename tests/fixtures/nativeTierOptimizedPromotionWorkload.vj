@@ -1,0 +1,10 @@
+func recursiveValue(value: int) -> int {
+    if value == 0 {
+        return 73
+    }
+    return recursiveValue(value - 1)
+}
+
+func main() -> int {
+    return recursiveValue(96)
+}

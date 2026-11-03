@@ -1,0 +1,24 @@
+import env from "std.env"
+import { Result } from "std.result"
+
+func main() {
+    assert(env.lookup("VJ_ENV_LOOKUP_EMPTY") != null,
+        "explicit empty environment values remain present")
+    assert(env.get("VJ_ENV_LOOKUP_EMPTY") == "",
+        "explicit empty environment values remain empty")
+    assert(env.lookup("VJ_ENV_LOOKUP_MISSING") == null,
+        "unset environment values remain absent")
+    assert(env.has("VJ_ENV_LOOKUP_EMPTY"), "has recognizes an explicit empty value")
+    assert(!env.has("VJ_ENV_LOOKUP_MISSING"), "has rejects an unset name")
+    match env.require("VJ_ENV_LOOKUP_EMPTY") {
+        Result::Ok(value) => assert(value == "", "require preserves an explicit empty value"),
+        Result::Err(_) => assert(false, "require must accept an explicit empty value"),
+    }
+    match env.require("VJ_ENV_LOOKUP_MISSING") {
+        Result::Ok(_) => assert(false, "require must reject an unset name"),
+        Result::Err(error) => assert(error == "required environment variable is not set: VJ_ENV_LOOKUP_MISSING",
+            "require returns the shared missing-variable diagnostic"),
+    }
+}
+
+main()

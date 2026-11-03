@@ -6,10 +6,13 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts/checks/product'))
+import check_vj_complete_correctness_gate as prerequisite_checks
 import correctness_admission as admission
 import check_http_application_equivalence as http
 import check_vjblog_application_equivalence as blog
@@ -46,7 +49,8 @@ class AdmissionTests(unittest.TestCase):
             with patch.object(admission, 'ADMISSION', active), patch.dict(os.environ, {'VJ_ALLOW_CANDIDATE_CORRECTNESS': '1'}):
                 with self.assertRaisesRegex(ValueError, 'candidate mode only'):
                     blog.require_current_admission(gate)
-                admission.require_candidate_correctness(gate)
+                with self.assertRaisesRegex(ValueError, "authenticated acquisition lease"):
+                    admission.require_candidate_correctness(gate)
 
     def test_blog_candidate_flow_uses_candidate_admission_only_in_explicit_mode(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -63,10 +67,11 @@ class AdmissionTests(unittest.TestCase):
             with patch.object(admission, 'ADMISSION', active), patch.dict(os.environ, {'VJ_ALLOW_CANDIDATE_CORRECTNESS': '1'}), patch.object(blog, 'Process') as process:
                 with self.assertRaisesRegex(ValueError, 'candidate flow only'):
                     blog.Flow('node', root / 'ordinary', runtime, root / 'binary', 'node', correctness_gate=gate)
-                blog.Flow('node', root / 'candidate', runtime, root / 'binary', 'node', correctness_gate=gate, candidate_mode=True)
-                process.assert_called_once()
+                with self.assertRaisesRegex(ValueError, 'authenticated acquisition lease'):
+                    blog.Flow('node', root / 'candidate', runtime, root / 'binary', 'node', correctness_gate=gate, candidate_mode=True)
+                process.assert_not_called()
 
-    def test_full_gate_cannot_bypass_revoked_admission_when_optional_check_is_false(self):
+    def test_full_gate_cannot_bypass_revoked_admission(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary); gate = root / 'gate.json'; active = root / 'active.json'
             gate.write_text(json.dumps({'status': 'passed-full-replacement-correctness', 'fullReplacementGate': True}))
@@ -75,7 +80,7 @@ class AdmissionTests(unittest.TestCase):
                                           'producerSha256': '0' * 64}))
             with patch.object(admission, 'ADMISSION', active):
                 with self.assertRaises(ValueError):
-                    blog.qualify_gate(gate, Path('/nonexistent-vj'), require_admission=False)
+                    blog.qualify_gate(gate, Path('/nonexistent-vj'))
 
     def test_full_gate_rechecks_admitted_producer_identity(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -87,7 +92,43 @@ class AdmissionTests(unittest.TestCase):
                                           'producerSha256': '0' * 64}))
             with patch.object(admission, 'ADMISSION', active):
                 with self.assertRaisesRegex(ValueError, 'admitted producer'):
-                    blog.qualify_gate(gate, binary, require_admission=False)
+                    blog.qualify_gate(gate, binary)
+
+    def test_candidate_lease_requires_current_predicate_replay_and_pins_gate(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary); gate = root / 'prerequisite.json'; binary = root / 'vj'
+            record = {'status':'passed-vj-complete-prerequisite', 'targetTriple':'x86_64-linux-gnu'}
+            gate.write_text(json.dumps(record))
+            owner = SimpleNamespace(verify_unchanged=Mock())
+            with patch.dict(os.environ, {'VJ_ALLOW_CANDIDATE_CORRECTNESS':'1'}), patch.object(admission, '_candidate_lease', None), patch.object(prerequisite_checks, 'authenticate_prerequisite', return_value=owner) as authenticate:
+                with self.assertRaises(ValueError): admission.require_candidate_correctness(gate)
+                self.assertEqual(admission.qualify_gate(gate, binary, candidate_mode=True), record)
+                authenticate.assert_called_once_with(gate.resolve(), binary, record['targetTriple'])
+                owner.verify_unchanged.assert_called_once()
+                admission.require_candidate_correctness(gate)
+                other = root / 'other.json'; other.write_bytes(gate.read_bytes())
+                with self.assertRaises(ValueError): admission.require_candidate_correctness(other)
+                gate.write_text(json.dumps({**record,'changed':True}))
+                with self.assertRaises(ValueError): admission.require_candidate_correctness(gate)
+
+    def test_failed_current_replay_revokes_earlier_candidate_lease(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            gate = Path(temporary) / 'prerequisite.json'
+            gate.write_text(json.dumps({'status':'passed-vj-complete-prerequisite','targetTriple':'x86_64-linux-gnu'}))
+            with patch.dict(os.environ, {'VJ_ALLOW_CANDIDATE_CORRECTNESS':'1'}), patch.object(admission, '_candidate_lease', admission._CandidateLease(gate.resolve(), hashlib.sha256(gate.read_bytes()).hexdigest())), patch.object(prerequisite_checks, 'authenticate_prerequisite', side_effect=ValueError('payload changed')):
+                with self.assertRaisesRegex(ValueError,'payload changed'):
+                    admission.qualify_gate(gate, Path('/fixture-vj'), candidate_mode=True)
+                with self.assertRaises(ValueError): admission.require_candidate_correctness(gate)
+
+    def test_gate_change_during_replay_cannot_mint_lease(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            gate = Path(temporary) / 'prerequisite.json'
+            gate.write_text(json.dumps({'status':'passed-vj-complete-prerequisite','targetTriple':'x86_64-linux-gnu'}))
+            owner = SimpleNamespace(verify_unchanged=lambda:gate.write_text('{}'))
+            with patch.dict(os.environ, {'VJ_ALLOW_CANDIDATE_CORRECTNESS':'1'}), patch.object(admission, '_candidate_lease', None), patch.object(prerequisite_checks, 'authenticate_prerequisite', return_value=owner):
+                with self.assertRaisesRegex(ValueError,'changed during admission'):
+                    admission.qualify_gate(gate, Path('/fixture-vj'), candidate_mode=True)
+                with self.assertRaises(ValueError): admission.require_candidate_correctness(gate)
 
     def test_missing_and_suspended_record_deny_even_a_historical_passed_gate(self):
         with tempfile.TemporaryDirectory() as temporary:
