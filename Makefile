@@ -119,10 +119,6 @@ release-linux-arm:
 	@echo "Building vjlanguage for Linux ARM64..."
 	@$(VJ_BUILD) release-linux-aarch64
 
-release-macos:
-	@echo "Building vjlanguage for macOS x86_64..."
-	@$(VJ_BUILD) release-macos-x86_64
-
 release-macos-arm:
 	@echo "Building vjlanguage for macOS ARM64..."
 	@$(VJ_BUILD) release-macos-aarch64
@@ -2020,7 +2016,6 @@ help:
 	@echo "  make release-all       - Build all four Linux/macOS release targets"
 	@echo "  make release-linux     - Build Linux x86_64"
 	@echo "  make release-linux-arm - Build Linux ARM64"
-	@echo "  make release-macos     - Build macOS x86_64"
 	@echo "  make release-macos-arm - Build macOS ARM64"
 	@echo "  make platform-info     - Show available targets"
 	@echo ""

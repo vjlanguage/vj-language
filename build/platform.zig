@@ -188,7 +188,6 @@ pub fn addInfoStep(b: *std.Build) void {
         \\Available targets:
         \\  zig build                         - Build for current platform
         \\  zig build -Dtarget=<triple>       - Build for specific target
-        \\  zig build release-macos-x86_64    - Build macOS x86_64 release
         \\  zig build release-macos-aarch64   - Build macOS ARM64 release
         \\  zig build release-linux-x86_64    - Build Linux x86_64 release
         \\  zig build release-linux-aarch64   - Build Linux ARM64 release

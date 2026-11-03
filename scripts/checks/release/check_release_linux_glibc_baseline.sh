@@ -12,8 +12,8 @@ fi
 stage_root="$1"
 target="$2"
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=release_linux_glibc_baseline.sh
-source "$script_dir/release_linux_glibc_baseline.sh"
+# shellcheck source=../../build/tooling/release_linux_glibc_baseline.sh
+source "$script_dir/../../build/tooling/release_linux_glibc_baseline.sh"
 baseline="$(release_linux_glibc_baseline "$target")"
 
 case "$target" in

@@ -16,9 +16,10 @@ pub const Context = struct {
 pub fn addSteps(context: *const Context) void {
     const b = context.base.build;
     const cross_targets = [_]CrossTarget{
-        .{ .name = "linux-x86_64", .triple = "x86_64-linux-gnu", .arch = .x86_64, .os = .linux },
-        .{ .name = "linux-aarch64", .triple = "aarch64-linux-gnu", .arch = .aarch64, .os = .linux },
-        .{ .name = "macos-x86_64", .triple = "x86_64-macos.10.15.0", .arch = .x86_64, .os = .macos },
+        // Pin glibc to the published baseline in
+        // scripts/build/tooling/release_linux_glibc_baseline.sh.
+        .{ .name = "linux-x86_64", .triple = "x86_64-linux-gnu.2.35", .arch = .x86_64, .os = .linux },
+        .{ .name = "linux-aarch64", .triple = "aarch64-linux-gnu.2.35", .arch = .aarch64, .os = .linux },
         .{ .name = "macos-aarch64", .triple = "aarch64-macos.11.0.0", .arch = .aarch64, .os = .macos },
     };
 
@@ -82,9 +83,7 @@ pub fn addSteps(context: *const Context) void {
         }
     } else {
         inline for (cross_targets) |ct| {
-            const same_host_os_family = context.base.target.result.os.tag == ct.os;
-            const candidate_target_enabled = same_host_os_family and
-                !(ct.os == .macos and ct.arch == .x86_64);
+            const candidate_target_enabled = context.base.target.result.os.tag == ct.os;
 
             // Release servers use a self-contained application image.  Passing
             // this explicitly is important: without it vj-server links the
