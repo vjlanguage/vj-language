@@ -6,7 +6,7 @@ export const publishSql = "UPDATE posts SET status = 'published', updated_at = C
 
 async function withDatabase(filename, operation, { signal, storageProfile } = {}) {
   signal?.throwIfAborted();
-  const database = new VjblogDatabase(filename, { readConnections: 1, storageProfile });
+  const database = new VjblogDatabase(filename, { connections: 2, storageProfile });
   let value, failure;
   try {
     await database.ready(); signal?.throwIfAborted();

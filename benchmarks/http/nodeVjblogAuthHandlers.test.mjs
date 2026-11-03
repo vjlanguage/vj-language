@@ -41,7 +41,7 @@ before(async () => {
     get: (path, handler) => routes.set(`GET ${path}`, handler),
     post: (path, handler) => routes.set(`POST ${path}`, handler),
   };
-  owner = new VjblogDatabase(join(tempDirectory, "auth.db"), { readConnections: 1 });
+  owner = new VjblogDatabase(join(tempDirectory, "auth.db"), { connections: 2 });
   await owner.ready();
   handlers = registerAuthHandlers(app, {
     readOne: (...args) => owner.readOne(...args), write: (...args) => owner.write(...args),

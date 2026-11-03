@@ -77,16 +77,17 @@ func replaceStandaloneTagHtml(html: string, tagName: string, replacementHtml: st
     }
     mut out = "";
     mut i = 0;
-    while i < string.len(html) {
+    let htmlLength = string.len(html);
+    while i < htmlLength {
         let start = markdownTagScanner.findOpeningTagStart(html, i, tagName);
         if start < 0 {
-            out = string.concat(out, string.substring(html, i, string.len(html)));
+            out = string.concat(out, string.substring(html, i, htmlLength));
             break;
         }
         out = string.concat(out, string.substring(html, i, start));
         let tagEnd = markdownTagScanner.findSubstringFrom(html, ">", start);
         if tagEnd < 0 {
-            out = string.concat(out, string.substring(html, start, string.len(html)));
+            out = string.concat(out, string.substring(html, start, htmlLength));
             break;
         }
         out = string.concat(out, replacementHtml);
@@ -117,7 +118,8 @@ export func sliceSpansWholeHtml(slice: JsonValue, html: string) -> bool {
 export func rewriteWrappedTagSlices(html: string, tagName: string, rewrite: func(JsonValue) -> MarkdownRenderResult) -> string {
     mut out = "";
     mut cursor = 0;
-    while cursor < string.len(html) {
+    let htmlLength = string.len(html);
+    while cursor < htmlLength {
         let slice = markdownTagScanner.nextWrappedTagSlice(html, cursor, tagName);
         if !sliceFound(slice) {
             out = appendRemainder(out, html, cursor);
@@ -133,7 +135,8 @@ export func rewriteWrappedTagSlices(html: string, tagName: string, rewrite: func
 export func rewriteOpeningTagSlices(html: string, tagName: string, rewrite: func(JsonValue) -> MarkdownRenderResult) -> string {
     mut out = "";
     mut cursor = 0;
-    while cursor < string.len(html) {
+    let htmlLength = string.len(html);
+    while cursor < htmlLength {
         let slice = markdownTagScanner.nextOpeningTagSlice(html, cursor, tagName);
         if !sliceFound(slice) {
             out = appendRemainder(out, html, cursor);

@@ -23,10 +23,11 @@ export func normalizeHorizontalRules(html: string) -> string {
 export func compactBetweenTags(html: string) -> string {
     mut out = "";
     mut i = 0;
-    while i < string.len(html) {
+    let htmlLength = string.len(html);
+    while i < htmlLength {
         if string.substring(html, i, i + 1) == ">" {
             let j = markdownTagScanner.nextTagStartAfterOnlyNewlines(html, i + 1, []);
-            if j < string.len(html) && string.substring(html, j, j + 1) == "<" {
+            if j < htmlLength && string.substring(html, j, j + 1) == "<" {
                 out = string.concat(out, ">");
                 i = j;
                 continue;

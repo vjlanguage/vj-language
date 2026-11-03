@@ -10,10 +10,10 @@ import taxonomy from "vjblog/src/api/publicTaxonomyRoutes"
 
 /// Construct the migrated public-read routes under one application owner.
 /// The caller owns the database and process configuration for the server lifetime.
-export func publicApplicationRoutes(database: Database, rootDir: string, environment: string) -> [Route] {
+export func publicApplicationRoutes(database: Database, rootDir: string, environment: string, schemaReadyAtStartup: bool) -> [Route] {
     mut routes: [Route] = []
 
-    for route in health.publicHealthRoutes(database, rootDir, environment) {
+    for route in health.publicHealthRoutes(database, rootDir, environment, schemaReadyAtStartup) {
         routes.append(route)
     }
     for route in taxonomy.publicTaxonomyRoutes(database) {

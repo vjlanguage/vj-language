@@ -7,19 +7,29 @@ import { PathParameter, Route } from "std.httpRouter"
 import url from "std.url"
 import strings from "std.string"
 
-const PUBLIC_POST_LIST_SQL: string = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(posts.updated_at, ''), COUNT(*) OVER() AS total FROM posts LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id WHERE (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC LIMIT ? OFFSET ?"
+const PUBLIC_POST_LIST_SQL_PREFIX: string = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(posts.updated_at, ''), COUNT(*) OVER() AS total FROM posts LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id WHERE (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC LIMIT "
 const PUBLIC_POST_COUNT_SQL: string = "SELECT COUNT(*) FROM posts WHERE (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP))"
 
-func text(value: SqlValue) -> string {
+func sqlField(key: string, value: SqlValue) -> JsonField {
     match value {
-        SqlValue::String(value) => { return value; }
-        SqlValue::Integer(value) => { return strings.fromInt(value); }
-        SqlValue::Bool(value) => {
-            if value { return "true"; }
-            return "false";
+        SqlValue::String(value) => {
+            return JsonField { key: key, value: JsonValue::String(value) }
         }
-        SqlValue::Float(value) => { return json.stringifyValue(JsonValue::Float(value)); }
-        SqlValue::Null => { return ""; }
+        SqlValue::Integer(value) => {
+            return JsonField { key: key, value: JsonValue::String(strings.fromInt(value)) }
+        }
+        SqlValue::Bool(value) => {
+            if value {
+                return JsonField { key: key, value: JsonValue::String("true") }
+            }
+            return JsonField { key: key, value: JsonValue::String("false") }
+        }
+        SqlValue::Float(value) => {
+            return JsonField { key: key, value: JsonValue::String(json.stringifyValue(JsonValue::Float(value))) }
+        }
+        SqlValue::Null => {
+            return JsonField { key: key, value: JsonValue::String("") }
+        }
     }
 }
 
@@ -36,18 +46,18 @@ func field(key: string, value: string) -> JsonField {
 
 func summary(row: [SqlValue]) -> JsonValue {
     return JsonValue::Object([
-        field("id", text(row[0])),
-        field("title", text(row[1])),
-        field("slug", text(row[2])),
-        field("excerpt", text(row[3])),
-        field("published_at", text(row[4])),
-        field("author_username", text(row[5])),
-        field("author_display_name", text(row[6])),
-        field("cover_media_id", text(row[7])),
-        field("cover_storage_path", text(row[8])),
-        field("cover_alt_text", text(row[9])),
-        field("cover_mime_type", text(row[10])),
-        field("updated_at", text(row[11])),
+        sqlField("id", row[0]),
+        sqlField("title", row[1]),
+        sqlField("slug", row[2]),
+        sqlField("excerpt", row[3]),
+        sqlField("published_at", row[4]),
+        sqlField("author_username", row[5]),
+        sqlField("author_display_name", row[6]),
+        sqlField("cover_media_id", row[7]),
+        sqlField("cover_storage_path", row[8]),
+        sqlField("cover_alt_text", row[9]),
+        sqlField("cover_mime_type", row[10]),
+        sqlField("updated_at", row[11]),
     ])
 }
 
@@ -57,13 +67,19 @@ func queryInteger(request: Request, name: string, fallback: int) -> int {
     return url.positiveQueryInteger(values[0], fallback)
 }
 
-func listSql() -> string {
-    return PUBLIC_POST_LIST_SQL
+func listSql(pageSize: int) -> string {
+    // SQLite automatically reprepares statements when a bound LIMIT value can
+    // affect the query plan. The request parser and this clamp make the literal
+    // bounded before it enters SQL; OFFSET remains a bound value.
+    mut boundedPageSize = pageSize
+    if boundedPageSize < 1 { boundedPageSize = 1; }
+    if boundedPageSize > 50 { boundedPageSize = 50; }
+    return PUBLIC_POST_LIST_SQL_PREFIX + strings.fromInt(boundedPageSize) + " OFFSET ?"
 }
 
 async func queryPage(database: Database, pageSize: int, page: int) -> [[SqlValue]] {
     let offset = (page - 1) * pageSize
-    return await db.query(database, listSql(), [SqlValue::Integer(pageSize), SqlValue::Integer(offset)])
+    return await db.query(database, listSql(pageSize), [SqlValue::Integer(offset)])
 }
 
 async func countPublicPosts(database: Database) -> int {

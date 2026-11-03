@@ -3,9 +3,11 @@ import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promise
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { qualifiedHealth, validateJsonHeaders as validateRequiredHeaders, validateJsonResponse, encodeResponseEvidence, ResponseContractError, requestOnce, cpuPerValidatedResponse } from "./express_response_contract.mjs";
 import { fileURLToPath } from "node:url";
 import http from "node:http";
-import net from "node:net";
+import { nativeServerPortPlan, assertPortAvailable } from "./server_port_plan.mjs";
+import { requireCollectorExecution, requireNodeExecution } from "./node_execution_contract.mjs";
 import {
   prepareProcessResourceObserver,
   readProcessCpuTimeMs,
@@ -16,6 +18,7 @@ import {
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(process.env.VJ_BENCHMARK_REPO_ROOT ?? resolve(scriptDir, "../.."));
+const collectorExecution = requireCollectorExecution(import.meta.url);
 const processObserver = process.env.BENCHMARK_PROCESS_METRICS_OBSERVER
   ? resolve(process.env.BENCHMARK_PROCESS_METRICS_OBSERVER) : null;
 if (processObserver && process.platform !== "darwin") {
@@ -50,8 +53,6 @@ if (!selectedWorkload) {
 const statefulMiddlewareWorkload = benchmarkWorkload === "middleware-stateful";
 const nodeServer = resolve(repoRoot, "benchmarks/http", selectedWorkload.node);
 const vjServer = resolve(repoRoot, "benchmarks/http", selectedWorkload.vj);
-const nodeRawFrameServer = resolve(repoRoot, "benchmarks/http/nodeRawFrameBenchmarkServer.mjs");
-const vjRawFrameServer = resolve(repoRoot, "tests/express/nativeFrameRouteServer.vj");
 function discoverVjBinary() {
   if (process.env.VJ_BINARY) return resolve(process.env.VJ_BINARY);
   if (process.env.VJ_ARTIFACT_ROOT) {
@@ -110,19 +111,6 @@ if (selectedRetiredLane) {
   throw new Error(
     `benchmark lane '${selectedRetiredLane}' is retired; use node,source,program,aot on the maintained component-runtime path`,
   );
-}
-
-async function assertPortAvailable(port) {
-  await new Promise((resolveAvailable, rejectUnavailable) => {
-    const probe = net.createServer();
-    probe.unref();
-    probe.once("error", error => {
-      rejectUnavailable(new Error(`benchmark port ${port} is unavailable before process start: ${error.message}`));
-    });
-    probe.listen({ host: "127.0.0.1", port }, () => {
-      probe.close(closeError => closeError ? rejectUnavailable(closeError) : resolveAvailable());
-    });
-  });
 }
 
 function nowNs() {
@@ -199,58 +187,6 @@ function listenOwnerPid(port) {
   }
 }
 
-function requestOnce(port, path, options = {}) {
-  const method = options.method ?? "GET";
-  const body = options.body ?? "";
-  const headers = options.headers ?? {};
-  return new Promise((resolveRequest, reject) => {
-    const started = nowNs();
-    const request = http.request({ hostname: "127.0.0.1", port, path, method, headers, agent: options.agent }, response => {
-      let body = "";
-      response.setEncoding("utf8");
-      response.on("data", chunk => { body += chunk; });
-      response.on("end", () => resolveRequest({
-        statusCode: response.statusCode,
-        body,
-        headers: Object.fromEntries(Object.entries(response.headers).map(([name, value]) => [
-          name.toLowerCase(), Array.isArray(value) ? value.join(", ") : String(value ?? ""),
-        ])),
-        latencyMs: milliseconds(started),
-        reusedSocket: request.reusedSocket === true,
-      }));
-    });
-    request.setTimeout(Number(process.env.BENCHMARK_REQUEST_TIMEOUT_MS ?? 10_000), () => {
-      request.destroy(new Error("request timeout"));
-    });
-    request.on("error", reject);
-    request.end(body);
-  });
-}
-
-function validateJsonResponse(response, expectedBody, context) {
-  if (response.statusCode !== 200) {
-    throw new Error(`unexpected status for ${context}: ${response.statusCode}`);
-  }
-  if (response.body !== expectedBody) {
-    throw new Error(`unexpected body for ${context}: ${response.body}`);
-  }
-  validateRequiredHeaders(response, context);
-}
-
-// This fixture's application contract has one required response header. Keep
-// it as an explicit manifest so a workload cannot silently pass by checking
-// only status and body while omitting header validation.
-const requiredHeaderManifest = Object.freeze({
-  "content-type": value => /^application\/json(?:;|$)/i.test(value),
-});
-
-function validateRequiredHeaders(response, context) {
-  for (const [name, predicate] of Object.entries(requiredHeaderManifest)) {
-    const value = response.headers?.[name] ?? "";
-    if (!predicate(value)) throw new Error(`missing required header ${name} for ${context}: ${value}`);
-  }
-}
-
 async function readMiddlewareCount(port, agent, context) {
   const response = await requestOnce(port, "/middleware/count", { agent });
   if (response.statusCode !== 200) {
@@ -269,7 +205,7 @@ async function readMiddlewareCount(port, agent, context) {
   return decoded.count;
 }
 
-async function waitReady(port, child, started, agent, readyPath = "/health", readyBody = '"status":"ok"') {
+async function waitReady(port, child, started, agent) {
   const deadline = Date.now() + Number(process.env.BENCHMARK_STARTUP_TIMEOUT_MS ?? 120_000);
   let lastError = "";
   let exited = false;
@@ -313,21 +249,14 @@ async function waitReady(port, child, started, agent, readyPath = "/health", rea
         // Reuse the same direct Node HTTP client used by the load phase. It
         // never consults the process proxy environment and therefore keeps
         // localhost readiness independent of curl/proxy configuration.
-        const response = await requestOnce(port, readyPath, { agent });
-        phaseTimes.attempts.push({
-          attempt: requestAttempts,
-          elapsedMs: milliseconds(started),
-          ownerPid: listenOwnerPid(port),
-          result: "response",
-        });
-        phaseTimes.responseMs = milliseconds(started);
+        const response = await requestOnce(port, "/health", { agent });
+        phaseTimes.responseMs = milliseconds(started, response.completedAtNs);
+        if (phaseTimes.attempts.length < 32) phaseTimes.attempts.push({ attempt: requestAttempts, elapsedMs: phaseTimes.responseMs, result: "response", statusCode: response.statusCode });
         phaseTimes.requestAttempts = requestAttempts;
         phaseTimes.failedRequestAttempts = failedRequestAttempts;
         assertAlive();
-        const readyContentType = response.headers?.["content-type"] ?? "";
-        if (response.statusCode === 200 && response.body.includes(readyBody) &&
-            /^application\/json(?:;|$)/i.test(readyContentType)) {
-          const readinessResponseMs = milliseconds(started);
+        if (qualifiedHealth(response)) {
+          const readinessResponseMs = phaseTimes.responseMs;
           // Record runtime readiness before the optional ownership audit.
           // `lsof` can take hundreds of milliseconds on macOS for a freshly
           // linked native executable; that diagnostic must not become part of
@@ -350,18 +279,20 @@ async function waitReady(port, child, started, agent, readyPath = "/health", rea
             portReadyMs: readinessResponseMs,
             applicationReadyMs,
             firstRequestMs: response.latencyMs,
+            firstValidResponseMs: readinessResponseMs,
+            response: { statusCode: response.statusCode, body: response.body, headers: response.headers },
             phaseTimes,
             listenOwnerPid: ownerPid,
           };
         }
         lastError = `status=${response.statusCode} body=${response.body}`;
       } catch (error) {
+        if (error instanceof ResponseContractError) throw error;
         failedRequestAttempts += 1;
         if (phaseTimes.attempts.length < 32) {
           phaseTimes.attempts.push({
             attempt: requestAttempts,
             elapsedMs: milliseconds(started),
-            ownerPid: listenOwnerPid(port),
             result: String(error?.code ?? error?.message ?? error),
           });
         }
@@ -374,62 +305,6 @@ async function waitReady(port, child, started, agent, readyPath = "/health", rea
       await new Promise(resolveDelay => setTimeout(resolveDelay, 25));
     }
     throw new Error(`server did not become ready: ${lastError}`);
-  } finally {
-    child.off("exit", onExit);
-  }
-}
-
-async function waitPortReady(port, child, started) {
-  const deadline = Date.now() + Number(process.env.BENCHMARK_STARTUP_TIMEOUT_MS ?? 120_000);
-  let lastError = "";
-  let exited = false;
-  let exitCode = null;
-  let signalCode = null;
-  const onExit = (code, signal) => {
-    exited = true;
-    exitCode = code;
-    signalCode = signal;
-  };
-  child.once("exit", onExit);
-  const assertAlive = () => {
-    if (exited || child.exitCode !== null || child.signalCode !== null) {
-      throw new Error(`server exited before port readiness with code ${exitCode ?? child.exitCode ?? "unknown"} signal ${signalCode ?? "none"}`);
-    }
-  };
-  try {
-    while (Date.now() < deadline) {
-      assertAlive();
-      try {
-        await new Promise((resolvePort, rejectPort) => {
-          const socket = net.createConnection({ host: "127.0.0.1", port });
-          // A refused or half-open localhost probe must not occupy the whole
-          // readiness measurement until the OS TCP retry timer expires. The
-          // curl control uses a bounded connect timeout; keep the Node probe
-          // equivalent so one transient socket cannot manufacture hundreds of
-          // milliseconds of startup cost.
-          const finish = callback => {
-            socket.removeListener("error", rejectPort);
-            socket.removeListener("timeout", finishTimeout);
-            socket.destroy();
-            callback();
-          };
-          const finishTimeout = () => {
-            finish(() => rejectPort(new Error("TCP connect timeout")));
-          };
-          socket.setTimeout(Number(process.env.BENCHMARK_CONNECT_TIMEOUT_MS ?? 50));
-          socket.once("timeout", finishTimeout);
-          socket.once("connect", () => finish(resolvePort));
-          socket.once("error", error => finish(() => rejectPort(error)));
-        });
-        assertAlive();
-        return { portReadyMs: milliseconds(started) };
-      } catch (error) {
-        if (exited || child.exitCode !== null || child.signalCode !== null) throw error;
-        lastError = error.message;
-      }
-      await new Promise(resolveDelay => setTimeout(resolveDelay, 5));
-    }
-    throw new Error(`server did not become port-ready: ${lastError}`);
   } finally {
     child.off("exit", onExit);
   }
@@ -456,7 +331,7 @@ async function stopChild(child) {
   return { forced, ...result };
 }
 
-async function runRound(name, command, args, port, round, concurrency, environment = {}) {
+async function runRound(name, command, args, port, round, concurrency, environment = {}, lane) {
   await assertPortAvailable(port);
   const started = nowNs();
   const child = spawn(command, args, {
@@ -488,6 +363,8 @@ async function runRound(name, command, args, port, round, concurrency, environme
         `child stderr:\n${stderr.slice(-20_000)}`,
       );
     }
+    const nodeExecution = lane === "node-equivalent"
+      ? { before: requireNodeExecution(child.pid, command, args) } : null;
     const rssBytes = readRssBytes(child.pid);
     const resourceSnapshots = {};
     const observeResources = (label) => {
@@ -534,11 +411,11 @@ async function runRound(name, command, args, port, round, concurrency, environme
       const remainingPreloadMs = promotionPreloadMs - (Date.now() - preloadStartedAt);
       if (remainingPreloadMs > 0) await new Promise(resolveDelay => setTimeout(resolveDelay, remainingPreloadMs));
     }
-    const resourceStarted = observeResources("loadStart");
     const middlewareCountBeforeLoad = statefulMiddlewareWorkload
       ? await readMiddlewareCount(port, agent, "middleware count before measured load")
       : null;
     const latencies = [];
+    const responseSamples = [];
     let completed = 0;
     let reusedSocketCount = 0;
     let next = 0;
@@ -553,6 +430,7 @@ async function runRound(name, command, args, port, round, concurrency, environme
           const options = workload === 2
             ? { method: "POST", body: JSON.stringify({ name: "vj" }), headers: { "content-type": "application/json" }, agent }
             : { agent };
+          const requestStartedFromLoadMs = milliseconds(loadStarted);
           const response = await requestOnce(port, path, options);
           const expectedBody = workload === 0
             ? '{"status":"ok"}'
@@ -562,16 +440,26 @@ async function runRound(name, command, args, port, round, concurrency, environme
           validateJsonResponse(response, expectedBody, `${options.method ?? "GET"} ${path}`);
           if (response.reusedSocket) reusedSocketCount += 1;
           latencies.push(response.latencyMs);
+          responseSamples.push({ index, path, method: options.method ?? "GET", requestStartedFromLoadMs, latencyMs: response.latencyMs, statusCode: response.statusCode, body: response.body, contentType: response.headers["content-type"] });
           completed += 1;
         } catch (error) {
           failure = error;
         }
       }
     }
-    const cpuStartedMs = readProcessCpuTimeMs(child.pid);
+    const cpuStartedMs = processObserver ? null : readProcessCpuTimeMs(child.pid);
+    const resourceStarted = observeResources("loadStart");
     const loadStarted = nowNs();
     await Promise.all(Array.from({ length: concurrency }, worker));
     const loadDurationMs = milliseconds(loadStarted);
+    const cpuEndedMs = processObserver ? null : readProcessCpuTimeMs(child.pid);
+    const resourceEnded = observeResources("loadEnd");
+    if (nodeExecution) {
+      nodeExecution.after = requireNodeExecution(child.pid, command, args);
+      if (nodeExecution.before.startTicksBefore !== nodeExecution.after.startTicksBefore) {
+        throw new Error("Node process identity changed during measured load");
+      }
+    }
     const middlewareCountAfterLoad = statefulMiddlewareWorkload
       ? await readMiddlewareCount(port, agent, "middleware count after measured load")
       : null;
@@ -582,16 +470,16 @@ async function runRound(name, command, args, port, round, concurrency, environme
       );
     }
     const rssEndBytes = readRssBytes(child.pid);
-    const resourceEnded = observeResources("loadEnd");
     const cpu = resourceStarted && resourceEnded
       ? {
           processTimeMs: resourceEnded.cpuTotalMs - resourceStarted.cpuTotalMs,
           utilizationPercent: (resourceEnded.cpuTotalMs - resourceStarted.cpuTotalMs) /
             loadDurationMs * 100,
         }
-      : summarizeProcessCpu(cpuStartedMs, readProcessCpuTimeMs(child.pid), loadDurationMs);
+      : summarizeProcessCpu(cpuStartedMs, cpuEndedMs, loadDurationMs);
     const shutdownStarted = nowNs();
     shutdown = await stopChild(child);
+    const shutdownDurationMs = milliseconds(shutdownStarted);
     const startupTrace = captureStartupTrace
       ? await readStartupTrace(environment.VJ_STARTUP_TRACE_FILE)
       : null;
@@ -603,7 +491,12 @@ async function runRound(name, command, args, port, round, concurrency, environme
       }
       const componentSourceCompilation = phases.has("semantic.analysis") &&
         phases.has("cpp.checked-program-lowering") &&
-        phases.has("cpp.component-runtime.capabilities") &&
+        // Current unified runtime records tier admission as the first
+        // component-tier publication boundary. Older producers emitted the
+        // capability marker; accept either authenticated marker so the
+        // benchmark verifies the owner rather than a retired phase name.
+        (phases.has("cpp.component-runtime.capabilities") ||
+          phases.has("cpp.component-tier.promotion-enabled")) &&
         // Ordinary `vj run` publishes and re-admits its checked package
         // before creating the component session. The artifact-backed path
         // therefore records component runtime admission rather than the
@@ -645,16 +538,26 @@ async function runRound(name, command, args, port, round, concurrency, environme
     if (requests > 1 && reusedSocketCount === 0) {
       throw new Error("keep-alive agent did not reuse a client socket");
     }
+    const evidenceDirectory = `${outputPath}.responses`;
+    await mkdir(evidenceDirectory, { recursive: true });
+    const evidencePath = resolve(evidenceDirectory, `${name}-c${concurrency}-r${round}.json.gz`);
+    const evidenceBytes = await encodeResponseEvidence({ schema: "vj-express-response-evidence/v1", runtime: name, lane, round, concurrency, requests, samples: responseSamples });
+    await writeFile(evidencePath, evidenceBytes, { flag: "wx" });
     latencies.sort((a, b) => a - b);
     const percentile = p => latencies[Math.min(latencies.length - 1, Math.floor(latencies.length * p))];
-    return {
+    const result = {
       runtime: name,
+      lane,
+      invocation: { command, arguments: args },
+      nodeExecution,
       round,
       requests,
       concurrency,
       timeToPortReadyMs: portReadiness.portReadyMs,
       timeToApplicationReadyMs: readiness.applicationReadyMs,
       firstRequestMs: readiness.firstRequestMs,
+      timeToFirstValidResponseMs: readiness.firstValidResponseMs,
+      readinessResponse: readiness.response,
       readinessPhases: readiness.phaseTimes,
       listenOwnerPid: readiness.listenOwnerPid,
       rssBytes,
@@ -680,155 +583,30 @@ async function runRound(name, command, args, port, round, concurrency, environme
         equivalent: true,
       } : null,
       requiredHeadersValidated: completed,
+      validatedResponseBodies: completed,
+      validatedResponseHeaders: completed,
+      equivalenceValidated: true,
+      responseEvidence: { path: evidencePath, sha256: createHash("sha256").update(evidenceBytes).digest("hex"), records: responseSamples.length, codec: "gzip-json" },
+      cpuObservations: { startProcessMs: resourceStarted?.cpuTotalMs ?? cpuStartedMs, endProcessMs: resourceEnded?.cpuTotalMs ?? cpuEndedMs },
       cpuProcessTimeMs: cpu.processTimeMs,
-      cpuMsPerValidatedRequest: completed > 0 ? cpu.processTimeMs / completed : null,
+      cpuMsPerValidatedRequest: cpuPerValidatedResponse(cpu.processTimeMs, completed),
       cpuUtilizationPercent: cpu.utilizationPercent,
       keepAliveReuseCount: reusedSocketCount,
       throughputRequestsPerSecond: requests / (loadDurationMs / 1000),
       latencyMs: { p50: percentile(0.50), p95: percentile(0.95), p99: percentile(0.99), max: latencies.at(-1) },
-      shutdownMs: milliseconds(shutdownStarted),
+      shutdownMs: shutdownDurationMs,
       shutdownForced: shutdown.forced,
       childExitCode: shutdown.exitCode,
+      childSignalCode: shutdown.signalCode,
       childPid: child.pid,
       startupTrace,
       diagnosticOutput: { stdout, stderr },
     };
+    await writeFile(`${evidencePath}.result.json`, `${JSON.stringify(result)}\n`, { flag: "wx" });
+    return result;
   } finally {
     // Preserve the benchmark host for subsequent rounds even when readiness or
     // a request assertion fails before the normal shutdown measurement.
-    if (shutdown === null) await stopChild(child);
-    agent.destroy();
-  }
-}
-
-async function runRawFrameRound(name, command, args, port, round, concurrency, environment = {}) {
-  await assertPortAvailable(port);
-  const started = nowNs();
-  const child = spawn(command, args, {
-    cwd: repoRoot,
-    env: { ...process.env, BENCHMARK_PORT: String(port), ...environment },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let stdout = "";
-  let stderr = "";
-  child.stdout.on("data", chunk => { stdout += chunk; });
-  child.stderr.on("data", chunk => { stderr += chunk; });
-  child.spawnError = null;
-  child.on("error", error => { child.spawnError = error; });
-  const agent = new http.Agent({ keepAlive: true, maxSockets: Math.max(1, concurrency) });
-  let shutdown = null;
-  try {
-    let readiness;
-    try {
-      readiness = await waitReady(port, child, started, agent, "/native", "/native");
-    } catch (error) {
-      shutdown = await stopChild(child);
-      throw new Error(
-        `${error.message} (childExitCode=${shutdown.exitCode ?? "unknown"}, ` +
-        `childSignal=${shutdown.signalCode ?? "unknown"})\n` +
-        `child stdout:\n${stdout.slice(-20_000)}\n` +
-        `child stderr:\n${stderr.slice(-20_000)}`,
-      );
-    }
-    const portReadiness = { portReadyMs: readiness.portReadyMs };
-    const rssBytes = readRssBytes(child.pid);
-    const resourceSnapshots = {};
-    const observeResources = (label) => {
-      if (!processObserver) return null;
-      if (child.exitCode !== null || child.signalCode !== null) {
-        throw new Error("process exited before resource observation");
-      }
-      const snapshot = readProcessResourceSnapshot(child.pid, processObserver);
-      resourceSnapshots[label] = snapshot;
-      validateProcessResourceSequence(Object.values(resourceSnapshots));
-      return snapshot;
-    };
-    if (promotionPreloadMs > 0) await new Promise(resolveDelay => setTimeout(resolveDelay, promotionPreloadMs));
-    const resourceStarted = observeResources("loadStart");
-    const latencies = [];
-    let completed = 0;
-    let reusedSocketCount = 0;
-    let next = 0;
-    let failure = null;
-    async function worker() {
-      while (true) {
-        const index = next++;
-        if (index >= requests || failure) return;
-        const isPost = index % 2 === 1;
-        const method = isPost ? "POST" : "GET";
-        const body = isPost ? "hello-vj" : "";
-        try {
-          const response = await requestOnce(port, "/native", {
-            method,
-            body,
-            headers: isPost ? { "content-type": "text/plain", "content-length": String(body.length) } : {},
-            agent,
-          });
-          const expected = `${method} /native host=127.0.0.1:${port} body=${body}`;
-          if (response.statusCode !== 200 || response.body !== expected) {
-            throw new Error(`unexpected raw-frame response: ${response.statusCode} ${response.body}`);
-          }
-          if (response.reusedSocket) reusedSocketCount += 1;
-          latencies.push(response.latencyMs);
-          completed += 1;
-        } catch (error) {
-          failure = error;
-        }
-      }
-    }
-    const cpuStartedMs = readProcessCpuTimeMs(child.pid);
-    const loadStarted = nowNs();
-    await Promise.all(Array.from({ length: concurrency }, worker));
-    const loadDurationMs = milliseconds(loadStarted);
-    const rssEndBytes = readRssBytes(child.pid);
-    const resourceEnded = observeResources("loadEnd");
-    const cpu = resourceStarted && resourceEnded
-      ? {
-          processTimeMs: resourceEnded.cpuTotalMs - resourceStarted.cpuTotalMs,
-          utilizationPercent: (resourceEnded.cpuTotalMs - resourceStarted.cpuTotalMs) /
-            loadDurationMs * 100,
-        }
-      : summarizeProcessCpu(cpuStartedMs, readProcessCpuTimeMs(child.pid), loadDurationMs);
-    const shutdownStarted = nowNs();
-    shutdown = await stopChild(child);
-    if (failure) throw failure;
-    if (completed !== requests) throw new Error(`completed ${completed}/${requests} raw-frame requests`);
-    if (requests > 1 && reusedSocketCount === 0) throw new Error("raw-frame keep-alive was not reused");
-    latencies.sort((a, b) => a - b);
-    const percentile = p => latencies[Math.min(latencies.length - 1, Math.floor(latencies.length * p))];
-    return {
-      runtime: name,
-      round,
-      requests,
-      concurrency,
-      timeToPortReadyMs: portReadiness.portReadyMs,
-      timeToApplicationReadyMs: readiness.applicationReadyMs,
-      rssBytes,
-      rssEndBytes,
-      rssDeltaBytes: Number.isFinite(rssBytes) && Number.isFinite(rssEndBytes)
-        ? rssEndBytes - rssBytes
-        : null,
-      processResources: processObserver ? {
-        source: "darwin-task-info/v1",
-        observer: processObserver,
-        observerSha256: processObserverSha256,
-        processId: child.pid,
-        snapshots: resourceSnapshots,
-      } : null,
-      loadDurationMs,
-      promotionPreloadMs,
-      cpuProcessTimeMs: cpu.processTimeMs,
-      cpuMsPerValidatedRequest: completed > 0 ? cpu.processTimeMs / completed : null,
-      cpuUtilizationPercent: cpu.utilizationPercent,
-      keepAliveReuseCount: reusedSocketCount,
-      throughputRequestsPerSecond: requests / (loadDurationMs / 1000),
-      latencyMs: { p50: percentile(0.50), p95: percentile(0.95), p99: percentile(0.99), max: latencies.at(-1) },
-      shutdownMs: milliseconds(shutdownStarted),
-      shutdownForced: shutdown.forced,
-      childExitCode: shutdown.exitCode,
-      diagnosticOutput: { stdout, stderr },
-    };
-  } finally {
     if (shutdown === null) await stopChild(child);
     agent.destroy();
   }
@@ -898,6 +676,11 @@ async function main() {
   if (!Number.isInteger(requests) || requests <= 0 || !Number.isInteger(rounds) || rounds <= 0) {
     throw new Error("BENCHMARK_REQUESTS and BENCHMARK_ROUNDS must be positive integers");
   }
+  const networkPortPlan = nativeServerPortPlan(rounds * concurrencies.length * 4);
+  const networkPortPlanPath = `${outputPath}.ports.json`;
+  await mkdir(dirname(networkPortPlanPath), { recursive: true });
+  await writeFile(networkPortPlanPath, `${JSON.stringify(networkPortPlan)}\n`, { flag: "wx" });
+  let nextServerPort = 0;
   const results = [];
   const artifactParent = resolve(
     process.env.BENCHMARK_ARTIFACT_PARENT ?? resolve(repoRoot, ".benchmark-program"),
@@ -907,6 +690,7 @@ async function main() {
   const artifactRoot = await mkdtemp(resolve(artifactParent, "run-"));
   const programArtifact = resolve(artifactRoot, "vj-express.vjp");
   const aotArtifact = resolve(artifactRoot, "vj-express-aot.vjp");
+  const artifactIdentities = {};
   try {
     // The current product has one checked-program artifact format. Build it
     // once for the explicit artifact-start cohort; do not invoke the retired
@@ -930,26 +714,24 @@ async function main() {
       });
       await access(aotArtifact);
     }
+    for (const [lane, path] of [["program", programArtifact], ["aot", aotArtifact]]) {
+      if (!laneEnabled(lane)) continue;
+      const bytes = await readFile(path);
+      if (bytes.subarray(0, 4).toString("ascii") !== "VJCP" || bytes.readUInt32LE(4) !== 23 ||
+          Boolean(bytes.readUInt32LE(8) & 1) !== (lane === "aot")) {
+        throw new Error(`invalid checked package for ${lane}`);
+      }
+      artifactIdentities[lane] = { path, sha256: createHash("sha256").update(bytes).digest("hex"), sizeBytes: bytes.length };
+    }
     for (const concurrency of concurrencies) {
       for (let round = 1; round <= rounds; round += 1) {
-        // Keep every lane on an independent port. Reusing one port across
-        // sequential child processes lets macOS socket teardown/TIME_WAIT and
-        // stale ownership probes contaminate the next lane's readiness time.
-        const lanePortBase = 39000 + round * 100 + concurrency * 10;
-        const nodePort = lanePortBase + 1;
-        const sourcePort = lanePortBase + 2;
-        const programPort = lanePortBase + 3;
-        const aotPort = lanePortBase + 4;
-        if (laneEnabled("node")) results.push(await runLane(`node-express${selectedWorkload.runtimeSuffix} c=${concurrency} round=${round}`, () => runRound(`node-express${selectedWorkload.runtimeSuffix}`, process.execPath, [nodeServer], nodePort, round, concurrency)));
+        const [nodePort, sourcePort, programPort, aotPort] = networkPortPlan.ports.slice(nextServerPort, nextServerPort += 4);
+        const jobs = [];
+        if (laneEnabled("node")) jobs.push(() => runLane(`node-express${selectedWorkload.runtimeSuffix} c=${concurrency} round=${round}`, () => runRound(`node-express${selectedWorkload.runtimeSuffix}`, process.execPath, [nodeServer], nodePort, round, concurrency, {}, "node-equivalent")));
         const sourceTracePath = captureStartupTrace
           ? resolve(artifactRoot, `vj-express-source-c${concurrency}-${round}.startup.jsonl`)
           : null;
-        if (laneEnabled("source")) results.push(await runLane(`vj-express-source${selectedWorkload.runtimeSuffix} c=${concurrency} round=${round}`, () => runRound(`vj-express-source${selectedWorkload.runtimeSuffix}`, vjBinary, ["run", vjServer], sourcePort, round, concurrency, {
-          // Keep the benchmark on the maintained component product owner.
-          // The legacy native transport is explicitly disabled; component
-          // HTTP coordination is provided by ComponentProductSession.
-          VJ_NATIVE_INTEGRATED: "0",
-          VJ_VM_BASELINE_TIER: "1",
+        if (laneEnabled("source")) jobs.push(() => runLane(`vj-express-source${selectedWorkload.runtimeSuffix} c=${concurrency} round=${round}`, () => runRound(`vj-express-source${selectedWorkload.runtimeSuffix}`, vjBinary, ["run", vjServer], sourcePort, round, concurrency, {
           // This lane is the source-loader control.  Do not let the normal
           // `vj run` adjacent-image selector silently turn it into an image
           // startup measurement; linked and prepared artifacts have their
@@ -965,24 +747,21 @@ async function main() {
           VJ_RUN_CACHE_DIR: resolve(artifactRoot, `source-cache-c${concurrency}-${round}`),
           ...(sourceTracePath ? { VJ_STARTUP_TRACE_FILE: sourceTracePath } : {}),
           VJ_BENCHMARK_EXPECT_SOURCE: "1",
-        })));
+        }, "source")));
         const programTracePath = captureStartupTrace
           ? resolve(artifactRoot, `vj-express-program-c${concurrency}-${round}.startup.jsonl`)
           : null;
-        if (laneEnabled("program")) results.push(await runLane(`vj-express-program${selectedWorkload.runtimeSuffix} c=${concurrency} round=${round}`, () => runRound(`vj-express-program${selectedWorkload.runtimeSuffix}`, vjBinary, ["run", programArtifact], programPort, round, concurrency, {
-          VJ_NATIVE_INTEGRATED: "0",
-          VJ_VM_BASELINE_TIER: "1",
+        if (laneEnabled("program")) jobs.push(() => runLane(`vj-express-program${selectedWorkload.runtimeSuffix} c=${concurrency} round=${round}`, () => runRound(`vj-express-program${selectedWorkload.runtimeSuffix}`, vjBinary, ["run", programArtifact], programPort, round, concurrency, {
           ...(programTracePath ? { VJ_STARTUP_TRACE_FILE: programTracePath } : {}),
-        })));
+        }, "program")));
         const aotTracePath = captureStartupTrace
           ? resolve(artifactRoot, `vj-express-aot-c${concurrency}-${round}.startup.jsonl`)
           : null;
-        if (laneEnabled("aot")) results.push(await runLane(`vj-express-aot${selectedWorkload.runtimeSuffix} c=${concurrency} round=${round}`, () => runRound(`vj-express-aot${selectedWorkload.runtimeSuffix}`, vjBinary, ["run", aotArtifact], aotPort, round, concurrency, {
-          VJ_NATIVE_INTEGRATED: "0",
-          VJ_VM_BASELINE_TIER: "1",
+        if (laneEnabled("aot")) jobs.push(() => runLane(`vj-express-aot${selectedWorkload.runtimeSuffix} c=${concurrency} round=${round}`, () => runRound(`vj-express-aot${selectedWorkload.runtimeSuffix}`, vjBinary, ["run", aotArtifact], aotPort, round, concurrency, {
           ...(aotTracePath ? { VJ_STARTUP_TRACE_FILE: aotTracePath } : {}),
           VJ_BENCHMARK_EXPECT_AOT: "1",
-        })));
+        }, "aot")));
+        for (const job of round % 2 === 1 ? jobs : jobs.toReversed()) results.push(await job());
       }
     }
   } finally {
@@ -993,12 +772,16 @@ async function main() {
     }
   }
   const report = {
-    schema: "vj-node-http-benchmark/v2",
+    schema: "vj-node-http-benchmark/v3",
     processObserverAdmission,
     generatedAt: new Date().toISOString(),
     repoRoot,
     nodeVersion: process.version,
+    collectorExecution,
+    networkPortPlan,
+    networkPortPlanEvidence: { path: networkPortPlanPath, sha256: createHash("sha256").update(await readFile(networkPortPlanPath)).digest("hex") },
     vjBinary,
+    artifactIdentities,
     checkedProgramBuild: "build once before rounds with --emit program; artifact removed after the report",
     aotProgramBuild: "build once before rounds with --aot --emit program; artifact removed after the report",
     comparisonLane: "ordinary-source-checked-program-and-aot-program",
@@ -1024,7 +807,10 @@ async function main() {
       coldProcess: "a new server child process for each round; compiler/module cache state is not cleared",
       checkedProgramArtifact: "the VJ server is compiled once with `vj build --emit program` and each artifact round starts it with ordinary `vj run <artifact>`",
       aotProgramArtifact: "the VJ server is compiled once with `vj build --aot --emit program` and each AOT round starts it with ordinary `vj run <artifact>`",
-      timeToPortReady: "child spawn to the first successful TCP connect to the benchmark port",
+      timeToPortReady: "legacy field: first fully validated health response completion; no separate TCP probe",
+      timeToFirstValidResponse: "child spawn to completion of the first fully validated health response",
+      runtimeOrder: "alternating forward and reverse maintained lanes by round",
+      responseEvidence: "gzip per-round lossless records written after timed load and server retirement",
       timeToApplicationReady: "child spawn to the first successful application readiness response",
       throughput: "completed requests divided by the wall-clock duration of the fixed-concurrency client phase",
       rssBytes: "process RSS sampled immediately after readiness, before the fixed-concurrency client phase",
@@ -1035,7 +821,7 @@ async function main() {
     summary: summarize(results),
   };
   await mkdir(dirname(outputPath), { recursive: true });
-  await writeFile(outputPath, `${JSON.stringify(report, null, 2)}\n`);
+  await writeFile(outputPath, `${JSON.stringify(report, null, 2)}\n`, { flag: "wx" });
   console.log(JSON.stringify({ outputPath, concurrencies, summary: report.summary }, null, 2));
 }
 

@@ -13,13 +13,10 @@ struct ApiRequestMetadata {
 }
 
 func safeRequestId(value: string) -> bool {
-    if value == "" || strings.len(value) > 128 { return false; }
-    mut index = 0
-    while index < strings.len(value) {
-        if strings.indexOf(SAFE_REQUEST_ID_CHARS, strings.substring(value, index, index + 1)) < 0 { return false; }
-        index = index + 1
-    }
-    return true
+    if value == "" { return false; }
+    let valueLength = strings.len(value)
+    if valueLength > 128 { return false; }
+    return strings.allAsciiIn(value, SAFE_REQUEST_ID_CHARS)
 }
 
 func requestMetadata(request: Request) -> ApiRequestMetadata {
@@ -46,6 +43,13 @@ func requestMetadata(request: Request) -> ApiRequestMetadata {
             host = strings.trim(header.value)
             hasHost = true
         }
+        // Each policy lookup keeps only the first occurrence. Once all four
+        // independent values are captured, later headers cannot affect the
+        // result; stop the checked borrowed walk without changing duplicate
+        // or ordering semantics.
+        if hasSuppliedId && hasCorrelationId && hasOrigin && hasHost {
+            break
+        }
     }
     mut id = ""
     if safeRequestId(suppliedId) {
@@ -59,14 +63,18 @@ func requestMetadata(request: Request) -> ApiRequestMetadata {
 }
 
 func isLocalHost(value: string) -> bool {
-    let host = strings.toLower(strings.trim(value))
+    // requestMetadata trims the captured host before publication. Avoid a
+    // second scan at the policy boundary while preserving the same normalized
+    // value and fail-closed comparisons.
+    let host = strings.toLower(value)
     return host == "localhost" || strings.startsWith(host, "localhost:") ||
         host == "127.0.0.1" || strings.startsWith(host, "127.0.0.1:") ||
         host == "::1" || host == "[::1]" || strings.startsWith(host, "[::1]:")
 }
 
 func isLocalDevelopmentOrigin(value: string) -> bool {
-    let origin = strings.toLower(strings.trim(value))
+    // requestMetadata owns the one normalization step for this metadata.
+    let origin = strings.toLower(value)
     return origin == "http://localhost" || origin == "http://127.0.0.1" ||
         origin == "http://[::1]" || strings.startsWith(origin, "http://localhost:") ||
         strings.startsWith(origin, "http://127.0.0.1:") || strings.startsWith(origin, "http://[::1]:")
@@ -101,7 +109,21 @@ func isPolicyResponseHeader(name: string, production: bool, corsEnabled: bool) -
 // supplied by callers may still use arbitrary casing and retain the generic
 // case-insensitive fallback below.
 func isPolicyResponseHeaderInput(name: string, production: bool, corsEnabled: bool) -> bool {
+    // Product responses already use canonical lowercase names. Match those
+    // without allocating a normalized copy; retain the generic case-folded
+    // fallback for callers that provide arbitrary casing.
     if name == "content-type" { return false }
+    if name == "x-request-id" || name == "cache-control" ||
+        name == "x-content-type-options" || name == "x-frame-options" ||
+        name == "referrer-policy" || name == "permissions-policy" {
+        return true
+    }
+    if production && name == "strict-transport-security" { return true }
+    if corsEnabled && (name == "access-control-allow-origin" ||
+        name == "access-control-allow-methods" || name == "access-control-allow-headers" ||
+        name == "access-control-max-age" || name == "vary") {
+        return true
+    }
     return isPolicyResponseHeader(strings.toLower(name), production, corsEnabled)
 }
 
@@ -117,6 +139,7 @@ func appendHeader(headers: [Header], name: string, value: string) -> [Header] {
 func withPolicies(response: Response, environment: string, origin: string, corsOrigin: string, id: string) -> Response {
     let production = environment == "production" || environment == "prod"
     let corsEnabled = corsOrigin != "" && origin == corsOrigin
+
     mut headers: [Header] = []
     for header in response.headers {
         if !isPolicyResponseHeaderInput(header.name, production, corsEnabled) {

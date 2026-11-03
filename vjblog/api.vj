@@ -177,7 +177,8 @@ async func main() -> int {
     startupMark(traceStartup, "login_key_initialization", startupStartedAtMs)
     let database: Database = await db.open(config.databaseUrl)
     startupMark(traceStartup, "database_open", startupStartedAtMs)
-    if !(await schema.schemaReady(database)) {
+    let schemaReadyAtStartup = await schema.schemaReady(database)
+    if !schemaReadyAtStartup {
         await db.close(database)
         io.print("VJBlog schema is not ready; run vjblog/migrate.vj before starting the API")
         return 78
@@ -190,7 +191,7 @@ async func main() -> int {
             environment: config.environment,
             loginConfig: configuredLogin,
         }
-        let application = routes.applicationRoutes(services)
+        let application = routes.applicationRoutes(services, schemaReadyAtStartup)
         startupMark(traceStartup, "route_table", startupStartedAtMs)
         startupMark(traceStartup, "http_serve_submit", startupStartedAtMs)
         await httpRouter.serveWithMiddleware(

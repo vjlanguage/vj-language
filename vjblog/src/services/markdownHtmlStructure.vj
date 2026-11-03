@@ -6,7 +6,8 @@ import sliceSupport from "vjblog/src/services/markdownHtmlSliceSupport";
 func normalizeParagraphLineBreaksInParagraphs(html: string) -> string {
     mut out = "";
     mut i = 0;
-    while i < string.len(html) {
+    let htmlLength = string.len(html);
+    while i < htmlLength {
         let paragraph = markdownTagScanner.nextWrappedTagSlice(html, i, "p");
         if !sliceSupport.sliceFound(paragraph) {
             out = sliceSupport.appendRemainder(out, html, i);
@@ -24,10 +25,11 @@ func normalizeParagraphLineBreaksInParagraphs(html: string) -> string {
 export func normalizeParagraphLineBreaks(html: string) -> string {
     mut out = "";
     mut i = 0;
-    while i < string.len(html) {
+    let htmlLength = string.len(html);
+    while i < htmlLength {
         let blockquote = markdownTagScanner.nextWrappedTagSlice(html, i, "blockquote");
         if !sliceSupport.sliceFound(blockquote) {
-            out = string.concat(out, normalizeParagraphLineBreaksInParagraphs(string.substring(html, i, string.len(html))));
+            out = string.concat(out, normalizeParagraphLineBreaksInParagraphs(string.substring(html, i, htmlLength)));
             break;
         }
         out = string.concat(out, normalizeParagraphLineBreaksInParagraphs(string.substring(html, i, sliceSupport.sliceStart(blockquote))));
@@ -40,7 +42,8 @@ export func normalizeParagraphLineBreaks(html: string) -> string {
 export func unwrapListItemParagraphs(html: string) -> string {
     mut out = "";
     mut i = 0;
-    while i < string.len(html) {
+    let htmlLength = string.len(html);
+    while i < htmlLength {
         let listItem = markdownTagScanner.nextWrappedTagSlice(html, i, "li");
         if !sliceSupport.sliceFound(listItem) {
             out = sliceSupport.appendRemainder(out, html, i);
@@ -66,7 +69,8 @@ export func normalizeNestedListSpacing(html: string) -> string {
     let nestedListTagNames = ["ul", "ol"];
     mut out = "";
     mut i = 0;
-    while i < string.len(html) {
+    let htmlLength = string.len(html);
+    while i < htmlLength {
         if string.substring(html, i, i + 1) == "\n" {
             let listStart = markdownTagScanner.nextTagStartAfterOnlyNewlines(html, i + 1, nestedListTagNames);
             if listStart == i + 1 {

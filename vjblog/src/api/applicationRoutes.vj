@@ -20,8 +20,8 @@ export struct ApplicationServices {
 
 /// Build one route table for the migrated public and authentication domains.
 /// The caller owns these services and serves the returned routes with one listener.
-export func applicationRoutes(services: ApplicationServices) -> [Route] {
-    mut routes = publicRoutes.publicApplicationRoutes(services.database, services.rootDir, services.environment)
+export func applicationRoutes(services: ApplicationServices, schemaReadyAtStartup: bool) -> [Route] {
+    mut routes = publicRoutes.publicApplicationRoutes(services.database, services.rootDir, services.environment, schemaReadyAtStartup)
     for route in auth.authLoginRoutes(services.database, services.loginConfig) {
         routes.append(route)
     }

@@ -148,6 +148,24 @@ func publicUser(row: [SqlValue]) -> JsonValue {
     ])
 }
 
+// lookupAuthenticatedUser intentionally uses a narrow identity/profile
+// projection without password_hash. Keep its row layout explicit instead of
+// making the full login/refresh projection share positional indices.
+func publicAuthenticatedUser(row: [SqlValue]) -> JsonValue {
+    return JsonValue::Object([
+        jsonStringField("id", sqlText(row[0])),
+        jsonStringField("username", sqlText(row[1])),
+        jsonStringField("role", sqlText(row[2])),
+        jsonStringField("display_name", sqlText(row[3])),
+        jsonStringField("bio", sqlText(row[4])),
+        jsonStringField("website_url", sqlText(row[5])),
+        jsonStringField("github_url", sqlText(row[6])),
+        jsonStringField("x_url", sqlText(row[7])),
+        jsonStringField("avatar_media_id", sqlText(row[8])),
+        jsonStringField("is_active", strings.fromInt(sqlInteger(row[9]))),
+    ])
+}
+
 func loginConfigIsReady(config: LoginConfig) -> bool {
     return strings.trim(config.issuer) != "" && strings.trim(config.audience) != "" &&
         strings.trim(config.keyId) != "" && config.accessTtlSeconds >= 60 &&
@@ -223,10 +241,33 @@ func verifyAccessToken(config: LoginConfig, token: string, now: int) -> Principa
         return invalidPrincipal(false)
     }
     let header = json.parseValue(headerText)
-    if objectText(header, "alg") != "EdDSA" || objectText(header, "typ") != "JWT" {
+    mut headerAlg = ""
+    mut headerTyp = ""
+    mut headerKid = ""
+    mut headerAlgSeen = false
+    mut headerTypSeen = false
+    mut headerKidSeen = false
+    match header {
+        JsonValue::Object(fields) => {
+            for field in fields {
+                if field.key == "alg" && !headerAlgSeen {
+                    headerAlgSeen = true
+                    match field.value { JsonValue::String(value) => { headerAlg = value; } _ => {} }
+                } else if field.key == "typ" && !headerTypSeen {
+                    headerTypSeen = true
+                    match field.value { JsonValue::String(value) => { headerTyp = value; } _ => {} }
+                } else if field.key == "kid" && !headerKidSeen {
+                    headerKidSeen = true
+                    match field.value { JsonValue::String(value) => { headerKid = value; } _ => {} }
+                }
+            }
+        }
+        _ => {}
+    }
+    if headerAlg != "EdDSA" || headerTyp != "JWT" {
         return invalidPrincipal(false)
     }
-    let kid = objectText(header, "kid")
+    let kid = headerKid
     mut key = config.verificationKey
     if kid != config.keyId {
         let previousEnd = config.rotationStartedAt + config.accessTtlSeconds + config.clockSkewSeconds
@@ -242,16 +283,68 @@ func verifyAccessToken(config: LoginConfig, token: string, now: int) -> Principa
     }
 
     let payload = json.parseValue(payloadText)
-    let subject = objectText(payload, "sub")
+    mut subject = ""
+    mut issuer = ""
+    mut audience = ""
+    mut payloadType = ""
+    mut tokenId = ""
+    mut role = ""
+    mut authVersion = -1
+    mut issuedAt = -1
+    mut notBefore = -1
+    mut expiresAt = -1
+    mut subjectSeen = false
+    mut issuerSeen = false
+    mut audienceSeen = false
+    mut payloadTypeSeen = false
+    mut tokenIdSeen = false
+    mut roleSeen = false
+    mut authVersionSeen = false
+    mut issuedAtSeen = false
+    mut notBeforeSeen = false
+    mut expiresAtSeen = false
+    match payload {
+        JsonValue::Object(fields) => {
+            for field in fields {
+                if field.key == "sub" && !subjectSeen {
+                    subjectSeen = true
+                    match field.value { JsonValue::String(value) => { subject = value; } _ => {} }
+                } else if field.key == "iss" && !issuerSeen {
+                    issuerSeen = true
+                    match field.value { JsonValue::String(value) => { issuer = value; } _ => {} }
+                } else if field.key == "aud" && !audienceSeen {
+                    audienceSeen = true
+                    match field.value { JsonValue::String(value) => { audience = value; } _ => {} }
+                } else if field.key == "typ" && !payloadTypeSeen {
+                    payloadTypeSeen = true
+                    match field.value { JsonValue::String(value) => { payloadType = value; } _ => {} }
+                } else if field.key == "jti" && !tokenIdSeen {
+                    tokenIdSeen = true
+                    match field.value { JsonValue::String(value) => { tokenId = value; } _ => {} }
+                } else if field.key == "role" && !roleSeen {
+                    roleSeen = true
+                    match field.value { JsonValue::String(value) => { role = value; } _ => {} }
+                } else if field.key == "ver" && !authVersionSeen {
+                    authVersionSeen = true
+                    match field.value { JsonValue::Integer(value) => { authVersion = value; } _ => {} }
+                } else if field.key == "iat" && !issuedAtSeen {
+                    issuedAtSeen = true
+                    match field.value { JsonValue::Integer(value) => { issuedAt = value; } _ => {} }
+                } else if field.key == "nbf" && !notBeforeSeen {
+                    notBeforeSeen = true
+                    match field.value { JsonValue::Integer(value) => { notBefore = value; } _ => {} }
+                } else if field.key == "exp" && !expiresAtSeen {
+                    expiresAtSeen = true
+                    match field.value { JsonValue::Integer(value) => { expiresAt = value; } _ => {} }
+                }
+            }
+        }
+        _ => {}
+    }
     let userId = subject
     let validSubject = userId != "" && userId != "0"
-    let role = objectText(payload, "role")
-    let authVersion = objectInteger(payload, "ver", -1)
-    let issuedAt = objectInteger(payload, "iat", -1)
-    let notBefore = objectInteger(payload, "nbf", -1)
-    let expiresAt = objectInteger(payload, "exp", -1)
-    if objectText(payload, "iss") != config.issuer || objectText(payload, "aud") != config.audience ||
-        objectText(payload, "typ") != "access" || objectText(payload, "jti") == "" ||
+    if issuer != config.issuer || audience != config.audience ||
+        payloadType != "access" || tokenId == "" ||
         !validSubject || authVersion < 0 || (role != "admin" && role != "editor") ||
         issuedAt < 0 || notBefore < 0 || expiresAt < 0 || issuedAt > now + config.clockSkewSeconds ||
         now + config.clockSkewSeconds < notBefore {
@@ -281,11 +374,37 @@ async func lookupAuthenticatedUser(database: Database, config: LoginConfig, requ
         return failedAuthLookup(401, "unauthorized", "Authentication required.")
     }
     let rows = await db.query(database,
-        "SELECT id, username, password_hash, role, COALESCE(display_name, ''), COALESCE(bio, ''), COALESCE(website_url, ''), COALESCE(github_url, ''), COALESCE(x_url, ''), COALESCE(avatar_media_id, 0), COALESCE(is_active, 1), COALESCE(auth_version, 0) FROM users WHERE id = ? LIMIT 1",
+        "SELECT id, username, role, COALESCE(display_name, ''), COALESCE(bio, ''), COALESCE(website_url, ''), COALESCE(github_url, ''), COALESCE(x_url, ''), COALESCE(avatar_media_id, 0), COALESCE(is_active, 1), COALESCE(auth_version, 0) FROM users WHERE id = ? LIMIT 1",
         [SqlValue::String(principal.userId)])
-    if rows.length == 0 || sqlText(rows[0][0]) != principal.userId || sqlInteger(rows[0][10]) == 0 ||
-        sqlText(rows[0][3]) != principal.role ||
-        sqlInteger(rows[0][11]) != principal.authVersion {
+    if rows.length == 0 || sqlText(rows[0][0]) != principal.userId || sqlInteger(rows[0][9]) == 0 ||
+        sqlText(rows[0][2]) != principal.role ||
+        sqlInteger(rows[0][10]) != principal.authVersion {
+        return failedAuthLookup(403, "forbidden", "The account is not authorized.")
+    }
+    return AuthLookup { status: 200, code: "", message: "", row: rows[0] }
+}
+
+/// Authorization only needs the token-bound identity columns. Keep this query
+/// separate from session lookup so admin guards do not materialize profile
+/// fields that are immediately discarded by the caller.
+async func lookupAuthorizedUser(database: Database, config: LoginConfig, request: Request) -> AuthLookup {
+    let token = bearerToken(request)
+    if token == "" {
+        authenticationFailureTelemetry(request, "missing_bearer")
+        return failedAuthLookup(401, "unauthorized", "Authentication required.")
+    }
+    let principal = verifyAccessToken(config, token, clock.now())
+    if !principal.valid {
+        if principal.expired {
+            return failedAuthLookup(401, "access_expired", "The access token has expired.")
+        }
+        return failedAuthLookup(401, "unauthorized", "Authentication required.")
+    }
+    let rows = await db.query(database,
+        "SELECT id, role, COALESCE(is_active, 1), COALESCE(auth_version, 0) FROM users WHERE id = ? LIMIT 1",
+        [SqlValue::String(principal.userId)])
+    if rows.length == 0 || sqlText(rows[0][0]) != principal.userId || sqlInteger(rows[0][2]) == 0 ||
+        sqlText(rows[0][1]) != principal.role || sqlInteger(rows[0][3]) != principal.authVersion {
         return failedAuthLookup(403, "forbidden", "The account is not authorized.")
     }
     return AuthLookup { status: 200, code: "", message: "", row: rows[0] }
@@ -300,7 +419,7 @@ export async func authenticate(database: Database, config: LoginConfig, request:
         status: 200,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
         body: json.stringifyValue(JsonValue::Object([
-            JsonField { key: "user", value: publicUser(checked.row) },
+            JsonField { key: "user", value: publicAuthenticatedUser(checked.row) },
         ])),
     }
 }
@@ -308,12 +427,27 @@ export async func authenticate(database: Database, config: LoginConfig, request:
 /// Internal authorization boundary for routes that do not need session data.
 /// It preserves the same failure contract while avoiding discarded user JSON.
 export async func authorize(database: Database, config: LoginConfig, request: Request) -> Response {
-    let checked = await lookupAuthenticatedUser(database, config, request)
+    let checked = await lookupAuthorizedUser(database, config, request)
     if checked.status != 200 {
         return errorResponse(checked.status, checked.code, checked.message)
     }
     return Response { status: 200, headers: [], body: "" }
 }
+
+/// Internal mutation boundary that retains only the authenticated identity.
+/// It avoids materializing the public session profile when a mutation needs the
+/// user id for an audit revision.
+export async func authorizeUserId(database: Database, config: LoginConfig, request: Request) -> Response {
+    let checked = await lookupAuthorizedUser(database, config, request)
+    if checked.status != 200 {
+        return errorResponse(checked.status, checked.code, checked.message)
+    }
+    return Response { status: 200, headers: [], body: strings.fromInt(sqlInteger(checked.row[0])) }
+}
+
+/// Internal mutation boundary that retains only the authenticated identity.
+/// It avoids materializing the public session profile when a mutation needs the
+/// user id for an audit revision.
 
 async func session(database: Database, config: LoginConfig, request: Request) -> Response {
     return await authenticate(database, config, request)

@@ -14,7 +14,7 @@ test("all storage profiles verify actual settings and committed data after close
       try {
         assert.equal(first.storage.journal, profile === "wal-full-local" ? "wal" : profile === "rollback-persist-full" ? "persist" : "delete");
         assert.equal(first.storage.synchronous, 2);
-        assert.equal(first.storage.busyTimeout, 100);
+        assert.equal(first.storage.busyTimeout, 5000);
         assert.equal(first.storage.autocheckpoint, profile === "wal-full-local" ? 1000 : 0);
         assert.equal(first.db.prepare("PRAGMA locking_mode").get().locking_mode, "normal");
         first.db.exec("CREATE TABLE entries(n INTEGER); BEGIN; INSERT INTO entries VALUES(1); COMMIT; BEGIN; INSERT INTO entries VALUES(2); ROLLBACK");

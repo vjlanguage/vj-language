@@ -22,13 +22,6 @@ func text(value: SqlValue) -> string {
     }
 }
 
-func integer(value: SqlValue) -> int {
-    match value {
-        SqlValue::Integer(number) => { return number; }
-        _ => { return 0; }
-    }
-}
-
 func field(key: string, value: string) -> JsonField {
     return JsonField { key: key, value: JsonValue::String(value) }
 }
@@ -44,37 +37,18 @@ func errorResponse(status: int, code: string, message: string) -> Response {
     }
 }
 
-func taxonomy(rows: [[SqlValue]]) -> [JsonValue] {
-    mut items: [JsonValue] = []
-    for row in rows {
-        items.append(JsonValue::Object([
-            field("id", text(row[0])),
-            field("name", text(row[1])),
-            field("slug", text(row[2])),
-            field("description", text(row[3])),
-        ]))
-    }
-    return items
-}
-
 async func handlePost(database: Database, parameters: [PathParameter]) -> Response {
     let slug = strings.trim(httpRouter.parameter(parameters, "slug"))
     if strings.len(slug) == 0 {
         return errorResponse(400, "invalid_slug", "Post slug is required.")
     }
     let rows = await db.query(database,
-        "SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(posts.updated_at, ''), COALESCE(posts.body_html, ''), COALESCE(media.original_name, ''), COALESCE(media.size_bytes, 0), COALESCE(posts.created_at, '') FROM posts LEFT JOIN users ON users.id = posts.author_id LEFT JOIN media ON media.id = posts.cover_media_id WHERE posts.slug = ? AND " + PUBLIC_POST + " LIMIT 1",
+        "SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(posts.updated_at, ''), COALESCE(posts.body_html, ''), COALESCE(media.original_name, ''), COALESCE(media.size_bytes, 0), COALESCE(posts.created_at, ''), (SELECT json_group_array(json_object('id', COALESCE(CAST(categories.id AS TEXT), ''), 'name', COALESCE(categories.name, ''), 'slug', COALESCE(categories.slug, ''), 'description', COALESCE(categories.description, '')) ORDER BY categories.name COLLATE NOCASE) FROM categories JOIN post_categories ON post_categories.category_id = categories.id WHERE post_categories.post_id = posts.id), (SELECT json_group_array(json_object('id', COALESCE(CAST(tags.id AS TEXT), ''), 'name', COALESCE(tags.name, ''), 'slug', COALESCE(tags.slug, ''), 'description', '') ORDER BY tags.name COLLATE NOCASE) FROM tags JOIN post_tags ON post_tags.tag_id = tags.id WHERE post_tags.post_id = posts.id) FROM posts LEFT JOIN users ON users.id = posts.author_id LEFT JOIN media ON media.id = posts.cover_media_id WHERE posts.slug = ? AND " + PUBLIC_POST + " LIMIT 1",
         [SqlValue::String(slug)])
     if rows.length == 0 {
         return errorResponse(404, "not_found", "Post not found.")
     }
     let row = rows[0]
-    let categories = await db.query(database,
-        "SELECT categories.id, categories.name, categories.slug, categories.description FROM categories JOIN post_categories ON post_categories.category_id = categories.id WHERE post_categories.post_id = ? ORDER BY categories.name COLLATE NOCASE",
-        [SqlValue::Integer(integer(row[0]))])
-    let tags = await db.query(database,
-        "SELECT tags.id, tags.name, tags.slug, '' FROM tags JOIN post_tags ON post_tags.tag_id = tags.id WHERE post_tags.post_id = ? ORDER BY tags.name COLLATE NOCASE",
-        [SqlValue::Integer(integer(row[0]))])
     let post = JsonValue::Object([
         field("id", text(row[0])),
         field("title", text(row[1])),
@@ -92,8 +66,8 @@ async func handlePost(database: Database, parameters: [PathParameter]) -> Respon
         field("created_at", text(row[15])),
         field("cover_original_name", text(row[13])),
         field("cover_size_bytes", text(row[14])),
-        JsonField { key: "categories", value: JsonValue::Array(taxonomy(categories)) },
-        JsonField { key: "tags", value: JsonValue::Array(taxonomy(tags)) },
+        JsonField { key: "categories", value: json.parseValue(text(row[16])) },
+        JsonField { key: "tags", value: json.parseValue(text(row[17])) },
     ])
     return Response {
         status: 200,

@@ -7,7 +7,6 @@ import json from "std.json"
 import { PathParameter, Route } from "std.httpRouter"
 import strings from "std.string"
 
-const HEALTH_TABLES_SQL: string = "SELECT (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'users'), (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'posts'), (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'pages'), (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'site_settings'), (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'vjblog_schema_migrations')"
 const HEALTH_COUNTS_SQL: string = "SELECT (SELECT COUNT(*) FROM users WHERE username = 'admin' AND role = 'admin'), (SELECT COUNT(*) FROM posts WHERE status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)), (SELECT COUNT(*) FROM site_settings WHERE key = 'site_title' AND value <> ''), (SELECT COUNT(*) FROM vjblog_schema_migrations WHERE id = 1 AND version = 1)"
 
 func integer(value: SqlValue) -> int {
@@ -22,12 +21,7 @@ func jsonField(key: string, value: JsonValue) -> JsonField {
 }
 
 func stringField(key: string, value: string) -> JsonField {
-    return jsonField(key, JsonValue::String(value))
-}
-
-func countFrom(rows: [[SqlValue]], index: int) -> int {
-    if rows.length == 0 { return 0; }
-    return integer(rows[0][index])
+    return JsonField { key: key, value: JsonValue::String(value) }
 }
 
 struct HealthPaths {
@@ -39,16 +33,12 @@ struct HealthPaths {
     dbUrl: string,
 }
 
-async func healthResponse(database: Database, paths: HealthPaths, environment: string) -> Response {
-    let tables = await db.query(database,
-        HEALTH_TABLES_SQL,
-        [])
-    let usersTable = countFrom(tables, 0) > 0
-    let postsTable = countFrom(tables, 1) > 0
-    let pagesTable = countFrom(tables, 2) > 0
-    let settingsTable = countFrom(tables, 3) > 0
-    let migrationTable = countFrom(tables, 4) > 0
-    let requiredTables = usersTable && postsTable && pagesTable && settingsTable
+/// The API has already passed schema.schemaReady before route construction.
+/// Migration is the sole schema owner, so this proof remains valid for the
+/// server lifetime. Counts and filesystem readiness stay live per request.
+async func healthResponse(database: Database, paths: HealthPaths, environment: string, schemaReadyAtStartup: bool) -> Response {
+    let requiredTables = schemaReadyAtStartup
+    let migrationTable = schemaReadyAtStartup
 
     mut schemaVersion = 0
     mut adminUserCount = 0
@@ -56,13 +46,15 @@ async func healthResponse(database: Database, paths: HealthPaths, environment: s
     mut siteTitleCount = 0
     mut schemaVersionCount = 0
     if requiredTables && migrationTable {
-        let counts = await db.query(database,
+        let counts = await db.queryOrNull(database,
             HEALTH_COUNTS_SQL,
-            [])
-        adminUserCount = countFrom(counts, 0)
-        publishedPostCount = countFrom(counts, 1)
-        siteTitleCount = countFrom(counts, 2)
-        schemaVersionCount = countFrom(counts, 3)
+            []) ?? []
+        if counts.length > 0 {
+            adminUserCount = integer(counts[0][0])
+            publishedPostCount = integer(counts[0][1])
+            siteTitleCount = integer(counts[0][2])
+            schemaVersionCount = integer(counts[0][3])
+        }
         schemaVersion = schemaVersionCount
     }
 
@@ -117,7 +109,7 @@ async func healthResponse(database: Database, paths: HealthPaths, environment: s
     }
 }
 
-export func publicHealthRoutes(database: Database, rootDir: string, environment: string) -> [Route] {
+export func publicHealthRoutes(database: Database, rootDir: string, environment: string, schemaReadyAtStartup: bool) -> [Route] {
     // Normalize the public constructor input once. The product entry point
     // already passes an absolute root, while direct callers may pass a
     // relative root; either way requests receive one stable path.
@@ -133,6 +125,6 @@ export func publicHealthRoutes(database: Database, rootDir: string, environment:
     return [Route {
         method: "GET",
         pattern: "/health",
-        handler: (_request: Request, _parameters: [PathParameter]) => healthResponse(database, paths, environment),
+        handler: (_request: Request, _parameters: [PathParameter]) => healthResponse(database, paths, environment, schemaReadyAtStartup),
     }]
 }

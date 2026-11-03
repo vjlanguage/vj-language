@@ -53,7 +53,7 @@ test("health awaits schema before counts and propagates either query failure", a
       let pool;
       try {
         prepare(db);
-        pool = new VjblogDatabase(join(root, "health.sqlite"), { readConnections: 1 });
+        pool = new VjblogDatabase(join(root, "health.sqlite"), { connections: 2 });
         await pool.ready();
         const calls = [];
         const readOne = async sql => {

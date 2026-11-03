@@ -39,10 +39,16 @@ func scanTag(html: string, start: int) -> HtmlTag {
 }
 
 func normalizeSource(source: string) -> string {
-    mut value = strings.replace(source, "\r\n", "\n")
-    value = strings.replace(value, "\r", "\n")
-    value = strings.replace(value, "<!--more-->", "")
-    return strings.replace(value, "<!-- more -->", "")
+    // Avoid four full-string scans for the normal post-edit payload, which is
+    // already LF-normalized and has no excerpt marker. Each guard preserves
+    // the original replacement order and therefore the duplicate-marker and
+    // CRLF semantics exactly.
+    mut value = source
+    if strings.contains(value, "\r\n") { value = strings.replace(value, "\r\n", "\n") }
+    if strings.contains(value, "\r") { value = strings.replace(value, "\r", "\n") }
+    if strings.contains(value, "<!--more-->") { value = strings.replace(value, "<!--more-->", "") }
+    if strings.contains(value, "<!-- more -->") { value = strings.replace(value, "<!-- more -->", "") }
+    return value
 }
 
 func isQuoteLine(line: string) -> bool {
@@ -71,8 +77,66 @@ func prepareBlockquoteBreaks(source: string) -> string {
     return strings.concatParts(parts)
 }
 
+func countSubstring(value: string, needle: string) -> int {
+    if needle == "" { return 0 }
+    mut count = 0
+    mut cursor = 0
+    while cursor < strings.len(value) {
+        let found = strings.indexOfFrom(value, needle, cursor)
+        if found < 0 { break }
+        count = count + 1
+        cursor = found + strings.len(needle)
+    }
+    return count
+}
+
+func replaceFlatParagraphBreaks(html: string) -> string {
+    mut parts: [string] = []
+    mut cursor = 0
+    while cursor < strings.len(html) {
+        let start = strings.indexOfFrom(html, "<p>", cursor)
+        if start < 0 {
+            parts.append(strings.substring(html, cursor, strings.len(html)))
+            break
+        }
+        let contentStart = start + 3
+        let closing = strings.indexOfFrom(html, "</p>", contentStart)
+        if closing < 0 {
+            // The admission check requires balanced tags, so this is only a
+            // defensive fallback for a malformed renderer result.
+            return html
+        }
+        parts.append(strings.substring(html, cursor, contentStart))
+        let paragraph = strings.substring(html, contentStart, closing)
+        // The renderer commonly produces single-line paragraphs. Avoid a
+        // second allocation/search when there is no newline to rewrite; the
+        // generic path remains the fallback for every other shape.
+        if strings.contains(paragraph, "\n") {
+            parts.append(strings.replace(paragraph, "\n", "<br>\n"))
+        } else {
+            parts.append(paragraph)
+        }
+        parts.append("</p>")
+        cursor = closing + 4
+    }
+    return strings.concatParts(parts)
+}
+
 func replaceParagraphBreaks(html: string) -> string {
     if !strings.contains(html, "\n") { return html; }
+    // The ordinary post-edit renderer emits flat <p> blocks. In that proven
+    // shape, avoid scanning every '<' through scanTag; nested tags inside a
+    // paragraph still receive the same newline replacement. Any blockquote,
+    // opening attributes, or unbalanced paragraph count keeps the generic
+    // stateful scanner below as the correctness fallback.
+    if !strings.contains(html, "<blockquote") && !strings.contains(html, "<p ") &&
+        !strings.contains(html, strings.concat("<p", "\t")) &&
+        !strings.contains(html, strings.concat("<p", "\n")) &&
+        !strings.contains(html, strings.concat("<p", "\r")) &&
+        strings.contains(html, "<p>") &&
+        countSubstring(html, "<p>") == countSubstring(html, "</p>") {
+        return replaceFlatParagraphBreaks(html)
+    }
     mut parts: [string] = []
     mut index = 0
     mut blockquoteDepth = 0
@@ -125,12 +189,11 @@ func collapseTagWhitespace(html: string) -> string {
             break
         }
         let gap = strings.substring(html, afterNewline, nextTag)
-        mut onlyNewlines = strings.len(gap) > 0
-        mut gapIndex = 0
-        while onlyNewlines && gapIndex < strings.len(gap) {
-            if strings.substring(gap, gapIndex, gapIndex + 1) != "\n" { onlyNewlines = false; }
-            gapIndex = gapIndex + 1
-        }
+        // The gap is already known to contain a newline at its left edge.
+        // Remove those newline scalars in one runtime operation instead of
+        // allocating a substring for every scalar in the hot renderer path.
+        // Preserve the old empty-gap behavior: `>\n<` is not collapsed.
+        let onlyNewlines = strings.len(gap) > 0 && strings.len(strings.replace(gap, "\n", "")) == 0
         if onlyNewlines {
             parts.append(strings.substring(html, cursor, index + 1))
             parts.append(strings.substring(html, nextTag, nextTag + 1))
@@ -396,13 +459,17 @@ func trimTrailingNewlines(value: string) -> string {
 export func renderBodyHtml(source: string) -> string {
     let prepared = prepareBlockquoteBreaks(normalizeSource(source))
     mut html = markdown.renderHtml(prepared)
-    html = strings.replace(html, "<!-- raw HTML omitted -->\n", "")
-    html = strings.replace(html, "<!-- raw HTML omitted -->", "")
-    html = strings.replace(html, "<br />", "<br>")
-    html = strings.replace(html, "<hr />", "<hr>")
+    if strings.contains(html, "<!-- raw HTML omitted -->\n") {
+        html = strings.replace(html, "<!-- raw HTML omitted -->\n", "")
+    }
+    if strings.contains(html, "<!-- raw HTML omitted -->") {
+        html = strings.replace(html, "<!-- raw HTML omitted -->", "")
+    }
+    if strings.contains(html, "<br />") { html = strings.replace(html, "<br />", "<br>") }
+    if strings.contains(html, "<hr />") { html = strings.replace(html, "<hr />", "<hr>") }
     html = replaceParagraphBreaks(html)
-    html = strings.replace(html, "<li><p>", "<li>")
-    html = strings.replace(html, "</p></li>", "</li>")
+    if strings.contains(html, "<li><p>") { html = strings.replace(html, "<li><p>", "<li>") }
+    if strings.contains(html, "</p></li>") { html = strings.replace(html, "</p></li>", "</li>") }
     html = normalizeTaskLists(html)
     html = rewriteHeadings(html)
     html = rewriteAnchors(html)

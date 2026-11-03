@@ -329,30 +329,7 @@ async func validate(database: Database, value: PostForm, excludeId: int) -> Resp
 }
 
 func authenticatedUserId(authResponse: Response) -> int {
-    let value = json.parseValue(authResponse.body)
-    match value {
-        JsonValue::Object(fields) => {
-            for field in fields {
-                if field.key == "user" {
-                    match field.value {
-                        JsonValue::Object(userFields) => {
-                            for userField in userFields {
-                                if userField.key == "id" {
-                                    match userField.value {
-                                        JsonValue::String(rawId) => { return safeInteger(rawId); }
-                                        _ => { return 0; }
-                                    }
-                                }
-                            }
-                        }
-                        _ => { return 0; }
-                    }
-                }
-            }
-        }
-        _ => {}
-    }
-    return 0
+    return safeInteger(authResponse.body)
 }
 
 func payload(row: [SqlValue]) -> JsonValue {
@@ -368,16 +345,21 @@ async func pagePayload(database: Database, postId: int, status: int) -> Response
 }
 
 async func createPost(database: Database, config: LoginConfig, request: Request) -> Response {
-    let checked = await auth.authenticate(database, config, request)
+    let checked = await auth.authorizeUserId(database, config, request)
     if checked.status != 200 { return checked; }
     if !json.isValid(request.body) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
     let value = parsePostForm(request.body)
     if value.stateError == INVALID_POST_BODY { return errorResponse(400, "invalid_request", "A JSON object is required."); }
     let invalid = await validate(database, value, 0)
     if invalid.status != 200 { return invalid; }
-    let authorRows = await db.queryOrNull(database, "SELECT id FROM users WHERE username = 'admin' LIMIT 1", []) ?? []
-    mut authorId = SqlValue::Null
-    if authorRows.length > 0 && authorRows[0].length > 0 { authorId = authorRows[0][0]; }
+    // Decode the authenticated principal once, only after request validation.
+    // Reusing this checked identity avoids reparsing the same response body
+    // while preserving the auth, ownership, root and cancellation boundaries.
+    let authenticatedId = authenticatedUserId(checked)
+    // authorizeUserId already authenticated and returned the exact principal
+    // used for this mutation. Reuse it instead of looking up the global admin
+    // account; this removes a redundant query and preserves editor ownership.
+    let authorId = SqlValue::Integer(authenticatedId)
     mut publishedValue = SqlValue::Null
     if value.publishedAt != "" { publishedValue = SqlValue::String(value.publishedAt); }
     let bodyHtml = blogMarkdown.renderBodyHtml(value.bodySource)
@@ -405,12 +387,12 @@ async func createPost(database: Database, config: LoginConfig, request: Request)
         return errorResponse(500, "internal_error", "The post could not be created.")
     }
     await db.commit(transaction)
-    await writeRevision(database, postId, value, authenticatedUserId(checked), bodyHtml)
+    await writeRevision(database, postId, value, authenticatedId, bodyHtml)
     return await pagePayload(database, postId, 201)
 }
 
 async func updatePost(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
-    let checked = await auth.authenticate(database, config, request)
+    let checked = await auth.authorizeUserId(database, config, request)
     if checked.status != 200 { return checked; }
     let rawId = strings.trim(parameter(parameters, "id"))
     let postId = safeInteger(rawId)
@@ -448,7 +430,7 @@ async func updatePost(database: Database, config: LoginConfig, request: Request,
 }
 
 async func deletePost(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
-    let checked = await auth.authenticate(database, config, request)
+    let checked = await auth.authorizeUserId(database, config, request)
     if checked.status != 200 { return checked; }
     let postId = safeInteger(strings.trim(parameter(parameters, "id")))
     if postId <= 0 { return errorResponse(404, "not_found", "Post not found."); }

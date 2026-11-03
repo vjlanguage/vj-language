@@ -26,7 +26,7 @@ for (const directory of ["data", "content", "media/uploads", "media/derived"]) {
 }
 const databasePath = join(root, "data", "vjblog.db");
 const database = new VjblogDatabase(databasePath, {
-  readConnections: Number(process.env.VJBLOG_DB_READ_CONNECTIONS ?? 7),
+  connections: Number(process.env.VJBLOG_DB_CONNECTIONS ?? 2),
   storageProfile: process.env.VJBLOG_SQLITE_PROFILE,
   queueCapacity: Number(process.env.VJBLOG_DB_QUEUE_CAPACITY ?? 4096),
 });

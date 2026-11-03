@@ -32,6 +32,14 @@ async func asyncSuccess(request: Request, _parameters: [PathParameter]) -> Respo
     };
 }
 
+async func asyncPathParameters(_request: Request, parameters: [PathParameter]) -> Response {
+    return Response {
+        status: 200,
+        headers: [],
+        body: httpRouter.parameter(parameters, "slug") + "|" + httpRouter.parameter(parameters, "kind"),
+    };
+}
+
 async func asyncFailure(_request: Request, _parameters: [PathParameter]) -> Response {
     throw "VJBLOG_ASYNC_REJECTED";
 }
@@ -46,6 +54,7 @@ async func main() -> void {
     let routes = [
         Route { method: "GET", pattern: "/health", handler: health },
         Route { method: "GET", pattern: "/api/runtime/async", handler: asyncSuccess },
+        Route { method: "GET", pattern: "/api/runtime/params/:slug/:kind", handler: asyncPathParameters },
         Route { method: "GET", pattern: "/api/runtime/async-reject", handler: asyncFailure },
         Route { method: "GET", pattern: "/api/runtime/async-abort", handler: asyncAbort },
     ];

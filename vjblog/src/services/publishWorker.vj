@@ -1,5 +1,5 @@
 import db from "std.db";
-import { SqlValue } from "std.db";
+import { Database, SqlValue } from "std.db";
 import json from "std.json";
 import { JsonField, JsonValue } from "std.jsonValue";
 import clock from "std.clock";
@@ -14,22 +14,28 @@ func runResult(status: string, publishedCount: int, message: string) -> JsonValu
 }
 
 /// Publish every scheduled post whose publish time is now or in the past.
-export async func runOnce(dbUrl: string) -> JsonValue {
-    let database = await db.open(dbUrl);
+async func runOnceOnDatabase(database: Database) -> JsonValue {
     let changed = await db.executeOrNull(database,
         "UPDATE posts SET status = 'published', updated_at = CURRENT_TIMESTAMP WHERE status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP",
         []);
-    await db.close(database);
     if changed == null { return runResult("error", 0, "Failed to publish due scheduled posts."); }
     return runResult("ok", changed ?? 0, "");
+}
+
+export async func runOnce(dbUrl: string) -> JsonValue {
+    let database = await db.open(dbUrl);
+    let result = await runOnceOnDatabase(database);
+    await db.close(database);
+    return result;
 }
 
 /// Run the typed worker until the process is stopped.
 export async func runLoop(dbUrl: string, intervalMs: int) -> void {
     mut delayMs = intervalMs;
     if delayMs < 1000 { delayMs = 60000; }
+    let database = await db.open(dbUrl);
     while true {
-        let current = await runOnce(dbUrl);
+        let current = await runOnceOnDatabase(database);
         io.print(json.stringifyValue(current));
         await clock.sleep(delayMs);
     }

@@ -7,7 +7,8 @@ export func normalizeTaskListInputs(html: string) -> string {
     let out = html;
     mut normalized = "";
     mut i = 0;
-    while i < string.len(out) {
+    let outputLength = string.len(out);
+    while i < outputLength {
         mut input = markdownTagScanner.nextOpeningTagSlice(out, i, "input");
         if !sliceSupport.sliceFound(input) {
             normalized = sliceSupport.appendRemainder(normalized, out, i);

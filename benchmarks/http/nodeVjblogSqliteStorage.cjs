@@ -13,7 +13,7 @@ function openConfiguredDatabase(filename, requestedProfile = "rollback-full") {
   const policy = getStoragePolicy(profile);
   const ephemeral = filename === ":memory:";
   if (ephemeral && !policy.allowsMemory) throw new Error("WAL requires a file database");
-  const db = new DatabaseSync(filename, { timeout: 100 });
+  const db = new DatabaseSync(filename, { timeout: 5000 });
   try {
     const journal = scalar(db, ephemeral ? "PRAGMA journal_mode" :
       `PRAGMA journal_mode=${policy.journal}`);
@@ -28,7 +28,7 @@ function openConfiguredDatabase(filename, requestedProfile = "rollback-full") {
     const storage = Object.freeze({ profile, journal, synchronous: scalar(db, "PRAGMA synchronous"),
       autocheckpoint: scalar(db, "PRAGMA wal_autocheckpoint"),
       busyTimeout: scalar(db, "PRAGMA busy_timeout"), ephemeral });
-    if (storage.synchronous !== 2 || storage.autocheckpoint !== policy.autocheckpoint || storage.busyTimeout !== 100) {
+    if (storage.synchronous !== 2 || storage.autocheckpoint !== policy.autocheckpoint || storage.busyTimeout !== 5000) {
       throw new Error("SQLite effective storage configuration mismatch");
     }
     console.error(formatStorageDiagnostic(storage));

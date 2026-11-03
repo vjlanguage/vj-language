@@ -176,15 +176,29 @@ async func update(database: Database, config: LoginConfig, request: Request, par
     let description = bodyField(body, "description")
     if name == "" { return errorResponse(400, "validation_error", "Name is required."); }
     if slug == "" { slug = slugify(name); }
-    let duplicates = await db.queryOrNull(database, "SELECT 1 FROM " + target + " WHERE slug = ? AND id != ? LIMIT 1", [SqlValue::String(slug), SqlValue::Integer(id)]) ?? [[SqlValue::String(DATABASE_READ_FAILURE_MARKER)]]
-    if isDatabaseReadFailure(duplicates) { return errorResponse(500, "internal_error", "The taxonomy item could not be updated."); }
-    if duplicates.length > 0 { return errorResponse(409, "conflict", "Slug already in use."); }
+    // Keep the existing id/validation ordering, but fold the duplicate-slug
+    // guard into the write.  The normal successful path now uses one mutation
+    // owner round-trip instead of a read followed by a write.  A zero-change
+    // result is classified with the old duplicate query so 409/500 behavior
+    // remains explicit and concurrent uniqueness failures stay visible.
     if kind == "categories" {
-        let updated = await db.executeOrNull(database, "UPDATE categories SET name = ?, slug = ?, description = ? WHERE id = ?", [SqlValue::String(name), SqlValue::String(slug), SqlValue::String(description), SqlValue::Integer(id)])
-        if updated == null { return errorResponse(500, "internal_error", "The taxonomy item could not be updated."); }
+        mut updated: [[SqlValue]] = await db.queryOrNull(database, "UPDATE categories SET name = ?, slug = ?, description = ? WHERE id = ? AND NOT EXISTS (SELECT 1 FROM categories WHERE slug = ? AND id != ?) RETURNING id", [SqlValue::String(name), SqlValue::String(slug), SqlValue::String(description), SqlValue::Integer(id), SqlValue::String(slug), SqlValue::Integer(id)]) ?? [[SqlValue::String(DATABASE_READ_FAILURE_MARKER)]]
+        if isDatabaseReadFailure(updated) { return errorResponse(500, "internal_error", "The taxonomy item could not be updated."); }
+        if updated.length == 0 {
+            let duplicates = await db.queryOrNull(database, "SELECT 1 FROM categories WHERE slug = ? AND id != ? LIMIT 1", [SqlValue::String(slug), SqlValue::Integer(id)]) ?? [[SqlValue::String(DATABASE_READ_FAILURE_MARKER)]]
+            if isDatabaseReadFailure(duplicates) { return errorResponse(500, "internal_error", "The taxonomy item could not be updated."); }
+            if duplicates.length > 0 { return errorResponse(409, "conflict", "Slug already in use."); }
+            return errorResponse(500, "internal_error", "The taxonomy item could not be updated.");
+        }
     } else {
-        let updated = await db.executeOrNull(database, "UPDATE tags SET name = ?, slug = ? WHERE id = ?", [SqlValue::String(name), SqlValue::String(slug), SqlValue::Integer(id)])
-        if updated == null { return errorResponse(500, "internal_error", "The taxonomy item could not be updated."); }
+        mut updated: [[SqlValue]] = await db.queryOrNull(database, "UPDATE tags SET name = ?, slug = ? WHERE id = ? AND NOT EXISTS (SELECT 1 FROM tags WHERE slug = ? AND id != ?) RETURNING id", [SqlValue::String(name), SqlValue::String(slug), SqlValue::Integer(id), SqlValue::String(slug), SqlValue::Integer(id)]) ?? [[SqlValue::String(DATABASE_READ_FAILURE_MARKER)]]
+        if isDatabaseReadFailure(updated) { return errorResponse(500, "internal_error", "The taxonomy item could not be updated."); }
+        if updated.length == 0 {
+            let duplicates = await db.queryOrNull(database, "SELECT 1 FROM tags WHERE slug = ? AND id != ? LIMIT 1", [SqlValue::String(slug), SqlValue::Integer(id)]) ?? [[SqlValue::String(DATABASE_READ_FAILURE_MARKER)]]
+            if isDatabaseReadFailure(duplicates) { return errorResponse(500, "internal_error", "The taxonomy item could not be updated."); }
+            if duplicates.length > 0 { return errorResponse(409, "conflict", "Slug already in use."); }
+            return errorResponse(500, "internal_error", "The taxonomy item could not be updated.");
+        }
     }
     mut itemDescription = ""
     if kind == "categories" { itemDescription = description; }

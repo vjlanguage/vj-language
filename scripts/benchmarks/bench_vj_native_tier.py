@@ -19,11 +19,22 @@ ROOT = Path(__file__).resolve().parents[2]
 HOT_FIXTURE = ROOT / "tests/fixtures/nativeTierPromotionWorkload.vj"
 COLD_FIXTURE = ROOT / "tests/fixtures/nativeTierColdWorkload.vj"
 NODE_FIXTURE = ROOT / "tests/fixtures/nodeTierWorkload.js"
-PROFILE_FIELDS = (
-    "checkedInstructions", "nativeInstructions", "nativeTraceAttempts",
+BASE_PROFILE_FIELDS = (
+    "checkedAttempts", "checkedAttemptsByFunction", "checkedInstructions",
+    "nativeInstructions", "nativeTraceAttempts",
     "nativeTraceCompletedInstructions", "rootedNativeEntryAttempts",
     "nativeDirectCalls", "nativeDirectFallbacks", "nativeHandoffReasons",
 )
+V16_PROFILE_FIELDS = (
+    "nativeCallFrameTraversalCpuNs", "nativeCallFrameStoragePushCpuNs",
+    "nativeCallFrameRecordCpuNs",
+)
+V17_PROFILE_FIELDS = ("nativeParameterPreflightCpuNs",)
+V20_PROFILE_FIELDS = (
+    "nativeParameterOwnerSetupCpuNs", "nativeParameterInitializedCheckCpuNs",
+    "nativeParameterStagingCpuNs", "nativeParameterPublicationCpuNs",
+)
+V21_PROFILE_FIELDS = ("nativeParameterBorrowedLeafMapValues",)
 
 
 def sha256(path: Path) -> str:
@@ -98,16 +109,17 @@ def run_vj_once(binary: Path, fixture: Path, *, package: bool) -> dict[str, Any]
         if not profile_path.is_file():
             raise RuntimeError("unified runtime did not emit component cost profile")
         profile = json.loads(profile_path.read_text(encoding="utf-8"))
-        if profile.get("schema") != "vj-component-cost/v5":
+        if profile.get("schema") not in {"vj-component-cost/v9", "vj-component-cost/v15", "vj-component-cost/v16", "vj-component-cost/v17", "vj-component-cost/v18", "vj-component-cost/v19", "vj-component-cost/v20", "vj-component-cost/v21"}:
             raise RuntimeError(f"unexpected component profile schema: {profile.get('schema')!r}")
         execution = profile.get("execution")
         if not isinstance(execution, dict):
             raise RuntimeError("component profile has no execution object")
-        missing = [field for field in PROFILE_FIELDS if field not in execution]
+        profile_fields = BASE_PROFILE_FIELDS + (V16_PROFILE_FIELDS if profile.get("schema") in {"vj-component-cost/v16", "vj-component-cost/v17", "vj-component-cost/v18", "vj-component-cost/v19", "vj-component-cost/v20", "vj-component-cost/v21"} else ()) + (V17_PROFILE_FIELDS if profile.get("schema") in {"vj-component-cost/v17", "vj-component-cost/v18", "vj-component-cost/v19", "vj-component-cost/v20", "vj-component-cost/v21"} else ()) + (V20_PROFILE_FIELDS if profile.get("schema") in {"vj-component-cost/v20", "vj-component-cost/v21"} else ()) + (V21_PROFILE_FIELDS if profile.get("schema") == "vj-component-cost/v21" else ())
+        missing = [field for field in profile_fields if field not in execution]
         if missing:
             raise RuntimeError(f"component profile is missing fields: {missing}")
-        mapping_fields = {"rootedNativeEntryAttempts", "nativeHandoffReasons"}
-        for field in PROFILE_FIELDS:
+        mapping_fields = {"checkedAttemptsByFunction", "rootedNativeEntryAttempts", "nativeHandoffReasons"}
+        for field in profile_fields:
             value = execution[field]
             if field in mapping_fields:
                 if not isinstance(value, dict):
@@ -117,7 +129,7 @@ def run_vj_once(binary: Path, fixture: Path, *, package: bool) -> dict[str, Any]
         return {
             "elapsedMs": elapsed_ms,
             "startup": compact_startup(startup_path),
-            "execution": {field: execution[field] for field in PROFILE_FIELDS},
+            "execution": {field: execution[field] for field in profile_fields},
             "packageSha256": sha256(input_path) if package else None,
             "cachePolicy": "unique timed and startup cache per sample",
         }
@@ -149,6 +161,12 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--iterations", type=int, default=3)
     parser.add_argument("--output", type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--vj-only", action="store_true", help="run only VJ lanes (the default)")
+    mode.add_argument(
+        "--with-node", action="store_true",
+        help="explicitly run the Node control; omitted by default so VJ-only diagnostics cannot publish a comparison",
+    )
     args = parser.parse_args()
     if args.iterations < 1:
         raise SystemExit("--iterations must be positive")
@@ -156,9 +174,9 @@ def main() -> int:
     if not artifact_root:
         raise RuntimeError("VJ_ARTIFACT_ROOT is required")
     binary = Path(artifact_root) / "bin/vj"
-    node = shutil.which("node")
-    if node is None:
-        raise RuntimeError("Node.js is required")
+    node = shutil.which("node") if args.with_node else None
+    if args.with_node and node is None:
+        raise RuntimeError("Node.js is required when --with-node is explicit")
     lanes: dict[str, list[dict[str, Any]]] = {
         "sourceCold": [], "sourceHot": [], "checkedArtifactCold": [], "checkedArtifactHot": [],
     }
@@ -168,8 +186,9 @@ def main() -> int:
         lanes["sourceHot"].append(run_vj_once(binary, HOT_FIXTURE, package=False))
         lanes["checkedArtifactCold"].append(run_vj_once(binary, COLD_FIXTURE, package=True))
         lanes["checkedArtifactHot"].append(run_vj_once(binary, HOT_FIXTURE, package=True))
-        node_lanes["cold"].append(run_node_once(node, "cold"))
-        node_lanes["hot"].append(run_node_once(node, "hot"))
+        if node is not None:
+            node_lanes["cold"].append(run_node_once(node, "cold"))
+            node_lanes["hot"].append(run_node_once(node, "hot"))
     git_revision = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True, capture_output=True, check=True
     ).stdout.strip()
@@ -179,7 +198,8 @@ def main() -> int:
         "identity": {
             "gitRevision": git_revision,
             "producerSha256": sha256(binary),
-            "nodeVersion": subprocess.run([node, "--version"], cwd=ROOT, text=True, capture_output=True, check=True).stdout.strip(),
+            "nodeVersion": (subprocess.run([node, "--version"], cwd=ROOT, text=True, capture_output=True, check=True).stdout.strip()
+                            if node is not None else None),
             "platform": platform.platform(),
             "machine": platform.machine(),
             "buildConfiguration": binary.parent.parent.name,
@@ -187,18 +207,20 @@ def main() -> int:
             "fixtures": {
                 "vjCold": {"path": str(COLD_FIXTURE.relative_to(ROOT)), "sha256": sha256(COLD_FIXTURE)},
                 "vjHot": {"path": str(HOT_FIXTURE.relative_to(ROOT)), "sha256": sha256(HOT_FIXTURE)},
-                "node": {"path": str(NODE_FIXTURE.relative_to(ROOT)), "sha256": sha256(NODE_FIXTURE)},
+                **({"node": {"path": str(NODE_FIXTURE.relative_to(ROOT)), "sha256": sha256(NODE_FIXTURE)}}
+                   if node is not None else {}),
             },
             "commands": {
                 "vjSource": [str(binary), "run", "<fixture.vj>"],
                 "vjArtifactBuild": [str(binary), "build", "--emit", "program", "<fixture.vj>", "-o", "<workload.vjp>"],
                 "vjArtifactRun": [str(binary), "run", "<workload.vjp>"],
-                "node": [node, str(NODE_FIXTURE), "<cold|hot>"],
+                **({"node": [node, str(NODE_FIXTURE), "<cold|hot>"]} if node is not None else {}),
             },
         },
         "iterations": args.iterations,
         "lanes": lanes,
-        "node": node_lanes,
+        "nodeComparison": "run-explicitly" if node is not None else "not run",
+        "node": node_lanes if node is not None else "not run",
     }
     rendered = json.dumps(report, indent=2) + "\n"
     if args.output:
