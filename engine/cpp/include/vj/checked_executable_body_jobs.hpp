@@ -4,12 +4,14 @@
 #include "vj/checked_function_tables.hpp"
 #include "vj/checked_program_literals.hpp"
 #include "vj/checked_linked_program.hpp"
+#include "vj/component_candidate_allocator.hpp"
 #include <array>
 #include <exception>
 #include <future>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <type_traits>
@@ -26,10 +28,21 @@ struct CheckedExecutableBodyResources final {
     std::shared_ptr<const CheckedProgramLiterals> literals;
     std::shared_ptr<const std::vector<VjCppScalarCfgCapture>> captures;
     std::shared_ptr<const std::vector<std::uint32_t>> capture_types;
+    using CandidateCaptureTypeRoots = std::vector<std::uint32_t,
+        ComponentCandidateAllocator<std::uint32_t>>;
+    std::shared_ptr<const CandidateCaptureTypeRoots> candidate_capture_types;
+
+    [[nodiscard]] std::span<const std::uint32_t> capture_type_roots() const noexcept {
+        if (candidate_capture_types) return *candidate_capture_types;
+        if (capture_types) return *capture_types;
+        return {};
+    }
 
     [[nodiscard]] bool coherent() const noexcept {
-        return (!captures && !capture_types) ||
-            (captures && capture_types && captures->size() == capture_types->size());
+        if (capture_types && candidate_capture_types) return false;
+        const auto roots = capture_type_roots();
+        return (!captures && roots.empty() && !capture_types && !candidate_capture_types) ||
+            (captures && (capture_types || candidate_capture_types) && captures->size() == roots.size());
     }
 };
 

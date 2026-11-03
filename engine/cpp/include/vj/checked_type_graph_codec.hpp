@@ -3,12 +3,15 @@
 
 #include "vj/checked_type_graph.hpp"
 #include <bit>
+#include <memory_resource>
+#include <type_traits>
 
 namespace vj::engine::cpp {
 
 // A type section, not a complete program artifact or proof of source checking.
 // Explicit little-endian fields; no native object layouts or cached identities.
 class CheckedTypeGraphCodec final {
+    friend class CheckedProgramTablesCodec;
 public:
     struct Limits {
         std::size_t bytes = 64 * 1024 * 1024;
@@ -45,7 +48,7 @@ private:
         // parse permits the second pass to materialize counts and byte strings.
         if (nodes) nodes->reserve(static_cast<std::size_t>(node_count));
         std::uint64_t edge_count = 0, name_count = 0, string_bytes = 0;
-        const auto string = [&](std::string* out) {
+        const auto string = [&](auto* out) {
             std::uint64_t size;
             if (!reader.number(4, size) || size > reader.bytes.size() - reader.offset ||
                 size > limits.string_bytes - string_bytes) return false;
@@ -55,7 +58,7 @@ private:
             reader.offset += static_cast<std::size_t>(size);
             return true;
         };
-        const auto references = [&](std::vector<std::uint32_t>* out) {
+        const auto references = [&](auto* out) {
             std::uint64_t count;
             if (!reader.number(4, count) || count > limits.edges - edge_count ||
                 count > (reader.bytes.size() - reader.offset) / 4) return false;
@@ -100,7 +103,7 @@ private:
             for (std::uint64_t i = 0; i < count; ++i) {
                 std::string name;
                 if (!string(nodes ? &name : nullptr)) return reject();
-                if (nodes) node.field_names.push_back(std::move(name));
+                if (nodes) node.field_names.emplace_back(name.data(), name.size());
             }
             if (!reader.number(4, count) || count > limits.edges - edge_count ||
                 count > (reader.bytes.size() - reader.offset) / 8) return reject();
@@ -136,14 +139,28 @@ public:
     }
     static std::optional<std::vector<std::uint8_t>> encode(const CheckedTypeGraph& graph,
         const Limits& limits, std::string& error) {
+        return encode_impl(graph, limits, error);
+    }
+private:
+    static std::optional<std::pmr::vector<std::uint8_t>> encode_scratch(const CheckedTypeGraph& graph,
+        const Limits& limits, std::string& error, std::pmr::memory_resource* scratch) {
+        return encode_impl<std::pmr::vector<std::uint8_t>>(graph, limits, error, scratch);
+    }
+    template<class ByteVector = std::vector<std::uint8_t>>
+    static std::optional<ByteVector> encode_impl(const CheckedTypeGraph& graph,
+        const Limits& limits, std::string& error,
+        std::pmr::memory_resource* scratch = std::pmr::new_delete_resource()) {
         error.clear();
-        std::vector<std::uint8_t> bytes;
+        ByteVector bytes = [&] {
+            if constexpr (std::is_same_v<ByteVector, std::pmr::vector<std::uint8_t>>) return ByteVector{scratch};
+            else return ByteVector{};
+        }();
         bool valid = true;
         const auto number = [&](std::uint64_t value, unsigned width) {
             if (!valid || width > limits.bytes - bytes.size()) { valid = false; return; }
             for (unsigned i = 0; i < width; ++i) bytes.push_back(static_cast<std::uint8_t>(value >> (8 * i)));
         };
-        const auto string = [&](const std::string& value) {
+        const auto string = [&](const auto& value) {
             if (value.size() > UINT32_MAX) { valid = false; return; }
             number(value.size(), 4);
             if (!valid || value.size() > limits.bytes - bytes.size()) { valid = false; return; }

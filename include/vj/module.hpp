@@ -60,6 +60,7 @@ struct VJModuleCache;
 struct SemanticAnalyzer;
 struct Symbol;
 struct TypeContext;
+struct VjPackageManifest;
 namespace vj { class PackageCompilationSession; }
 
 // ============================================================================
@@ -557,6 +558,7 @@ void module_loader_free(VJModuleLoader* loader);
 VJModule* module_loader_load(VJModuleLoader* loader, const char* module_path,
                              const char* from_path);
 
+
 /** Admit a module retained by package discovery without resolving or reloading it. */
 VJModule* module_loader_admit_parsed_module(VJModuleLoader* loader, VJModule* module);
 
@@ -860,6 +862,9 @@ const char* module_loader_get_error(VJModuleLoader* loader);
 class VjPackageResolutionSession;
 struct VjResolutionInputs;
 bool module_loader_resolution_inputs(const VJModuleLoader* loader, VjResolutionInputs& output);
+int module_loader_nearest_manifest(const VJModuleLoader* loader,
+                                  const char* canonical_source, std::string& root,
+                                  std::shared_ptr<const VjPackageManifest>& manifest);
 // Compiler-generation identity for a module, its source and checked static edges.
 bool module_loader_checked_context_identity(const VJModuleLoader* loader, const VJModule* module,
                                   std::string& identity, std::string& error);

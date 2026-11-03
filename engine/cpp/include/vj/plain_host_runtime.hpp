@@ -142,6 +142,7 @@ inline VjStatus call_plain_host(ValueStore& values, std::uint32_t module,
         case Identity::StringHostStartsWith: operation = vj::engine::cpp::StringOperation::StartsWith; break;
         case Identity::StringHostEndsWith: operation = vj::engine::cpp::StringOperation::EndsWith; break;
         case Identity::StringHostIndexOf: operation = vj::engine::cpp::StringOperation::IndexOf; break;
+        case Identity::StringHostAllAsciiIn: operation = vj::engine::cpp::StringOperation::AllAsciiIn; break;
         case Identity::StringHostReplace: operation = vj::engine::cpp::StringOperation::Replace; break;
         case Identity::StringHostSplit: operation = vj::engine::cpp::StringOperation::Split; break;
         case Identity::StringHostIntegerToString: operation = vj::engine::cpp::StringOperation::IntegerToString; break;

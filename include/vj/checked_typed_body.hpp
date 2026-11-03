@@ -19,6 +19,11 @@ struct CheckedBodySealTiming final {
     double statement_index_ms = 0.0;
     double fact_index_ms = 0.0;
     double topology_finalize_ms = 0.0;
+    double expression_structure_index_ms = 0.0;
+    double statement_structure_index_ms = 0.0;
+    double expression_topology_ms = 0.0;
+    double statement_topology_ms = 0.0;
+    double discovery_index_ms = 0.0;
 };
 
 struct CheckedTypedBody final {
@@ -91,7 +96,6 @@ struct CheckedTypedBody final {
     std::vector<std::uint32_t> expression_order_indices;
     std::unordered_map<const ASTExpr*, std::size_t> expression_order_index;
     std::vector<CheckedExpressionStructure> expression_structures;
-    std::unordered_map<const ASTExpr*, std::size_t> expression_structure_index;
     // Direct expression-id to structure identity.  Sealed lowering must not
     // rediscover this relation through source-pointer hash lookups.
     std::vector<std::uint32_t> expression_structure_indices;
@@ -117,28 +121,25 @@ struct CheckedTypedBody final {
         error.clear();
         if ((owner == nullptr) == (initializer_owner == nullptr) ||
             summary.initializer_owner != initializer_owner || summary.statements.size() != summary.control_flow.size() ||
-            summary.statement_keys.size() != summary.statements.size()) {
+            summary.statement_ids.size() != summary.statements.size()) {
             error = "typed body seal requires a complete checked statement index";
             return {};
         }
-        std::unordered_set<const ASTStmt*> statement_set;
-        statement_set.reserve(summary.statements.size());
+        // Semantic checking already publishes the canonical dense statement
+        // IDs in source order. Validate and reuse that immutable owner map;
+        // rebuilding it here duplicates a full allocation and hash insertion
+        // pass on every checked body.
         for (std::size_t index = 0; index < summary.statements.size(); ++index) {
             const auto* statement = summary.statements[index];
-            if (!statement || !statement_set.insert(statement).second ||
-                !summary.statement_keys.contains(statement)) {
+            const auto id = statement ? summary.statement_ids.find(statement) : summary.statement_ids.end();
+            if (!statement || index > UINT32_MAX || id == summary.statement_ids.end() ||
+                id->second != index) {
                 error = "typed body seal requires a unique checked statement index";
                 return {};
             }
             if (summary.control_flow[index].statement != statement ||
                 summary.control_flow[index].kind != statement->type) {
                 error = "typed body seal found a statement/control-flow mismatch";
-                return {};
-            }
-        }
-        for (const auto* statement : summary.statement_keys) {
-            if (!statement_set.contains(statement)) {
-                error = "typed body seal found a statement key outside the checked statement index";
                 return {};
             }
         }
@@ -149,7 +150,6 @@ struct CheckedTypedBody final {
         result->expression_order.reserve(summary.expression_order.size());
         result->expression_order_index.reserve(summary.expression_order.size());
         result->expression_structures.reserve(summary.expression_structures.size());
-        result->expression_structure_index.reserve(summary.expression_structures.size());
         result->statements.reserve(summary.control_flow.size());
         result->statement_structure_index.reserve(summary.statement_structures.size());
         std::size_t expression_fact_count = 0;
@@ -163,22 +163,30 @@ struct CheckedTypedBody final {
         result->expression_index.reserve(expression_fact_count);
         result->patterns.reserve(pattern_fact_count);
         result->pattern_index.reserve(pattern_fact_count);
-        std::unordered_set<const ASTExpr*> expression_set;
-        expression_set.reserve(summary.expression_order.size());
+        // These index vectors are populated once below from immutable summary
+        // cardinalities. Reserve them before sealing so source-cold lowering
+        // does not repeatedly grow the same checked-body buffers while the
+        // semantic product is being copied into its runtime-owned form.
+        result->expression_order_indices.reserve(summary.expression_order.size());
+        result->statement_structure_indices.reserve(summary.statements.size());
+        result->cleanup_regions.reserve(summary.statement_structures.size());
+        result->callable_expression_indices.reserve(summary.callable_uses.size());
+        result->discovery_bindings.reserve(facts.size() + summary.expression_structures.size());
+        result->discovery_lambdas.reserve(summary.lambda_bodies.size());
         for (const auto* expression : summary.expression_order) {
-            if (!expression || !expression_set.insert(expression).second ||
+            if (!expression ||
+                !result->expression_order_index.emplace(expression, result->expression_order.size()).second ||
                 !summary.expression_order_keys.contains(expression)) {
                 error = "typed body seal requires a unique checked expression order";
                 return {};
             }
-            result->expression_order_index.emplace(expression, result->expression_order.size());
             result->expression_order.push_back(expression);
         }
-        for (const auto* expression : summary.expression_order_keys) {
-            if (!expression_set.contains(expression)) {
-                error = "typed body seal found an expression order key outside the checked expression order";
-                return {};
-            }
+        // Equal cardinality plus unique order entries all present in the
+        // semantic key set proves the two immutable indexes have equal keys.
+        if (summary.expression_order_keys.size() != summary.expression_order.size()) {
+            error = "typed body seal found an expression order key outside the checked expression order";
+            return {};
         }
         if (timing) timing->expression_order_ms += std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - expression_order_started).count();
@@ -190,50 +198,42 @@ struct CheckedTypedBody final {
         result->expression_structures = summary.expression_structures;
         if (timing) timing->structure_copy_ms += std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - expression_structure_copy_started).count();
-        std::unordered_set<const ASTExpr*> expression_structure_set;
-        expression_structure_set.reserve(result->expression_structures.size());
+        const auto expression_structure_index_started = std::chrono::steady_clock::now();
+        // Semantic registration appends each expression to expression_order
+        // and expression_structures at the same index. Authenticate that
+        // identity once and use the canonical order index for both roles;
+        // retaining a second pointer hash table only duplicated this mapping.
         for (std::size_t index = 0; index < result->expression_structures.size(); ++index) {
             const auto* expression = result->expression_structures[index].expression;
-            if (!expression || !result->expression_order_index.contains(expression)) {
-                error = "typed body seal found an expression structure outside expression order";
-                return {};
-            }
-            if (!expression_structure_set.insert(expression).second) {
-                error = "typed body seal found a duplicate expression structure owner";
-                return {};
-            }
-            result->expression_structure_index.emplace(expression, index);
-        }
-        for (const auto& [expression, index] : summary.expression_structure_index) {
-            if (index >= summary.expression_structures.size() ||
-                summary.expression_structures[index].expression != expression ||
-                !expression_structure_set.contains(expression)) {
+            const auto admitted = summary.expression_structure_index.find(expression);
+            // Structures are already indexed by their canonical semantic
+            // position. Compare that position directly instead of hashing
+            // the same expression through expression_order_index twice.
+            if (!expression || index >= result->expression_order.size() ||
+                result->expression_order[index] != expression ||
+                admitted == summary.expression_structure_index.end() || admitted->second != index) {
                 error = "typed body seal found an invalid expression structure index";
                 return {};
             }
         }
+        if (timing) timing->expression_structure_index_ms += std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - expression_structure_index_started).count();
         for (const auto& fact : summary.control_flow)
             result->statements.push_back({fact.statement, fact.parent, fact.kind, fact.ordinal});
-        std::unordered_map<const ASTStmt*, std::uint32_t> statement_ids;
-        statement_ids.reserve(result->statements.size());
-        for (std::size_t index = 0; index < result->statements.size(); ++index) {
-            if (index > UINT32_MAX || !result->statements[index].source) continue;
-            statement_ids.emplace(result->statements[index].source, static_cast<std::uint32_t>(index));
-        }
         for (auto& statement : result->statements) {
             if (!statement.parent) continue;
-            const auto parent = statement_ids.find(statement.parent);
-            if (parent == statement_ids.end()) {
+            const auto parent = summary.statement_ids.find(statement.parent);
+            if (parent == summary.statement_ids.end()) {
                 error = "typed body seal found an absent statement parent"; return {};
             }
             statement.parent_index = parent->second;
         }
         if (owner) {
             const auto& entry = summary.function_entry;
-            const auto root = statement_ids.find(entry.root);
+            const auto root = summary.statement_ids.find(entry.root);
             if (!entry.published || entry.owner != owner || !entry.signature ||
                 entry.signature->kind != TypeKind::TYPE_FUNCTION ||
-                entry.signature->as.function.param_count != entry.formals.size() || root == statement_ids.end() ||
+                entry.signature->as.function.param_count != entry.formals.size() || root == summary.statement_ids.end() ||
                 result->statements[root->second].parent || entry.formals.size() > UINT32_MAX) {
                 error = "typed body seal requires a declaration-owned checked callable entry";
                 return {};
@@ -254,27 +254,26 @@ struct CheckedTypedBody final {
         if (timing) timing->structure_copy_ms += std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - statement_structure_copy_started).count();
         result->cleanup_regions.clear();
-        std::unordered_set<const ASTStmt*> statement_structure_set;
-        statement_structure_set.reserve(result->statement_structures.size());
+        const auto statement_structure_index_started = std::chrono::steady_clock::now();
         result->statement_structure_index.reserve(result->statement_structures.size());
         result->lambda_structure_index.reserve(result->expression_structures.size());
         for (std::size_t index = 0; index < result->statement_structures.size(); ++index) {
             const auto* statement = result->statement_structures[index].statement;
-            if (!statement || !statement_set.contains(statement)) {
+            if (!statement || !summary.statement_ids.contains(statement) ||
+                !summary.statement_structure_keys.contains(statement)) {
                 error = "typed body seal found a statement structure outside the checked statement product";
                 return {};
             }
-            if (!statement_structure_set.insert(statement).second) {
+            if (!result->statement_structure_index.emplace(statement, index).second) {
                 error = "typed body seal found a duplicate statement structure owner";
                 return {};
             }
-            result->statement_structure_index.emplace(statement, index);
             auto& structure = result->statement_structures[index];
             structure.child_statement_indices.clear();
             structure.child_statement_indices.reserve(structure.children.size());
             for (const auto* child : structure.children) {
-                const auto found = statement_ids.find(child);
-                if (found == statement_ids.end()) {
+                const auto found = summary.statement_ids.find(child);
+                if (found == summary.statement_ids.end()) {
                     error = "typed body seal found a statement child outside the checked statement product";
                     return {};
                 }
@@ -291,9 +290,9 @@ struct CheckedTypedBody final {
                 return {};
             }
             if (structure.kind == ASTStmtType::STMT_DEFER) {
-                const auto owner_id = statement_ids.find(structure.statement);
+                const auto owner_id = summary.statement_ids.find(structure.statement);
                 const auto child_id = structure.child_statement_indices.front();
-                if (owner_id == statement_ids.end() || child_id >= result->statements.size() ||
+                if (owner_id == summary.statement_ids.end() || child_id >= result->statements.size() ||
                     result->statements[child_id].parent_index != owner_id->second ||
                     child_id == owner_id->second || index > UINT32_MAX) {
                     error = "typed body seal requires a defer cleanup body owned by its defer statement";
@@ -308,12 +307,8 @@ struct CheckedTypedBody final {
             error = "typed body seal requires a complete statement structure index";
             return {};
         }
-        for (const auto* statement : summary.statement_structure_keys) {
-            if (!statement_structure_set.contains(statement)) {
-                error = "typed body seal found a statement structure key outside the sealed structures";
-                return {};
-            }
-        }
+        if (timing) timing->statement_structure_index_ms += std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - statement_structure_index_started).count();
         const auto fact_index_started = std::chrono::steady_clock::now();
         for (const auto& fact : facts) {
             if (fact.owner == owner && fact.kind == CheckedBodyFact::Kind::Pattern && fact.pattern) {
@@ -321,7 +316,9 @@ struct CheckedTypedBody final {
                     error = "typed body seal found a pattern without a checked type";
                     return {};
                 }
-                if (result->pattern_index.contains(fact.pattern)) {
+                const bool pattern_inserted =
+                    result->pattern_index.emplace(fact.pattern, result->patterns.size()).second;
+                if (!pattern_inserted) {
                     error = "typed body seal found a duplicate pattern fact";
                     return {};
                 }
@@ -344,7 +341,6 @@ struct CheckedTypedBody final {
                     sealed.variant_field_names = fact.pattern_variant_field_names;
                     sealed.variant_field_patterns = fact.pattern_variant_field_patterns;
                 }
-                result->pattern_index.emplace(fact.pattern, result->patterns.size());
                 result->patterns.push_back(std::move(sealed));
                 continue;
             }
@@ -354,11 +350,12 @@ struct CheckedTypedBody final {
                 error = "typed body seal found an expression fact without a checked type";
                 return {};
             }
-            if (result->expression_index.contains(fact.expression)) {
+            const bool expression_inserted =
+                result->expression_index.emplace(fact.expression, result->expressions.size()).second;
+            if (!expression_inserted) {
                 error = "typed body seal found a duplicate expression fact";
                 return {};
             }
-            result->expression_index.emplace(fact.expression, result->expressions.size());
             result->expressions.push_back({fact.expression, fact.expression_kind, fact.checked_type,
                 fact.binding, fact.call_target, fact.call_signature});
         }
@@ -467,12 +464,15 @@ struct CheckedTypedBody final {
                 }
             }
         }
+        const auto expression_topology_started = std::chrono::steady_clock::now();
         for (const auto structure_index : result->expression_structure_indices) {
             if (structure_index == UINT32_MAX || structure_index >= result->expression_structures.size()) {
                 error = "typed body seal found an expression without a direct structure identity";
                 return {};
             }
         }
+        if (timing) timing->expression_topology_ms += std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - expression_topology_started).count();
         for (auto& structure : result->expression_structures) {
             if (!structure.borrowable_access_chain_complete) {
                 error = "typed body seal found an incomplete borrowability product";
@@ -527,8 +527,8 @@ struct CheckedTypedBody final {
                     structure.lambda_body_expression_index = static_cast<std::uint32_t>(body->second);
                     structure.lambda_body_statement_index = UINT32_MAX;
                 } else {
-                    const auto body = statement_ids.find(structure.lambda_body_block);
-                    if (body == statement_ids.end()) {
+                    const auto body = summary.statement_ids.find(structure.lambda_body_block);
+                    if (body == summary.statement_ids.end()) {
                         error = "typed body seal could not assign the lambda body statement identity";
                         return {};
                     }
@@ -620,8 +620,8 @@ struct CheckedTypedBody final {
         for (std::size_t structure_index = 0;
              structure_index < result->statement_structures.size(); ++structure_index) {
             auto& structure = result->statement_structures[structure_index];
-            const auto statement = statement_ids.find(structure.statement);
-            if (statement == statement_ids.end() ||
+            const auto statement = summary.statement_ids.find(structure.statement);
+            if (statement == summary.statement_ids.end() ||
                 result->statements[statement->second].kind != structure.kind) {
                 error = "typed body seal found a statement structure with a mismatched semantic fact";
                 return {};
@@ -713,12 +713,15 @@ struct CheckedTypedBody final {
                 structure.pattern_index = static_cast<std::uint32_t>(pattern->second);
             }
         }
+        const auto statement_topology_started = std::chrono::steady_clock::now();
         for (const auto structure_index : result->statement_structure_indices) {
             if (structure_index == UINT32_MAX || structure_index >= result->statement_structures.size()) {
                 error = "typed body seal found a statement without a direct structure identity";
                 return {};
             }
         }
+        if (timing) timing->statement_topology_ms += std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - statement_topology_started).count();
         if (!summary.statements.empty() && result->statements.empty()) {
             error = "typed body seal produced no structural statements";
             return {};
@@ -727,8 +730,7 @@ struct CheckedTypedBody final {
             error = "typed body seal lost a checked statement structure entry";
             return {};
         }
-        if (expression_structure_set.size() != expression_set.size() ||
-            statement_structure_set.size() != statement_set.size()) {
+        if (result->statement_structure_index.size() != summary.statement_ids.size()) {
             error = "typed body seal requires complete expression and statement structures";
             return {};
         }
@@ -740,6 +742,7 @@ struct CheckedTypedBody final {
             error = "typed body seal lost a checked expression structure entry";
             return {};
         }
+        const auto discovery_index_started = std::chrono::steady_clock::now();
         result->discovery_roots = summary.roots;
         result->host_signatures = summary.host_signatures;
         std::unordered_set<const Symbol*> bindings;
@@ -753,9 +756,9 @@ struct CheckedTypedBody final {
         }
         std::unordered_set<std::uint32_t> callable_ids;
         for (const auto* use : summary.callable_uses) {
-            const auto found = result->expression_structure_index.find(use);
+            const auto found = result->expression_order_index.find(use);
             const auto expression = result->expression_index.find(use);
-            if (!use || found == result->expression_structure_index.end() || found->second > UINT32_MAX ||
+            if (!use || found == result->expression_order_index.end() || found->second > UINT32_MAX ||
                 expression == result->expression_index.end() || expression->second > UINT32_MAX ||
                 !result->expression_structures[found->second].binding ||
                 !callable_ids.insert(static_cast<std::uint32_t>(found->second)).second) {
@@ -779,6 +782,8 @@ struct CheckedTypedBody final {
             result->discovery_lambdas.push_back({identity, structure.source_offset,
                 static_cast<std::uint32_t>(use->second)});
         }
+        if (timing) timing->discovery_index_ms += std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - discovery_index_started).count();
         if (timing) timing->topology_finalize_ms += std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - topology_finalize_started).count();
         return result;

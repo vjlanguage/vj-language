@@ -16,7 +16,7 @@ void operator delete(void* memory) noexcept { std::free(memory); }
 void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
 
 static CheckedTypeNode node(IRTypeKind kind, std::vector<std::uint32_t> children = {}) {
-    CheckedTypeNode result; result.kind = kind; result.children = std::move(children); return result;
+    CheckedTypeNode result; result.kind = kind; result.children.assign(children.begin(), children.end()); return result;
 }
 
 int main() {

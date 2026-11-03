@@ -1,11 +1,13 @@
 #pragma once
 #include "vj/component_job_frames.hpp"
 #include "vj/component_inline_host.hpp"
+#include "vj/component_owned_value.hpp"
 #include <deque>
 namespace vj::engine::cpp {
 // Thread-owned execution slots. Reservation precedes preparation; commit contains
 // no allocation or callback. Await notification and execution share slot ownership.
 class ComponentJobScheduler final {
+    friend class ComponentJobRuntime;
 public:
     class Id final {
         friend class ComponentJobScheduler;
@@ -41,10 +43,35 @@ public:
     };
 private:
     enum class Phase { Free, Reserved, Ready, Running, Waiting, Retired };
+    // Request jobs and their native admission facts have one checked-program
+    // owner. A future generation must never inherit another owner's pool.
+    struct GenerationJobs final {
+        static constexpr std::size_t reusable_job_limit=32;
+        static constexpr std::size_t reusable_job_words_limit=16*1024;
+        static constexpr std::size_t reusable_job_records_limit=256;
+        std::shared_ptr<const CheckedComponentProgram> program;
+        // Candidate jobs retain their generation-specific execution owners.
+        // The original generation leaves these empty and continues to use
+        // the ordinary owners supplied by its caller.
+        std::shared_ptr<const CheckedOptimizedGeneration::ClosureMap> candidate_map;
+        std::shared_ptr<const CheckedOptimizedGeneration::ModuleProof> candidate_module;
+        std::shared_ptr<const ComponentExecutionTiers> candidate_tiers;
+        std::shared_ptr<ComponentJobOperations> candidate_operations;
+        std::shared_ptr<std::vector<std::uint8_t>> native_eligibility_cache;
+        std::shared_ptr<std::vector<std::vector<std::uint8_t>>> native_operation_handoff_sites;
+        std::vector<std::unique_ptr<ComponentJobFrames>> reusable_jobs;
+        GenerationJobs(std::shared_ptr<const CheckedComponentProgram> owner,std::size_t limit)
+            :program(std::move(owner)),
+             native_eligibility_cache(std::make_shared<std::vector<std::uint8_t>>(program->functions().size(),0)),
+             native_operation_handoff_sites(std::make_shared<std::vector<std::vector<std::uint8_t>>>(program->functions().size())) {
+            reusable_jobs.reserve(std::min(limit,reusable_job_limit));
+        }
+    };
     struct Slot {
         std::uint64_t generation=1;Phase phase=Phase::Free;
         std::unique_ptr<ComponentJobFrames::AsyncPreparation> preparation;
         std::unique_ptr<ComponentJobFrames> job;
+        std::shared_ptr<GenerationJobs> job_generation;
         std::optional<ComponentJobFrames::Handle> root;
         std::shared_ptr<std::vector<std::uint64_t>> synchronous_result;
         std::uint32_t synchronous_shape=UINT32_MAX;
@@ -57,6 +84,7 @@ private:
         std::optional<std::size_t> pending_cleanup_owner;
         bool pending_cancellation=false;
         ComponentTaskStore::Scope scope;
+        std::optional<ComponentCostProfile::RequestTierLedger::Identity> request_identity;
     };
     struct State {
         ArenaIdentity identity;
@@ -69,25 +97,17 @@ private:
         std::shared_ptr<ComponentEnvironmentStore> environments;
         ComponentInlineHost* inline_host=nullptr;
         ComponentCostProfile* cost_profile=nullptr;
+        std::optional<ComponentCostProfile::RequestTierLedger::Identity> active_request;
         std::shared_ptr<ConstructionRoots> environment_roots;
-        // Native admission facts are stable for the authenticated program and
-        // bound product owners. Sharing this cache across request jobs avoids
-        // repeating transitive eligibility proofs at every hot call site.
-        std::shared_ptr<std::vector<std::uint8_t>> native_eligibility_cache;
+        std::shared_ptr<GenerationJobs> job_generation;
+        std::shared_ptr<GenerationJobs> original_generation;
+        std::weak_ptr<GenerationJobs> candidate_generation;
         ComponentReadyQueue notifications;
         ComponentReadyQueue external_notifications;
         // Slot addresses are borrowed across child reservation and preparation.
         // A deque keeps those addresses stable while lazy growth appends a new
         // slot, unlike vector reallocation.
         std::deque<Slot> slots;std::vector<std::size_t> free;
-        std::vector<std::unique_ptr<ComponentJobFrames>> reusable_jobs;
-        // A single host-loop owner normally needs only a small working set of
-        // empty jobs.  Retaining every historical activation made the cache a
-        // process-lifetime heap for request peaks.  Keep a bounded small-job
-        // cache and discard oversized arenas on retirement.
-        static constexpr std::size_t reusable_job_limit=32;
-        static constexpr std::size_t reusable_job_words_limit=16*1024;
-        static constexpr std::size_t reusable_job_records_limit=256;
         std::size_t first=SIZE_MAX,last=SIZE_MAX,count=0,slot_limit,word_limit,segment_words;
         bool busy=false,collecting=false,enumerating=false,stopped=false;
         State(std::shared_ptr<const CheckedComponentProgram> p,std::shared_ptr<const ComponentReferenceOwner> r,
@@ -100,12 +120,9 @@ private:
             :program(std::move(p)),references(std::move(r)),roots(std::move(roots_owner)),tasks(std::move(tasks_owner)),
              module(std::move(module_owner)),
              environments(std::move(environment_owner)),inline_host(inline_host_owner),cost_profile(cost_profile_owner),environment_roots(std::move(environment_root_owner)),
-             native_eligibility_cache(std::make_shared<std::vector<std::uint8_t>>(program->functions().size(),0)),
+             job_generation(std::make_shared<GenerationJobs>(program,limit)),
+             original_generation(job_generation),
              slot_limit(limit),word_limit(words),segment_words(segment) {
-            // Keep reuse bounded by a small thread-local working set. Retaining
-            // one arena for every historical request would turn an activation
-            // pool into an unbounded heap cache under sustained load.
-            reusable_jobs.reserve(std::min(limit,reusable_job_limit));
         }
         bool enter(std::string& error,bool allow_busy=false)const{
             if(thread!=std::this_thread::get_id() || (!allow_busy && busy) || collecting || enumerating || stopped){error="job scheduler requires its idle execution thread";return false;}return true;
@@ -127,13 +144,17 @@ private:
             auto& slot=slots[index];if(slot.queued)unlink(index);
             slot.wait.reset();slot.preparation.reset();slot.deferred_effect=false;
             slot.pending_cleanup_failure.reset();slot.pending_cleanup_diagnostic.clear();slot.pending_cleanup_owner.reset();slot.pending_cancellation=false;
-            if(slot.job && slot.job->reusable() &&
-                slot.job->retained_words()<=reusable_job_words_limit &&
-                slot.job->retained_record_capacity()<=reusable_job_records_limit &&
-                reusable_jobs.size()<reusable_jobs.capacity())
-                reusable_jobs.push_back(std::move(slot.job));
+            if(slot.job && slot.job_generation && slot.job->reusable() &&
+                slot.job->program_owner_.get()==slot.job_generation->program.get() &&
+                slot.job->native_direct_eligibility_cache_.get()==slot.job_generation->native_eligibility_cache.get() &&
+                slot.job->native_operation_handoff_sites_.get()==slot.job_generation->native_operation_handoff_sites.get() &&
+                slot.job->retained_words()<=GenerationJobs::reusable_job_words_limit &&
+                slot.job->retained_record_capacity()<=GenerationJobs::reusable_job_records_limit &&
+                slot.job_generation->reusable_jobs.size()<slot.job_generation->reusable_jobs.capacity())
+                slot.job_generation->reusable_jobs.push_back(std::move(slot.job));
             else slot.job.reset();
-            slot.root.reset();slot.scope.reset();
+            slot.job_generation.reset();
+            slot.root.reset();slot.scope.reset();slot.request_identity.reset();
             slot.synchronous_result.reset();slot.synchronous_shape=UINT32_MAX;
             if(slot.generation==UINT64_MAX){slot.phase=Phase::Retired;return;}
             ++slot.generation;slot.phase=Phase::Free;free.push_back(index);
@@ -144,6 +165,44 @@ private:
     bool coalesce_ready_await_=false;
     bool coalesce_async_children_=false;
     struct Busy {bool& flag;explicit Busy(bool& value):flag(value){flag=true;}~Busy(){flag=false;}};
+    std::shared_ptr<GenerationJobs> current_generation(){
+        auto generation=state_->job_generation;
+        if(generation->candidate_map && !generation->candidate_map->current()){
+            generation=state_->original_generation;
+            state_->job_generation=generation;
+        }
+        return generation;
+    }
+    [[nodiscard]] bool candidate_slot_available() const noexcept {
+        return state_->job_generation==state_->original_generation && state_->candidate_generation.expired();
+    }
+    // The runtime authenticates host and module ownership before entering
+    // here. Allocate the entire generation before the short plan lease, then
+    // commit only if its original plans and candidate map are still exact.
+    bool publish_candidate(const std::shared_ptr<const CheckedOptimizedGeneration::DerivedCandidate>& derivation,
+        std::shared_ptr<const CheckedOptimizedGeneration::ClosureMap> map,
+        std::shared_ptr<const CheckedOptimizedGeneration::ModuleProof> module,
+        std::shared_ptr<const ComponentExecutionTiers> tiers,
+        std::shared_ptr<ComponentJobOperations> operations,std::string& error){
+        error.clear();if(!state_->enter(error))return false;Busy guard(state_->busy);
+        if(!derivation || !map || map->original()!=state_->program.get() ||
+           map->candidate()!=derivation->program().get() || !tiers || !operations ||
+           tiers->program().get()!=map->candidate() || !operations->matches(*map->candidate(),*state_->references) ||
+           (state_->module && !module) || state_->job_generation!=state_->original_generation ||
+           !state_->candidate_generation.expired()){
+            error="candidate publication requires one authenticated generation and idle original owner";return false;
+        }
+        auto generation=std::make_shared<GenerationJobs>(derivation->program(),state_->slot_limit);
+        generation->candidate_map=std::move(map);generation->candidate_module=std::move(module);
+        generation->candidate_tiers=std::move(tiers);generation->candidate_operations=std::move(operations);
+        auto lease=CheckedOptimizedGeneration::acquire_plan_publication_lease(generation->candidate_map,error);
+        if(!lease || !derivation->matches(*generation->candidate_map)){
+            if(error.empty())error="candidate publication lost its original derivation";return false;
+        }
+        state_->candidate_generation=generation;
+        state_->job_generation=std::move(generation);
+        return true;
+    }
     bool valid(Id id,Phase phase,std::string& error)const{
         if(id.owner_!=state_->identity.id() || id.slot_>=state_->slots.size() ||
             state_->slots[id.slot_].generation!=id.generation_ || state_->slots[id.slot_].phase!=phase){error="scheduler job identity is stale, foreign or in the wrong state";return false;}return true;
@@ -294,17 +353,17 @@ private:
         }else{
             index=state_->free.back();state_->free.pop_back();
         }
-        auto& slot=state_->slots[index];slot.scope=std::move(scope);slot.phase=Phase::Reserved;
+        auto& slot=state_->slots[index];slot.scope=std::move(scope);slot.request_identity=state_->active_request;slot.phase=Phase::Reserved;
         return Id(state_->identity.id(),index,slot.generation);
     }
-    std::unique_ptr<ComponentJobFrames> acquire_job(){
-        if(!state_->reusable_jobs.empty()){
-            auto job=std::move(state_->reusable_jobs.back());
-            state_->reusable_jobs.pop_back();
+    std::unique_ptr<ComponentJobFrames> acquire_job(GenerationJobs& generation){
+        if(!generation.reusable_jobs.empty()){
+            auto job=std::move(generation.reusable_jobs.back());
+            generation.reusable_jobs.pop_back();
             return job;
         }
-        return std::make_unique<ComponentJobFrames>(state_->program->shapes(),state_->references,
-            state_->word_limit,state_->segment_words,65536,state_->cost_profile,state_->native_eligibility_cache);
+        return std::make_unique<ComponentJobFrames>(generation.program->shapes(),state_->references,
+            state_->word_limit,state_->segment_words,65536,state_->cost_profile,generation.native_eligibility_cache,generation.native_operation_handoff_sites);
     }
     std::optional<RootSubmission> submit_root_impl(
         std::uint32_t function,
@@ -314,12 +373,40 @@ private:
         VjValue closure,
         bool asynchronous,
         std::string& error,
-        std::shared_ptr<const ComponentEnvironmentStore::PreparedClosure> prepared_closure = {}){
-        if(function>=state_->program->functions().size()){
+        std::shared_ptr<const ComponentEnvironmentStore::PreparedClosure> prepared_closure = {},
+        std::shared_ptr<GenerationJobs> admitted_generation = {}){
+        // Pin one checked generation for the entire admission transaction.
+        auto generation=admitted_generation ? std::move(admitted_generation) : state_->job_generation;
+        std::optional<ComponentJobFrames::CandidateRootAdmission> candidate_admission;
+        if(generation->candidate_map){
+            std::unique_ptr<CheckedOptimizedGeneration::PlanPublicationLease> lease;
+            try{lease=CheckedOptimizedGeneration::acquire_plan_publication_lease(generation->candidate_map,error);}
+            catch(...){lease.reset();}
+            if(!lease){
+                // No frame or Task has been published. New roots fall back;
+                // existing slots keep their own generation and pinned plans.
+                generation=state_->original_generation;
+                state_->job_generation=generation;
+                error.clear();
+            }else{
+                candidate_admission.emplace(generation->candidate_map);
+            }
+        }
+        const auto& program=generation->program;
+        if(generation->candidate_map &&
+           (!generation->candidate_tiers || !generation->candidate_operations ||
+            (state_->module && !generation->candidate_module))){
+            error="candidate root requires its complete generation owners";return {};
+        }
+        if(function>=program->functions().size()){
             error="root submission function is outside its admitted program";return {};
         }
-        if (!state_->program->ensure_function_plan(function,error)) return {};
-        const auto& layout=*state_->program->functions()[function].executable;
+        if (!generation->candidate_map && !program->ensure_function_plan(function,error)) return {};
+        const auto root_plan=generation->candidate_map
+            ? generation->candidate_map->function_plan(*program,function)
+            : program->function_plan(function,error);
+        if(!root_plan || !root_plan->frame)return {};
+        const auto& layout=*root_plan;
         if(!layout.target || layout.target->asynchronous()!=asynchronous){
             error=asynchronous?"root submission requires an admitted asynchronous function":"synchronous root requires an admitted synchronous function";
             error += " (function=" + std::to_string(function) + ", admitted=" +
@@ -337,8 +424,8 @@ private:
         ComponentTaskStore::ScopeLease scope(*state_->tasks,slot.scope);
         bool retained=false;
         try{
-            auto job=acquire_job();
-            auto root=job->push(layout.frame,error);if(!root)throw std::runtime_error(error);
+            auto job=acquire_job(*generation);
+            auto root=job->push(root_plan->frame,error);if(!root)throw std::runtime_error(error);
             for(const auto& parameter:layout.target->parameters())
                 if(!job->publish(*root,parameter.destination,arguments[parameter.argument],error)){
                     error="root argument publication (function="+std::to_string(function)+
@@ -348,16 +435,21 @@ private:
                         "): "+error;
                     throw std::runtime_error(error);
                 }
-            if(!job->bind_execution_impl(*root,state_->program,function,error,std::move(tiers),closure.payload!=0))
+            if(generation->candidate_map){
+                tiers=generation->candidate_tiers;
+                operations=generation->candidate_operations;
+            }
+            if(!job->bind_execution_impl(*root,program,function,error,std::move(tiers),closure.payload!=0,generation->candidate_map,root_plan))
                 throw std::runtime_error(error);
-            if(state_->module && !job->bind_module_state(state_->module,error))throw std::runtime_error(error);
+            if(state_->module && !job->bind_module_state(state_->module,error,generation->candidate_module))throw std::runtime_error(error);
             if(!job->bind_tasks(state_->tasks,error))throw std::runtime_error(error);
             if(!job->bind_roots(state_->roots,error))throw std::runtime_error(error);
             // Every job may create a closure during ordinary execution. The
             // environment owner is therefore a job-domain dependency, not a
             // special property of roots submitted with an existing closure.
             if(!state_->environments || !state_->environment_roots ||
-                !job->bind_environments(state_->environments,state_->environment_roots,error))
+                !job->bind_environments_impl(state_->environments,state_->environment_roots,error,
+                    generation->candidate_map,nullptr,candidate_admission ? &*candidate_admission : nullptr))
                 throw std::runtime_error(error);
             if(state_->inline_host && !job->bind_inline_host(state_->inline_host,error))
                 throw std::runtime_error(error);
@@ -365,15 +457,15 @@ private:
             if(closure.payload){
                 {ComponentJobFrames::Busy guard(job->busy_);
                     const bool installed = prepared_closure
-                        ? job->install_prepared_captures_impl(*root,*state_->program,function,*prepared_closure,error)
-                        : job->install_captures_impl(*root,*state_->program,function,closure,error);
+                        ? job->install_prepared_captures_impl(*root,*program,function,*prepared_closure,error)
+                        : job->install_captures_impl(*root,*program,function,closure,error);
                     if(!installed)
                         throw std::runtime_error(error);
                 }
             }
             VjValue task{};std::shared_ptr<std::vector<std::uint64_t>> synchronous_result;
             if(asynchronous){
-                const auto task_shape=state_->program->shapes()->graph().identity(layout.target->result_shape());
+                const auto task_shape=program->shapes()->graph().identity(layout.target->result_shape());
                 if(!task_shape){error="root submission target has no canonical Task shape";throw std::runtime_error(error);}
                 auto publication=state_->tasks->pending(*task_shape,error);
                 if(!publication)throw std::runtime_error(error);
@@ -382,12 +474,12 @@ private:
                 if(!job->bind_producer(*root,std::move(*publication),state_->roots,error))throw std::runtime_error(error);
                 publication_guard.publication=nullptr;
             }else{
-                const auto result_shape=state_->program->shapes()->graph().identity(layout.target->result_shape());
+                const auto result_shape=program->shapes()->graph().identity(layout.target->result_shape());
                 if(!result_shape){error="synchronous root has no canonical result shape";throw std::runtime_error(error);}
                 synchronous_result=std::make_shared<std::vector<std::uint64_t>>();
                 slot.synchronous_result=synchronous_result;slot.synchronous_shape=*result_shape;
             }
-            slot.root=*root;slot.job=std::move(job);slot.phase=Phase::Ready;state_->enqueue(id->slot_);
+            slot.root=*root;slot.job_generation=generation;slot.job=std::move(job);slot.phase=Phase::Ready;state_->enqueue(id->slot_);
             retained=true;
             return RootSubmission{*id,task,std::move(synchronous_result)};
         }catch(const std::exception& exception){
@@ -400,20 +492,27 @@ private:
             return {};
         }
     }
-    bool prepare_slot(Id id,ComponentJobFrames& parent,const ComponentJobFrames::Handle& caller,std::string& error,const ComponentJobFrames::Invocation* resolved=nullptr){
+    bool prepare_slot(Id id,ComponentJobFrames& parent,const ComponentJobFrames::Handle& caller,std::string& error,
+        const ComponentJobFrames::Invocation* resolved=nullptr,std::shared_ptr<GenerationJobs> parent_generation={}){
         if(!valid(id,Phase::Reserved,error) || state_->slots[id.slot_].preparation || !parent.enter(error) ||
-            parent.program_owner_.get()!=state_->program.get() || parent.references_.get()!=state_->references.get() ||
+            parent.program_owner_.get()!=(parent_generation ? parent_generation->program.get() : state_->program.get()) || parent.references_.get()!=state_->references.get() ||
             parent.task_owner_.get()!=state_->tasks.get()){
             error="scheduler preparation requires its unused reservation and exact parent domains";return false;
         }
         auto preparation=parent.prepare_async_child_impl(caller,state_->roots,state_->word_limit,state_->segment_words,error,resolved);
-        if(!preparation)return false;state_->slots[id.slot_].preparation=std::move(preparation);return true;
+        if(!preparation)return false;
+        // Pin the scheduler-managed parent's pool at preparation, rather than
+        // consulting the current pool at commit. An independently constructed
+        // parent has no scheduler-owned pool and its child is not recycled.
+        auto& reserved=state_->slots[id.slot_];
+        reserved.job_generation=std::move(parent_generation);
+        reserved.preparation=std::move(preparation);return true;
     }
     std::optional<Id> commit_slot(Id id,ComponentJobFrames& parent,std::string& error){
         if(!valid(id,Phase::Reserved,error))return {};
         auto& slot=state_->slots[id.slot_];auto* prepared=slot.preparation.get();
         if(!prepared || !parent.enter(error) || !parent.valid(prepared->caller_,error) || !prepared->child_->enter(error) ||
-            parent.program_owner_.get()!=state_->program.get() || parent.references_.get()!=state_->references.get() ||
+            parent.program_owner_.get()!=(slot.job_generation ? slot.job_generation->program.get() : state_->program.get()) || parent.references_.get()!=state_->references.get() ||
             parent.task_owner_.get()!=state_->tasks.get() || !state_->roots->belongs_to(*state_->references)){
             if(error.empty())error="scheduler commit requires its idle exact prepared owners";return {};
         }
@@ -424,7 +523,9 @@ private:
             record.execution->returned || !record.execution->pending ||
             record.execution->pending->action!=(prepared->indirect_?ComponentJobFrames::Action::IndirectCall:ComponentJobFrames::Action::Effect) ||
             record.execution->pending->instruction!=prepared->instruction_){error="prepared async call no longer matches its parent cursor";return {};}
-        auto& cursor=*record.execution;const auto& function=*cursor.program->functions()[cursor.function].executable;
+        auto& cursor=*record.execution;
+        if(!cursor.plan){error="prepared async call lost its pinned caller plan";return {};}
+        const auto& function=*cursor.plan;
         if(prepared->indirect_){
             if(cursor.instruction>=function.indirect_indices.size() || function.indirect_indices[cursor.instruction]==SIZE_MAX){
                 error="prepared indirect async call lost its frozen site";return {};
@@ -445,6 +546,20 @@ private:
             }
         }
         auto& child=*prepared->child_;
+        // Preparing a child must preserve the parent's generation and cache
+        // authority until the scheduler commits the pending call.
+        if(child.program_owner_.get()!=parent.program_owner_.get() ||
+            !child.shares_native_cache_owners(parent)) {
+            error="prepared async child has a different checked generation or native cache owner";
+            return {};
+        }
+        if(slot.job_generation &&
+            (child.program_owner_.get()!=slot.job_generation->program.get() ||
+             child.native_direct_eligibility_cache_.get()!=slot.job_generation->native_eligibility_cache.get() ||
+             child.native_operation_handoff_sites_.get()!=slot.job_generation->native_operation_handoff_sites.get())) {
+            error="prepared async child differs from its pinned scheduler generation";
+            return {};
+        }
         if(!child.frames_[prepared->root_.slot_].producer || child.frames_[prepared->root_.slot_].producer->settled || !child.valid(prepared->root_,error) || child.frames_.size()!=1 ||
             !child.frames_[0].execution || child.frames_[0].execution->entered || child.frames_[0].execution->pending ||
             !state_->tasks->validate(prepared->site_->result_shape_,prepared->task_,error) ||
@@ -488,6 +603,24 @@ private:
         }
     };
 public:
+    // Diagnostic identity is bound to the committed HTTP root, never inferred
+    // from a cancellation scope or a recycled slot number.
+    void bind_http_request_diagnostic(Id id, std::uint64_t request) noexcept {
+        if (!state_->cost_profile) return;
+        auto& ledger=state_->cost_profile->request_tier_ledger();
+        if (state_->thread!=std::this_thread::get_id() || !request ||
+            id.owner_!=state_->identity.id() || id.slot_>=state_->slots.size() ||
+            state_->slots[id.slot_].generation!=id.generation_ ||
+            state_->slots[id.slot_].phase!=Phase::Ready) {
+            ledger.mark_incomplete();return;
+        }
+        state_->slots[id.slot_].request_identity=ComponentCostProfile::RequestTierLedger::Identity{
+            request,id.owner_,id.slot_,id.generation_};
+    }
+    void capture_http_abort_diagnostic(Id id, std::uint64_t request) noexcept {
+        if (!state_->cost_profile) return;
+        state_->cost_profile->request_tier_ledger().capture_abort({request,id.owner_,id.slot_,id.generation_});
+    }
     bool belongs_to(const CheckedComponentProgram& program,const ComponentReferenceOwner& references) const noexcept {
         return state_ && state_->thread==std::this_thread::get_id() && !state_->busy &&
             state_->program.get()==&program && state_->references.get()==&references;
@@ -569,6 +702,7 @@ public:
     std::optional<CallablePlan> prepare_callable(VjValue callable,std::uint32_t signature,std::string& error,bool in_turn=false){
         error.clear();if(!state_->enter(error,in_turn))return {};
         std::optional<Busy> guard;if(!in_turn)guard.emplace(state_->busy);
+        const auto generation=current_generation();
         if(!signature || state_->program->shapes()->graph().identity(signature-1)!=std::optional(signature) ||
             !state_->references->validate(state_->references->context.get(),*state_->program->shapes(),signature-1,callable,error)){
             if(error.empty())error="root callable has a foreign or noncanonical function shape";return {};
@@ -591,8 +725,10 @@ public:
             }
             plan.function=static_cast<std::uint32_t>(callable.payload);
         }
-        if (!state_->program->ensure_function_plan(plan.function,error)) return {};
-        plan.asynchronous=state_->program->functions()[plan.function].executable->target->asynchronous();
+        const auto target_plan=generation->program->function_plan(plan.function,error);
+        if (!target_plan) return {};
+        if (!target_plan->target) { error="root callable has no admitted target"; return {}; }
+        plan.asynchronous=target_plan->target->asynchronous();
         return plan;
     }
     std::optional<RootSubmission> submit_callable(
@@ -602,13 +738,37 @@ public:
         std::shared_ptr<const ComponentExecutionTiers> tiers={},
         std::shared_ptr<ComponentJobOperations> operations={}){
         error.clear();if(!state_->enter(error))return {};Busy guard(state_->busy);
-        if (!state_->program->ensure_function_plan(plan.function,error)) return {};
-        if(plan.function>=state_->program->functions().size() || !plan.signature ||
-            !state_->program->functions()[plan.function].executable->target ||
-            state_->program->functions()[plan.function].executable->target->asynchronous()!=plan.asynchronous){
+        const auto generation=current_generation();
+        const auto target_plan=generation->program->function_plan(plan.function,error);
+        if(!target_plan)return {};
+        if(!plan.signature || !target_plan->target ||
+            target_plan->target->asynchronous()!=plan.asynchronous){
             error="root callable plan is stale or differs from its admitted target";return {};
         }
-        return submit_root_impl(plan.function,arguments,std::move(tiers),std::move(operations),plan.closure,plan.asynchronous,error,plan.prepared_closure);
+        return submit_root_impl(plan.function,arguments,std::move(tiers),std::move(operations),plan.closure,plan.asynchronous,error,plan.prepared_closure,generation);
+    }
+    std::optional<RootSubmission> submit_callable(
+        const CallablePlan& plan,
+        std::shared_ptr<ComponentOwnedValue> argument_owner,
+        std::uint32_t argument_shape_word,
+        std::string& error,
+        std::shared_ptr<const ComponentExecutionTiers> tiers={},
+        std::shared_ptr<ComponentJobOperations> operations={}){
+        error.clear();
+        if(!argument_owner || !argument_shape_word ||
+            !argument_owner->belongs_to(*state_->program->shapes(),*state_->references,argument_shape_word)){
+            error="root argument owner has a foreign checked shape";
+            return {};
+        }
+        std::optional<RootSubmission> submission;
+        const bool copied=argument_owner->borrow([&](std::span<const std::uint64_t> words,std::string& detail){
+            const std::span<const std::uint64_t> argument(words.data(),words.size());
+            const std::array arguments{argument};
+            submission=submit_callable(plan,arguments,detail,std::move(tiers),std::move(operations));
+            return bool(submission);
+        },error);
+        if(!copied)return {};
+        return submission;
     }
     std::optional<RootSubmission> submit_callable(
         VjValue callable,
@@ -618,6 +778,7 @@ public:
         std::shared_ptr<const ComponentExecutionTiers> tiers={},
         std::shared_ptr<ComponentJobOperations> operations={}){
         error.clear();if(!state_->enter(error))return {};
+        const auto generation=current_generation();
         if(!signature || state_->program->shapes()->graph().identity(signature-1)!=std::optional(signature) ||
             !state_->references->validate(state_->references->context.get(),*state_->program->shapes(),signature-1,callable,error)){
             if(error.empty())error="root callable has a foreign or noncanonical function shape";return {};
@@ -636,20 +797,20 @@ public:
                 target_function=admitted.target;
                 return true;
             },error))return {};
-            if (!state_->program->ensure_function_plan(*target_function,error)) return {};
-            const auto target=state_->program->function_plan(*target_function,error);
+            if (!generation->program->ensure_function_plan(*target_function,error)) return {};
+            const auto target=generation->program->function_plan(*target_function,error);
             if(!target)return {};
-            return submit_root_impl(*target_function,arguments,std::move(tiers),std::move(operations),callable,target->target->asynchronous(),error);
+            return submit_root_impl(*target_function,arguments,std::move(tiers),std::move(operations),callable,target->target->asynchronous(),error,{},generation);
         }
         if(callable.payload>=state_->program->functions().size()){
             error="root callable function id is outside its admitted program";return {};
         }
         const auto function=static_cast<std::uint32_t>(callable.payload);
-        if (!state_->program->ensure_function_plan(function,error)) return {};
-        const auto target=state_->program->function_plan(function,error);
+        if (!generation->program->ensure_function_plan(function,error)) return {};
+        const auto target=generation->program->function_plan(function,error);
         if(!target)return {};
         if(target->closure_code || target->signature!=signature){error="root callable function does not match its admitted handler signature";return {};}
-        return submit_root_impl(function,arguments,std::move(tiers),std::move(operations),{},target->target->asynchronous(),error);
+        return submit_root_impl(function,arguments,std::move(tiers),std::move(operations),{},target->target->asynchronous(),error,{},generation);
     }
     std::optional<Id> pop(std::string& error){
         error.clear();if(!state_->enter(error))return {};Busy guard(state_->busy);if(!state_->count)return {};
@@ -682,7 +843,25 @@ private:
         error.clear();if(!state_->enter(error,allow_busy)||!valid(id,Phase::Running,error))return {};
         if(!quantum){error="scheduler execution requires a positive quantum";return {};}
         std::optional<Busy> guard;if(!allow_busy)guard.emplace(state_->busy);
+        // Diagnostic-only inclusive envelope for one scheduler advance. This
+        // does not alter admission, ownership, cancellation, or fallback.
+        ComponentCostProfile::Scope scheduler_scope(state_->cost_profile,ComponentCostProfile::Phase::Scheduler);
         auto& slot=state_->slots[id.slot_];
+        struct RequestTurn final {
+            State& state;
+            std::optional<ComponentCostProfile::RequestTierLedger::Identity> previous;
+            std::optional<ComponentCostProfile::RequestTierLedger::Scope> scope;
+            std::optional<ComponentCostProfile::RequestTierLedger::Suspend> suspend;
+            RequestTurn(State& owner, const std::optional<ComponentCostProfile::RequestTierLedger::Identity>& identity)
+                :state(owner),previous(owner.active_request) {
+                state.active_request=identity;
+                if(state.cost_profile){
+                    auto& ledger=state.cost_profile->request_tier_ledger();
+                    if(identity)scope.emplace(ledger,*identity);else suspend.emplace(ledger);
+                }
+            }
+            ~RequestTurn(){state.active_request=previous;}
+        } request_turn(*state_,slot.request_identity);
         ComponentTaskStore::ScopeLease scope(*state_->tasks,slot.scope);
         try{
             if(slot.deferred_effect){
@@ -812,13 +991,18 @@ private:
                 const auto frame_function=slot.job->frames_[current.slot_].execution
                     ? slot.job->frames_[current.slot_].execution->function : UINT32_MAX;
                 ComponentCostProfile::Scope frame_scope(state_->cost_profile,ComponentCostProfile::Phase::Boundary,frame_function);
-                auto boundary=slot.job->advance(current,remaining,error);
+                std::optional<ComponentJobFrames::Boundary> boundary;
+                {
+                    ComponentCostProfile::Scope frame_execution_scope(state_->cost_profile,ComponentCostProfile::Phase::FrameExecution,frame_function);
+                    boundary=slot.job->advance(current,remaining,error);
+                }
                 if(!boundary){
                     if(!failed(slot))return {};
                     auto kind=settle_failure(id.slot_,ComponentTaskStore::FailureKind::Execution,error);if(!kind)return {};return Step{{},*kind};
                 }
                 if(boundary->steps>remaining)std::terminate();
                 remaining-=boundary->steps;consumed+=boundary->steps;
+                ComponentCostProfile::Scope boundary_admission_scope(state_->cost_profile,ComponentCostProfile::Phase::BoundaryAdmission,frame_function);
                 if(boundary->action==ComponentJobFrames::Action::Continue)continue;
                 if(boundary->action==ComponentJobFrames::Action::IndirectCall){
                     bool admitted=false;
@@ -864,7 +1048,7 @@ private:
                                     auto child=reserve_slot(error);
                                     if(child){
                                         SlotRollback rollback{*state_,child->slot_};
-                                        if(prepare_slot(*child,*slot.job,current,error,&*selected) && commit_slot(*child,*slot.job,error)){
+                                        if(prepare_slot(*child,*slot.job,current,error,&*selected,slot.job_generation) && commit_slot(*child,*slot.job,error)){
                                             rollback.armed=false;admitted=true;
                                             if(state_->cost_profile){state_->cost_profile->record_async_scheduler_child();state_->cost_profile->record_async_scheduler_target(selected->function);}
                                             if(coalesce_async_children_ && !run_inline_child(*child,remaining,consumed,error,effects))return {};
@@ -895,7 +1079,15 @@ private:
                 }
                 if(boundary->action==ComponentJobFrames::Action::ManagedCall){
                     auto& frame=slot.job->frames_.back();const auto& cursor=*frame.execution;
-                    const auto& function=*cursor.program->functions()[cursor.function].executable;
+                    if (!cursor.program || cursor.function >= cursor.program->functions().size() ||
+                        !cursor.plan) {
+                        error="managed-call boundary has no admitted caller plan";
+                        slot.job->frames_[current.slot_].phase=ComponentJobFrames::Phase::Failed;
+                        auto kind=settle_failure(id.slot_,ComponentTaskStore::FailureKind::Execution,error);
+                        if(!kind)return {};
+                        return Step{{},*kind};
+                    }
+                    const auto& function=*cursor.plan;
                     std::shared_ptr<const ComponentCallSite> site;
                     std::uint32_t target_function=UINT32_MAX;
                     if(boundary->managed_call){
@@ -923,9 +1115,10 @@ private:
                             auto kind=settle_failure(id.slot_,ComponentTaskStore::FailureKind::Execution,error);if(!kind)return {};return Step{{},*kind};
                         }
                         site=cursor.program->direct_sites()[request.direct_site].site;
-                        if(target_function>=cursor.program->functions().size() ||
-                            !cursor.program->ensure_function_plan(target_function,error) ||
-                            !cursor.program->functions()[target_function].executable->target){
+                        const auto target_plan=slot.job->environment_candidate_map_
+                            ? slot.job->environment_candidate_map_->function_plan(*cursor.program,target_function)
+                            : cursor.program->function_plan(target_function,error);
+                        if(!target_plan || !target_plan->target){
                             // Preserve the owning admission/lowering error.
                             // The generic message is only a fallback; replacing
                             // the real cause makes source-owner failures look
@@ -952,10 +1145,11 @@ private:
                         target_function=cursor.program->direct_sites()[direct_site].resolved_target;
                     }
                     try{
-                        if(target_function>=cursor.program->functions().size() ||
-                            !cursor.program->ensure_function_plan(target_function,error) ||
-                            !slot.job->enter_admitted_call(current,site,
-                            cursor.program->functions()[target_function].executable->target,error)){
+                        const auto target_plan=slot.job->environment_candidate_map_
+                            ? slot.job->environment_candidate_map_->function_plan(*cursor.program,target_function)
+                            : cursor.program->function_plan(target_function,error);
+                        if(!target_plan || !target_plan->target ||
+                            !slot.job->enter_admitted_call(current,site,target_plan->target,error)){
                             slot.job->frames_[current.slot_].phase=ComponentJobFrames::Phase::Failed;
                             auto kind=settle_failure(id.slot_,ComponentTaskStore::FailureKind::Execution,error);if(!kind)return {};return Step{{},*kind};
                         }
@@ -1015,7 +1209,8 @@ private:
                     const auto& instructions=body_owner->instructions;
                     if(boundary->instruction>=instructions.size())std::terminate();
                     const auto& op=instructions[boundary->instruction];
-                    const auto& function=*cursor.program->functions()[cursor.function].executable;
+                    if(!cursor.plan){error="effect boundary has no pinned caller plan";return {};}
+                    const auto& function=*cursor.plan;
                     if(op.opcode==VJ_CPP_OPCODE_MAKE_CLOSURE ||
                         ((op.opcode==VJ_CPP_OPCODE_LOAD_LOCAL || op.opcode==VJ_CPP_OPCODE_STORE_LOCAL) && function.shared_locals[op.local_slot])){
                         const bool completed=op.opcode==VJ_CPP_OPCODE_MAKE_CLOSURE?slot.job->complete_closure(current,error):slot.job->complete_shared_local(current,error);
@@ -1083,15 +1278,16 @@ private:
                                 }
                             }
                             if(fusion_candidate){
-                                if (!cursor.program->ensure_function_plan(target_function, error) ||
-                                    !cursor.program->functions()[target_function].executable ||
-                                    !cursor.program->functions()[target_function].executable->target) {
+                                const auto target_plan=slot.job->environment_candidate_map_
+                                    ? slot.job->environment_candidate_map_->function_plan(*cursor.program,target_function)
+                                    : cursor.program->function_plan(target_function,error);
+                                if (!target_plan || !target_plan->target) {
                                     if (error.empty()) error = "async fused target has no admitted function plan";
                                     admitted = false;
                                 } else {
                                     auto child=slot.job->enter_admitted_fused_async_call(current,
                                         cursor.program->direct_sites()[function.direct_indices[cursor.instruction]].site,
-                                        cursor.program->functions()[target_function].executable->target,
+                                        target_plan->target,
                                         state_->roots,error);
                                     if(child){admitted=true;if(state_->cost_profile){state_->cost_profile->record_async_fused_entry();state_->cost_profile->record_async_fused_target(target_function);}}
                                 }
@@ -1099,7 +1295,7 @@ private:
                                 auto child=reserve_slot(error);
                                 if(child){
                                     SlotRollback rollback{*state_,child->slot_};
-                                    if(prepare_slot(*child,*slot.job,current,error) && commit_slot(*child,*slot.job,error)){
+                                    if(prepare_slot(*child,*slot.job,current,error,nullptr,slot.job_generation) && commit_slot(*child,*slot.job,error)){
                                         rollback.armed=false;admitted=true;
                                         if(state_->cost_profile){state_->cost_profile->record_async_scheduler_child();state_->cost_profile->record_async_scheduler_target(target_function);}
                                         if(coalesce_async_children_ && !run_inline_child(*child,remaining,consumed,error,effects))return {};
@@ -1238,10 +1434,11 @@ public:
         }
         const auto& execution=*slot.job->frames_.back().execution;
         if(!execution.program || execution.function>=execution.program->functions().size() ||
-            !execution.program->functions()[execution.function].executable) {
+            !execution.plan || !execution.body_owner ||
+            execution.plan->body_owner.get()!=execution.body_owner.get()) {
             error="effect plan request has no pinned function plan"; return {};
         }
-        return execution.program->functions()[execution.function].executable;
+        return execution.plan;
     }
     // Complete the exact typed host/effect boundary owned by a running slot.
     // The callback receives the admitted instruction, immutable source body,

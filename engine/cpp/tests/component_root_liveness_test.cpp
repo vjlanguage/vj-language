@@ -17,6 +17,15 @@ int main(){
         {.id=0,.instruction_count=2,.terminator={.kind=VJ_CPP_TERMINATOR_BRANCH,.first_block=1}},
         {.id=1,.first_instruction=2,.instruction_count=3,.terminator={.kind=VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH,.value=2,.first_block=1,.second_block=2}}};
     auto roots=ComponentRootLiveness::build(body,{},error);VJ_TEST_REQUIRE(roots);
+    auto candidate_memory=std::make_shared<ComponentCandidateMemory>(4U*1024U*1024U);
+    auto budgeted_roots=ComponentRootLiveness::build(body,{},error,candidate_memory);
+    VJ_TEST_REQUIRE(budgeted_roots && candidate_memory->reserved_bytes()>0);
+    budgeted_roots.reset();VJ_TEST_REQUIRE(candidate_memory->reserved_bytes()==0);
+    auto limited_memory=std::make_shared<ComponentCandidateMemory>(1);
+    bool candidate_limit_rejected=false;
+    try{(void)ComponentRootLiveness::build(body,{},error,limited_memory);}
+    catch(const ComponentCandidateMemory::LimitExceeded&){candidate_limit_rejected=true;}
+    VJ_TEST_REQUIRE(candidate_limit_rejected && limited_memory->reserved_bytes()==0);
     VJ_TEST_REQUIRE(!roots->blocks[1].before[0][0] && !roots->blocks[1].before[0][4]);
     VJ_TEST_REQUIRE(roots->blocks[1].before[1][0] && !roots->blocks[1].before[1][4]);
     const auto& loop=roots->blocks[2];VJ_TEST_REQUIRE(loop.incoming.at(0).roots[0] && !loop.incoming.at(0).roots[1]);

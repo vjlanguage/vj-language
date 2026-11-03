@@ -6,7 +6,7 @@
 using namespace vj::engine::cpp;
 
 static CheckedTypeNode type(IRTypeKind kind,std::vector<std::uint32_t> children={}){
-    CheckedTypeNode n;n.kind=kind;n.children=std::move(children);
+    CheckedTypeNode n;n.kind=kind;n.children.assign(children.begin(), children.end());
     if(kind==IR_TYPE_STRUCT)n.field_names={"text"};
     return n;
 }

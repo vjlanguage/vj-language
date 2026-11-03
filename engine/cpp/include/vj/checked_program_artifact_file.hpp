@@ -13,6 +13,11 @@
 #include <span>
 #include <string_view>
 #include <vector>
+#if defined(VJ_PRODUCER_FAST_SHA256)
+#define MBEDTLS_CONFIG_FILE "vj/producer_sha256_config.h"
+#include <mbedtls/sha256.h>
+#undef MBEDTLS_CONFIG_FILE
+#endif
 #if defined(__APPLE__)
 #include <mach-o/loader.h>
 #endif
@@ -27,6 +32,70 @@
 #endif
 
 namespace vj::engine::cpp {
+
+#if defined(VJ_PRODUCER_FAST_SHA256)
+[[nodiscard]] inline bool producer_image_sha256_runtime_ready() noexcept {
+    // Mbed TLS caches its ARM feature probe in non-atomic statics. Perform
+    // the first compression under C++'s thread-safe static initialization
+    // before any other producer digest can enter that implementation.
+    static const bool ready = []() noexcept {
+        mbedtls_sha256_context state{};
+        mbedtls_sha256_init(&state);
+        std::array<unsigned char, 64> block{};
+        std::array<unsigned char, 32> digest{};
+        const bool ok = mbedtls_sha256_starts(&state, 0) == 0 &&
+            mbedtls_sha256_update(&state, block.data(), block.size()) == 0 &&
+            mbedtls_sha256_finish(&state, digest.data()) == 0;
+        mbedtls_sha256_free(&state);
+        return ok;
+    }();
+    return ready;
+}
+#endif
+
+class ProducerImageSha256 final {
+public:
+    ProducerImageSha256() noexcept {
+#if defined(VJ_PRODUCER_FAST_SHA256)
+        mbedtls_sha256_init(&state_);
+        valid_ = producer_image_sha256_runtime_ready() && mbedtls_sha256_starts(&state_, 0) == 0;
+#else
+        valid_ = crypto_hash_sha256_init(&state_) == 0;
+#endif
+    }
+    ~ProducerImageSha256() noexcept {
+#if defined(VJ_PRODUCER_FAST_SHA256)
+        mbedtls_sha256_free(&state_);
+#endif
+    }
+    ProducerImageSha256(const ProducerImageSha256&) = delete;
+    ProducerImageSha256& operator=(const ProducerImageSha256&) = delete;
+    bool update(const void* data, std::size_t size) noexcept {
+        if (!valid_) return false;
+#if defined(VJ_PRODUCER_FAST_SHA256)
+        valid_ = mbedtls_sha256_update(&state_, static_cast<const unsigned char*>(data), size) == 0;
+#else
+        valid_ = crypto_hash_sha256_update(&state_, static_cast<const unsigned char*>(data), size) == 0;
+#endif
+        return valid_;
+    }
+    bool finish(CheckedProgramArtifact::Digest& digest) noexcept {
+        if (!valid_) return false;
+#if defined(VJ_PRODUCER_FAST_SHA256)
+        valid_ = mbedtls_sha256_finish(&state_, digest.data()) == 0;
+#else
+        valid_ = crypto_hash_sha256_final(&state_, digest.data()) == 0;
+#endif
+        return valid_;
+    }
+private:
+#if defined(VJ_PRODUCER_FAST_SHA256)
+    mbedtls_sha256_context state_{};
+#else
+    crypto_hash_sha256_state state_{};
+#endif
+    bool valid_ = false;
+};
 
 [[nodiscard]] inline bool hash_checked_artifact_producer_file(
     const char* executable, CheckedProgramArtifact::Digest& digest, std::string& error) {
@@ -118,15 +187,13 @@ namespace vj::engine::cpp {
                 const bool table_read = ::pread(fd, program_headers.data(), table_bytes,
                     static_cast<off_t>(header.e_phoff)) == static_cast<ssize_t>(table_bytes);
                 if (table_read) {
-                    crypto_hash_sha256_state context{};
-                    crypto_hash_sha256_init(&context);
+                    ProducerImageSha256 context;
                     static constexpr char prefix[] = "vj-elf-load-image/v1";
-                    crypto_hash_sha256_update(&context,
-                        reinterpret_cast<const unsigned char*>(prefix), sizeof(prefix) - 1);
-                    crypto_hash_sha256_update(&context,
-                        reinterpret_cast<const unsigned char*>(&header), sizeof(header));
-                    crypto_hash_sha256_update(&context,
-                        reinterpret_cast<const unsigned char*>(program_headers.data()), table_bytes);
+                    if (!context.update(prefix, sizeof(prefix) - 1) ||
+                        !context.update(&header, sizeof(header)) ||
+                        !context.update(program_headers.data(), table_bytes)) {
+                        ::close(fd); error = "cannot hash checked artifact producer executable"; return false;
+                    }
                     std::array<std::uint8_t, 65536> buffer{};
                     bool valid_segments = false;
                     for (const auto& segment : program_headers) {
@@ -146,14 +213,18 @@ namespace vj::engine::cpp {
                                 valid_segments = false;
                                 break;
                             }
-                            crypto_hash_sha256_update(&context, buffer.data(), request);
+                            if (!context.update(buffer.data(), request)) {
+                                ::close(fd); error = "cannot hash checked artifact producer executable"; return false;
+                            }
                             remaining -= request;
                             offset += static_cast<off_t>(request);
                         }
                         if (!valid_segments) break;
                     }
                     if (valid_segments) {
-                        crypto_hash_sha256_final(&context, digest.data());
+                        if (!context.finish(digest)) {
+                            ::close(fd); error = "cannot hash checked artifact producer executable"; return false;
+                        }
                         ::close(fd);
                         return true;
                     }
@@ -311,9 +382,19 @@ namespace vj::engine::cpp {
     std::span<std::uint8_t> bytes(storage.get(), byte_count);
 #endif
     constexpr std::size_t artifact_header_bytes = 88;
+    const bool verify_admitted_file = admitted_file != nullptr;
+    std::uint64_t admitted_file_hash = 1469598103934665603ULL;
+    const auto update_admitted_fingerprint = [&](const std::uint8_t* data, std::size_t length) {
+        for (std::size_t index = 0; index < length; ++index) {
+            admitted_file_hash ^= data[index];
+            admitted_file_hash *= 1099511628211ULL;
+        }
+    };
 #if defined(__APPLE__)
     CC_SHA256_CTX digest_context;
     CC_SHA256_Init(&digest_context);
+#elif defined(VJ_PRODUCER_FAST_SHA256)
+    ProducerImageSha256 digest_context;
 #else
     crypto_hash_sha256_state digest_context{};
     crypto_hash_sha256_init(&digest_context);
@@ -323,6 +404,8 @@ namespace vj::engine::cpp {
         if (!length) return;
 #if defined(__APPLE__)
         CC_SHA256_Update(&digest_context, bytes.data() + begin, static_cast<CC_LONG>(length));
+#elif defined(VJ_PRODUCER_FAST_SHA256)
+        (void)digest_context.update(bytes.data() + begin, length);
 #else
         crypto_hash_sha256_update(&digest_context, bytes.data() + begin, length);
 #endif
@@ -343,6 +426,8 @@ namespace vj::engine::cpp {
             return std::nullopt;
         }
         const auto chunk_end = offset + count;
+        if (verify_admitted_file)
+            update_admitted_fingerprint(bytes.data() + offset, count);
         const auto digest_started = trace
             ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         if (offset < 56) {
@@ -364,9 +449,15 @@ namespace vj::engine::cpp {
         std::chrono::steady_clock::now() - read_started).count();
     const auto digest_started = trace
         ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    if (verify_admitted_file)
+        update_admitted_fingerprint(bytes.data(), bytes.size());
     if (bytes.size() >= 56) {
 #if defined(__APPLE__)
         CC_SHA256_Update(&digest_context, bytes.data(), 56);
+#elif defined(VJ_PRODUCER_FAST_SHA256)
+        if (!digest_context.update(bytes.data(), 56)) {
+            error = "cannot hash checked artifact"; return std::nullopt;
+        }
 #else
         crypto_hash_sha256_update(&digest_context, bytes.data(), 56);
 #endif
@@ -375,6 +466,11 @@ namespace vj::engine::cpp {
 #if defined(__APPLE__)
         CC_SHA256_Update(&digest_context, bytes.data() + artifact_header_bytes,
             static_cast<CC_LONG>(bytes.size() - artifact_header_bytes));
+#elif defined(VJ_PRODUCER_FAST_SHA256)
+        if (!digest_context.update(bytes.data() + artifact_header_bytes,
+            bytes.size() - artifact_header_bytes)) {
+            error = "cannot hash checked artifact"; return std::nullopt;
+        }
 #else
         crypto_hash_sha256_update(&digest_context, bytes.data() + artifact_header_bytes,
             bytes.size() - artifact_header_bytes);
@@ -383,13 +479,18 @@ namespace vj::engine::cpp {
     if (trace) digest_millis = std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - digest_started).count();
 #endif
-    if (admitted_file && vj::checked_artifact_format::FileFingerprint::capture(bytes) != *admitted_file) {
+    if (admitted_file && vj::checked_artifact_format::FileFingerprint{
+        admitted_file_hash, static_cast<std::uint64_t>(bytes.size())} != *admitted_file) {
         error = "checked executable provider differs from its admitted semantic interface";
         return std::nullopt;
     }
     CheckedProgramArtifact::Digest precomputed_digest{};
 #if defined(__APPLE__)
     CC_SHA256_Final(precomputed_digest.data(), &digest_context);
+#elif defined(VJ_PRODUCER_FAST_SHA256)
+    if (!digest_context.finish(precomputed_digest)) {
+        error = "cannot hash checked artifact"; return std::nullopt;
+    }
 #else
     crypto_hash_sha256_final(&digest_context, precomputed_digest.data());
 #endif

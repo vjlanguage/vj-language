@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <span>
 #include <vector>
+#include "vj/component_candidate_allocator.hpp"
 
 namespace vj::engine::cpp {
 
@@ -15,16 +16,26 @@ namespace vj::engine::cpp {
 class RootLiveSet final {
 public:
     explicit RootLiveSet(std::size_t size, int initial = 0)
-        : size_(size), words_(size / 64 + (size % 64 != 0), initial ? UINT64_MAX : 0) {
+        : RootLiveSet(size, initial, {}) {}
+    RootLiveSet(std::size_t size, int initial,
+        std::shared_ptr<ComponentCandidateMemory> memory)
+        : size_(size), words_(ComponentCandidateAllocator<std::uint64_t>{memory}) {
+        words_.assign(size / 64 + (size % 64 != 0), initial ? UINT64_MAX : 0);
         if (initial && size % 64) words_.back() &= (std::uint64_t{1} << (size % 64)) - 1;
     }
     RootLiveSet(std::size_t size, std::span<std::uint64_t> scratch)
-        : size_(size), scratch_(scratch), borrowed_(true) {
+        : RootLiveSet(size, scratch, {}) {}
+    RootLiveSet(std::size_t size, std::span<std::uint64_t> scratch,
+        std::shared_ptr<ComponentCandidateMemory> memory)
+        : size_(size), words_(ComponentCandidateAllocator<std::uint64_t>{std::move(memory)}),
+          scratch_(scratch), borrowed_(true) {
         assert(scratch.size() >= word_count());
         reset();
     }
     RootLiveSet(const RootLiveSet& other)
-        : size_(other.size_), words_(other.word_span().begin(), other.word_span().end()) {}
+        : size_(other.size_), words_(other.words_.get_allocator()) {
+        words_.assign(other.word_span().begin(), other.word_span().end());
+    }
     RootLiveSet& operator=(const RootLiveSet& other) {
         if (this == &other) return *this;
         if (size_ != other.size_ || borrowed_) {
@@ -122,7 +133,7 @@ public:
     }
 private:
     std::size_t size_;
-    std::vector<std::uint64_t> words_;
+    std::vector<std::uint64_t, ComponentCandidateAllocator<std::uint64_t>> words_;
     std::span<std::uint64_t> scratch_;
     bool borrowed_ = false;
     [[nodiscard]] std::size_t word_count() const noexcept {

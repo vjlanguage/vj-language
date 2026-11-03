@@ -1413,6 +1413,33 @@ static void register_builtin_function_typed(SemanticAnalyzer* analyzer, const ch
     symbol_mark_initialized(sym);
 }
 
+// Task close is a compiler-private generic operation.  Keeping its public
+// signature as Task<T> prevents the old any-shaped escape hatch while the
+// checked CFG owns the actual TaskClose instruction and runtime semantics.
+static bool register_builtin_task_close(SemanticAnalyzer* analyzer) {
+    if (!analyzer || !analyzer->symbol_table || !analyzer->type_ctx) return false;
+    TypeContext* tc = analyzer->type_ctx;
+    Type* result = type_bool(tc);
+    Type* variable = type_var_new(tc, "T");
+    if (!result || !variable) return false;
+    TypeParam parameter{.name = "T", .name_length = 1, .constraint = nullptr,
+                        .default_type = nullptr, .ordinal = 0};
+    Type* argument = type_task(tc, variable);
+    Type* arguments[] = {argument};
+    Type* signature = type_function_generic(tc, &parameter, 1, arguments, 1, result, false);
+    if (!signature || !vj::semantic::bind_function_parameter_variables(*tc, *signature,
+            std::span<Type* const>(&variable, 1))) return false;
+    SourceLocation const loc = source_location_create("<builtin>", 0, 0, 0);
+    Symbol* symbol = symbol_table_define(analyzer->symbol_table, "_task_close", SYMBOL_FUNCTION,
+                                         SYMBOL_FLAG_BUILTIN | SYMBOL_FLAG_EXPORTED |
+                                             SYMBOL_FLAG_COMPILER_PRIVATE, loc);
+    if (!symbol) return false;
+    symbol->module_path = "std.task";
+    symbol_set_type(symbol, signature);
+    symbol_mark_initialized(symbol);
+    return true;
+}
+
 static Type* builtin_contract_param_type(TypeContext* tc, VJBuiltinContractParamKind kind) {
     switch (kind) {
         case VJ_BUILTIN_PARAM_ANY:
@@ -1674,7 +1701,7 @@ static bool semantic_publish_core_prelude(SemanticAnalyzer* analyzer) {
         // legacy name or manually restated signature, authorizes execution.
         if (!publisher.publish(declaration, nullptr)) return false;
     }
-    return true;
+    return register_builtin_task_close(analyzer);
 }
 
 static bool semantic_publish_compiler_hosts(SemanticAnalyzer* analyzer) {

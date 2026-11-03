@@ -56,9 +56,11 @@ inline bool authenticate_source_nominals(const vj::semantic::CheckedCompilationG
                 node.defining_module, node.name, node.declaration_offset);
         if ((!owner && !external_owner) || (owner && (!owner->source_path || node.defining_module != owner->source_path)) ||
             !node.has_declaration_offset) {
-            error = "nominal type lacks an admitted canonical declaration owner: " +
-                node.name + " in " + node.defining_module + " at " +
-                std::to_string(node.declaration_offset);
+            error = "nominal type lacks an admitted canonical declaration owner: ";
+            error.append(node.name.data(), node.name.size());
+            error += " in ";
+            error.append(node.defining_module.data(), node.defining_module.size());
+            error += " at " + std::to_string(node.declaration_offset);
             return false;
         }
         // An authenticated packed nominal has already been checked by its

@@ -19,7 +19,7 @@ void operator delete(void* p,std::size_t) noexcept{std::free(p);}
 void operator delete[](void* p,std::size_t) noexcept{std::free(p);}
 using namespace vj::engine::cpp;
 static CheckedTypeNode node(IRTypeKind kind,std::vector<std::uint32_t> children={}){
-    CheckedTypeNode result;result.kind=kind;result.children=std::move(children);return result;
+    CheckedTypeNode result;result.kind=kind;result.children.assign(children.begin(), children.end());return result;
 }
 struct Domain{
     std::shared_ptr<ComponentHeap> heap;

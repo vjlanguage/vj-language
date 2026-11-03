@@ -105,19 +105,21 @@ public:
         return result;
     }
     static bool validate_plan(const CheckedComponentProgram& program,const ComponentOperationPlan& plan,
-        std::string& error) {
+        std::string& error, std::shared_ptr<const CheckedComponentProgram::FunctionPlan> owner={}) {
+        if(!owner)owner=program.function_plan(plan.function(),error);
+        if(!owner)return false;
         const auto cached = facts(program, plan.string_identity(), error);
-        return cached && validate_plan(program, plan, *cached, error);
+        return cached && validate_plan(program, plan, *cached, *owner, error);
     }
     static bool validate_plan(const CheckedComponentProgram& program,const ComponentOperationPlan& plan,
-        const PlanFacts& facts, std::string& error){
+        const PlanFacts& facts,const CheckedComponentProgram::FunctionPlan& function, std::string& error){
         const auto* contract=facts.contract;
         if(plan.kind()!=ComponentOperationPlan::Kind::String || !contract ||
-            plan.function()>=program.functions().size() || plan.instruction()>=program.functions()[plan.function()].executable->operations.size() ||
-            &program.functions()[plan.function()].executable->operations[plan.instruction()]!=&plan || plan.operands().size()!=contract->arity){error="String plan has no exact admitted operation contract";return false;}
-        const auto& function=*program.functions()[plan.function()].executable;
+            plan.function()>=program.functions().size() || plan.instruction()>=function.operations.size() ||
+            &function.operations[plan.instruction()]!=&plan || plan.operands().size()!=contract->arity){error="String plan has no exact admitted operation contract";return false;}
         const auto& shapes=*program.shapes();const auto& graph=shapes.graph();
-        if(plan.frame()!=function.frame.get() || plan.module()!=contract->module){
+        if(!function.frame || function.frame->owner().get()!=program.shapes().get() ||
+            plan.frame()!=function.frame.get() || plan.module()!=contract->module){
             error="String plan differs from its bound module or frame";return false;
         }
         const auto category=[&](std::uint32_t shape,VJCompilerHostType type){const auto& node=graph.nodes()[shape];
@@ -147,9 +149,9 @@ private:
     static std::optional<std::size_t> allocation_entries(ComponentHeap& heap,VJCompilerHostIdentity identity,
         std::span<const std::span<const std::uint64_t>> arguments,std::uint32_t result_word,std::string& error){
         if(!allocates(identity))return 0;
-        // Every allocating scalar string operation below publishes one
-        // managed String entry. Split is the only operation whose demand is
-        // input-dependent and is handled separately.
+        // Concat-parts borrows the existing array elements and publishes only
+        // the final joined String; its temporary views/vector do not consume
+        // managed heap entries.
         if(identity!=VJCompilerHostIdentity::StringHostSplit)return 1;
         const auto input=heap.string_info({VJ_VALUE_HEAP_HANDLE,heap.arena_id(),arguments[0][0]},error);if(!input)return {};
         const auto delimiter=heap.string_info({VJ_VALUE_HEAP_HANDLE,heap.arena_id(),arguments[1][0]},error);if(!delimiter)return {};
@@ -165,6 +167,7 @@ private:
     static bool compute(ComponentHeap& heap,VJCompilerHostIdentity identity,
         std::span<const std::span<const std::uint64_t>> arguments,std::uint32_t result_word,
         std::uint64_t& output,std::string& error){
+        auto origin = heap.allocation_origin_scope(ComponentHeap::AllocationOrigin::StringRuntime);
         try{
         using I=VJCompilerHostIdentity;
         const auto scalar=[&](std::uint64_t n){output=n;return true;};
@@ -230,6 +233,13 @@ private:
             if(found==std::string_view::npos)return scalar(UINT64_MAX);
             const auto index=views[0]->scalar_position(found,error);if(!index)return false;
             if(*index>INT64_MAX){error="String index exceeds the integer range";return false;}return scalar(*index);
+        }
+        case I::StringHostAllAsciiIn:{
+            const auto allowed = views[1]->text();
+            for (const unsigned char byte : text)
+                if (byte >= 0x80 || allowed.find(static_cast<char>(byte)) == std::string_view::npos)
+                    return scalar(false);
+            return scalar(true);
         }
         case I::StringHostReplace:{
             const auto needle=views[1]->text(),replacement=views[2]->text();std::string result;std::size_t at=0;

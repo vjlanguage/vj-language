@@ -14,7 +14,7 @@ void operator delete[](void* p)noexcept{std::free(p);}
 void operator delete(void* p,std::size_t)noexcept{std::free(p);}
 void operator delete[](void* p,std::size_t)noexcept{std::free(p);}
 static CheckedTypeNode node(IRTypeKind kind, std::vector<std::uint32_t> children = {}) {
-    CheckedTypeNode result; result.kind = kind; result.children = std::move(children);
+    CheckedTypeNode result; result.kind = kind; result.children.assign(children.begin(), children.end());
     if (kind == IR_TYPE_STRUCT) for (std::size_t i = 0; i < result.children.size(); ++i)
         result.field_names.push_back("field" + std::to_string(i));
     return result;
@@ -81,7 +81,7 @@ static std::shared_ptr<const CheckedComponentProgram> program(bool nothing,unsig
     for(unsigned d=0;d<depth;++d){
         tables.function_signatures_.push_back(*tables.checked_types_.identity(nothing?13:12));
         tables.function_results_.push_back(*tables.checked_types_.identity(nothing?7:0));
-        tables.function_names_.push_back("nested"+std::to_string(d));
+        CheckedProgramTables::append_candidate_string(tables.function_names_, "nested"+std::to_string(d));
         decorate(tables.functions_[6+d],d+1==depth?0:7+d,d+1==depth);
     }
     auto source = CheckedSourceProgram::publish_tables(std::move(tables), error);

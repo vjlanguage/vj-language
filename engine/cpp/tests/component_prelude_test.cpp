@@ -31,6 +31,9 @@ int main() {
     unsigned functions = 0;
     scope_foreach(analyzer->symbol_table->global_scope, [](Symbol* symbol, void* opaque) {
         if (symbol->kind != SYMBOL_FUNCTION) return;
+        // Compiler-private generic intrinsics are intentionally registered in
+        // the analyzer but are not part of the public CorePrelude surface.
+        if (symbol->flags & SYMBOL_FLAG_COMPILER_PRIVATE) return;
         ++*static_cast<unsigned*>(opaque);
         VJ_TEST_REQUIRE(symbol->flags & SYMBOL_FLAG_BUILTIN);
         const auto* contract = vj_compiler_host_contract(
@@ -61,6 +64,8 @@ int main() {
         VJ_TEST_REQUIRE(!symbol_table_lookup(analyzer->symbol_table, contract.name));
     }
     VJ_TEST_REQUIRE(compiler_private == 4);
+    const auto* task_close = symbol_table_lookup(analyzer->symbol_table, "_task_close");
+    VJ_TEST_REQUIRE(task_close && (task_close->flags & SYMBOL_FLAG_COMPILER_PRIVATE));
     for (const auto* name : {"int", "float", "bool", "string", "void", "Bytes", "Map", "Set"})
         VJ_TEST_REQUIRE(symbol_table_lookup(analyzer->symbol_table, name));
 

@@ -1,4 +1,5 @@
 #include "vj/component_cost_profile.hpp"
+#include "vj/component_borrowed_value_workspace.hpp"
 #include "support/require.hpp"
 #include <memory>
 #include <string>
@@ -9,7 +10,8 @@
 #endif
 
 static thread_local int fail_after=-1;
-void* operator new(std::size_t size){if(fail_after>=0 && fail_after--==0){fail_after=-1;throw std::bad_alloc{};}if(auto* p=std::malloc(size?size:1))return p;throw std::bad_alloc{};}
+static std::size_t allocation_count=0;
+void* operator new(std::size_t size){++allocation_count;if(fail_after>=0 && fail_after--==0){fail_after=-1;throw std::bad_alloc{};}if(auto* p=std::malloc(size?size:1))return p;throw std::bad_alloc{};}
 void operator delete(void* p) noexcept{std::free(p);}
 void operator delete(void* p,std::size_t) noexcept{std::free(p);}
 
@@ -23,11 +25,38 @@ static std::string read_output(std::FILE* file) {
     VJ_TEST_REQUIRE(!std::ferror(file));return output;
 }
 int main(){
+    {
+        using Workspace=vj::engine::cpp::ComponentBorrowedValueWorkspace;
+        Workspace workspace;
+        std::uint64_t caller_words[]{17,29};
+        auto first=workspace.prepare(0,4);
+        auto* first_storage=first.data();
+        first[1]=caller_words;first[3]=caller_words+1;
+        const auto warmed_allocation_count=allocation_count;
+        workspace.release(0);
+        for(const auto* alias:first)VJ_TEST_REQUIRE(alias==nullptr);
+        auto reused=workspace.prepare(0,4);
+        VJ_TEST_REQUIRE(allocation_count==warmed_allocation_count);
+        VJ_TEST_REQUIRE(reused.data()==first_storage);
+        for(const auto* alias:reused)VJ_TEST_REQUIRE(alias==nullptr);
+        reused[0]=caller_words;
+        auto nested=workspace.prepare(1,2);
+        VJ_TEST_REQUIRE(nested.data()!=reused.data());
+        auto deeper=workspace.prepare(8,16);
+        VJ_TEST_REQUIRE(deeper.size()==16 && reused[0]==caller_words);
+        workspace.release(0);workspace.release(1);workspace.release(8);
+        for(const auto* alias:reused)VJ_TEST_REQUIRE(alias==nullptr);
+        for(const auto* alias:nested)VJ_TEST_REQUIRE(alias==nullptr);
+        for(const auto* alias:deeper)VJ_TEST_REQUIRE(alias==nullptr);
+    }
     using File=std::unique_ptr<std::FILE,decltype(&std::fclose)>;
     File first(std::tmpfile(),std::fclose),second(std::tmpfile(),std::fclose);VJ_TEST_REQUIRE(first && second);
     auto a_owner=std::make_unique<P>(first.get(),clock_value),b_owner=std::make_unique<P>(second.get(),clock_value);
     auto& a=*a_owner;auto& b=*b_owner;
-    const std::string names[]{std::string("sample\"\0name",12),"child"};a.bind(names,0);b.bind({});
+    const std::string names[]{std::string("sample\"\0name",12),"child"};
+    const std::uint64_t source_offsets[]{12,UINT64_MAX};
+    const std::string source_paths[]{"app/main.vj","std/child.vj"};
+    a.bind(names,0,source_offsets,source_paths);b.bind({});
     for(int budget=0;budget<4;++budget){
         File file(std::tmpfile(),std::fclose);VJ_TEST_REQUIRE(file);auto failed_owner=std::make_unique<P>(file.get(),clock_value);auto& failed=*failed_owner;
         fail_after=budget;bool rejected=false;try{failed.bind(names);}catch(const std::bad_alloc&){rejected=true;}fail_after=-1;VJ_TEST_REQUIRE(rejected);
@@ -66,11 +95,16 @@ int main(){
     a.record_native_trace_completion(11,1);
     a.record_borrowed_native_entry(P::RootedNativeTier::Jit,1);
     a.record_borrowed_native_instructions(P::RootedNativeTier::Jit,23,1);
+    a.record_native_call_storage_push(false,false,false,false);
+    a.record_native_call_storage_push(false,false,true,false);
+    a.record_native_call_storage_push(true,false,true,true);
+    a.record_native_call_storage_push(false,true,false,false);
     a.close();a.close();b.close();
     {P::FunctionTurn closed(&a),absent(nullptr);closed.select(0);P::Scope disabled(&a,P::Phase::Call);time_value=90;}
     VJ_TEST_REQUIRE(a.clock_reads()==10 && a.counter(P::Phase::Call).calls==1);
     const auto output=read_output(first.get());
     VJ_TEST_REQUIRE(output.find("\"clockReads\":10")!=std::string::npos);
+    VJ_TEST_REQUIRE(output.find("\"nativeCallStoragePushAttempts\":4,\"nativeCallStoragePushReuses\":1,\"nativeCallStoragePushSegmentGrowths\":2,\"nativeCallStoragePushRecordGrowths\":1,\"nativeCallStoragePushOverflows\":1,\"nativeCallStoragePushRejections\":1")!=std::string::npos);
     VJ_TEST_REQUIRE(output.find("\"collection\":{\"calls\":1,\"cpuNs\":10}")!=std::string::npos);
     VJ_TEST_REQUIRE(output.find("\"call\":{\"calls\":1,\"cpuNs\":20}")!=std::string::npos);
     VJ_TEST_REQUIRE(output.find("\"functionAndPhaseTimesOverlap\":true")!=std::string::npos);
@@ -78,6 +112,87 @@ int main(){
     VJ_TEST_REQUIRE(output.find("\"entryFunction\":0")!=std::string::npos);
     VJ_TEST_REQUIRE(output.find("\"nameHex\":\"73616d706c6522006e616d65\",\"rootedTierAttempts\":[0,1,0],\"rootedTierInstructions\":[0,17,0],\"nativeTraceAttempts\":0,\"nativeTraceInstructions\":0,\"nativeTraceExits\":0,\"borrowedTierAttempts\":[0,0,0],\"borrowedTierInstructions\":[0,0,0],\"scopes\":1025,\"cpuNs\":40,\"segments\":2")!=std::string::npos);
     VJ_TEST_REQUIRE(output.find("\"nameHex\":\"6368696c64\",\"rootedTierAttempts\":[0,0,0],\"rootedTierInstructions\":[0,0,0],\"nativeTraceAttempts\":1,\"nativeTraceInstructions\":11,\"nativeTraceExits\":0,\"borrowedTierAttempts\":[0,1,0],\"borrowedTierInstructions\":[0,23,0],\"scopes\":0,\"cpuNs\":30,\"segments\":1")!=std::string::npos);
+    VJ_TEST_REQUIRE(output.find("\"segments\":2,\"attributedExclusiveCpuNs\":20,\"sourceOffset\":12,\"sourcePathHex\":\"6170702f6d61696e2e766a\"}")!=std::string::npos);
+    VJ_TEST_REQUIRE(output.find("\"segments\":1,\"attributedExclusiveCpuNs\":0,\"sourceOffset\":null,\"sourcePathHex\":\"7374642f6368696c642e766a\"}")!=std::string::npos);
+    File exclusive_file(std::tmpfile(),std::fclose);VJ_TEST_REQUIRE(exclusive_file);
+    auto exclusive_owner=std::make_unique<P>(exclusive_file.get(),clock_value);auto& exclusive=*exclusive_owner;
+    exclusive.bind(names);time_value=0;
+    {
+        P::Scope caller(&exclusive,P::Phase::Boundary,0);time_value=5;
+        {P::Scope callee(&exclusive,P::Phase::FrameExecution,1);time_value=12;}
+        time_value=20;
+    }
+    exclusive.close();
+    const auto exclusive_output=read_output(exclusive_file.get());
+    VJ_TEST_REQUIRE(exclusive_output.find("\"functionExclusiveTimingMode\":\"phase-scope-flat\"")!=std::string::npos);
+    VJ_TEST_REQUIRE(exclusive_output.find("\"id\":0,\"nameHex\":\"73616d706c6522006e616d65\"")!=std::string::npos);
+    VJ_TEST_REQUIRE(exclusive_output.find("\"segments\":0,\"attributedExclusiveCpuNs\":13")!=std::string::npos);
+    VJ_TEST_REQUIRE(exclusive_output.find("\"id\":1,\"nameHex\":\"6368696c64\"")!=std::string::npos);
+    VJ_TEST_REQUIRE(exclusive_output.find("\"segments\":0,\"attributedExclusiveCpuNs\":7")!=std::string::npos);
+    File native_call_file(std::tmpfile(),std::fclose);VJ_TEST_REQUIRE(native_call_file);
+    auto native_call_owner=std::make_unique<P>(native_call_file.get(),clock_value);auto& native_call_profile=*native_call_owner;
+    native_call_profile.bind(names);time_value=0;
+    {P::Scope native_call(&native_call_profile,P::Phase::NativeCall,0);time_value=7;}
+    native_call_profile.record_native_call_child(1,3);
+    native_call_profile.close();
+    const auto native_call_output=read_output(native_call_file.get());
+    VJ_TEST_REQUIRE(native_call_output.find("\"nativeCallByFunction\":{\"0\":{\"nameHex\":\"73616d706c6522006e616d65\",\"calls\":1,\"cpuNs\":7}}")!=std::string::npos);
+    VJ_TEST_REQUIRE(native_call_output.find("\"nativeCallChildByFunction\":{\"1\":{\"nameHex\":\"6368696c64\",\"calls\":1,\"cpuNs\":3}}")!=std::string::npos);
+    File inline_file(std::tmpfile(),std::fclose);VJ_TEST_REQUIRE(inline_file);
+    auto inline_owner=std::make_unique<P>(inline_file.get(),clock_value);auto& inline_profile=*inline_owner;
+    time_value=0;
+    {
+        P::InlineHostEffect effect(&inline_profile,P::Phase::Filesystem,41);
+        time_value=21;effect.commit();time_value=25;
+    }
+    {
+        P::InlineHostEffect unsupported(&inline_profile,P::Phase::Database,47);
+        time_value=100; // Unsupported attempts are discarded, not charged as effects.
+    }
+    {
+        P::InlineHostEffect indirect(&inline_profile,P::Phase::OtherHost);
+        time_value=115;indirect.commit();
+    }
+    inline_profile.close();
+    const auto inline_output=read_output(inline_file.get());
+    VJ_TEST_REQUIRE(inline_output.find("\"schema\":\"vj-component-cost/v21\"")!=std::string::npos);
+    VJ_TEST_REQUIRE(inline_output.find("\"nativeParameterBorrowedLeafMapValues\":0")!=std::string::npos);
+    VJ_TEST_REQUIRE(inline_output.find("\"inlineHostEffects\":{\"byIdentity\":{\"41\":{\"calls\":1,\"cpuNs\":25")!=std::string::npos);
+    VJ_TEST_REQUIRE(inline_output.find("\"unattributed\":{\"calls\":1,\"cpuNs\":15")!=std::string::npos);
+    VJ_TEST_REQUIRE(inline_output.find("\"47\":") == std::string::npos);
+    File trace_invariant_file(std::tmpfile(),std::fclose);VJ_TEST_REQUIRE(trace_invariant_file);
+    auto trace_invariant_owner=std::make_unique<P>(trace_invariant_file.get(),clock_value);
+    auto& trace_invariant=*trace_invariant_owner;trace_invariant.bind(names);
+    // A completion callback without an entry is malformed; it must remain
+    // visible as an orphan rather than synthesizing an attempt.
+    trace_invariant.record_native_trace_completion(7,0);trace_invariant.close();
+    const auto trace_invariant_output=read_output(trace_invariant_file.get());
+    VJ_TEST_REQUIRE(trace_invariant_output.find("\"nativeTraceAttempts\":0,\"nativeTraceCompletedInstructions\":7")!=std::string::npos);
+    VJ_TEST_REQUIRE(trace_invariant_output.find("\"nativeTraceOrphanCompletions\":1")!=std::string::npos);
+    File trace_exit_invariant_file(std::tmpfile(),std::fclose);VJ_TEST_REQUIRE(trace_exit_invariant_file);
+    auto trace_exit_invariant_owner=std::make_unique<P>(trace_exit_invariant_file.get(),clock_value);
+    auto& trace_exit_invariant=*trace_exit_invariant_owner;trace_exit_invariant.bind(names);
+    // Exits without matching entries are malformed and must not be repaired.
+    trace_exit_invariant.record_native_trace_exit(0);
+    trace_exit_invariant.record_native_trace_exit(0);
+    trace_exit_invariant.close();
+    const auto trace_exit_invariant_output=read_output(trace_exit_invariant_file.get());
+    VJ_TEST_REQUIRE(trace_exit_invariant_output.find("\"nativeTraceAttempts\":0,\"nativeTraceCompletedInstructions\":0,\"nativeTraceExits\":2")!=std::string::npos);
+    VJ_TEST_REQUIRE(trace_exit_invariant_output.find("\"nativeTraceOrphanExits\":2")!=std::string::npos);
+    File unattributed_trace_file(std::tmpfile(),std::fclose);VJ_TEST_REQUIRE(unattributed_trace_file);
+    auto unattributed_trace_owner=std::make_unique<P>(unattributed_trace_file.get(),clock_value);
+    auto& unattributed_trace=*unattributed_trace_owner;unattributed_trace.bind(names);
+    // Aggregate trace counters must retain callbacks that arrive before a
+    // function identity is available; per-function rows cannot be the
+    // aggregate source for those legitimate deoptimization-boundary events.
+    unattributed_trace.record_native_trace_attempt(UINT32_MAX);
+    unattributed_trace.record_native_trace_completion(3,UINT32_MAX);
+    unattributed_trace.record_native_trace_exit(UINT32_MAX);
+    unattributed_trace.close();
+    const auto unattributed_trace_output=read_output(unattributed_trace_file.get());
+    VJ_TEST_REQUIRE(unattributed_trace_output.find("\"nativeTraceAttempts\":1,\"nativeTraceCompletedInstructions\":3,\"nativeTraceExits\":1")!=std::string::npos);
+    VJ_TEST_REQUIRE(unattributed_trace_output.find("\"nativeTraceOrphanCompletions\":0")!=std::string::npos);
+    VJ_TEST_REQUIRE(unattributed_trace_output.find("\"nativeTraceOrphanExits\":0")!=std::string::npos);
     VJ_TEST_REQUIRE(std::fputc('x',first.get())!=EOF);
     File sampled_file(std::tmpfile(),std::fclose);VJ_TEST_REQUIRE(sampled_file);
     auto sampled_owner=std::make_unique<P>(sampled_file.get(),clock_value,1,17);auto& sampled=*sampled_owner;sampled.bind(names);time_value=0;
@@ -87,15 +202,41 @@ int main(){
             {P::Scope string(&sampled,P::Phase::StringHost);time_value=15;}
             time_value=20;}
     }
+    sampled.record_native_machine_exit(1,
+        static_cast<std::uint32_t>(vj::engine::cpp::ComponentNativeExit::Handoff),
+        static_cast<std::uint32_t>(vj::engine::cpp::ComponentNativeHandoffReason::Operation), 13);
+    sampled.record_native_machine_exit(1,
+        static_cast<std::uint32_t>(vj::engine::cpp::ComponentNativeExit::Continue), 0, 55);
+    sampled.record_native_machine_exit(1,
+        static_cast<std::uint32_t>(vj::engine::cpp::ComponentNativeExit::Handoff),
+        static_cast<std::uint32_t>(vj::engine::cpp::ComponentNativeHandoffReason::OperationHelperMissing), 13);
+    sampled.record_native_machine_exit(1,
+        static_cast<std::uint32_t>(vj::engine::cpp::ComponentNativeExit::Handoff),
+        static_cast<std::uint32_t>(vj::engine::cpp::ComponentNativeHandoffReason::UnsupportedInstruction), 13);
+    sampled.record_native_machine_handoff_kind(1, 12);
+    sampled.record_native_machine_handoff_path(1, 2);
+    sampled.record_native_machine_helper_entry(1, false);
+    sampled.record_native_machine_helper_entry(1, true);
+    sampled.record_native_call_child(1,9);
     VJ_TEST_REQUIRE(sampled.clock_reads()==6);
     VJ_TEST_REQUIRE(sampled.counter(P::Phase::Call).sampled_calls==1 && sampled.counter(P::Phase::Call).sampled_inclusive_cpu_ns==20);
     VJ_TEST_REQUIRE(sampled.counter(P::Phase::StringHost).sampled_calls==1 && sampled.counter(P::Phase::StringHost).sampled_inclusive_cpu_ns==10);
     VJ_TEST_REQUIRE(sampled.counter(P::Phase::Dispatch).sampled_calls==1 && sampled.counter(P::Phase::Dispatch).sampled_inclusive_cpu_ns==20);
     sampled.close();
     const auto sampled_output=read_output(sampled_file.get());
-    VJ_TEST_REQUIRE(sampled_output.find("\"schema\":\"vj-component-cost/v5\"")!=std::string::npos);
+    VJ_TEST_REQUIRE(sampled_output.find("\"schema\":\"vj-component-cost/v21\"")!=std::string::npos);
+    VJ_TEST_REQUIRE(sampled_output.find("\"nativeParameterBorrowedLeafMapValues\":0")!=std::string::npos);
+    VJ_TEST_REQUIRE(sampled_output.find("\"nativeParameterInitializedCheckCpuNs\":0")!=std::string::npos);
+    VJ_TEST_REQUIRE(sampled_output.find("\"functionExclusiveTimingMode\":\"disabled-by-sampling\"")!=std::string::npos);
     VJ_TEST_REQUIRE(sampled_output.find("\"functionTimingEnabled\":false")!=std::string::npos);
     VJ_TEST_REQUIRE(sampled_output.find("\"sampledCalls\":1,\"sampledInclusiveCpuNs\":20")!=std::string::npos);
+    VJ_TEST_REQUIRE(sampled_output.find("\"nativeMachineExitTargets\":{\"1:0\":3,\"1:7\":1}")!=std::string::npos);
+    VJ_TEST_REQUIRE(sampled_output.find("\"nativeMachineHandoffReasons\":{\"1\":1,\"6\":1,\"8\":1}")!=std::string::npos);
+    VJ_TEST_REQUIRE(sampled_output.find("\"nativeMachineExitOpcodes\":{\"13\":3,\"55\":1}")!=std::string::npos);
+    VJ_TEST_REQUIRE(sampled_output.find("\"nativeMachineHandoffKindsByFunction\":{\"1:12\":1}")!=std::string::npos);
+    VJ_TEST_REQUIRE(sampled_output.find("\"nativeMachineHandoffPathsByFunction\":{\"1:2\":1}")!=std::string::npos);
+    VJ_TEST_REQUIRE(sampled_output.find("\"nativeMachineHelperEntriesByFunction\":{\"1:0\":1,\"1:1\":1}")!=std::string::npos);
+    VJ_TEST_REQUIRE(sampled_output.find("\"nativeCallChildByFunction\":{\"1\":{\"nameHex\":\"6368696c64\",\"calls\":1,\"cpuNs\":null}}")!=std::string::npos);
     File sparse_file(std::tmpfile(),std::fclose);VJ_TEST_REQUIRE(sparse_file);auto sparse_owner=std::make_unique<P>(sparse_file.get(),clock_value,64,17);auto& sparse=*sparse_owner;sparse.bind(names);
     std::uint64_t state=17,expected=0;
     for(unsigned i=0;i<4096;++i){

@@ -243,6 +243,7 @@ static_assert(vj::runtime::destruction::NativeBackendTeardown::database_handles 
 #include <sys/time.h>
 #include <stdlib.h>
 #ifndef _WIN32
+#include <sys/file.h>
 #include <arpa/inet.h>
 #include <dirent.h>
 #include <fcntl.h>
@@ -312,33 +313,165 @@ static FILE*& native_feedback_trace_output() {
     static FILE* output = nullptr;
     return output;
 }
+constexpr std::uint64_t kNativeFeedbackTraceMaxBytes = 16ULL * 1024ULL * 1024ULL;
+constexpr std::uint64_t kNativeFeedbackTraceMaxEvents = 100000ULL;
+constexpr std::uint64_t kNativeFeedbackTraceReserveBytes = 512ULL;
+static std::uint64_t native_feedback_trace_bytes = 0;
+static std::uint64_t native_feedback_trace_events = 0;
+static bool native_feedback_trace_truncated = false;
+static bool native_feedback_trace_marker_written = false;
+static bool native_feedback_trace_open_locked();
+static void native_feedback_trace_mark_truncated_locked() {
+    if (!native_feedback_trace_open_locked() || native_feedback_trace_marker_written) {
+        native_feedback_trace_truncated = true;
+        return;
+    }
+    const std::uint64_t remaining = native_feedback_trace_bytes >= kNativeFeedbackTraceMaxBytes
+        ? 0 : kNativeFeedbackTraceMaxBytes - native_feedback_trace_bytes;
+    constexpr char marker[] = "{\"event\":\"trace.truncated\",\"reason\":\"budget\"}\n";
+    const std::size_t marker_bytes = sizeof(marker) - 1;
+    if (remaining >= kNativeFeedbackTraceReserveBytes && marker_bytes <= remaining &&
+        std::fwrite(marker, 1, marker_bytes, native_feedback_trace_output()) == marker_bytes &&
+        std::fflush(native_feedback_trace_output()) == 0) {
+        native_feedback_trace_bytes += marker_bytes;
+        ++native_feedback_trace_events;
+        native_feedback_trace_marker_written = true;
+    }
+    native_feedback_trace_truncated = true;
+}
+static void native_feedback_trace_mark_truncated_with_file_lock() {
+    if (!native_feedback_trace_open_locked()) {
+        native_feedback_trace_truncated = true;
+        return;
+    }
+#ifndef _WIN32
+    const int descriptor = fileno(native_feedback_trace_output());
+    if (descriptor < 0 || flock(descriptor, LOCK_EX) != 0) {
+        native_feedback_trace_truncated = true;
+        return;
+    }
+    native_feedback_trace_mark_truncated_locked();
+    flock(descriptor, LOCK_UN);
+#else
+    native_feedback_trace_mark_truncated_locked();
+#endif
+}
 static bool native_feedback_trace_enabled() {
     const char* path = std::getenv("VJ_NATIVE_FEEDBACK_FILE");
     return path && path[0] != '\0';
 }
+static std::string native_feedback_json_escape(const char* input) {
+    std::string output;
+    if (!input) return output;
+    output.reserve(std::min<std::size_t>(std::strlen(input), 512));
+    for (const unsigned char* cursor = reinterpret_cast<const unsigned char*>(input); *cursor; ++cursor) {
+        switch (*cursor) {
+        case '"': output += "\\\""; break;
+        case '\\': output += "\\\\"; break;
+        case '\n': output += "\\n"; break;
+        case '\r': output += "\\r"; break;
+        case '\t': output += "\\t"; break;
+        default: if (*cursor < 0x20) output += '?'; else output += static_cast<char>(*cursor); break;
+        }
+        if (output.size() >= 1024) break;
+    }
+    return output;
+}
+static bool native_feedback_trace_open_locked() {
+    if (!native_feedback_trace_output()) {
+        const char* path = std::getenv("VJ_NATIVE_FEEDBACK_FILE");
+        native_feedback_trace_output() = std::fopen(path, "a");
+        if (!native_feedback_trace_output()) return false;
+        std::setvbuf(native_feedback_trace_output(), nullptr, _IOLBF, BUFSIZ);
+        if (std::fseek(native_feedback_trace_output(), 0, SEEK_END) == 0) {
+            const long offset = std::ftell(native_feedback_trace_output());
+            if (offset > 0) native_feedback_trace_bytes = static_cast<std::uint64_t>(offset);
+        }
+    }
+    return true;
+}
+
+static bool native_feedback_trace_write_locked(const char* record, std::size_t bytes) {
+    if (!native_feedback_trace_open_locked() || !record || bytes == 0 || native_feedback_trace_truncated)
+        return false;
+#ifndef _WIN32
+    const int descriptor = fileno(native_feedback_trace_output());
+    const bool locked = descriptor >= 0 && flock(descriptor, LOCK_EX) == 0;
+    if (descriptor < 0 || !locked) return false;
+    if (std::fflush(native_feedback_trace_output()) != 0) {
+        native_feedback_trace_truncated = true;
+        flock(descriptor, LOCK_UN);
+        return false;
+    }
+    if (descriptor >= 0) {
+        struct stat status {};
+        if (fstat(descriptor, &status) != 0) {
+            native_feedback_trace_truncated = true;
+            flock(descriptor, LOCK_UN);
+            return false;
+        }
+        native_feedback_trace_bytes = static_cast<std::uint64_t>(status.st_size);
+    }
+#endif
+    const std::uint64_t remaining = native_feedback_trace_bytes >= kNativeFeedbackTraceMaxBytes
+        ? 0 : kNativeFeedbackTraceMaxBytes - native_feedback_trace_bytes;
+    if (native_feedback_trace_events >= kNativeFeedbackTraceMaxEvents ||
+        bytes > remaining || bytes > remaining - std::min(remaining, kNativeFeedbackTraceReserveBytes)) {
+        native_feedback_trace_mark_truncated_locked();
+        #ifndef _WIN32
+        if (locked) flock(descriptor, LOCK_UN);
+        #endif
+        return false;
+    }
+    if (std::fwrite(record, 1, bytes, native_feedback_trace_output()) != bytes ||
+        std::fflush(native_feedback_trace_output()) != 0) {
+        native_feedback_trace_truncated = true;
+        #ifndef _WIN32
+        if (locked) flock(descriptor, LOCK_UN);
+        #endif
+        return false;
+    }
+    native_feedback_trace_bytes += bytes;
+    ++native_feedback_trace_events;
+#ifndef _WIN32
+    if (locked) flock(descriptor, LOCK_UN);
+#endif
+    return true;
+}
+
+static bool native_feedback_trace_writef_locked(const char* format, ...) {
+    char record[4096];
+    va_list args;
+    va_start(args, format);
+    const int size = std::vsnprintf(record, sizeof(record), format, args);
+    va_end(args);
+    if (size <= 0 || static_cast<std::size_t>(size) >= sizeof(record)) {
+        native_feedback_trace_mark_truncated_with_file_lock();
+        return false;
+    }
+    return native_feedback_trace_write_locked(record, static_cast<std::size_t>(size));
+}
+
 static void native_feedback_trace_event(const char* event,
                                         const VjNativeIntrospectionFrame& frame) {
     if (!native_feedback_trace_enabled() || !event) return;
     std::lock_guard<std::mutex> const lock(native_feedback_trace_mutex());
-    if (!native_feedback_trace_output()) {
-        const char* path = std::getenv("VJ_NATIVE_FEEDBACK_FILE");
-        native_feedback_trace_output() = std::fopen(path, "a");
-        if (!native_feedback_trace_output()) return;
-        std::setvbuf(native_feedback_trace_output(), nullptr, _IOLBF, BUFSIZ);
-    }
     const uint64_t timestamp_ns = static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count());
     const char* phase = g_native_feedback_hot.load(std::memory_order_relaxed)
                             ? "hot"
                             : std::getenv("VJ_NATIVE_FEEDBACK_PHASE");
-    std::fprintf(native_feedback_trace_output(),
+    const std::string safe_event = native_feedback_json_escape(event);
+    const std::string safe_phase = native_feedback_json_escape(phase && phase[0] != '\0' ? phase : "unspecified");
+    const std::string safe_name = native_feedback_json_escape(frame.name);
+    const std::string safe_module = native_feedback_json_escape(frame.module_name);
+    native_feedback_trace_writef_locked(
                  "{\"event\":\"%s\",\"phase\":\"%s\",\"timestampNs\":%llu,\"functionId\":%u,"
-                 "\"function\":\"%s\",\"module\":\"%s\"}\n",
-                 event, phase && phase[0] != '\0' ? phase : "unspecified",
+                 "\"function\":\"%.1024s\",\"module\":\"%.1024s\"}\n",
+                 safe_event.c_str(), safe_phase.c_str(),
                  static_cast<unsigned long long>(timestamp_ns),
-                 frame.profile_function_id, frame.name ? frame.name : "",
-                 frame.module_name ? frame.module_name : "");
+                 frame.profile_function_id, safe_name.c_str(), safe_module.c_str());
 }
 
 static uint64_t native_feedback_callsite_id(uint32_t function_id,
@@ -364,24 +497,21 @@ extern "C" void vj_native_feedback_callsite(const char* callee_name,
                                      ? static_cast<uint32_t>(source_line_bits) : 0;
     const VjNativeIntrospectionFrame& frame = g_native_introspection_frames.back();
     std::lock_guard<std::mutex> const lock(native_feedback_trace_mutex());
-    if (!native_feedback_trace_output()) {
-        const char* path = std::getenv("VJ_NATIVE_FEEDBACK_FILE");
-        native_feedback_trace_output() = std::fopen(path, "a");
-        if (!native_feedback_trace_output()) return;
-        std::setvbuf(native_feedback_trace_output(), nullptr, _IOLBF, BUFSIZ);
-    }
     const char* phase = g_native_feedback_hot.load(std::memory_order_relaxed)
                             ? "hot"
                             : std::getenv("VJ_NATIVE_FEEDBACK_PHASE");
-    std::fprintf(native_feedback_trace_output(),
+    const std::string safe_phase = native_feedback_json_escape(phase && phase[0] != '\0' ? phase : "unspecified");
+    const std::string safe_callee = native_feedback_json_escape(callee_name);
+    const std::string safe_caller = native_feedback_json_escape(frame.name);
+    native_feedback_trace_writef_locked(
                  "{\"event\":\"callsite\",\"phase\":\"%s\",\"callsiteId\":%llu,"
                  "\"sourceLine\":%u,\"callerId\":%u,\"caller\":\"%s\","
-                 "\"callee\":\"%s\"}\n",
-                 phase && phase[0] != '\0' ? phase : "unspecified",
+                 "\"callee\":\"%.1024s\"}\n",
+                 safe_phase.c_str(),
                  static_cast<unsigned long long>(native_feedback_callsite_id(
                      frame.profile_function_id, source_line, callee_name ? callee_name : "")),
-                 source_line, frame.profile_function_id, frame.name ? frame.name : "",
-                 callee_name ? callee_name : "");
+                 source_line, frame.profile_function_id, safe_caller.c_str(),
+                 safe_callee.c_str());
 }
 
 extern "C" void vj_native_feedback_branch(int64_t taken_bits,
@@ -390,24 +520,20 @@ extern "C" void vj_native_feedback_branch(int64_t taken_bits,
     if (g_native_introspection_frames.empty() || !native_feedback_trace_enabled()) return;
     const VjNativeIntrospectionFrame& frame = g_native_introspection_frames.back();
     std::lock_guard<std::mutex> const lock(native_feedback_trace_mutex());
-    if (!native_feedback_trace_output()) {
-        const char* path = std::getenv("VJ_NATIVE_FEEDBACK_FILE");
-        native_feedback_trace_output() = std::fopen(path, "a");
-        if (!native_feedback_trace_output()) return;
-        std::setvbuf(native_feedback_trace_output(), nullptr, _IOLBF, BUFSIZ);
-    }
     const char* phase = g_native_feedback_hot.load(std::memory_order_relaxed)
                             ? "hot"
                             : std::getenv("VJ_NATIVE_FEEDBACK_PHASE");
+    const std::string safe_phase = native_feedback_json_escape(phase && phase[0] != '\0' ? phase : "unspecified");
+    const std::string safe_name = native_feedback_json_escape(frame.name);
     const uint32_t source_line = source_line_bits > 0 && source_line_bits <= UINT32_MAX
                                      ? static_cast<uint32_t>(source_line_bits)
                                      : 0;
-    std::fprintf(native_feedback_trace_output(),
+    native_feedback_trace_writef_locked(
                  "{\"event\":\"branch\",\"phase\":\"%s\","
                  "\"sourceLine\":%u,\"functionId\":%u,\"function\":\"%s\","
                  "\"taken\":%s,\"backedge\":%s}\n",
-                 phase && phase[0] != '\0' ? phase : "unspecified", source_line,
-                 frame.profile_function_id, frame.name ? frame.name : "",
+                 safe_phase.c_str(), source_line,
+                 frame.profile_function_id, safe_name.c_str(),
                  taken_bits != 0 ? "true" : "false",
                  backedge_bits != 0 ? "true" : "false");
 }
@@ -422,21 +548,17 @@ static void native_feedback_trace_shape(uint32_t type_id, int64_t field_count) {
         !native_feedback_trace_enabled()) return;
     const VjNativeIntrospectionFrame& frame = g_native_introspection_frames.back();
     std::lock_guard<std::mutex> const lock(native_feedback_trace_mutex());
-    if (!native_feedback_trace_output()) {
-        const char* path = std::getenv("VJ_NATIVE_FEEDBACK_FILE");
-        native_feedback_trace_output() = std::fopen(path, "a");
-        if (!native_feedback_trace_output()) return;
-        std::setvbuf(native_feedback_trace_output(), nullptr, _IOLBF, BUFSIZ);
-    }
     const char* phase = g_native_feedback_hot.load(std::memory_order_relaxed)
                             ? "hot" : std::getenv("VJ_NATIVE_FEEDBACK_PHASE");
-    std::fprintf(native_feedback_trace_output(),
+    const std::string safe_phase = native_feedback_json_escape(phase && phase[0] != '\0' ? phase : "unspecified");
+    const std::string safe_name = native_feedback_json_escape(frame.name);
+    native_feedback_trace_writef_locked(
                  "{\"event\":\"valueShape\",\"phase\":\"%s\","
                  "\"typeId\":%u,\"fieldCount\":%lld,\"functionId\":%u,"
                  "\"function\":\"%s\"}\n",
-                 phase && phase[0] != '\0' ? phase : "unspecified", type_id,
+                 safe_phase.c_str(), type_id,
                  static_cast<long long>(field_count), frame.profile_function_id,
-                 frame.name ? frame.name : "");
+                 safe_name.c_str());
 }
 
 extern "C" void vj_native_feedback_mark_hot(void) {

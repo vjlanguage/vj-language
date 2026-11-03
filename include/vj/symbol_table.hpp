@@ -53,6 +53,7 @@ enum SymbolFlags {
     SYMBOL_FLAG_ASYNC      = 1 << 7,   // async function (may use await)
     SYMBOL_FLAG_WORKFLOW_MAP_RESULT = 1 << 8, // Result binding produced by workflow map
     SYMBOL_FLAG_PACKAGE_INDEXED = 1 << 9, // Bound from the package declaration interface
+    SYMBOL_FLAG_COMPILER_PRIVATE = 1 << 10, // Compiler-owned intrinsic; never source-owned by name
 };
 
 // Note: SourceLocation, ScopeType, and Scope are defined in scope.h

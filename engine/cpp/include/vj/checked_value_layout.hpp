@@ -1,8 +1,12 @@
 #pragma once
 
 #include "vj/checked_type_graph.hpp"
+#include "vj/checked_type_graph_codec.hpp"
+#include "vj/component_candidate_allocator.hpp"
+#include "vj/component_candidate_memory.hpp"
 #include "vj/compiler_host_contract.hpp"
 #include "vj/startup_trace_event.h"
+#include <algorithm>
 #include <chrono>
 
 namespace vj::engine::cpp {
@@ -12,6 +16,7 @@ namespace vj::engine::cpp {
 enum class ValueLayoutKind : std::uint8_t { Scalar, Reference, Record, Variant };
 
 struct ValueLayout {
+    using OffsetVector = std::vector<std::uint32_t, ComponentCandidateAllocator<std::uint32_t>>;
     ValueLayoutKind kind = ValueLayoutKind::Scalar;
     std::uint32_t words = 0;
     bool contains_references = false;
@@ -20,7 +25,11 @@ struct ValueLayout {
     std::uint32_t resource_kind = 0;
     // Record fields occupy disjoint ranges. Variant alternatives all start
     // after the discriminator; scanning must select the active alternative.
-    std::vector<std::uint32_t> child_offsets;
+    OffsetVector child_offsets;
+
+    ValueLayout() = default;
+    explicit ValueLayout(std::shared_ptr<ComponentCandidateMemory> memory)
+        : child_offsets(ComponentCandidateAllocator<std::uint32_t>{std::move(memory)}) {}
 };
 
 // Graph-local representation requirements from an admitted host contract.
@@ -49,7 +58,7 @@ struct NativeValueSlot {
 };
 
 struct ValueFrameLayout {
-    std::vector<ValueRange> values;
+    std::vector<ValueRange, ComponentCandidateAllocator<ValueRange>> values;
     std::uint32_t words = 0;
 };
 
@@ -58,6 +67,34 @@ struct ValueFrameLayout {
 // an equal-sized shape in another owner is not an interchangeable value type.
 class CheckedValueLayouts final {
 public:
+    // Exact identity is required when two checked components retain one
+    // value owner. Width equality alone does not authenticate roots or types.
+    [[nodiscard]] static bool identical(const CheckedValueLayouts& left,
+        const CheckedValueLayouts& right, std::string& error) {
+        error.clear();
+        const auto left_graph = CheckedTypeGraphCodec::encode(left.graph(), {}, error);
+        if (!left_graph) return false;
+        const auto right_graph = CheckedTypeGraphCodec::encode(right.graph(), {}, error);
+        if (!right_graph) return false;
+        if (*left_graph != *right_graph || left.layouts().size() != right.layouts().size()) {
+            error = "optimized generation has a different checked type graph";
+            return false;
+        }
+        for (std::size_t i = 0; i < left.layouts().size(); ++i) {
+            const auto& a = left.layouts()[i];
+            const auto& b = right.layouts()[i];
+            if (a.kind != b.kind || a.words != b.words ||
+                a.contains_references != b.contains_references ||
+                a.traversal_depth != b.traversal_depth || a.resource_kind != b.resource_kind ||
+                a.child_offsets.size() != b.child_offsets.size() ||
+                !std::equal(a.child_offsets.begin(), a.child_offsets.end(), b.child_offsets.begin())) {
+                error = "optimized generation has different value storage or root layout";
+                return false;
+            }
+        }
+        return true;
+    }
+
     // Artifact hydration already retains the authenticated source program.
     // Alias its immutable type graph instead of copying every node, name, and
     // edge into a second owner. The source program remains alive through the
@@ -114,12 +151,18 @@ public:
 
     [[nodiscard]] static std::optional<CheckedValueLayouts> build(
         CheckedTypeGraph graph, std::uint32_t max_words, std::string& error,
-        std::span<const ValueResourceShape> resources = {}) {
+        std::span<const ValueResourceShape> resources = {},
+        std::shared_ptr<ComponentCandidateMemory> memory = {}) {
         error.clear();
-        CheckedValueLayouts owner(std::move(graph));
+        CheckedValueLayouts owner(std::move(graph), memory);
         const auto nodes = owner.graph_ref().nodes();
-        owner.layouts_.resize(nodes.size());
-        std::vector<std::uint32_t> resource_kinds(nodes.size());
+        owner.layouts_.reserve(nodes.size());
+        for (std::size_t index = 0; index < nodes.size(); ++index)
+            owner.layouts_.emplace_back(memory);
+        using UIntVector = std::vector<std::uint32_t, ComponentCandidateAllocator<std::uint32_t>>;
+        using ByteVector = std::vector<std::uint8_t, ComponentCandidateAllocator<std::uint8_t>>;
+        UIntVector resource_kinds(ComponentCandidateAllocator<std::uint32_t>{memory});
+        resource_kinds.resize(nodes.size());
         for (const auto binding : resources) {
             const auto* contract = vj_compiler_host_type_node(binding.identity);
             const auto canonical = owner.graph_ref().identity(binding.shape);
@@ -158,7 +201,7 @@ public:
         // nominal records retain their own data representation.
         for (std::size_t id = 0; id < nodes.size(); ++id)
             owner.layouts_[id].resource_kind = resource_kinds[*owner.graph_ref().identity(id) - 1];
-        std::vector<std::uint8_t> state(nodes.size());
+        ByteVector state(nodes.size(), 0, ComponentCandidateAllocator<std::uint8_t>{memory});
         // References break size recursion; signature/element edges still remain
         // in the graph and receive their own layouts in the outer traversal.
         const auto inline_children = [](const CheckedTypeNode& node) {
@@ -166,7 +209,8 @@ public:
                 node.kind == IR_TYPE_NULLABLE;
         };
         struct Pending { std::uint32_t id; std::size_t next; };
-        std::vector<Pending> pending;
+        using WorkVector = std::vector<Pending, ComponentCandidateAllocator<Pending>>;
+        WorkVector pending(ComponentCandidateAllocator<Pending>{memory});
         for (std::size_t root = 0; root < nodes.size(); ++root) {
             if (state[root] == 2) continue;
             pending.push_back({static_cast<std::uint32_t>(root), 0});
@@ -252,15 +296,19 @@ public:
 
     [[nodiscard]] const CheckedTypeGraph& graph() const noexcept { return graph_ref(); }
     [[nodiscard]] std::span<const ValueLayout> layouts() const noexcept { return layouts_ref(); }
+    [[nodiscard]] const std::shared_ptr<ComponentCandidateMemory>& candidate_memory() const noexcept {
+        return candidate_memory_;
+    }
 
     // Existing transfer admission publishes canonical one-based type words.
     // Zero denotes an unused state hole, not a default scalar type. Preserve
     // its slot index but allocate no components and prohibit publication.
     [[nodiscard]] std::optional<ValueFrameLayout> frame_from_type_words(
         std::span<const std::uint32_t> words, std::uint32_t max_words,
-        std::string& error) const {
+        std::string& error, std::shared_ptr<ComponentCandidateMemory> memory = {}) const {
         error.clear();
         ValueFrameLayout result;
+        result.values = decltype(result.values){ComponentCandidateAllocator<ValueRange>{std::move(memory)}};
         result.values.reserve(words.size());
         for (const auto word : words) {
             if (!word) { result.values.push_back({UINT32_MAX, result.words}); continue; }
@@ -282,9 +330,10 @@ public:
 
     [[nodiscard]] std::optional<ValueFrameLayout> frame(
         std::span<const std::uint32_t> shapes, std::uint32_t max_words,
-        std::string& error) const {
+        std::string& error, std::shared_ptr<ComponentCandidateMemory> memory = {}) const {
         error.clear();
         ValueFrameLayout result;
+        result.values = decltype(result.values){ComponentCandidateAllocator<ValueRange>{std::move(memory)}};
         result.values.reserve(shapes.size());
         for (const auto shape : shapes) {
             if (shape >= layouts_ref().size()) {
@@ -303,8 +352,10 @@ public:
     }
 
 private:
-    explicit CheckedValueLayouts(CheckedTypeGraph graph)
-        : graph_storage_(std::move(graph)) {}
+    explicit CheckedValueLayouts(CheckedTypeGraph graph,
+        std::shared_ptr<ComponentCandidateMemory> memory = {})
+        : candidate_memory_(std::move(memory)), graph_storage_(std::move(graph)),
+          layouts_(ComponentCandidateAllocator<ValueLayout>{candidate_memory_}) {}
     explicit CheckedValueLayouts(std::shared_ptr<const CheckedTypeGraph> graph)
         : graph_owner_(std::move(graph)) {}
     [[nodiscard]] const CheckedTypeGraph& graph_ref() const noexcept {
@@ -314,9 +365,10 @@ private:
         return layouts_owner_ ? std::span<const ValueLayout>(*layouts_owner_) :
             std::span<const ValueLayout>(layouts_);
     }
+    std::shared_ptr<ComponentCandidateMemory> candidate_memory_;
     std::shared_ptr<const CheckedTypeGraph> graph_owner_;
     std::optional<CheckedTypeGraph> graph_storage_;
-    std::vector<ValueLayout> layouts_;
+    std::vector<ValueLayout, ComponentCandidateAllocator<ValueLayout>> layouts_;
     std::shared_ptr<const std::vector<ValueLayout>> layouts_owner_;
 };
 

@@ -17,7 +17,7 @@ public:
 };
 }
 static CheckedTypeNode node(IRTypeKind kind,std::vector<std::uint32_t> children={}){
-    CheckedTypeNode n;n.kind=kind;n.children=std::move(children);
+    CheckedTypeNode n;n.kind=kind;n.children.assign(children.begin(), children.end());
     if(kind==IR_TYPE_STRUCT)for(std::size_t i=0;i<n.children.size();++i)n.field_names.push_back("field"+std::to_string(i));
     return n;
 }

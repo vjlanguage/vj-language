@@ -3,6 +3,8 @@
 #define VJ_CHECKED_SOURCE_PROGRAM_HPP
 #include "vj/checked_expression_cfg.hpp"
 #include "vj/checked_storage_unit_identity.hpp"
+#include "vj/component_candidate_memory.hpp"
+#include "vj/component_candidate_allocator.hpp"
 #include "vj/checked_module_initialization_binding.hpp"
 #include "vj/checked_source_function_origin.hpp"
 #include "vj/checked_body_discovery.hpp"
@@ -46,6 +48,9 @@ namespace vj { class PackageTypedProduct; }
 
 namespace vj::engine::cpp {
 
+using CheckedFunctionRelocationCatalog = std::vector<CheckedFunctionRelocation,
+    ComponentCandidateAllocator<CheckedFunctionRelocation>>;
+
 class CheckedStorageUnit;
 
 class CheckedSourceProgram final {
@@ -62,8 +67,9 @@ public:
     [[nodiscard]] std::span<const Symbol* const> source_global_origins() const noexcept {
         return source_global_origins_;
     }
-    [[nodiscard]] bool bind_semantic_global_identities(std::vector<CheckedGlobalBinding> bindings,
-                                                       std::string& error) {
+    template<class Allocator>
+    [[nodiscard]] bool bind_semantic_global_identities(
+        std::vector<CheckedGlobalBinding, Allocator> bindings, std::string& error) {
         if (execution_admitted_ || !owned_.global_bindings_.empty() ||
             bindings.size() != owned_.globals_.size() || bindings.size() != source_global_origins_.size()) {
             error = "source global publication requires exact unpublished declaration rows"; return false;
@@ -73,7 +79,10 @@ public:
             if (binding.role > CheckedGlobalRole::Import || !seen.insert(binding.id).second) {
                 error = "source global publication repeats a declaration or has an invalid role"; return false;
             }
-        owned_.global_bindings_ = std::move(bindings);
+        if constexpr (std::is_same_v<Allocator, ComponentCandidateAllocator<CheckedGlobalBinding>>)
+            owned_.global_bindings_ = std::move(bindings);
+        else
+            owned_.global_bindings_.assign(bindings.begin(), bindings.end());
         return true;
     }
     using SourceFunctionOrigin = CheckedSourceFunctionOrigin;
@@ -98,9 +107,11 @@ public:
     // the physical table index; publication cannot reassign a source owner.
     [[nodiscard]] bool bind_semantic_function_identities(
         std::vector<CheckedFunctionId> identities, std::string& error,
-        std::vector<CheckedFunctionExport> exports = {}) {
+        std::vector<CheckedFunctionExport> exports = {},
+        std::vector<std::string> source_paths = {}) {
         if (source_function_catalog_ || identities.size() != owned_.functions_.size() ||
-            source_function_origins_.size() != identities.size() || identities.empty()) {
+            source_function_origins_.size() != identities.size() || identities.empty() ||
+            (!source_paths.empty() && source_paths.size() != identities.size())) {
             error = "semantic function binding requires a complete unbound source generation"; return false;
         }
         std::unordered_set<CheckedFunctionId, CheckedFunctionIdHash> unique;
@@ -113,6 +124,9 @@ public:
         catalog->identities = std::move(identities);
         catalog->exports = std::move(exports);
         catalog->origins = std::move(source_function_origins_);
+        owned_.function_source_paths_.reserve(source_paths.size());
+        for (const auto& path : source_paths)
+            CheckedProgramTables::append_candidate_string(owned_.function_source_paths_, path);
         source_function_catalog_ = std::move(catalog);
         return true;
     }
@@ -222,6 +236,7 @@ public:
         std::shared_ptr<CheckedExecutionInstances> instances;
         std::vector<std::uint32_t> named_instances;
         std::vector<std::shared_ptr<CheckedInstanceTypeView>> placed_views;
+        std::vector<std::shared_ptr<CheckedInstanceTypeView>> placed_views_by_instance;
         std::vector<std::shared_ptr<CheckedInstanceTypeView>> initializer_views;
         CheckedExpressionCfg::FunctionIdentities function_identities;
         CheckedExpressionCfg::GlobalIdentities global_identities;
@@ -352,9 +367,27 @@ public:
     // slot: a concurrent reader would observe a partially replaced vector and
     // derive inconsistent frame or capture identities. Keep an immutable
     // shared snapshot for the component owner instead.
+    class BodyOrigin final {
+        friend class CheckedComponentProgram;
+        std::shared_ptr<const CheckedFunctionTables> body_;
+        CheckedExecutableBodyResources resources_;
+        BodyOrigin(std::shared_ptr<const CheckedFunctionTables> body,CheckedExecutableBodyResources resources)
+            :body_(std::move(body)),resources_(std::move(resources)){}
+    public:
+        [[nodiscard]] const std::shared_ptr<const CheckedFunctionTables>& body() const noexcept{return body_;}
+        [[nodiscard]] const CheckedExecutableBodyResources& resources() const noexcept{return resources_;}
+        [[nodiscard]] bool matches(const CheckedExecutableBodyJobRegistry::Result& result) const noexcept {
+            return body_ && result.succeeded() && body_.get()==result.body.get() &&
+                resources_.literals.get()==result.resources.literals.get() &&
+                resources_.captures.get()==result.resources.captures.get() &&
+                resources_.capture_types.get()==result.resources.capture_types.get() &&
+                resources_.candidate_capture_types.get()==result.resources.candidate_capture_types.get();
+        }
+    };
     struct MaterializedBody final {
         std::shared_ptr<const CheckedFunctionTables> body;
-        std::shared_ptr<const std::vector<CheckedFunctionRelocation>> references;
+        std::shared_ptr<const CheckedFunctionRelocationCatalog> references;
+        std::shared_ptr<const BodyOrigin> origin;
     };
     // A freeze reads a consistent catalog and type-fact generation. Lock order
     // matches publication; no lowering or runtime callbacks run in this scope.
@@ -415,14 +448,16 @@ public:
     [[nodiscard]] std::shared_ptr<const std::vector<VjCppScalarCfgCapture>>
     capture_table_snapshot() const {
         std::lock_guard guard(*materialized_body_mutex_);
-        return std::make_shared<const std::vector<VjCppScalarCfgCapture>>(owned_.captures_);
+        return std::make_shared<const std::vector<VjCppScalarCfgCapture>>(
+            owned_.captures_.begin(), owned_.captures_.end());
     }
     // Lexical input sharing is a checked-owner fact, independent of when
     // the closure creator's executable body is materialized.
+    template<class Allocator>
     [[nodiscard]] bool lexical_shared_capture_slots(std::uint32_t function,
-        std::vector<std::uint32_t>& slots, std::string& error) const {
+        std::vector<std::uint32_t, Allocator>& slots, std::string& error) const {
         error.clear();
-        std::vector<std::uint32_t> prepared;
+        std::vector<std::uint32_t, Allocator> prepared{slots.get_allocator()};
         if (!lowering_context_) { slots.swap(prepared); return true; }
         const auto found = lowering_context_->lambda_index_by_identity.find(function);
         if (found == lowering_context_->lambda_index_by_identity.end()) { slots.swap(prepared); return true; }
@@ -451,8 +486,9 @@ public:
     }
     // Read body and capture rows at the canonical publisher's linearization
     // boundary. Runtime call-site objects never provide frame sharing facts.
+    template<class Allocator>
     [[nodiscard]] bool shared_local_bitmap(std::uint32_t function,
-        std::span<const std::uint32_t> lexical_slots, std::vector<std::uint8_t>& value,
+        std::span<const std::uint32_t> lexical_slots, std::vector<std::uint8_t, Allocator>& value,
         std::string& error) const {
         error.clear();
         std::lock_guard guard(*materialized_body_mutex_);
@@ -465,7 +501,7 @@ public:
         for (const auto& instruction : body.instructions)
             if ((instruction.opcode == VJ_CPP_OPCODE_LOAD_LOCAL || instruction.opcode == VJ_CPP_OPCODE_STORE_LOCAL) &&
                 instruction.local_slot < UINT32_MAX) extent = std::max(extent, instruction.local_slot + 1);
-        std::vector<std::uint8_t> prepared(extent, 0);
+        std::vector<std::uint8_t, Allocator> prepared(extent, 0, value.get_allocator());
         const auto mark = [&](std::uint32_t local) {
             if (local >= prepared.size()) { error = "shared-local capture slot is outside its complete body"; return false; }
             prepared[local] = 1; return true;
@@ -547,9 +583,12 @@ public:
             if (error.empty()) error = "deferred body has no materialized typed-body owner";
             return std::nullopt;
         }
-        const auto lowering_view = function < lowering_context_->placed_views.size()
-            ? lowering_context_->placed_views[function]
-            : (instance.types ? instance.types->lowering_snapshot() : nullptr);
+        const auto lowering_view = source_index < lowering_context_->placed_views_by_instance.size() &&
+            lowering_context_->placed_views_by_instance[source_index]
+            ? lowering_context_->placed_views_by_instance[source_index]
+            : (function < lowering_context_->placed_views.size()
+                ? lowering_context_->placed_views[function]
+                : (instance.types ? instance.types->lowering_snapshot() : nullptr));
         if (instance.types && !lowering_view) {
             error="deferred body lacks its complete checked type snapshot";
             return std::nullopt;
@@ -570,6 +609,36 @@ public:
                 std::string(declaration.name ? declaration.name : "<anonymous>", declaration.name_length) +
                 ", line=" + std::to_string(instance.definition->declaration->location.line) + ")";
             return std::nullopt;
+        }
+        for (std::size_t instruction = 0; instruction < body->instructions.size(); ++instruction) {
+            const auto& op = body->instructions[instruction];
+            const bool uses_left = op.opcode == VJ_CPP_OPCODE_INT_TO_FLOAT ||
+                op.opcode == VJ_CPP_OPCODE_STORE_LOCAL || op.opcode == VJ_CPP_OPCODE_ADD_INT ||
+                op.opcode == VJ_CPP_OPCODE_SUBTRACT_INT || op.opcode == VJ_CPP_OPCODE_MULTIPLY_INT ||
+                op.opcode == VJ_CPP_OPCODE_LESS_THAN_INT || op.opcode == VJ_CPP_OPCODE_EQUAL_INT ||
+                op.opcode == VJ_CPP_OPCODE_EQUAL_BOOL || op.opcode == VJ_CPP_OPCODE_ADD_FLOAT ||
+                op.opcode == VJ_CPP_OPCODE_SUBTRACT_FLOAT || op.opcode == VJ_CPP_OPCODE_MULTIPLY_FLOAT ||
+                op.opcode == VJ_CPP_OPCODE_DIVIDE_FLOAT || op.opcode == VJ_CPP_OPCODE_LESS_THAN_FLOAT ||
+                op.opcode == VJ_CPP_OPCODE_EQUAL_FLOAT || op.opcode == VJ_CPP_OPCODE_NEGATE_INT ||
+                op.opcode == VJ_CPP_OPCODE_NEGATE_FLOAT || op.opcode == VJ_CPP_OPCODE_NOT_BOOL ||
+                op.opcode == VJ_CPP_OPCODE_INT_TO_FLOAT || op.opcode == VJ_CPP_OPCODE_CALL_DIRECT;
+            const bool uses_right = op.opcode == VJ_CPP_OPCODE_ADD_INT ||
+                op.opcode == VJ_CPP_OPCODE_SUBTRACT_INT || op.opcode == VJ_CPP_OPCODE_MULTIPLY_INT ||
+                op.opcode == VJ_CPP_OPCODE_LESS_THAN_INT || op.opcode == VJ_CPP_OPCODE_EQUAL_INT ||
+                op.opcode == VJ_CPP_OPCODE_EQUAL_BOOL || op.opcode == VJ_CPP_OPCODE_ADD_FLOAT ||
+                op.opcode == VJ_CPP_OPCODE_SUBTRACT_FLOAT || op.opcode == VJ_CPP_OPCODE_MULTIPLY_FLOAT ||
+                op.opcode == VJ_CPP_OPCODE_DIVIDE_FLOAT || op.opcode == VJ_CPP_OPCODE_LESS_THAN_FLOAT ||
+                op.opcode == VJ_CPP_OPCODE_EQUAL_FLOAT;
+            if ((uses_left && op.left >= body->descriptor.value_count) ||
+                (uses_right && op.right >= body->descriptor.value_count) ||
+                (op.result != UINT32_MAX && op.result >= body->descriptor.value_count)) {
+                error = "deferred lowerer emitted an out-of-range SSA value (function=" +
+                    std::to_string(function) + ", instruction=" + std::to_string(instruction) +
+                    ", opcode=" + std::to_string(op.opcode) + ", left=" + std::to_string(op.left) +
+                    ", right=" + std::to_string(op.right) + ", result=" + std::to_string(op.result) +
+                    ", values=" + std::to_string(body->descriptor.value_count) + ")";
+                return std::nullopt;
+            }
         }
         result.body = std::move(*body);
         return result;
@@ -592,9 +661,39 @@ public:
             error = "source lowerer returned a lazy CFG descriptor";
             return {nullptr, error, false, {}};
         }
+        for (std::size_t instruction = 0; instruction < body->instructions.size(); ++instruction) {
+            const auto& op = body->instructions[instruction];
+            const bool uses_left = op.opcode == VJ_CPP_OPCODE_INT_TO_FLOAT ||
+                op.opcode == VJ_CPP_OPCODE_STORE_LOCAL || op.opcode == VJ_CPP_OPCODE_ADD_INT ||
+                op.opcode == VJ_CPP_OPCODE_SUBTRACT_INT || op.opcode == VJ_CPP_OPCODE_MULTIPLY_INT ||
+                op.opcode == VJ_CPP_OPCODE_LESS_THAN_INT || op.opcode == VJ_CPP_OPCODE_EQUAL_INT ||
+                op.opcode == VJ_CPP_OPCODE_EQUAL_BOOL || op.opcode == VJ_CPP_OPCODE_ADD_FLOAT ||
+                op.opcode == VJ_CPP_OPCODE_SUBTRACT_FLOAT || op.opcode == VJ_CPP_OPCODE_MULTIPLY_FLOAT ||
+                op.opcode == VJ_CPP_OPCODE_DIVIDE_FLOAT || op.opcode == VJ_CPP_OPCODE_LESS_THAN_FLOAT ||
+                op.opcode == VJ_CPP_OPCODE_EQUAL_FLOAT || op.opcode == VJ_CPP_OPCODE_NEGATE_INT ||
+                op.opcode == VJ_CPP_OPCODE_NEGATE_FLOAT || op.opcode == VJ_CPP_OPCODE_NOT_BOOL ||
+                op.opcode == VJ_CPP_OPCODE_CALL_DIRECT;
+            const bool uses_right = op.opcode == VJ_CPP_OPCODE_ADD_INT ||
+                op.opcode == VJ_CPP_OPCODE_SUBTRACT_INT || op.opcode == VJ_CPP_OPCODE_MULTIPLY_INT ||
+                op.opcode == VJ_CPP_OPCODE_LESS_THAN_INT || op.opcode == VJ_CPP_OPCODE_EQUAL_INT ||
+                op.opcode == VJ_CPP_OPCODE_EQUAL_BOOL || op.opcode == VJ_CPP_OPCODE_ADD_FLOAT ||
+                op.opcode == VJ_CPP_OPCODE_SUBTRACT_FLOAT || op.opcode == VJ_CPP_OPCODE_MULTIPLY_FLOAT ||
+                op.opcode == VJ_CPP_OPCODE_DIVIDE_FLOAT || op.opcode == VJ_CPP_OPCODE_LESS_THAN_FLOAT ||
+                op.opcode == VJ_CPP_OPCODE_EQUAL_FLOAT;
+            if ((uses_left && op.left >= body->descriptor.value_count) ||
+                (uses_right && op.right >= body->descriptor.value_count) ||
+                (op.result != UINT32_MAX && op.result >= body->descriptor.value_count)) {
+                error = "linked deferred lowerer emitted an out-of-range SSA value (function=" +
+                    std::to_string(function) + ", instruction=" + std::to_string(instruction) +
+                    ", opcode=" + std::to_string(op.opcode) + ", left=" + std::to_string(op.left) +
+                    ", right=" + std::to_string(op.right) + ", result=" + std::to_string(op.result) +
+                    ", values=" + std::to_string(body->descriptor.value_count) + ")";
+                return {nullptr, error, false, {}};
+            }
+        }
         return {std::move(body), {}, false,
             CheckedExecutableBodyResources{std::move(literals), std::move(captures),
-                std::move(capture_types)}};
+                std::move(capture_types), {}}};
     }
     // Direct source generations do not have a package identity that can be
     // used by CheckedExecutableBodyJobRegistry. They still need the same
@@ -763,8 +862,11 @@ public:
     // The resulting generation can therefore own a separate native image
     // without changing value layouts, host contracts, or GC/root semantics.
     [[nodiscard]] std::shared_ptr<const CheckedSourceProgram> republish_optimized(
-        std::string& error, const LoweringProfile* profile = nullptr) const {
+        std::string& error, const LoweringProfile* profile = nullptr,
+        const std::function<bool()>& cancelled = {},
+        std::pmr::memory_resource* scratch = std::pmr::new_delete_resource()) const {
         error.clear();
+        if (cancelled && cancelled()) { error = "optimized publication cancelled"; return {}; }
         ProfileCursor timing(profile);
         if (!execution_admitted_) {
             error = "optimized publication requires an admitted source program";
@@ -781,14 +883,16 @@ public:
             }
             auto optimized = publish_tables_internal(std::move(tables), error, profile,
                 PublicationTier::Optimized, nullptr, nullptr, {}, {}, {}, {}, {},
-                lowering_context_, source_function_catalog_, compilation_graph_, source_generation_);
+                lowering_context_, source_function_catalog_, compilation_graph_, source_generation_, {}, {}, cancelled, scratch);
             if (!optimized) return {};
             timing.finish("artifact.optimized.publish-pass");
             if (!linked_metadata_ || linked_metadata_->body_order().size() != optimized->functions().size()) {
                 error = "optimized publication has no exact logical binding layout"; return {};
             }
             const auto& identities = linked_metadata_->body_order();
-            auto metadata = std::make_shared<CheckedLinkedProgramMetadata>();
+            auto metadata = std::make_shared<CheckedLinkedProgramMetadata>(
+                linked_metadata_ ? linked_metadata_->candidate_memory_owner()
+                                 : std::shared_ptr<ComponentCandidateMemory>{});
             metadata->module_initialization_=linked_metadata_->module_initialization();
             for (const auto& package : linked_metadata_->packages())
                 if (!metadata->add_package(package, error)) return {};
@@ -807,6 +911,7 @@ public:
             if (const auto primary = linked_metadata_->primary_package())
                 metadata->set_primary_package(*primary, linked_metadata_->primary_function_count());
             for (std::size_t caller = 0; caller < functions.size(); ++caller) {
+                if (cancelled && cancelled()) { error = "optimized publication cancelled"; return {}; }
                 for (std::size_t instruction = 0; instruction < functions[caller].instructions.size(); ++instruction) {
                     const auto& operation = functions[caller].instructions[instruction];
                     if ((operation.opcode != VJ_CPP_OPCODE_CALL_DIRECT && operation.opcode != VJ_CPP_OPCODE_FUNCTION_ID) ||
@@ -837,7 +942,7 @@ public:
                 lowering_context_, source_function_catalog_,
                 compilation_graph_, source_generation_,
                 std::make_shared<const std::vector<CheckedProgramTablesLinker::FunctionRelocationBases>>(storage_bases_),
-                storage_type_remaps_);
+                storage_type_remaps_, cancelled);
             timing.finish("artifact.optimized.baseline-republish");
             if (published) {
                 published->construction_references_ = construction_references_;
@@ -910,9 +1015,17 @@ private:
         std::shared_ptr<const vj::semantic::CheckedCompilationGraph> graph_owner = {},
         std::shared_ptr<const void> source_generation = {},
         std::shared_ptr<const std::vector<CheckedProgramTablesLinker::FunctionRelocationBases>> storage_bases = {},
-        std::shared_ptr<const StorageTypeRemaps> storage_type_remaps = {}) {
+        std::shared_ptr<const StorageTypeRemaps> storage_type_remaps = {},
+        const std::function<bool()>& cancelled = {},
+        std::pmr::memory_resource* scratch = std::pmr::new_delete_resource()) {
         ProfileCursor timing(profile);
         error.clear();
+        const auto cancellation_requested = [&] {
+            if (!cancelled || !cancelled()) return false;
+            error = "optimized publication cancelled";
+            return true;
+        };
+        if (cancellation_requested()) return {};
         if (linked_metadata && linked_metadata->module_initialization()) {
             const auto& initialization=linked_metadata->module_initialization();
             if (!initialization->matches_metadata(*linked_metadata,error)) return {};
@@ -960,17 +1073,60 @@ private:
                 profile ? profile->event : nullptr, profile ? profile->context : nullptr,
                 nullptr, nullptr);
         if (!functions) return {};
+        if (cancellation_requested()) return {};
         timing.finish("cpp.admission.initial");
         if (tier == PublicationTier::Optimized) {
+            const auto validate_rewritten_slots = [&](const char* stage) {
+                for (std::size_t function = 0; function < tables.functions_.size(); ++function) {
+                    const auto& body = tables.functions_[function];
+                    const auto valid = [&](std::uint32_t value) {
+                        return value == UINT32_MAX || value < body.descriptor.value_count;
+                    };
+                    for (std::size_t instruction = 0; instruction < body.instructions.size(); ++instruction) {
+                        const auto& op = body.instructions[instruction];
+                        const bool uses_left = op.opcode == VJ_CPP_OPCODE_STORE_LOCAL ||
+                            op.opcode == VJ_CPP_OPCODE_ADD_INT || op.opcode == VJ_CPP_OPCODE_SUBTRACT_INT ||
+                            op.opcode == VJ_CPP_OPCODE_MULTIPLY_INT || op.opcode == VJ_CPP_OPCODE_LESS_THAN_INT ||
+                            op.opcode == VJ_CPP_OPCODE_EQUAL_INT || op.opcode == VJ_CPP_OPCODE_EQUAL_BOOL ||
+                            op.opcode == VJ_CPP_OPCODE_ADD_FLOAT || op.opcode == VJ_CPP_OPCODE_SUBTRACT_FLOAT ||
+                            op.opcode == VJ_CPP_OPCODE_MULTIPLY_FLOAT || op.opcode == VJ_CPP_OPCODE_DIVIDE_FLOAT ||
+                            op.opcode == VJ_CPP_OPCODE_LESS_THAN_FLOAT || op.opcode == VJ_CPP_OPCODE_EQUAL_FLOAT ||
+                            op.opcode == VJ_CPP_OPCODE_NEGATE_INT || op.opcode == VJ_CPP_OPCODE_NEGATE_FLOAT ||
+                            op.opcode == VJ_CPP_OPCODE_NOT_BOOL || op.opcode == VJ_CPP_OPCODE_INT_TO_FLOAT ||
+                            op.opcode == VJ_CPP_OPCODE_CALL_DIRECT;
+                        const bool uses_right = op.opcode == VJ_CPP_OPCODE_ADD_INT ||
+                            op.opcode == VJ_CPP_OPCODE_SUBTRACT_INT || op.opcode == VJ_CPP_OPCODE_MULTIPLY_INT ||
+                            op.opcode == VJ_CPP_OPCODE_LESS_THAN_INT || op.opcode == VJ_CPP_OPCODE_EQUAL_INT ||
+                            op.opcode == VJ_CPP_OPCODE_EQUAL_BOOL || op.opcode == VJ_CPP_OPCODE_ADD_FLOAT ||
+                            op.opcode == VJ_CPP_OPCODE_SUBTRACT_FLOAT || op.opcode == VJ_CPP_OPCODE_MULTIPLY_FLOAT ||
+                            op.opcode == VJ_CPP_OPCODE_DIVIDE_FLOAT || op.opcode == VJ_CPP_OPCODE_LESS_THAN_FLOAT ||
+                            op.opcode == VJ_CPP_OPCODE_EQUAL_FLOAT;
+                        if ((uses_left && !valid(op.left)) || (uses_right && !valid(op.right)) || !valid(op.result)) {
+                            error = "optimized CFG rewrite produced an out-of-range value (stage=" +
+                                std::string(stage) + ", function=" + std::to_string(function) +
+                                ", instruction=" + std::to_string(instruction) + ", left=" +
+                                std::to_string(op.left) + ", right=" + std::to_string(op.right) +
+                                ", result=" + std::to_string(op.result) + ", values=" +
+                                std::to_string(body.descriptor.value_count) + ")";
+                            return false;
+                        }
+                    }
+                }
+                return true;
+            };
             bool optimized_rewrites = false;
-            if (fold_checked_forwarding_calls(tables.functions_)) {
+            if (fold_checked_forwarding_calls(tables.functions_, cancelled)) {
                 timing.finish("cpp.admission.forwarding-rewrite");
                 optimized_rewrites = true;
             }
+            if (cancellation_requested()) return {};
             std::size_t leaf_rewrites = 0;
-            if (fold_checked_leaf_inlines(tables.functions_, &leaf_rewrites)) {
+            const auto leaf_changed = fold_checked_leaf_inlines(tables.functions_, &leaf_rewrites, cancelled, scratch);
+            if (cancellation_requested()) return {};
+            if (leaf_changed) {
                 timing.finish("cpp.admission.leaf-rewrite");
                 optimized_rewrites = true;
+                if (!validate_rewritten_slots("leaf")) return {};
             }
             std::vector<std::vector<std::uint8_t>> shared_locals(tables.functions_.size());
             for (std::size_t index = 0; index < tables.functions_.size(); ++index)
@@ -998,12 +1154,14 @@ private:
                 }
             }
             CheckedRegionInlineStats region_stats;
-            const auto region_rewrites = fold_checked_region_inlines(tables.functions_, &region_stats, shared_locals);
+            const auto region_rewrites = fold_checked_region_inlines(tables.functions_, &region_stats, shared_locals, cancelled, scratch);
+            if (cancellation_requested()) return {};
+            if (region_rewrites && !validate_rewritten_slots("region")) return {};
             if (const char* diagnostic_path = std::getenv("VJ_REGION_INLINE_DIAGNOSTIC_FILE");
                 diagnostic_path && *diagnostic_path) {
                 if (FILE* diagnostic = std::fopen(diagnostic_path, "ab")) {
                     std::fprintf(diagnostic,
-                        "{\"schema\":\"vj.region-inline-admission/v1\",\"functions\":%zu,\"plannedFunctions\":%zu,\"planRejectedAsync\":%zu,\"planRejectedSize\":%zu,\"planRejectedOpcode\":%zu,\"planRejectedControl\":%zu,\"planRejectedMultipleReturn\":%zu,\"planRejectedTask\":%zu,\"directCalls\":%zu,\"targetWithoutPlan\":%zu,\"asyncTarget\":%zu,\"cyclicTarget\":%zu,\"asyncDescendant\":%zu,\"unauthenticated\":%zu,\"growthRejected\":%zu,\"mappingRejected\":%zu,\"rewrites\":%zu,\"leafRewrites\":%zu}\n",
+                        "{\"schema\":\"vj.region-inline-admission/v2\",\"functions\":%zu,\"plannedFunctions\":%zu,\"planRejectedAsync\":%zu,\"planRejectedSize\":%zu,\"planRejectedOpcode\":%zu,\"planRejectedControl\":%zu,\"planRejectedMultipleReturn\":%zu,\"planRejectedTask\":%zu,\"directCalls\":%zu,\"targetWithoutPlan\":%zu,\"asyncTarget\":%zu,\"cyclicTarget\":%zu,\"asyncDescendant\":%zu,\"unauthenticated\":%zu,\"growthRejected\":%zu,\"mappingRejected\":%zu,\"rewrites\":%zu,\"leafRewrites\":%zu,\"mappingFailures\":{",
                         region_stats.functions, region_stats.planned_functions, region_stats.plan_rejected_async,
                         region_stats.plan_rejected_size, region_stats.plan_rejected_opcode, region_stats.plan_rejected_control,
                         region_stats.plan_rejected_multiple_return, region_stats.plan_rejected_task,
@@ -1011,6 +1169,15 @@ private:
                         region_stats.target_without_plan, region_stats.async_target, region_stats.cyclic_target,
                         region_stats.async_descendant, region_stats.unauthenticated, region_stats.growth_rejected,
                         region_stats.mapping_rejected, region_stats.rewrites, leaf_rewrites);
+                    bool first_failure = true;
+                    for (std::size_t reason = 1; reason < region_stats.mapping_failure_counts.size(); ++reason) {
+                        const auto count = region_stats.mapping_failure_counts[reason];
+                        if (!count) continue;
+                        std::fprintf(diagnostic, "%s\"%s\":%zu", first_failure ? "" : ",",
+                            kCheckedRegionInlineFailureNames[reason], count);
+                        first_failure = false;
+                    }
+                    std::fprintf(diagnostic, "}}\n");
                     std::fprintf(diagnostic, "{\"schema\":\"vj.region-inline-opcodes/v1\",\"counts\":{");
                     bool first_opcode = true;
                     for (std::size_t opcode = 0; opcode < region_stats.unsupported_opcode_counts.size(); ++opcode) {
@@ -1047,15 +1214,24 @@ private:
                 error = "checked source publication has incomplete inferred root dimensions";
                 return {};
             }
-            if (body.value_type_roots.empty()) body.value_type_roots = admitted_types.values[index];
-            if (body.local_type_roots.empty()) body.local_type_roots = admitted_types.locals[index];
+            if (body.value_type_roots.empty()) body.value_type_roots.assign(admitted_types.values[index].begin(), admitted_types.values[index].end());
+            if (body.local_type_roots.empty()) body.local_type_roots.assign(admitted_types.locals[index].begin(), admitted_types.locals[index].end());
         }
         CheckedSourceProgram program;
+        if (cancellation_requested()) return {};
         program.owned_ = std::move(tables);
         program.layout_plan_ = std::move(admitted_layouts);
         program.admitted_types_ = std::move(admitted_types);
-        program.admitted_functions_ = std::make_shared<const std::vector<Function>>(*functions);
-        program.admitted_storage_types_ = extract_cfg_storage_types(*functions);
+        // The admission result is no longer consumed after publication. Move
+        // the immutable function table into its shared owner instead of
+        // copying every instruction/resource a second time on the startup
+        // critical path. Keep its dense scalar facts intact so later image
+        // republish can still use the authenticated precomputed graph; only
+        // the smaller storage-fact vectors are copied from that immutable view.
+        program.admitted_functions_ = std::make_shared<const std::vector<Function>>(std::move(*functions));
+        program.admitted_storage_types_.reserve(program.admitted_functions_->size());
+        for (const auto& function : *program.admitted_functions_)
+            program.admitted_storage_types_.push_back(function.value_types);
         program.precomputed_value_layouts_ = std::move(precomputed_value_layouts);
         program.precomputed_frame_baseline_ = std::move(precomputed_frame_baseline);
         program.precomputed_execution_image_ = std::move(precomputed_execution_image);
@@ -1135,9 +1311,9 @@ private:
         }
 
         program.execution_admitted_ = true;
-        program.product_entry_admitted_ = program.owned_.entry_ < functions->size() &&
-            !(*functions)[program.owned_.entry_].closure_code &&
-            (*functions)[program.owned_.entry_].parameters.empty();
+        program.product_entry_admitted_ = program.owned_.entry_ < program.admitted_functions_->size() &&
+            !(*program.admitted_functions_)[program.owned_.entry_].closure_code &&
+            (*program.admitted_functions_)[program.owned_.entry_].parameters.empty();
         return std::make_shared<const CheckedSourceProgram>(std::move(program));
     }
 public:
@@ -1250,7 +1426,7 @@ public:
     }
     [[nodiscard]] std::vector<std::uint32_t> global_types_snapshot() const {
         std::lock_guard guard(*materialized_body_mutex_);
-        return owned_.global_types_;
+        return {owned_.global_types_.begin(), owned_.global_types_.end()};
     }
     [[nodiscard]] std::vector<std::string> literal_strings_snapshot() const {
         std::lock_guard guard(*materialized_body_mutex_);
@@ -1261,11 +1437,11 @@ public:
         std::lock_guard guard(*materialized_body_mutex_);
         const auto& strings = owned_.literals_.strings();
         if (index >= strings.size()) return std::nullopt;
-        return strings[index];
+        return std::string{strings[index].data(), strings[index].size()};
     }
     [[nodiscard]] std::vector<std::uint32_t> initializers_snapshot() const {
         std::lock_guard guard(*materialized_body_mutex_);
-        return owned_.initializers_;
+        return {owned_.initializers_.begin(), owned_.initializers_.end()};
     }
     [[nodiscard]] std::uint32_t entry_function() const noexcept {
         std::lock_guard guard(*materialized_body_mutex_);
@@ -1308,10 +1484,13 @@ public:
     // authenticated and lowered. The package table remains the canonical
     // artifact owner; private literal/capture pools are relocated here before
     // the component can serialize an execution image.
-    [[nodiscard]] bool publish_materialized_body(std::uint32_t function,
+private:
+    friend class CheckedComponentProgram;
+    [[nodiscard]] bool publish_materialized_body_impl(std::uint32_t function,
         const CheckedFunctionTables& body, const CheckedExecutableBodyResources& resources,
-        std::string& error, bool resources_relocated = false,
-        std::shared_ptr<const std::vector<CheckedFunctionRelocation>> references = {}) const {
+        std::string& error, bool resources_relocated,
+        std::shared_ptr<const CheckedFunctionRelocationCatalog> references,
+        std::shared_ptr<const BodyOrigin> origin) const {
         error.clear();
         if (!body_owner_complete()) {
             error = "deferred body publication requires a body-complete owner";
@@ -1347,7 +1526,8 @@ public:
                 return false;
             }
             prepared_captures = *resources.captures;
-            prepared_capture_types = *resources.capture_types;
+            const auto capture_type_roots = resources.capture_type_roots();
+            prepared_capture_types.assign(capture_type_roots.begin(), capture_type_roots.end());
         }
         for (auto& instruction : relocated.instructions) {
             if (!resources_relocated && instruction.opcode == VJ_CPP_OPCODE_STRING_CONSTANT) {
@@ -1397,8 +1577,8 @@ public:
             function < admitted_types_.locals.size();
         std::vector<std::uint32_t> prepared_values, prepared_locals;
         if (indexed_roots) {
-            prepared_values = relocated.value_type_roots;
-            prepared_locals = relocated.local_type_roots;
+            prepared_values.assign(relocated.value_type_roots.begin(), relocated.value_type_roots.end());
+            prepared_locals.assign(relocated.local_type_roots.begin(), relocated.local_type_roots.end());
         }
         owned_.captures_.reserve(capture_base + prepared_captures.size());
         owned_.capture_types_.reserve(owned_.capture_types_.size() + prepared_capture_types.size());
@@ -1416,8 +1596,15 @@ public:
         }
         if (function < admitted_storage_types_.size()) admitted_storage_types_[function].swap(prepared_storage);
         owned_.functions_[function] = std::move(relocated);
-        materialized_body_snapshots_[function] = {std::move(snapshot), std::move(references)};
+        materialized_body_snapshots_[function] = {std::move(snapshot), std::move(references), std::move(origin)};
         return true;
+    }
+public:
+    [[nodiscard]] bool publish_materialized_body(std::uint32_t function,
+        const CheckedFunctionTables& body, const CheckedExecutableBodyResources& resources,
+        std::string& error, bool resources_relocated = false,
+        std::shared_ptr<const CheckedFunctionRelocationCatalog> references = {}) const {
+        return publish_materialized_body_impl(function,body,resources,error,resources_relocated,std::move(references),{});
     }
     // Scalar argument facts only. Canonical tables are the sole retained CFG.
     [[nodiscard]] const std::vector<std::vector<ScalarType>>& admitted_storage_types() const noexcept {
@@ -1427,7 +1614,9 @@ public:
     [[nodiscard]] const CheckedProgramLiterals& literals() const noexcept { return owned_.literals_; }
     [[nodiscard]] std::span<const uint32_t> function_signature_indices() const noexcept { return owned_.function_signatures_; }
     [[nodiscard]] std::span<const uint32_t> function_result_type_indices() const noexcept { return owned_.function_results_; }
-    [[nodiscard]] std::span<const std::string> function_names() const noexcept { return owned_.function_names_; }
+    [[nodiscard]] std::span<const CheckedProgramTables::CandidateString> function_names() const noexcept { return owned_.function_names_; }
+    [[nodiscard]] std::span<const std::uint64_t> function_source_offsets() const noexcept { return owned_.function_source_offsets_; }
+    [[nodiscard]] std::span<const CheckedProgramTables::CandidateString> function_source_paths() const noexcept { return owned_.function_source_paths_; }
 
     // Establish the immutable certificate for a freshly lowered source
     // package before it enters a multi-package link transaction.  The
@@ -1897,7 +2086,8 @@ public:
         PublicationTier tier = PublicationTier::Baseline,
         std::shared_ptr<const std::vector<StorageSource>> storage_sources = {},
         const ExecutionOrder* execution_order = nullptr,
-        std::shared_ptr<const CheckedModuleInitializationBinding> initialization = {}) {
+        std::shared_ptr<const CheckedModuleInitializationBinding> initialization = {},
+        std::shared_ptr<ComponentCandidateMemory> candidate_memory = {}) {
         if (metadata.module_initialization()) {
             if (initialization && initialization!=metadata.module_initialization()) {
                 error="linked publication cannot replace retained initialization authority";return {};
@@ -2036,7 +2226,8 @@ public:
         std::vector<std::vector<std::uint32_t>> global_maps;
         auto linked = CheckedProgramTablesLinker::link_closure(linker_packages, metadata, error,
             has_package_certificates ? &precomputed_functions : nullptr,
-            has_package_certificates ? &precomputed_types : nullptr, type_remaps.get(), &global_maps);
+            has_package_certificates ? &precomputed_types : nullptr, type_remaps.get(), &global_maps,
+            candidate_memory);
         std::shared_ptr<const std::vector<CheckedProgramTablesLinker::FunctionRelocationBases>> staged_bases;
         if (linked && storage_sources) {
             auto staged=std::make_shared<std::vector<CheckedProgramTablesLinker::FunctionRelocationBases>>();
@@ -2136,7 +2327,7 @@ public:
             error = "linked package publication requires at least one package";
             return {};
         }
-        auto mutable_metadata = std::make_shared<CheckedLinkedProgramMetadata>();
+        auto mutable_metadata = std::make_shared<CheckedLinkedProgramMetadata>(std::move(candidate_memory));
         mutable_metadata->module_initialization_=initialization;
         std::vector<CheckedFunctionId> binding_order; binding_order.reserve(linked->functions_.size());
         for (const auto& input : packages)
@@ -2150,7 +2341,7 @@ public:
                 for (std::uint32_t row=0;row<binding_order.size();++row)
                     if (initializer_authority.contains(binding_order[row])) available.insert(row);
             }
-            std::vector<std::uint32_t> schedule;
+            CheckedProgramTables::CandidateVector<std::uint32_t> schedule;
             for (const auto& id:execution_order->initializers) {
                 const auto found=std::find(binding_order.begin(),binding_order.end(),id);
                 const auto row=static_cast<std::uint32_t>(found-binding_order.begin());
@@ -2161,7 +2352,7 @@ public:
             }
             if (!available.empty() && !initialization) {error="linked initializer schedule omits an owned declaration";return {};}
             linked->entry_=static_cast<std::uint32_t>(entry-binding_order.begin());
-            linked->initializers_=std::move(schedule);
+            linked->initializers_ = std::move(schedule);
         }
         const auto primary = metadata.primary_package();
         if (!primary || linked->entry_ >= binding_order.size() ||
@@ -2425,6 +2616,11 @@ private:
         result.layout_plan_ = std::move(*layouts);
         timing.finish("cpp.lowering.aggregate-plan");
         CheckedExpressionCfg::TypeIdentities type_identities;
+        // These maps are immutable publication inputs for the remainder of
+        // this construction unit. Reserve them from the captured graph size
+        // before populating identity/layout bindings to avoid repeated hash
+        // table growth on the source-cold path.
+        type_identities.reserve(type_ids.size());
         for (const auto& [source, node] : type_ids) {
             const auto address = reinterpret_cast<std::uintptr_t>(source);
             if (!source || address < alignof(Type) || address % alignof(Type) != 0) {
@@ -2436,6 +2632,7 @@ private:
             type_identities.emplace(source, *identity);
         }
         CheckedExpressionCfg::RecordLayouts record_layouts;
+        record_layouts.reserve(type_ids.size());
         for (const auto& [source, node] : type_ids) {
             const auto& checked = result.owned_.checked_types_.nodes()[node];
             const auto layout_node = checked.kind == IR_TYPE_NULLABLE && checked.children.size() == 1 ? checked.children[0] : node;
@@ -2461,7 +2658,7 @@ private:
             if (!sig_identity || !completion_identity) return false;
             result.owned_.function_signatures_.push_back(*sig_identity);
             result.owned_.function_results_.push_back(*completion_identity);
-            result.owned_.function_names_.push_back(std::move(name));
+            CheckedProgramTables::append_candidate_string(result.owned_.function_names_, name);
             return true;
         };
         const auto qualify_function_name = [&](const Symbol* symbol) {
@@ -2704,6 +2901,7 @@ private:
             profile->counter(profile->context, "cpp.lowering.lambda-instance-count",
                 static_cast<unsigned long long>(lambda_bodies.size()));
         std::unordered_map<CheckedInstanceTypeView*,std::shared_ptr<CheckedInstanceTypeView>> placed_views;
+        lowering_context->placed_views_by_instance.resize(instances->functions.size());
         if (unit) {
             const auto placement=[&](std::uint32_t token)->std::optional<std::uint32_t> {
                 std::uint32_t placed=0;
@@ -2728,6 +2926,10 @@ private:
             for (const auto index:named_indices) {
                 auto placed=snapshot(*instances->functions[index]->types);
                 if (!placed) {error="source unit has an unowned callable placement";return {};}
+                if (index >= lowering_context->placed_views_by_instance.size()) {
+                    error = "source callable placement escaped its instance table"; return {};
+                }
+                lowering_context->placed_views_by_instance[index] = placed;
                 lowering_context->placed_views.push_back(std::move(placed));
             }
             for (const auto index:initializer_indices) {
@@ -2754,7 +2956,7 @@ private:
                 error = "direct source global lacks its sealed initializer body";
                 return std::nullopt;
             }
-            auto initializer = CheckedExpressionCfg::lower_global_initializer(*global, *construction.body, error, owner_global_identities,
+            auto initializer = CheckedCandidateExpressionCfg::lower_global_initializer(*global, *construction.body, error, owner_global_identities,
                 &lowering_context->function_identities, &result.owned_.literals_,
                 &lowering_context->record_layouts, &lowering_context->global_lambdas,
                 &result.owned_.captures_, &lowering_context->host_types,
@@ -2787,6 +2989,14 @@ private:
             if (!scalar || !word) {error="source global import lacks its exact type root";return {};}
             result.owned_.globals_.push_back({*scalar,0,{}});
             result.owned_.global_types_.push_back(*word);
+        }
+        result.owned_.function_source_offsets_.assign(result.owned_.functions_.size(), UINT64_MAX);
+        const auto provenance_count = std::min(result.source_function_origins_.size(),
+            result.owned_.function_source_offsets_.size());
+        for (std::size_t index = 0; index < provenance_count; ++index) {
+            const auto& origin = result.source_function_origins_[index];
+            result.owned_.function_source_offsets_[index] =
+                origin.source_offset == SIZE_MAX ? UINT64_MAX : static_cast<std::uint64_t>(origin.source_offset);
         }
         if (unit) {
             if (unit->global_bindings.size()!=all_globals.size()) {

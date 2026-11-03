@@ -6,7 +6,7 @@ void* operator new(std::size_t size){if(fail_after>=0 && fail_after--==0){fail_a
 void operator delete(void* p) noexcept{std::free(p);}
 void operator delete(void* p,std::size_t) noexcept{std::free(p);}
 using namespace vj::engine::cpp;
-static CheckedTypeNode node(IRTypeKind kind,std::vector<unsigned> children={}){CheckedTypeNode n;n.kind=kind;n.children=std::move(children);return n;}
+static CheckedTypeNode node(IRTypeKind kind,std::vector<unsigned> children={}){CheckedTypeNode n;n.kind=kind;n.children.assign(children.begin(), children.end());return n;}
 static CheckedTypeGraph graph(){std::string error;auto g=CheckedTypeGraph::admit_owned({node(IR_TYPE_VOID),node(IR_TYPE_I64),node(IR_TYPE_TASK,{0}),node(IR_TYPE_FUNCTION,{1}),node(IR_TYPE_FUNCTION,{2,1}),node(IR_TYPE_TASK,{1}),node(IR_TYPE_FUNCTION,{5})},{3,4,6},error);assert(g);return std::move(*g);}
 struct Domain {
     std::shared_ptr<ComponentHeap> heap;

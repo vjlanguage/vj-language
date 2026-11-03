@@ -377,6 +377,13 @@ private:
     Arena* discovery_arena_ = nullptr;
     VJModuleLoader* discovery_loader_ = nullptr;
     std::string entry_path_;
+    // The entry manifest is stable for the lifetime of one discovery
+    // transaction. Its owner lookup is served by the loader's shared
+    // resolution session; this package owner keeps only the admitted entry
+    // witness needed for dependency checks.
+    std::string entry_manifest_root_;
+    std::shared_ptr<const VjPackageManifest> entry_manifest_;
+    int entry_manifest_status_ = -2;
     std::string checked_provider_fingerprint_;
     std::unordered_map<std::string, bool> checked_provider_roots_;
     std::vector<Module> modules_;
@@ -414,8 +421,17 @@ private:
     // callers must create a fresh package session instead.
     bool admission_failed_ = false;
 
+    struct ImportDiscoveryTraceSummary final {
+        double path_lookup_ms = 0.0;
+        double canonical_resolve_ms = 0.0;
+        double module_index_ms = 0.0;
+        double provider_admission_ms = 0.0;
+        double module_load_publish_ms = 0.0;
+        double edge_publish_ms = 0.0;
+    };
+
     bool add_module(const char* path, ASTProgram* program, VJModule* loader_module);
-    bool visit_imports(std::size_t module_index);
+    bool visit_imports(std::size_t module_index, ImportDiscoveryTraceSummary& trace_summary);
     bool admit_checked_provider(const char* canonical_path);
     void index_declarations(std::size_t module_index);
     void index_export_record(std::size_t record_index);

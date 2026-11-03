@@ -171,7 +171,7 @@ inline void checked_call_instances_ignore_ast_payloads() {
             [](const auto& value) { return value.kind == ASTExprType::EXPR_CALL &&
                 !value.call_instantiation.own_arguments.empty(); });
         VJ_TEST_REQUIRE(call != malformed.expression_structures.end());
-        const auto original_position = sealed->expression_structure_index.at(call->expression);
+        const auto original_position = sealed->expression_order_index.at(call->expression);
         const auto* original = &sealed->expression_structures[original_position];
         VJ_TEST_REQUIRE(original->call_instantiation.own_arguments[0]);
         for (unsigned mutation = 0; mutation < 5; ++mutation) {

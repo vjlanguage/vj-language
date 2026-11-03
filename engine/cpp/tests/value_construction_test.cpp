@@ -14,7 +14,7 @@ static_assert(!ConstructionCommitTarget<ComponentFrame>);
 static_assert(ConstructionCommitTarget<RegisteredComponentFrame>);
 
 static CheckedTypeNode node(IRTypeKind kind, std::vector<std::uint32_t> children = {}) {
-    CheckedTypeNode result; result.kind = kind; result.children = std::move(children);
+    CheckedTypeNode result; result.kind = kind; result.children.assign(children.begin(), children.end());
     if (kind == IR_TYPE_STRUCT)
         for (std::size_t i = 0; i < result.children.size(); ++i) result.field_names.push_back("field" + std::to_string(i));
     return result;

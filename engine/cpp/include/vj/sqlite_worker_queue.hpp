@@ -29,6 +29,9 @@ public:
         bool busy_budget_exhausted = false;
         bool account_turn = false;
         std::shared_ptr<std::atomic<bool>> cancellation;
+        bool profile = false;
+        std::chrono::steady_clock::time_point profile_submitted{};
+        std::chrono::steady_clock::time_point profile_acquired{};
     };
     struct Completion {
         std::uint64_t id;
@@ -44,6 +47,10 @@ public:
         bool parked_for_admission = false;
         std::chrono::steady_clock::time_point parked_at{};
         std::chrono::nanoseconds turn_occupancy{};
+        std::chrono::steady_clock::time_point profile_submitted{};
+        std::chrono::steady_clock::time_point profile_acquired{};
+        std::chrono::steady_clock::time_point profile_worker_started{};
+        std::chrono::steady_clock::time_point profile_worker_finished{};
     };
     SqliteWorkerQueue(std::size_t workers, std::size_t capacity,
         void (*notify)(void*) noexcept = nullptr, void* context = nullptr)
@@ -72,6 +79,9 @@ private:
         Completion operator()(Request&& request) const noexcept {
             Completion result{};
             result.id=request.id;result.lease=std::move(request.lease);
+            result.profile_submitted = request.profile_submitted;
+            result.profile_acquired = request.profile_acquired;
+            if (request.profile) result.profile_worker_started = std::chrono::steady_clock::now();
             const bool account_turn = request.account_turn;
             const auto turn_start = account_turn ? std::chrono::steady_clock::now() :
                 std::chrono::steady_clock::time_point{};
@@ -138,6 +148,7 @@ private:
             }
             if (account_turn) result.turn_occupancy = std::chrono::duration_cast<std::chrono::nanoseconds>(
                 std::chrono::steady_clock::now() - turn_start);
+            if (request.profile) result.profile_worker_finished = std::chrono::steady_clock::now();
             return result;
         }
     };

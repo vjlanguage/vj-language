@@ -11,6 +11,7 @@ import {
     endsWith as intrinsicEndsWith,
     indexOf as intrinsicIndexOf,
     indexOfFrom as intrinsicIndexOfFrom,
+    allAsciiIn as intrinsicAllAsciiIn,
     replace as intrinsicReplace,
     split as intrinsicSplit,
     concatParts as intrinsicConcatParts,
@@ -53,6 +54,12 @@ export func concatParts(parts: [string]) -> string {
 
 export func indexOfFrom(value: string, needle: string, start: int) -> int {
     return intrinsicIndexOfFrom(value, needle, start)
+}
+
+/// Return true when every byte in value is ASCII and occurs in allowed.
+/// This is intended for protocol tokens and identifiers, not Unicode text.
+export func allAsciiIn(value: string, allowed: string) -> bool {
+    return intrinsicAllAsciiIn(value, allowed)
 }
 
 export func trim(value: string) -> string {

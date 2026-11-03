@@ -11,7 +11,7 @@ void operator delete(void* p)noexcept{std::free(p);}
 void operator delete[](void* p)noexcept{std::free(p);}
 void operator delete(void* p,std::size_t)noexcept{std::free(p);}
 void operator delete[](void* p,std::size_t)noexcept{std::free(p);}
-static CheckedTypeNode node(IRTypeKind kind,std::vector<unsigned> children={}){CheckedTypeNode n;n.kind=kind;n.children=std::move(children);return n;}
+static CheckedTypeNode node(IRTypeKind kind,std::vector<unsigned> children={}){CheckedTypeNode n;n.kind=kind;n.children.assign(children.begin(), children.end());return n;}
 static std::shared_ptr<const CheckedComponentProgram> program(bool loop=false){
     std::string error;auto record=node(IR_TYPE_STRUCT,{8,0});record.field_names={"number","text"};auto graph=CheckedTypeGraph::admit_owned({node(IR_TYPE_STRING),node(IR_TYPE_VOID),node(IR_TYPE_TASK,{0}),node(IR_TYPE_TASK,{1}),node(IR_TYPE_FUNCTION,{1}),node(IR_TYPE_FUNCTION,{2,2}),node(IR_TYPE_FUNCTION,{3,3}),record,node(IR_TYPE_I64),node(IR_TYPE_TASK,{7}),node(IR_TYPE_FUNCTION,{9,9})},{4,5,6,10},error);VJ_TEST_REQUIRE(graph);
     const auto stringWord=*graph->identity(0),voidWord=*graph->identity(1),recordWord=*graph->identity(7);
@@ -27,7 +27,7 @@ static std::shared_ptr<const CheckedComponentProgram> program(bool loop=false){
         const unsigned taskShape=f==2?3:f==3?9:2;
         t.function_signatures_.push_back(t.function_signatures_[f]);
         t.function_results_.push_back(*t.checked_types_.identity(taskShape));
-        t.function_names_.push_back("spawnAwait"+std::to_string(f));
+        CheckedProgramTables::append_candidate_string(t.function_names_, "spawnAwait"+std::to_string(f));
         auto& caller=t.functions_[f+3];caller.descriptor.value_count=3;
         caller.descriptor.local_count=1;caller.descriptor.result_type=VJ_CPP_SCALAR_TASK;
         caller.parameters={{0,VJ_CPP_SCALAR_TASK,0}};

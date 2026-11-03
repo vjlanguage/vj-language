@@ -1,6 +1,8 @@
 #pragma once
 
 #include "vj/checked_storage_unit.hpp"
+#include <memory_resource>
+#include <type_traits>
 
 namespace vj::engine::cpp {
 
@@ -11,7 +13,9 @@ namespace vj::engine::cpp {
 // VSU6 so it cannot be lost across artifact transport.
 // Integrity/provenance belong to the artifact; units permit no execution alone.
 class CheckedStorageUnitCodec final {
-    static void append(std::vector<std::uint8_t>& bytes, std::uint64_t value, unsigned width) {
+    friend class CheckedStorageUnitCapture;
+    template<class Bytes>
+    static void append(Bytes& bytes, std::uint64_t value, unsigned width) {
         for (unsigned i=0; i<width; ++i) bytes.push_back(static_cast<std::uint8_t>(value >> (8*i)));
     }
     static std::uint64_t read(std::span<const std::uint8_t> bytes, std::size_t offset, unsigned width) {
@@ -21,10 +25,23 @@ class CheckedStorageUnitCodec final {
     }
 public:
     static std::optional<std::vector<std::uint8_t>> encode(const CheckedStorageUnit& unit,
-        const CheckedProgramTablesCodec::Limits& limits, std::string& error) {
+        const CheckedProgramTablesCodec::Limits& limits, std::string& error,
+        std::pmr::memory_resource* scratch = std::pmr::new_delete_resource()) {
+        return encode_impl(unit, limits, error, scratch);
+    }
+private:
+    static std::optional<std::pmr::vector<std::uint8_t>> encode_scratch(const CheckedStorageUnit& unit,
+        const CheckedProgramTablesCodec::Limits& limits, std::string& error,
+        std::pmr::memory_resource* scratch) {
+        return encode_impl<std::pmr::vector<std::uint8_t>>(unit, limits, error, scratch);
+    }
+    template<class ByteVector = std::vector<std::uint8_t>>
+    static std::optional<ByteVector> encode_impl(const CheckedStorageUnit& unit,
+        const CheckedProgramTablesCodec::Limits& limits, std::string& error,
+        std::pmr::memory_resource* scratch) {
         error.clear();
         auto budget=CheckedStorageUnit::table_budget(unit.exports(),limits,error); if (!budget) return {};
-        auto table_wire=CheckedProgramTablesCodec::encode_unit(unit.tables(),*budget,error);
+        auto table_wire=CheckedProgramTablesCodec::encode_unit_scratch(unit.tables(),*budget,error,scratch);
         if (!table_wire) return {};
         const bool explicit_authority = unit.has_explicit_global_authority_;
         const unsigned version = explicit_authority ? 6u : 5u;
@@ -37,21 +54,25 @@ public:
             unit.exports().size()>65536 || unit.exports().size()>limits.rows-unit.references().size() ||
             !add(table_wire->size(),1) || !add(unit.identities().size(),40) || !add(unit.references().size(),56) ||
             (unit.module_owner() && !add(1,96)) ||
-            (explicit_authority && (!add(8,1) || !add(unit.canonical_global_owners_.size(),40)))) {
+            (explicit_authority && (!add(8,1) || !add(unit.canonical_global_owners().size(),40)))) {
             error="complete storage unit wire exceeds limits"; return {};
         }
         for (const auto& item:unit.exports())
             if (!add(16,1) || !add(item.module_context.size(),1) || !add(item.link_name.size(),1)) {
                 error="complete storage unit exports exceed byte limits"; return {};
             }
-        std::vector<std::uint8_t> bytes;bytes.reserve(size);
+        ByteVector bytes = [&] {
+            if constexpr (std::is_same_v<ByteVector, std::pmr::vector<std::uint8_t>>) return ByteVector{scratch};
+            else return ByteVector{};
+        }();
+        bytes.reserve(size);
         append(bytes,0x35555356,4);append(bytes,version,4);
         append(bytes,table_wire->size(),8);append(bytes,unit.identities().size(),4);append(bytes,unit.references().size(),4);
         append(bytes,unit.exports().size(),4);append(bytes,(unit.module_owner()?1u:0u)|(explicit_authority?2u:0u),4);
         const auto identity=unit.identity();
         bytes.insert(bytes.end(),identity.digest.begin(),identity.digest.end());
         bytes.insert(bytes.end(),table_wire->begin(),table_wire->end());
-        std::unordered_map<CheckedFunctionId,std::uint32_t,CheckedFunctionIdHash> slots;
+        std::pmr::unordered_map<CheckedFunctionId,std::uint32_t,CheckedFunctionIdHash> slots{scratch};
         for (std::uint32_t i=0; i<unit.identities().size(); ++i) {
             const auto& id=unit.identities()[i];slots.emplace(id,i);
             bytes.insert(bytes.end(),id.package.digest.begin(),id.package.digest.end());append(bytes,id.symbol,8);
@@ -69,8 +90,8 @@ public:
             append(bytes,item.overload,4);append(bytes,slots.at(item.target),4);
         }
         if (explicit_authority) {
-            append(bytes,unit.canonical_global_owners_.size(),4); append(bytes,0,4);
-            for (const auto& id:unit.canonical_global_owners_) {
+            append(bytes,unit.canonical_global_owners().size(),4); append(bytes,0,4);
+            for (const auto& id:unit.canonical_global_owners()) {
                 bytes.insert(bytes.end(),id.package.digest.begin(),id.package.digest.end());
                 append(bytes,id.symbol,8);
             }
@@ -81,6 +102,7 @@ public:
         }
         return bytes;
     }
+public:
     static CheckedStorageUnit::Owner decode(std::span<const std::uint8_t> bytes,
         const CheckedProgramTablesCodec::Limits& limits, std::string& error) {
         error.clear();
@@ -129,7 +151,7 @@ public:
         }
         std::vector<CheckedFunctionExport> exports;exports.reserve(static_cast<std::size_t>(exported));
         std::size_t string_bytes=0;
-        const auto string = [&](std::string& result, bool context) {
+        const auto string = [&](auto& result, bool context) {
             if (payload_end-cursor<4) return false;
             const auto size=read(bytes,cursor,4);cursor+=4;
             if ((context ? size!=64 : (!size || size>65536)) || size>payload_end-cursor ||
@@ -171,8 +193,8 @@ public:
         // CheckedStorageUnit::wire_ is the canonical program-table wire used
         // by create() and same_generation(). The VSU5 envelope is transport
         // framing and must not become part of the unit's construction identity.
-        std::vector<std::uint8_t> wire(bytes.begin()+table_offset,
-            bytes.begin()+table_offset+static_cast<std::size_t>(table_size));
+        std::pmr::vector<std::uint8_t> wire(bytes.begin()+table_offset,
+            bytes.begin()+table_offset+static_cast<std::size_t>(table_size), std::pmr::new_delete_resource());
         return CheckedStorageUnit::create_decoded(identity,std::move(*tables),std::move(wire),
             std::move(identities),std::move(rows),limits,error,std::move(exports),module_owner,
             explicit_authority ? std::optional<std::vector<CheckedGlobalId>>(std::move(canonical_global_owners)) : std::nullopt);

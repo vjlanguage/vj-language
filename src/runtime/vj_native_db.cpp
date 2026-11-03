@@ -105,6 +105,13 @@ static void native_db_atexit_cleanup(void) {
 #define VJ_DB_MAX_RESULTS 64
 #define VJ_DB_MAX_POOLS 8
 
+// A URL-backed pool must be able to service every live logical connection.
+// Async database operations temporarily transfer a lease to a worker and
+// restore a replacement lease for the owner; sizing the pool below the
+// logical-handle table therefore turns valid concurrency into pool exhaustion.
+// Keep one authoritative bound instead of a smaller hidden product limit.
+#define VJ_DB_DEFAULT_MAX_CONNECTIONS VJ_DB_MAX_CONNS
+
 // Local NaN-box helpers (cannot include vj/value.hpp alongside native runtime decls).
 #define VJ_DB_QNAN ((uint64_t)0x7FF8000000000000ULL)
 #define VJ_DB_QNAN_TAG_MASK ((uint64_t)0xFFF8000000000000ULL)
@@ -336,7 +343,7 @@ static VjDbPool* native_db_pool_for_url(const char* url) {
 
     for (int i = 0; i < VJ_DB_MAX_POOLS; i++) {
         if (!g_db_pools[i].url) {
-            VjDbPool* pool = vj_db_pool_create(url, 1, 8);
+            VjDbPool* pool = vj_db_pool_create(url, 1, VJ_DB_DEFAULT_MAX_CONNECTIONS);
             if (!pool) {
                 return nullptr;
             }

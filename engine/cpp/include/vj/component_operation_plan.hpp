@@ -6,7 +6,10 @@
 #include "vj/optional_runtime.hpp"
 #include "vj/language_runtime.hpp"
 #include "vj/component_scalar_cfg_abi.h"
+#include "vj/component_candidate_allocator.hpp"
+#include <atomic>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <stdexcept>
 
@@ -23,7 +26,7 @@ public:
         RecordUpdate, RecordCopy, ArrayBuild, ArrayRead, ArrayUpdate, ArrayCopy,
         ArrayLength, ArrayAppend, VariantBuild, VariantTag, VariantPayload,
         VariantCopy, VariantIs, OptionalNone, OptionalWrap, OptionalHas,
-        OptionalUnwrap, String };
+        OptionalUnwrap, String, ArrayExtend };
     // The artifact loader has already authenticated the complete operation
     // record and its frame relation. This constructor only binds that
     // immutable record to the execution frame; it is intentionally separate
@@ -44,6 +47,11 @@ public:
         p.aggregate_shape_ = aggregate_shape;
         p.literal_ = literal;
         p.string_ = string;
+        // For CALL_HOST records, string_identity carries the authenticated
+        // host ordinal as well.  Keeping the ordinal on the immutable plan
+        // lets the hot direct-host path validate identity without reloading
+        // the owning body on every invocation.
+        p.host_function_ = static_cast<std::uint32_t>(string);
         p.module_ = module;
         p.frame_ = &frame;
         p.operands_ = operands;
@@ -52,7 +60,7 @@ public:
 private:
     Kind kind_ = Kind::Boundary;
     std::uint32_t function_ = 0, instruction_ = 0, result_ = UINT32_MAX, module_ = 0;
-    std::uint32_t result_shape_ = 0, aggregate_shape_ = 0;
+    std::uint32_t result_shape_ = 0, aggregate_shape_ = 0, host_function_ = 0;
     std::int64_t literal_ = 0;
     VJCompilerHostIdentity string_{};
     const ComponentFrameLayout* frame_ = nullptr;
@@ -64,6 +72,7 @@ private:
         ComponentOperationPlan p;
         p.function_=function; p.instruction_=instruction; p.frame_=&frame;
         p.module_=op.host_module_index;
+        p.host_function_=op.host_function_ordinal;
         switch(op.opcode) {
         case VJ_CPP_OPCODE_STRING_CONSTANT: p.kind_=Kind::Literal; break;
         case VJ_CPP_OPCODE_RECORD_PRIMITIVE:
@@ -82,6 +91,7 @@ private:
             case 4:p.kind_=Kind::ArrayCopy;break;
             case 5:p.kind_=Kind::ArrayLength;break;
             case 6:p.kind_=Kind::ArrayAppend;break;
+            case 8:p.kind_=Kind::ArrayExtend;break;
             default:error="array plan has an unsupported admitted operation";return {};
             } break;
         case VJ_CPP_OPCODE_CALL_HOST:
@@ -112,14 +122,32 @@ private:
             } break;
         default:break;
         }
-        if(p.kind_==Kind::Boundary)return p;
         const auto& ranges=frame.ranges().values;
-        if(op.result>=ranges.size() || (p.kind_!=Kind::Literal &&
-            (op.first_call_argument>arguments.size() || op.call_argument_count>arguments.size()-op.first_call_argument))) {
+        const auto valid_slot = [&](std::uint32_t value) {
+            return value == UINT32_MAX || (value < ranges.size() && ranges[value].shape != UINT32_MAX);
+        };
+        if (!valid_slot(op.left) || !valid_slot(op.right)) {
+            error = "operation plan operand slot is outside its admitted frame";
+            return {};
+        }
+        if (!valid_slot(op.result)) {
+            error = "operation plan result slot is outside its admitted frame";
+            return {};
+        }
+        if(op.first_call_argument > arguments.size() ||
+            op.call_argument_count > arguments.size() - op.first_call_argument) {
             error="operation plan has an invalid admitted destination/operand extent";return {};
         }
+        for (std::size_t i = 0; i < op.call_argument_count; ++i) {
+            const auto value = arguments[op.first_call_argument + i].value;
+            if (value >= ranges.size() || ranges[value].shape == UINT32_MAX) {
+                error="operation plan call argument is outside its admitted frame";return {};
+            }
+        }
+        if(p.kind_!=Kind::Literal)
+            p.operands_=arguments.subspan(op.first_call_argument,op.call_argument_count);
+        if(p.kind_==Kind::Boundary)return p;
         p.result_=op.result;p.result_shape_=ranges[op.result].shape;p.literal_=op.immediate;
-        if(p.kind_!=Kind::Literal)p.operands_=arguments.subspan(op.first_call_argument,op.call_argument_count);
         for(const auto arg:p.operands_)if(arg.value>=ranges.size()){
             error="operation plan operand is outside its admitted frame";return {};
         }
@@ -150,6 +178,7 @@ public:
         p.aggregate_shape_ = aggregate_shape;
         p.literal_ = literal;
         p.string_ = string;
+        p.host_function_ = static_cast<std::uint32_t>(string);
         p.module_ = module;
         p.frame_ = &frame;
         const auto& ranges = frame.ranges().values;
@@ -176,7 +205,7 @@ public:
         switch(kind_){
         case Kind::Literal:return true;
         case Kind::String:return ComponentStringContract::allocates(string_);
-        case Kind::ArrayBuild:case Kind::ArrayUpdate:case Kind::ArrayAppend:return true;
+        case Kind::ArrayBuild:case Kind::ArrayUpdate:case Kind::ArrayAppend:case Kind::ArrayExtend:return true;
         default:return false;
         }
     }
@@ -191,6 +220,7 @@ public:
     std::int64_t literal() const noexcept { return literal_; }
     VJCompilerHostIdentity string_identity() const noexcept { return string_; }
     std::uint32_t module() const noexcept { return module_; }
+    std::uint32_t host_function() const noexcept { return host_function_; }
     const ComponentFrameLayout* frame() const noexcept { return frame_; }
     auto operands() const noexcept { return operands_; }
 };
@@ -200,32 +230,45 @@ public:
 // execution tiers on one ABI while moving unused operation objects out of
 // ordinary startup.
 class ComponentOperationTable final {
-    using Values = std::vector<ComponentOperationPlan>;
+    using Values = std::vector<ComponentOperationPlan,
+        ComponentCandidateAllocator<ComponentOperationPlan>>;
     struct LazyState {
+        std::atomic<bool> ready{false};
         std::once_flag once;
-        std::function<void(Values&)> materialize;
-        explicit LazyState(std::function<void(Values&)> value)
-            : materialize(std::move(value)) {}
+        ComponentCandidateFunction<void(Values&)> materialize;
+        template<class Materializer>
+        LazyState(std::shared_ptr<ComponentCandidateMemory> memory, Materializer&& value)
+            : materialize(std::move(memory), std::forward<Materializer>(value)) {}
     };
     mutable Values values_;
     std::size_t expected_size_ = 0;
+    // The move-only table owns the materializer and its captured operand/frame
+    // storage. Its checked-program lease must outlive every reader; mutation,
+    // movement and destruction require exclusive ownership.
     std::shared_ptr<LazyState> lazy_;
-    void ensure() const {
-        if (!lazy_) return;
-        const auto lazy = lazy_;
-        std::call_once(lazy->once, [this, lazy] {
-            Values materialized;
+    void materialize(LazyState& state) const {
+        std::call_once(state.once, [this, &state] {
+            Values materialized(values_.get_allocator());
             materialized.reserve(expected_size_);
-            lazy->materialize(materialized);
+            state.materialize(materialized);
             if (materialized.size() != expected_size_)
                 throw std::logic_error("authenticated operation table materialized an unexpected size");
             values_ = std::move(materialized);
+            // Publish only the complete vector. Exceptions leave this false so
+            // call_once can retry; retain the closure that backs operand spans.
+            state.ready.store(true, std::memory_order_release);
         });
+    }
+    void ensure() const {
+        auto* state = lazy_.get();
+        if (state && !state->ready.load(std::memory_order_acquire)) materialize(*state);
     }
 public:
     using const_iterator = Values::const_iterator;
     using iterator = Values::iterator;
     ComponentOperationTable() = default;
+    explicit ComponentOperationTable(std::shared_ptr<ComponentCandidateMemory> memory)
+        : values_(ComponentCandidateAllocator<ComponentOperationPlan>{std::move(memory)}) {}
     ComponentOperationTable(ComponentOperationTable&&) noexcept = default;
     ComponentOperationTable& operator=(ComponentOperationTable&&) noexcept = default;
     ComponentOperationTable(const ComponentOperationTable&) = delete;
@@ -234,9 +277,12 @@ public:
     void push_back(ComponentOperationPlan value) {
         lazy_.reset(); values_.push_back(std::move(value)); expected_size_ = values_.size();
     }
-    void set_lazy(std::size_t count, std::function<void(Values&)> materialize) {
+    template<class Materializer>
+    void set_lazy(std::size_t count, Materializer&& materialize) {
         values_.clear(); expected_size_ = count;
-        lazy_ = std::make_shared<LazyState>(std::move(materialize));
+        const auto memory = values_.get_allocator().memory();
+        lazy_ = component_candidate_make_shared<LazyState>(memory, memory,
+            std::forward<Materializer>(materialize));
     }
     [[nodiscard]] std::size_t size() const noexcept { return expected_size_; }
     [[nodiscard]] bool empty() const noexcept { return expected_size_ == 0; }

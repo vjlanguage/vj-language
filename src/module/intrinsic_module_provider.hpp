@@ -34,7 +34,7 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         "export func writeStdout(text: string) -> void { print(text); }\n";
 #endif
     static constexpr char task_source[] =
-        "export func closeTask(value: any) -> bool { return _task_close(value); }\n";
+        "export func closeTask<T>(value: Task<T>) -> bool { return _task_close(value); }\n";
 #ifdef VJ_CPP_PRODUCT_EXECUTION
     static constexpr char env_source[] =
         "export func getEnvironmentVariable(name: string) -> string { return _vjEnvironmentGet(name); }\n"
@@ -170,6 +170,7 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         "export func endsWith(arg0: string, arg1: string) -> bool { return _vjStringEndsWith(arg0, arg1); }\n"
         "export func indexOf(arg0: string, arg1: string) -> int { return _vjStringIndexOf(arg0, arg1); }\n"
         "export func indexOfFrom(arg0: string, arg1: string, arg2: int) -> int { return _vjStringIndexOfFrom(arg0, arg1, arg2); }\n"
+        "export func allAsciiIn(arg0: string, arg1: string) -> bool { return _vjStringAllAsciiIn(arg0, arg1); }\n"
         "export func replace(arg0: string, arg1: string, arg2: string) -> string { return _vjStringReplace(arg0, arg1, arg2); }\n"
         "export func split(arg0: string, arg1: string) -> [string] { return _vjStringSplit(arg0, arg1); }\n"
         "export func integerToString(arg0: int) -> string { return _vjStringIntegerToString(arg0); }\n";
@@ -292,6 +293,7 @@ inline const VJIntrinsicModuleSource* vj_intrinsic_module_sources(size_t* count)
         {"endsWith", VJCompilerHostIdentity::StringHostEndsWith},
         {"indexOf", VJCompilerHostIdentity::StringHostIndexOf},
         {"indexOfFrom", VJCompilerHostIdentity::StringHostIndexOfFrom},
+        {"allAsciiIn", VJCompilerHostIdentity::StringHostAllAsciiIn},
         {"replace", VJCompilerHostIdentity::StringHostReplace},
         {"split", VJCompilerHostIdentity::StringHostSplit},
         {"integerToString", VJCompilerHostIdentity::StringHostIntegerToString},

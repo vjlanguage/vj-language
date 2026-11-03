@@ -139,7 +139,7 @@ namespace vj::engine::cpp {
                 case Opcode::DivideFloat: case Opcode::LessThanFloat: case Opcode::EqualFloat:
                     if (!use(op.left) || !use(op.right)) return reject();
                     break;
-                case Opcode::NegateInt: case Opcode::NotBool:
+                case Opcode::NegateInt: case Opcode::NotBool: case Opcode::TaskClose:
                 case Opcode::NegateFloat: case Opcode::IntToFloat:
                 case Opcode::StoreLocal: case Opcode::StoreGlobal:
                     if (!use(op.left)) return reject();

@@ -28,20 +28,36 @@ public:
     // A long-running checked activation may be cancelled before it reaches
     // another invocation.  With 4096-step feedback quanta, the computation
     // workload produces roughly fifty samples in one activation; publishing
-    // JIT at 16 preserves sustained-work evidence while allowing ordinary
-    // source/program requests to publish asynchronously.
-    static constexpr std::uint32_t jit_promotion_threshold = 16;
-    // Keep the optimizing version behind a second sustained-work boundary;
-    // the first JIT publication remains observable as its own tier.
-    // Optimized code must require additional feedback after JIT admission;
-    // keeping this above the JIT threshold preserves tier ordering while
-    // promoting ordinary source/program paths earlier than the old value.
-    static constexpr std::uint32_t optimized_promotion_threshold = 32;
-    static constexpr std::uint32_t trace_promotion_threshold = 256;
+    // JIT at 32 filters the short-lived helper calls that otherwise create a
+    // compiler storm during one HTTP startup/request lifecycle, while still
+    // admitting sustained loops asynchronously.
+    static constexpr std::uint32_t jit_promotion_threshold = 32;
+    // JIT publication and optimized execution are separate admission events.
+    // Keep the optimizing tier above the JIT threshold so a freshly published
+    // JIT is not mislabeled as optimized in the same activation. The 64-sample
+    // post-publication window is retained until a matched workload proves a
+    // smaller window safe; publication, generation checks and checked fallback
+    // remain unchanged.
+    static constexpr std::uint32_t optimized_promotion_threshold = 64;
+    // Trace specialization is admitted after the generic optimizing tier has
+    // had a publication window. Keeping trace strictly above the optimized
+    // threshold gives source/program lanes observable optimized execution;
+    // trace remains the more specific owner once its own proof completes.
+    // Keep trace admission above the generic function hotness cutoff. Trace
+    // publication is optional work and must not add compile/switch overhead
+    // to ordinary source/program requests; checked/native tiers remain the
+    // fallback until this higher, sustained threshold is reached.
+    static constexpr std::uint32_t trace_promotion_threshold = 128;
     // A trace candidate also receives explicit checked backedge feedback. A
-    // loop can cross this boundary without waiting for a second invocation or
-    // for unrelated work in the same function to manufacture heat.
+    // A real loop backedge is stronger evidence than entry hotness, so it may
+    // admit trace at 64 without removing the 128-entry publication window.
+    // The trace builder still proves the immutable region before publication.
     static constexpr std::uint32_t trace_backedge_threshold = 64;
+    // Service workers commonly complete dozens of checked await/resume cycles
+    // during one ordinary observation window. Admit async-continuation trace
+    // feedback before those real loops are torn down, while keeping the
+    // stricter synchronous CFG-backedge threshold unchanged.
+    static constexpr std::uint32_t trace_async_continuation_threshold = 32;
 
     enum class Kind : std::uint8_t {
         TypedSlotInterpreter,
@@ -54,16 +70,31 @@ public:
 
 private:
     std::shared_ptr<const CheckedComponentProgram> program_;
-    mutable std::shared_ptr<const ComponentBaselineCode> native_baseline_;
-    mutable std::shared_ptr<const ComponentBaselineCode> native_optimized_;
+    // Published code and traces are retained by this checked-program
+    // generation. Readers pin the generation and use raw dispatch pointers,
+    // avoiding atomic shared_ptr reference-count locks on the hot path.
+    mutable std::vector<std::shared_ptr<const ComponentBaselineCode>> retained_catalogs_;
+    mutable std::vector<std::shared_ptr<const ComponentTracePlan>> retained_traces_;
+    mutable std::atomic<const ComponentBaselineCode*> native_baseline_owner_{nullptr};
+    mutable std::atomic<const ComponentBaselineCode*> native_optimized_owner_{nullptr};
+    mutable std::atomic<const ComponentBaselineCode*> native_baseline_dispatch_{nullptr};
+    mutable std::atomic<const ComponentBaselineCode*> native_optimized_dispatch_{nullptr};
     enum class BackgroundResult : std::uint8_t { Settled, Retryable };
-    enum class TraceScheduleResult : std::uint8_t { Rejected, Submitted, Existing };
+    enum class TraceScheduleResult : std::uint8_t { Rejected, Busy, Submitted, Existing };
 
     // Optimizing entries are versions inside the single native catalog.
     mutable std::vector<std::shared_future<BackgroundResult>> jit_tasks_;
+    // Attempt owners prevent plan-address reuse while a completed task is cached.
+    mutable std::vector<std::shared_ptr<const CheckedComponentProgram::FunctionPlan>> jit_attempt_plans_;
     mutable std::shared_future<BackgroundResult> baseline_task_;
-    mutable std::vector<std::shared_ptr<const ComponentTracePlan>> traces_;
+    // Shared owners pin immutable traces for the tier generation. Hot dispatch
+    // only needs the publication state, so it reads this raw pointer instead
+    // of entering libc++'s atomic shared_ptr reference-count lock path.
+    mutable std::unique_ptr<std::atomic<const ComponentTracePlan*>[]> trace_dispatch_;
     mutable std::vector<std::shared_future<BackgroundResult>> trace_tasks_;
+    // A trace request that crosses its feedback threshold while the single
+    // compiler slot is occupied must survive until that slot drains.
+    mutable std::unique_ptr<std::atomic<bool>[]> trace_pending_;
     VjCppStartupTraceEventFn trace_ = nullptr;
     void* trace_context_ = nullptr;
     mutable std::mutex baseline_mutex_;
@@ -82,10 +113,24 @@ private:
     std::unique_ptr<std::atomic<std::uint32_t>[]> invocations_;
     std::unique_ptr<std::atomic<std::uint32_t>[]> work_remainders_;
     std::unique_ptr<std::atomic<std::uint32_t>[]> trace_backedges_;
+    std::unique_ptr<std::atomic<std::uint32_t>[]> trace_async_continuations_;
     std::unique_ptr<std::atomic<bool>[]> promotion_reported_;
     std::unique_ptr<std::atomic<bool>[]> jit_published_;
+    std::unique_ptr<std::atomic<const CheckedComponentProgram::FunctionPlan*>[]> jit_published_plans_;
+    // Once a JIT task is admitted, scheduler boundaries use this guard and
+    // avoid contending on jit_tasks_mutex_ until a retryable failure clears it.
+    std::unique_ptr<std::atomic<bool>[]> jit_scheduled_;
+    // A hot function can cross the JIT threshold while the single compiler
+    // slot is occupied by another function or by baseline publication. Keep
+    // that request durable and drain it after the current job releases the
+    // slot instead of waiting for another user invocation.
+    std::unique_ptr<std::atomic<bool>[]> jit_pending_;
     std::size_t invocation_count_ = 0;
     mutable std::atomic<bool> promotion_enabled_{false};
+    // Durable checked feedback for the runtime's whole-program promoter.
+    // It remains set until this tier owner retires; transient submission
+    // failure must not require another threshold crossing to retry.
+    mutable std::atomic<bool> optimized_generation_hot_{false};
     // A tier owner is immutable for its checked generation. When a product
     // publishes a replacement generation, the old owner may remain alive for
     // frames that still hold it, but it must no longer be eligible for
@@ -101,43 +146,78 @@ private:
     // without re-running promotion checks at every scheduler boundary.
     mutable std::atomic<std::uint64_t> feedback_epoch_{1};
     mutable std::atomic<bool> traces_prepared_{false};
-    static constexpr std::uint32_t max_background_jobs = 2;
+    // Compiler work is deliberately single-filed. Two concurrent native
+    // compilations can saturate the host while a product request is still
+    // running, turning asynchronous promotion into visible p95 jitter. A
+    // single worker preserves non-blocking publication and lets the checked
+    // fallback keep serving requests while promotion drains in order.
+    static constexpr std::uint32_t max_background_jobs = 1;
     mutable std::atomic<std::uint32_t> background_jobs_{0};
     const bool aot_package_ = false;
 
     ComponentExecutionTiers(std::shared_ptr<const CheckedComponentProgram> program,
         std::shared_ptr<const ComponentBaselineCode> native_baseline,
         VjCppStartupTraceEventFn trace, void* trace_context, bool aot_package)
-        : program_(std::move(program)), native_baseline_(std::move(native_baseline)),
+        : program_(std::move(program)),
           trace_(trace), trace_context_(trace_context),
           invocation_count_(program_->functions().size()), aot_package_(aot_package) {
+        if (native_baseline) {
+            const auto* initial_catalog = native_baseline.get();
+            retained_catalogs_.push_back(std::move(native_baseline));
+            native_baseline_owner_.store(initial_catalog, std::memory_order_relaxed);
+            native_baseline_dispatch_.store(initial_catalog, std::memory_order_relaxed);
+        }
         // An AOT package already owns a complete immutable native catalog.
         // Publish that exact owner as the highest optimized tier instead of
         // compiling the checked program a second time. The baseline name is
         // retained as the safe fallback, while both tiers share one code
         // lifetime and one checked-program identity.
-        if (aot_package_ && native_baseline_) {
-            native_optimized_ = native_baseline_;
+        if (aot_package_ && native_baseline_dispatch_.load(std::memory_order_relaxed)) {
+            native_optimized_owner_.store(
+                native_baseline_owner_.load(std::memory_order_relaxed),
+                std::memory_order_relaxed);
+            native_optimized_dispatch_.store(
+                native_baseline_dispatch_.load(std::memory_order_relaxed),
+                std::memory_order_relaxed);
             report("cpp.component-tier.native-optimized-published");
+            for (std::uint32_t function = 0;
+                 function < invocation_count_; ++function)
+                report_function("cpp.component-tier.native-optimized-published", function);
         }
-        traces_.resize(invocation_count_);
         trace_tasks_.resize(invocation_count_);
         jit_tasks_.resize(invocation_count_);
+        jit_attempt_plans_.resize(invocation_count_);
         if (invocation_count_) {
+            trace_dispatch_ = std::make_unique<std::atomic<const ComponentTracePlan*>[]>(invocation_count_);
             invocations_ = std::make_unique<std::atomic<std::uint32_t>[]>(invocation_count_);
             work_remainders_ = std::make_unique<std::atomic<std::uint32_t>[]>(invocation_count_);
             trace_backedges_ = std::make_unique<std::atomic<std::uint32_t>[]>(invocation_count_);
+            trace_async_continuations_ = std::make_unique<std::atomic<std::uint32_t>[]>(invocation_count_);
             promotion_reported_ = std::make_unique<std::atomic<bool>[]>(invocation_count_);
             jit_published_ = std::make_unique<std::atomic<bool>[]>(invocation_count_);
+            jit_published_plans_ = std::make_unique<std::atomic<const CheckedComponentProgram::FunctionPlan*>[]>(invocation_count_);
+            jit_scheduled_ = std::make_unique<std::atomic<bool>[]>(invocation_count_);
+            jit_pending_ = std::make_unique<std::atomic<bool>[]>(invocation_count_);
+            trace_pending_ = std::make_unique<std::atomic<bool>[]>(invocation_count_);
             for (std::size_t index = 0; index < invocation_count_; ++index) {
+                trace_dispatch_[index].store(nullptr, std::memory_order_relaxed);
                 invocations_[index].store(0, std::memory_order_relaxed);
                 work_remainders_[index].store(0, std::memory_order_relaxed);
                 trace_backedges_[index].store(0, std::memory_order_relaxed);
+                trace_async_continuations_[index].store(0, std::memory_order_relaxed);
             }
             for (std::size_t index = 0; index < invocation_count_; ++index)
                 promotion_reported_[index].store(false, std::memory_order_relaxed);
             for (std::size_t index = 0; index < invocation_count_; ++index)
                 jit_published_[index].store(false, std::memory_order_relaxed);
+            for (std::size_t index = 0; index < invocation_count_; ++index)
+                jit_published_plans_[index].store(nullptr, std::memory_order_relaxed);
+            for (std::size_t index = 0; index < invocation_count_; ++index)
+                jit_scheduled_[index].store(false, std::memory_order_relaxed);
+            for (std::size_t index = 0; index < invocation_count_; ++index)
+                jit_pending_[index].store(false, std::memory_order_relaxed);
+            for (std::size_t index = 0; index < invocation_count_; ++index)
+                trace_pending_[index].store(false, std::memory_order_relaxed);
         }
     }
 
@@ -199,6 +279,70 @@ private:
             return false;
         } catch (...) { return true; }
     }
+
+    void drain_pending_jit() const noexcept {
+        if (retired_.load(std::memory_order_acquire) || !jit_pending_) return;
+        std::uint32_t selected = UINT32_MAX;
+        std::uint32_t selected_score = 0;
+        for (std::uint32_t function = 0; function < invocation_count_; ++function) {
+            if (!jit_pending_[function].load(std::memory_order_acquire) ||
+                !jit_candidate(function) ||
+                (jit_published_plans_ && program_->is_current_function_plan(function,
+                    jit_published_plans_[function].load(std::memory_order_acquire))))
+                continue;
+            // Prefer durable work over a short entry-only helper. This is only
+            // queue ordering; admission and publication remain per-function
+            // authenticated operations in the same checked generation.
+            const auto score = invocations_[function].load(std::memory_order_relaxed);
+            if (selected == UINT32_MAX || score > selected_score) {
+                selected = function;
+                selected_score = score;
+            }
+        }
+        if (selected == UINT32_MAX) return;
+        jit_pending_[selected].store(false, std::memory_order_release);
+        if (!schedule_jit(selected))
+            jit_pending_[selected].store(true, std::memory_order_release);
+    }
+    void drain_pending_trace() const noexcept {
+        if (retired_.load(std::memory_order_acquire) || !trace_pending_) return;
+        // Scan each function once. An active retryable candidate is left
+        // queued while later candidates still get a chance in this same
+        // owner boundary; a busy slot stops the pass without recursion.
+        for (std::uint32_t function = 0; function < invocation_count_; ++function) {
+            if (!trace_pending_[function].load(std::memory_order_acquire) ||
+                has_trace(function) || !promotion_enabled_.load(std::memory_order_acquire))
+                continue;
+            trace_pending_[function].store(false, std::memory_order_release);
+            const auto result = schedule_trace_result(function);
+            if (result == TraceScheduleResult::Busy) {
+                trace_pending_[function].store(true, std::memory_order_release);
+                return;
+            }
+            if (result == TraceScheduleResult::Rejected) {
+                // A still-running retryable task cannot be replaced from its
+                // own completion path. Preserve the queue bit; a later
+                // feedback/owner boundary will reap the ready task and
+                // submit it without recursive scheduling.
+                bool active = false;
+                {
+                    std::lock_guard lock(trace_mutex_);
+                    active = trace_tasks_[function].valid() &&
+                        trace_tasks_[function].wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+                }
+                if (active) {
+                    trace_pending_[function].store(true, std::memory_order_release);
+                    continue;
+                }
+                // Creation failed or the candidate reached a terminal
+                // rejection. It has already had one attempt in this drain;
+                // clear the bit so an allocator failure cannot spin on the
+                // same candidate. A later feedback boundary may request it
+                // again through the normal fallback path.
+                trace_pending_[function].store(false, std::memory_order_release);
+            }
+        }
+    }
     void reap_baseline_retry() const noexcept {
         if (baseline_task_.valid() && !task_blocks_retry(baseline_task_))
             baseline_attempted_ = false;
@@ -215,7 +359,7 @@ private:
         }
         // A task may publish between the failed prerequisite check and ready
         // observation. Read the snapshot after completion synchronization.
-        return static_cast<bool>(std::atomic_load_explicit(&native_baseline_, std::memory_order_acquire));
+        return native_baseline_dispatch_.load(std::memory_order_acquire) != nullptr;
     }
 
 public:
@@ -280,6 +424,12 @@ public:
     }
 
     const std::shared_ptr<const CheckedComponentProgram>& program() const noexcept { return program_; }
+    // Start the existing optional publisher while the admitted runtime is
+    // finishing initialization. Packaged catalogs are already available;
+    // unsuccessful admission leaves checked execution as the fallback.
+    void request_baseline_after_admission() const noexcept {
+        (void)schedule_native_baseline();
+    }
     bool validate_function_identity(std::uint32_t function,
         const CheckedFunctionId& identity, std::string& error) const noexcept {
         error.clear();
@@ -302,32 +452,47 @@ public:
         if (retired_.load(std::memory_order_acquire))
             return kind == Kind::TypedSlotInterpreter;
         return kind == Kind::TypedSlotInterpreter ||
-            (kind == Kind::NativeBaseline && static_cast<bool>(std::atomic_load_explicit(&native_baseline_, std::memory_order_acquire))) ||
+            (kind == Kind::NativeBaseline && native_baseline_dispatch_.load(std::memory_order_acquire) != nullptr) ||
             (kind == Kind::TieredJit && [&] {
                 if (!jit_published_) return false;
                 for (std::size_t function = 0; function < invocation_count_; ++function)
                     if (jit_published_[function].load(std::memory_order_acquire)) return true;
                 return false;
             }()) ||
-            (kind == Kind::NativeOptimized && static_cast<bool>(std::atomic_load_explicit(&native_optimized_, std::memory_order_acquire))) ||
+            (kind == Kind::NativeOptimized && native_optimized_dispatch_.load(std::memory_order_acquire) != nullptr) ||
             (kind == Kind::AotPackage && aot_package_) ||
             (kind == Kind::TraceSpecialized && [&] {
-                for (const auto& trace : traces_)
-                    if (std::atomic_load_explicit(&trace, std::memory_order_acquire)) return true;
+                for (std::size_t function = 0; function < invocation_count_; ++function)
+                    if (has_trace(static_cast<std::uint32_t>(function))) return true;
                 return false;
             }());
     }
-    std::shared_ptr<const ComponentBaselineCode> native_baseline() const noexcept {
-        return std::atomic_load_explicit(&native_baseline_, std::memory_order_acquire);
+    // Borrowed catalog pointers are valid only while this generation owner is
+    // pinned. They remain readable after retirement for in-flight owners, but
+    // dispatch accessors below are cleared to force future calls to fallback.
+    const ComponentBaselineCode* native_baseline() const noexcept {
+        return native_baseline_owner_.load(std::memory_order_acquire);
     }
-    std::shared_ptr<const ComponentBaselineCode> native_optimized() const noexcept {
-        return std::atomic_load_explicit(&native_optimized_, std::memory_order_acquire);
+    const ComponentBaselineCode* native_optimized() const noexcept {
+        return native_optimized_owner_.load(std::memory_order_acquire);
+    }
+    // Borrowed pointers are valid only while this tier owner remains pinned.
+    const ComponentBaselineCode* native_baseline_dispatch() const noexcept {
+        return native_baseline_dispatch_.load(std::memory_order_acquire);
+    }
+    const ComponentBaselineCode* native_optimized_dispatch() const noexcept {
+        return native_optimized_dispatch_.load(std::memory_order_acquire);
     }
     bool aot_package() const noexcept { return aot_package_; }
-    std::shared_ptr<const ComponentBaselineCode> jit_for(std::uint32_t function) const noexcept {
+    const ComponentBaselineCode* jit_for(std::uint32_t function) const noexcept {
         if (function >= invocation_count_ || !jit_published_ ||
             !jit_published_[function].load(std::memory_order_acquire)) return {};
-        return std::atomic_load_explicit(&native_baseline_, std::memory_order_acquire);
+        return native_baseline_dispatch();
+    }
+    const ComponentBaselineCode* jit_dispatch(std::uint32_t function) const noexcept {
+        if (function >= invocation_count_ || !jit_published_ ||
+            !jit_published_[function].load(std::memory_order_acquire)) return nullptr;
+        return native_baseline_dispatch_.load(std::memory_order_acquire);
     }
 
     bool prepare_jit(std::uint32_t function, std::string& error) const noexcept {
@@ -345,33 +510,34 @@ public:
             error = "jit function is outside the tier owner";
             return false;
         }
-        if (jit_published_[function].load(std::memory_order_relaxed)) return true;
+        if (program_->is_current_function_plan(function,
+                jit_published_plans_[function].load(std::memory_order_acquire))) return true;
         try {
             if (!prepare_native_baseline(error)) return false;
             const auto catalog = native_baseline();
             if (!catalog || !catalog->ensure_compiled(function,error)) return false;
             auto version = catalog->prepare_version(function,error);
             if (!version) return false;
+            const auto* version_plan = ComponentBaselineCode::version_plan(*version);
             std::lock_guard publication_lock(publication_mutex_);
             if (retired_.load(std::memory_order_acquire)) {
                 error = "jit owner was retired during compilation";
                 return false;
             }
             if (!catalog->publish_version(function,std::move(version))) {
-                error = "jit version differs from its native catalog"; return false;
+                error = "jit version is stale or exceeds its retention limit"; return false;
             }
-            // The synchronous preparation path is another owner of the same
-            // feedback-driven promotion contract.  It must publish the
-            // immutable catalog as the ordinary optimized tier just like the
-            // asynchronous job path; otherwise source/program promotion
-            // would depend on which compiler entry point happened to win.
+            // Synchronous JIT preparation publishes the immutable catalog
+            // shared by the later optimizing tier, but optimized execution
+            // remains feedback-gated by optimized_promotion_threshold.
             if (!aot_package_ &&
-                !std::atomic_load_explicit(&native_optimized_, std::memory_order_acquire)) {
-                std::atomic_store_explicit(&native_optimized_, catalog,
-                                           std::memory_order_release);
+                !native_optimized_dispatch_.load(std::memory_order_acquire)) {
+                native_optimized_owner_.store(catalog, std::memory_order_release);
+                native_optimized_dispatch_.store(catalog, std::memory_order_release);
                 report("cpp.component-tier.native-optimized-published");
                 report_function("cpp.component-tier.native-optimized-published", function);
             }
+            jit_published_plans_[function].store(version_plan, std::memory_order_release);
             jit_published_[function].store(true, std::memory_order_release);
             publication_epoch_.fetch_add(1, std::memory_order_acq_rel);
             report("cpp.component-tier.jit-published");
@@ -393,19 +559,47 @@ public:
     bool schedule_jit(std::uint32_t function) const noexcept {
         if (retired_.load(std::memory_order_acquire)) return false;
         if (function >= invocation_count_ || !jit_published_) return false;
-        if (jit_published_[function].load(std::memory_order_acquire)) return true;
+        auto requested = program_->current_function_plan(function);
+        if (requested && jit_published_plans_[function].load(std::memory_order_acquire) == requested.get()) return true;
+        if (jit_scheduled_ && jit_scheduled_[function].load(std::memory_order_acquire)) {
+            if (jit_pending_) jit_pending_[function].store(true, std::memory_order_release);
+            return false;
+        }
         std::lock_guard lock(jit_tasks_mutex_);
-        if (jit_published_[function].load(std::memory_order_relaxed)) return true;
-        if (task_blocks_retry(jit_tasks_[function])) return false;
-        if (!reserve_background_job()) return false;
+        requested = program_->current_function_plan(function);
+        if (requested && jit_published_plans_[function].load(std::memory_order_acquire) == requested.get()) return true;
+        auto& task = jit_tasks_[function];
+        if (task.valid()) {
+            try {
+                if (task.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
+                if (task.get() != BackgroundResult::Retryable &&
+                    jit_attempt_plans_[function].get() == requested.get()) return false;
+                task = {};
+            } catch (...) { return false; }
+        }
+        if (!reserve_background_job()) {
+            if (jit_pending_) jit_pending_[function].store(true, std::memory_order_release);
+            return false;
+        }
+        if (jit_pending_) jit_pending_[function].store(false, std::memory_order_release);
+        if (jit_scheduled_ && jit_scheduled_[function].exchange(true, std::memory_order_acq_rel)) {
+            release_background_job();
+            return false;
+        }
         try {
-            jit_tasks_[function] = std::async(std::launch::async, [this, function] {
+            jit_attempt_plans_[function] = requested;
+            const auto queued_at = std::chrono::steady_clock::now();
+            jit_tasks_[function] = std::async(std::launch::async, [this, function, queued_at, requested]() mutable {
                 auto outcome = BackgroundResult::Settled;
                 try {
                     if (retired_.load(std::memory_order_acquire)) {
                         release_background_job();
                         return BackgroundResult::Settled;
                     }
+                    const auto compile_started = std::chrono::steady_clock::now();
+                    const auto queue_delay = std::chrono::duration<double, std::milli>(
+                        compile_started - queued_at).count();
+                    report("cpp.component-tier.jit-queue-delay", queue_delay);
                     // Private compilation and checked retirement publication
                     // upgrade the existing catalog; no second memory owner.
                     std::lock_guard catalog_guard(jit_mutex_);
@@ -413,25 +607,45 @@ public:
                     const bool admitted = prepare_native_baseline(compile_error);
                     if (!admitted && baseline_can_retry()) outcome = BackgroundResult::Retryable;
                     const auto catalog = native_baseline();
-                    auto version = admitted && catalog && catalog->ensure_compiled(function,compile_error)
-                        ? catalog->prepare_version(function,compile_error) : nullptr;
+                    const bool compiled = admitted && catalog && catalog->ensure_compiled(function,compile_error);
+                    auto version = compiled ? catalog->prepare_version(function,compile_error) : nullptr;
+                    if (compiled && !requested) {
+                        requested = program_->current_function_plan(function);
+                        std::lock_guard tasks_lock(jit_tasks_mutex_);
+                        jit_attempt_plans_[function] = requested;
+                    }
+                    const auto* version_plan = version ? ComponentBaselineCode::version_plan(*version) : nullptr;
+                    if (version && requested && version_plan != requested.get()) {
+                        version.reset();
+                        outcome = BackgroundResult::Retryable;
+                        compile_error = "function plan changed during compilation";
+                    }
                     std::lock_guard publication_lock(publication_mutex_);
                     if (version && !retired_.load(std::memory_order_acquire) &&
-                        catalog->publish_version(function,std::move(version))) {
+                        catalog->publish_version(function,version)) {
                         // The JIT version is the ordinary package's
                         // optimizing version. Publish the same immutable
                         // catalog as the optimized tier so source/program
                         // lanes can select it after feedback crosses the
                         // optimization boundary; no second runtime or value
                         // owner is introduced.
-                        if (!aot_package_)
-                            std::atomic_store_explicit(&native_optimized_, catalog,
-                                                       std::memory_order_release);
+                        const auto elapsed = std::chrono::duration<double, std::milli>(
+                            std::chrono::steady_clock::now() - compile_started).count();
+                        report("cpp.component-tier.jit-compile-duration", elapsed);
+                        if (!aot_package_) {
+                            native_optimized_owner_.store(catalog, std::memory_order_release);
+                            native_optimized_dispatch_.store(catalog, std::memory_order_release);
+                            report("cpp.component-tier.native-optimized-published", elapsed);
+                            report_function("cpp.component-tier.native-optimized-published", function);
+                        }
+                        jit_published_plans_[function].store(version_plan, std::memory_order_release);
                         jit_published_[function].store(true, std::memory_order_release);
                         publication_epoch_.fetch_add(1, std::memory_order_acq_rel);
-                        report("cpp.component-tier.jit-published");
+                        report("cpp.component-tier.jit-published", elapsed);
                         report_function("cpp.component-tier.jit-published", function);
                     } else {
+                        if (version && !program_->is_current_function_plan(function, version_plan))
+                            outcome = BackgroundResult::Retryable;
                         report("cpp.component-tier.jit-failed");
                         report_jit_failure(function, compile_error);
                     }
@@ -443,18 +657,29 @@ public:
                     report("cpp.component-tier.jit-failed");
                     report_jit_failure(function, "unknown");
                 }
+                if (jit_scheduled_)
+                    jit_scheduled_[function].store(false, std::memory_order_release);
                 release_background_job();
+                drain_pending_jit();
+                drain_pending_trace();
                 return outcome;
             }).share();
             return false;
         } catch (...) {
+            if (jit_scheduled_) jit_scheduled_[function].store(false, std::memory_order_release);
             release_background_job();
+            drain_pending_jit();
+            drain_pending_trace();
             return false;
         }
     }
-    std::shared_ptr<const ComponentTracePlan> trace_for(std::uint32_t function) const noexcept {
-        if (function >= traces_.size()) return {};
-        return std::atomic_load_explicit(&traces_[function], std::memory_order_acquire);
+    const ComponentTracePlan* trace_for(std::uint32_t function) const noexcept {
+        if (function >= invocation_count_ || retired_.load(std::memory_order_acquire) || !trace_dispatch_) return nullptr;
+        return trace_dispatch_[function].load(std::memory_order_acquire);
+    }
+    bool has_trace(std::uint32_t function) const noexcept {
+        return function < invocation_count_ && trace_dispatch_ &&
+            trace_dispatch_[function].load(std::memory_order_acquire) != nullptr;
     }
 
     bool prepare_trace(std::uint32_t function, std::string& error) const noexcept {
@@ -463,10 +688,10 @@ public:
             error = "trace owner belongs to a retired checked generation";
             return false;
         }
-        if (function >= traces_.size()) { error = "trace function is outside the tier owner"; return false; }
-        if (std::atomic_load_explicit(&traces_[function], std::memory_order_acquire)) return true;
+        if (function >= invocation_count_) { error = "trace function is outside the tier owner"; return false; }
+        if (has_trace(function)) return true;
         std::lock_guard lock(trace_mutex_);
-        if (std::atomic_load_explicit(&traces_[function], std::memory_order_relaxed)) return true;
+        if (has_trace(function)) return true;
         if (task_blocks_retry(trace_tasks_[function])) return false;
         try {
             ComponentTracePlan::BuildStatus status;
@@ -491,7 +716,9 @@ public:
                 publication_epoch_.fetch_add(1, std::memory_order_acq_rel);
                 report("cpp.component-tier.jit-published");report_function("cpp.component-tier.jit-published",function);
             }
-            std::atomic_store_explicit(&traces_[function], std::move(trace), std::memory_order_release);
+            const auto* published_trace = trace.get();
+            retained_traces_.push_back(std::move(trace));
+            trace_dispatch_[function].store(published_trace, std::memory_order_release);
             report("cpp.component-tier.trace-published");
             report_function("cpp.component-tier.trace-published", function);
             return true;
@@ -506,9 +733,9 @@ public:
             error = "baseline owner belongs to a retired checked generation";
             return false;
         }
-        if (std::atomic_load_explicit(&native_baseline_, std::memory_order_acquire)) return true;
+        if (native_baseline_dispatch_.load(std::memory_order_acquire)) return true;
         std::lock_guard lock(baseline_mutex_);
-        if (std::atomic_load_explicit(&native_baseline_, std::memory_order_relaxed)) return true;
+        if (native_baseline_dispatch_.load(std::memory_order_relaxed)) return true;
         reap_baseline_retry();
         if (baseline_attempted_) return false;
         baseline_attempted_ = true;
@@ -520,8 +747,10 @@ public:
                 error = "baseline owner was retired during compilation";
                 return false;
             }
-            std::atomic_store_explicit(&native_baseline_, std::move(baseline),
-                                       std::memory_order_release);
+            const auto* published = baseline.get();
+            retained_catalogs_.push_back(std::move(baseline));
+            native_baseline_owner_.store(published, std::memory_order_release);
+            native_baseline_dispatch_.store(published, std::memory_order_release);
             publication_epoch_.fetch_add(1, std::memory_order_acq_rel);
             report("cpp.component-tier.native-baseline-published");
             return true;
@@ -542,9 +771,9 @@ public:
     // compilation is in flight.
     bool schedule_native_baseline() const noexcept {
         if (retired_.load(std::memory_order_acquire)) return false;
-        if (std::atomic_load_explicit(&native_baseline_, std::memory_order_acquire)) return true;
+        if (native_baseline_dispatch_.load(std::memory_order_acquire)) return true;
         std::lock_guard lock(baseline_mutex_);
-        if (std::atomic_load_explicit(&native_baseline_, std::memory_order_relaxed)) return true;
+        if (native_baseline_dispatch_.load(std::memory_order_relaxed)) return true;
         reap_baseline_retry();
         if (baseline_task_.valid() || baseline_attempted_) return false;
         if (!reserve_background_job()) return false;
@@ -564,8 +793,10 @@ public:
                         program_, compile_error, trace_, trace_context_);
                     std::lock_guard publication_lock(publication_mutex_);
                     if (baseline && !retired_.load(std::memory_order_acquire)) {
-                        std::atomic_store_explicit(&native_baseline_, std::move(baseline),
-                                                   std::memory_order_release);
+                        const auto* published_catalog = baseline.get();
+                        retained_catalogs_.push_back(std::move(baseline));
+                        native_baseline_owner_.store(published_catalog, std::memory_order_release);
+                        native_baseline_dispatch_.store(published_catalog, std::memory_order_release);
                         publication_epoch_.fetch_add(1, std::memory_order_acq_rel);
                         published = true;
                         const auto elapsed = std::chrono::duration<double, std::milli>(
@@ -595,6 +826,8 @@ public:
                     }
                 }
                 release_background_job();
+                drain_pending_jit();
+                drain_pending_trace();
                 return outcome;
             }).share();
             return false;
@@ -611,12 +844,22 @@ public:
     // this immutable plan is built and atomically installed.
     TraceScheduleResult schedule_trace_result(std::uint32_t function) const noexcept {
         if (retired_.load(std::memory_order_acquire)) return TraceScheduleResult::Rejected;
-        if (function >= traces_.size()) return TraceScheduleResult::Rejected;
-        if (std::atomic_load_explicit(&traces_[function], std::memory_order_acquire)) return TraceScheduleResult::Existing;
-        std::lock_guard lock(trace_mutex_);
-        if (std::atomic_load_explicit(&traces_[function], std::memory_order_relaxed) ||
+        if (function >= invocation_count_) return TraceScheduleResult::Rejected;
+        if (has_trace(function)) return TraceScheduleResult::Existing;
+        std::unique_lock lock(trace_mutex_);
+        if (has_trace(function) ||
             task_blocks_retry(trace_tasks_[function])) return TraceScheduleResult::Rejected;
-        if (!reserve_background_job()) return TraceScheduleResult::Rejected;
+        if (!reserve_background_job()) {
+            if (trace_pending_) trace_pending_[function].store(true, std::memory_order_release);
+            // The worker may have completed its drain just before the pending
+            // bit became visible. Re-run the drain only after releasing this
+            // mutex, closing that publication/slot-release window.
+            lock.unlock();
+            if (background_jobs_.load(std::memory_order_acquire) == 0)
+                drain_pending_trace();
+            return TraceScheduleResult::Busy;
+        }
+        if (trace_pending_) trace_pending_[function].store(false, std::memory_order_release);
         try {
             trace_tasks_[function] = std::async(std::launch::async, [this, function] {
                 auto outcome = BackgroundResult::Settled;
@@ -625,9 +868,13 @@ public:
                         release_background_job();
                         return BackgroundResult::Settled;
                     }
+                    const auto started = std::chrono::steady_clock::now();
                     std::string build_error;
                     ComponentTracePlan::BuildStatus status;
                     auto plan = ComponentTracePlan::build(program_, function, build_error,&status);
+                    report("cpp.component-trace.plan-built",
+                           std::chrono::duration<double, std::milli>(
+                               std::chrono::steady_clock::now() - started).count());
                     if(!plan)report_function(ComponentTracePlan::rejection_phase(status),function);
                     const bool admitted=plan && prepare_native_baseline(build_error);
                     if(plan && !admitted)report_function("cpp.component-tier.trace-baseline-unavailable",function);
@@ -639,14 +886,17 @@ public:
                     std::lock_guard publication_lock(publication_mutex_);
                     if (version && !retired_.load(std::memory_order_acquire) &&
                         catalog->publish_version(function,std::move(version))) {
+                        const auto elapsed = std::chrono::duration<double, std::milli>(
+                            std::chrono::steady_clock::now() - started).count();
                         if (catalog->removed_scalar_loads(function) && !jit_published_[function].exchange(true,std::memory_order_acq_rel)) {
                             publication_epoch_.fetch_add(1, std::memory_order_acq_rel);
-                            report("cpp.component-tier.jit-published");report_function("cpp.component-tier.jit-published",function);
+                            report("cpp.component-tier.jit-published", elapsed);report_function("cpp.component-tier.jit-published",function);
                         }
-                        std::atomic_store_explicit(&traces_[function], std::move(plan),
-                                                   std::memory_order_release);
+                        const auto* published_trace = plan.get();
+                        retained_traces_.push_back(std::move(plan));
+                        trace_dispatch_[function].store(published_trace, std::memory_order_release);
                         publication_epoch_.fetch_add(1, std::memory_order_acq_rel);
-                        report("cpp.component-tier.trace-published");
+                        report("cpp.component-tier.trace-published", elapsed);
                         report_function("cpp.component-tier.trace-published", function);
                     }
                 } catch (const std::bad_alloc&) {
@@ -656,11 +906,18 @@ public:
                     // native tiers as the valid execution owners.
                 }
                 release_background_job();
+                drain_pending_jit();
+                drain_pending_trace();
                 return outcome;
             }).share();
             return TraceScheduleResult::Submitted;
         } catch (...) {
+            if (trace_pending_) trace_pending_[function].store(true, std::memory_order_release);
+            lock.unlock();
             release_background_job();
+            // Keep the request durable for the next owner boundary. Do not
+            // drain recursively from an allocation failure: repeated async
+            // creation failures must not form an unbounded retry chain.
             return TraceScheduleResult::Rejected;
         }
     }
@@ -683,9 +940,9 @@ public:
             error = "optimized native tier requires an authenticated optimized package";
             return false;
         }
-        if (std::atomic_load_explicit(&native_optimized_, std::memory_order_acquire)) return true;
+        if (native_optimized_dispatch_.load(std::memory_order_acquire)) return true;
         std::lock_guard lock(optimized_mutex_);
-        if (std::atomic_load_explicit(&native_optimized_, std::memory_order_relaxed)) return true;
+        if (native_optimized_dispatch_.load(std::memory_order_relaxed)) return true;
         if (optimized_attempted_) return false;
         try {
             // A declared AOT package materializes the complete native catalog
@@ -703,7 +960,8 @@ public:
                 error = "optimized owner was retired during compilation";
                 return false;
             }
-            std::atomic_store_explicit(&native_optimized_, optimized, std::memory_order_release);
+            native_optimized_owner_.store(optimized, std::memory_order_release);
+            native_optimized_dispatch_.store(optimized, std::memory_order_release);
             publication_epoch_.fetch_add(1, std::memory_order_acq_rel);
             report("cpp.component-tier.native-optimized-published");
             return true;
@@ -728,18 +986,13 @@ public:
         retired_.store(true, std::memory_order_release);
         publication_epoch_.fetch_add(1, std::memory_order_acq_rel);
         promotion_enabled_.store(false, std::memory_order_release);
-        std::atomic_store_explicit(&native_baseline_,
-                                   std::shared_ptr<const ComponentBaselineCode>{},
-                                   std::memory_order_release);
-        std::atomic_store_explicit(&native_optimized_,
-                                   std::shared_ptr<const ComponentBaselineCode>{},
-                                   std::memory_order_release);
+        native_baseline_dispatch_.store(nullptr, std::memory_order_release);
+        native_optimized_dispatch_.store(nullptr, std::memory_order_release);
         for (std::size_t function = 0; function < invocation_count_; ++function) {
             if (jit_published_) jit_published_[function].store(false, std::memory_order_release);
+            if (trace_pending_) trace_pending_[function].store(false, std::memory_order_release);
             if (promotion_reported_) promotion_reported_[function].store(false, std::memory_order_release);
-            std::atomic_store_explicit(&traces_[function],
-                                       std::shared_ptr<const ComponentTracePlan>{},
-                                       std::memory_order_release);
+            if (trace_dispatch_) trace_dispatch_[function].store(nullptr, std::memory_order_release);
         }
     }
 
@@ -777,8 +1030,16 @@ private:
         auto previous = count.load(std::memory_order_relaxed);
         std::uint32_t next;
         do {
-            next = previous + static_cast<std::uint32_t>(
-                std::min<std::uint64_t>(samples, trace_promotion_threshold - previous));
+            // Feedback is deliberately saturating. Once a function has
+            // crossed the trace boundary, later work must remain hot without
+            // wrapping the counter when `trace_promotion_threshold -
+            // previous` would underflow.
+            if (previous >= trace_promotion_threshold) {
+                next = previous;
+            } else {
+                const auto room = static_cast<std::uint64_t>(trace_promotion_threshold - previous);
+                next = previous + static_cast<std::uint32_t>(std::min(samples, room));
+            }
         } while (!count.compare_exchange_weak(previous, next,
                      std::memory_order_relaxed, std::memory_order_relaxed));
         if (previous < native_promotion_threshold && next >= native_promotion_threshold &&
@@ -793,26 +1054,61 @@ private:
         // boundary, so start the asynchronous compiler here rather than
         // requiring a second call to manufacture heat.  The caller continues
         // on the checked/native tier until the immutable version publishes.
-        if (previous < jit_promotion_threshold && next >= jit_promotion_threshold) {
+        // An AOT package already carries the complete immutable native
+        // catalog. Starting a second JIT compilation for that same checked
+        // generation only creates an asynchronous worker and publication
+        // race; keep JIT feedback/promotion for source/program lanes while
+        // retaining the independent trace tier for AOT.
+        if (!aot_package_ && previous < jit_promotion_threshold && next >= jit_promotion_threshold) {
             report("cpp.component-tier.jit-feedback-threshold");
             report_function("cpp.component-tier.jit-feedback-threshold", function);
             (void)schedule_jit(function);
         }
-        if (previous < optimized_promotion_threshold && next >= optimized_promotion_threshold)
+        // The feedback counter is the durable promotion boundary for trace
+        // specialization as well. Trigger compilation at the crossing so a
+        // long-lived activation does not need another scheduler quantum to
+        // discover that it is hot; execution remains on checked/native code
+        // until the immutable trace publishes.
+        if (previous < trace_promotion_threshold && next >= trace_promotion_threshold) {
+            report("cpp.component-tier.trace-feedback-threshold");
+            report_function("cpp.component-tier.trace-feedback-threshold", function);
+            (void)schedule_trace(function);
+        }
+        if (previous < optimized_promotion_threshold && next >= optimized_promotion_threshold) {
+            if(!aot_package_)optimized_generation_hot_.store(true,std::memory_order_release);
             feedback_epoch_.fetch_add(1, std::memory_order_acq_rel);
+        }
         return previous;
     }
 
 public:
+    [[nodiscard]] bool optimized_generation_hot() const noexcept {
+        return !retired_.load(std::memory_order_acquire) &&
+            optimized_generation_hot_.load(std::memory_order_acquire);
+    }
     // Each durable invocation contributes one entry sample. Completed work
     // adds only full quanta below, so a short activation is not charged twice.
-    bool promote_native_for_invocation(std::uint32_t function) const noexcept {
+    // Once the immutable baseline catalog is already published, a cold
+    // authenticated function may enter it immediately. The emitter still
+    // returns to the checked cursor for any unsupported operation, so this
+    // only removes repeated interpreter entries; it does not bypass the
+    // native eligibility, root, host-effect, cancellation, or deoptimization
+    // boundaries. When the catalog is absent, the normal hot threshold still
+    // controls compilation admission.
+    bool promote_native_for_invocation(std::uint32_t function,
+                                       bool allow_published_cold = false) const noexcept {
         if (!accepts_feedback(function)) return false;
         const auto previous = record_feedback(function, 1);
         // A checked AOT catalog is already available. Hotness justifies new
         // compilation; it must not withhold code paid for at package build.
-        return ((aot_package_ && native_baseline()) || previous >= native_promotion_threshold) &&
-            native_for_progress(function);
+        // Source/program generations must cross the feedback threshold before
+        // entering emitted native code.  A published catalog is availability,
+        // not proof that a cold activation is safe to promote; checked
+        // execution remains the first invocation boundary. AOT packages are
+        // already admitted as immutable native artifacts and retain their
+        // direct entry.
+        return (aot_package_ || allow_published_cold || previous >= native_promotion_threshold) &&
+            native_for_progress(function, allow_published_cold);
     }
 
     // Includes completed checked/native work charged to this frame. Division
@@ -830,7 +1126,6 @@ public:
         const auto samples = budget / work_feedback_quantum + total / work_feedback_quantum;
         if (samples) (void)record_feedback(function, samples);
         else if (!entry_already_sampled) (void)record_feedback(function, 1);
-        else remainder.store(0, std::memory_order_relaxed);
     }
 
     // Backedge feedback is advisory optimization data only. The trace builder
@@ -838,6 +1133,21 @@ public:
     // failed or retired candidate falls back to checked execution.
     void observe_backedge(std::uint32_t function) const noexcept {
         if (!accepts_feedback(function) || !trace_backedges_) return;
+        // A synchronous loop backedge is also durable execution feedback.
+        // Previously record_feedback() ran only after the native activation
+        // returned, so a long activation could publish a trace from this
+        // callback while its JIT request arrived only at shutdown. Feed the
+        // existing checked-program counter here; this schedules the same
+        // asynchronous JIT publisher during the loop without changing tier
+        // thresholds, value/root ownership, or checked fallback semantics.
+        // Once the entry-feedback counter reaches the trace saturation point,
+        // additional backedges cannot change JIT/optimized/trace admission.
+        // Avoid an atomic CAS on every iteration of a long native loop; the
+        // separate backedge counter below still records the trace threshold
+        // and the immutable publication contract is unchanged.
+        if (invocations_[function].load(std::memory_order_relaxed) <
+            trace_promotion_threshold)
+            (void)record_feedback(function, 1);
         auto& count = trace_backedges_[function];
         auto previous = count.load(std::memory_order_relaxed);
         std::uint32_t next = previous;
@@ -855,6 +1165,29 @@ public:
         }
     }
 
+    // An async await-resume is a checked continuation boundary rather than a
+    // scalar CFG branch. It is still durable hot-work feedback: the trace
+    // builder must prove the immutable region before publication, and all
+    // execution remains on checked/native fallback until then.
+    void observe_async_continuation(std::uint32_t function) const noexcept {
+        if (!accepts_feedback(function) || !trace_async_continuations_) return;
+        auto& count = trace_async_continuations_[function];
+        auto previous = count.load(std::memory_order_relaxed);
+        std::uint32_t next = previous;
+        do {
+            next = previous == UINT32_MAX ? previous : previous + 1;
+        } while (previous != next &&
+                 !count.compare_exchange_weak(previous, next,
+                     std::memory_order_relaxed, std::memory_order_relaxed));
+        const auto observed = count.load(std::memory_order_relaxed);
+        if ((previous < trace_async_continuation_threshold && next >= trace_async_continuation_threshold) ||
+            (observed >= trace_async_continuation_threshold && previous < trace_async_continuation_threshold)) {
+            report("cpp.component-tier.trace-async-resume-threshold");
+            report_function("cpp.component-tier.trace-async-resume-threshold", function);
+            (void)schedule_trace(function);
+        }
+    }
+
     bool native_for_progress(std::uint32_t function,
                              bool allow_published_cold = false) const noexcept {
         if (!accepts_feedback(function)) return false;
@@ -862,36 +1195,35 @@ public:
         // a separately compiled artifact per function. Once that catalog is
         // published, a cold authenticated callee may execute through it; the
         // per-function threshold only decides when to schedule publication.
-        if (std::atomic_load_explicit(&native_baseline_, std::memory_order_acquire) &&
+        if (native_baseline_dispatch_.load(std::memory_order_acquire) &&
             (aot_package_ || allow_published_cold ||
              invocations_[function].load(std::memory_order_relaxed) > native_promotion_threshold)) return true;
         if (invocations_[function].load(std::memory_order_relaxed) <= native_promotion_threshold) return false;
-        if (!std::atomic_load_explicit(&native_baseline_, std::memory_order_acquire))
+        if (!native_baseline_dispatch_.load(std::memory_order_acquire))
             (void)schedule_native_baseline();
-        return static_cast<bool>(std::atomic_load_explicit(&native_baseline_, std::memory_order_acquire));
+        return native_baseline_dispatch_.load(std::memory_order_acquire) != nullptr;
     }
 
     bool promote_optimized_for_invocation(std::uint32_t function) const noexcept {
         if (retired_.load(std::memory_order_acquire) ||
-            !std::atomic_load_explicit(&native_optimized_, std::memory_order_acquire) ||
+            !native_optimized_dispatch_.load(std::memory_order_acquire) ||
             !promotion_enabled_.load(std::memory_order_acquire) ||
             function >= invocation_count_ || !invocations_) return false;
-        // A published trace is the more specific hot-path owner and must
-        // retain attribution and deoptimization semantics over the generic
-        // optimizing version.
-        if (trace_for(function)) return false;
+        // Trace and generic optimizing code are independently retained and
+        // selected by ComponentNativeEntryTier. A published trace must not
+        // hide a still-useful generic optimized version or its feedback.
         return aot_package_ || (jit_published_[function].load(std::memory_order_acquire) &&
             invocations_[function].load(std::memory_order_relaxed) >= optimized_promotion_threshold);
     }
 
     bool jit_candidate(std::uint32_t function) const noexcept {
-        return !retired_.load(std::memory_order_acquire) &&
+        return !aot_package_ && !retired_.load(std::memory_order_acquire) &&
             promotion_enabled_.load(std::memory_order_acquire) && function < invocation_count_ &&
             invocations_ && invocations_[function].load(std::memory_order_relaxed) >= jit_promotion_threshold;
     }
 
     bool promote_jit_for_invocation(std::uint32_t function) const noexcept {
-        return jit_candidate(function) && static_cast<bool>(jit_for(function));
+        return jit_candidate(function) && jit_dispatch(function) != nullptr;
     }
 
     bool promote_trace_for_invocation(std::uint32_t function) const noexcept {
@@ -899,12 +1231,14 @@ public:
             !promotion_enabled_.load(std::memory_order_acquire) ||
             function >= invocation_count_ || !invocations_ ||
             (invocations_[function].load(std::memory_order_relaxed) < trace_promotion_threshold &&
-             (!trace_backedges_ || trace_backedges_[function].load(std::memory_order_relaxed) < trace_backedge_threshold)))
+             (!trace_backedges_ || trace_backedges_[function].load(std::memory_order_relaxed) < trace_backedge_threshold) &&
+             (!trace_async_continuations_ || trace_async_continuations_[function].load(std::memory_order_relaxed) <
+                 trace_async_continuation_threshold)))
             return false;
-        if (!trace_for(function)) {
+        if (!has_trace(function)) {
             (void)schedule_trace(function);
         }
-        return static_cast<bool>(trace_for(function));
+        return has_trace(function);
     }
 };
 

@@ -37,7 +37,9 @@ struct ComponentNativeImageFunction {
 
 struct ComponentNativeImage {
     static constexpr std::uint32_t format_version = 1;
-    static constexpr std::uint32_t current_emitter_version = 4;
+    // Version 6 adds x86-64 checked predecessor-transfer relocation sites;
+    // older serialized images must never be loaded under the new patch ABI.
+    static constexpr std::uint32_t current_emitter_version = 6;
     std::uint32_t emitter_version = current_emitter_version;
     std::vector<ComponentNativeImageFunction> functions;
 };

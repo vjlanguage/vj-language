@@ -237,7 +237,7 @@ public:
             error="linked artifact export catalog exceeds limits";return {};
         }
         std::size_t string_bytes=0;
-        const auto string = [&](std::string& value) {
+        const auto string = [&](auto& value) {
             if (payload_end-cursor<4) return false;
             const auto size=read(bytes,cursor,4);cursor+=4;
             if (size>65536 || size>payload_end-cursor || size>32*1024*1024-string_bytes) return false;

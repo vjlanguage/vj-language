@@ -61,6 +61,7 @@ enum {
     // the sealed cleanup-site identity in `reserved`, the cleanup entry block
     // in `immediate`, and the lexical registration block in `reserved2`.
     VJ_CPP_OPCODE_REGISTER_CLEANUP = 34,
+    VJ_CPP_OPCODE_TASK_CLOSE = 35,
 
     VJ_CPP_CAPTURE_VALUE = 0,
     VJ_CPP_CAPTURE_SHARED_CELL = 1,

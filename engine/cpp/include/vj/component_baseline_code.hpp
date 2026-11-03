@@ -36,6 +36,7 @@ private:
         std::string& error, std::shared_ptr<const ComponentTracePlan> trace = {}) const;
     bool publish_version(std::uint32_t function,
         std::shared_ptr<const Version> version) const noexcept;
+    static const CheckedComponentProgram::FunctionPlan* version_plan(const Version& version) noexcept;
 public:
     std::uint64_t removed_scalar_loads(std::uint32_t function) const noexcept;
     static std::optional<ComponentNativeImage> emit_image(
@@ -45,7 +46,8 @@ public:
         const ComponentNativeImage& image, std::string& error,
         VjCppStartupTraceEventFn trace = nullptr, void* trace_context = nullptr);
     bool run(std::uint32_t function, ComponentNativeFrame& frame,
-        ComponentNativeCursor& cursor, ComponentNativeControl& control, std::string& error) const;
+        ComponentNativeCursor& cursor, ComponentNativeControl& control, std::string& error,
+        ComponentNativeEntryTier tier,const CheckedComponentProgram::FunctionPlan& active_plan) const;
     const auto& program() const noexcept { return program_; }
     std::size_t code_bytes() const noexcept;
 };

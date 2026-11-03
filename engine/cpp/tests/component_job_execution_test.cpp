@@ -11,7 +11,7 @@ void operator delete[](void* p)noexcept{std::free(p);}
 void operator delete(void* p,std::size_t)noexcept{std::free(p);}
 void operator delete[](void* p,std::size_t)noexcept{std::free(p);}
 
-static CheckedTypeNode node(IRTypeKind kind,std::vector<std::uint32_t> children={}){CheckedTypeNode n;n.kind=kind;n.children=std::move(children);return n;}
+static CheckedTypeNode node(IRTypeKind kind,std::vector<std::uint32_t> children={}){CheckedTypeNode n;n.kind=kind;n.children.assign(children.begin(), children.end());return n;}
 int main(){
     std::string error;auto graph=CheckedTypeGraph::admit_owned({node(IR_TYPE_I64),node(IR_TYPE_FUNCTION,{0}),node(IR_TYPE_FUNCTION,{0,0}),node(IR_TYPE_I1)},{1,2,3},error);assert(graph);
     CheckedProgramTables tables;tables.function_signatures_={*graph->identity(1),*graph->identity(2),*graph->identity(1),*graph->identity(1)};tables.function_results_={*graph->identity(0),*graph->identity(0),*graph->identity(0),*graph->identity(0)};

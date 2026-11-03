@@ -38,6 +38,15 @@ def run(binary, root, scenario):
     require(work["runs"] == phases["bind"]["calls"], "Statement execution count mismatch")
     require(work["reprepares"] == 0, "Constant fixture unexpectedly recompiled")
     require(work["vmSteps"] > 0, "Missing statement VM work")
+    shapes = closing.get("statementShapes")
+    require(isinstance(shapes, list) and len(shapes) <= 64, "Missing bounded statement shapes")
+    require(type(closing.get("statementShapesDropped")) is int and closing["statementShapesDropped"] >= 0,
+            "Invalid dropped statement-shape count")
+    for shape in shapes:
+        require(set(shape) == {"hash", "runs", "reprepares", "fullScanSteps", "sorts", "vmSteps"},
+                "Invalid statement-shape fields")
+        require(all(type(value) is int and value >= 0 for value in shape.values()),
+                "Invalid statement-shape counter")
     return result.stdout, phases
 
 

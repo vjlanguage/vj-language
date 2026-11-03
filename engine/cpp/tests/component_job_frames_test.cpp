@@ -1,3 +1,6 @@
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include "vj/component_job_frames.hpp"
 #include <cassert>
 #include <array>
@@ -52,6 +55,9 @@ int main(){
         auto retry=failing.push(layout,error);assert(retry&&failing.depth()==1);assert(failing.pop(*retry,error)&&failing.depth()==0);
     }
     auto first=job.push(layout,error);assert(first&&error.empty());
+    // A fresh value-initialized segment must expose no initialized value or
+    // managed root before the first publication.
+    assert(!job.with_value(*first,0,[](auto){return true;},error));error.clear();
     auto roots=job.root_source();std::vector<VjValue> found;
     assert(materialize_root_sources(&roots,found,error)&&found.empty());
     const std::uint64_t payload[]{7,live->payload};assert(job.publish(*first,0,payload,error));
@@ -121,8 +127,17 @@ int main(){
     assert(job.with_value(*second,0,[](auto words){return words[0]==9;},error));assert(!job.pop(*first,error));assert(!other.pop(*first,error));
     assert(job.publish(*second,0,payload,error));
     assert(job.pop(*second,error));auto reused=job.push(layout,error);assert(reused);
+    // Recycled words contained a managed reference in the previous frame.
+    assert(!job.with_value(*reused,0,[](auto){return true;},error));error.clear();
     assert(!job.publish(*second,0,payload,error));
     found.clear();assert(materialize_root_sources(&roots,found,error)&&found.size()==2);
+    // The recycled frame's transfer marks may contain the prior activation's
+    // marks. A failed duplicate transfer must not publish; a following valid
+    // transfer must reset those marks and publish the expected value.
+    assert(!job.transfer(*reused,*first,duplicate,error));
+    assert(!job.with_value(*reused,0,[](auto){return true;},error));error.clear();
+    assert(job.transfer(*reused,*first,copy,error));
+    assert(job.with_value(*reused,0,[](auto words){return words[0]==9;},error));
     assert(job.with_value(*first,0,[&](auto){std::vector<VjValue> nested;std::string nested_error;assert(!materialize_root_sources(&roots,nested,nested_error));return true;},error));
     bool thread_rejected=false;std::thread thread([&]{thread_rejected=!job.pop(*reused,error);});thread.join();assert(thread_rejected);
     assert(job.pop(*reused,error)&&job.pop(*first,error));found.clear();assert(materialize_root_sources(&roots,found,error)&&found.empty());

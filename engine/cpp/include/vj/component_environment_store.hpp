@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstring>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace vj::engine::cpp {
 
@@ -51,6 +52,8 @@ private:
     std::vector<Slot> cells_;
     std::vector<std::uint32_t> free_;
     std::unordered_map<std::uint64_t, std::unique_ptr<Closure>> closures_;
+    std::vector<std::uint8_t> collection_cell_marked_;
+    std::unordered_set<std::uint64_t> collection_closure_marked_;
     std::vector<std::uint64_t> traversal_;
     const std::thread::id thread_ = std::this_thread::get_id();
     struct Busy { bool& flag; explicit Busy(bool& value) : flag(value) { flag = true; } ~Busy() { flag = false; } };
@@ -317,6 +320,53 @@ public:
             return false;
         }
         return true;
+    }
+    // Authenticate one existing closure against a separately prepared
+    // candidate target. The environment continues to own the closure and
+    // captured cells; this check does not grant cross-generation execution.
+    bool verify_candidate_closure(VjValue value,
+        const std::shared_ptr<const CheckedComponentProgram>& candidate,
+        const std::shared_ptr<const CheckedComponentProgram::FunctionPlan>& target_plan,
+        std::string& error) const {
+        error.clear();
+        if (!enter(error)) return false;
+        if (!candidate || !target_plan || !target_plan->frame || !target_plan->target ||
+            candidate->shapes().get()!=program_->shapes().get()) {
+            error="candidate closure requires the existing value authority and a pinned plan";return false;
+        }
+        const auto* closure=resolve_closure(value,error);
+        if (!closure || closure->site>=program_->closure_sites().size()) {
+            if (error.empty()) error="candidate closure has no original site";
+            return false;
+        }
+        const auto& site=program_->closure_sites()[closure->site];
+        if (!site.target_identity || site.target>=candidate->functions().size() ||
+            !candidate->function_owner(site.target) ||
+            *candidate->function_owner(site.target)!=*site.target_identity ||
+            !candidate->is_current_function_plan(site.target,target_plan.get()) ||
+            target_plan->target->signature()!=site.signature ||
+            target_plan->frame->owner().get()!=program_->shapes().get()) {
+            error="candidate closure target or plan differs from its original authority";return false;
+        }
+        const auto& ranges=target_plan->frame->ranges().values;
+        const auto& layouts=program_->shapes()->layouts();
+        for (const auto& capture:site.captures) {
+            const auto local=std::size_t(target_plan->local_base)+capture.target_local;
+            if (!capture.type_word || capture.type_word-1>=layouts.size() || local>=ranges.size() ||
+                ranges[local].shape!=capture.type_word-1 ||
+                (capture.shared && target_plan->frame->binding_index(static_cast<std::uint32_t>(local))==UINT32_MAX) ||
+                capture.words!=(capture.shared ? 1u : layouts[capture.type_word-1].words) ||
+                capture.offset>closure->words.size() || capture.words>closure->words.size()-capture.offset) {
+                error="candidate closure capture differs from its original layout";return false;
+            }
+            if (capture.shared && !validate_cell(
+                VjValue{VJ_VALUE_HEAP_HANDLE,cell_arena_.id(),closure->words[capture.offset]},
+                capture.type_word,error)) return false;
+        }
+        if (!candidate->is_current_function_plan(site.target,target_plan.get())) {
+            error="candidate closure target plan became stale";return false;
+        }
+        error.clear();return true;
     }
     // Reader cannot collect, reenter, or retain capture views.
     template<class Reader>

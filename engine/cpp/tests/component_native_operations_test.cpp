@@ -32,7 +32,7 @@ struct NativeLease {
 using Operations = ComponentNativeOperations<Payload, NativeLease>;
 
 static CheckedTypeNode node(IRTypeKind kind, std::vector<std::uint32_t> children = {}) {
-    CheckedTypeNode result; result.kind = kind; result.children = std::move(children);
+    CheckedTypeNode result; result.kind = kind; result.children.assign(children.begin(), children.end());
     if (kind == IR_TYPE_STRUCT) result.field_names = {"text", "integer"};
     return result;
 }

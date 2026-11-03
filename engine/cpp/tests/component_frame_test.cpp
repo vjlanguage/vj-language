@@ -9,7 +9,7 @@ using namespace vj::engine::cpp;
 static CheckedTypeNode node(IRTypeKind kind, std::vector<std::uint32_t> children = {}) {
     CheckedTypeNode result;
     result.kind = kind;
-    result.children = std::move(children);
+    result.children.assign(children.begin(), children.end());
     if (kind == IR_TYPE_STRUCT)
         for (std::size_t field = 0; field < result.children.size(); ++field)
             result.field_names.push_back("field" + std::to_string(field));

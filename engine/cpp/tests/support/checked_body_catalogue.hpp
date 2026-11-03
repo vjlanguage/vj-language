@@ -191,6 +191,11 @@ inline void checked_body_catalogues_share_references_and_resource_limits() {
         "d72cff47fc3a88ed5c7c18f620fa515a1862296b83027c987f56dc33fde148b3");
     VJ_TEST_REQUIRE(hex(vj::checked_declaration_identity("a", "bc", 0, 0)) ==
         "962f62f97df9c4f382624704adf493e3b793a404302728514f48e060c946db1c");
+    const std::string canonical_context(64,'a');
+    VJ_TEST_REQUIRE(vj::checked_declaration_identity("/build/pkg/module.vj",canonical_context,7,12)==
+        vj::checked_declaration_identity("/installed/pkg/module.vj",canonical_context,7,12));
+    VJ_TEST_REQUIRE(vj::checked_declaration_identity("/build/pkg/module.vj",canonical_context,7,12)!=
+        vj::checked_declaration_identity("/installed/pkg/module.vj",std::string(64,'b'),7,12));
     std::cout << "checked body catalogue: two-body shared universe, " << wire_controls
               << " malformed wire and " << malformed
               << " malformed shape/resource controls, three declaration-key vectors passed\n";

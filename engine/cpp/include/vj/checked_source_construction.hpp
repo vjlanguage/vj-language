@@ -135,7 +135,8 @@ CheckedSourceProgram::admit_construction_catalog(
             if (!external->execution_admitted() || !external->linked_metadata()) {
                 error="source construction requires admitted external callable authority";return {};
             }
-            catalog->external_functions_=external->linked_metadata()->body_order();
+            catalog->external_functions_.assign(external->linked_metadata()->body_order().begin(),
+                external->linked_metadata()->body_order().end());
             catalog->external_=std::move(external);
         }
         for (const auto& [symbol,row]:catalog->external_placements_) {
@@ -325,7 +326,32 @@ CheckedSourceProgram::admit_construction_catalog(
             if (retained!=rows.end()) {
                 if (retained->owner!=row.owner || retained->dependencies!=row.dependencies ||
                     (!row.initializers.empty() && retained->initializers!=row.initializers)) {
-                    error="source module conflicts with retained provider graph";return {};
+                    const auto graph_module_path=[&](std::uint32_t graph_module) {
+                        if (graph_module>=graph.nodes().size()) return std::string("<out-of-range>");
+                        const auto& target=graph.nodes()[graph_module];
+                        const auto source=std::find_if(product.modules().begin(),product.modules().end(),
+                            [&](const auto& module) {
+                                return target.analyzer ? module.analyzer==target.analyzer
+                                    : module.owner==target.definition_owner;
+                            });
+                        return source==product.modules().end() ? std::string("<unmapped>") : source->canonical_path;
+                    };
+                    error="source module conflicts with retained provider graph: graphNode="+std::to_string(i)+
+                        ",module="+graph_module_path(static_cast<std::uint32_t>(i))+
+                        ",ownerEqual="+(retained->owner==row.owner?std::string("1"):std::string("0"))+
+                        ",dependencies="+std::to_string(row.dependencies.size())+"/"+
+                            std::to_string(retained->dependencies.size())+
+                        ",initializers="+std::to_string(row.initializers.size())+"/"+
+                            std::to_string(retained->initializers.size());
+                    for (const auto& edge:node.imports)
+                        error += ",sourceDependencyPath="+graph_module_path(edge.target);
+                    for (const auto& dependency:row.dependencies)
+                        error += ",sourceDependency="+std::to_string(dependency.identity[0])+":"+
+                            std::to_string(dependency.identity[1]);
+                    for (const auto& dependency:retained->dependencies)
+                        error += ",providerDependency="+std::to_string(dependency.identity[0])+":"+
+                            std::to_string(dependency.identity[1]);
+                    return {};
                 }
                 // An installed source-facing interface can have no locally
                 // lowered initializer. Its authenticated provider retains it.

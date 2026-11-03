@@ -6,11 +6,13 @@
 #include <cstdio>
 #include <thread>
 #include <unwind.h>
-#if defined(__APPLE__)
-#include <pthread.h>
+#if defined(__APPLE__) || defined(__linux__)
 #include <sys/wait.h>
 #include <unistd.h>
 #include <csignal>
+#endif
+#if defined(__APPLE__)
+#include <pthread.h>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #endif
@@ -176,8 +178,56 @@ void allocation_lifetime_and_concurrent_publication() {
     assert(!(info.protection & VM_PROT_WRITE));
 #endif
     if (object != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), object);
+#elif defined(__linux__) && defined(__x86_64__)
+    auto* maps = std::fopen("/proc/self/maps", "r");
+    assert(maps);
+    char line[512];
+    bool executable_without_write = false;
+    while (std::fgets(line, sizeof(line), maps)) {
+        unsigned long begin = 0, end = 0;
+        char permissions[5]{};
+        if (std::sscanf(line, "%lx-%lx %4s", &begin, &end, permissions) == 3 &&
+            first->entries().front() >= begin && first->entries().front() < end) {
+            executable_without_write = permissions[0] == 'r' && permissions[1] == '-' && permissions[2] == 'x';
+            break;
+        }
+    }
+    std::fclose(maps);
+    assert(executable_without_write);
+    const auto child = fork();
+    assert(child >= 0);
+    if (child == 0) {
+        signal(SIGSEGV, SIG_DFL);
+        *reinterpret_cast<volatile unsigned char*>(first->entries().front()) = 0;
+        _exit(1);
+    }
+    int status = 0;
+    assert(waitpid(child, &status, 0) == child);
+    assert(WIFSIGNALED(status) && WTERMSIG(status) == SIGSEGV);
 #endif
 }
+
+#if defined(__linux__) && defined(__x86_64__)
+void serialized_allocations_execute_current_bytes() {
+    std::string error;
+    auto memory = DirectCodeMemory::create(error);
+    assert(memory);
+    auto live = leaf(*memory, 42);
+    for (std::uint64_t value = 0; value < 100; ++value) {
+        asmjit::CodeHolder code;
+        check(code.init(memory->environment()));
+        const auto fn = emit_leaf(code, value);
+        check(code.flatten());
+        check(code.resolve_cross_section_fixups());
+        std::vector<std::uint8_t> bytes(code.code_size());
+        check(code.copy_flattened_data(bytes.data(), bytes.size()));
+        auto allocation = memory->admit_serialized(bytes, std::span(&fn, 1), {}, error);
+        assert(allocation && error.empty());
+        assert(reinterpret_cast<GeneratedEntry>(allocation->entries().front())() == value);
+        assert(reinterpret_cast<GeneratedEntry>(live->entries().front())() == 42);
+    }
+}
+#endif
 
 void ordered_catalog_and_real_unwind() {
     std::string error;
@@ -263,6 +313,9 @@ void reject_incomplete_catalog() {
 
 int main() {
     allocation_lifetime_and_concurrent_publication();
+#if defined(__linux__) && defined(__x86_64__)
+    serialized_allocations_execute_current_bytes();
+#endif
     ordered_catalog_and_real_unwind();
     reject_incomplete_catalog();
     std::puts("Direct code execution, protected mappings, owner lifetime, catalog validation and native unwind passed.");

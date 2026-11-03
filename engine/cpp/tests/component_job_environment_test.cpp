@@ -17,7 +17,7 @@ void operator delete[](void* p)noexcept{std::free(p);}
 void operator delete(void* p,std::size_t)noexcept{std::free(p);}
 void operator delete[](void* p,std::size_t)noexcept{std::free(p);}
 static CheckedTypeNode node(IRTypeKind kind,std::vector<std::uint32_t> children={}){
-    CheckedTypeNode n;n.kind=kind;n.children=std::move(children);
+    CheckedTypeNode n;n.kind=kind;n.children.assign(children.begin(), children.end());
     if(kind==IR_TYPE_STRUCT)n.field_names={"count"};return n;
 }
 static std::shared_ptr<const CheckedComponentProgram> program(bool creation_only=false,bool copied=false,bool two=false,bool invoke=false,bool asynchronous=false,bool scheduled=false){

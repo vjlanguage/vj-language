@@ -252,6 +252,12 @@ static bool type_checker_can_access_private_builtin(const TypeChecker* checker,
         return false;
     }
 #ifdef VJ_CPP_PRODUCT_EXECUTION
+    if (symbol->flags & SYMBOL_FLAG_COMPILER_PRIVATE) {
+        return symbol->name && std::strcmp(symbol->name, "_task_close") == 0 &&
+            symbol->module_path && std::strcmp(symbol->module_path, "std.task") == 0 &&
+            checker->source_path && vj_intrinsic_module_owns_builtin(
+                checker->source_path, symbol->module_path);
+    }
     const auto* contract=vj_compiler_host_contract(static_cast<VJCompilerHostIdentity>(symbol->compiler_host_identity));
     if (contract && contract->publication==VJCompilerHostPublication::SourceIntrinsic) {
         const auto* loader=checker->module_loader;
@@ -6273,6 +6279,11 @@ static bool type_checker_bind_generic_call_type(TypeChecker* checker, Type* para
 
     auto const* param_array = vj::TypeView(param).as_array();
     auto const* arg_array = vj::TypeView(arg).as_array();
+    if (param->kind == TypeKind::TYPE_TASK && arg->kind == TypeKind::TYPE_TASK) {
+        return type_checker_bind_generic_call_type(
+            checker, param->as.task.result_type, arg->as.task.result_type, bindings,
+            binding_count, binding_capacity);
+    }
     if (param_array && arg_array) {
         return type_checker_bind_generic_call_type(
             checker, param_array->element_type, arg_array->element_type, bindings,
@@ -11525,7 +11536,8 @@ bool type_check_stmt(TypeChecker* checker, const ASTStmt* stmt) {
         StatementPublication(TypeChecker* value, const ASTStmt* statement) : checker(value) {
             if (!checker->checked_body_summaries || !checker->current_function_decl) return;
             auto& summary = (*checker->checked_body_summaries)[checker->current_function_decl];
-            if (summary.statement_keys.emplace(statement).second) {
+            const auto statement_index = static_cast<std::uint32_t>(summary.statements.size());
+            if (summary.statement_ids.emplace(statement, statement_index).second) {
                 const auto* parent = checker->checked_statement_stack->empty()
                     ? nullptr : checker->checked_statement_stack->back();
                 const auto ordinal = parent

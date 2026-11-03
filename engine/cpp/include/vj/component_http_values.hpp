@@ -96,6 +96,7 @@ public:
     }
     bool make_request(const HttpRequestValueInput& input,ValueConstruction& output,std::string& error){
         if(!enter(error) || !owns(output,request_.node,error))return false;Busy guard(busy_);
+        auto origin = heap_->allocation_origin_scope(ComponentHeap::AllocationOrigin::HttpInput);
         if(input.multipart_error && !input.multipart_parts.empty()){error="HTTP multipart parts and error are mutually exclusive";return false;}
         try{
             const auto hc=heap_->array_component_count(word(headers_),input.headers.size(),error);if(!hc)return false;

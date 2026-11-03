@@ -22,11 +22,22 @@ use std::time::Instant;
 use std::{fs, io::Write};
 
 static NEXT_ARTIFACT_TEMP: AtomicU64 = AtomicU64::new(0);
+const STARTUP_TRACE_HARD_MAX_BYTES: u64 = 16 * 1024 * 1024;
+const STARTUP_TRACE_HARD_MAX_EVENTS: u64 = 100_000;
+// Keep room for the single truncation record so hitting a budget remains
+// auditable. The reserve is part of the admission contract, not extra output.
+const STARTUP_TRACE_TRUNCATION_RESERVE_BYTES: u64 = 512;
 
 struct StartupTrace {
     file: Option<fs::File>,
     started: Option<Instant>,
     previous: Option<Instant>,
+    max_bytes: u64,
+    max_events: u64,
+    bytes_written: u64,
+    events_written: u64,
+    truncated: bool,
+    truncation_recorded: bool,
 }
 
 impl StartupTrace {
@@ -36,6 +47,12 @@ impl StartupTrace {
                 file: None,
                 started: None,
                 previous: None,
+                max_bytes: STARTUP_TRACE_HARD_MAX_BYTES,
+                max_events: STARTUP_TRACE_HARD_MAX_EVENTS,
+                bytes_written: 0,
+                events_written: 0,
+                truncated: false,
+                truncation_recorded: false,
             };
         };
         let file = fs::OpenOptions::new()
@@ -46,10 +63,24 @@ impl StartupTrace {
             .ok();
         let enabled = file.is_some();
         let now = Instant::now();
+        let bounded_limit = |name: &str, fallback: u64| {
+            std::env::var(name)
+                .ok()
+                .and_then(|value| value.parse::<u64>().ok())
+                .filter(|value| *value > 0)
+                .map(|value| value.min(fallback))
+                .unwrap_or(fallback)
+        };
         Self {
             file,
             started: enabled.then_some(now),
             previous: enabled.then_some(now),
+            max_bytes: bounded_limit("VJ_STARTUP_TRACE_MAX_BYTES", STARTUP_TRACE_HARD_MAX_BYTES),
+            max_events: bounded_limit("VJ_STARTUP_TRACE_MAX_EVENTS", STARTUP_TRACE_HARD_MAX_EVENTS),
+            bytes_written: 0,
+            events_written: 0,
+            truncated: false,
+            truncation_recorded: false,
         }
     }
 
@@ -58,6 +89,9 @@ impl StartupTrace {
     }
 
     fn record(&mut self, phase: &str, details: &str) {
+        if self.truncated {
+            return;
+        }
         let Some(file) = &mut self.file else {
             return;
         };
@@ -67,11 +101,40 @@ impl StartupTrace {
         let elapsed_ms = now.duration_since(started).as_secs_f64() * 1000.0;
         let duration_ms = now.duration_since(previous).as_secs_f64() * 1000.0;
         self.previous = Some(now);
-        let _ = writeln!(
-            file,
-            "{{\"phase\":\"{phase}\",\"elapsed_ms\":{elapsed_ms:.6},\"duration_ms\":{duration_ms:.6}{details}}}"
+        let record = format!(
+            "{{\"phase\":\"{phase}\",\"elapsed_ms\":{elapsed_ms:.6},\"duration_ms\":{duration_ms:.6}{details}}}\n"
         );
-        let _ = file.flush();
+        let size = record.len() as u64;
+        let remaining = self.max_bytes.saturating_sub(self.bytes_written);
+        if self.events_written >= self.max_events
+            || size.saturating_add(STARTUP_TRACE_TRUNCATION_RESERVE_BYTES) > remaining
+        {
+            if !self.truncation_recorded {
+                let marker = format!(
+                    "{{\"schema\":\"vj.startup.v1\",\"phase\":\"trace.truncated\",\"reason\":\"budget\",\"events_written\":{},\"bytes_written\":{},\"max_events\":{},\"max_bytes\":{}}}\n",
+                    self.events_written, self.bytes_written, self.max_events, self.max_bytes
+                );
+                let marker_size = marker.len() as u64;
+                if self.events_written < self.max_events
+                    && marker_size <= self.max_bytes.saturating_sub(self.bytes_written)
+                    && file.write_all(marker.as_bytes()).is_ok()
+                {
+                    self.bytes_written += marker_size;
+                    self.events_written += 1;
+                    self.truncation_recorded = true;
+                    let _ = file.flush();
+                }
+            }
+            self.truncated = true;
+            return;
+        }
+        if file.write_all(record.as_bytes()).is_ok() {
+            self.bytes_written += size;
+            self.events_written += 1;
+            let _ = file.flush();
+        } else {
+            self.truncated = true;
+        }
     }
 }
 
@@ -597,6 +660,53 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn startup_trace_budget_is_hard_and_auditable() {
+        // Startup diagnostics are process-wide output. Prove the owner itself
+        // stops before the configured budget rather than relying on a worker
+        // duration or an external cleanup job.
+        let path = std::env::temp_dir().join(format!(
+            "vj-startup-trace-budget-{}-{}.jsonl",
+            std::process::id(),
+            NEXT_ARTIFACT_TEMP.fetch_add(1, Ordering::Relaxed)
+        ));
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        let now = std::time::Instant::now();
+        let mut trace = StartupTrace {
+            file: Some(file),
+            started: Some(now),
+            previous: Some(now),
+            max_bytes: 2048,
+            max_events: 1000,
+            bytes_written: 0,
+            events_written: 0,
+            truncated: false,
+            truncation_recorded: false,
+        };
+        for index in 0..1000 {
+            trace.record(
+                &format!("long.running.phase.{index}"),
+                ",\"detail\":\"bounded\"",
+            );
+        }
+        drop(trace);
+        let bytes = fs::read(&path).unwrap();
+        assert!(
+            bytes.len() <= 2048,
+            "trace exceeded hard budget: {}",
+            bytes.len()
+        );
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(text.contains("\"phase\":\"trace.truncated\""));
+        assert_eq!(text.matches("trace.truncated").count(), 1);
+        let _ = fs::remove_file(path);
     }
 
     #[test]

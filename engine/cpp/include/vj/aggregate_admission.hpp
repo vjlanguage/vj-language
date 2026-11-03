@@ -21,7 +21,7 @@ template <typename OperandType>
         return false;
     };
     if (!is_aggregate_primitive(instruction.opcode) || instruction.local_slot == 0 ||
-        operation < 1 || operation > (array ? 7 : 5) || instruction.left ||
+        operation < 1 || operation > (array ? 8 : 5) || instruction.left ||
         instruction.right || instruction.target_function || instruction.host_module_index ||
         instruction.host_function_ordinal || instruction.host_result_type_index ||
         !instruction.incoming.empty()) return fail();
@@ -36,15 +36,16 @@ template <typename OperandType>
     const bool copy = operation == 4;
     const bool length = array && operation == 5;
     const bool append = array && operation == 6;
+    const bool extend = array && operation == 8;
     const bool write = operation == 3;
     const auto expected = copy || length ? 1U : write ? 3U : 2U;
     if (arguments.size() != expected || operand_type(arguments[0]) != ScalarType::Handle)
         return fail();
-    if (!copy && !length && !append && operand_type(arguments[1]) != ScalarType::Int)
+    if (!copy && !length && !append && !extend && operand_type(arguments[1]) != ScalarType::Int)
         return fail();
     if (copy) return instruction.result_type == ScalarType::Handle || fail();
     if (length) return instruction.result_type == ScalarType::Int || fail();
-    if (write || append) return instruction.result_type == ScalarType::Handle || fail();
+    if (write || append || extend) return instruction.result_type == ScalarType::Handle || fail();
     return (instruction.result_type != ScalarType::Void &&
         instruction.result_type != ScalarType::Task) || fail();
 }

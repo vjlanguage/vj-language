@@ -1,5 +1,6 @@
 #include "vj/cpp_product_runner.h"
-#include "vj/component_product_session.hpp"
+#include "vj/component_aggregate_executor.hpp"
+#include "vj/component_product_session.hpp" // aggregate admission owns active variant boundaries
 #include "cpp_product_diagnostics.hpp"
 
 #include <exception>

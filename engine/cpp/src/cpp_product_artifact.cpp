@@ -1,5 +1,6 @@
 #include "vj/checked_program_artifact_file.hpp"
 #include "vj/checked_storage_unit_capture.hpp"
+#include "vj/checked_optimized_generation.hpp"
 #include "vj/component_baseline_code.hpp"
 #include "vj/cpp_product_runner.h"
 #include "cpp_product_diagnostics.hpp"
@@ -52,6 +53,20 @@ bool vj_cpp_product_write_artifact(
     if (!component) {
         set_error(error_buffer, error_buffer_size, error); return false;
     }
+    if (aot_package) {
+        // AOT and feedback-driven promotion derive the same checked
+        // generation; only its publication and lifetime differ.
+        auto optimized = CheckedOptimizedGeneration::derive(component, 16 * 1024 * 1024, error);
+        if (!optimized) {
+            set_error(error_buffer, error_buffer_size, error); return false;
+        }
+        auto native_image = ComponentBaselineCode::emit_image(optimized, error);
+        if (!native_image) {
+            set_error(error_buffer, error_buffer_size, error); return false;
+        }
+        return write_component_artifact(*optimized, entry_source_path, executable_path, output_path,
+            error_buffer, error_buffer_size, true, &*native_image);
+    }
     // Capture the original checked owners before any optimization changes
     // instruction placement. The new complete-unit publication owns all data
     // and bodies independently of compiler leaves and their private jobs.
@@ -83,36 +98,12 @@ bool vj_cpp_product_write_artifact(
         set_error(error_buffer, error_buffer_size, error); return false;
     }
     component = std::move(canonical_component);
-    if (aot_package) {
-        // Optimize complete canonical bodies only after the shared publisher
-        // has authenticated their references. Keep the original component
-        // alive until its replacement generation has been admitted.
-        if (!component->materialize_all_bodies_for_artifact(error)) {
-            set_error(error_buffer, error_buffer_size, error); return false;
-        }
-        auto optimized = canonical->republish_optimized(error);
-        if (!optimized) {
-            set_error(error_buffer, error_buffer_size, error); return false;
-        }
-        auto replacement = CheckedComponentProgram::freeze(std::move(optimized), 16 * 1024 * 1024, error);
-        if (!replacement) {
-            set_error(error_buffer, error_buffer_size, error); return false;
-        }
-        component = std::move(replacement);
-    }
     // Ordinary checked packages retain the typed-slot program and promote
     // native code through feedback after launch. Only explicit AOT packages
     // persist a complete native catalog; carrying one in every ordinary
     // artifact would bypass the same cold-start contract as source `run`.
-    if (!aot_package)
-        return write_component_artifact(*component, entry_source_path, executable_path, output_path,
-            error_buffer, error_buffer_size, false, nullptr);
-    auto native_image = ComponentBaselineCode::emit_image(component, error);
-    if (!native_image) {
-        set_error(error_buffer, error_buffer_size, error); return false;
-    }
     return write_component_artifact(*component, entry_source_path, executable_path, output_path,
-        error_buffer, error_buffer_size, aot_package, &*native_image);
+        error_buffer, error_buffer_size, false, nullptr);
 } catch (const std::bad_alloc&) {
     set_error(error_buffer, error_buffer_size, "C++ artifact publication allocation failed"); return false;
 } catch (const std::exception& exception) {

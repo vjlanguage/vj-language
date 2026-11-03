@@ -62,11 +62,24 @@ class CheckedStorageUnitCatalogCodec final {
         const CheckedPackageId& primary,const ExecutionOrder& order,std::string& error,
         const CheckedModuleInitializationGraph* graph=nullptr,const CheckedModuleOwner* root=nullptr) {
         std::unordered_set<CheckedFunctionId,CheckedFunctionIdHash> bodies,initializers;
-        // Every retained unit contributes at least one identity. Reserve that
-        // authenticated lower bound so validation does not repeatedly rehash
-        // while preserving the existing aggregate function limit checks.
-        bodies.reserve(units.size());
-        initializers.reserve(units.size());
+        // Reserve from the authenticated unit cardinalities, not merely the
+        // number of units. Catalogs commonly contain many bodies per unit;
+        // sizing from units leaves the validation boundary rehashing while it
+        // inserts identities. The limits and duplicate checks below remain the
+        // authority; this only changes allocation timing.
+        std::size_t body_count = 0;
+        std::size_t initializer_count = 0;
+        for (const auto& unit:units) {
+            if (!unit || unit->identities().size() > SIZE_MAX - body_count ||
+                unit->tables().initializers_.size() > SIZE_MAX - initializer_count) {
+                error = "complete unit catalog order cardinality overflows";
+                return false;
+            }
+            body_count += unit->identities().size();
+            initializer_count += unit->tables().initializers_.size();
+        }
+        bodies.reserve(body_count);
+        initializers.reserve(initializer_count);
         for (const auto& unit:units) {
             for (const auto& id:unit->identities()) bodies.insert(id);
             for (const auto row:unit->tables().initializers_)

@@ -282,7 +282,10 @@ struct CheckedBodySummary final {
     // for the typed-body publisher; execution lowering must not rediscover
     // statement order by walking the AST again.
     std::vector<const ASTStmt*> statements;
-    std::unordered_set<const ASTStmt*> statement_keys;
+    // Canonical statement identity and dense ordinal are published together
+    // during semantic checking. Typed-body sealing reuses this exact map
+    // instead of allocating a second pointer-to-index table.
+    std::unordered_map<const ASTStmt*, std::uint32_t> statement_ids;
     std::vector<CheckedStatementFact> control_flow;
     std::vector<CheckedStatementStructure> statement_structures;
     std::unordered_set<const ASTStmt*> statement_structure_keys;

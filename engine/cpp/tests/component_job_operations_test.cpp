@@ -90,7 +90,7 @@ static void deferred_body_relocation(){
         no_capture_types, bases, error));
     assert(error=="deferred body relocation has mismatched capture resources");
 }
-static CheckedTypeNode node(IRTypeKind kind,std::vector<std::uint32_t> children={}){CheckedTypeNode n;n.kind=kind;n.children=std::move(children);return n;}
+static CheckedTypeNode node(IRTypeKind kind,std::vector<std::uint32_t> children={}){CheckedTypeNode n;n.kind=kind;n.children.assign(children.begin(), children.end());return n;}
 static std::shared_ptr<const CheckedComponentProgram> string_program(){
     std::string error;const auto identity=VJCompilerHostIdentity::StringHostScalarLength;const auto* contract=vj_compiler_host_contract(identity);assert(contract);
     auto graph=CheckedTypeGraph::admit_owned({node(IR_TYPE_STRING),node(IR_TYPE_I64),node(IR_TYPE_FUNCTION,{1}),node(IR_TYPE_FUNCTION,{1,0})},{2,3},error);assert(graph);

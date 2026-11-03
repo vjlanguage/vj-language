@@ -76,17 +76,57 @@ int main(){
         assert(nested.retained_words()==nested_capacity);
     }
     assert(nested.pop(*parent));
+    // Replacing an undersized retained segment must discard its old capacity
+    // from the ownership total before accounting for the replacement.
+    ComponentJobStorage replacement(64,8);
+    auto replacement_parent=replacement.push(8);assert(replacement_parent);
+    auto replacement_child=replacement.push(12);assert(replacement_child);
+    assert(replacement.pop(*replacement_child));
+    allocation_budget=0;
+    bool replacement_failed=false;
+    try{(void)replacement.push(16);}catch(const std::bad_alloc&){replacement_failed=true;}
+    allocation_budget=-1;
+    assert(replacement_failed && replacement.depth()==1 && replacement.retained_words()==20);
+    replacement_child=replacement.push(16);assert(replacement_child);
+    assert(replacement.retained_words()==24);
+    assert(replacement.pop(*replacement_child));
+    assert(replacement.prepare_nested_segment(32));
+    assert(replacement.retained_words()==56);
+    assert(replacement.pop(*replacement_parent));
+    ComponentJobStorage multiple_replacement(96,8);
+    auto root=multiple_replacement.push(8);assert(root);
+    auto middle=multiple_replacement.push(12);assert(middle);
+    auto leaf=multiple_replacement.push(20);assert(leaf);
+    assert(multiple_replacement.pop(*leaf) && multiple_replacement.pop(*middle));
+    middle=multiple_replacement.push(16);assert(middle);
+    assert(multiple_replacement.retained_words()==24);
+    assert(multiple_replacement.pop(*middle) && multiple_replacement.pop(*root));
     ComponentJobStorage overflow(64,8);
     auto overflow_parent=overflow.push(8);assert(overflow_parent);
     const auto overflow_capacity=overflow.retained_words();
     for(int i=0;i<128;++i){
+        if(i>0)allocation_budget=0;
         overflow.with_words(*overflow_parent,[&](auto){
             auto child=overflow.push_overflow(8);assert(child);
-            assert(overflow.retained_words()==overflow_capacity+8);
+            assert(overflow.retained_words()==overflow_capacity+8); // one retained overflow segment is reused
             assert(overflow.pop_admitted(*child));
         });
-        assert(overflow.retained_words()==overflow_capacity);
+        allocation_budget=-1;
+        assert(overflow.retained_words()==overflow_capacity+8);
     }
+    allocation_budget=0;
+    bool overflow_replacement_failed=false;
+    try{
+        overflow.with_words(*overflow_parent,[&](auto){(void)overflow.push_overflow(12);});
+    }catch(const std::bad_alloc&){overflow_replacement_failed=true;}
+    allocation_budget=-1;
+    assert(overflow_replacement_failed && overflow.depth()==1 && overflow.retained_words()==overflow_capacity+8);
+    overflow.with_words(*overflow_parent,[&](auto){
+        auto larger=overflow.push_overflow(12);assert(larger);
+        assert(overflow.retained_words()==overflow_capacity+12); // replace the unused smaller depth slot
+        assert(overflow.pop_admitted(*larger));
+    });
+    assert(overflow.retained_words()==overflow_capacity+12);
     assert(overflow.pop(*overflow_parent));
     ComponentJobStorage zero_overflow(16,8);
     auto zero_parent=zero_overflow.push(0);assert(zero_parent);
@@ -94,7 +134,7 @@ int main(){
         auto child=zero_overflow.push_overflow(8);assert(child);
         assert(zero_overflow.pop_admitted(*child));
     });
-    assert(zero_overflow.retained_words()==8);
+    assert(zero_overflow.retained_words()==16); // the empty parent and reusable child slot remain owned
     zero_overflow.with_words(*zero_parent,[](auto words){assert(words.empty());});
     assert(zero_overflow.pop(*zero_parent));
     auto zero=stack.push(0);assert(zero);stack.with_words(*zero,[](auto words){assert(words.empty());});assert(stack.pop(*zero));

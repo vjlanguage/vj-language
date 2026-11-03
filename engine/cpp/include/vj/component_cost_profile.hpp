@@ -1,5 +1,8 @@
 #pragma once
 
+#include "vj/component_native_invocation.hpp"
+#include "vj/component_request_tier_ledger.hpp"
+#include "vj/component_candidate_allocator.hpp"
 #include <array>
 #include <algorithm>
 #include <span>
@@ -27,18 +30,35 @@ namespace vj::engine::cpp {
 // Optional diagnostic accounting; enabling it excludes performance scores.
 class ComponentCostProfile final {
 public:
+    using RequestTierLedger = ComponentRequestTierLedger<256>;
     enum class Phase : unsigned { Dispatch, NativePrepare, Native, Scalar, Call, Return, RecordRead, RecordBuild, RecordUpdate,
         ArrayRead, ArrayBuild, ArrayUpdate, ArrayLength, Tagged, Aggregate, Literal,
         JsonParse, JsonStringify, StringHost, OtherHost, Capture, Global, Await, Collection,
-        HttpInput, HttpOutput, Boundary, Database, Filesystem, Crypto, Count };
+        HttpInput, HttpOutput, Boundary, Database, Filesystem, Crypto, Scheduler, FrameExecution, BoundaryAdmission, FrameStorageExecution, NativeFrameExecution, CheckedLoopExecution,
+        NativeKernel, NativeHost, NativeCall, Count };
     enum class RootedNativeTier : unsigned { Baseline, Jit, Optimized };
     using Clock=std::uint64_t(*)();
     struct Counter{std::uint64_t calls=0,cpu_ns=0,sampled_calls=0,sampled_inclusive_cpu_ns=0;};
     class Scope;
     class FunctionTurn;
 private:
+    RequestTierLedger request_tiers_;
     std::array<Counter,static_cast<unsigned>(Phase::Count)> counters_{};
+    // Diagnostic-only owner attribution for the native call boundary.  The
+    // aggregate NativeCall phase is inclusive and cannot identify which
+    // checked function is responsible for a p95 tail.  Keep this separate
+    // from performance scoring and from the execution contract.
+    std::vector<Counter> native_call_by_function_;
+    // CPU charged to the machine body entered by a native direct call.  This
+    // is intentionally separate from native_call_by_function_: the latter is
+    // owned by the caller and includes admission/frame transfer work.
+    std::vector<Counter> native_call_child_by_function_;
     std::array<std::uint64_t,256> host_calls_{};
+    // Direct inline host effects need their own timing owner: unlike a
+    // scheduler boundary, they complete inside the authenticated frame turn.
+    // The final slot records a completed indirect host effect whose resolved
+    // identity is intentionally not available at this caller boundary.
+    std::array<Counter,257> inline_host_effects_{};
     std::array<std::uint64_t,4> boundary_actions_{};
     std::array<std::uint64_t,4> boundary_steps_{};
     std::array<std::uint64_t,4> boundary_max_steps_{};
@@ -46,6 +66,15 @@ private:
     std::array<std::uint64_t,3> rooted_native_entry_attempts_{};
     std::uint64_t native_trace_attempts_=0;
     std::uint64_t native_trace_completed_instructions_=0;
+    std::uint64_t native_trace_exits_=0;
+    // Trace exits retain the machine-level exit reason so a published trace
+    // can be distinguished from a budget yield, host handoff, or checked
+    // recovery without inferring it from aggregate counters.
+    std::array<std::uint64_t,8> native_trace_exit_reasons_{};
+    // These are malformed producer signals, never repaired into synthetic
+    // attempts. A valid tier stream must keep both counters at zero.
+    std::uint64_t native_trace_orphan_exits_=0;
+    std::uint64_t native_trace_orphan_completions_=0;
     std::uint64_t native_instructions_=0;
     // Per-function native attribution keeps the diagnostic aligned with the
     // tier owner. A global native-entry count cannot distinguish a hot
@@ -53,8 +82,18 @@ private:
     std::array<std::uint64_t,16384> native_runs_by_function_{};
     std::array<std::uint64_t,16384> native_instructions_by_function_{};
     std::uint64_t native_handoffs_=0;
+    // A deoptimization is counted only when a published native activation
+    // crosses back to the authenticated checked cursor.  Ordinary native
+    // handoffs and eligibility misses remain separate counters.
+    std::uint64_t deoptimizations_=0;
     std::uint64_t checked_instructions_=0;
+    // A checked attempt is one scheduler quantum that actually executes at
+    // least one checked instruction. Keep it separate from instruction work:
+    // a quantum can yield, call a host, or deopt without making those events
+    // look like additional instructions.
+    std::uint64_t checked_attempts_=0;
     std::array<std::uint64_t,16384> checked_instructions_by_function_{};
+    std::array<std::uint64_t,16384> checked_attempts_by_function_{};
     std::uint64_t native_host_calls_=0;
     std::uint64_t native_host_handoffs_=0;
     std::uint64_t native_host_completions_=0;
@@ -83,13 +122,67 @@ private:
     std::uint64_t native_parameter_direct_copies_=0;
     std::uint64_t native_parameter_validated_copies_=0;
     std::uint64_t native_parameter_owner_copies_=0;
+    std::uint64_t native_parameter_borrowed_slots_=0;
+    // Counts borrowed parameter values that enter the precomputed leaf-map
+    // validator, including attempts later rejected and sent to copy fallback.
+    std::uint64_t native_parameter_borrowed_leaf_map_values_=0;
+    std::uint64_t native_parameter_reference_validations_=0;
+    std::uint64_t native_parameter_reference_leaves_=0;
+    std::uint64_t native_parameter_copied_words_=0;
+    // One primary reason for each authenticated transfer that could not use
+    // the direct scalar path. This is diagnostic-only; it never changes
+    // admission or fallback behavior. A reason-16 reference shape is not a
+    // checked fallback by itself: the authenticated owner-copy path may
+    // complete the same transfer immediately afterward.
+    // Reasons 0-17 are part of the authenticated transfer diagnostic schema.
+    // Keep one slot per published reason so newly classified rejects are not
+    // silently discarded before they reach evidence.
+    std::array<std::uint64_t,18> native_parameter_transfer_rejects_{};
     // CPU attribution for the authenticated native call boundary. These are
     // diagnostic-only counters and are intentionally kept outside phase
     // scoring so nested calls cannot hide the transfer cost.
     std::uint64_t native_parameter_transfer_cpu_ns_=0;
+    std::uint64_t native_parameter_preflight_cpu_ns_=0;
+    std::uint64_t native_parameter_admission_cpu_ns_=0;
+    std::uint64_t native_parameter_storage_boundary_cpu_ns_=0;
+    std::uint64_t native_parameter_checked_fallback_cpu_ns_=0;
+    std::uint64_t native_parameter_owner_setup_cpu_ns_=0;
+    std::uint64_t native_parameter_initialized_check_cpu_ns_=0;
+    std::uint64_t native_parameter_validation_cpu_ns_=0;
+    std::uint64_t native_parameter_staging_cpu_ns_=0;
+    std::uint64_t native_parameter_publication_cpu_ns_=0;
+    // Diagnostic-only split of the managed direct-call boundary. These
+    // counters identify whether residual transfer cost belongs to child-frame
+    // setup or parent/Incoming publication; they never affect admission.
+    std::uint64_t native_call_frame_setup_cpu_ns_=0;
+    std::uint64_t native_call_frame_traversal_cpu_ns_=0;
+    std::uint64_t native_call_frame_storage_push_cpu_ns_=0;
+    std::uint64_t native_call_frame_record_cpu_ns_=0;
+    std::uint64_t native_call_storage_push_attempts_=0;
+    std::uint64_t native_call_storage_push_reuses_=0;
+    std::uint64_t native_call_storage_push_segment_growths_=0;
+    std::uint64_t native_call_storage_push_record_growths_=0;
+    std::uint64_t native_call_storage_push_overflows_=0;
+    std::uint64_t native_call_storage_push_rejections_=0;
+    std::uint64_t native_call_publication_cpu_ns_=0;
+    std::uint64_t native_call_capture_publication_cpu_ns_=0;
+    std::uint64_t native_call_identity_publication_cpu_ns_=0;
+    std::uint64_t native_call_parent_publication_cpu_ns_=0;
+    // Profile-only logarithmic distribution for authenticated argument
+    // transfer latency.  Aggregate CPU alone cannot identify p95 tails;
+    // buckets keep bounded memory and never participate in runtime admission.
+    std::array<std::uint64_t,64> native_parameter_transfer_latency_buckets_{};
     std::uint64_t native_linear_execution_cpu_ns_=0;
     std::uint64_t native_managed_frame_activations_=0;
     std::array<std::uint64_t,16384> native_managed_frame_targets_{};
+    // Keep borrowed machine exits distinct from rooted native entries: a
+    // deeper managed activation is not the same as a yield or checked handoff.
+    std::array<std::uint64_t,8192> native_machine_exit_targets_{};
+    std::array<std::uint64_t,16> native_machine_handoff_reasons_{};
+    std::array<std::uint64_t,256> native_machine_exit_opcodes_{};
+    std::array<std::uint64_t,32768> native_machine_handoff_kinds_{};
+    std::array<std::uint64_t,4096> native_machine_handoff_paths_{};
+    std::array<std::uint64_t,2048> native_machine_helper_entries_{};
     // Why a synchronous direct call reached the managed child-frame boundary:
     // 1 missing native eligibility cache, 2 rejected eligibility, 3 scalar
     // leaf unavailable, 4 linear executor unavailable.
@@ -125,6 +218,12 @@ private:
     Scope* current_=nullptr;
     FunctionTurn* turn_=nullptr;
     std::span<const std::string> names_;
+    std::vector<std::string> owned_names_;
+    // Immutable checked-source offsets copied at bind time. These are
+    // diagnostic provenance only; executable identity and dispatch remain
+    // keyed by the existing checked function index.
+    std::vector<std::uint64_t> source_offsets_;
+    std::vector<std::string> source_paths_;
     std::uint32_t entry_function_=UINT32_MAX;
     struct TierCounters {
         std::array<std::uint64_t,3> attempts{}, instructions{}, borrowed_attempts{}, borrowed_instructions{};
@@ -133,6 +232,11 @@ private:
     std::vector<TierCounters> function_tiers_;
     std::vector<Counter> functions_;
     std::vector<std::uint64_t> segments_;
+    // Flat/self CPU attributed by the timed phase-scope tree. Unlike the
+    // scheduler-turn counter above, this charges each elapsed interval to the
+    // innermost authenticated function owner and subtracts nested scopes.
+    // It is diagnostic only and never participates in execution decisions.
+    std::vector<std::uint64_t> function_exclusive_cpu_ns_;
     std::vector<std::array<std::uint64_t,4>> boundary_functions_;
     std::uint64_t clock_calibration_ns_=0;
     bool bound_=false;
@@ -176,7 +280,7 @@ private:
     static constexpr bool timed(Phase phase) noexcept {
             return phase==Phase::Dispatch || phase==Phase::NativePrepare || phase==Phase::Native || phase==Phase::Call || phase==Phase::JsonParse || phase==Phase::JsonStringify ||
             phase==Phase::OtherHost || phase==Phase::Await || phase==Phase::Boundary || phase==Phase::Collection || phase==Phase::HttpInput || phase==Phase::HttpOutput ||
-            phase==Phase::Database || phase==Phase::Filesystem || phase==Phase::Crypto;
+            phase==Phase::Database || phase==Phase::Filesystem || phase==Phase::Crypto || phase==Phase::Scheduler || phase==Phase::FrameExecution || phase==Phase::BoundaryAdmission || phase==Phase::FrameStorageExecution || phase==Phase::NativeFrameExecution || phase==Phase::CheckedLoopExecution || phase==Phase::NativeKernel || phase==Phase::NativeHost || phase==Phase::NativeCall;
     }
     std::uint64_t read(){
         if(counter_only_)return 0;
@@ -249,11 +353,14 @@ public:
         if(function<native_runs_by_function_.size()) add(native_runs_by_function_[function],1);
     }
     void record_rooted_native_entry(RootedNativeTier catalog,std::uint32_t function=UINT32_MAX) noexcept {
+        // An outermost native budget segment owns its complete delta. This
+        // includes an independent machine callee entered by a checked caller.
         add(rooted_native_entry_attempts_[static_cast<unsigned>(catalog)], 1);
         if(function<function_tiers_.size()) add(function_tiers_[function].attempts[static_cast<unsigned>(catalog)],1);
     }
     void record_rooted_native_instructions(RootedNativeTier catalog,std::uint64_t count,std::uint32_t function) noexcept {
         if(function<function_tiers_.size()) add(function_tiers_[function].instructions[static_cast<unsigned>(catalog)],count);
+        if(request_tiers_.active()) request_tiers_.record(function,static_cast<unsigned>(catalog),count);
     }
     // Inline machine segments on owned child frames share the rooted caller's
     // charged budget. These diagnostic views overlap; never add them to totals.
@@ -262,15 +369,37 @@ public:
     }
     void record_borrowed_native_instructions(RootedNativeTier catalog,std::uint64_t count,std::uint32_t function) noexcept {
         if(function<function_tiers_.size()) add(function_tiers_[function].borrowed_instructions[static_cast<unsigned>(catalog)],count);
+        if(request_tiers_.active()) request_tiers_.record(function,static_cast<unsigned>(catalog),count,true);
     }
+    RequestTierLedger& request_tier_ledger() noexcept { return request_tiers_; }
     void record_native_trace_attempt(std::uint32_t function) noexcept {
         add(native_trace_attempts_,1);
         if(function<function_tiers_.size()) add(function_tiers_[function].trace_attempts,1);
     }
-    void record_native_trace_exit(std::uint32_t function) noexcept {
+    void record_native_trace_exit(std::uint32_t function,
+                                  ComponentNativeExit exit = ComponentNativeExit::InvalidCursor) noexcept {
+        // A trace exit never creates an attempt. Attempts are entry events;
+        // repairing a missing entry here would make malformed diagnostics
+        // look valid and hide producer ordering bugs.
+        if (function<function_tiers_.size()) {
+            auto& tiers = function_tiers_[function];
+            if (tiers.trace_attempts <= tiers.trace_exits) add(native_trace_orphan_exits_,1);
+        } else if (native_trace_attempts_ <= native_trace_exits_) {
+            add(native_trace_orphan_exits_,1);
+        }
+        add(native_trace_exits_,1);
+        const auto reason = static_cast<unsigned>(exit);
+        if (reason < native_trace_exit_reasons_.size()) add(native_trace_exit_reasons_[reason], 1);
         if(function<function_tiers_.size()) add(function_tiers_[function].trace_exits,1);
     }
     void record_native_trace_completion(std::uint64_t count,std::uint32_t function=UINT32_MAX) noexcept {
+        // Completion is not an entry event. Keep it observable, but mark a
+        // completion without a matching attempt as malformed instead of
+        // estimating an attempt from the work count.
+        if (count!=0 && ((function<function_tiers_.size() &&
+                          function_tiers_[function].trace_attempts==0) ||
+                         (function>=function_tiers_.size() && native_trace_attempts_==0)))
+            add(native_trace_orphan_completions_,1);
         add(native_trace_completed_instructions_,count);
         if(function<function_tiers_.size()) {
             add(function_tiers_[function].trace_instructions,count);
@@ -281,10 +410,16 @@ public:
         if(function<native_instructions_by_function_.size()) add(native_instructions_by_function_[function],count);
     }
     void record_native_handoff() noexcept { add(native_handoffs_, 1); }
+    void record_deoptimization() noexcept { add(deoptimizations_, 1); }
     void record_checked_instruction(std::uint32_t function=UINT32_MAX) noexcept {
         add(checked_instructions_, 1);
         if(function<checked_instructions_by_function_.size())
             add(checked_instructions_by_function_[function], 1);
+    }
+    void record_checked_attempt(std::uint32_t function=UINT32_MAX) noexcept {
+        add(checked_attempts_, 1);
+        if(function<checked_attempts_by_function_.size())
+            add(checked_attempts_by_function_[function], 1);
     }
     void record_checked_opcode(std::uint32_t opcode) noexcept {
         if(opcode<checked_instruction_opcodes_.size())
@@ -294,6 +429,15 @@ public:
     void record_native_host_handoff() noexcept { add(native_host_handoffs_, 1); }
     void record_native_host_completion() noexcept { add(native_host_completions_, 1); }
     void record_native_direct_call() noexcept { add(native_direct_calls_, 1); }
+    void record_native_call_child(std::uint32_t function,std::uint64_t cpu_ns) noexcept {
+        if(function>=native_call_child_by_function_.size())return;
+        auto& counter=native_call_child_by_function_[function];
+        add(counter.calls,1);
+        // A sampled profile must not mix an exact child interval with sampled
+        // phase/function fields. Retain the exact invocation count, but leave
+        // CPU unpublished just like other non-sampled timing owners.
+        if(!sample_period_)add(counter.cpu_ns,cpu_ns);
+    }
     void record_native_direct_completion(std::uint32_t target=UINT32_MAX) noexcept {
         add(native_direct_completions_, 1);
         if(target<native_direct_completion_targets_.size())
@@ -321,14 +465,78 @@ public:
     void record_async_scheduler_target(std::uint32_t function) noexcept { if(function<async_scheduler_targets_.size())add(async_scheduler_targets_[function],1); }
     void record_native_scalar_leaf_completion() noexcept { add(native_scalar_leaf_completions_, 1); }
     void record_native_machine_call_completion() noexcept { add(native_machine_call_completions_, 1); }
+    void record_native_machine_exit(std::uint32_t function, std::uint32_t exit,
+        std::uint32_t reason, std::uint32_t opcode) noexcept {
+        if (function < 1024 && exit < 8) add(native_machine_exit_targets_[function * 8 + exit], 1);
+        if (exit == 0 && reason < native_machine_handoff_reasons_.size())
+            add(native_machine_handoff_reasons_[reason], 1);
+        if (opcode < native_machine_exit_opcodes_.size()) add(native_machine_exit_opcodes_[opcode], 1);
+    }
+    void record_native_machine_handoff_kind(std::uint32_t function, std::uint32_t kind) noexcept {
+        if (function < 1024 && kind < 32) add(native_machine_handoff_kinds_[function * 32 + kind], 1);
+    }
+    void record_native_machine_handoff_path(std::uint32_t function, std::uint32_t reason) noexcept {
+        if (function < 1024 && reason < 4) add(native_machine_handoff_paths_[function * 4 + reason], 1);
+    }
+    void record_native_machine_helper_entry(std::uint32_t function, bool host) noexcept {
+        if (function < 1024) add(native_machine_helper_entries_[function * 2 + static_cast<unsigned>(host)], 1);
+    }
     void record_native_linear_frame_completion() noexcept { add(native_linear_frame_completions_, 1); }
     void record_native_linear_body_completion() noexcept { add(native_linear_body_completions_, 1); record_native_linear_frame_completion(); }
     void record_native_linear_managed_frame_completion() noexcept { add(native_linear_managed_frame_completions_, 1); record_native_linear_frame_completion(); }
     void record_native_parameter_direct_copy() noexcept { add(native_parameter_direct_copies_, 1); }
     void record_native_parameter_validated_copy() noexcept { add(native_parameter_validated_copies_, 1); }
     void record_native_parameter_owner_copy() noexcept { add(native_parameter_owner_copies_, 1); }
+    void record_native_parameter_borrowed_slots(std::size_t slots) noexcept {
+        add(native_parameter_borrowed_slots_, slots);
+    }
+    void record_native_parameter_borrowed_leaf_map_value() noexcept {
+        add(native_parameter_borrowed_leaf_map_values_, 1);
+    }
+    void record_native_parameter_reference_validation() noexcept { add(native_parameter_reference_validations_, 1); }
+    void record_native_parameter_reference_leaf() noexcept { add(native_parameter_reference_leaves_, 1); }
+    void record_native_parameter_copied_words(std::size_t words) noexcept { add(native_parameter_copied_words_, words); }
+    void record_native_parameter_transfer_reject(std::uint32_t reason) noexcept {
+        if (reason < native_parameter_transfer_rejects_.size())
+            add(native_parameter_transfer_rejects_[reason], 1);
+    }
     std::uint64_t diagnostic_clock() { return enabled() ? read() : 0; }
-    void record_native_parameter_transfer_cpu(std::uint64_t value) noexcept { add(native_parameter_transfer_cpu_ns_, value); }
+    void record_native_parameter_transfer_cpu(std::uint64_t value) noexcept {
+        add(native_parameter_transfer_cpu_ns_, value);
+        unsigned bucket=0;
+        auto scaled=value;
+        while (scaled>1 && bucket+1<native_parameter_transfer_latency_buckets_.size()) {
+            scaled >>= 1;
+            ++bucket;
+        }
+        add(native_parameter_transfer_latency_buckets_[bucket],1);
+    }
+    void record_native_parameter_preflight_cpu(std::uint64_t value) noexcept { add(native_parameter_preflight_cpu_ns_, value); }
+    void record_native_parameter_admission_cpu(std::uint64_t value) noexcept { add(native_parameter_admission_cpu_ns_, value); }
+    void record_native_parameter_storage_boundary_cpu(std::uint64_t value) noexcept { add(native_parameter_storage_boundary_cpu_ns_, value); }
+    void record_native_parameter_checked_fallback_cpu(std::uint64_t value) noexcept { add(native_parameter_checked_fallback_cpu_ns_, value); }
+    void record_native_parameter_owner_setup_cpu(std::uint64_t value) noexcept { add(native_parameter_owner_setup_cpu_ns_, value); }
+    void record_native_parameter_initialized_check_cpu(std::uint64_t value) noexcept { add(native_parameter_initialized_check_cpu_ns_, value); }
+    void record_native_parameter_validation_cpu(std::uint64_t value) noexcept { add(native_parameter_validation_cpu_ns_, value); }
+    void record_native_parameter_staging_cpu(std::uint64_t value) noexcept { add(native_parameter_staging_cpu_ns_, value); }
+    void record_native_parameter_publication_cpu(std::uint64_t value) noexcept { add(native_parameter_publication_cpu_ns_, value); }
+    void record_native_call_frame_setup_cpu(std::uint64_t value) noexcept { add(native_call_frame_setup_cpu_ns_, value); }
+    void record_native_call_frame_traversal_cpu(std::uint64_t value) noexcept { add(native_call_frame_traversal_cpu_ns_, value); }
+    void record_native_call_frame_storage_push_cpu(std::uint64_t value) noexcept { add(native_call_frame_storage_push_cpu_ns_, value); }
+    void record_native_call_frame_record_cpu(std::uint64_t value) noexcept { add(native_call_frame_record_cpu_ns_, value); }
+    void record_native_call_storage_push(bool overflow,bool rejected,bool segment_growth,bool record_growth) noexcept {
+        add(native_call_storage_push_attempts_,1);
+        if(overflow)add(native_call_storage_push_overflows_,1);
+        if(rejected)add(native_call_storage_push_rejections_,1);
+        if(segment_growth)add(native_call_storage_push_segment_growths_,1);
+        if(record_growth)add(native_call_storage_push_record_growths_,1);
+        if(!overflow && !rejected && !segment_growth && !record_growth)
+            add(native_call_storage_push_reuses_,1);
+    }
+    void record_native_call_publication_cpu(std::uint64_t value) noexcept { add(native_call_publication_cpu_ns_, value); }
+    void record_native_call_capture_publication_cpu(std::uint64_t value) noexcept { add(native_call_capture_publication_cpu_ns_, value); }
+    void record_native_call_identity_publication_cpu(std::uint64_t value) noexcept { add(native_call_identity_publication_cpu_ns_, value); }
+    void record_native_call_parent_publication_cpu(std::uint64_t value) noexcept { add(native_call_parent_publication_cpu_ns_, value); }
     void record_native_linear_execution_cpu(std::uint64_t value) noexcept { add(native_linear_execution_cpu_ns_, value); }
     void record_native_managed_frame_activation(std::uint32_t function) noexcept {
         add(native_managed_frame_activations_, 1);
@@ -404,15 +612,47 @@ public:
         }
     }
     std::uint64_t clock_reads() const noexcept{return reads_;}
-    void bind(std::span<const std::string> names,std::uint32_t entry_function=UINT32_MAX){
+    template<class String>
+    void bind_impl(std::span<const String> names,std::uint32_t entry_function,
+              std::span<const std::uint64_t> source_offsets,
+              std::span<const String> source_paths){
         if(!enabled())return;
         if(current_ || turn_ || live_scopes_ || reads_ || bound_ || thread_!=std::this_thread::get_id())throw std::logic_error("component CPU function binding requires its unused owner");
         std::vector<Counter> functions(names.size());
         std::vector<std::uint64_t> segments(names.size());
+        std::vector<std::uint64_t> exclusive_cpu(names.size());
         std::vector<TierCounters> tiers(names.size());
         std::vector<std::array<std::uint64_t,4>> boundaries(names.size());
-        functions_=std::move(functions);segments_=std::move(segments);boundary_functions_=std::move(boundaries);names_=names;
-        function_tiers_=std::move(tiers);entry_function_=entry_function;bound_=true;
+        std::vector<std::string> owned_names;
+        owned_names.reserve(names.size());
+        for(const auto& name:names) owned_names.emplace_back(name.data(),name.size());
+        functions_=std::move(functions);segments_=std::move(segments);
+        function_exclusive_cpu_ns_=std::move(exclusive_cpu);
+        boundary_functions_=std::move(boundaries);owned_names_=std::move(owned_names);names_=owned_names_;
+        source_offsets_.assign(source_offsets.begin(),source_offsets.end());
+        source_paths_.clear();source_paths_.reserve(source_paths.size());
+        for(const auto& path:source_paths) source_paths_.emplace_back(path.data(),path.size());
+        if(!source_offsets_.empty() && source_offsets_.size()!=names.size())
+            throw std::invalid_argument("component CPU profile source provenance size mismatch");
+        if(!source_paths_.empty() && source_paths_.size()!=names.size())
+            throw std::invalid_argument("component CPU profile source module provenance size mismatch");
+        function_tiers_=std::move(tiers);
+        native_call_by_function_.assign(names.size(),Counter{});
+        native_call_child_by_function_.assign(names.size(),Counter{});
+        entry_function_=entry_function;bound_=true;
+    }
+    void bind(std::span<const std::string> names,std::uint32_t entry_function=UINT32_MAX,
+              std::span<const std::uint64_t> source_offsets={},
+              std::span<const std::string> source_paths={}){
+        bind_impl(names,entry_function,source_offsets,source_paths);
+    }
+    void bind(std::span<const ComponentCandidateString> names,std::uint32_t entry_function=UINT32_MAX,
+              std::span<const std::uint64_t> source_offsets={},
+              std::span<const ComponentCandidateString> source_paths={}){
+        bind_impl(names,entry_function,source_offsets,source_paths);
+    }
+    void bind(std::initializer_list<std::string> names){
+        bind(std::span<const std::string>{names.begin(),names.size()});
     }
     // One capability per runnable job turn; no interval crosses a wait or job switch.
     class FunctionTurn final {
@@ -455,6 +695,7 @@ public:
         Scope* parent_=nullptr;
         Phase phase_;
         unsigned function_;
+        unsigned attributed_function_=UINT32_MAX;
         bool timed_=false;
         std::uint64_t start_=0,children_=0;
     public:
@@ -464,7 +705,12 @@ public:
             if(function!=UINT32_MAX && function>=owner->functions_.size())std::terminate();
             if(owner->thread_!=std::this_thread::get_id())std::terminate();
             owner_=owner;timed_=owner_->counter_only_ ? false : (owner_->sample_period_ ? owner_->select_sample(phase) : timed(phase));
-            if(timed_){start_=owner_->read();parent_=owner_->current_;owner_->current_=this;}
+            if(timed_){
+                start_=owner_->read();parent_=owner_->current_;
+                attributed_function_=function_!=UINT32_MAX ? function_ :
+                    (parent_ ? parent_->attributed_function_ : UINT32_MAX);
+                owner_->current_=this;
+            }
             add(owner_->live_scopes_,1);
         }
         Scope(const Scope&)=delete;
@@ -474,14 +720,80 @@ public:
             if(owner_->thread_!=std::this_thread::get_id() || !owner_->live_scopes_ || owner_->closed_)std::terminate();
             --owner_->live_scopes_;
             auto& result=owner_->counters_[static_cast<unsigned>(phase_)];add(result.calls,1);
-            if(function_!=UINT32_MAX)add(owner_->functions_[function_].calls,1);
+            Counter* function_native_call=nullptr;
+            if(function_!=UINT32_MAX){
+                add(owner_->functions_[function_].calls,1);
+                if(phase_==Phase::NativeCall && function_<owner_->native_call_by_function_.size()){
+                    function_native_call=&owner_->native_call_by_function_[function_];
+                    add(function_native_call->calls,1);
+                }
+            }
             if(!timed_)return;
             if(owner_->current_!=this)std::terminate();
             const auto end=owner_->read();if(end<start_ || end-start_<children_)std::terminate();
             const auto elapsed=end-start_;
-            if(owner_->sample_period_){add(result.sampled_calls,1);add(result.sampled_inclusive_cpu_ns,elapsed);}
-            else add(result.cpu_ns,elapsed-children_);
+            if(owner_->sample_period_){
+                add(result.sampled_calls,1);add(result.sampled_inclusive_cpu_ns,elapsed);
+                if(function_native_call){
+                    add(function_native_call->sampled_calls,1);
+                    add(function_native_call->sampled_inclusive_cpu_ns,elapsed);
+                }
+            } else {
+                const auto exclusive=elapsed-children_;
+                add(result.cpu_ns,exclusive);
+                if(function_native_call)add(function_native_call->cpu_ns,exclusive);
+                if(attributed_function_!=UINT32_MAX)
+                    add(owner_->function_exclusive_cpu_ns_[attributed_function_],exclusive);
+            }
             if(parent_)add(parent_->children_,elapsed);owner_->current_=parent_;
+        }
+    };
+    class InlineHostEffect final {
+        ComponentCostProfile* owner_=nullptr;
+        unsigned identity_=256;
+        Phase phase_;
+        bool timed_=false;
+        bool committed_=false;
+        std::uint64_t start_=0;
+    public:
+        InlineHostEffect(ComponentCostProfile* owner, Phase phase,
+            std::uint32_t identity=UINT32_MAX) noexcept : phase_(phase) {
+            if(!owner || !owner->enabled())return;
+            if(static_cast<unsigned>(phase)>=static_cast<unsigned>(Phase::Count) ||
+               owner->thread_!=std::this_thread::get_id())std::terminate();
+            owner_=owner;
+            identity_=identity<256 ? identity : 256;
+            add(owner_->live_scopes_,1);
+            timed_=!owner_->counter_only_ &&
+                (!owner_->sample_period_ || owner_->select_sample(phase_));
+            if(timed_)start_=owner_->read();
+        }
+        InlineHostEffect(const InlineHostEffect&)=delete;
+        InlineHostEffect& operator=(const InlineHostEffect&)=delete;
+        void commit() noexcept { committed_=true; }
+        void discard() noexcept {
+            if(!owner_)return;
+            if(owner_->thread_!=std::this_thread::get_id() || !owner_->live_scopes_ || owner_->closed_)
+                std::terminate();
+            --owner_->live_scopes_;
+            owner_=nullptr;
+        }
+        ~InlineHostEffect(){
+            if(!owner_)return;
+            if(owner_->thread_!=std::this_thread::get_id() || !owner_->live_scopes_ || owner_->closed_)
+                std::terminate();
+            --owner_->live_scopes_;
+            if(!committed_)return;
+            auto& result=owner_->inline_host_effects_[identity_];
+            add(result.calls,1);
+            if(!timed_)return;
+            const auto end=owner_->read();
+            if(end<start_)std::terminate();
+            const auto elapsed=end-start_;
+            if(owner_->sample_period_){
+                add(result.sampled_calls,1);
+                add(result.sampled_inclusive_cpu_ns,elapsed);
+            }else add(result.cpu_ns,elapsed);
         }
     };
     void close() noexcept{
@@ -490,26 +802,89 @@ public:
         if(!file_)return;
         constexpr std::array names{"dispatch","nativePrepare","native","scalar","call","return","recordRead","recordBuild","recordUpdate",
             "arrayRead","arrayBuild","arrayUpdate","arrayLength","tagged","aggregate","literal",
-            "jsonParse","jsonStringify","stringHost","otherHost","capture","global","await","collection","httpInput","httpOutput","boundary","database","filesystem","crypto"};
+            "jsonParse","jsonStringify","stringHost","otherHost","capture","global","await","collection","httpInput","httpOutput","boundary","database","filesystem","crypto","scheduler","frameExecution","boundaryAdmission","frameStorageExecution","nativeFrameExecution","checkedLoopExecution","nativeKernel","nativeHost","nativeCall"};
         static_assert(names.size()==static_cast<unsigned>(Phase::Count));
         const char* score_exclusion=counter_only_ ? "false" : "true";
         const char* measurement_mode=counter_only_ ? "counter-only-admission" : (sample_period_ ? "sampled-inclusive-phases" : "inclusive-phases");
         if(sample_period_){
-            if(std::fprintf(file_,"{\"schema\":\"vj-component-cost/v5\",\"processId\":%llu,\"performanceScoresExcluded\":%s,\"borrowedCountersOverlapRootedBudget\":true,\"measurementMode\":\"%s\",\"phaseTimesOverlap\":true,\"functionTimingEnabled\":false,\"samplingPeriod\":%llu,\"samplingSeed\":%llu,\"clockReads\":%llu,\"phases\":{",static_cast<unsigned long long>(process_id()),score_exclusion,measurement_mode,static_cast<unsigned long long>(sample_period_),static_cast<unsigned long long>(sample_seed_),static_cast<unsigned long long>(reads_))<0)std::terminate();
-        }else if(std::fprintf(file_,"{\"schema\":\"vj-component-cost/v5\",\"processId\":%llu,\"performanceScoresExcluded\":%s,\"borrowedCountersOverlapRootedBudget\":true,\"functionAndPhaseTimesOverlap\":true,\"measurementMode\":\"%s\",\"clockReads\":%llu,\"phases\":{",static_cast<unsigned long long>(process_id()),score_exclusion,measurement_mode,static_cast<unsigned long long>(reads_))<0)std::terminate();
+            if(std::fprintf(file_,"{\"schema\":\"vj-component-cost/v21\",\"processId\":%llu,\"performanceScoresExcluded\":%s,\"borrowedCountersOverlapRootedBudget\":true,\"measurementMode\":\"%s\",\"phaseTimesOverlap\":true,\"functionTimingEnabled\":false,\"functionExclusiveTimingMode\":\"disabled-by-sampling\",\"samplingPeriod\":%llu,\"samplingSeed\":%llu,\"clockReads\":%llu,\"phases\":{",static_cast<unsigned long long>(process_id()),score_exclusion,measurement_mode,static_cast<unsigned long long>(sample_period_),static_cast<unsigned long long>(sample_seed_),static_cast<unsigned long long>(reads_))<0)std::terminate();
+        }else if(std::fprintf(file_,"{\"schema\":\"vj-component-cost/v21\",\"processId\":%llu,\"performanceScoresExcluded\":%s,\"borrowedCountersOverlapRootedBudget\":true,\"functionAndPhaseTimesOverlap\":true,\"functionExclusiveTimingMode\":\"phase-scope-flat\",\"measurementMode\":\"%s\",\"clockReads\":%llu,\"phases\":{",static_cast<unsigned long long>(process_id()),score_exclusion,measurement_mode,static_cast<unsigned long long>(reads_))<0)std::terminate();
         for(unsigned i=0;i<names.size();++i){const auto& item=counters_[i];
             if(std::fprintf(file_,"%s\"%s\":{\"calls\":%llu,\"cpuNs\":",i?",":"",names[i],static_cast<unsigned long long>(item.calls))<0)std::terminate();
             if(sample_period_){
                 if(std::fprintf(file_,"null,\"sampledCalls\":%llu,\"sampledInclusiveCpuNs\":%llu}",static_cast<unsigned long long>(item.sampled_calls),static_cast<unsigned long long>(item.sampled_inclusive_cpu_ns))<0)std::terminate();
             }else if(timed(static_cast<Phase>(i))){if(std::fprintf(file_,"%llu}",static_cast<unsigned long long>(item.cpu_ns))<0)std::terminate();}
             else if(std::fprintf(file_,"null}")<0)std::terminate();}
+        if(std::fprintf(file_,"},\"nativeCallByFunction\":{")<0)std::terminate();
+        bool first_native_call_function=true;
+        for(unsigned i=0;i<native_call_by_function_.size() && i<names_.size();++i){
+            const auto& item=native_call_by_function_[i];
+            if(!item.calls && !item.sampled_calls)continue;
+            if(std::fprintf(file_,"%s\"%u\":{\"nameHex\":\"",first_native_call_function?"":",",i)<0)std::terminate();
+            for(unsigned char c:names_[i])if(std::fprintf(file_,"%02x",c)<0)std::terminate();
+            if(std::fputc('"',file_)==EOF)std::terminate();
+            if(!source_offsets_.empty()){
+                const auto offset=source_offsets_[i];
+                if(offset==UINT64_MAX){
+                    if(std::fprintf(file_,",\"sourceOffset\":null")<0)std::terminate();
+                }else if(std::fprintf(file_,",\"sourceOffset\":%llu",static_cast<unsigned long long>(offset))<0)std::terminate();
+            }
+            if(!source_paths_.empty()){
+                if(std::fprintf(file_,",\"sourcePathHex\":\"")<0)std::terminate();
+                for(unsigned char c:source_paths_[i])if(std::fprintf(file_,"%02x",c)<0)std::terminate();
+                if(std::fputc('"',file_)==EOF)std::terminate();
+            }
+            if(std::fprintf(file_,",\"calls\":%llu,\"cpuNs\":",
+                static_cast<unsigned long long>(item.calls))<0)std::terminate();
+            if(sample_period_){
+                if(std::fprintf(file_,"null,\"sampledCalls\":%llu,\"sampledInclusiveCpuNs\":%llu}",
+                    static_cast<unsigned long long>(item.sampled_calls),
+                    static_cast<unsigned long long>(item.sampled_inclusive_cpu_ns))<0)std::terminate();
+            }else if(std::fprintf(file_,"%llu}",static_cast<unsigned long long>(item.cpu_ns))<0)std::terminate();
+            first_native_call_function=false;
+        }
+        if(std::fprintf(file_,"},\"nativeCallChildByFunction\":{")<0)std::terminate();
+        bool first_native_call_child=true;
+        for(unsigned i=0;i<native_call_child_by_function_.size() && i<names_.size();++i){
+            const auto& item=native_call_child_by_function_[i];
+            if(!item.calls && !item.sampled_calls)continue;
+            if(std::fprintf(file_,"%s\"%u\":{\"nameHex\":\"",first_native_call_child?"":",",i)<0)std::terminate();
+            for(unsigned char c:names_[i])if(std::fprintf(file_,"%02x",c)<0)std::terminate();
+            if(std::fprintf(file_,"\",\"calls\":%llu,\"cpuNs\":",
+                static_cast<unsigned long long>(item.calls))<0)std::terminate();
+            if(sample_period_){
+                if(std::fprintf(file_,"null}")<0)std::terminate();
+            }else if(std::fprintf(file_,"%llu}",
+                static_cast<unsigned long long>(item.cpu_ns))<0)std::terminate();
+            first_native_call_child=false;
+        }
         if(std::fprintf(file_,"},\"hostCalls\":{")<0)std::terminate();
         bool first_host=true;
         for(unsigned i=0;i<host_calls_.size();++i)if(host_calls_[i]){
             if(std::fprintf(file_,"%s\"%u\":%llu",first_host?"":",",i,static_cast<unsigned long long>(host_calls_[i]))<0)std::terminate();
             first_host=false;
         }
-        if(std::fprintf(file_,"},\"boundaryActions\":{\"yield\":%llu,\"await\":%llu,\"return\":%llu,\"effect\":%llu},\"boundarySteps\":{\"yield\":%llu,\"await\":%llu,\"return\":%llu,\"effect\":%llu},\"boundaryMaxSteps\":{\"yield\":%llu,\"await\":%llu,\"return\":%llu,\"effect\":%llu},\"clockReadCalibrationMedianNs\":%llu,\"boundaryFunctionActions\":[",
+        if(std::fprintf(file_,"},\"inlineHostEffects\":{\"byIdentity\":{")<0)std::terminate();
+        bool first_inline_host=true;
+        for(unsigned i=0;i<inline_host_effects_.size();++i){
+            const auto& item=inline_host_effects_[i];
+            if(!item.calls && !item.sampled_calls)continue;
+            char identity[16];
+            if(i==256)std::snprintf(identity,sizeof(identity),"unattributed");
+            else std::snprintf(identity,sizeof(identity),"%u",i);
+            if(std::fprintf(file_,"%s\"%s\":{\"calls\":%llu,\"cpuNs\":",first_inline_host?"":",",identity,
+                static_cast<unsigned long long>(item.calls))<0)std::terminate();
+            first_inline_host=false;
+            if(sample_period_){
+                if(std::fprintf(file_,"null,\"sampledCalls\":%llu,\"sampledInclusiveCpuNs\":%llu}",
+                    static_cast<unsigned long long>(item.sampled_calls),
+                    static_cast<unsigned long long>(item.sampled_inclusive_cpu_ns))<0)std::terminate();
+            }else if(counter_only_){
+                if(std::fprintf(file_,"null,\"sampledCalls\":0,\"sampledInclusiveCpuNs\":0}")<0)std::terminate();
+            }else if(std::fprintf(file_,"%llu,\"sampledCalls\":0,\"sampledInclusiveCpuNs\":0}",
+                static_cast<unsigned long long>(item.cpu_ns))<0)std::terminate();
+        }
+        if(std::fprintf(file_,"}},\"inlineHostTiming\":\"caller-thread CPU around completed inline effects; async worker time is excluded\",\"boundaryActions\":{\"yield\":%llu,\"await\":%llu,\"return\":%llu,\"effect\":%llu},\"boundarySteps\":{\"yield\":%llu,\"await\":%llu,\"return\":%llu,\"effect\":%llu},\"boundaryMaxSteps\":{\"yield\":%llu,\"await\":%llu,\"return\":%llu,\"effect\":%llu},\"clockReadCalibrationMedianNs\":%llu,\"boundaryFunctionActions\":[",
             static_cast<unsigned long long>(boundary_actions_[0]),static_cast<unsigned long long>(boundary_actions_[1]),
             static_cast<unsigned long long>(boundary_actions_[2]),static_cast<unsigned long long>(boundary_actions_[3]),
             static_cast<unsigned long long>(boundary_steps_[0]),static_cast<unsigned long long>(boundary_steps_[1]),
@@ -523,15 +898,47 @@ public:
                 static_cast<unsigned long long>(actions[0]),static_cast<unsigned long long>(actions[1]),
                 static_cast<unsigned long long>(actions[2]),static_cast<unsigned long long>(actions[3]))<0)std::terminate();
         }
-        if(std::fprintf(file_,"],\"execution\":{\"nativeRuns\":%llu,\"nativeHandoffs\":%llu,\"checkedInstructions\":%llu",
+        if(std::fprintf(file_,"],\"execution\":{\"nativeRuns\":%llu,\"nativeHandoffs\":%llu,\"checkedAttempts\":%llu,\"checkedInstructions\":%llu",
             static_cast<unsigned long long>(native_runs_),static_cast<unsigned long long>(native_handoffs_),
+            static_cast<unsigned long long>(checked_attempts_),
             static_cast<unsigned long long>(checked_instructions_))<0)std::terminate();
-        if(std::fprintf(file_, ",\"rootedNativeEntryAttempts\":{\"baseline\":%llu,\"jit\":%llu,\"optimized\":%llu},\"nativeTraceAttempts\":%llu,\"nativeTraceCompletedInstructions\":%llu,\"checkedInstructionsByFunction\":{",
+        // Trace counters have two views: process totals and per-function
+        // attribution.  The process counters are the authoritative aggregate
+        // because callbacks may legitimately carry an unattributed function
+        // id (for example while a frame is deoptimizing).  Summing only the
+        // function rows drops those events and can recreate the historical
+        // impossible-looking state traceInstructions > 0 with
+        // traceAttempts == 0.  The rows remain diagnostic attribution only.
+        const auto serialized_trace_attempts = native_trace_attempts_;
+        const auto serialized_trace_instructions = native_trace_completed_instructions_;
+        const auto serialized_trace_exits = native_trace_exits_;
+        if(std::fprintf(file_, ",\"rootedNativeEntryAttempts\":{\"baseline\":%llu,\"jit\":%llu,\"optimized\":%llu},\"nativeTraceAttempts\":%llu,\"nativeTraceCompletedInstructions\":%llu,\"nativeTraceExits\":%llu,\"nativeTraceExitReasons\":{",
             static_cast<unsigned long long>(rooted_native_entry_attempts_[0]),
             static_cast<unsigned long long>(rooted_native_entry_attempts_[1]),
             static_cast<unsigned long long>(rooted_native_entry_attempts_[2]),
-            static_cast<unsigned long long>(native_trace_attempts_),
-            static_cast<unsigned long long>(native_trace_completed_instructions_))<0)std::terminate();
+            static_cast<unsigned long long>(serialized_trace_attempts),
+            static_cast<unsigned long long>(serialized_trace_instructions),
+            static_cast<unsigned long long>(serialized_trace_exits))<0)std::terminate();
+        bool first_trace_reason = true;
+        for (unsigned reason = 0; reason < native_trace_exit_reasons_.size(); ++reason) {
+            const auto count = native_trace_exit_reasons_[reason];
+            if (!count) continue;
+            if (std::fprintf(file_, "%s\"%u\":%llu", first_trace_reason ? "" : ",", reason,
+                             static_cast<unsigned long long>(count)) < 0) std::terminate();
+            first_trace_reason = false;
+        }
+        if(std::fprintf(file_, "},\"nativeTraceOrphanExits\":%llu,\"nativeTraceOrphanCompletions\":%llu,\"deoptimization\":%llu,\"checkedAttemptsByFunction\":{",
+            static_cast<unsigned long long>(native_trace_orphan_exits_),
+            static_cast<unsigned long long>(native_trace_orphan_completions_),
+            static_cast<unsigned long long>(deoptimizations_))<0)std::terminate();
+        bool first_checked_attempt_function=true;
+        for(unsigned function=0;function<checked_attempts_by_function_.size();++function){
+            const auto count=checked_attempts_by_function_[function];
+            if(!count)continue;
+            if(!first_checked_attempt_function)std::fputc(',',file_); first_checked_attempt_function=false;
+            if(std::fprintf(file_,"\"%u\":%llu",function,static_cast<unsigned long long>(count))<0)std::terminate();
+        }
+        if(std::fprintf(file_,"},\"checkedInstructionsByFunction\":{")<0)std::terminate();
         bool first_checked_function=true;
         for(unsigned function=0;function<checked_instructions_by_function_.size();++function){
             const auto count=checked_instructions_by_function_[function];
@@ -560,7 +967,7 @@ public:
             if(std::fprintf(file_,"%s\"%u\":%llu",first_handoff_reason?"":",",reason,static_cast<unsigned long long>(native_handoff_reasons_[reason]))<0)std::terminate();
             first_handoff_reason=false;
         }
-        if(std::fprintf(file_,"},\"nativeInstructions\":%llu,\"nativeDirectCalls\":%llu,\"nativeDirectCompletions\":%llu,\"nativeDirectFallbacks\":%llu,\"nativeScalarLeafCompletions\":%llu,\"nativeMachineCallCompletions\":%llu,\"nativeLinearFrameCompletions\":%llu,\"nativeLinearBodyCompletions\":%llu,\"nativeLinearManagedFrameCompletions\":%llu,\"nativeParameterDirectCopies\":%llu,\"nativeParameterOwnerCopies\":%llu,\"nativeParameterValidatedCopies\":%llu,\"nativeParameterTransferCpuNs\":%llu,\"nativeLinearExecutionCpuNs\":%llu,\"nativeManagedFrameActivations\":%llu",
+        if(std::fprintf(file_,"},\"nativeInstructions\":%llu,\"nativeDirectCalls\":%llu,\"nativeDirectCompletions\":%llu,\"nativeDirectFallbacks\":%llu,\"nativeScalarLeafCompletions\":%llu,\"nativeMachineCallCompletions\":%llu,\"nativeLinearFrameCompletions\":%llu,\"nativeLinearBodyCompletions\":%llu,\"nativeLinearManagedFrameCompletions\":%llu,\"nativeParameterDirectCopies\":%llu,\"nativeParameterOwnerCopies\":%llu,\"nativeParameterValidatedCopies\":%llu,\"nativeParameterBorrowedSlots\":%llu,\"nativeParameterBorrowedLeafMapValues\":%llu,\"nativeParameterReferenceValidations\":%llu,\"nativeParameterReferenceLeaves\":%llu,\"nativeParameterCopiedWords\":%llu,\"nativeParameterTransferCpuNs\":%llu,\"nativeParameterPreflightCpuNs\":%llu,\"nativeParameterAdmissionCpuNs\":%llu,\"nativeParameterStorageBoundaryCpuNs\":%llu,\"nativeParameterCheckedFallbackCpuNs\":%llu,\"nativeParameterOwnerSetupCpuNs\":%llu,\"nativeParameterInitializedCheckCpuNs\":%llu,\"nativeCallFrameSetupCpuNs\":%llu,\"nativeCallFrameTraversalCpuNs\":%llu,\"nativeCallFrameStoragePushCpuNs\":%llu,\"nativeCallFrameRecordCpuNs\":%llu,\"nativeCallStoragePushAttempts\":%llu,\"nativeCallStoragePushReuses\":%llu,\"nativeCallStoragePushSegmentGrowths\":%llu,\"nativeCallStoragePushRecordGrowths\":%llu,\"nativeCallStoragePushOverflows\":%llu,\"nativeCallStoragePushRejections\":%llu,\"nativeCallPublicationCpuNs\":%llu,\"nativeCallCapturePublicationCpuNs\":%llu,\"nativeCallIdentityPublicationCpuNs\":%llu,\"nativeCallParentPublicationCpuNs\":%llu,\"nativeLinearExecutionCpuNs\":%llu,\"nativeManagedFrameActivations\":%llu",
             static_cast<unsigned long long>(native_instructions_),
             static_cast<unsigned long long>(native_direct_calls_),
             static_cast<unsigned long long>(native_direct_completions_),
@@ -573,9 +980,53 @@ public:
             static_cast<unsigned long long>(native_parameter_direct_copies_),
             static_cast<unsigned long long>(native_parameter_owner_copies_),
             static_cast<unsigned long long>(native_parameter_validated_copies_),
+            static_cast<unsigned long long>(native_parameter_borrowed_slots_),
+            static_cast<unsigned long long>(native_parameter_borrowed_leaf_map_values_),
+            static_cast<unsigned long long>(native_parameter_reference_validations_),
+            static_cast<unsigned long long>(native_parameter_reference_leaves_),
+            static_cast<unsigned long long>(native_parameter_copied_words_),
             static_cast<unsigned long long>(native_parameter_transfer_cpu_ns_),
+            static_cast<unsigned long long>(native_parameter_preflight_cpu_ns_),
+            static_cast<unsigned long long>(native_parameter_admission_cpu_ns_),
+            static_cast<unsigned long long>(native_parameter_storage_boundary_cpu_ns_),
+            static_cast<unsigned long long>(native_parameter_checked_fallback_cpu_ns_),
+            static_cast<unsigned long long>(native_parameter_owner_setup_cpu_ns_),
+            static_cast<unsigned long long>(native_parameter_initialized_check_cpu_ns_),
+            static_cast<unsigned long long>(native_call_frame_setup_cpu_ns_),
+            static_cast<unsigned long long>(native_call_frame_traversal_cpu_ns_),
+            static_cast<unsigned long long>(native_call_frame_storage_push_cpu_ns_),
+            static_cast<unsigned long long>(native_call_frame_record_cpu_ns_),
+            static_cast<unsigned long long>(native_call_storage_push_attempts_),
+            static_cast<unsigned long long>(native_call_storage_push_reuses_),
+            static_cast<unsigned long long>(native_call_storage_push_segment_growths_),
+            static_cast<unsigned long long>(native_call_storage_push_record_growths_),
+            static_cast<unsigned long long>(native_call_storage_push_overflows_),
+            static_cast<unsigned long long>(native_call_storage_push_rejections_),
+            static_cast<unsigned long long>(native_call_publication_cpu_ns_),
+            static_cast<unsigned long long>(native_call_capture_publication_cpu_ns_),
+            static_cast<unsigned long long>(native_call_identity_publication_cpu_ns_),
+            static_cast<unsigned long long>(native_call_parent_publication_cpu_ns_),
             static_cast<unsigned long long>(native_linear_execution_cpu_ns_),
             static_cast<unsigned long long>(native_managed_frame_activations_))<0)std::terminate();
+        if(std::fprintf(file_,",\"nativeParameterTransferRejects\":{")<0)std::terminate();
+        bool first_parameter_reject=true;
+        for(unsigned reason=0;reason<native_parameter_transfer_rejects_.size();++reason)
+            if(native_parameter_transfer_rejects_[reason]){
+                if(!first_parameter_reject)std::fputc(',',file_);
+                first_parameter_reject=false;
+                if(std::fprintf(file_,"\"%u\":%llu",reason,static_cast<unsigned long long>(native_parameter_transfer_rejects_[reason]))<0)std::terminate();
+            }
+        if(std::fputc('}',file_)==EOF)std::terminate();
+        if(std::fprintf(file_,",\"nativeParameterValidationCpuNs\":%llu,\"nativeParameterStagingCpuNs\":%llu,\"nativeParameterPublicationCpuNs\":%llu",
+            static_cast<unsigned long long>(native_parameter_validation_cpu_ns_),
+            static_cast<unsigned long long>(native_parameter_staging_cpu_ns_),
+            static_cast<unsigned long long>(native_parameter_publication_cpu_ns_))<0)std::terminate();
+        if(std::fprintf(file_,",\"nativeParameterTransferLatencyUnit\":\"ns\",\"nativeParameterTransferLatencyBucketIndex\":\"floor(log2(value_ns))\",\"nativeParameterTransferLatencyOverflow\":\"bucket-63-saturating\",\"nativeParameterTransferLatencyBuckets\":[")<0)std::terminate();
+        for(std::size_t bucket=0;bucket<native_parameter_transfer_latency_buckets_.size();++bucket){
+            if(bucket && std::fputc(',',file_)==EOF)std::terminate();
+            if(std::fprintf(file_,"%llu",static_cast<unsigned long long>(native_parameter_transfer_latency_buckets_[bucket]))<0)std::terminate();
+        }
+        if(std::fputc(']',file_)==EOF)std::terminate();
         if(std::fprintf(file_,",\"nativeRunsByFunction\":{")<0)std::terminate();
         bool first_native_run_function=true;
         for(unsigned function=0;function<native_runs_by_function_.size();++function){
@@ -607,6 +1058,54 @@ public:
             if(!count)continue;
             if(!first_managed_reason)std::fputc(',',file_); first_managed_reason=false;
             if(std::fprintf(file_,"\"%u\":%llu",reason,static_cast<unsigned long long>(count))<0)std::terminate();
+        }
+        if(std::fprintf(file_,"},\"nativeMachineExitTargets\":{")<0)std::terminate();
+        bool first_machine_exit_target=true;
+        for(unsigned function=0;function<1024;++function)for(unsigned exit=0;exit<8;++exit){
+            const auto count=native_machine_exit_targets_[function*8+exit];
+            if(!count)continue;
+            if(!first_machine_exit_target)std::fputc(',',file_); first_machine_exit_target=false;
+            if(std::fprintf(file_,"\"%u:%u\":%llu",function,exit,static_cast<unsigned long long>(count))<0)std::terminate();
+        }
+        if(std::fprintf(file_,"},\"nativeMachineHandoffReasons\":{")<0)std::terminate();
+        bool first_machine_handoff_reason=true;
+        for(unsigned reason=0;reason<native_machine_handoff_reasons_.size();++reason){
+            const auto count=native_machine_handoff_reasons_[reason];
+            if(!count)continue;
+            if(!first_machine_handoff_reason)std::fputc(',',file_); first_machine_handoff_reason=false;
+            if(std::fprintf(file_,"\"%u\":%llu",reason,static_cast<unsigned long long>(count))<0)std::terminate();
+        }
+        if(std::fprintf(file_,"},\"nativeMachineExitOpcodes\":{")<0)std::terminate();
+        bool first_machine_exit_opcode=true;
+        for(unsigned opcode=0;opcode<native_machine_exit_opcodes_.size();++opcode){
+            const auto count=native_machine_exit_opcodes_[opcode];
+            if(!count)continue;
+            if(!first_machine_exit_opcode)std::fputc(',',file_); first_machine_exit_opcode=false;
+            if(std::fprintf(file_,"\"%u\":%llu",opcode,static_cast<unsigned long long>(count))<0)std::terminate();
+        }
+        if(std::fprintf(file_,"},\"nativeMachineHandoffKindsByFunction\":{")<0)std::terminate();
+        bool first_machine_handoff_kind=true;
+        for(unsigned function=0;function<1024;++function)for(unsigned kind=0;kind<32;++kind){
+            const auto count=native_machine_handoff_kinds_[function*32+kind];
+            if(!count)continue;
+            if(!first_machine_handoff_kind)std::fputc(',',file_); first_machine_handoff_kind=false;
+            if(std::fprintf(file_,"\"%u:%u\":%llu",function,kind,static_cast<unsigned long long>(count))<0)std::terminate();
+        }
+        if(std::fprintf(file_,"},\"nativeMachineHandoffPathsByFunction\":{")<0)std::terminate();
+        bool first_machine_handoff_path=true;
+        for(unsigned function=0;function<1024;++function)for(unsigned reason=1;reason<4;++reason){
+            const auto count=native_machine_handoff_paths_[function*4+reason];
+            if(!count)continue;
+            if(!first_machine_handoff_path)std::fputc(',',file_); first_machine_handoff_path=false;
+            if(std::fprintf(file_,"\"%u:%u\":%llu",function,reason,static_cast<unsigned long long>(count))<0)std::terminate();
+        }
+        if(std::fprintf(file_,"},\"nativeMachineHelperEntriesByFunction\":{")<0)std::terminate();
+        bool first_machine_helper_entry=true;
+        for(unsigned function=0;function<1024;++function)for(unsigned host=0;host<2;++host){
+            const auto count=native_machine_helper_entries_[function*2+host];
+            if(!count)continue;
+            if(!first_machine_helper_entry)std::fputc(',',file_); first_machine_helper_entry=false;
+            if(std::fprintf(file_,"\"%u:%u\":%llu",function,host,static_cast<unsigned long long>(count))<0)std::terminate();
         }
         if(std::fprintf(file_,"},\"nativeLinearRejects\":{")<0)std::terminate();
         bool first_linear_reject=true;
@@ -781,10 +1280,36 @@ public:
                 static_cast<unsigned long long>(tiers.borrowed_attempts[2]),static_cast<unsigned long long>(tiers.borrowed_instructions[0]),
                 static_cast<unsigned long long>(tiers.borrowed_instructions[1]),static_cast<unsigned long long>(tiers.borrowed_instructions[2]))<0)std::terminate();
             if(sample_period_){
-                if(std::fprintf(file_,",\"scopes\":%llu,\"cpuNs\":null,\"segments\":null}",static_cast<unsigned long long>(counter.calls))<0)std::terminate();
-            }else if(std::fprintf(file_,",\"scopes\":%llu,\"cpuNs\":%llu,\"segments\":%llu}",static_cast<unsigned long long>(counter.calls),static_cast<unsigned long long>(counter.cpu_ns),static_cast<unsigned long long>(segments_[i]))<0)std::terminate();
+                if(std::fprintf(file_,",\"scopes\":%llu,\"cpuNs\":null,\"segments\":null,\"attributedExclusiveCpuNs\":null",static_cast<unsigned long long>(counter.calls))<0)std::terminate();
+            }else if(std::fprintf(file_,",\"scopes\":%llu,\"cpuNs\":%llu,\"segments\":%llu,\"attributedExclusiveCpuNs\":%llu",static_cast<unsigned long long>(counter.calls),static_cast<unsigned long long>(counter.cpu_ns),static_cast<unsigned long long>(segments_[i]),static_cast<unsigned long long>(function_exclusive_cpu_ns_[i]))<0)std::terminate();
+            if(!source_offsets_.empty()){
+                const auto offset=source_offsets_[i];
+                if(offset==UINT64_MAX){
+                    if(std::fprintf(file_,",\"sourceOffset\":null")<0)std::terminate();
+                }else if(std::fprintf(file_,",\"sourceOffset\":%llu",static_cast<unsigned long long>(offset))<0)std::terminate();
+            }
+            if(!source_paths_.empty()){
+                if(std::fprintf(file_,",\"sourcePathHex\":\"")<0)std::terminate();
+                for(unsigned char c:source_paths_[i])if(std::fprintf(file_,"%02x",c)<0)std::terminate();
+                if(std::fputc('"',file_)==EOF)std::terminate();
+            }
+            if(std::fputc('}',file_)==EOF)std::terminate();
         }
-        if(std::fprintf(file_,"]}\n")<0 || std::fflush(file_) || std::ferror(file_))std::terminate();
+        if(std::fprintf(file_,"],\"requestTierAttribution\":{\"incomplete\":%s,\"entries\":[",request_tiers_.incomplete()?"true":"false")<0)std::terminate();
+        for(std::size_t i=0;i<request_tiers_.size();++i){
+            const auto& entry=request_tiers_.entry(i);
+            if(std::fprintf(file_,"%s{\"request\":%llu,\"owner\":%u,\"slot\":%zu,\"generation\":%llu,\"function\":%u,\"instructions\":[%llu,%llu,%llu],\"borrowedInstructions\":[%llu,%llu,%llu],\"abortCaptured\":%s,\"abortInstructions\":[%llu,%llu,%llu],\"abortBorrowedInstructions\":[%llu,%llu,%llu]}",
+                i?",":"",static_cast<unsigned long long>(entry.identity.request),entry.identity.owner,entry.identity.slot,
+                static_cast<unsigned long long>(entry.identity.generation),entry.function,
+                static_cast<unsigned long long>(entry.instructions[0]),static_cast<unsigned long long>(entry.instructions[1]),
+                static_cast<unsigned long long>(entry.instructions[2]),static_cast<unsigned long long>(entry.borrowed_instructions[0]),
+                static_cast<unsigned long long>(entry.borrowed_instructions[1]),static_cast<unsigned long long>(entry.borrowed_instructions[2]),
+                entry.abort_captured?"true":"false",static_cast<unsigned long long>(entry.abort_instructions[0]),
+                static_cast<unsigned long long>(entry.abort_instructions[1]),static_cast<unsigned long long>(entry.abort_instructions[2]),
+                static_cast<unsigned long long>(entry.abort_borrowed_instructions[0]),static_cast<unsigned long long>(entry.abort_borrowed_instructions[1]),
+                static_cast<unsigned long long>(entry.abort_borrowed_instructions[2]))<0)std::terminate();
+        }
+        if(std::fprintf(file_,"]}}\n")<0 || std::fflush(file_) || std::ferror(file_))std::terminate();
         if(owns_ && std::fclose(file_))std::terminate();file_=nullptr;
     }
 };

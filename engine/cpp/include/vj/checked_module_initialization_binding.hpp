@@ -1,6 +1,11 @@
 #pragma once
 
 #include "vj/checked_module_initialization.hpp"
+#include "vj/component_candidate_memory.hpp"
+#include <memory>
+#include <memory_resource>
+#include <span>
+#include <vector>
 
 namespace vj::engine::cpp {
 
@@ -12,13 +17,22 @@ class CheckedSourceProgram;
 class CheckedModuleInitializationBinding final {
     friend class CheckedStorageUnit;
     friend class CheckedSourceProgram;
+    std::shared_ptr<ComponentCandidateMemory> memory_owner_;
     CheckedModuleInitializationGraph graph_;
     CheckedModuleOwner root_;
     CheckedFunctionId entry_;
-    std::vector<CheckedFunctionId> bodies_;
+    std::pmr::vector<CheckedFunctionId> bodies_;
     CheckedModuleInitializationBinding(CheckedModuleInitializationGraph graph,CheckedModuleOwner root,
         CheckedFunctionId entry,std::vector<CheckedFunctionId> bodies)
-        : graph_(std::move(graph)),root_(root),entry_(entry),bodies_(std::move(bodies)) {}
+        : graph_(std::move(graph)),root_(root),entry_(entry),bodies_(bodies.begin(),bodies.end()) {}
+    CheckedModuleInitializationBinding(CheckedModuleInitializationGraph graph,CheckedModuleOwner root,
+        CheckedFunctionId entry,std::span<const CheckedFunctionId> bodies,
+        std::shared_ptr<ComponentCandidateMemory> memory = {})
+        : memory_owner_(std::move(memory)), graph_(std::move(graph)),root_(root),entry_(entry),
+          bodies_(memory_owner_ ? static_cast<std::pmr::memory_resource*>(memory_owner_.get())
+                                : std::pmr::get_default_resource()) {
+        bodies_.assign(bodies.begin(), bodies.end());
+    }
 public:
     const CheckedModuleInitializationGraph& graph() const noexcept { return graph_; }
     const CheckedModuleOwner& root() const noexcept { return root_; }

@@ -1,4 +1,5 @@
 #include "vj/checked_value_layout.hpp"
+#include "vj/component_frame_layout.hpp"
 #include <cassert>
 #include <iostream>
 
@@ -7,10 +8,10 @@ using namespace vj::engine::cpp;
 static CheckedTypeNode node(IRTypeKind kind, std::vector<std::uint32_t> children = {}) {
     CheckedTypeNode value;
     value.kind = kind;
-    value.children = std::move(children);
+    value.children.assign(children.begin(), children.end());
     if (kind == IR_TYPE_STRUCT)
         for (std::size_t index = 0; index < value.children.size(); ++index)
-            value.field_names.push_back("field" + std::to_string(index));
+            value.field_names.emplace_back("field" + std::to_string(index));
     return value;
 }
 
@@ -31,7 +32,8 @@ int main() {
         const auto& record = layouts->layouts()[0];
         assert(record.kind == ValueLayoutKind::Record && record.words == 4);
         assert(record.contains_references);
-        assert((record.child_offsets == std::vector<std::uint32_t>{0, 1, 2}));
+        assert(record.child_offsets.size() == 3 && record.child_offsets[0] == 0 &&
+            record.child_offsets[1] == 1 && record.child_offsets[2] == 2);
         assert(layouts->layouts()[3].words == 2 && !layouts->layouts()[3].contains_references);
         const std::uint32_t values[]{0, 1, 3, 0};
         auto frame = layouts->frame(values, 11, error);
@@ -136,6 +138,44 @@ int main() {
         assert(!vj_compiler_host_type_node(VJCompilerHostType::JsonField)->native_resource);
         std::array<VJCompilerHostTypeNode, 1> invalid{VJCompilerHostTypeNode{VJCompilerHostTypeKind::Int, {}, {}, nullptr, nullptr, true}};
         assert(!vj_compiler_host_type_graph_valid(invalid));
+    }
+    {
+        auto memory = std::make_shared<ComponentCandidateMemory>(1024 * 1024);
+        auto candidate_graph = graph({node(IR_TYPE_STRUCT, {1, 2}), node(IR_TYPE_I64),
+            node(IR_TYPE_STRING)}).clone_into(memory);
+        auto layouts = CheckedValueLayouts::build(std::move(candidate_graph), 64, error, {}, memory);
+        assert(layouts && error.empty() && memory->reserved_bytes() > 0);
+        layouts.reset();
+        assert(memory->reserved_bytes() == 0);
+
+        auto denied_memory = std::make_shared<ComponentCandidateMemory>(0);
+        bool rejected = false;
+        try {
+            (void)CheckedValueLayouts::build(graph({node(IR_TYPE_STRUCT, {1}), node(IR_TYPE_I64)}),
+                64, error, {}, denied_memory);
+        } catch (const ComponentCandidateMemory::LimitExceeded&) {
+            rejected = true;
+        }
+        assert(rejected && denied_memory->reserved_bytes() == 0);
+    }
+    {
+        auto built = CheckedValueLayouts::build(graph({node(IR_TYPE_STRUCT, {1}),
+            node(IR_TYPE_STRING)}), 64, error);
+        assert(built && error.empty());
+        auto owner = std::make_shared<const CheckedValueLayouts>(std::move(*built));
+        const std::uint32_t words[]{1, 2};
+        const std::uint32_t shared[]{1};
+        auto memory = std::make_shared<ComponentCandidateMemory>(1024);
+        auto frame = ComponentFrameLayout::freeze(owner, words, 64, error, shared, memory);
+        assert(frame && error.empty() && memory->reserved_bytes() > 0);
+        frame.reset();
+        assert(memory->reserved_bytes() == 0);
+
+        auto denied = std::make_shared<ComponentCandidateMemory>(0);
+        bool rejected = false;
+        try { (void)ComponentFrameLayout::freeze(owner, words, 64, error, shared, denied); }
+        catch (const ComponentCandidateMemory::LimitExceeded&) { rejected = true; }
+        assert(rejected && denied->reserved_bytes() == 0);
     }
     std::cout << "checked value layout structural gates passed\n";
 }

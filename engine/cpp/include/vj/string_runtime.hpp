@@ -14,6 +14,7 @@ namespace vj::engine::cpp {
 enum class StringOperation : std::uint32_t {
     Trim, ToLower, ToUpper, ByteLength, ScalarLength, SliceScalars, Concat, Contains, StartsWith,
     EndsWith, IndexOf, Replace, Split, IntegerToString,
+    AllAsciiIn,
 };
 
 // String inputs are validated before publishing a result. Result layout is
@@ -35,6 +36,7 @@ inline VjStatus call_string_runtime(ValueStore& values, StringOperation operatio
     case StringOperation::Concat: case StringOperation::Contains:
     case StringOperation::StartsWith: case StringOperation::EndsWith:
     case StringOperation::IndexOf: case StringOperation::Split: arity = 2; break;
+    case StringOperation::AllAsciiIn: arity = 2; break;
     default: return fail("C++ String operation is invalid");
     }
     if (arguments.size() != arity) return fail("C++ String argument count mismatch");
@@ -105,6 +107,17 @@ inline VjStatus call_string_runtime(ValueStore& values, StringOperation operatio
             return VJ_STATUS_OK;
         }
         return integer(*utf8_scalar_count(text[0].substr(0, found)));
+    }
+    case StringOperation::AllAsciiIn: {
+        bool match = true;
+        for (const unsigned char byte : text[0]) {
+            if (byte >= 0x80 || text[1].find(static_cast<char>(byte)) == std::string_view::npos) {
+                match = false;
+                break;
+            }
+        }
+        result = {VJ_VALUE_BOOL, 0, match ? 1U : 0U};
+        return VJ_STATUS_OK;
     }
     case StringOperation::Replace: {
         std::string replaced;

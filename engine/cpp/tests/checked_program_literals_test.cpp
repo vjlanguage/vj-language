@@ -2,6 +2,7 @@
 
 #include <cassert>
 #include <cstdio>
+#include <memory>
 #include <utility>
 
 using namespace vj::engine::cpp;
@@ -70,5 +71,37 @@ int main() {
     std::vector<CheckedFunctionTables> no_functions;
     auto no_literals = BoundProgramLiterals::bind(empty, no_functions, first, error);
     assert(no_literals && no_literals->roots().empty());
+
+    auto candidate_memory = std::make_shared<ComponentCandidateMemory>(4096);
+    CheckedProgramLiterals candidate{candidate_memory};
+    const std::string long_literal(128, 'x');
+    assert(candidate.append(long_literal, error) == 0);
+    const auto candidate_literal_bytes = candidate_memory->reserved_bytes();
+    assert(candidate_memory->reserved_bytes() > sizeof(CheckedProgramLiterals::String));
+    assert(candidate.strings().front().get_allocator().memory() == candidate_memory);
+    auto cloned_memory = std::make_shared<ComponentCandidateMemory>(4096);
+    auto clone = candidate.clone_into(cloned_memory);
+    assert(std::string_view{clone.strings().front()} == long_literal);
+    assert(clone.strings().front().get_allocator().memory() == cloned_memory);
+    assert(cloned_memory->reserved_bytes() > 0);
+    const auto candidate_clone_bytes = cloned_memory->reserved_bytes();
+    auto retained_prefix = clone.prefix(1);
+    assert(retained_prefix.strings().front().get_allocator().memory() == cloned_memory);
+    assert(std::string_view{retained_prefix.strings().front()} == long_literal);
+    auto assignment_memory = std::make_shared<ComponentCandidateMemory>(4096);
+    CheckedProgramLiterals assigned{assignment_memory};
+    assert(assigned.append("old", error) == 0);
+    assigned = candidate;
+    assert(std::string_view{assigned.strings().front()} == long_literal);
+    assert(assigned.strings().front().get_allocator().memory() == assignment_memory);
+    std::printf("candidate_literal_pool_bytes=%zu\n", candidate_literal_bytes);
+    std::printf("candidate_literal_clone_bytes=%zu\n", candidate_clone_bytes);
+    std::printf("candidate_literal_prefix_peak_bytes=%zu\n", cloned_memory->peak_reserved_bytes());
+    auto too_small = std::make_shared<ComponentCandidateMemory>(0);
+    bool candidate_limited = false;
+    try { (void)candidate.clone_into(too_small); }
+    catch (const ComponentCandidateMemory::LimitExceeded&) { candidate_limited = true; }
+    assert(candidate_limited && too_small->reserved_bytes() == 0);
+
     std::puts("checked program literal ownership passed");
 }

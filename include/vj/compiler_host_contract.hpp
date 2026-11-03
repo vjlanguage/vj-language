@@ -6,6 +6,7 @@
 #include <initializer_list>
 #include <span>
 
+inline constexpr std::uint32_t vj_environment_host_module = 1;
 inline constexpr std::uint32_t vj_stdout_host_module = 5;
 inline constexpr std::uint32_t vj_string_host_module = 6;
 inline constexpr std::uint32_t vj_url_host_module = 7;
@@ -26,7 +27,7 @@ inline constexpr std::uint32_t vj_core_host_module = 2;
 // Compiler capabilities carry exact module ownership. Names are not authority.
 inline constexpr const char* vj_compiler_host_source_owner(std::uint32_t module) {
     switch (module) {
-    case 1: return "std.env";
+    case vj_environment_host_module: return "std.env";
     case vj_stdout_host_module: return "std.io";
     case vj_string_host_module: return "std.string";
     case vj_url_host_module: return "std.url";
@@ -212,6 +213,7 @@ inline std::span<const VJCompilerHostContract> vj_compiler_host_contracts() {
         {I::StringHostIntegerToString, "_vjStringIntegerToString", vj_string_host_module, T::String, {T::Int}, P::SourceIntrinsic},
         {I::StringHostConcatParts, "_vjStringConcatParts", vj_string_host_module, T::String, {T::StringArray}, P::SourceIntrinsic},
         {I::StringHostIndexOfFrom, "_vjStringIndexOfFrom", vj_string_host_module, T::Int, {T::String, T::String, T::Int}, P::SourceIntrinsic},
+        {I::StringHostAllAsciiIn, "_vjStringAllAsciiIn", vj_string_host_module, T::Bool, {T::String, T::String}, P::SourceIntrinsic},
         {I::UrlParseQueryPairs, "_vjUrlParseQueryPairs", vj_url_host_module, T::StringPairArray, {T::String}, P::SourceIntrinsic},
         {I::UrlDecodePathSegment, "_vjUrlDecodePathSegment", vj_url_host_module, T::NullableString, {T::String}, P::SourceIntrinsic},
         {I::BytesFromString, "_vjBytesFromString", vj_bytes_host_module, T::Bytes, {T::String}, P::SourceIntrinsic},

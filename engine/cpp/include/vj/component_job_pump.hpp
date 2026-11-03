@@ -38,6 +38,10 @@ private:
     Terminal terminal_;
     const RootSource* supplemental_roots_ = nullptr;
     std::string terminal_error_;
+    std::uint64_t gc_heap_trigger_count_ = 0;
+    std::uint64_t gc_tasks_trigger_count_ = 0;
+    std::uint64_t gc_environments_trigger_count_ = 0;
+    std::uint64_t gc_allocating_kernel_trigger_count_ = 0;
     const std::thread::id thread_=std::this_thread::get_id();
     bool busy_=false;
     bool collect(std::string& error){
@@ -168,8 +172,11 @@ private:
             if(!completed)return false;
             if(*completed==ComponentJobFrames::KernelCompletion::NeedsCollection){
                 if(in_turn){error.clear();if(retry_turn)*retry_turn=true;return false;}
-                if (vj::runtime::startup_trace_process_enabled())
-                    vj::runtime::startup_trace_process_event("cpp.component-gc.trigger.allocating-kernel", 1.0);
+                if (vj::runtime::startup_trace_process_enabled()) {
+                    vj::runtime::startup_trace_process_event("cpp.component-gc.trigger.allocating-kernel", 0.0);
+                    vj::runtime::startup_trace_process_metric(
+                        "cpp.component-gc.trigger.allocating-kernel.count", ++gc_allocating_kernel_trigger_count_);
+                }
                 if(!collect(error))return false;
                 completed=runtime_.scheduler().complete_allocating_kernel(id,error);
                 if(!completed || *completed!=ComponentJobFrames::KernelCompletion::Completed)return false;
@@ -192,9 +199,9 @@ private:
             }
             if(instruction.opcode==VJ_CPP_OPCODE_CALL_HOST &&
                 (instruction.host_module_index==variant_runtime_module || instruction.host_module_index==optional_runtime_module))
-                return runtime_.aggregate().execute(operation,access,detail);
+                return runtime_.aggregate().execute(operation,access,detail,plan);
             if(instruction.opcode==VJ_CPP_OPCODE_HOST_FUNCTION_ID || instruction.opcode==VJ_CPP_OPCODE_CALL_HOST || instruction.opcode==VJ_CPP_OPCODE_CALL_INDIRECT)
-                return runtime_.host().complete_job_effect(boundary.function,instruction,admitted,access,
+                return runtime_.host().complete_job_effect(boundary.function,instruction,admitted,*plan,access,
                     [&](std::uint32_t value,std::span<const std::uint64_t> words,std::string& publish_error){
                         if (value == UINT32_MAX) {
                             if (!words.empty()) {
@@ -206,7 +213,7 @@ private:
                         return access.publish(value,words,publish_error);
                     },
                     [&](auto effect,std::string& effect_error){return effect(effect_error);},detail);
-            return runtime_.aggregate().execute(operation,access,detail);
+            return runtime_.aggregate().execute(operation,access,detail,plan);
         },error,&settled_failure);
         if(!completed && settled_failure!=ComponentTaskStore::FailureKind::None){
             // The scheduler has already settled and released this slot. The
@@ -246,18 +253,80 @@ public:
         const bool environments_due = runtime_.environments()->collection_due(error);
         if (!error.empty()) return false;
         if (vj::runtime::startup_trace_process_enabled()) {
-            if (heap_due)
-                vj::runtime::startup_trace_process_event("cpp.component-gc.trigger.heap", 1.0);
-            if (tasks_due)
-                vj::runtime::startup_trace_process_event("cpp.component-gc.trigger.tasks", 1.0);
-            if (environments_due)
-                vj::runtime::startup_trace_process_event("cpp.component-gc.trigger.environments", 1.0);
+            if (heap_due) {
+                vj::runtime::startup_trace_process_event("cpp.component-gc.trigger.heap", 0.0);
+                vj::runtime::startup_trace_process_metric(
+                    "cpp.component-gc.trigger.heap.debt", runtime_.heap()->allocation_debt());
+                vj::runtime::startup_trace_process_metric(
+                    "cpp.component-gc.trigger.heap.strings", runtime_.heap()->string_allocations());
+                vj::runtime::startup_trace_process_metric(
+                    "cpp.component-gc.trigger.heap.bytes", runtime_.heap()->bytes_allocations());
+                vj::runtime::startup_trace_process_metric(
+                    "cpp.component-gc.trigger.heap.arrays", runtime_.heap()->array_allocations());
+                vj::runtime::startup_trace_process_metric(
+                    "cpp.component-gc.trigger.heap.resources", runtime_.heap()->resource_allocations());
+                vj::runtime::startup_trace_process_metric(
+                    "cpp.component-gc.trigger.heap.origin.unknown",
+                    runtime_.heap()->origin_allocations(ComponentHeap::AllocationOrigin::Unknown));
+                vj::runtime::startup_trace_process_metric(
+                    "cpp.component-gc.trigger.heap.origin.http-input",
+                    runtime_.heap()->origin_allocations(ComponentHeap::AllocationOrigin::HttpInput));
+                vj::runtime::startup_trace_process_metric(
+                    "cpp.component-gc.trigger.heap.origin.json",
+                    runtime_.heap()->origin_allocations(ComponentHeap::AllocationOrigin::Json));
+                vj::runtime::startup_trace_process_metric(
+                    "cpp.component-gc.trigger.heap.origin.aggregate",
+                    runtime_.heap()->origin_allocations(ComponentHeap::AllocationOrigin::Aggregate));
+                vj::runtime::startup_trace_process_metric(
+                    "cpp.component-gc.trigger.heap.origin.host-result",
+                    runtime_.heap()->origin_allocations(ComponentHeap::AllocationOrigin::HostResult));
+                vj::runtime::startup_trace_process_metric(
+                    "cpp.component-gc.trigger.heap.origin.literal-pool",
+                    runtime_.heap()->origin_allocations(ComponentHeap::AllocationOrigin::LiteralPool));
+                vj::runtime::startup_trace_process_metric(
+                    "cpp.component-gc.trigger.heap.origin.string-runtime",
+                    runtime_.heap()->origin_allocations(ComponentHeap::AllocationOrigin::StringRuntime));
+                vj::runtime::startup_trace_process_metric(
+                    "cpp.component-gc.trigger.heap.origin.aggregate-build",
+                    runtime_.heap()->origin_allocations(ComponentHeap::AllocationOrigin::AggregateBuild));
+                vj::runtime::startup_trace_process_metric(
+                    "cpp.component-gc.trigger.heap.origin.aggregate-update",
+                    runtime_.heap()->origin_allocations(ComponentHeap::AllocationOrigin::AggregateUpdate));
+                vj::runtime::startup_trace_process_metric(
+                    "cpp.component-gc.trigger.heap.origin.aggregate-append",
+                    runtime_.heap()->origin_allocations(ComponentHeap::AllocationOrigin::AggregateAppend));
+                vj::runtime::startup_trace_process_metric(
+                    "cpp.component-gc.trigger.heap.aggregate-build.hot-function",
+                    runtime_.heap()->aggregate_build_hot_function());
+                vj::runtime::startup_trace_process_metric(
+                    "cpp.component-gc.trigger.heap.aggregate-build.hot-count",
+                    runtime_.heap()->aggregate_build_hot_count());
+                vj::runtime::startup_trace_process_metric(
+                    "cpp.component-gc.trigger.heap.aggregate-append.hot-function",
+                    runtime_.heap()->aggregate_append_hot_function());
+                vj::runtime::startup_trace_process_metric(
+                    "cpp.component-gc.trigger.heap.aggregate-append.hot-count",
+                    runtime_.heap()->aggregate_append_hot_count());
+                vj::runtime::startup_trace_process_metric(
+                    "cpp.component-gc.trigger.heap.count", ++gc_heap_trigger_count_);
+            }
+            if (tasks_due) {
+                vj::runtime::startup_trace_process_event("cpp.component-gc.trigger.tasks", 0.0);
+                vj::runtime::startup_trace_process_metric(
+                    "cpp.component-gc.trigger.tasks.count", ++gc_tasks_trigger_count_);
+            }
+            if (environments_due) {
+                vj::runtime::startup_trace_process_event("cpp.component-gc.trigger.environments", 0.0);
+                vj::runtime::startup_trace_process_metric(
+                    "cpp.component-gc.trigger.environments.count", ++gc_environments_trigger_count_);
+            }
         }
         if (heap_due || tasks_due || environments_due) return collect(error);
         return true;
     }
 
-    std::optional<Turn> pump(std::uint64_t quantum,std::string& error){
+    std::optional<Turn> pump(std::uint64_t quantum,std::string& error,
+                             bool native_already_drained=false){
         error.clear();
         if(thread_!=std::this_thread::get_id() || busy_ || !quantum){
             error="job pump requires its idle owner thread and positive quantum";return std::nullopt;
@@ -267,7 +336,7 @@ public:
         // the scheduler. Drain them before consuming wake notifications so a
         // completed database/filesystem/timer Task is published before the
         // next job attempts to borrow its result or capability.
-        if(!runtime_.host().drain_native(error)){
+        if(!native_already_drained && !runtime_.host().drain_native(error)){
             if(!error.empty())error="native: "+error;
             return std::nullopt;
         }

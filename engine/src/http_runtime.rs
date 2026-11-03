@@ -29,7 +29,6 @@ use crate::host_event_queue::HostEventSender;
 
 const MAX_REQUEST_BODY_BYTES: usize = 64 << 20;
 const MAX_MULTIPART_PART_BYTES: usize = 10 << 20;
-
 #[derive(Clone, Debug)]
 pub struct HttpResponse {
     pub status: u16,

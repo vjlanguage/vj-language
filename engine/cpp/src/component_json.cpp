@@ -113,6 +113,7 @@ bool ComponentJson::is_valid(std::string_view text, bool& output, std::string& e
 
 bool ComponentJson::parse(std::string_view text, ValueConstruction& output, std::string& error) {
     error.clear(); if (!enter(error)) return false; Busy guard(busy_);
+    auto origin = heap_->allocation_origin_scope(ComponentHeap::AllocationOrigin::Json);
     if (!output.belongs_to(*heap_->shapes(), *references_, *heap_->shapes()->graph().identity(value_))) {
         error = "JSON destination differs from its exact shape/reference owners"; return false;
     }
@@ -133,6 +134,7 @@ bool ComponentJson::parse(std::string_view text, ValueConstruction& output, std:
 ComponentJson::BoundedParseResult ComponentJson::parse_bounded(
     std::string_view text, ValueConstruction& output, std::string& error) {
     error.clear(); if (!enter(error)) return BoundedParseResult::Failed; Busy guard(busy_);
+    auto origin = heap_->allocation_origin_scope(ComponentHeap::AllocationOrigin::Json);
     if (!output.belongs_to(*heap_->shapes(), *references_, *heap_->shapes()->graph().identity(value_))) {
         error = "JSON destination differs from its exact shape/reference owners";
         return BoundedParseResult::Failed;

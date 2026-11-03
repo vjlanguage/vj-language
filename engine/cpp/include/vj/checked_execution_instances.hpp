@@ -207,6 +207,16 @@ public:
                     body_seal_timing_.fact_index_ms);
                 profile_.event(profile_.context, "cpp.lowering.instances.seal-topology-finalize-ms",
                     body_seal_timing_.topology_finalize_ms);
+                profile_.event(profile_.context, "cpp.lowering.instances.seal-expression-structure-index-ms",
+                    body_seal_timing_.expression_structure_index_ms);
+                profile_.event(profile_.context, "cpp.lowering.instances.seal-statement-structure-index-ms",
+                    body_seal_timing_.statement_structure_index_ms);
+                profile_.event(profile_.context, "cpp.lowering.instances.seal-expression-topology-ms",
+                    body_seal_timing_.expression_topology_ms);
+                profile_.event(profile_.context, "cpp.lowering.instances.seal-statement-topology-ms",
+                    body_seal_timing_.statement_topology_ms);
+                profile_.event(profile_.context, "cpp.lowering.instances.seal-discovery-index-ms",
+                    body_seal_timing_.discovery_index_ms);
             }
         }
         return true;
@@ -459,6 +469,14 @@ private:
         // every local call made source admission quadratic in call count.
         const bool local_definition = target.declaration &&
             definitions_.find(target.declaration) != definitions_.end();
+        // Compiler-private generic intrinsics lower directly to checked CFG
+        // operations. They intentionally have no source declaration or
+        // execution-instance identity; retaining one here would turn the
+        // intrinsic into an ordinary callable and bypass its opcode boundary.
+        if (target.name && (target.flags & SYMBOL_FLAG_COMPILER_PRIVATE) &&
+            std::strcmp(target.name, "_task_close") == 0 &&
+            target.module_path && std::strcmp(target.module_path, "std.task") == 0)
+            return true;
         if (external_ && !local_definition) {
             auto found = external_->find(&target);
             // Only the canonical provider registrar may publish aliases.

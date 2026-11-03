@@ -11,8 +11,9 @@ namespace vj::engine::cpp {
 // declaration or artifact producer; the source/producer boundary owns that proof.
 // Require an admitted graph. Recursive fields compare nominal anchors directly,
 // so recursive JSON does not cause recursive schema expansion.
+template<class NominalMap>
 [[nodiscard]] inline bool validate_host_nominal_shapes(const CheckedTypeGraph& graph,
-    const std::unordered_map<std::uint32_t, std::uint32_t>& anchors, std::string& error) {
+    const NominalMap& anchors, std::string& error) {
     error.clear();
     using T = VJCompilerHostType;
     struct Field { std::string_view name; T type; bool array = false; };

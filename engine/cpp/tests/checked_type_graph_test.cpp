@@ -110,6 +110,26 @@ int main() {
     assert(nodes[sum.children[2]].children[0] == sum_id);
     auto moved = std::move(*owned);
     assert(moved.nodes()[moved.roots()[0]].name == "Record");
+    auto graph_memory = std::make_shared<vj::engine::cpp::ComponentCandidateMemory>(1U << 20);
+    auto candidate_graph = moved.clone_into(graph_memory);
+    const auto& candidate_record = candidate_graph.nodes()[candidate_graph.roots()[0]];
+    assert(candidate_record.name.get_allocator().resource() == graph_memory.get());
+    assert(candidate_record.defining_module.get_allocator().resource() == graph_memory.get());
+    assert(candidate_record.children.get_allocator().resource() == graph_memory.get());
+    assert(candidate_record.field_names.get_allocator().resource() == graph_memory.get());
+    assert(candidate_record.field_names[0].get_allocator().resource() == graph_memory.get());
+    assert(graph_memory->reserved_bytes() > 0);
+    std::printf("candidate_type_graph_bytes=%zu\n", graph_memory->reserved_bytes());
+    auto assignment_graph_memory = std::make_shared<vj::engine::cpp::ComponentCandidateMemory>(1U << 20);
+    CheckedTypeGraph assigned_graph{assignment_graph_memory};
+    assigned_graph = candidate_graph;
+    assert(assigned_graph.nodes()[assigned_graph.roots()[0]].name.get_allocator().resource() ==
+        assignment_graph_memory.get());
+    auto denied_graph_memory = std::make_shared<vj::engine::cpp::ComponentCandidateMemory>(0);
+    bool graph_budget_rejected = false;
+    try { (void)moved.clone_into(denied_graph_memory); }
+    catch (const vj::engine::cpp::ComponentCandidateMemory::LimitExceeded&) { graph_budget_rejected = true; }
+    assert(graph_budget_rejected && denied_graph_memory->reserved_bytes() == 0);
 
     // A deep, acyclic type graph must not depend on native stack depth.
     std::vector<IRType> deep(50000);

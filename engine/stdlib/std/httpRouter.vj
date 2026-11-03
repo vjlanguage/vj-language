@@ -27,6 +27,8 @@ struct CompiledRoute {
     method: string,
     pattern: string,
     segments: [string],
+    parameterSegmentIndices: [int],
+    parameterNames: [string],
     exact: bool,
     handler: RouteHandler,
 }
@@ -43,22 +45,26 @@ struct RouteParameterResult {
     parameters: [PathParameter],
 }
 
-func routeIsExact(segments: [string]) -> bool {
-    mut index = 0
-    while index < segments.length {
-        if startsWith(segments[index], ":") { return false }
-        index = index + 1
-    }
-    return true
-}
-
 func compileRoute(route: Route) -> CompiledRoute {
     let segments = stringSplit(route.pattern, "/")
+    mut parameterSegmentIndices: [int] = []
+    mut parameterNames: [string] = []
+    mut index = 0
+    while index < segments.length {
+        let segment = segments[index]
+        if startsWith(segment, ":") {
+            parameterSegmentIndices.append(index)
+            parameterNames.append(substring(segment, 1, stringLen(segment)))
+        }
+        index = index + 1
+    }
     return CompiledRoute {
         method: route.method,
         pattern: route.pattern,
         segments: segments,
-        exact: routeIsExact(segments),
+        parameterSegmentIndices: parameterSegmentIndices,
+        parameterNames: parameterNames,
+        exact: parameterSegmentIndices.length == 0,
         handler: route.handler,
     }
 }
@@ -145,18 +151,16 @@ func pathExists(routes: [CompiledRoute], pathParts: [string]) -> bool {
 func routeParameters(route: CompiledRoute, pathSegments: [string]) -> RouteParameterResult {
     mut parameters: [PathParameter] = []
     mut i = 0
-    while i < (route.segments).length {
-        let patternSegment = route.segments[i]
-        if startsWith(patternSegment, ":") {
-            let decoded = url.decodePathSegment(pathSegments[i])
-            if decoded == null {
-                return RouteParameterResult { valid: false, parameters: [] }
-            }
-            parameters.append(PathParameter {
-                name: substring(patternSegment, 1, stringLen(patternSegment)),
-                value: decoded ?? "",
-            })
+    while i < route.parameterSegmentIndices.length {
+        let pathIndex = route.parameterSegmentIndices[i]
+        let decoded = url.decodePathSegment(pathSegments[pathIndex])
+        if decoded == null {
+            return RouteParameterResult { valid: false, parameters: [] }
         }
+        parameters.append(PathParameter {
+            name: route.parameterNames[i],
+            value: decoded ?? "",
+        })
         i = i + 1
     }
     return RouteParameterResult { valid: true, parameters: parameters }

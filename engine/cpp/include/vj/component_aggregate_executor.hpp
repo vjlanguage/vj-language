@@ -7,6 +7,7 @@
 #include "vj/variant_runtime.hpp"
 #include "vj/optional_runtime.hpp"
 #include <optional>
+#include <unordered_set>
 
 namespace vj::engine::cpp {
 
@@ -23,8 +24,17 @@ class ComponentAggregateExecutor final {
     std::unique_ptr<ComponentLiteralPool> literals_;
     std::vector<std::uint64_t> output_;
     std::vector<std::span<const std::uint64_t>> arguments_;
+    std::unordered_set<std::uint32_t> aggregate_traced_functions_;
     struct Busy { bool& flag; explicit Busy(bool& value) : flag(value) { flag = true; } ~Busy() { flag = false; } };
     using Kind=ComponentOperationPlan::Kind;
+    void trace_aggregate_function(const ComponentOperationPlan& operation) {
+        if (!vj::runtime::startup_trace_process_enabled() ||
+            !aggregate_traced_functions_.insert(operation.function()).second) return;
+        const auto names = program_->source()->function_names();
+        const auto name = operation.function() < names.size() ? names[operation.function()] : std::string_view{"<unknown>"};
+        const std::string phase = "cpp.aggregate.function." + std::to_string(operation.function()) + "." + std::string(name);
+        vj::runtime::startup_trace_process_event(phase.c_str(), 0.0);
+    }
     bool tagged(const ComponentOperationPlan& op, std::uint32_t shape,
         std::span<const std::span<const std::uint64_t>> arguments,
         std::vector<std::uint64_t>& output, std::optional<std::uint32_t>& projection,
@@ -102,8 +112,9 @@ public:
     ComponentAggregateExecutor& operator=(const ComponentAggregateExecutor&) = delete;
     ~ComponentAggregateExecutor() { if (thread_ != std::this_thread::get_id() || busy_) std::terminate(); }
 
-    bool execute(const ComponentOperationPlan& operation,ComponentValueAccess& frame,std::string& error){
-        return execute_kernel(operation,frame,false,nullptr,error);
+    bool execute(const ComponentOperationPlan& operation,ComponentValueAccess& frame,std::string& error,
+        std::shared_ptr<const CheckedComponentProgram::FunctionPlan> owner={}){
+        return execute_kernel(operation,frame,false,nullptr,error,true,false,std::move(owner));
     }
     bool execute_admitted(const ComponentOperationPlan& operation,ComponentValueAccess& frame,
         const ComponentAdmittedExecutionKey& key,std::string& error){
@@ -120,36 +131,77 @@ public:
 private:
     bool execute_kernel(const ComponentOperationPlan& operation,ComponentValueAccess& frame,bool allocating,
         const ComponentAdmittedExecutionKey* admitted_key,std::string& error,
-        bool acquire_busy=true,bool trusted_admitted=false){
+        bool acquire_busy=true,bool trusted_admitted=false,
+        std::shared_ptr<const CheckedComponentProgram::FunctionPlan> owner={}){
         const bool admitted=admitted_key!=nullptr;
+        const auto origin_kind = operation.kind() == Kind::ArrayBuild
+            ? ComponentHeap::AllocationOrigin::AggregateBuild
+            : (operation.kind() == Kind::ArrayAppend || operation.kind() == Kind::ArrayExtend)
+                ? ComponentHeap::AllocationOrigin::AggregateAppend
+                : operation.kind() == Kind::ArrayUpdate
+                    ? ComponentHeap::AllocationOrigin::AggregateUpdate
+                    : ComponentHeap::AllocationOrigin::Aggregate;
+        // Nonallocating admitted kernels cannot publish a heap entry, so they
+        // do not need to save/restore the thread-local allocation origin on
+        // every native instruction. Allocation-bearing operations retain the
+        // scope, as do defensive callers whose operation contract is not yet
+        // trusted by this owner.
+        std::optional<ComponentHeap::AllocationOriginScope> origin;
+        if (!trusted_admitted || operation.requires_allocation())
+            origin.emplace(*heap_, origin_kind);
+        if (vj::runtime::startup_trace_process_enabled() &&
+            (origin_kind == ComponentHeap::AllocationOrigin::AggregateBuild ||
+             origin_kind == ComponentHeap::AllocationOrigin::AggregateAppend))
+            heap_->record_aggregate_function(origin_kind, operation.function());
+        if (origin_kind == ComponentHeap::AllocationOrigin::AggregateBuild ||
+            origin_kind == ComponentHeap::AllocationOrigin::AggregateAppend)
+            trace_aggregate_function(operation);
         error.clear();
-        // Even the admitted fast path must revalidate the immutable operation
-        // identity and exact frame owner at its single executor boundary.  A
-        // borrowed frame mismatch otherwise turns a checked range into an
-        // arbitrary component offset and can fault inside read_admitted().
-        if (!program_ || operation.function() >= program_->functions().size() ||
-            !program_->functions()[operation.function()].executable ||
-            operation.instruction() >= program_->functions()[operation.function()].executable->operations.size() ||
-            &program_->functions()[operation.function()].executable->operations[operation.instruction()] != &operation ||
-            frame.layout().get() != operation.frame() || frame.references().get() != references_.get()) {
-            error = "component aggregate operation does not match its checked frame owner";
-            return false;
+        if (!trusted_admitted) {
+            // Ordinary callers retain the complete defensive identity proof.
+            // The admitted path is reached only through the private operation
+            // owner after ComponentJobFrames has authenticated this exact
+            // immutable operation, frame layout, and reference owner.
+            const bool bad_program = !program_ || operation.function() >= (program_ ? program_->functions().size() : 0);
+            if(!bad_program && !owner)owner=program_->function_plan(operation.function(),error);
+            const bool bad_plan = !bad_program && (!owner || !owner->frame || owner->frame->owner().get()!=program_->shapes().get());
+            const bool bad_instruction = !bad_program && !bad_plan &&
+                operation.instruction() >= owner->operations.size();
+            const bool bad_operation = !bad_program && !bad_plan && !bad_instruction &&
+                &owner->operations[operation.instruction()] != &operation;
+            const bool bad_frame = !bad_program && frame.layout().get() != operation.frame();
+            const bool bad_references = frame.references().get() != references_.get();
+            if (bad_program || bad_plan || bad_instruction || bad_operation || bad_frame || bad_references) {
+                error = "agg-owner fn=" + std::to_string(operation.function()) +
+                    " ins=" + std::to_string(operation.instruction()) +
+                    " mismatch=" + std::string(bad_program ? "program" : bad_plan ? "plan" :
+                        bad_instruction ? "instruction" : bad_operation ? "operation" :
+                        bad_frame ? "frame" : "references");
+                return false;
+            }
+            if(thread_!=std::this_thread::get_id() || busy_ || !program_ || !literals_){
+                error="synchronous aggregate execution requires its exact borrowed frame owner";return false;
+            }
+            if(!admitted && (operation.function()>=program_->functions().size() ||
+                !owner || operation.instruction()>=owner->operations.size() ||
+                &owner->operations[operation.instruction()]!=&operation ||
+                frame.layout().get()!=operation.frame() || frame.references().get()!=references_.get())){
+                error="synchronous aggregate execution requires its exact borrowed frame owner";return false;
+            }
+            if(admitted && (frame.layout().get()!=operation.frame() || frame.references().get()!=references_.get())){
+                error="admitted aggregate execution requires its exact checked frame owner";return false;
+            }
         }
-        if(!trusted_admitted && (thread_!=std::this_thread::get_id() || busy_ || !program_ || !literals_)){
-            error="synchronous aggregate execution requires its exact borrowed frame owner";return false;
-        }
-        if(!trusted_admitted && !admitted && (operation.function()>=program_->functions().size() ||
-            operation.instruction()>=program_->functions()[operation.function()].executable->operations.size() ||
-            &program_->functions()[operation.function()].executable->operations[operation.instruction()]!=&operation ||
-            frame.layout().get()!=operation.frame() || frame.references().get()!=references_.get())){
-            error="synchronous aggregate execution requires its exact borrowed frame owner";return false;
-        }
-        if(!trusted_admitted && admitted && (frame.layout().get()!=operation.frame() || frame.references().get()!=references_.get())){
-            error="admitted aggregate execution requires its exact checked frame owner";return false;
-        }
-        const bool allocating_kernel=operation.kind()==Kind::ArrayBuild || operation.kind()==Kind::ArrayUpdate || operation.kind()==Kind::ArrayAppend || operation.kind()==Kind::Literal;
+        const bool allocating_kernel=operation.kind()==Kind::ArrayBuild || operation.kind()==Kind::ArrayUpdate || operation.kind()==Kind::ArrayAppend || operation.kind()==Kind::ArrayExtend || operation.kind()==Kind::Literal;
         if(!trusted_admitted && ((!operation.nonallocating() && !(allocating && allocating_kernel)) || operation.kind()==Kind::String)){
-            error="borrowed aggregate operation is outside its nonallocating contract";return false;
+            error = "borrowed aggregate operation is outside its nonallocating contract (function=" +
+                std::to_string(operation.function()) + ", instruction=" +
+                std::to_string(operation.instruction()) + ", kind=" +
+                std::to_string(static_cast<unsigned>(operation.kind())) +
+                ", requires=" + std::to_string(operation.requires_allocation()) +
+                ", nonalloc=" + std::to_string(operation.nonallocating()) +
+                ", allocating=" + std::to_string(allocating) + ")";
+            return false;
         }
         std::optional<Busy> guard;
         if(acquire_busy)guard.emplace(busy_);
@@ -250,7 +302,8 @@ private:
             const auto aggregate_shape=operation.aggregate_shape();
             const auto& type=shapes.graph().nodes()[aggregate_shape];
             const auto& layout=shapes.layouts()[aggregate_shape];
-            const bool array=kind>=Kind::ArrayBuild && kind<=Kind::ArrayAppend;
+            const bool array=kind==Kind::ArrayBuild || kind==Kind::ArrayRead || kind==Kind::ArrayUpdate ||
+                kind==Kind::ArrayCopy || kind==Kind::ArrayLength || kind==Kind::ArrayAppend || kind==Kind::ArrayExtend;
             if((array && type.kind!=IR_TYPE_ARRAY) || (!array && layout.kind!=ValueLayoutKind::Record)){
                 error="component aggregate instruction has a nonaggregate storage shape";return false;
             }
@@ -280,7 +333,7 @@ private:
                     if (!components) return false;
                     std::vector<std::uint64_t> elements; elements.reserve(*components);
                     for (const auto arg : arguments) elements.insert(elements.end(), arg.begin(), arg.end());
-                    const auto value = heap_->make_array(aggregate_word, arguments.size(), elements, error);
+                    const auto value = heap_->make_array_owned(aggregate_word, arguments.size(), std::move(elements), error);
                     if (!value) return false;
                     output = {value->payload};
                 } else {
@@ -293,6 +346,15 @@ private:
                         output = {static_cast<std::uint64_t>(*count)};
                     } else {
                         const bool append = kind == Kind::ArrayAppend;
+                        if (kind == Kind::ArrayExtend) {
+                            if (arguments.size() != 2) { error = "array extend requires source and extension"; return false; }
+                            const auto extension = reference(arguments[1][0]);
+                            if (!heap_->validate(aggregate_shape, extension, error)) return false;
+                            const auto value = heap_->make_array_extend(aggregate_word, source, extension, error);
+                            if (!value) return false;
+                            output = {value->payload};
+                            return publish(std::span<const std::uint64_t>(output), error);
+                        }
                         const auto index = append ? *count : arguments[1][0];
                         if (!append && (index > INT64_MAX || index >= *count)) {
                             error = "component array index requires a nonnegative in-bounds integer"; return false;

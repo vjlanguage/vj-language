@@ -2,8 +2,10 @@
 #define VJ_CHECKED_PACKAGE_UNIT_HPP
 
 #include "vj/checked_source_program.hpp"
+#include "vj/component_candidate_allocator.hpp"
 
 #include <memory>
+#include <new>
 #include <optional>
 #include <algorithm>
 #include <span>
@@ -20,15 +22,16 @@ class CheckedPackageUnit final {
 public:
     struct Binding final { std::uint64_t symbol; std::uint32_t slot; };
     struct GlobalBinding final { CheckedGlobalBinding binding; std::uint32_t slot; };
+    template<class T> using CandidateVector = std::vector<T, ComponentCandidateAllocator<T>>;
 private:
     CheckedPackageId identity_{};
     std::shared_ptr<const CheckedSourceProgram> program_;
-    std::vector<Binding> functions_;
-    std::vector<GlobalBinding> globals_;
+    CandidateVector<Binding> functions_;
+    CandidateVector<GlobalBinding> globals_;
 
     CheckedPackageUnit(CheckedPackageId identity,
         std::shared_ptr<const CheckedSourceProgram> program,
-        std::vector<Binding> functions, std::vector<GlobalBinding> globals)
+        CandidateVector<Binding> functions, CandidateVector<GlobalBinding> globals)
         : identity_(identity), program_(std::move(program)),
           functions_(std::move(functions)), globals_(std::move(globals)) {}
 
@@ -39,24 +42,38 @@ public:
     static std::shared_ptr<const CheckedPackageUnit> create_view(
         CheckedPackageId identity,
         std::shared_ptr<const CheckedSourceProgram> program,
-        std::vector<Binding> bindings, std::string& error,
-        std::vector<CheckedGlobalBinding> globals = {}) {
+        CandidateVector<Binding> bindings, std::string& error,
+        CandidateVector<CheckedGlobalBinding> globals = {},
+        std::shared_ptr<ComponentCandidateMemory> memory = {}) {
         error.clear();
         if (!program || !program->body_owner_complete() || bindings.empty() ||
             bindings.size() > program->functions().size()) {
             error = "package view requires a complete authenticated body owner";
             return {};
         }
+        if (bindings.get_allocator().memory().get() != memory.get() ||
+            globals.get_allocator().memory().get() != memory.get()) {
+            error = "package view rows do not use their component allocation owner";
+            return {};
+        }
         std::sort(bindings.begin(),bindings.end(),[](const auto& a,const auto& b) {return a.symbol<b.symbol;});
-        std::unordered_set<std::uint32_t> seen; seen.reserve(bindings.size());
+        std::unordered_set<std::uint32_t, std::hash<std::uint32_t>, std::equal_to<std::uint32_t>,
+            ComponentCandidateAllocator<std::uint32_t>> seen(0, std::hash<std::uint32_t>{},
+                std::equal_to<std::uint32_t>{},
+                ComponentCandidateAllocator<std::uint32_t>{memory});
+        seen.reserve(bindings.size());
         for (std::size_t i=0;i<bindings.size();++i)
             if (bindings[i].slot>=program->functions().size() || !seen.insert(bindings[i].slot).second ||
                 (i && bindings[i-1].symbol==bindings[i].symbol)) {
                 error="package view symbol or physical slot is invalid or duplicated";return {};
             }
-        std::unordered_set<CheckedGlobalId, CheckedGlobalIdHash> global_ids;
+        std::unordered_set<CheckedGlobalId, CheckedGlobalIdHash, std::equal_to<CheckedGlobalId>,
+            ComponentCandidateAllocator<CheckedGlobalId>> global_ids(0, CheckedGlobalIdHash{},
+                std::equal_to<CheckedGlobalId>{},
+                ComponentCandidateAllocator<CheckedGlobalId>{memory});
         global_ids.reserve(globals.size());
-        std::vector<GlobalBinding> global_slots;
+        CandidateVector<GlobalBinding> global_slots{
+            ComponentCandidateAllocator<GlobalBinding>{memory}};
         global_slots.reserve(globals.size());
         for (const auto& global : globals) {
             if (global.role != CheckedGlobalRole::Definition || global.id.package != identity ||
@@ -75,8 +92,25 @@ public:
         std::sort(global_slots.begin(), global_slots.end(), [](const auto& a, const auto& b) {
             return a.binding.id.symbol < b.binding.id.symbol;
         });
-        return std::shared_ptr<const CheckedPackageUnit>(
-            new CheckedPackageUnit(identity, std::move(program), std::move(bindings), std::move(global_slots)));
+        if (!memory) return std::shared_ptr<const CheckedPackageUnit>(
+            new CheckedPackageUnit(identity, std::move(program), std::move(bindings),
+                std::move(global_slots)));
+        void* storage = memory->allocate(sizeof(CheckedPackageUnit), alignof(CheckedPackageUnit));
+        CheckedPackageUnit* unit = nullptr;
+        try {
+            unit = ::new (storage) CheckedPackageUnit(identity, std::move(program),
+                std::move(bindings), std::move(global_slots));
+        } catch (...) {
+            memory->deallocate(storage, sizeof(CheckedPackageUnit), alignof(CheckedPackageUnit));
+            throw;
+        }
+        const auto destroy = [memory](const CheckedPackageUnit* value) noexcept {
+            auto* mutable_value = const_cast<CheckedPackageUnit*>(value);
+            mutable_value->~CheckedPackageUnit();
+            memory->deallocate(mutable_value, sizeof(CheckedPackageUnit), alignof(CheckedPackageUnit));
+        };
+        return std::shared_ptr<const CheckedPackageUnit>(unit, destroy,
+            ComponentCandidateAllocator<std::byte>{memory});
     }
 
     [[nodiscard]] const CheckedPackageId& identity() const noexcept { return identity_; }

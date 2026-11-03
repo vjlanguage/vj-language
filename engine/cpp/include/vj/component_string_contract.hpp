@@ -13,7 +13,7 @@ public:
         case I::StringHostTrim:case I::StringHostToLower:case I::StringHostToUpper:case I::StringHostContains:
         case I::StringHostStartsWith:case I::StringHostEndsWith:case I::StringHostIndexOf:case I::StringHostReplace:
         case I::StringHostSplit:case I::StringHostIntegerToString:case I::StringHostConcatParts:
-        case I::StringHostIndexOfFrom:return true;
+        case I::StringHostIndexOfFrom:case I::StringHostAllAsciiIn:return true;
         default:return false;
         }
     }
@@ -53,6 +53,7 @@ public:
         case I::StringHostEndsWith:
         case I::StringHostIndexOf:
         case I::StringHostIndexOfFrom:
+        case I::StringHostAllAsciiIn:
             return true;
         default:
             return false;

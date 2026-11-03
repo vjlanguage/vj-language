@@ -7,7 +7,7 @@
 namespace vj::engine::cpp::fixture {
 
 static CheckedTypeNode node(IRTypeKind kind, std::vector<std::uint32_t> children = {}) {
-    CheckedTypeNode value; value.kind=kind; value.children=std::move(children); return value;
+    CheckedTypeNode value; value.kind=kind; value.children.assign(children.begin(), children.end()); return value;
 }
 static std::shared_ptr<const CheckedComponentProgram> program(std::string_view text, unsigned negative=0, bool validation_only=false) {
     std::string error;

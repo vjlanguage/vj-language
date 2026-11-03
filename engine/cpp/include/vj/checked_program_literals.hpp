@@ -2,6 +2,7 @@
 #define VJ_CPP_CHECKED_PROGRAM_LITERALS_HPP
 
 #include "vj/checked_function_tables.hpp"
+#include "vj/component_candidate_allocator.hpp"
 #include "vj/value_store.hpp"
 #include "vj/utf8_scalars.hpp"
 
@@ -9,6 +10,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -19,6 +21,55 @@ namespace vj::engine::cpp {
 // indices into this pool, never process-local ValueStore handles.
 class CheckedProgramLiterals final {
 public:
+    using String = std::basic_string<char, std::char_traits<char>, ComponentCandidateAllocator<char>>;
+    using Strings = std::vector<String, ComponentCandidateAllocator<String>>;
+
+private:
+    std::shared_ptr<ComponentCandidateMemory> memory_;
+    Strings strings_;
+
+public:
+    CheckedProgramLiterals() = default;
+    explicit CheckedProgramLiterals(std::shared_ptr<ComponentCandidateMemory> memory)
+        : memory_(std::move(memory)),
+          strings_(ComponentCandidateAllocator<String>{memory_}) {}
+    CheckedProgramLiterals(const CheckedProgramLiterals& other)
+        : CheckedProgramLiterals(other.memory_) {
+        std::string error;
+        if (!append_from(other.strings(), error)) throw std::length_error(error);
+    }
+    CheckedProgramLiterals& operator=(const CheckedProgramLiterals& other) {
+        if (this == &other) return *this;
+        CheckedProgramLiterals replacement{memory_};
+        std::string error;
+        if (!replacement.append_from(other.strings(), error)) throw std::length_error(error);
+        strings_.swap(replacement.strings_);
+        return *this;
+    }
+    CheckedProgramLiterals(CheckedProgramLiterals&& other) noexcept
+        : memory_(other.memory_), strings_(std::move(other.strings_)) {}
+    CheckedProgramLiterals& operator=(CheckedProgramLiterals&& other) noexcept {
+        if (this == &other) return *this;
+        strings_ = std::move(other.strings_);
+        memory_ = other.memory_;
+        return *this;
+    }
+
+    [[nodiscard]] CheckedProgramLiterals clone_into(
+        const std::shared_ptr<ComponentCandidateMemory>& memory) const {
+        CheckedProgramLiterals result{memory};
+        std::string error;
+        if (!result.append_from(strings(), error)) throw std::length_error(error);
+        return result;
+    }
+    [[nodiscard]] CheckedProgramLiterals prefix(std::size_t count) const {
+        if (count > strings_.size()) throw std::out_of_range("literal prefix exceeds pool size");
+        CheckedProgramLiterals result{memory_};
+        std::string error;
+        if (!result.append_from(strings().first(count), error)) throw std::length_error(error);
+        return result;
+    }
+
     [[nodiscard]] std::optional<std::uint32_t> append(
         std::string_view bytes, std::string& error) {
         if (!utf8_scalar_count(bytes)) {
@@ -30,13 +81,14 @@ public:
             return std::nullopt;
         }
         const auto identity = static_cast<std::uint32_t>(strings_.size());
-        strings_.emplace_back(bytes);
+        strings_.emplace_back(bytes, ComponentCandidateAllocator<char>{memory_});
         return identity;
     }
-    [[nodiscard]] std::span<const std::string> strings() const noexcept {
+    [[nodiscard]] std::span<const String> strings() const noexcept {
         return strings_;
     }
-    bool append_from(std::span<const std::string> source, std::string& error) {
+    template<class SourceString>
+    bool append_from(std::span<const SourceString> source, std::string& error) {
         if (source.size() > UINT32_MAX - strings_.size()) {
             error = "checked program literal table exceeds the identity limit";
             return false;
@@ -48,15 +100,20 @@ public:
             }
         // Copy only the added pool before changing this owner. Staging also
         // permits a source span borrowed from this pool across reserve().
-        std::vector<std::string> added(source.begin(), source.end());
+        Strings added{ComponentCandidateAllocator<String>{memory_}};
+        added.reserve(source.size());
+        for (const auto& bytes : source)
+            added.emplace_back(std::string_view{bytes}, ComponentCandidateAllocator<char>{memory_});
         strings_.reserve(strings_.size() + added.size());
         for (auto& bytes : added)
             strings_.push_back(std::move(bytes));
         return true;
     }
+    template<class SourceString, class Allocator>
+    bool append_from(const std::vector<SourceString, Allocator>& source, std::string& error) {
+        return append_from(std::span<const SourceString>{source}, error);
+    }
 
-private:
-    std::vector<std::string> strings_;
 };
 
 // Pure pool-reference admission, shared by program publication and binding.
@@ -101,7 +158,7 @@ public:
                 has_literals |= instruction.opcode == VJ_CPP_OPCODE_STRING_CONSTANT;
             if (!has_literals) continue;
             auto& instructions = result.instructions_[index];
-            instructions = source;
+            instructions.assign(source.begin(), source.end());
             for (auto& instruction : instructions)
                 if (instruction.opcode == VJ_CPP_OPCODE_STRING_CONSTANT)
                     instruction.immediate = std::bit_cast<std::int64_t>(

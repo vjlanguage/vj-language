@@ -98,7 +98,7 @@ struct CheckedTypeTransferResult {
                 if (node >= tables.checked_types_.nodes().size()) return std::to_string(value);
                 const auto& shape = tables.checked_types_.nodes()[node];
                 std::string result = std::to_string(value) + "(kind=" + std::to_string(shape.kind) +
-                    ",name=" + shape.name + ",children=";
+                    ",name=" + std::string{shape.name.data(), shape.name.size()} + ",children=";
                 for (const auto child : shape.children)
                     result += std::to_string(tables.checked_types_.identity(child).value_or(0)) + ",";
                 return result + ")";
@@ -292,6 +292,12 @@ struct CheckedTypeTransferResult {
                 if (!anchor(op.call_arguments[i], type.children[array ? 0 : i])) return false;
         } else if (op.immediate == 4) {
             if (!bind(value(f, op.result), identity)) return false;
+        } else if (array && op.immediate == 8) {
+            // ArrayExtend consumes a second array value, not an element or
+            // integer index.  Both the receiver and the extension preserve
+            // the exact array identity, and the produced array does too.
+            if (!bind(value(f, op.call_arguments[1]), identity) ||
+                !bind(value(f, op.result), identity)) return false;
         } else if (!(array && op.immediate == 5)) {
             const auto child = type.children[array ? 0 : static_cast<std::size_t>(*constants[f][op.call_arguments[1]])];
             const bool write = op.immediate == 3 || (array && op.immediate == 6);
@@ -311,6 +317,7 @@ struct CheckedTypeTransferResult {
     }
     struct AwaitConstraint { std::size_t state; uint32_t completion; };
     std::vector<AwaitConstraint> awaits;
+    std::vector<std::size_t> task_reads;
     emit("cpp.type-transfer.constraint-setup", phase_started);
     phase_started = trace ? Clock::now() : Clock::time_point{};
     double setup_ms = 0.0, instruction_ms = 0.0, capture_ms = 0.0;
@@ -437,6 +444,10 @@ struct CheckedTypeTransferResult {
                 case Opcode::EqualFloat:
                     if (!unify(value(f, op.left), value(f, op.right))) return std::nullopt;
                     primitive(value(f, op.left), PrimitiveKind::Float);
+                    primitive(value(f, op.result), PrimitiveKind::Boolean);
+                    break;
+                case Opcode::TaskClose:
+                    task_reads.push_back(value(f, op.left));
                     primitive(value(f, op.result), PrimitiveKind::Boolean);
                     break;
                 case Opcode::NotBool:
@@ -624,6 +635,11 @@ struct CheckedTypeTransferResult {
         if (identity && (nodes[identity - 1].kind != IR_TYPE_TASK ||
             word(nodes[identity - 1].children[0]) != awaited.completion))
             return reject("checked awaited Task child differs from exact completion");
+    }
+    for (const auto state : task_reads) {
+        const auto identity = identities[root(state)];
+        if (!identity || nodes[identity - 1].kind != IR_TYPE_TASK)
+            return reject("checked Task close requires an exact Task operand type");
     }
     emit("cpp.type-transfer.resolution", phase_started);
     phase_started = trace ? Clock::now() : Clock::time_point{};

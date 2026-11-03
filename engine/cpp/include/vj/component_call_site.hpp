@@ -8,11 +8,30 @@ namespace vj::engine::cpp {
 // One target map per admitted function, shared by all direct/indirect callers.
 class ComponentCallTarget final {
     friend class ComponentJobFrames;
+    template<class T> using CandidateVector = std::vector<T, ComponentCandidateAllocator<T>>;
     std::shared_ptr<const ComponentFrameLayout> frame_;
     std::uint32_t signature_, result_shape_, completion_shape_;
     bool asynchronous_ = false;
-    std::vector<ComponentParameter> parameters_;
+    CandidateVector<ComponentParameter> parameters_;
     ComponentCallTarget() = default;
+    static std::shared_ptr<ComponentCallTarget> create_owner(
+        const std::shared_ptr<ComponentCandidateMemory>& memory) {
+        if (!memory) return std::shared_ptr<ComponentCallTarget>(new ComponentCallTarget());
+        void* storage = memory->allocate(sizeof(ComponentCallTarget), alignof(ComponentCallTarget));
+        ComponentCallTarget* target = nullptr;
+        try { target = ::new (storage) ComponentCallTarget(); }
+        catch (...) {
+            memory->deallocate(storage, sizeof(ComponentCallTarget), alignof(ComponentCallTarget));
+            throw;
+        }
+        const auto destroy = [memory](const ComponentCallTarget* value) noexcept {
+            auto* mutable_value = const_cast<ComponentCallTarget*>(value);
+            mutable_value->~ComponentCallTarget();
+            memory->deallocate(mutable_value, sizeof(ComponentCallTarget), alignof(ComponentCallTarget));
+        };
+        return std::shared_ptr<ComponentCallTarget>(target, destroy,
+            ComponentCandidateAllocator<std::byte>{memory});
+    }
 public:
     bool asynchronous() const noexcept { return asynchronous_; }
     const auto& frame() const noexcept { return frame_; }
@@ -32,7 +51,8 @@ public:
         if(signature.kind!=IR_TYPE_FUNCTION || signature.variadic || signature.children.empty()){
             error="call target requires a fixed callable shape";return {};
         }
-        auto target=std::shared_ptr<ComponentCallTarget>(new ComponentCallTarget());
+        const auto memory = frame->candidate_memory();
+        auto target=create_owner(memory);
         target->frame_=std::move(frame);target->signature_=signature_word;target->result_shape_=signature.children[0];
         target->completion_shape_=target->result_shape_;
         if(async_completion_word){
@@ -43,7 +63,10 @@ public:
             }
             target->asynchronous_=true;target->completion_shape_=*async_completion_word-1;
         }
-        std::vector<std::uint8_t> bound(signature.children.size()-1), destinations(target->frame_->ranges().values.size());
+        CandidateVector<std::uint8_t> bound(signature.children.size()-1, 0,
+            ComponentCandidateAllocator<std::uint8_t>{memory});
+        CandidateVector<std::uint8_t> destinations(target->frame_->ranges().values.size(), 0,
+            ComponentCandidateAllocator<std::uint8_t>{memory});
         for(const auto parameter:parameters){
             const auto& ranges=target->frame_->ranges().values;
             if(parameter.argument>=bound.size() || parameter.destination>=ranges.size() ||
@@ -54,7 +77,11 @@ public:
             bound[parameter.argument]=1;destinations[parameter.destination]=1;
         }
         if(std::any_of(bound.begin(),bound.end(),[](auto v){return !v;})){error="call target has an unbound formal";return {};}
-        target->parameters_.assign(parameters.begin(),parameters.end());return target;
+        CandidateVector<ComponentParameter> admitted_parameters{
+            ComponentCandidateAllocator<ComponentParameter>{memory}};
+        admitted_parameters.assign(parameters.begin(),parameters.end());
+        target->parameters_ = std::move(admitted_parameters);
+        return target;
     }
 };
 
@@ -63,9 +90,10 @@ public:
 class ComponentCallSite final {
     friend class ComponentJobFrames;
     friend class ComponentJobScheduler;
+    template<class T> using CandidateVector = std::vector<T, ComponentCandidateAllocator<T>>;
     std::shared_ptr<const ComponentFrameLayout> caller_;
     std::shared_ptr<const ComponentCallTarget> target_;
-    std::vector<std::uint32_t> arguments_;
+    CandidateVector<std::uint32_t> arguments_;
     std::uint32_t signature_ = 0, result_shape_ = 0;
     std::optional<std::uint32_t> receiver_;
     // Semantic publication intentionally leaves the callee target object
@@ -74,6 +102,24 @@ class ComponentCallSite final {
     // managed call merely because its target plan is lazy.
     bool asynchronous_ = false;
     ComponentCallSite() = default;
+    static std::shared_ptr<ComponentCallSite> create_owner(
+        const std::shared_ptr<ComponentCandidateMemory>& memory) {
+        if (!memory) return std::shared_ptr<ComponentCallSite>(new ComponentCallSite());
+        void* storage = memory->allocate(sizeof(ComponentCallSite), alignof(ComponentCallSite));
+        ComponentCallSite* site = nullptr;
+        try { site = ::new (storage) ComponentCallSite(); }
+        catch (...) {
+            memory->deallocate(storage, sizeof(ComponentCallSite), alignof(ComponentCallSite));
+            throw;
+        }
+        const auto destroy = [memory](const ComponentCallSite* value) noexcept {
+            auto* mutable_value = const_cast<ComponentCallSite*>(value);
+            mutable_value->~ComponentCallSite();
+            memory->deallocate(mutable_value, sizeof(ComponentCallSite), alignof(ComponentCallSite));
+        };
+        return std::shared_ptr<ComponentCallSite>(site, destroy,
+            ComponentCandidateAllocator<std::byte>{memory});
+    }
 public:
     bool asynchronous() const noexcept { return asynchronous_ || (target_ && target_->asynchronous()); }
     const auto& target() const noexcept { return target_; }
@@ -95,12 +141,16 @@ public:
             error = "authenticated indirect call site shape is invalid";
             return {};
         }
-        auto site = std::shared_ptr<ComponentCallSite>(new ComponentCallSite());
+        const auto memory = caller->candidate_memory();
+        auto site = create_owner(memory);
         site->caller_ = std::move(caller);
         site->signature_ = signature_word;
         site->result_shape_ = node.children[0];
         site->receiver_ = receiver;
-        site->arguments_.assign(arguments.begin(), arguments.end());
+        CandidateVector<std::uint32_t> admitted_arguments{
+            ComponentCandidateAllocator<std::uint32_t>{memory}};
+        admitted_arguments.assign(arguments.begin(), arguments.end());
+        site->arguments_ = std::move(admitted_arguments);
         return site;
     }
     static std::shared_ptr<const ComponentCallSite> freeze_caller(
@@ -132,10 +182,15 @@ public:
         if(target && (target->frame()->owner().get()!=caller->owner().get() || target->signature()!=signature_word)){
             error="call site target differs from its shape owner or signature";return {};
         }
-        auto site=std::shared_ptr<ComponentCallSite>(new ComponentCallSite());
+        const auto memory = caller->candidate_memory();
+        auto site=create_owner(memory);
         site->caller_=std::move(caller);site->target_=std::move(target);site->signature_=signature_word;
         site->result_shape_=result;site->receiver_=receiver;site->asynchronous_=asynchronous;
-        site->arguments_.assign(arguments.begin(),arguments.end());return site;
+        CandidateVector<std::uint32_t> admitted_arguments{
+            ComponentCandidateAllocator<std::uint32_t>{memory}};
+        admitted_arguments.assign(arguments.begin(),arguments.end());
+        site->arguments_ = std::move(admitted_arguments);
+        return site;
     }
     static std::shared_ptr<const ComponentCallSite> freeze(
         std::shared_ptr<const ComponentFrameLayout> caller,std::shared_ptr<const ComponentFrameLayout> callee,

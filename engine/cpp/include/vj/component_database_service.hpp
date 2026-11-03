@@ -16,6 +16,12 @@ public:
     struct Signature{I identity;unsigned word;};
     struct Binding{unsigned signature,task,completion;std::vector<unsigned> parameters;};
 private:
+    // Keep the owner-side SQLite write/connection admission rules in SqlitePool;
+    // this queue width only prevents short native operations from waiting behind
+    // unrelated continuations.  SqlitePool still serializes writers and limits
+    // the detached connection pool, so widening the executor cannot bypass
+    // transaction or host-effect boundaries.
+    static constexpr std::size_t database_worker_count = 4;
     struct Pending{
         I identity;
         std::unique_ptr<ComponentServiceTask> task;
@@ -40,7 +46,7 @@ private:
         std::shared_ptr<ConstructionRoots> roots,std::shared_ptr<ComponentTaskStore> tasks,
         std::unique_ptr<ComponentDatabaseCapabilities> capabilities,std::size_t capacity,std::size_t budget,SqliteStorageConfig storage)
         :heap_(std::move(heap)),references_(std::move(references)),roots_(std::move(roots)),tasks_(std::move(tasks)),
-         capabilities_(std::move(capabilities)),operations_(2,capacity,budget,storage),capacity_(capacity),budget_(budget){}
+         capabilities_(std::move(capabilities)),operations_(database_worker_count,capacity,budget,storage),capacity_(capacity),budget_(budget){}
     unsigned word(T type) const noexcept{return words_[static_cast<unsigned>(type)-1];}
     bool owner(std::string& error) const{
         error.clear();if(thread_!=std::this_thread::get_id() || busy_ || closed_ || !roots_->belongs_to(*references_)){
@@ -177,6 +183,12 @@ public:
         return service;
     }
     const Binding* binding(I identity) const noexcept{auto it=bindings_.find(identity);return it==bindings_.end()?nullptr:&it->second;}
+    std::optional<bool> admission_available(I identity,std::string& error) const{
+        if(!owner(error))return {};
+        if(!binding(identity)){error="database admission requires its bound host identity";return {};}
+        std::size_t closes=0;for(const auto& [id,pending]:pending_){(void)id;closes+=pending.identity==I::DbClose;}
+        return identity==I::DbClose?closes<64:pending_.size()-closes<capacity_;
+    }
     bool submit(I identity,std::span<const std::span<const std::uint64_t>> arguments,ValueConstruction& output,std::string& error){
         if(!owner(error))return false;Busy guard(busy_);const auto* selected=binding(identity);
         if(!selected || arguments.size()!=selected->parameters.size() || !output.belongs_to(*heap_->shapes(),*references_,selected->task,*roots_)){

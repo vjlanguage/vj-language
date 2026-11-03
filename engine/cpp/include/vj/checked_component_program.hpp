@@ -1,23 +1,32 @@
 #pragma once
 
 #include "vj/checked_source_program.hpp"
+#include "vj/checked_cfg_feedback.hpp"
 #include "vj/checked_storage_unit.hpp"
 #include "vj/component_frame_layout.hpp"
 #include "vj/component_call_site.hpp"
+#include "vj/component_reference_owner.hpp"
 #include "vj/component_root_liveness.hpp"
 #include "vj/component_operation_plan.hpp"
 #include "vj/component_native_instruction.hpp"
 #include "vj/checked_linked_program.hpp"
 #include "vj/checked_package_unit.hpp"
+#include "vj/checked_program_tables.hpp"
+#include "vj/component_candidate_allocator.hpp"
+#include "vj/component_candidate_memory.hpp"
 #include "vj/runtime/startup_trace_impl.hpp"
 #include <chrono>
 #include <atomic>
 #include <condition_variable>
 #include <deque>
-#include <future>
+#include <exception>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <mutex>
+#include <new>
+#include <stdexcept>
+#include <string_view>
 #include <thread>
 #include <vector>
 #if defined(__APPLE__) || defined(__linux__)
@@ -32,12 +41,42 @@ namespace vj::engine::cpp {
 // hot index/size reads lock-free and prevents container reallocation races.
 template <typename T>
 class StableSiteTable final {
-    using Index = std::vector<T*>;
+    using Index = std::vector<T*, ComponentCandidateAllocator<T*>>;
+    struct EntryDeleter final {
+        std::shared_ptr<ComponentCandidateMemory> memory;
+        void operator()(T* value) const noexcept {
+            if (!value) return;
+            if (!memory) { delete value; return; }
+            std::destroy_at(value);
+            memory->deallocate(value, sizeof(T), alignof(T));
+        }
+    };
+    using Entry = std::unique_ptr<T, EntryDeleter>;
+    using EntryVector = std::vector<Entry, ComponentCandidateAllocator<Entry>>;
+    std::shared_ptr<ComponentCandidateMemory> memory_;
     mutable std::mutex mutex_;
-    std::vector<std::unique_ptr<T>> storage_;
-    mutable std::shared_ptr<const Index> snapshot_ = std::make_shared<const Index>();
+    EntryVector storage_;
+    mutable std::shared_ptr<const Index> snapshot_;
+
+    template<class... Args>
+    [[nodiscard]] Entry make_entry(Args&&... args) const {
+        if (!memory_) return Entry{new T(std::forward<Args>(args)...), EntryDeleter{}};
+        void* storage = memory_->allocate(sizeof(T), alignof(T));
+        T* value = nullptr;
+        try { value = ::new (storage) T(std::forward<Args>(args)...); }
+        catch (...) { memory_->deallocate(storage, sizeof(T), alignof(T)); throw; }
+        return Entry{value, EntryDeleter{memory_}};
+    }
+    [[nodiscard]] std::shared_ptr<Index> make_index() const {
+        const ComponentCandidateAllocator<T*> allocator{memory_};
+        if (memory_) return component_candidate_make_shared<Index>(memory_, allocator);
+        return std::make_shared<Index>(allocator);
+    }
 public:
-    StableSiteTable() = default;
+    explicit StableSiteTable(std::shared_ptr<ComponentCandidateMemory> memory = {})
+        : memory_(std::move(memory)),
+          storage_(ComponentCandidateAllocator<Entry>{memory_}),
+          snapshot_(make_index()) {}
     StableSiteTable(const StableSiteTable&) = delete;
     StableSiteTable& operator=(const StableSiteTable&) = delete;
 
@@ -53,17 +92,20 @@ public:
         friend class StableSiteTable;
         StableSiteTable& owner_;
         std::unique_lock<std::mutex> guard_;
-        std::vector<std::unique_ptr<T>> added_;
+        EntryVector added_;
         std::shared_ptr<Index> next_;
         std::size_t base_;
         template<class Make>
         PreparedAppend(StableSiteTable& owner, std::size_t count, Make&& make)
-            : owner_(owner), guard_(owner.mutex_), base_(owner.size()) {
+            : owner_(owner), guard_(owner.mutex_),
+              added_(ComponentCandidateAllocator<Entry>{owner.memory_}), base_(owner.size()) {
             if (!count) return;
             if (count > SIZE_MAX - base_) throw std::length_error("site publication size overflow");
             added_.reserve(count);
             for (std::size_t n = 0; n < count; ++n) added_.push_back(make());
-            next_ = std::make_shared<Index>(*std::atomic_load_explicit(&owner.snapshot_, std::memory_order_acquire));
+            next_ = owner.make_index();
+            const auto current = std::atomic_load_explicit(&owner.snapshot_, std::memory_order_acquire);
+            next_->assign(current->begin(), current->end());
             next_->reserve(base_ + count);
             for (const auto& site : added_) next_->push_back(site.get());
             owner.storage_.reserve(base_ + count);
@@ -79,11 +121,11 @@ public:
         }
     };
     [[nodiscard]] PreparedAppend prepare_append(std::size_t count) {
-        return PreparedAppend(*this, count, [] { return std::make_unique<T>(); });
+        return PreparedAppend(*this, count, [&] { return make_entry(); });
     }
     template <typename... Args>
     std::size_t emplace_back(Args&&... args) {
-        auto pending = PreparedAppend(*this, 1, [&] { return std::make_unique<T>(std::forward<Args>(args)...); });
+        auto pending = PreparedAppend(*this, 1, [&] { return make_entry(std::forward<Args>(args)...); });
         const auto index = pending.base(); pending.commit(); return index;
     }
     void resize(std::size_t size) {
@@ -123,8 +165,10 @@ public:
 // Closure authority can be learned when a deferred caller is activated.
 // Retained plans and certificates share that atomic fact with the descriptor.
 class ComponentClosureCodeFlag final {
-    std::shared_ptr<std::atomic<bool>> value_ = std::make_shared<std::atomic<bool>>(false);
+    std::shared_ptr<std::atomic<bool>> value_;
 public:
+    explicit ComponentClosureCodeFlag(std::shared_ptr<ComponentCandidateMemory> memory = {})
+        : value_(component_candidate_make_shared<std::atomic<bool>>(memory, false)) {}
     operator bool() const noexcept { return value_->load(std::memory_order_acquire); }
     ComponentClosureCodeFlag& operator=(bool value) noexcept {
         value_->store(value, std::memory_order_release); return *this;
@@ -137,44 +181,96 @@ class CheckedComponentProgram final {
 public:
     enum class BuildMode : std::uint8_t { SourcePublication, ImageHydration };
     using NativeInstruction = ComponentNativeInstruction;
+    template<class T> using CandidateVector = std::vector<T, ComponentCandidateAllocator<T>>;
+    struct NormalizedExecutionOperation final {
+        std::uint8_t kind = 0;
+        std::uint32_t function = 0;
+        std::uint32_t instruction = 0;
+        std::uint32_t result = UINT32_MAX;
+        std::uint32_t result_shape = 0;
+        std::uint32_t aggregate_shape = 0;
+        std::uint32_t module = 0;
+        std::int64_t literal = 0;
+        VJCompilerHostIdentity string = static_cast<VJCompilerHostIdentity>(0);
+        CandidateVector<VjCppScalarCfgCallArgument> operands;
+        NormalizedExecutionOperation(
+            const CheckedSourceProgram::ExecutionImage::Operation& source,
+            std::shared_ptr<ComponentCandidateMemory> memory)
+            : kind(source.kind), function(source.function), instruction(source.instruction),
+              result(source.result), result_shape(source.result_shape),
+              aggregate_shape(source.aggregate_shape), module(source.module), literal(source.literal),
+              string(source.string),
+              operands(ComponentCandidateAllocator<VjCppScalarCfgCallArgument>{std::move(memory)}) {
+            operands.assign(source.operands.begin(), source.operands.end());
+        }
+    };
+    template<class Key, class Value, class Hash>
+    using CandidateMap = std::unordered_map<Key, Value, Hash, std::equal_to<Key>,
+        ComponentCandidateAllocator<std::pair<const Key, Value>>>;
+    template<class Key, class Hash>
+    using CandidateSet = std::unordered_set<Key, Hash, std::equal_to<Key>,
+        ComponentCandidateAllocator<Key>>;
     struct RootState {
         mutable std::mutex mutex;
         std::shared_ptr<const ComponentRootLiveness> value;
-        std::string error;
+        ComponentCandidateString error;
         double build_millis = 0.0;
         bool attempted = false;
+        explicit RootState(std::shared_ptr<ComponentCandidateMemory> memory = {})
+            : error(ComponentCandidateAllocator<char>{std::move(memory)}) {}
     };
     struct BlockPlan {
+        using TransferVector = CandidateVector<ComponentTransfer>;
+        using IncomingMap = std::unordered_map<std::uint32_t, TransferVector,
+            std::hash<std::uint32_t>, std::equal_to<std::uint32_t>,
+            ComponentCandidateAllocator<std::pair<const std::uint32_t, TransferVector>>>;
         std::uint32_t first_non_phi;
-        std::unordered_map<std::uint32_t, std::vector<ComponentTransfer>> incoming;
+        IncomingMap incoming;
+        explicit BlockPlan(std::uint32_t first,
+            std::shared_ptr<ComponentCandidateMemory> memory = {})
+            : first_non_phi(first),
+              incoming(0, std::hash<std::uint32_t>{}, std::equal_to<std::uint32_t>{},
+                  ComponentCandidateAllocator<std::pair<const std::uint32_t, TransferVector>>{std::move(memory)}) {}
     };
     // Per-caller publication gate for call-site metadata. A state is retained
     // independently from FunctionLayout so the latter remains a compact,
     // immutable descriptor and remains movable while build() assembles it.
     struct CallSiteState {
-        using Builder = std::function<bool(std::uint32_t, std::uint32_t, std::string&)>;
+        using Builder = ComponentCandidateFunction<bool(std::uint32_t, std::uint32_t, std::string&)>;
         mutable std::mutex mutex;
         mutable std::condition_variable ready;
         mutable bool building = false;
-        mutable std::vector<std::uint8_t> published;
+        mutable CandidateVector<std::uint8_t> published;
         // The first 64 call sites cover the normal compact function shapes.
         // This release mask is only a read fast path; the vector and mutex
         // remain authoritative for construction and for larger functions.
         mutable std::atomic<std::uint64_t> published_mask{0};
-        mutable std::vector<std::string> errors;
+        mutable CandidateVector<ComponentCandidateString> errors;
         std::shared_ptr<const Builder> builder;
+        explicit CallSiteState(std::shared_ptr<ComponentCandidateMemory> memory = {})
+            : published(ComponentCandidateAllocator<std::uint8_t>{memory}),
+              errors(ComponentCandidateAllocator<ComponentCandidateString>{std::move(memory)}) {}
     };
+    struct FunctionPlan;
     // Per-function synchronization boundary for executable-plan publication.
     // Descriptors retain immutable identity/admission facts and a const plan
     // owner; mutable construction state never escapes this boundary.
     struct FunctionPlanState {
-        using Builder = std::function<bool(std::uint32_t, std::string&)>;
+        using Builder = ComponentCandidateFunction<bool(std::uint32_t, std::string&)>;
         mutable std::mutex mutex;
         mutable std::condition_variable ready;
         mutable bool building = false;
         mutable std::atomic<bool> published{false};
-        mutable std::string error;
+        // The immutable plan is published separately from the construction
+        // flag so hot callers can acquire it without taking the state mutex.
+        // The mutex and functions_[function].executable remain authoritative
+        // for construction and invalidation; this pointer is only a
+        // generation-bound read fast path.
+        mutable std::shared_ptr<const FunctionPlan> published_plan;
+        mutable ComponentCandidateString error;
         std::shared_ptr<const Builder> builder;
+        explicit FunctionPlanState(std::shared_ptr<ComponentCandidateMemory> memory = {})
+            : error(ComponentCandidateAllocator<char>{std::move(memory)}) {}
     };
     // Lowering is compiler work and may require a deep native stack. Keep a
     // small component-owned pool alive across body requests instead of
@@ -183,15 +279,96 @@ public:
     // the component thread remains the sole owner of relocation/publication.
     class CompilerPool final {
         using Result = CheckedExecutableBodyJobRegistry::Result;
-        using Task = std::packaged_task<Result()>;
+        struct Completion final {
+            mutable std::mutex mutex;
+            std::condition_variable ready;
+            bool settled = false;
+            std::exception_ptr failure;
+            std::shared_ptr<const CheckedFunctionTables> body;
+            ComponentCandidateString error;
+            bool stale_generation = false;
+            CheckedExecutableBodyResources resources;
+
+            explicit Completion(std::shared_ptr<ComponentCandidateMemory> memory)
+                : error(ComponentCandidateAllocator<char>{std::move(memory)}) {}
+            void resolve(Result result) {
+                {
+                    std::lock_guard lock(mutex);
+                    body = std::move(result.body);
+                    error.assign(result.error.data(), result.error.size());
+                    stale_generation = result.stale_generation;
+                    resources = std::move(result.resources);
+                    settled = true;
+                }
+                ready.notify_all();
+            }
+            void reject(std::exception_ptr exception) noexcept {
+                {
+                    std::lock_guard lock(mutex);
+                    failure = std::move(exception);
+                    settled = true;
+                }
+                ready.notify_all();
+            }
+            [[nodiscard]] bool is_ready() const {
+                std::lock_guard lock(mutex);
+                return settled;
+            }
+            [[nodiscard]] Result get() {
+                std::unique_lock lock(mutex);
+                ready.wait(lock, [&] { return settled; });
+                if (failure) std::rethrow_exception(failure);
+                Result result;
+                result.body = std::move(body);
+                result.error.assign(error.data(), error.size());
+                result.stale_generation = stale_generation;
+                result.resources = std::move(resources);
+                return result;
+            }
+        };
+    public:
+        // Candidate-allocator-owned completion handle. The compiler worker
+        // retains the completion while queued/running; the runtime owner may
+        // poll without blocking and consume the result only after settlement.
+        class AsyncResult final {
+            std::shared_ptr<Completion> completion_;
+            explicit AsyncResult(std::shared_ptr<Completion> completion)
+                : completion_(std::move(completion)) {}
+            friend class CompilerPool;
+        public:
+            AsyncResult() = default;
+            AsyncResult(AsyncResult&&) noexcept = default;
+            AsyncResult& operator=(AsyncResult&&) noexcept = default;
+            AsyncResult(const AsyncResult&) = delete;
+            AsyncResult& operator=(const AsyncResult&) = delete;
+            [[nodiscard]] bool valid() const noexcept { return static_cast<bool>(completion_); }
+            [[nodiscard]] bool ready() const { return completion_ && completion_->is_ready(); }
+            [[nodiscard]] Result get() {
+                auto completion = std::move(completion_);
+                if (!completion) throw std::logic_error("compiler result already consumed");
+                return completion->get();
+            }
+        };
+    private:
+        struct Task final {
+            ComponentCandidateFunction<void()> execute;
+            explicit Task(ComponentCandidateFunction<void()> operation)
+                : execute(std::move(operation)) {}
+        };
+        using TaskPointer = std::shared_ptr<Task>;
+        using StackReservation = ComponentCandidateMemory::ExternalReservation;
+        std::shared_ptr<ComponentCandidateMemory> memory_;
         mutable std::mutex mutex_;
         std::condition_variable ready_;
-        std::deque<std::shared_ptr<Task>> queue_;
+        std::deque<TaskPointer, ComponentCandidateAllocator<TaskPointer>> queue_;
+        inline static thread_local bool compiler_worker_ = false;
 #if defined(__APPLE__) || defined(__linux__)
-        std::vector<pthread_t> workers_;
+        using Worker = pthread_t;
 #else
-        std::vector<int> workers_;
+        using Worker = int;
 #endif
+        CandidateVector<Worker> workers_;
+        CandidateVector<StackReservation> stack_reservations_;
         bool stopping_ = false;
 
         static void* worker_entry(void* opaque) noexcept {
@@ -199,6 +376,7 @@ public:
             return nullptr;
         }
         void run() noexcept {
+            compiler_worker_ = true;
             for (;;) {
                 std::shared_ptr<Task> task;
                 {
@@ -211,18 +389,35 @@ public:
                     task = std::move(queue_.front());
                     queue_.pop_front();
                 }
-                (*task)();
+                task->execute();
             }
         }
     public:
-        explicit CompilerPool(std::size_t count = 0) {
+        explicit CompilerPool(std::shared_ptr<ComponentCandidateMemory> memory,
+            std::size_t count = 0)
+            : memory_(std::move(memory)),
+              queue_(ComponentCandidateAllocator<TaskPointer>{memory_}),
+              workers_(ComponentCandidateAllocator<Worker>{memory_}),
+              stack_reservations_(ComponentCandidateAllocator<StackReservation>{memory_}) {
 #if defined(__APPLE__) || defined(__linux__)
             constexpr std::size_t compiler_stack_size = 8U * 1024U * 1024U;
             if (count == 0) {
                 const auto hardware = std::thread::hardware_concurrency();
                 count = std::clamp<std::size_t>(hardware ? hardware : 2U, 2U, 8U);
             }
+            // Reserve all fallible worker-index storage before starting any
+            // thread. A budget failure must not strand an untracked worker.
+            workers_.reserve(count);
+            stack_reservations_.reserve(count);
             for (std::size_t index = 0; index < count; ++index) {
+                StackReservation stack_charge;
+                if (memory_) {
+                    try { stack_charge = memory_->reserve_external(compiler_stack_size); }
+                    catch (const std::bad_alloc&) {
+                        if (workers_.empty()) throw;
+                        break;
+                    }
+                }
                 pthread_attr_t attributes{};
                 if (pthread_attr_init(&attributes) != 0) break;
                 const bool configured = pthread_attr_setstacksize(&attributes, compiler_stack_size) == 0;
@@ -232,9 +427,10 @@ public:
                 pthread_attr_destroy(&attributes);
                 if (!started) break;
                 workers_.push_back(worker);
+                stack_reservations_.push_back(std::move(stack_charge));
             }
 #else
-            (void)count;
+            workers_.reserve(count);
 #endif
         }
         ~CompilerPool() {
@@ -251,35 +447,62 @@ public:
         CompilerPool& operator=(const CompilerPool&) = delete;
 
         [[nodiscard]] bool available() const noexcept { return !workers_.empty(); }
-        [[nodiscard]] std::future<Result> submit(std::function<Result()> lower) {
-            auto task = std::make_shared<Task>(std::move(lower));
-            auto future = task->get_future();
+        [[nodiscard]] std::size_t worker_count() const noexcept { return workers_.size(); }
+        [[nodiscard]] std::size_t pending_jobs() const {
+            std::lock_guard lock(mutex_);
+            return queue_.size();
+        }
+        [[nodiscard]] static bool on_compiler_worker() noexcept { return compiler_worker_; }
+        template<class Lower>
+        [[nodiscard]] AsyncResult submit_async(const Lower& lower) {
+            auto completion = component_candidate_make_shared<Completion>(memory_, memory_);
+            ComponentCandidateFunction<void()> operation(memory_, [completion, lower] {
+                try { completion->resolve(lower()); }
+                catch (...) { completion->reject(std::current_exception()); }
+            });
+            auto task = component_candidate_make_shared<Task>(memory_, std::move(operation));
             {
                 std::lock_guard lock(mutex_);
                 queue_.push_back(task);
             }
             ready_.notify_one();
-            return future;
+            return AsyncResult{std::move(completion)};
+        }
+        template<class Lower>
+        [[nodiscard]] Result submit(const Lower& lower) {
+            return submit_async(lower).get();
         }
     };
     struct FunctionPlan {
+        std::shared_ptr<const CheckedFunctionTables> body_owner;
         std::shared_ptr<const ComponentFrameLayout> frame;
         std::uint32_t signature = 0;
         std::uint32_t local_base = 0;
-        std::vector<std::size_t> block_indices;
-        std::vector<BlockPlan> blocks;
-        std::vector<std::uint8_t> shared_locals;
-        std::vector<std::size_t> direct_indices;
-        std::vector<std::size_t> closure_indices;
-        std::vector<std::size_t> indirect_indices;
+        CandidateVector<std::size_t> block_indices;
+        CandidateVector<BlockPlan> blocks;
+        CheckedCfgBackedges cfg_feedback;
+        CandidateVector<std::uint8_t> shared_locals;
+        CandidateVector<std::size_t> direct_indices;
+        CandidateVector<std::size_t> closure_indices;
+        CandidateVector<std::size_t> indirect_indices;
         ComponentClosureCodeFlag closure_code;
         std::shared_ptr<const ComponentCallTarget> target = {};
         ComponentOperationTable operations = {};
         // Publication-time dispatch classes for the native synchronous tier.
         // The interpreter must not rediscover operation ownership from raw
         // opcodes and plans on every invocation.
-        std::vector<NativeInstruction> native_storage = {};
+        CandidateVector<NativeInstruction> native_storage;
         std::span<const NativeInstruction> native_instructions = {};
+        explicit FunctionPlan(std::shared_ptr<ComponentCandidateMemory> memory = {})
+            : block_indices(ComponentCandidateAllocator<std::size_t>{memory}),
+              blocks(ComponentCandidateAllocator<BlockPlan>{memory}),
+              shared_locals(ComponentCandidateAllocator<std::uint8_t>{memory}),
+              direct_indices(ComponentCandidateAllocator<std::size_t>{memory}),
+              closure_indices(ComponentCandidateAllocator<std::size_t>{memory}),
+              indirect_indices(ComponentCandidateAllocator<std::size_t>{memory}),
+              closure_code(memory),
+              operations(memory),
+              native_storage(ComponentCandidateAllocator<NativeInstruction>{std::move(memory)}) {}
     };
     using FunctionLayout = FunctionPlan;
     struct BodyCertificate final {
@@ -292,16 +515,22 @@ public:
         // Published exactly once per generation; mutable only so readers can
         // atomically observe the immutable body after certificate admission.
         mutable std::shared_ptr<const CheckedFunctionTables> body;
-        mutable std::shared_ptr<const std::vector<CheckedFunctionRelocation>> references = {};
+        mutable std::shared_ptr<const CheckedFunctionRelocationCatalog> references = {};
+        // Source snapshot from which this component's immutable body was
+        // admitted. It is published with body under the generation mutex.
+        mutable std::shared_ptr<const CheckedFunctionTables> source_body = {};
     };
     struct FunctionDescriptor {
+        using IndexVector = std::vector<std::size_t, ComponentCandidateAllocator<std::size_t>>;
+        using SharedLocalVector = std::vector<std::uint8_t,
+            ComponentCandidateAllocator<std::uint8_t>>;
         std::uint32_t signature = 0;
         std::uint32_t completion = 0;
         std::uint32_t local_base = 0;
-        std::vector<std::uint8_t> shared_locals;
-        std::vector<std::size_t> direct_indices;
-        std::vector<std::size_t> closure_indices;
-        std::vector<std::size_t> indirect_indices;
+        SharedLocalVector shared_locals;
+        IndexVector direct_indices;
+        IndexVector closure_indices;
+        IndexVector indirect_indices;
         ComponentClosureCodeFlag closure_code;
         std::shared_ptr<RootState> root_state;
         // Immutable semantic/body facts shared by all execution tiers. This
@@ -311,15 +540,44 @@ public:
         // The execution image index is an optimization detail; this identity
         // is the immutable package owner of the frame layout.
         std::optional<CheckedFunctionId> owner = {};
+
+        explicit FunctionDescriptor(std::shared_ptr<ComponentCandidateMemory> memory = {})
+            : shared_locals(ComponentCandidateAllocator<std::uint8_t>{memory}),
+              direct_indices(ComponentCandidateAllocator<std::size_t>{memory}),
+              closure_indices(ComponentCandidateAllocator<std::size_t>{memory}),
+              indirect_indices(ComponentCandidateAllocator<std::size_t>{memory}),
+              closure_code(std::move(memory)) {}
     };
     struct NativeParameterMove {
         std::uint32_t source_value;
         std::uint32_t destination;
         std::uint32_t source_binding = UINT32_MAX;
         std::uint32_t destination_binding = UINT32_MAX;
+        // Shape identities are generation-bound with the caller/target frame
+        // owners.  Keeping them in the immutable move avoids repeating range
+        // and shape-table lookups on every admitted native call.
+        std::uint32_t source_shape = UINT32_MAX;
+        std::uint32_t destination_shape = UINT32_MAX;
         std::size_t source_offset;
         std::size_t destination_offset;
         std::size_t words;
+        using ReferenceLeaf = ComponentReferenceTransferLeaf;
+        // A flat record/reference shape has no runtime discriminator. Freeze
+        // its leaf offsets once with the call proof so owner-copy does not
+        // rescan the immutable type graph on every native call. Variant and
+        // nullable shapes intentionally leave this empty and use the checked
+        // traversal below.
+        CandidateVector<ReferenceLeaf> reference_leaves;
+        NativeParameterMove(std::uint32_t source, std::uint32_t target,
+            std::uint32_t source_slot, std::uint32_t target_slot,
+            std::uint32_t source_value_shape, std::uint32_t target_value_shape,
+            std::size_t source_byte_offset, std::size_t target_byte_offset,
+            std::size_t word_count, std::shared_ptr<ComponentCandidateMemory> memory)
+            : source_value(source), destination(target), source_binding(source_slot),
+              destination_binding(target_slot), source_shape(source_value_shape),
+              destination_shape(target_value_shape), source_offset(source_byte_offset),
+              destination_offset(target_byte_offset), words(word_count),
+              reference_leaves(ComponentCandidateAllocator<ReferenceLeaf>{std::move(memory)}) {}
     };
     // Semantic behavior stays independent of execution tier availability.
     enum class DirectDispatchClass : std::uint8_t {
@@ -328,12 +586,46 @@ public:
     };
     struct NativeCallPlan {
         std::uint32_t caller = UINT32_MAX;
+        std::uint32_t instruction = UINT32_MAX;
         std::uint32_t target = UINT32_MAX;
         bool activation_candidate = false;
+        bool scalar_leaf_candidate = false;
+        // A stricter scalar-leaf proof permits the inline caller-frame path to
+        // borrow immutable parameter words instead of staging copies. The
+        // proof excludes references, bindings, and parameter-slot redefinition.
+        bool scalar_leaf_borrow_candidate = false;
+        // The semantic call site is immutable and generation-bound. Retain it
+        // with the authenticated plan so native callers do not repeat the
+        // caller direct-index/catalog lookup on every invocation.
+        std::shared_ptr<const ComponentCallSite> site;
+        // Exact immutable body owners used to prove this edge. Authenticated
+        // runtime calls can compare these owners directly without re-entering
+        // deferred-body lookup on every invocation.
+        std::shared_ptr<const CheckedFunctionTables> caller_body;
+        std::shared_ptr<const CheckedFunctionTables> target_body;
         std::shared_ptr<const FunctionPlan> caller_plan;
         std::shared_ptr<const FunctionPlan> target_plan;
-        std::vector<NativeParameterMove> parameter_moves;
-        std::vector<std::uint32_t> scalar_parameter_sources;
+        CandidateVector<NativeParameterMove> parameter_moves;
+        CandidateVector<ComponentReferenceTransferLeaf> reference_leaves;
+        bool reference_leaf_map_complete = false;
+        CandidateVector<std::uint32_t> scalar_parameter_sources;
+        // Generation-bound proof for the non-reference, one-word transfer
+        // path. Runtime calls still validate storage ownership and initialized
+        // bits, but do not repeat immutable shape/offset/binding checks.
+        bool direct_scalar_transfer_candidate = false;
+        // Immutable shape proof for the transactional reference-owner-copy
+        // path.  Runtime calls still validate initialized bits and every
+        // reference edge, but do not repeat generation-bound layout checks.
+        bool reference_transfer_candidate = false;
+        // Immutable proof that every synchronous parameter slot is read-only
+        // and may alias its live caller slot. Dynamic initialization, edge
+        // validation, storage ownership and generation checks remain runtime
+        // obligations before installing aliases.
+        bool borrowed_parameter_candidate = false;
+        explicit NativeCallPlan(std::shared_ptr<ComponentCandidateMemory> memory = {})
+            : parameter_moves(ComponentCandidateAllocator<NativeParameterMove>{memory}),
+              reference_leaves(ComponentCandidateAllocator<ComponentReferenceTransferLeaf>{memory}),
+              scalar_parameter_sources(ComponentCandidateAllocator<std::uint32_t>{std::move(memory)}) {}
     };
     struct NativeCallState {
         mutable std::mutex mutex;
@@ -374,11 +666,20 @@ public:
     };
     struct ClosureSite {
         std::uint32_t caller, instruction, target, signature;
-        std::vector<Capture> captures;
+        CandidateVector<Capture> captures;
         std::uint32_t payload_words=0;
         std::optional<CheckedFunctionId> caller_identity;
         std::optional<CheckedFunctionId> target_identity;
         bool published = false;
+        ClosureSite()
+            : caller(0), instruction(0), target(0), signature(0),
+              captures(ComponentCandidateAllocator<Capture>{}) {}
+        ClosureSite(std::uint32_t caller_index, std::uint32_t call_instruction,
+            std::uint32_t target_index, std::uint32_t callable_signature,
+            std::shared_ptr<ComponentCandidateMemory> memory = {})
+            : caller(caller_index), instruction(call_instruction), target(target_index),
+              signature(callable_signature),
+              captures(ComponentCandidateAllocator<Capture>{std::move(memory)}) {}
     };
 private:
     struct PreparedCallIndices final {
@@ -387,9 +688,9 @@ private:
         const CheckedFunctionTables& body;
         std::unique_lock<std::mutex> index_guard;
         std::unique_lock<std::mutex> state_guard;
-        std::vector<std::size_t> direct, closure, indirect;
-        std::vector<std::uint8_t> kinds, published;
-        std::vector<std::string> errors;
+        FunctionDescriptor::IndexVector direct, closure, indirect;
+        CandidateVector<std::uint8_t> kinds, published;
+        CandidateVector<ComponentCandidateString> errors;
         StableSiteTable<DirectSite>::PreparedAppend direct_batch;
         StableSiteTable<ClosureSite>::PreparedAppend closure_batch;
         StableSiteTable<IndirectSite>::PreparedAppend indirect_batch;
@@ -401,12 +702,23 @@ private:
             const CheckedFunctionTables& body, std::unique_lock<std::mutex> guard)
             : owner(owner), function(function), body(body), index_guard(std::move(guard)),
               state_guard(owner.call_site_states_[function]->mutex),
-              direct(body.instructions.size(), SIZE_MAX), closure(body.instructions.size(), SIZE_MAX),
-              indirect(body.instructions.size(), SIZE_MAX), kinds(body.instructions.size(), 0),
-              published(body.instructions.size(), 0), errors(body.instructions.size()),
+              direct(ComponentCandidateAllocator<std::size_t>{owner.candidate_memory_}),
+              closure(ComponentCandidateAllocator<std::size_t>{owner.candidate_memory_}),
+              indirect(ComponentCandidateAllocator<std::size_t>{owner.candidate_memory_}),
+              kinds(ComponentCandidateAllocator<std::uint8_t>{owner.candidate_memory_}),
+              published(ComponentCandidateAllocator<std::uint8_t>{owner.candidate_memory_}),
+              errors(ComponentCandidateAllocator<ComponentCandidateString>{owner.candidate_memory_}),
               direct_batch(owner.direct_sites_.prepare_append(count(body, VJ_CPP_OPCODE_CALL_DIRECT))),
               closure_batch(owner.closure_sites_.prepare_append(count(body, VJ_CPP_OPCODE_MAKE_CLOSURE))),
               indirect_batch(owner.indirect_sites_.prepare_append(count(body, VJ_CPP_OPCODE_CALL_INDIRECT))) {
+            direct.assign(body.instructions.size(), SIZE_MAX);
+            closure.assign(body.instructions.size(), SIZE_MAX);
+            indirect.assign(body.instructions.size(), SIZE_MAX);
+            kinds.assign(body.instructions.size(), 0);
+            published.assign(body.instructions.size(), 0);
+            errors.reserve(body.instructions.size());
+            for (std::size_t index = 0; index < body.instructions.size(); ++index)
+                errors.emplace_back(ComponentCandidateAllocator<char>{owner.candidate_memory_});
             auto d = direct_batch.base(), c = closure_batch.base(), i = indirect_batch.base();
             for (std::size_t n = 0; n < body.instructions.size(); ++n) {
                 switch (body.instructions[n].opcode) {
@@ -430,24 +742,39 @@ private:
                     owner.functions_[instruction.target_function].closure_code = true;
         }
     };
+    // Keep the accounting resource alive until every candidate-owned member
+    // has been destroyed. Candidate memory is explicitly threaded only into
+    // private optimized generations; ordinary freeze/restore keeps defaults.
+    std::shared_ptr<ComponentCandidateMemory> candidate_memory_;
     std::shared_ptr<const CheckedSourceProgram> source_;
     // Package ownership is the semantic authority for a function body.  The
     // component index remains an execution detail while callers migrate to
     // identity-based resolution.
     std::shared_ptr<const CheckedPackageUnit> primary_package_unit_;
-    std::unordered_map<CheckedPackageId, std::shared_ptr<const CheckedPackageUnit>,
+    CandidateMap<CheckedPackageId, std::shared_ptr<const CheckedPackageUnit>,
         CheckedPackageIdHash> package_units_;
     // Frozen deterministic registry order for artifact publication and runtime
     // diagnostics. The hash map remains an identity lookup index only.
-    std::vector<std::shared_ptr<const CheckedPackageUnit>> package_catalog_;
+    CandidateVector<std::shared_ptr<const CheckedPackageUnit>> package_catalog_;
     // Retained only for image hydration. Operation plans borrow immutable
     // operand records from this authenticated image instead of materializing
     // a second per-function operand array.
     std::shared_ptr<const CheckedSourceProgram::ExecutionImage> execution_image_;
     std::shared_ptr<const CheckedLinkedProgram> linked_program_;
     std::shared_ptr<const CheckedValueLayouts> shapes_;
-    mutable std::vector<FunctionDescriptor> functions_;
-    std::vector<std::shared_ptr<FunctionPlanState>> function_plan_states_;
+    mutable std::vector<FunctionDescriptor, ComponentCandidateAllocator<FunctionDescriptor>> functions_;
+    CandidateVector<std::shared_ptr<FunctionPlanState>> function_plan_states_;
+    // Publication leases never acquire a plan, index, or body lock while
+    // holding this mutex. Mutators take it last, only for their commit.
+    mutable std::mutex generation_publication_mutex_;
+    // Retry hint only. Publication still requires exact generation proofs.
+    // Saturation disables further epoch-based retries instead of wrapping.
+    mutable std::atomic<std::uint64_t> candidate_retry_epoch_{0};
+    void note_candidate_retry_mutation() const noexcept {
+        auto value = candidate_retry_epoch_.load(std::memory_order_relaxed);
+        while (value != UINT64_MAX && !candidate_retry_epoch_.compare_exchange_weak(
+            value, value + 1, std::memory_order_release, std::memory_order_relaxed)) {}
+    }
     // Component-local indices are derived from package-owned function
     // identities once at publication. Runtime calls resolve through this
     // immutable map instead of asking the flattened linked image for a slot.
@@ -458,14 +785,14 @@ private:
     mutable StableSiteTable<DirectSite> direct_sites_;
     mutable StableSiteTable<ClosureSite> closure_sites_;
     mutable StableSiteTable<IndirectSite> indirect_sites_;
-    std::vector<std::shared_ptr<CallSiteState>> call_site_states_;
+    CandidateVector<std::shared_ptr<CallSiteState>> call_site_states_;
     // Each instruction has its own publication bit. A caller may contain
     // many direct/indirect/closure sites, but entering one site must not
     // construct the others or mark them as ready.
-    mutable std::vector<std::vector<std::uint8_t>> call_site_instruction_kinds_;
+    mutable CandidateVector<CandidateVector<std::uint8_t>> call_site_instruction_kinds_;
     mutable std::mutex call_site_index_mutex_;
     mutable std::mutex materialization_error_mutex_;
-    mutable std::string last_materialization_error_;
+    mutable ComponentCandidateString last_materialization_error_;
     std::uint32_t callsite_max_words_ = 0;
     // Set only by the explicit AOT/image emission boundary. Ordinary source
     // publication keeps callee targets lazy; image serialization requires the
@@ -477,23 +804,77 @@ private:
     mutable std::mutex deferred_body_mutex_;
     mutable std::condition_variable deferred_body_ready_;
     mutable std::mutex compiler_pool_mutex_;
-    mutable std::unique_ptr<CompilerPool> compiler_pool_;
+    mutable std::shared_ptr<CompilerPool> compiler_pool_;
     // Body publication relocates package-owned captures and type roots into
     // the component generation. Those tables are shared by all call-site
     // builders, so publication is one component transaction rather than a
     // set of independently interleaved append operations.
     mutable std::mutex deferred_publication_mutex_;
-    mutable std::unordered_set<std::uint32_t> deferred_body_building_;
-    mutable std::unordered_map<std::uint32_t, CheckedExecutableBodyJobRegistry::Result>
-        deferred_bodies_;
+    mutable CandidateSet<std::uint32_t, std::hash<std::uint32_t>> deferred_body_building_;
+    mutable CandidateMap<std::uint32_t, CheckedExecutableBodyJobRegistry::Result,
+        std::hash<std::uint32_t>> deferred_bodies_;
     struct SharedLocalsState {
         mutable std::mutex mutex;
         bool attempted = false;
-        std::vector<std::uint8_t> value;
+        CandidateVector<std::uint8_t> value;
+        explicit SharedLocalsState(std::shared_ptr<ComponentCandidateMemory> memory = {})
+            : value(ComponentCandidateAllocator<std::uint8_t>{std::move(memory)}) {}
     };
-    mutable std::vector<std::shared_ptr<SharedLocalsState>> shared_local_states_;
-    explicit CheckedComponentProgram(std::shared_ptr<const CheckedSourceProgram> source)
-        : source_(std::move(source)) {}
+    mutable CandidateVector<std::shared_ptr<SharedLocalsState>> shared_local_states_;
+    explicit CheckedComponentProgram(std::shared_ptr<const CheckedSourceProgram> source,
+        std::shared_ptr<ComponentCandidateMemory> candidate_memory = {})
+        : candidate_memory_(std::move(candidate_memory)), source_(std::move(source)),
+          package_units_(0, CheckedPackageIdHash{}, std::equal_to<CheckedPackageId>{},
+              ComponentCandidateAllocator<std::pair<const CheckedPackageId,
+                  std::shared_ptr<const CheckedPackageUnit>>>{candidate_memory_}),
+          package_catalog_(ComponentCandidateAllocator<std::shared_ptr<const CheckedPackageUnit>>{candidate_memory_}),
+          functions_(ComponentCandidateAllocator<FunctionDescriptor>{candidate_memory_}),
+          function_plan_states_(ComponentCandidateAllocator<std::shared_ptr<FunctionPlanState>>{candidate_memory_}),
+          direct_sites_(candidate_memory_), closure_sites_(candidate_memory_),
+          indirect_sites_(candidate_memory_),
+          call_site_states_(ComponentCandidateAllocator<std::shared_ptr<CallSiteState>>{candidate_memory_}),
+          call_site_instruction_kinds_(ComponentCandidateAllocator<CandidateVector<std::uint8_t>>{candidate_memory_}),
+          last_materialization_error_(ComponentCandidateAllocator<char>{candidate_memory_}),
+          deferred_body_building_(0, std::hash<std::uint32_t>{}, std::equal_to<std::uint32_t>{},
+              ComponentCandidateAllocator<std::uint32_t>{candidate_memory_}),
+          deferred_bodies_(0, std::hash<std::uint32_t>{}, std::equal_to<std::uint32_t>{},
+              ComponentCandidateAllocator<std::pair<const std::uint32_t,
+                  CheckedExecutableBodyJobRegistry::Result>>{candidate_memory_}),
+          shared_local_states_(ComponentCandidateAllocator<std::shared_ptr<SharedLocalsState>>{candidate_memory_}) {}
+    [[nodiscard]] static std::shared_ptr<CheckedComponentProgram> create_owner(
+        std::shared_ptr<const CheckedSourceProgram> source,
+        std::shared_ptr<ComponentCandidateMemory> memory) {
+        if (!memory) return std::shared_ptr<CheckedComponentProgram>(
+            new CheckedComponentProgram(std::move(source)));
+        void* storage = memory->allocate(sizeof(CheckedComponentProgram), alignof(CheckedComponentProgram));
+        CheckedComponentProgram* owner = nullptr;
+        try {
+            owner = ::new (storage) CheckedComponentProgram(std::move(source), memory);
+        } catch (...) {
+            memory->deallocate(storage, sizeof(CheckedComponentProgram), alignof(CheckedComponentProgram));
+            throw;
+        }
+        const auto destroy = [memory](CheckedComponentProgram* value) noexcept {
+            std::destroy_at(value);
+            memory->deallocate(value, sizeof(CheckedComponentProgram), alignof(CheckedComponentProgram));
+        };
+        return std::shared_ptr<CheckedComponentProgram>(owner, destroy,
+            ComponentCandidateAllocator<std::byte>(memory));
+    }
+    friend class CheckedOptimizedGeneration;
+    // Only private generation derivation may request shared value authority.
+    // This does not authorize execution against any existing runtime owner.
+    [[nodiscard]] static std::shared_ptr<const CheckedComponentProgram> freeze_shared_values(
+        std::shared_ptr<const CheckedSourceProgram> source, std::uint32_t max_words,
+        std::shared_ptr<const CheckedValueLayouts> value_owner, std::string& error,
+        std::shared_ptr<ComponentCandidateMemory> candidate_memory = {}) {
+        if (!value_owner) {
+            error = "shared value admission requires its original owner";
+            return {};
+        }
+        return build<BuildMode::SourcePublication>(std::move(source), max_words, error,
+            nullptr, {}, std::move(value_owner), std::move(candidate_memory));
+    }
 public:
     // Restore an authenticated execution image. Source publication must use
     // freeze(); artifact loading must use this boundary so runtime restoration
@@ -551,7 +932,9 @@ private:
         std::shared_ptr<const CheckedSourceProgram> source, std::uint32_t max_words,
         std::string& error,
         const CheckedSourceProgram::LoweringProfile* profile = nullptr,
-        std::shared_ptr<const CheckedLinkedProgramMetadata> linked_metadata = {}) {
+        std::shared_ptr<const CheckedLinkedProgramMetadata> linked_metadata = {},
+        std::shared_ptr<const CheckedValueLayouts> shared_value_owner = {},
+        std::shared_ptr<ComponentCandidateMemory> candidate_memory = {}) {
         using Clock = std::chrono::steady_clock;
         auto profile_started = Clock::now();
         constexpr bool image_restore = mode == BuildMode::ImageHydration;
@@ -581,7 +964,7 @@ private:
             error = "component program requires a complete immutable body generation"; return {};
         }
         if (!linked_metadata) linked_metadata = source->linked_metadata();
-        auto result = std::shared_ptr<CheckedComponentProgram>(new CheckedComponentProgram(std::move(source)));
+        auto result = create_owner(std::move(source), std::move(candidate_memory));
         const auto publication = result->source_->publication_view();
         if constexpr (image_restore)
             result->execution_image_ = result->source_->precomputed_execution_image();
@@ -597,25 +980,33 @@ private:
                 error = "linked component has no authenticated primary package owner";
                 return {};
             }
-            auto closure = CheckedLinkedProgram::from_metadata(linked_metadata, error);
+            auto closure = CheckedLinkedProgram::from_metadata(linked_metadata, error,
+                result->candidate_memory_);
             if (!closure) return {};
             profile_phase("cpp.freeze.linked-program.metadata");
             if (result->source_->functions().size() > UINT32_MAX) {
                 error = "linked component requires a bounded package function owner";
                 return {};
             }
-            std::vector<CheckedPackageId> ordered_packages;
+            CandidateVector<CheckedPackageId> ordered_packages{
+                ComponentCandidateAllocator<CheckedPackageId>{result->candidate_memory_}};
             const auto& bindings = linked_metadata->body_order();
             if (bindings.size() != result->source_->functions().size()) {
                 error = "linked binding row count differs from its physical function table"; return {};
             }
-            std::unordered_map<CheckedPackageId, std::uint32_t, CheckedPackageIdHash> body_counts;
+            CandidateMap<CheckedPackageId, std::uint32_t, CheckedPackageIdHash> body_counts(
+                0, CheckedPackageIdHash{}, std::equal_to<CheckedPackageId>{},
+                ComponentCandidateAllocator<std::pair<const CheckedPackageId, std::uint32_t>>{
+                    result->candidate_memory_});
             for (const auto& binding : bindings) ++body_counts[binding.package];
             if (declared_primary && linked_metadata->primary_function_count() != body_counts[primary]) {
                 error = "linked primary body count differs from its explicit binding layout"; return {};
             }
-            std::unordered_set<CheckedPackageId, CheckedPackageIdHash> encountered;
-            std::vector<CheckedPackageId> binding_packages;
+            CandidateSet<CheckedPackageId, CheckedPackageIdHash> encountered(
+                0, CheckedPackageIdHash{}, std::equal_to<CheckedPackageId>{},
+                ComponentCandidateAllocator<CheckedPackageId>{result->candidate_memory_});
+            CandidateVector<CheckedPackageId> binding_packages{
+                ComponentCandidateAllocator<CheckedPackageId>{result->candidate_memory_}};
             for (std::uint32_t index = 0; index < bindings.size(); ++index) {
                 if (!closure->bind_function_index(bindings[index], index, error)) return {};
                 if (encountered.insert(bindings[index].package).second)
@@ -637,13 +1028,20 @@ private:
                     if (count == 0) {
                         error = "linked component package view has no authenticated entry"; return {};
                     }
-                    std::vector<CheckedPackageUnit::Binding> slots; slots.reserve(count);
+                    CandidateVector<CheckedPackageUnit::Binding> slots{
+                        ComponentCandidateAllocator<CheckedPackageUnit::Binding>{result->candidate_memory_}};
+                    slots.reserve(count);
                     for (std::uint32_t index=0;index<bindings.size();++index)
                         if (bindings[index].package==package) slots.push_back({bindings[index].symbol,index});
-                    std::vector<CheckedGlobalBinding> globals;
+                    CandidateVector<CheckedGlobalBinding> globals{
+                        ComponentCandidateAllocator<CheckedGlobalBinding>{result->candidate_memory_}};
                     if (const auto& catalog = result->source_->storage_unit_catalog(); catalog && !catalog->empty() && std::any_of(catalog->begin(), catalog->end(), [](const auto& unit) { return unit->has_explicit_global_authority(); })) {
-                        std::unordered_set<CheckedGlobalId, CheckedGlobalIdHash> canonical;
-                        std::unordered_set<CheckedPackageId, CheckedPackageIdHash> explicit_packages;
+                        CandidateSet<CheckedGlobalId, CheckedGlobalIdHash> canonical(
+                            0, CheckedGlobalIdHash{}, std::equal_to<CheckedGlobalId>{},
+                            ComponentCandidateAllocator<CheckedGlobalId>{result->candidate_memory_});
+                        CandidateSet<CheckedPackageId, CheckedPackageIdHash> explicit_packages(
+                            0, CheckedPackageIdHash{}, std::equal_to<CheckedPackageId>{},
+                            ComponentCandidateAllocator<CheckedPackageId>{result->candidate_memory_});
                         for (const auto& storage : (*catalog)) if (storage->has_explicit_global_authority()) {
                             for (const auto& id : storage->canonical_global_owners()) canonical.insert(id);
                             if (storage->module_owner()) explicit_packages.insert(storage->module_owner()->package);
@@ -658,7 +1056,8 @@ private:
                                 globals.push_back(global);
                     }
                     auto unit = CheckedPackageUnit::create_view(
-                        package, result->source_, std::move(slots), error, std::move(globals));
+                        package, result->source_, std::move(slots), error, std::move(globals),
+                        result->candidate_memory_);
                     if (!unit || !result->package_units_.emplace(package, unit).second) {
                         if (error.empty()) error = "linked component package view is duplicated";
                         return {};
@@ -689,7 +1088,9 @@ private:
         // The admitted map describes representation requirements; it does not
         // authenticate a NativeResource. Publication/use still require the
         // execution owner's exact-kind and concrete capability validator.
-        std::vector<ValueResourceShape> resources;
+        using ValueResourceVector = std::vector<ValueResourceShape,
+            ComponentCandidateAllocator<ValueResourceShape>>;
+        ValueResourceVector resources{ComponentCandidateAllocator<ValueResourceShape>{result->candidate_memory_}};
         for (const auto& [identity, node] : result->source_->owned_tables().host_nominals_) {
             const auto type = static_cast<VJCompilerHostType>(identity);
             const auto* contract = vj_compiler_host_type_node(type);
@@ -712,19 +1113,42 @@ private:
                     std::chrono::duration<double, std::milli>(
                         std::chrono::steady_clock::now() - layout_call_started).count());
         } else {
-            shape_owner = CheckedValueLayouts::build(result->source_->checked_types(), max_words, error, resources);
+            shape_owner = CheckedValueLayouts::build(result->source_->checked_types(), max_words, error,
+                resources, result->candidate_memory_);
         }
         auto shapes = std::move(shape_owner);
         if (!shapes) return {};
         const auto shape_owner_move_started = std::chrono::steady_clock::now();
-        result->shapes_ = std::make_shared<const CheckedValueLayouts>(std::move(*shapes));
+        if (shared_value_owner) {
+            if (!CheckedValueLayouts::identical(*shapes, *shared_value_owner, error)) return {};
+            result->shapes_ = std::move(shared_value_owner);
+        } else {
+            result->shapes_ = component_candidate_make_shared<CheckedValueLayouts>(
+                result->candidate_memory_, std::move(*shapes));
+        }
         result->callsite_max_words_ = max_words;
         if (profile && profile->event)
             profile->event(profile->context, "cpp.restore.value-layouts.owner",
                 std::chrono::duration<double, std::milli>(
                     std::chrono::steady_clock::now() - shape_owner_move_started).count());
         profile_phase("cpp.freeze.value-layouts");
-        const auto bodies = result->source_->functions();
+        // Freeze must not retain a span into the mutable source table while a
+        // deferred publication can replace one of its entries. Copy the
+        // complete table first; every admission check below then observes one
+        // coherent source generation.
+        const auto source_bodies = result->source_->functions();
+        using StableBodies = CheckedProgramTables::CandidateVector<CheckedFunctionTables>;
+        auto stable_bodies = std::allocate_shared<StableBodies>(
+            ComponentCandidateAllocator<StableBodies>{result->candidate_memory_},
+            ComponentCandidateAllocator<CheckedFunctionTables>{result->candidate_memory_});
+        stable_bodies->reserve(source_bodies.size());
+        for (const auto& body : source_bodies) {
+            if (result->candidate_memory_)
+                stable_bodies->push_back(body.clone_into(result->candidate_memory_));
+            else
+                stable_bodies->push_back(body);
+        }
+        const auto bodies = std::span<const CheckedFunctionTables>(*stable_bodies);
         if (profile && profile->event) {
             const auto phase="cpp.runtime-function.count."+std::to_string(bodies.size());
             profile->event(profile->context,phase.c_str(),0.0);
@@ -764,7 +1188,8 @@ private:
         }
         const auto& facts = result->source_->admitted_types();
         const auto signature_words = result->source_->function_signature_indices();
-        std::vector<std::uint32_t> signatures(signature_words.begin(), signature_words.end());
+        CandidateVector<std::uint32_t> signatures(signature_words.begin(), signature_words.end(),
+            ComponentCandidateAllocator<std::uint32_t>{result->candidate_memory_});
         const auto completions = result->source_->function_result_type_indices();
         if (facts.values.size() != bodies.size() || facts.locals.size() != bodies.size() ||
             signatures.size() != bodies.size() || completions.size() != bodies.size()) {
@@ -795,14 +1220,15 @@ private:
             }
         }
         // Restore serialized shared-local facts or install lazy source state gates.
-        std::vector<std::vector<std::uint8_t>> shared_locals;
+        CandidateVector<CandidateVector<std::uint8_t>> shared_locals{
+            ComponentCandidateAllocator<CandidateVector<std::uint8_t>>{result->candidate_memory_}};
         if constexpr (image_restore) {
             const auto& image = *result->execution_image_;
             if (image.frames.size() != bodies.size()) {
                 error = "serialized image frames do not match admitted bodies";
                 return {};
             }
-            shared_locals.resize(bodies.size());
+            shared_locals.reserve(bodies.size());
             for (std::size_t index = 0; index < bodies.size(); ++index) {
                 const auto& frame = image.frames[index];
                 const auto expected = bodies[index].descriptor.value_count + bodies[index].descriptor.local_count;
@@ -811,18 +1237,27 @@ private:
                     error = "serialized image frame state count differs from admitted body";
                     return {};
                 }
-                shared_locals[index].assign(bodies[index].descriptor.local_count, 0);
+                CandidateVector<std::uint8_t> local_words(
+                    ComponentCandidateAllocator<std::uint8_t>{result->candidate_memory_});
+                local_words.assign(bodies[index].descriptor.local_count, 0);
                 if (!frame.binding_indices.empty())
-                    for (std::size_t local = 0; local < shared_locals[index].size(); ++local)
+                    for (std::size_t local = 0; local < local_words.size(); ++local)
                         if (frame.binding_indices[bodies[index].descriptor.value_count + local] != UINT32_MAX)
-                            shared_locals[index][local] = 1;
+                            local_words[local] = 1;
+                shared_locals.push_back(std::move(local_words));
             }
         } else if (const auto& baseline = result->source_->precomputed_frame_baseline()) {
             if (baseline->type_words.size() != bodies.size() || baseline->shared_locals.size() != bodies.size()) {
                 error = "serialized frame baseline does not match admitted bodies";
                 return {};
             }
-            shared_locals = baseline->shared_locals;
+            shared_locals.reserve(baseline->shared_locals.size());
+            for (const auto& baseline_row : baseline->shared_locals) {
+                CandidateVector<std::uint8_t> local_words(
+                    ComponentCandidateAllocator<std::uint8_t>{result->candidate_memory_});
+                local_words.assign(baseline_row.begin(), baseline_row.end());
+                shared_locals.push_back(std::move(local_words));
+            }
         } else {
             // Source publication does not inspect every executable body just to
             // classify shared locals. The relationship is derived at the same
@@ -834,11 +1269,14 @@ private:
         result->functions_.resize(bodies.size());
         result->shared_local_states_.resize(bodies.size());
         for (auto& state : result->shared_local_states_)
-            state = std::make_shared<SharedLocalsState>();
+            state = component_candidate_make_shared<SharedLocalsState>(
+                result->candidate_memory_, result->candidate_memory_);
         result->call_site_states_.reserve(bodies.size());
         result->call_site_instruction_kinds_.reserve(bodies.size());
         result->function_plan_states_.reserve(bodies.size());
-        auto shared_locals_owner = std::make_shared<std::vector<std::vector<std::uint8_t>>>(std::move(shared_locals));
+        auto shared_locals_owner = component_candidate_make_shared<
+            CandidateVector<CandidateVector<std::uint8_t>>>(
+                result->candidate_memory_, std::move(shared_locals));
         for (std::size_t index = 0; index < bodies.size(); ++index) {
             const auto& body = bodies[index];
             const bool lazy_body = body.descriptor.entry_block == VJ_CPP_LAZY_FUNCTION_ENTRY;
@@ -847,17 +1285,19 @@ private:
                 facts.values[index].size() + facts.locals[index].size() > UINT32_MAX)) {
                 error = "component body state counts differ from admitted type facts"; return {};
             }
-            FunctionDescriptor descriptor{};
+            FunctionDescriptor descriptor(result->candidate_memory_);
             descriptor.signature = signatures[index];
             descriptor.completion = completions[index];
             descriptor.local_base = lazy_body
                 ? static_cast<std::uint32_t>(facts.values[index].size())
                 : body.descriptor.value_count;
-            descriptor.shared_locals = (*shared_locals_owner)[index];
+            descriptor.shared_locals.assign((*shared_locals_owner)[index].begin(),
+                (*shared_locals_owner)[index].end());
             descriptor.direct_indices.assign(body.instructions.size(), SIZE_MAX);
             descriptor.closure_indices.assign(body.instructions.size(), SIZE_MAX);
             descriptor.indirect_indices.assign(body.instructions.size(), SIZE_MAX);
-            descriptor.root_state = std::make_shared<RootState>();
+            descriptor.root_state = component_candidate_make_shared<RootState>(
+                result->candidate_memory_, result->candidate_memory_);
             if (result->linked_program_)
                 descriptor.owner = result->linked_program_->function_identity(static_cast<std::uint32_t>(index));
             if (profile && profile->event && descriptor.owner) {
@@ -882,20 +1322,36 @@ private:
             // their single authenticated publication completes.
             std::shared_ptr<const CheckedFunctionTables> published_body;
             const auto materialized = publication.materialized(static_cast<std::uint32_t>(index));
-            if (!lazy_body)
-                published_body = materialized.body ? materialized.body :
-                    std::shared_ptr<const CheckedFunctionTables>(result->source_, &bodies[index]);
-            descriptor.certificate = std::make_shared<const BodyCertificate>(BodyCertificate{
+            const auto source_body = !lazy_body
+                ? publication.eager_body(static_cast<std::uint32_t>(index)) : nullptr;
+            if (!lazy_body) {
+                if(!source_body){error="component eager body has no source snapshot";return {};}
+                if (result->candidate_memory_) {
+                    auto admitted_body = source_body->clone_into(result->candidate_memory_);
+                    published_body = component_candidate_make_shared<CheckedFunctionTables>(
+                        result->candidate_memory_, std::move(admitted_body));
+                } else {
+                    published_body = std::make_shared<const CheckedFunctionTables>(*source_body);
+                }
+            }
+            BodyCertificate certificate{
                 descriptor.signature, descriptor.completion, descriptor.local_base,
                 body.descriptor.asynchronous != 0, descriptor.closure_code, descriptor.owner,
-                std::move(published_body), materialized.references});
+                std::move(published_body), materialized.references, source_body};
+            descriptor.certificate = component_candidate_make_shared<BodyCertificate>(
+                result->candidate_memory_, std::move(certificate));
             result->functions_[index] = std::move(descriptor);
-            auto call_state = std::make_shared<CallSiteState>();
+            auto call_state = component_candidate_make_shared<CallSiteState>(
+                result->candidate_memory_, result->candidate_memory_);
             call_state->published.assign(body.instructions.size(), 0);
             call_state->published_mask.store(0, std::memory_order_relaxed);
-            call_state->errors.resize(body.instructions.size());
+            call_state->errors.reserve(body.instructions.size());
+            for (std::size_t index = 0; index < body.instructions.size(); ++index)
+                call_state->errors.emplace_back(ComponentCandidateAllocator<char>{result->candidate_memory_});
             result->call_site_states_.push_back(std::move(call_state));
-            std::vector<std::uint8_t> instruction_kinds(body.instructions.size(), 0);
+            CandidateVector<std::uint8_t> instruction_kinds(
+                ComponentCandidateAllocator<std::uint8_t>{result->candidate_memory_});
+            instruction_kinds.assign(body.instructions.size(), 0);
             for (std::size_t instruction = 0; instruction < body.instructions.size(); ++instruction) {
                 switch (body.instructions[instruction].opcode) {
                 case VJ_CPP_OPCODE_CALL_DIRECT: instruction_kinds[instruction] = 1; break;
@@ -905,10 +1361,13 @@ private:
                 }
             }
             result->call_site_instruction_kinds_.push_back(std::move(instruction_kinds));
-            result->function_plan_states_.push_back(std::make_shared<FunctionPlanState>());
+            result->function_plan_states_.push_back(component_candidate_make_shared<FunctionPlanState>(
+                result->candidate_memory_, result->candidate_memory_));
         }
         std::weak_ptr<CheckedComponentProgram> weak_plan_owner = result;
-        auto function_plan_builder = std::make_shared<const FunctionPlanState::Builder>(
+        auto function_plan_builder = component_candidate_make_shared<FunctionPlanState::Builder>(
+            result->candidate_memory_,
+            result->candidate_memory_,
             [weak_plan_owner, source = result->source_, shared_locals_owner, max_words, signatures]
             (std::uint32_t selected_function, std::string& error) -> bool {
             auto result = weak_plan_owner.lock();
@@ -931,7 +1390,12 @@ private:
                     return false;
                 }
             }
-            const auto& body = *body_owner;
+            // The certificate/deferred registry owns an immutable body
+            // generation. Keep that exact capability in the plan so frame
+            // admission and execution can compare generation identity rather
+            // than relying on slot counts alone.
+            const auto body_snapshot = body_owner;
+            const auto& body = *body_snapshot;
             // A lazy body publishes its complete SSA roots during the body
             // transaction above. Snapshot type facts only after that commit;
             // taking the provisional parameter-only table earlier can leave
@@ -939,8 +1403,10 @@ private:
             // unshaped during ReleaseFast artifact construction.
             const auto admitted_values = source->admitted_value_roots_view(index);
             const auto admitted_locals = source->admitted_local_roots_view(index);
-            std::vector<std::uint32_t> value_words(admitted_values.begin(), admitted_values.end());
-            std::vector<std::uint32_t> local_words(admitted_locals.begin(), admitted_locals.end());
+            CandidateVector<std::uint32_t> value_words(admitted_values.begin(), admitted_values.end(),
+                ComponentCandidateAllocator<std::uint32_t>{result->candidate_memory_});
+            CandidateVector<std::uint32_t> local_words(admitted_locals.begin(), admitted_locals.end(),
+                ComponentCandidateAllocator<std::uint32_t>{result->candidate_memory_});
             // A deferred body is the authority for its complete slot roots.
             // Use those roots after materialization so linked package-local
             // certificates cannot leave newly published locals unresolved in
@@ -951,7 +1417,8 @@ private:
             if (body.local_type_roots.size() == body.descriptor.local_count)
                 for (std::size_t slot = 0; slot < local_words.size(); ++slot)
                     if (body.local_type_roots[slot]) local_words[slot] = body.local_type_roots[slot];
-            std::vector<std::uint8_t> demanded_shared_locals;
+            CandidateVector<std::uint8_t> demanded_shared_locals{
+                ComponentCandidateAllocator<std::uint8_t>{result->candidate_memory_}};
             if (!result->ensure_shared_locals(selected_function, demanded_shared_locals, error))
                 return false;
             if (selected_function == source->entry_function())
@@ -978,7 +1445,8 @@ private:
                 return false;
             }
             const auto frame_started = measure_function_parts ? Clock::now() : Clock::time_point{};
-            std::vector<std::uint32_t> words;
+            CandidateVector<std::uint32_t> words{
+                ComponentCandidateAllocator<std::uint32_t>{result->candidate_memory_}};
             if constexpr (image_restore) {
                 const auto& image = *result->execution_image_;
                 if (index >= image.frames.size() ||
@@ -994,7 +1462,8 @@ private:
                 error = "current checked frame state count differs from admitted body";
                 return false;
             }
-            std::vector<std::uint32_t> shared_values;
+            CandidateVector<std::uint32_t> shared_values{
+                ComponentCandidateAllocator<std::uint32_t>{result->candidate_memory_}};
             for(std::size_t local=0;local<demanded_shared_locals.size();++local)
                 if(demanded_shared_locals[local])shared_values.push_back(body.descriptor.value_count+static_cast<std::uint32_t>(local));
             std::shared_ptr<const ComponentFrameLayout> frame;
@@ -1014,15 +1483,52 @@ private:
                 // Image blocks and operations are reusable execution metadata;
                 // frame shapes are rebuilt from the current body roots so a
                 // stale serialized eager range cannot bypass root admission.
-                frame = ComponentFrameLayout::freeze(result->shapes_, words, max_words, error,shared_values);
+                frame = ComponentFrameLayout::freeze(result->shapes_, words, max_words, error,
+                    shared_values, result->candidate_memory_);
             } else {
-                frame = ComponentFrameLayout::freeze(result->shapes_, words, max_words, error,shared_values);
+                frame = ComponentFrameLayout::freeze(result->shapes_, words, max_words, error,
+                    shared_values, result->candidate_memory_);
             }
             if (!frame) return false;
             if (selected_function == source->entry_function())
                 vj::runtime::startup_trace_process_event("cpp.plan.entry-frame", 0.0);
             for (std::size_t instruction_index = 0; instruction_index < body.instructions.size(); ++instruction_index) {
-                const auto result = body.instructions[instruction_index].result;
+                const auto& instruction = body.instructions[instruction_index];
+                const auto result = instruction.result;
+                const bool uses_left = instruction.opcode == VJ_CPP_OPCODE_STORE_LOCAL ||
+                    instruction.opcode == VJ_CPP_OPCODE_ADD_INT || instruction.opcode == VJ_CPP_OPCODE_SUBTRACT_INT ||
+                    instruction.opcode == VJ_CPP_OPCODE_MULTIPLY_INT || instruction.opcode == VJ_CPP_OPCODE_LESS_THAN_INT ||
+                    instruction.opcode == VJ_CPP_OPCODE_EQUAL_INT || instruction.opcode == VJ_CPP_OPCODE_EQUAL_BOOL ||
+                    instruction.opcode == VJ_CPP_OPCODE_ADD_FLOAT || instruction.opcode == VJ_CPP_OPCODE_SUBTRACT_FLOAT ||
+                    instruction.opcode == VJ_CPP_OPCODE_MULTIPLY_FLOAT || instruction.opcode == VJ_CPP_OPCODE_DIVIDE_FLOAT ||
+                    instruction.opcode == VJ_CPP_OPCODE_LESS_THAN_FLOAT || instruction.opcode == VJ_CPP_OPCODE_EQUAL_FLOAT ||
+                    instruction.opcode == VJ_CPP_OPCODE_NEGATE_INT || instruction.opcode == VJ_CPP_OPCODE_NEGATE_FLOAT ||
+                    instruction.opcode == VJ_CPP_OPCODE_NOT_BOOL || instruction.opcode == VJ_CPP_OPCODE_INT_TO_FLOAT ||
+                    instruction.opcode == VJ_CPP_OPCODE_CALL_DIRECT;
+                const bool uses_right = instruction.opcode == VJ_CPP_OPCODE_ADD_INT ||
+                    instruction.opcode == VJ_CPP_OPCODE_SUBTRACT_INT || instruction.opcode == VJ_CPP_OPCODE_MULTIPLY_INT ||
+                    instruction.opcode == VJ_CPP_OPCODE_LESS_THAN_INT || instruction.opcode == VJ_CPP_OPCODE_EQUAL_INT ||
+                    instruction.opcode == VJ_CPP_OPCODE_EQUAL_BOOL || instruction.opcode == VJ_CPP_OPCODE_ADD_FLOAT ||
+                    instruction.opcode == VJ_CPP_OPCODE_SUBTRACT_FLOAT || instruction.opcode == VJ_CPP_OPCODE_MULTIPLY_FLOAT ||
+                    instruction.opcode == VJ_CPP_OPCODE_DIVIDE_FLOAT || instruction.opcode == VJ_CPP_OPCODE_LESS_THAN_FLOAT ||
+                    instruction.opcode == VJ_CPP_OPCODE_EQUAL_FLOAT;
+                const auto invalid_frame_slot = [&](std::uint32_t slot) {
+                    return slot != UINT32_MAX && (slot >= frame->ranges().values.size() ||
+                        frame->ranges().values[slot].shape == UINT32_MAX);
+                };
+                if ((uses_left && invalid_frame_slot(instruction.left)) ||
+                    (uses_right && invalid_frame_slot(instruction.right))) {
+                    error = "component frame admitted an executable operand without a shape (function=" +
+                        std::to_string(index) + ", instruction=" + std::to_string(instruction_index) +
+                        ", value=" + std::to_string(uses_left && invalid_frame_slot(instruction.left) ? instruction.left : instruction.right) +
+                        ", opcode=" + std::to_string(instruction.opcode) + ", frame_values=" +
+                        std::to_string(frame->ranges().values.size()) + ", body_values=" +
+                        std::to_string(body.descriptor.value_count) + ", name=" +
+                        (index < source->function_names().size()
+                            ? std::string{source->function_names()[index].data(), source->function_names()[index].size()}
+                            : std::string("<unknown>")) + ")";
+                    return false;
+                }
                 if (result != UINT32_MAX &&
                     (result >= frame->ranges().values.size() ||
                      frame->ranges().values[result].shape == UINT32_MAX)) {
@@ -1035,19 +1541,58 @@ private:
                         ", resultType=" + std::to_string(body.instructions[instruction_index].result_type) +
                         ", hostModule=" + std::to_string(body.instructions[instruction_index].host_module_index) +
                         ", hostOrdinal=" + std::to_string(body.instructions[instruction_index].host_function_ordinal) +
-                        ", name=" + (index < source->function_names().size() ? source->function_names()[index] : std::string("<unknown>")) + ")";
+                        ", name=" + (index < source->function_names().size()
+                            ? std::string{source->function_names()[index].data(), source->function_names()[index].size()}
+                            : std::string("<unknown>")) + ")";
+                    return false;
+                }
+                const auto validate_operand = [&](std::uint32_t value, const char* role) {
+                    if (value == UINT32_MAX ||
+                        (value < frame->ranges().values.size() &&
+                         frame->ranges().values[value].shape != UINT32_MAX)) return true;
+                    error = "component instruction operand is outside its admitted frame (function=" +
+                        std::to_string(index) + ", instruction=" + std::to_string(instruction_index) +
+                        ", role=" + role + ", value=" + std::to_string(value) + ", opcode=" +
+                        std::to_string(instruction.opcode) + ", values=" +
+                        std::to_string(body.descriptor.value_count) + ", name=" +
+                        (index < source->function_names().size()
+                            ? std::string{source->function_names()[index].data(), source->function_names()[index].size()}
+                            : std::string("<unknown>")) + ")";
+                    return false;
+                };
+                if (!validate_operand(instruction.left, "left") ||
+                    !validate_operand(instruction.right, "right")) return false;
+            }
+            for (const auto& block : body.blocks) {
+                const auto terminator = block.terminator.kind;
+                const bool consumes_value = terminator == VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH ||
+                    terminator == VJ_CPP_TERMINATOR_SUSPEND ||
+                    (terminator == VJ_CPP_TERMINATOR_RETURN && block.terminator.result_type != VJ_CPP_SCALAR_VOID);
+                if (consumes_value && (block.terminator.value >= frame->ranges().values.size() ||
+                    frame->ranges().values[block.terminator.value].shape == UINT32_MAX)) {
+                    error = "component CFG terminator value is outside its admitted frame (function=" +
+                        std::to_string(index) + ", block=" + std::to_string(block.id) +
+                        ", value=" + std::to_string(block.terminator.value) + ")";
                     return false;
                 }
             }
             if (measure_function_parts) frame_restore_ms += elapsed_ms(frame_started, Clock::now());
-            FunctionPlan function{};
+            FunctionPlan function(result->candidate_memory_);
+            // Source tables may be replaced during deferred publication.
+            // Keep the plan's body as an immutable value snapshot so its
+            // frame, operations, and CFG can never observe an in-place source
+            // table mutation after publication.
+            function.body_owner = body_snapshot;
             function.frame = std::move(frame);
             function.signature = signatures[index];
             function.local_base = result->functions_[index].local_base;
-            function.shared_locals = std::move(demanded_shared_locals);
-            function.direct_indices = result->functions_[index].direct_indices;
-            function.closure_indices = result->functions_[index].closure_indices;
-            function.indirect_indices = result->functions_[index].indirect_indices;
+            function.shared_locals.assign(demanded_shared_locals.begin(), demanded_shared_locals.end());
+            function.direct_indices.assign(result->functions_[index].direct_indices.begin(),
+                result->functions_[index].direct_indices.end());
+            function.closure_indices.assign(result->functions_[index].closure_indices.begin(),
+                result->functions_[index].closure_indices.end());
+            function.indirect_indices.assign(result->functions_[index].indirect_indices.begin(),
+                result->functions_[index].indirect_indices.end());
             function.closure_code = result->functions_[index].closure_code;
             function.block_indices.resize(body.blocks.size());
             // Call-site slots and closure-code authority are descriptor data
@@ -1079,7 +1624,7 @@ private:
             for (std::size_t b = 0; b < body.blocks.size(); ++b) {
                 const auto& block = body.blocks[b];
                 function.block_indices[block.id] = b;
-                BlockPlan plan{block.first_instruction, {}};
+                BlockPlan plan(block.first_instruction, result->candidate_memory_);
                 if constexpr (image_restore) {
                     if (restore_blocks) {
                     const auto& encoded = result->execution_image_->blocks[index][b];
@@ -1094,7 +1639,8 @@ private:
                             error = "execution image block predecessor is invalid";
                             return false;
                         }
-                        auto& destination = plan.incoming[predecessor];
+                        auto& destination = plan.incoming.try_emplace(predecessor,
+                            ComponentCandidateAllocator<ComponentTransfer>{result->candidate_memory_}).first->second;
                         for (const auto [value, source] : transfers) {
                             if (value >= body.descriptor.value_count || source >= body.descriptor.value_count) {
                                 error = "execution image block transfer value is invalid";
@@ -1109,7 +1655,9 @@ private:
                             const auto& phi = body.instructions[plan.first_non_phi++];
                             for (std::uint32_t input = 0; input < phi.phi_input_count; ++input) {
                                 const auto incoming = body.phi_inputs[phi.first_phi_input + input];
-                                plan.incoming[incoming.predecessor].push_back({phi.result, incoming.value});
+                                plan.incoming.try_emplace(incoming.predecessor,
+                                    ComponentCandidateAllocator<ComponentTransfer>{result->candidate_memory_})
+                                    .first->second.push_back({phi.result, incoming.value});
                             }
                         }
                     }
@@ -1119,7 +1667,9 @@ private:
                         const auto& phi = body.instructions[plan.first_non_phi++];
                         for (std::uint32_t input = 0; input < phi.phi_input_count; ++input) {
                             const auto incoming = body.phi_inputs[phi.first_phi_input + input];
-                            plan.incoming[incoming.predecessor].push_back({phi.result, incoming.value});
+                            plan.incoming.try_emplace(incoming.predecessor,
+                                ComponentCandidateAllocator<ComponentTransfer>{result->candidate_memory_})
+                                .first->second.push_back({phi.result, incoming.value});
                         }
                     }
                 }
@@ -1127,7 +1677,8 @@ private:
             }
             if (measure_function_parts) block_plan_ms += elapsed_ms(block_started, Clock::now());
             if (measure_function_parts) frame_block_ms += elapsed_ms(frame_started, Clock::now());
-            std::vector<ComponentParameter> parameters;
+            CandidateVector<ComponentParameter> parameters{
+                ComponentCandidateAllocator<ComponentParameter>{result->candidate_memory_}};
             for(std::size_t arg=0;arg<body.parameters.size();++arg){
                 const auto& parameter=body.parameters[arg];
                 parameters.push_back({static_cast<std::uint32_t>(arg),result->functions_[index].local_base+parameter.local_slot});
@@ -1183,15 +1734,21 @@ private:
                     slot.boolean = owner.graph().nodes()[range.shape].kind == IR_TYPE_I1;
                     return slot;
                 };
-                std::vector<NativeInstruction> restored_native;
+                CandidateVector<NativeInstruction> restored_native(
+                    ComponentCandidateAllocator<NativeInstruction>{result->candidate_memory_});
                 restored_native.reserve(image->native_instructions[index].size());
-                auto normalized_operations = std::make_shared<std::vector<CheckedSourceProgram::ExecutionImage::Operation>>();
+                using NormalizedOperations = CandidateVector<NormalizedExecutionOperation>;
+                auto normalized_operations = component_candidate_make_shared<NormalizedOperations>(
+                    result->candidate_memory_,
+                    ComponentCandidateAllocator<NormalizedExecutionOperation>{result->candidate_memory_});
                 normalized_operations->reserve(image->operations[index].size());
                 for (std::size_t instruction = 0; instruction < body.instructions.size(); ++instruction) {
                     const auto operation_restore_started = measure_function_parts ? Clock::now() : Clock::time_point{};
-                    auto encoded = image->operations[index][instruction];
+                    NormalizedExecutionOperation normalized_operation{
+                        image->operations[index][instruction], result->candidate_memory_};
+                    auto& encoded = normalized_operation;
                     if (encoded.function != index || encoded.instruction != instruction ||
-                        encoded.kind > static_cast<std::uint8_t>(ComponentOperationPlan::Kind::String)) {
+                        encoded.kind > static_cast<std::uint8_t>(ComponentOperationPlan::Kind::ArrayExtend)) {
                         error = "execution image operation identity or kind is invalid";
                         return false;
                     }
@@ -1263,7 +1820,7 @@ private:
                     if (measure_function_parts)
                         native_decode_ms += elapsed_ms(native_decode_started, Clock::now());
                     restored_native.push_back(native);
-                    normalized_operations->push_back(std::move(encoded));
+                    normalized_operations->push_back(std::move(normalized_operation));
                 }
                 const auto frame = function.frame;
                 function.operations.set_lazy(body.instructions.size(),
@@ -1376,7 +1933,13 @@ private:
                 function.native_instructions = std::span<const NativeInstruction>(function.native_storage);
             }
             if (measure_function_parts) operation_plan_ms += elapsed_ms(operations_started, Clock::now());
-            auto published = std::make_shared<FunctionPlan>(std::move(function));
+            // Derive once from the exact immutable body before plan publication,
+            // including image hydration. Activations retain these same facts.
+            function.cfg_feedback = CheckedCfgBackedges::derive(
+                body.blocks, function.block_indices, body.descriptor.entry_block,
+                result->candidate_memory_);
+            auto published = component_candidate_make_shared<FunctionPlan>(
+                result->candidate_memory_, std::move(function));
             if constexpr (!image_restore) {
                 // The native span borrows the owned vector. Rebind it after
                 // moving the local plan into its stable descriptor slot rather
@@ -1394,7 +1957,9 @@ private:
         // Validate package capabilities against the one frozen closure index.
         // Every package view borrows the one linked checked program.
         if (linked_metadata && !result->package_units_.empty()) {
-            std::unordered_set<CheckedPackageId,CheckedPackageIdHash> executable_packages;
+            CandidateSet<CheckedPackageId, CheckedPackageIdHash> executable_packages(
+                0, CheckedPackageIdHash{}, std::equal_to<CheckedPackageId>{},
+                ComponentCandidateAllocator<CheckedPackageId>{result->candidate_memory_});
             for (const auto& id:linked_metadata->body_order()) executable_packages.insert(id.package);
             if (result->package_units_.size()!=executable_packages.size()) {
                 error="component package views do not cover their executable owners";return {};
@@ -1420,8 +1985,12 @@ private:
                     }
                 }
                 const auto& global_rows = result->source_->owned_tables().global_bindings_;
-                std::unordered_set<CheckedGlobalId, CheckedGlobalIdHash> canonical_global_ids;
-                std::unordered_set<CheckedPackageId, CheckedPackageIdHash> explicit_global_packages;
+                CandidateSet<CheckedGlobalId, CheckedGlobalIdHash> canonical_global_ids(
+                    0, CheckedGlobalIdHash{}, std::equal_to<CheckedGlobalId>{},
+                    ComponentCandidateAllocator<CheckedGlobalId>{result->candidate_memory_});
+                CandidateSet<CheckedPackageId, CheckedPackageIdHash> explicit_global_packages(
+                    0, CheckedPackageIdHash{}, std::equal_to<CheckedPackageId>{},
+                    ComponentCandidateAllocator<CheckedPackageId>{result->candidate_memory_});
                 if (const auto& storage_catalog = result->source_->storage_unit_catalog(); storage_catalog && !storage_catalog->empty() && std::any_of(storage_catalog->begin(), storage_catalog->end(), [](const auto& unit) { return unit->has_explicit_global_authority(); })) {
                     for (const auto& storage : *storage_catalog) if (storage->has_explicit_global_authority()) {
                         for (const auto& id : storage->canonical_global_owners()) canonical_global_ids.insert(id);
@@ -1433,7 +2002,8 @@ private:
                 } else
                     for (const auto& row : global_rows)
                         if (row.role == CheckedGlobalRole::Definition) canonical_global_ids.insert(row.id);
-                std::vector<std::uint8_t> global_owner_seen(global_rows.size(), 0);
+                CandidateVector<std::uint8_t> global_owner_seen(global_rows.size(), 0,
+                    ComponentCandidateAllocator<std::uint8_t>{result->candidate_memory_});
                 for (const auto& [package, unit] : result->package_units_) {
                     for (const auto& owned : unit->global_definitions()) {
                         if (owned.slot >= global_rows.size() ||
@@ -1522,14 +2092,20 @@ private:
             }
         }
         profile_phase("cpp.freeze.function-descriptors");
-        std::vector<std::pair<std::size_t, std::size_t>> call_indices;
+        using CallIndex = std::pair<std::size_t, std::size_t>;
+        CandidateVector<CallIndex> call_indices{
+            ComponentCandidateAllocator<CallIndex>{result->candidate_memory_}};
         double call_index_collection_ms = 0.0;
         double closure_site_ms = 0.0;
         double indirect_site_ms = 0.0;
         double direct_site_ms = 0.0;
         const auto call_index_collection_started = Clock::now();
         const auto& execution_image = result->execution_image_;
-        std::unordered_map<std::uint64_t, const CheckedSourceProgram::ExecutionImage::CallSite*> encoded_sites;
+        using EncodedCallSite = const CheckedSourceProgram::ExecutionImage::CallSite*;
+        CandidateMap<std::uint64_t, EncodedCallSite, std::hash<std::uint64_t>> encoded_sites(
+            0, std::hash<std::uint64_t>{}, std::equal_to<std::uint64_t>{},
+            ComponentCandidateAllocator<std::pair<const std::uint64_t, EncodedCallSite>>{
+                result->candidate_memory_});
         if constexpr (image_restore) {
             encoded_sites.reserve(execution_image->call_sites.size());
             call_indices.reserve(execution_image->call_sites.size());
@@ -1600,15 +2176,20 @@ private:
         // copy the stable direct/closure/indirect index vectors; installing
         // their builders here preserves that snapshot without constructing
         // frames for functions that are never entered.
-        auto call_indices_owner = std::make_shared<const std::vector<std::pair<std::size_t, std::size_t>>>(call_indices);
-        auto encoded_sites_owner = std::make_shared<const decltype(encoded_sites)>(std::move(encoded_sites));
+        auto call_indices_owner = component_candidate_make_shared<CandidateVector<CallIndex>>(
+            result->candidate_memory_, std::move(call_indices));
+        auto encoded_sites_owner = component_candidate_make_shared<decltype(encoded_sites)>(
+            result->candidate_memory_, std::move(encoded_sites));
         std::weak_ptr<CheckedComponentProgram> weak_result = result;
-        auto call_site_builder = std::make_shared<const CallSiteState::Builder>(
-            [weak_result, source = result->source_, bodies, signatures,
+        auto call_site_builder = component_candidate_make_shared<CallSiteState::Builder>(
+            result->candidate_memory_,
+            result->candidate_memory_,
+            [weak_result, source = result->source_, stable_bodies, signatures,
              call_indices_owner, encoded_sites_owner, max_words]
             (std::uint32_t selected_caller, std::uint32_t selected_instruction, std::string& error) -> bool {
         auto result = weak_result.lock();
         if (!result) { error = "call-site owner retired before materialization"; return false; }
+        const auto bodies = std::span<const CheckedFunctionTables>(*stable_bodies);
         // Planning is the demand boundary; body lookup never returns a lazy
         // declaration or performs allocating metadata copies.
         if (!result->ensure_function_plan(selected_caller, error)) return false;
@@ -1623,7 +2204,10 @@ private:
         // here makes a valid capture address a different frame shape at
         // runtime.  Materialize one complete root vector per body and fill
         // any missing slots from the body's canonical STORE_LOCAL facts.
-        std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> complete_local_roots;
+        CandidateMap<std::uint32_t, CandidateVector<std::uint32_t>, std::hash<std::uint32_t>>
+            complete_local_roots(0, std::hash<std::uint32_t>{}, std::equal_to<std::uint32_t>{},
+                ComponentCandidateAllocator<std::pair<const std::uint32_t,
+                    CandidateVector<std::uint32_t>>>{result->candidate_memory_});
         const auto local_extent = [](const CheckedFunctionTables& body) {
             std::uint32_t extent = body.descriptor.local_count;
             for (const auto& instruction : body.instructions) {
@@ -1639,9 +2223,10 @@ private:
             -> std::span<const std::uint32_t> {
             if (!body) return {};
             const auto extent = local_extent(*body);
-            auto [it, inserted] = complete_local_roots.try_emplace(function);
-            if (inserted) {
-                auto& roots = it->second;
+            auto it = complete_local_roots.find(function);
+            if (it == complete_local_roots.end()) {
+                CandidateVector<std::uint32_t> roots{
+                    ComponentCandidateAllocator<std::uint32_t>{result->candidate_memory_}};
                 roots.assign(extent, 0);
                 const auto admitted_locals = source->admitted_local_roots_view(function);
                 std::copy_n(admitted_locals.begin(),
@@ -1655,6 +2240,7 @@ private:
                     if (body->value_type_roots[instruction.left])
                         roots[instruction.local_slot] = body->value_type_roots[instruction.left];
                 }
+                it = complete_local_roots.emplace(function, std::move(roots)).first;
             }
             return it->second;
         };
@@ -1719,7 +2305,7 @@ private:
                         return {};
                     }
                     ClosureSite site{static_cast<std::uint32_t>(caller), static_cast<std::uint32_t>(index),
-                        call.target_function, closure_signature, {}, 0, {}, {}};
+                        call.target_function, closure_signature, result->candidate_memory_};
                     if (result->linked_program_) {
                         const auto caller_identity = result->linked_program_->function_identity(caller);
                         const auto target_identity = result->linked_program_->function_identity(call.target_function);
@@ -1823,7 +2409,8 @@ private:
                     continue;
                 }
                 if (call.opcode == VJ_CPP_OPCODE_CALL_INDIRECT) {
-                    std::vector<std::uint32_t> arguments;
+                    CandidateVector<std::uint32_t> arguments{
+                        ComponentCandidateAllocator<std::uint32_t>{result->candidate_memory_}};
                     for (std::uint32_t arg = 0; arg < call.call_argument_count; ++arg)
                         arguments.push_back(caller_owner->call_arguments[call.first_call_argument + arg].value);
                     std::shared_ptr<const ComponentCallSite> site;
@@ -1858,6 +2445,12 @@ private:
                     continue;
                 }
                 if (call.opcode != VJ_CPP_OPCODE_CALL_DIRECT) continue;
+                if (caller >= bodies.size() || caller >= result->functions_.size() ||
+                    !result->functions_[caller].executable ||
+                    index >= result->functions_[caller].direct_indices.size()) {
+                    error = "direct call caller has no admitted body or site index";
+                    return {};
+                }
                 auto target = call.target_function;
                         if (target >= bodies.size() && result->linked_program_ &&
                     caller < result->functions_.size() && result->functions_[caller].executable) {
@@ -1880,7 +2473,8 @@ private:
                 // Semantic publication uses the checked signature and package
                 // relocation in every input mode. Callee frames belong to
                 // actual entry or native-plan demand, never site identity.
-                std::vector<std::uint32_t> arguments;
+                CandidateVector<std::uint32_t> arguments{
+                    ComponentCandidateAllocator<std::uint32_t>{result->candidate_memory_}};
                 for (std::uint32_t arg = 0; arg < call.call_argument_count; ++arg)
                     arguments.push_back(caller_owner->call_arguments[call.first_call_argument + arg].value);
                 const std::optional<std::uint32_t> receiver = call.result == UINT32_MAX
@@ -1907,12 +2501,17 @@ private:
                     }
                 }
                 const auto direct_slot=result->functions_[caller].direct_indices[index];
+                if (direct_slot == SIZE_MAX || direct_slot >= result->direct_sites_.size()) {
+                    error = "direct call site slot is outside the admitted catalog";
+                    return {};
+                }
                 const auto dispatch_class = bodies[target].descriptor.asynchronous
                     ? DirectDispatchClass::Asynchronous : DirectDispatchClass::Synchronous;
                 result->direct_sites_[direct_slot]=DirectSite{static_cast<std::uint32_t>(caller),
                     static_cast<std::uint32_t>(index), target, call.left,
                     continuation_fusion_candidate, dispatch_class,
-                    std::make_shared<NativeCallState>(), std::move(site), {}, {}};
+                    component_candidate_make_shared<NativeCallState>(result->candidate_memory_),
+                    std::move(site), {}, {}};
                 auto& published_site = result->direct_sites_[direct_slot];
                 if (result->linked_program_) {
                     const auto caller_identity = result->linked_program_->function_identity(caller);
@@ -2021,13 +2620,17 @@ private:
     }
 public:
     [[nodiscard]] std::span<const FunctionDescriptor> functions() const noexcept { return functions_; }
+    [[nodiscard]] std::uint64_t candidate_retry_epoch() const noexcept {
+        return candidate_retry_epoch_.load(std::memory_order_acquire);
+    }
     [[nodiscard]] std::shared_ptr<const BodyCertificate> body_certificate(
         std::uint32_t function) const noexcept {
         return function < functions_.size() ? functions_[function].certificate
                                              : std::shared_ptr<const BodyCertificate>{};
     }
+    template<class ByteAllocator>
     [[nodiscard]] bool ensure_shared_locals(std::uint32_t function,
-        std::vector<std::uint8_t>& value, std::string& error) const {
+        std::vector<std::uint8_t, ByteAllocator>& value, std::string& error) const {
         error.clear();
         if (function >= functions_.size() || function >= shared_local_states_.size()) {
             error = "shared-local state is outside the admitted component";
@@ -2055,14 +2658,18 @@ public:
             if (function < execution_image_->frames.size() &&
                 !execution_image_->frames[function].ranges.empty() &&
                 functions_[function].shared_locals.size() == expected) {
-                value = functions_[function].shared_locals;
+                value.assign(functions_[function].shared_locals.begin(),
+                    functions_[function].shared_locals.end());
                 return true;
             }
         }
         auto& state = *shared_local_states_[function];
         std::lock_guard state_guard(state.mutex);
         if (!state.attempted) {
-            std::vector<std::uint32_t> lexical_slots;
+            using SlotAllocator = typename std::allocator_traits<ByteAllocator>::template
+                rebind_alloc<std::uint32_t>;
+            std::vector<std::uint32_t, SlotAllocator> lexical_slots{
+                SlotAllocator{value.get_allocator()}};
             const CheckedSourceProgram* lexical_owner = source_.get();
             auto lexical_function = function;
             if (!source_->lowering_context() && functions_[function].owner) {
@@ -2071,12 +2678,12 @@ public:
                 }
             }
             if (!lexical_owner->lexical_shared_capture_slots(lexical_function, lexical_slots, error)) return false;
-            std::vector<std::uint8_t> built;
+            std::vector<std::uint8_t, ByteAllocator> built{value.get_allocator()};
             if (!source_->shared_local_bitmap(function, lexical_slots, built, error)) return false;
-            state.value = std::move(built);
+            state.value.assign(built.begin(), built.end());
             state.attempted = true;
         }
-        value = state.value;
+        value.assign(state.value.begin(), state.value.end());
         return true;
     }
     [[nodiscard]] bool ensure_function_plan(std::uint32_t function, std::string& error) const {
@@ -2099,15 +2706,51 @@ public:
         const bool trace_entry = function == source_->entry_function();
         if (trace_entry)
             vj::runtime::startup_trace_process_event("cpp.plan.entry-gate", 0.0);
-        if (state.published.load(std::memory_order_acquire)) return true;
+        if (state.published.load(std::memory_order_acquire)) {
+            // Publication of a deferred body can race a demand for its frame
+            // plan.  The body publisher invalidates known stale plans, but a
+            // caller may have already observed the published bit before that
+            // invalidation.  Never treat that bit as sufficient: revalidate
+            // the immutable plan against the currently authenticated body.
+            const auto body = executable_body(function);
+            const auto plan = std::atomic_load_explicit(&state.published_plan, std::memory_order_acquire);
+            const bool matches = body && plan && plan->frame && plan->body_owner &&
+                plan->frame->ranges().values.size() ==
+                static_cast<std::size_t>(body->descriptor.value_count) + body->descriptor.local_count &&
+                plan->body_owner.get() == body.get() &&
+                plan->body_owner->descriptor.value_count == body->descriptor.value_count &&
+                plan->body_owner->descriptor.local_count == body->descriptor.local_count;
+            if (matches) return true;
+            // A stale lock-free observation does not authorize invalidation:
+            // another thread may already be building or have published the
+            // matching generation. The locked path below waits for the builder
+            // and rechecks the current plan before changing its owner.
+        }
         std::unique_lock lock(state.mutex);
         if (trace_entry)
             vj::runtime::startup_trace_process_event("cpp.plan.entry-wait-begin", 0.0);
         state.ready.wait(lock, [&] { return !state.building; });
         if (trace_entry)
             vj::runtime::startup_trace_process_event("cpp.plan.entry-wait-end", 0.0);
-        if (state.published.load(std::memory_order_acquire)) return true;
-        if (!state.error.empty()) { error = state.error; return false; }
+        if (state.published.load(std::memory_order_acquire)) {
+            const auto body = executable_body(function);
+            const auto plan = std::atomic_load_explicit(&state.published_plan, std::memory_order_acquire);
+            if (body && plan && plan->frame && plan->body_owner &&
+                plan->frame->ranges().values.size() ==
+                static_cast<std::size_t>(body->descriptor.value_count) + body->descriptor.local_count &&
+                plan->body_owner.get() == body.get() &&
+                plan->body_owner->descriptor.value_count == body->descriptor.value_count &&
+                plan->body_owner->descriptor.local_count == body->descriptor.local_count)
+                return true;
+            std::lock_guard publication_guard(generation_publication_mutex_);
+            functions_[function].executable.reset();
+            std::atomic_store_explicit(&state.published_plan,
+                std::shared_ptr<const FunctionPlan>{}, std::memory_order_release);
+            state.published.store(false, std::memory_order_release);
+            note_candidate_retry_mutation();
+            state.error.clear();
+        }
+        if (!state.error.empty()) { error.assign(state.error.data(), state.error.size()); return false; }
         if (!state.builder) { error = "function plan has no admitted builder"; return false; }
         state.building = true;
         const auto builder = state.builder;
@@ -2133,24 +2776,44 @@ public:
         catch (...) { error = "function plan materialization failed"; }
         lock.lock();
         state.building = false;
+        if (built) {
+            std::atomic_store_explicit(&state.published_plan,
+                std::shared_ptr<const FunctionPlan>(functions_[function].executable),
+                std::memory_order_release);
+            note_candidate_retry_mutation();
+        } else {
+            std::atomic_store_explicit(&state.published_plan,
+                std::shared_ptr<const FunctionPlan>{}, std::memory_order_release);
+        }
         state.published.store(built, std::memory_order_release);
-        if (!built) state.error = error.empty() ? "function plan materialization failed" : error;
         state.ready.notify_all();
-        if (!built && error.empty()) error = state.error;
+        if (!built) {
+            const auto& message = error.empty() ? std::string_view{"function plan materialization failed"}
+                                                : std::string_view{error};
+            state.error.assign(message.data(), message.size());
+        }
+        if (!built && error.empty()) error.assign(state.error.data(), state.error.size());
         if (!built) {
             std::lock_guard error_guard(materialization_error_mutex_);
-            last_materialization_error_ = error;
+            last_materialization_error_.assign(error.data(), error.size());
         }
         const auto materialization_elapsed = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - materialization_started).count();
         vj::runtime::startup_trace_process_event("cpp.function-plan.materialize", materialization_elapsed);
         return built;
     }
-    [[nodiscard]] bool ensure_all_function_plans(std::string& error) const {
-        for (std::uint32_t function = 0; function < function_plan_states_.size(); ++function)
+    template<class Cancelled>
+    [[nodiscard]] bool ensure_all_function_plans(std::string& error,Cancelled&& cancelled) const {
+        for (std::uint32_t function = 0; function < function_plan_states_.size(); ++function) {
+            if(cancelled()){error="function plan preparation cancelled";return false;}
             if (!ensure_function_plan(function, error)) return false;
+        }
+        if(cancelled()){error="function plan preparation cancelled";return false;}
         error.clear();
         return true;
+    }
+    [[nodiscard]] bool ensure_all_function_plans(std::string& error) const {
+        return ensure_all_function_plans(error,[]{return false;});
     }
     // Artifact publication persists complete checked bodies but may leave
     // frame/operation/native plans demand-driven. This is the package boundary
@@ -2168,12 +2831,61 @@ public:
     }
     [[nodiscard]] std::shared_ptr<const FunctionPlan> function_plan(
         std::uint32_t function, std::string& error) const {
-        if (!ensure_function_plan(function, error)) return {};
-        std::lock_guard guard(function_plan_states_[function]->mutex);
-        const auto plan = functions_[function].executable;
-        if (!plan) error = "published function plan is missing";
-        else error.clear();
-        return plan;
+        // ensure_function_plan() publishes the immutable plan before the
+        // published bit becomes visible.  Reuse that generation-bound atomic
+        // publication here instead of reacquiring the construction mutex on
+        // every direct-call admission.  Construction and invalidation still
+        // own the mutex and the executable slot; this path only consumes the
+        // already authenticated immutable value.
+        for(unsigned attempt=0;attempt<64;++attempt){
+            if (!ensure_function_plan(function, error)) return {};
+            const auto plan = std::atomic_load_explicit(
+                &function_plan_states_[function]->published_plan,
+                std::memory_order_acquire);
+            if(plan){error.clear();return plan;}
+            // A concurrent invalidator may retire the publication between
+            // ensure and this acquire. Retry without observing the mutable
+            // executable slot; persistent churn still fails explicitly.
+            std::this_thread::yield();
+        }
+        error = "function plan was repeatedly invalidated during admission";
+        return {};
+    }
+    [[nodiscard]] bool is_current_function_plan(
+        std::uint32_t function, const FunctionPlan* plan) const noexcept {
+        if (!plan || function >= function_plan_states_.size()) return false;
+        const auto current = current_function_plan(function);
+        return current.get() == plan;
+    }
+    [[nodiscard]] std::shared_ptr<const FunctionPlan> current_function_plan(
+        std::uint32_t function) const noexcept {
+        if(function>=function_plan_states_.size())return {};
+        return std::atomic_load_explicit(&function_plan_states_[function]->published_plan,
+            std::memory_order_acquire);
+    }
+    // Body publication and plan publication are separate demand boundaries.
+    // A caller may observe a newer immutable body after a provisional frame
+    // plan was cached; invalidate only when the authenticated slot cardinality
+    // proves that plan cannot describe the body anymore.
+    bool invalidate_function_plan_if_body_shape_mismatch(
+        std::uint32_t function, std::size_t value_count) const {
+        if (function >= function_plan_states_.size()) return false;
+        auto& state = *function_plan_states_[function];
+        std::unique_lock guard(state.mutex);
+        // The builder owns the executable slot while it runs outside the
+        // mutex. Do not read or clear that slot until it has published (or
+        // failed) and released the construction ownership.
+        state.ready.wait(guard, [&] { return !state.building; });
+        const auto& plan = functions_[function].executable;
+        if (!plan || (plan->frame && plan->frame->ranges().values.size() == value_count)) return false;
+        std::lock_guard publication_guard(generation_publication_mutex_);
+        functions_[function].executable.reset();
+        std::atomic_store_explicit(&state.published_plan,
+            std::shared_ptr<const FunctionPlan>{}, std::memory_order_release);
+        state.published.store(false, std::memory_order_release);
+        note_candidate_retry_mutation();
+        state.error.clear();
+        return true;
     }
     // Runtime boundary for the caller's immutable call-site catalog. Kept as
     // an explicit gate so ordinary source/artifact paths can move catalog
@@ -2184,20 +2896,32 @@ public:
         {
             std::lock_guard index_guard(call_site_index_mutex_);
             if (caller >= call_site_states_.size() ||
+                caller >= call_site_instruction_kinds_.size() ||
                 instruction >= call_site_instruction_kinds_[caller].size() ||
                 call_site_instruction_kinds_[caller][instruction] == 0) {
                 error = "call-site instruction is outside the admitted component";
                 return false;
             }
+            if (!call_site_states_[caller]) {
+                error = "call-site component has no admitted state";
+                return false;
+            }
         }
         const auto& state = *call_site_states_[caller];
+        if (instruction >= state.published.size() || instruction >= state.errors.size()) {
+            error = "call-site state is shorter than its admitted instruction catalog";
+            return false;
+        }
         if (instruction < 64 &&
             (state.published_mask.load(std::memory_order_acquire) &
              (std::uint64_t{1} << instruction))) return true;
         std::unique_lock lock(state.mutex);
         state.ready.wait(lock, [&] { return !state.building; });
         if (state.published[instruction]) return true;
-        if (!state.errors[instruction].empty()) { error = state.errors[instruction]; return false; }
+        if (!state.errors[instruction].empty()) {
+            error.assign(state.errors[instruction].data(), state.errors[instruction].size());
+            return false;
+        }
         if (!state.builder) { error = "call-site catalog has no admitted builder"; return false; }
         state.building = true;
         const auto builder = state.builder;
@@ -2209,8 +2933,8 @@ public:
         catch (const std::bad_alloc&) {
             lock.lock();
             state.building = false;
-            state.errors[instruction] = "call-site catalog materialization ran out of memory";
             state.ready.notify_all();
+            state.errors[instruction].assign("call-site catalog materialization ran out of memory");
             throw;
         }
         catch (...) { error = "call-site catalog materialization failed"; }
@@ -2222,46 +2946,96 @@ public:
                 state.published_mask.fetch_or(std::uint64_t{1} << instruction,
                     std::memory_order_release);
         }
-        if (!built) state.errors[instruction] = error.empty()
-            ? "call-site catalog materialization failed" : error;
         state.ready.notify_all();
-        if (!built && error.empty()) error = state.errors[instruction];
+        if (!built) {
+            const auto& message = error.empty() ? std::string_view{"call-site catalog materialization failed"}
+                                                : std::string_view{error};
+            state.errors[instruction].assign(message.data(), message.size());
+        }
+        if (!built && error.empty())
+            error.assign(state.errors[instruction].data(), state.errors[instruction].size());
         if (!built) {
             std::lock_guard error_guard(materialization_error_mutex_);
-            last_materialization_error_ = error;
+            last_materialization_error_.assign(error.data(), error.size());
         }
         return built;
     }
     // Promotion metadata is built once per reached site in this exact checked
     // generation. It grants no runtime execution authority or GC permission.
     [[nodiscard]] std::shared_ptr<const NativeCallPlan> native_call_plan(
-        std::uint32_t caller, std::uint32_t instruction, std::string& error) const {
-        if (!ensure_function_plan(caller,error) || !ensure_call_site(caller,instruction,error)) return {};
-        const auto caller_plan=functions_[caller].executable;
-        if (instruction>=caller_plan->direct_indices.size() ||
-            caller_plan->direct_indices[instruction]==SIZE_MAX) {
+        std::uint32_t caller, std::uint32_t instruction, std::string& error,
+        std::shared_ptr<const FunctionPlan> authenticated_caller_plan = {},
+        std::optional<std::uint32_t> authenticated_site_index = {}) const {
+        std::shared_ptr<const FunctionPlan> caller_plan;
+        std::uint32_t site_index = UINT32_MAX;
+        const auto body = caller < functions_.size() ? executable_body(caller) : nullptr;
+        const auto current_caller_plan = authenticated_caller_plan && caller < function_plan_states_.size()
+            ? std::atomic_load_explicit(&function_plan_states_[caller]->published_plan,
+                                        std::memory_order_acquire)
+            : std::shared_ptr<const FunctionPlan>{};
+        const bool authenticated = authenticated_caller_plan &&
+            caller < functions_.size() &&
+            current_caller_plan.get() == authenticated_caller_plan.get() &&
+            authenticated_caller_plan->body_owner && body &&
+            authenticated_caller_plan->body_owner.get() == body.get();
+        if (authenticated) {
+            caller_plan = std::move(authenticated_caller_plan);
+            if (authenticated_site_index) site_index = *authenticated_site_index;
+            else if (instruction < caller_plan->direct_indices.size())
+                site_index = caller_plan->direct_indices[instruction];
+        } else {
+            if (!ensure_call_site(caller,instruction,error)) return {};
+            caller_plan=function_plan(caller,error);
+            if (!caller_plan) return {};
+            if (instruction < caller_plan->direct_indices.size())
+                site_index = caller_plan->direct_indices[instruction];
+        }
+        if (site_index == UINT32_MAX || site_index >= direct_sites_.size()) {
             error="native call plan requires an admitted direct site";return {};
         }
-        const auto& site=direct_sites_[caller_plan->direct_indices[instruction]];
+        if (instruction >= caller_plan->direct_indices.size() ||
+            caller_plan->direct_indices[instruction] != site_index) {
+            error="native call plan site differs from its authenticated caller plan";return {};
+        }
+        const auto& site=direct_sites_[site_index];
         if (!site.site || !site.native_state || site.resolved_target==UINT32_MAX) {
             error="native call plan lacks its semantic publication";return {};
         }
         auto& state=*site.native_state;
-        if (auto published=std::atomic_load_explicit(&state.published,std::memory_order_acquire))
-            return published;
+        const auto is_current = [&](const std::shared_ptr<const NativeCallPlan>& published) {
+            if (!published || published->caller_plan.get()!=caller_plan.get() ||
+                published->caller!=caller || published->instruction!=instruction ||
+                published->target!=site.resolved_target) return false;
+            if (!published->target_plan) return site.dispatch_class!=DirectDispatchClass::Synchronous;
+            if (published->target>=function_plan_states_.size()) return false;
+            const auto target_plan = std::atomic_load_explicit(
+                &function_plan_states_[published->target]->published_plan, std::memory_order_acquire);
+            const auto target_body = executable_body(published->target);
+            return target_plan.get()==published->target_plan.get() && body && target_body &&
+                published->caller_body.get()==body.get() && published->target_body.get()==target_body.get();
+        };
+        if (auto published=std::atomic_load_explicit(&state.published,std::memory_order_acquire);
+            is_current(published)) return published;
         std::lock_guard guard(state.mutex);
-        if (auto published=std::atomic_load_explicit(&state.published,std::memory_order_acquire))
-            return published;
-        auto plan=std::make_shared<NativeCallPlan>();
-        plan->caller=caller;plan->target=site.resolved_target;plan->caller_plan=caller_plan;
+        if (auto published=std::atomic_load_explicit(&state.published,std::memory_order_acquire);
+            is_current(published)) return published;
+        auto plan=component_candidate_make_shared<NativeCallPlan>(candidate_memory_, candidate_memory_);
+        plan->caller=caller;plan->instruction=instruction;plan->target=site.resolved_target;plan->site=site.site;
+        plan->caller_plan=caller_plan;
         if (site.dispatch_class==DirectDispatchClass::Synchronous) {
-            if (!ensure_function_plan(plan->target,error)) return {};
-            plan->target_plan=functions_[plan->target].executable;
+            plan->target_plan=function_plan(plan->target,error);
+            if (!plan->target_plan) return {};
             const auto body_owner=executable_body(plan->target);
             const auto caller_body=executable_body(caller);
             if (!body_owner || !caller_body || instruction>=caller_body->instructions.size()) {
                 error="native call plan has no published checked body";return {};
             }
+            if (caller_plan->body_owner.get()!=caller_body.get() ||
+                plan->target_plan->body_owner.get()!=body_owner.get()) {
+                error="native call plan crossed its checked body generation";return {};
+            }
+            plan->caller_body=caller_body;
+            plan->target_body=body_owner;
             const auto& body=*body_owner;
             const auto& target=*plan->target_plan;
             const auto& call=caller_body->instructions[instruction];
@@ -2272,6 +3046,41 @@ public:
                 target.target->parameters().size()<=64;
             if (plan->activation_candidate) {
                 plan->parameter_moves.reserve(target.target->parameters().size());
+                const auto flatten_reference_shape = [&](auto&& self, std::uint32_t source_shape,
+                    std::uint32_t destination_shape, std::uint32_t source_base,
+                    std::uint32_t destination_base,
+                    auto& leaves) -> bool {
+                    if (source_shape >= shapes_->layouts().size() ||
+                        destination_shape >= shapes_->layouts().size()) return false;
+                    const auto& source_layout = shapes_->layouts()[source_shape];
+                    const auto& destination_layout = shapes_->layouts()[destination_shape];
+                    const auto& source_node = shapes_->graph().nodes()[source_shape];
+                    const auto& destination_node = shapes_->graph().nodes()[destination_shape];
+                    if (source_layout.kind == ValueLayoutKind::Reference &&
+                        destination_layout.kind == ValueLayoutKind::Reference) {
+                        leaves.push_back({source_base, destination_base, source_shape,
+                            destination_shape, source_node.kind, true});
+                        return true;
+                    }
+                    if (source_layout.kind == ValueLayoutKind::Scalar &&
+                        destination_layout.kind == ValueLayoutKind::Scalar) {
+                        // Preserve the existing bool-payload validation done
+                        // by walk_component_value for flat scalar leaves.
+                        if (source_node.kind == IR_TYPE_I1 || destination_node.kind == IR_TYPE_I1)
+                            leaves.push_back({source_base, destination_base, source_shape,
+                                destination_shape, source_node.kind, false});
+                        return true;
+                    }
+                    if (source_layout.kind != ValueLayoutKind::Record ||
+                        destination_layout.kind != ValueLayoutKind::Record ||
+                        source_node.children.size() != destination_node.children.size()) return false;
+                    for (std::size_t index = 0; index < source_node.children.size(); ++index) {
+                        if (!self(self, source_node.children[index], destination_node.children[index],
+                            source_base + source_layout.child_offsets[index],
+                            destination_base + destination_layout.child_offsets[index], leaves)) return false;
+                    }
+                    return true;
+                };
                 for (const auto parameter:target.target->parameters()) {
                     if (parameter.argument>=call.call_argument_count ||
                         call.first_call_argument+parameter.argument>=caller_body->call_arguments.size()) {
@@ -2280,9 +3089,116 @@ public:
                     const auto source=caller_body->call_arguments[call.first_call_argument+parameter.argument].value;
                     const auto& from=caller_plan->frame->ranges().values[source];
                     const auto& to=target.frame->ranges().values[parameter.destination];
-                    plan->parameter_moves.push_back({source,parameter.destination,
+                    plan->parameter_moves.emplace_back(source,parameter.destination,
                         caller_plan->frame->binding_index(source),target.frame->binding_index(parameter.destination),
-                        from.offset,to.offset,shapes_->layouts()[to.shape].words});
+                        from.shape,to.shape,
+                        from.offset,to.offset,shapes_->layouts()[to.shape].words,candidate_memory_);
+                    auto& move = plan->parameter_moves.back();
+                    if (shapes_->layouts()[from.shape].contains_references &&
+                        shapes_->layouts()[to.shape].contains_references) {
+                        if (!flatten_reference_shape(flatten_reference_shape, from.shape, to.shape,
+                            from.offset, to.offset, move.reference_leaves))
+                            move.reference_leaves.clear();
+                    }
+                }
+                // Flatten the whole call's immutable leaf map once. The
+                // runtime can validate one borrowed argument span under a
+                // single owner callback while still checking every dynamic
+                // reference and Bool payload before publishing any argument.
+                bool complete_reference_leaf_map = !plan->parameter_moves.empty();
+                bool contains_reference = false;
+                for (const auto& move : plan->parameter_moves) {
+                    if (move.reference_leaves.empty()) {
+                        complete_reference_leaf_map = false;
+                        break;
+                    }
+                    plan->reference_leaves.insert(plan->reference_leaves.end(),
+                        move.reference_leaves.begin(), move.reference_leaves.end());
+                    contains_reference = contains_reference || std::any_of(
+                        move.reference_leaves.begin(), move.reference_leaves.end(),
+                        [](const auto& leaf) { return leaf.reference; });
+                }
+                plan->reference_leaf_map_complete = complete_reference_leaf_map && contains_reference;
+                if (!plan->reference_leaf_map_complete) plan->reference_leaves.clear();
+                if (plan->parameter_moves.size() == target.target->parameters().size()) {
+                    bool candidate = !plan->parameter_moves.empty();
+                    bool direct_scalar = true;
+                    for (std::size_t move_index = 0; move_index < plan->parameter_moves.size(); ++move_index) {
+                        const auto& move = plan->parameter_moves[move_index];
+                        if (move.source_binding != UINT32_MAX || move.destination_binding != UINT32_MAX ||
+                            move.source_value >= caller_plan->frame->ranges().values.size() ||
+                            move.destination >= target.frame->ranges().values.size()) {
+                            candidate = false;
+                            direct_scalar = false;
+                            break;
+                        }
+                        const auto source_shape = caller_plan->frame->ranges().values[move.source_value].shape;
+                        const auto destination_shape = target.frame->ranges().values[move.destination].shape;
+                        if (source_shape >= shapes_->layouts().size() ||
+                            destination_shape >= shapes_->layouts().size() ||
+                            !shapes_->layouts()[destination_shape].contains_references ||
+                            shapes_->layouts()[source_shape].words != shapes_->layouts()[destination_shape].words ||
+                            move.source_offset != caller_plan->frame->ranges().values[move.source_value].offset ||
+                            move.destination_offset != target.frame->ranges().values[move.destination].offset ||
+                            !(shapes_->graph().structurally_equivalent(destination_shape, source_shape) ||
+                              shapes_->graph().relocatable_equivalent(destination_shape, source_shape))) {
+                            candidate = false;
+                        }
+                        if (move.words != 1 ||
+                            source_shape >= shapes_->layouts().size() ||
+                            destination_shape >= shapes_->layouts().size() ||
+                            shapes_->layouts()[source_shape].words != 1 ||
+                            shapes_->layouts()[destination_shape].words != 1 ||
+                            shapes_->layouts()[source_shape].contains_references ||
+                            shapes_->layouts()[destination_shape].contains_references ||
+                            move.source_offset != caller_plan->frame->ranges().values[move.source_value].offset ||
+                            move.destination_offset != target.frame->ranges().values[move.destination].offset ||
+                            !(shapes_->graph().structurally_equivalent(source_shape, destination_shape) ||
+                              shapes_->graph().relocatable_equivalent(source_shape, destination_shape))) {
+                            direct_scalar = false;
+                        }
+                        const auto parameter = target.target->parameters()[move_index];
+                        if (parameter.argument >= call.call_argument_count ||
+                            call.first_call_argument + parameter.argument >= caller_body->call_arguments.size() ||
+                            move.source_value != caller_body->call_arguments[
+                                call.first_call_argument + parameter.argument].value ||
+                            move.destination != parameter.destination) {
+                            direct_scalar = false;
+                        }
+                    }
+                    plan->direct_scalar_transfer_candidate = direct_scalar;
+                    plan->reference_transfer_candidate = candidate;
+                }
+                if (!body.descriptor.asynchronous && !plan->parameter_moves.empty() &&
+                    plan->parameter_moves.size() == target.target->parameters().size()) {
+                    bool borrowable = true;
+                    for (const auto& move : plan->parameter_moves) {
+                        if (move.source_binding != UINT32_MAX ||
+                            move.destination_binding != UINT32_MAX ||
+                            move.source_value >= caller_plan->frame->ranges().values.size() ||
+                            move.destination >= target.frame->ranges().values.size() ||
+                            std::any_of(body.instructions.begin(), body.instructions.end(),
+                                [&](const auto& instruction) {
+                                    return instruction.result == move.destination ||
+                                        (instruction.opcode == VJ_CPP_OPCODE_STORE_LOCAL &&
+                                         target.local_base + instruction.local_slot == move.destination);
+                                })) {
+                            borrowable = false;
+                            break;
+                        }
+                        const auto source_shape = caller_plan->frame->ranges().values[move.source_value].shape;
+                        const auto destination_shape = target.frame->ranges().values[move.destination].shape;
+                        if (source_shape >= shapes_->layouts().size() ||
+                            destination_shape >= shapes_->layouts().size() ||
+                            shapes_->layouts()[source_shape].words != move.words ||
+                            shapes_->layouts()[destination_shape].words != move.words ||
+                            !(shapes_->graph().structurally_equivalent(source_shape, destination_shape) ||
+                              shapes_->graph().relocatable_equivalent(source_shape, destination_shape))) {
+                            borrowable = false;
+                            break;
+                        }
+                    }
+                    plan->borrowed_parameter_candidate = borrowable;
                 }
                 const auto* block=body.blocks.size()==1?&body.blocks.front():nullptr;
                 if (block && !body.instructions.empty() && body.instructions.size()<=32 &&
@@ -2293,12 +3209,72 @@ public:
                     block->terminator.value!=UINT32_MAX && block->first_instruction==0 &&
                     block->instruction_count==body.instructions.size()) {
                     plan->scalar_parameter_sources.assign(body.parameters.size(),UINT32_MAX);
+                    bool scalar_leaf = true;
                     for (std::size_t index=0;index<body.parameters.size();++index) {
                         const auto destination=target.local_base+body.parameters[index].local_slot;
                         const auto move=std::find_if(plan->parameter_moves.begin(),plan->parameter_moves.end(),
                             [&](const auto& item){return item.destination==destination;});
-                        if (move==plan->parameter_moves.end()) {plan->scalar_parameter_sources.clear();break;}
+                        if (move==plan->parameter_moves.end()) {plan->scalar_parameter_sources.clear(); scalar_leaf=false; break;}
                         plan->scalar_parameter_sources[index]=move->source_value;
+                    }
+                    const auto scalar_leaf_opcode = [](std::uint32_t opcode) {
+                        switch (opcode) {
+                        case VJ_CPP_OPCODE_BOOL_CONSTANT: case VJ_CPP_OPCODE_INT_CONSTANT:
+                        case VJ_CPP_OPCODE_FLOAT_CONSTANT: case VJ_CPP_OPCODE_LOAD_LOCAL:
+                        case VJ_CPP_OPCODE_NEGATE_INT: case VJ_CPP_OPCODE_NOT_BOOL:
+                        case VJ_CPP_OPCODE_NEGATE_FLOAT: case VJ_CPP_OPCODE_INT_TO_FLOAT:
+                        case VJ_CPP_OPCODE_ADD_INT: case VJ_CPP_OPCODE_SUBTRACT_INT:
+                        case VJ_CPP_OPCODE_MULTIPLY_INT: case VJ_CPP_OPCODE_LESS_THAN_INT:
+                        case VJ_CPP_OPCODE_EQUAL_INT: case VJ_CPP_OPCODE_EQUAL_BOOL:
+                        case VJ_CPP_OPCODE_ADD_FLOAT: case VJ_CPP_OPCODE_SUBTRACT_FLOAT:
+                        case VJ_CPP_OPCODE_MULTIPLY_FLOAT: case VJ_CPP_OPCODE_DIVIDE_FLOAT:
+                        case VJ_CPP_OPCODE_LESS_THAN_FLOAT: case VJ_CPP_OPCODE_EQUAL_FLOAT:
+                            return true;
+                        default: return false;
+                        }
+                    };
+                    const bool scalar_leaf_opcodes=std::all_of(body.instructions.begin(),
+                        body.instructions.end(),[&](const auto& instruction) {
+                            return scalar_leaf_opcode(instruction.opcode);
+                        });
+                    plan->scalar_leaf_candidate = scalar_leaf && body.instructions.size()<=8 &&
+                        body.descriptor.result_type!=VJ_CPP_SCALAR_VOID &&
+                        body.descriptor.result_type!=VJ_CPP_SCALAR_STRING &&
+                        body.descriptor.result_type!=VJ_CPP_SCALAR_HANDLE &&
+                        scalar_leaf_opcodes && body.instructions.back().result==block->terminator.value;
+                    if (plan->scalar_leaf_candidate && !body.parameters.empty() &&
+                        target.frame->ranges().values.size() <= 16) {
+                        bool borrowable = true;
+                        for (const auto& move : plan->parameter_moves) {
+                            if (move.source_binding != UINT32_MAX ||
+                                move.destination_binding != UINT32_MAX ||
+                                move.source_value >= caller_plan->frame->ranges().values.size() ||
+                                move.destination >= target.frame->ranges().values.size() ||
+                                std::any_of(body.instructions.begin(), body.instructions.end(),
+                                    [&](const auto& instruction) { return instruction.result == move.destination; })) {
+                                borrowable = false;
+                                break;
+                            }
+                            const auto source_shape = caller_plan->frame->ranges().values[move.source_value].shape;
+                            const auto destination_shape = target.frame->ranges().values[move.destination].shape;
+                            if (source_shape >= shapes_->layouts().size() ||
+                                destination_shape >= shapes_->layouts().size()) {
+                                borrowable = false;
+                                break;
+                            }
+                            const auto& source_layout = shapes_->layouts()[source_shape];
+                            const auto& destination_layout = shapes_->layouts()[destination_shape];
+                            if (source_layout.kind != ValueLayoutKind::Scalar ||
+                                destination_layout.kind != ValueLayoutKind::Scalar ||
+                                source_layout.words != 1 || destination_layout.words != 1 ||
+                                source_layout.contains_references || destination_layout.contains_references ||
+                                !(shapes_->graph().structurally_equivalent(source_shape, destination_shape) ||
+                                  shapes_->graph().relocatable_equivalent(source_shape, destination_shape))) {
+                                borrowable = false;
+                                break;
+                            }
+                        }
+                        plan->scalar_leaf_borrow_candidate = borrowable;
                     }
                 }
             }
@@ -2307,9 +3283,12 @@ public:
         std::atomic_store_explicit(&state.published,published,std::memory_order_release);
         return published;
     }
-    [[nodiscard]] bool ensure_call_sites(std::uint32_t caller, std::string& error) const {
+    template<class Cancelled>
+    [[nodiscard]] bool ensure_call_sites(std::uint32_t caller, std::string& error,Cancelled&& cancelled) const {
         error.clear();
-        std::vector<std::uint32_t> admitted;
+        if(cancelled()){error="call-site preparation cancelled";return false;}
+        CandidateVector<std::uint32_t> admitted{
+            ComponentCandidateAllocator<std::uint32_t>{candidate_memory_}};
         {
             std::lock_guard index_guard(call_site_index_mutex_);
             if (caller >= call_site_instruction_kinds_.size()) {
@@ -2322,19 +3301,30 @@ public:
                 if (kinds[instruction] != 0) admitted.push_back(instruction);
         }
         for (const auto instruction : admitted) {
+            if(cancelled()){error="call-site preparation cancelled";return false;}
             if (!ensure_call_site(caller, instruction, error)) return false;
         }
         return true;
     }
-    [[nodiscard]] bool ensure_all_call_sites(std::string& error) const {
-        for (std::uint32_t caller = 0; caller < call_site_states_.size(); ++caller)
-            if (!ensure_call_sites(caller, error)) {
+    [[nodiscard]] bool ensure_call_sites(std::uint32_t caller,std::string& error) const {
+        return ensure_call_sites(caller,error,[]{return false;});
+    }
+    template<class Cancelled>
+    [[nodiscard]] bool ensure_all_call_sites(std::string& error,Cancelled&& cancelled) const {
+        for (std::uint32_t caller = 0; caller < call_site_states_.size(); ++caller) {
+            if(cancelled()){error="call-site preparation cancelled";return false;}
+            if (!ensure_call_sites(caller, error, cancelled)) {
                 error = "call-site materialization failed for caller=" +
                     std::to_string(caller) + ": " + error;
                 return false;
             }
+        }
+        if(cancelled()){error="call-site preparation cancelled";return false;}
         error.clear();
         return true;
+    }
+    [[nodiscard]] bool ensure_all_call_sites(std::string& error) const {
+        return ensure_all_call_sites(error,[]{return false;});
     }
     [[nodiscard]] const std::optional<CheckedFunctionId>& function_owner(
         std::uint32_t function) const noexcept {
@@ -2344,7 +3334,7 @@ public:
     [[nodiscard]] const auto& linked_program() const noexcept { return linked_program_; }
     [[nodiscard]] std::string last_materialization_error() const {
         std::lock_guard error_guard(materialization_error_mutex_);
-        return last_materialization_error_;
+        return {last_materialization_error_.data(), last_materialization_error_.size()};
     }
     [[nodiscard]] const ComponentRootLiveness* root_liveness(std::uint32_t function,
         std::string& error) const {
@@ -2370,17 +3360,18 @@ public:
             const auto started = std::chrono::steady_clock::now();
             std::string detail;
             const auto captures = source_->capture_table_snapshot();
-            auto built = ComponentRootLiveness::build(*body, *captures, detail);
+            auto built = ComponentRootLiveness::build(*body, *captures, detail, candidate_memory_);
             if (built) {
                 built->body_owner=body;
                 // All throwing construction precedes publication. OOM leaves
                 // the empty state retryable under this same mutex.
-                auto published=std::make_shared<const ComponentRootLiveness>(std::move(*built));
+                auto published=component_candidate_make_shared<const ComponentRootLiveness>(
+                    candidate_memory_, std::move(*built));
                 state->value = std::move(published);
                 state->build_millis = std::chrono::duration<double, std::milli>(
                     std::chrono::steady_clock::now() - started).count();
             } else {
-                state->error = std::move(detail);
+                state->error.assign(detail.data(), detail.size());
             }
             state->attempted = true;
         }
@@ -2388,7 +3379,8 @@ public:
             error="component root map differs from its complete body generation";return nullptr;
         }
         if (!state->value) {
-            error = state->error.empty() ? "component root map materialization failed" : state->error;
+            if (state->error.empty()) error = "component root map materialization failed";
+            else error.assign(state->error.data(), state->error.size());
             return nullptr;
         }
         return state->value.get();
@@ -2408,7 +3400,8 @@ public:
     [[nodiscard]] const auto& source() const noexcept { return source_; }
     [[nodiscard]] CompilerPool* compiler_pool() const {
         std::lock_guard lock(compiler_pool_mutex_);
-        if (!compiler_pool_) compiler_pool_ = std::make_unique<CompilerPool>();
+        if (!compiler_pool_) compiler_pool_ = component_candidate_make_shared<CompilerPool>(
+            candidate_memory_, candidate_memory_);
         return compiler_pool_->available() ? compiler_pool_.get() : nullptr;
     }
     [[nodiscard]] bool materialize_deferred_body(std::uint32_t function,
@@ -2423,7 +3416,8 @@ public:
         vj::runtime::startup_trace_process_event(function_phase.c_str(), 0.0);
         if (source_ && function < source_->function_names().size()) {
             const std::string symbol_phase =
-                "cpp.deferred-body.symbol." + source_->function_names()[function];
+                "cpp.deferred-body.symbol." + std::string{source_->function_names()[function].data(),
+                    source_->function_names()[function].size()};
             vj::runtime::startup_trace_process_event(symbol_phase.c_str(), 0.0);
         }
         vj::runtime::startup_trace_process_event("cpp.deferred-body.begin", 0.0);
@@ -2514,18 +3508,20 @@ public:
             lowered = source_->request_executable_body(
                 owner, body_fingerprint,
                 [&](const CheckedBodyRequest&) {
-                    if (auto* pool = compiler_pool()) return pool->submit(lower_body).get();
+                    if (auto* pool = compiler_pool(); pool && !CompilerPool::on_compiler_worker())
+                        return pool->submit(lower_body);
                     return lower_body();
                 });
         } else if (source_->lowering_context()) {
             lowered = source_->request_deferred_body_result(
                 function,
                 [&]() {
-                    if (auto* pool = compiler_pool()) return pool->submit(lower_body).get();
+                    if (auto* pool = compiler_pool(); pool && !CompilerPool::on_compiler_worker())
+                        return pool->submit(lower_body);
                     return lower_body();
                 });
-        } else if (auto* pool = compiler_pool()) {
-            lowered = pool->submit(lower_body).get();
+        } else if (auto* pool = compiler_pool(); pool && !CompilerPool::on_compiler_worker()) {
+            lowered = pool->submit(lower_body);
         } else {
             lowered = lower_body();
         }
@@ -2534,6 +3530,12 @@ public:
                 ? "deferred body lowering failed" : lowered.error;
             return false;
         }
+        // Retain the exact compiler result and its private resource owners
+        // before any package-specific relocation mutates the resource view.
+        // The source publication transaction is the sole writer of this
+        // provenance; a failed transaction exposes none of it.
+        const auto body_origin=std::shared_ptr<const CheckedSourceProgram::BodyOrigin>(
+            new CheckedSourceProgram::BodyOrigin(lowered.body,lowered.resources));
         // Lowering consumes only the immutable per-instance snapshot. Keep
         // the publication lock out of compiler work; acquire it only while
         // relocating private pools and publishing the authenticated body.
@@ -2650,17 +3652,21 @@ public:
             if (!CheckedProgramTablesLinker::relocate_function_types(*relocated_deferred_body,
                     source_types,linked_types,owner_remap,location->source->program->layout_plan(),
                     source_->layout_plan(),error)) return false;
-            if (lowered.resources.capture_types && !lowered.resources.capture_types->empty()) {
-                auto capture_types=std::make_shared<std::vector<std::uint32_t>>();
-                capture_types->reserve(lowered.resources.capture_types->size());
-                for (const auto root : *lowered.resources.capture_types) {
+            const auto source_capture_type_roots = lowered.resources.capture_type_roots();
+            if (!source_capture_type_roots.empty()) {
+                auto capture_types=component_candidate_make_shared<
+                    CheckedExecutableBodyResources::CandidateCaptureTypeRoots>(candidate_memory_,
+                    ComponentCandidateAllocator<std::uint32_t>{candidate_memory_});
+                capture_types->reserve(source_capture_type_roots.size());
+                for (const auto root : source_capture_type_roots) {
                     const auto relocated=relocate_root(root);
                     if (!relocated || !*relocated) {
                         error="linked deferred capture type identity cannot be relocated"; return false;
                     }
                     capture_types->push_back(*relocated);
                 }
-                lowered.resources.capture_types=std::move(capture_types);
+                lowered.resources.capture_types.reset();
+                lowered.resources.candidate_capture_types=std::move(capture_types);
             }
             const auto owner_base=location->bases.function;
             for (auto& instruction : relocated_deferred_body->instructions) {
@@ -2696,7 +3702,8 @@ public:
                 ", source_context=" + (source_->lowering_context() ? "yes" : "no") + ")";
             return false;
         }
-        auto references=std::make_shared<std::vector<CheckedFunctionRelocation>>();
+        auto references=component_candidate_make_shared<CheckedFunctionRelocationCatalog>(
+            candidate_memory_, ComponentCandidateAllocator<CheckedFunctionRelocation>{candidate_memory_});
         if (linked_program_ && functions_[function].owner) {
             const auto& instructions=relocated_deferred_body->instructions;
             for (std::uint32_t index=0;index<instructions.size();++index) {
@@ -2715,8 +3722,8 @@ public:
             }
         }
         if (relocated_deferred_body &&
-            !source_->publish_materialized_body(function, *relocated_deferred_body, lowered.resources, error,
-                true, std::move(references))) {
+            !source_->publish_materialized_body_impl(function, *relocated_deferred_body, lowered.resources, error,
+                true, std::move(references),body_origin)) {
             return false;
         }
         lowered.body = source_->published_materialized_body(function);
@@ -2750,11 +3757,12 @@ public:
                     return body;
         }
         if (source_->function_is_lazy(function)) return {};
-        // Publication may have completed after the first snapshot lookup.
-        // Preserve its canonical pointer identity before aliasing an eager body.
-        if (const auto published = source_->published_materialized_body(function)) return published;
-        return std::shared_ptr<const CheckedFunctionTables>(
-            source_, &source_->functions()[function]);
+        // Never alias the mutable source table into execution. A body that
+        // has not crossed certificate/registry publication is not an admitted
+        // execution generation yet; forcing the caller back through the
+        // materialization boundary prevents frame plans from observing a
+        // different body generation on the next read.
+        return {};
     }
     [[nodiscard]] CheckedExecutableBodyResources executable_body_resources(
         std::uint32_t function) const {
@@ -2773,7 +3781,7 @@ public:
     // remain untouched until the body is actually activated.
     [[nodiscard]] bool validate_materialized_references(std::uint32_t function,
         const CheckedFunctionTables& body,
-        const std::shared_ptr<const std::vector<CheckedFunctionRelocation>>& references,
+        const std::shared_ptr<const CheckedFunctionRelocationCatalog>& references,
         std::string& error) const {
         if (!references) return true;
         if (!linked_program_ || function >= functions_.size() || !functions_[function].owner) {
@@ -2819,17 +3827,98 @@ public:
                 std::to_string(function) + ")";
             return false;
         }
+        // A published body is immutable execution input. Validate every live
+        // SSA operand here, after relocation/optimization and before any
+        // frame or operation plan can retain it. Runtime frame checks are a
+        // last defense; they must never be the first owner to reject a body.
+        for (std::size_t instruction = 0; instruction < result.body->instructions.size(); ++instruction) {
+            const auto& op = result.body->instructions[instruction];
+            const bool uses_left = op.opcode == VJ_CPP_OPCODE_STORE_LOCAL ||
+                op.opcode == VJ_CPP_OPCODE_ADD_INT || op.opcode == VJ_CPP_OPCODE_SUBTRACT_INT ||
+                op.opcode == VJ_CPP_OPCODE_MULTIPLY_INT || op.opcode == VJ_CPP_OPCODE_LESS_THAN_INT ||
+                op.opcode == VJ_CPP_OPCODE_EQUAL_INT || op.opcode == VJ_CPP_OPCODE_EQUAL_BOOL ||
+                op.opcode == VJ_CPP_OPCODE_ADD_FLOAT || op.opcode == VJ_CPP_OPCODE_SUBTRACT_FLOAT ||
+                op.opcode == VJ_CPP_OPCODE_MULTIPLY_FLOAT || op.opcode == VJ_CPP_OPCODE_DIVIDE_FLOAT ||
+                op.opcode == VJ_CPP_OPCODE_LESS_THAN_FLOAT || op.opcode == VJ_CPP_OPCODE_EQUAL_FLOAT ||
+                op.opcode == VJ_CPP_OPCODE_NEGATE_INT || op.opcode == VJ_CPP_OPCODE_NEGATE_FLOAT ||
+                op.opcode == VJ_CPP_OPCODE_NOT_BOOL || op.opcode == VJ_CPP_OPCODE_INT_TO_FLOAT ||
+                op.opcode == VJ_CPP_OPCODE_CALL_DIRECT;
+            const bool uses_right = op.opcode == VJ_CPP_OPCODE_ADD_INT ||
+                op.opcode == VJ_CPP_OPCODE_SUBTRACT_INT || op.opcode == VJ_CPP_OPCODE_MULTIPLY_INT ||
+                op.opcode == VJ_CPP_OPCODE_LESS_THAN_INT || op.opcode == VJ_CPP_OPCODE_EQUAL_INT ||
+                op.opcode == VJ_CPP_OPCODE_EQUAL_BOOL || op.opcode == VJ_CPP_OPCODE_ADD_FLOAT ||
+                op.opcode == VJ_CPP_OPCODE_SUBTRACT_FLOAT || op.opcode == VJ_CPP_OPCODE_MULTIPLY_FLOAT ||
+                op.opcode == VJ_CPP_OPCODE_DIVIDE_FLOAT || op.opcode == VJ_CPP_OPCODE_LESS_THAN_FLOAT ||
+                op.opcode == VJ_CPP_OPCODE_EQUAL_FLOAT;
+            const auto invalid = [&](std::uint32_t slot) {
+                return slot != UINT32_MAX && slot >= result.body->descriptor.value_count;
+            };
+            if ((uses_left && invalid(op.left)) || (uses_right && invalid(op.right)) || invalid(op.result)) {
+                error = "component deferred body has an out-of-range SSA value (function=" +
+                    std::to_string(function) + ", instruction=" + std::to_string(instruction) +
+                    ", opcode=" + std::to_string(op.opcode) + ", left=" + std::to_string(op.left) +
+                    ", right=" + std::to_string(op.right) + ", result=" + std::to_string(op.result) +
+                    ", values=" + std::to_string(result.body->descriptor.value_count) + ")";
+                return false;
+            }
+        }
         const auto materialized = source_->published_materialization(function);
         const auto& canonical = materialized.body;
         const auto certificate_body = std::atomic_load_explicit(&functions_[function].certificate->body, std::memory_order_acquire);
+        const auto invalidate_stale_plan = [&] {
+            if (function >= function_plan_states_.size()) return;
+            auto& plan_state = *function_plan_states_[function];
+            std::lock_guard plan_guard(plan_state.mutex);
+            // The plan builder owns the executable slot until it completes.
+            // ensure_function_plan admits the immutable body before setting
+            // building; duplicate publication cannot replace that identity.
+            // Avoid touching the slot here, including on reentrant materialization.
+            if (plan_state.building) return;
+            const auto& plan = functions_[function].executable;
+            const auto current_body = std::atomic_load_explicit(
+                &functions_[function].certificate->body, std::memory_order_acquire);
+            if (plan && (!current_body || plan->body_owner.get() != current_body.get() ||
+                         !plan->frame || plan->frame->ranges().values.size() !=
+                         static_cast<std::size_t>(result.body->descriptor.value_count) +
+                             result.body->descriptor.local_count)) {
+                std::lock_guard publication_guard(generation_publication_mutex_);
+                functions_[function].executable.reset();
+                std::atomic_store_explicit(&plan_state.published_plan,
+                    std::shared_ptr<const FunctionPlan>{}, std::memory_order_release);
+                plan_state.published.store(false, std::memory_order_release);
+                note_candidate_retry_mutation();
+                plan_state.error.clear();
+            }
+        };
         if (certificate_body) {
-            if (certificate_body == result.body || canonical == result.body) return true;
+            if (certificate_body == result.body && (!canonical || canonical == result.body)) {
+                invalidate_stale_plan();
+                return true;
+            }
+            // The certificate owns a stable copy for deferred bodies, while
+            // the source registry may still present the canonical producer
+            // pointer on a duplicate publication attempt. Treat that exact
+            // canonical generation as already committed.
+            if (canonical && canonical == result.body &&
+                certificate_body->descriptor.value_count == result.body->descriptor.value_count &&
+                certificate_body->instructions.size() == result.body->instructions.size()) {
+                invalidate_stale_plan();
+                return true;
+            }
+            if (canonical && certificate_body == canonical && canonical == result.body) {
+                invalidate_stale_plan();
+                return true;
+            }
             error = "component deferred body identity was published twice"; return false;
         }
         if (canonical != result.body) {
             error = "component activation requires its canonical source body"; return false;
         }
         if (!validate_materialized_references(function, *result.body, materialized.references, error)) return false;
+        // Body publication supersedes any provisional plan built from an
+        // earlier lazy descriptor. Retain the plan only when its frame shape
+        // still covers the exact immutable body being published.
+        invalidate_stale_plan();
         std::unique_lock index_guard(call_site_index_mutex_);
         std::lock_guard guard(deferred_body_mutex_);
         if (const auto found = deferred_bodies_.find(function); found != deferred_bodies_.end()) {
@@ -2843,10 +3932,14 @@ public:
         const auto body = result.body;
         deferred_bodies_.emplace(function, std::move(result));
         pending.commit();
+        std::lock_guard publication_guard(generation_publication_mutex_);
         functions_[function].local_base = body->descriptor.value_count;
         std::atomic_store_explicit(&functions_[function].certificate->references,
             materialized.references, std::memory_order_release);
+        std::atomic_store_explicit(&functions_[function].certificate->source_body,
+            materialized.body, std::memory_order_release);
         std::atomic_store_explicit(&functions_[function].certificate->body, body, std::memory_order_release);
+        note_candidate_retry_mutation();
         return true;
     }
     // Demand boundary for tiers that cannot use a published body directly.
@@ -2940,7 +4033,7 @@ public:
         std::string call_site_error;
         const auto fail = [&]() -> std::shared_ptr<const CheckedSourceProgram::ExecutionImage> {
             std::lock_guard guard(materialization_error_mutex_);
-            last_materialization_error_ = call_site_error;
+            last_materialization_error_.assign(call_site_error.data(), call_site_error.size());
             return {};
         };
         if (materialize_all) {
@@ -2962,7 +4055,8 @@ public:
             if (!layout) continue;
             auto& frame = image->frames[function];
             frame.words = static_cast<std::uint32_t>(layout->frame->ranges().words);
-            frame.ranges = layout->frame->ranges().values;
+            frame.ranges.assign(layout->frame->ranges().values.begin(),
+                layout->frame->ranges().values.end());
             frame.binding_indices.assign(frame.ranges.size(), UINT32_MAX);
             const auto bindings = layout->frame->binding_indices();
             if (!bindings.empty())

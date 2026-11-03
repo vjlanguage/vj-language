@@ -2,6 +2,7 @@
 #include "vj/component_service_task.hpp"
 #include <algorithm>
 #include <chrono>
+#include <optional>
 
 namespace vj::engine::cpp {
 class ComponentTimerService final {
@@ -39,6 +40,10 @@ public:
             error="timer binding requires Task<void>";return {};
         }
         return std::unique_ptr<ComponentTimerService>(new ComponentTimerService(shapes,std::move(roots),std::move(tasks),std::move(references),task,limit));
+    }
+    std::optional<bool> admission_available(std::string& error) const {
+        if(!owner(error))return {};
+        return !closed_ && heap_.size()<limit_;
     }
     bool publish(std::int64_t milliseconds,ValueConstruction& output,std::string& error){
         if(!owner(error))return false;

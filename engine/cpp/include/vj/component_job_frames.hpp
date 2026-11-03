@@ -14,6 +14,8 @@
 #include "vj/component_task_store.hpp"
 #include "vj/component_inline_host.hpp"
 #include "vj/component_cost_profile.hpp"
+#include "vj/component_borrowed_value_workspace.hpp"
+#include "vj/compiler_host_contract.hpp"
 #include "vj/component_cleanup_stack.hpp"
 #include "vj/runtime/startup_trace_impl.hpp"
 #include <exception>
@@ -21,7 +23,10 @@
 #include "vj/root_source.hpp"
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <functional>
+#include <new>
+#include <span>
 #include <unordered_map>
 #include <unordered_set>
 #include <deque>
@@ -105,7 +110,15 @@ private:
         Execution(const CheckedComponentProgram* owner,std::uint32_t function_id,std::uint32_t entry)
             :program(owner),function(function_id),block(entry) {}
         std::uint32_t predecessor=UINT32_MAX,instruction=0;bool entered=false,returned=false;
-        bool tier_decided=false,use_native=false,use_jit=false,use_optimized=false;
+        bool tier_decided=false,use_native=false,use_jit=false,use_optimized=false,use_trace=false;
+        ComponentNativeFallback native_fallback;
+        ComponentNativeCursor native_position() const noexcept {
+            return {block,instruction,predecessor,entered ? 1u : 0u};
+        }
+        // Trace admission is checked once per publication/feedback epoch.
+        // Feedback threshold crossings schedule the asynchronous compiler;
+        // repeated scheduler quanta must not re-run the same atomic probes.
+        bool trace_promotion_checked=false;
         std::uint64_t tier_epoch=0;
         std::uint64_t feedback_epoch=0;
         std::optional<Boundary> pending;
@@ -117,12 +130,6 @@ private:
         // Once runtime cleanup execution is wired, this cursor becomes the
         // sole continuation authority for a cleanup body across await.
         std::optional<CleanupCursor> cleanup_cursor;
-        // Lazily retained dominator facts for advisory backedge feedback.
-        // The fixed storage keeps feedback allocation-free and bounded.
-        std::array<std::uint64_t, 64> cfg_dominators{};
-        std::array<std::uint64_t, 64> cfg_predecessors{};
-        std::uint32_t cfg_dominator_count=0;
-        bool cfg_dominators_ready=false;
         // Stable package identity for this activation. The local index remains
         // an execution-image lookup, while the identity authenticates its
         // package owner across frame and tier transitions.
@@ -138,13 +145,55 @@ private:
         // immutable activation. Await continuations revisit the same frame;
         // retaining the proof avoids turning every resume into admission.
         mutable bool identity_authenticated=false;
+        // The immutable program/function/plan/body/layout relationship is
+        // authenticated once per activation. Resumes still validate mutable
+        // cursor and lifecycle state, but do not repeat this proof.
+        bool contract_authenticated=false;
+        // A direct call site is immutable after checked admission. Keep the
+        // published native call plan on this activation so hot loops do not
+        // repeat the function-plan and call-site publication gates. The cache
+        // is activation-local; a new frame or retired generation starts cold.
+        std::uint32_t native_call_plan_instruction=UINT32_MAX;
+        std::shared_ptr<const CheckedComponentProgram::NativeCallPlan> native_call_plan;
     };
     struct Record {
         ComponentJobStorage::Handle memory;ComponentJobStorage* storage=nullptr;std::shared_ptr<const ComponentFrameLayout> layout;
         Phase phase=Phase::Running;std::uint64_t sequence=0,pending=0;std::optional<Incoming> incoming;std::optional<Execution> execution;
         mutable std::optional<RootLiveSet> cleanup_live;
         std::optional<Producer> producer;
+        // Dense by checked value id. Non-null entries alias immutable caller
+        // parameter words; the caller frame stays live below this record.
+        std::span<const std::uint64_t* const> borrowed_values;
     };
+    // Both native activation contexts borrow the same checked slots. Keep
+    // local-copy authentication and staged publication at one boundary.
+    static ComponentNativeHelperStatus transfer_native_local(
+        const ComponentOperationPlan& operation,
+        const CheckedComponentProgram::FunctionPlan& function,
+        const CheckedFunctionTables* body, std::uint32_t instruction,
+        ComponentValueAccess& access, std::string& error) {
+        const auto index = operation.instruction();
+        if (!body || function.body_owner.get() != body ||
+            index >= body->instructions.size() || index >= function.operations.size() ||
+            &operation != &function.operations[index] || operation.frame() != function.frame.get() ||
+            instruction != index) {
+            error = "native local copy differs from its active checked operation";
+            return ComponentNativeHelperStatus::Rejected;
+        }
+        const auto& op = body->instructions[index];
+        if (op.opcode != VJ_CPP_OPCODE_LOAD_LOCAL && op.opcode != VJ_CPP_OPCODE_STORE_LOCAL)
+            return ComponentNativeHelperStatus::Handoff;
+        if (op.local_slot >= function.shared_locals.size()) {
+            error = "native local copy is outside its checked local table";
+            return ComponentNativeHelperStatus::Rejected;
+        }
+        if (function.shared_locals[op.local_slot]) return ComponentNativeHelperStatus::Handoff;
+        const ComponentTransfer move{
+            op.opcode == VJ_CPP_OPCODE_LOAD_LOCAL ? op.result : function.local_base + op.local_slot,
+            op.opcode == VJ_CPP_OPCODE_LOAD_LOCAL ? function.local_base + op.local_slot : op.left};
+        return access.parallel({&move, 1}, error) ? ComponentNativeHelperStatus::Success
+            : ComponentNativeHelperStatus::Rejected;
+    }
     // Lexical machine borrow of an existing checked child frame. The frame
     // remains the scheduler/root owner across a native yield or handoff.
     struct NativeMachineContext {
@@ -160,6 +209,7 @@ private:
         ComponentJobFrames* frames = nullptr;
         Handle caller;
         std::uint64_t* remaining = nullptr;
+        std::shared_ptr<const CheckedComponentProgram::FunctionPlan> plan;
 
         static bool admitted(const NativeMachineContext& context,
             const ComponentOperationPlan* operation) noexcept {
@@ -173,22 +223,105 @@ private:
             const ComponentOperationPlan* operation) noexcept {
             auto& context = *static_cast<NativeMachineContext*>(opaque);
             try {
+                if (context.profile) context.profile->record_native_machine_helper_entry(context.function,false);
+                if (!context.access || !context.error || !context.cursor)
+                    return ComponentNativeHelperStatus::Rejected;
                 if (!admitted(context, operation)) {
                     *context.error = "machine operation is outside its admitted function";
                     return ComponentNativeHelperStatus::Rejected;
                 }
-                if (!context.operations) return ComponentNativeHelperStatus::Handoff;
-                if (operation->requires_allocation()) {
-                    return context.operations->execute_bounded_allocation(
-                        *operation, *context.access, *context.error);
+                if (operation->kind() == ComponentOperationPlan::Kind::Boundary) {
+                    return transfer_native_local(*operation, *context.layout, context.body,
+                        context.cursor->instruction, *context.access, *context.error);
                 }
-                if (context.operations->supports_borrowed_kernel(*operation))
-                    return context.operations->execute(*operation, *context.access, *context.error)
+                if (!context.operations) {
+                    if (context.profile) context.profile->record_native_machine_handoff_path(context.function,1);
+                    return ComponentNativeHelperStatus::Handoff;
+                }
+                if (operation->requires_allocation()) {
+                    ComponentCostProfile::Scope kernel_scope(context.profile,
+                        ComponentCostProfile::Phase::NativeKernel, context.function);
+                    const auto status=context.operations->execute_bounded_allocation(
+                        *operation, *context.access, *context.error,context.plan);
+                    if (status==ComponentNativeHelperStatus::Handoff && context.profile)
+                        context.profile->record_native_machine_handoff_path(context.function,2);
+                    return status;
+                }
+                if (context.operations->supports_borrowed_kernel(*operation)) {
+                    ComponentCostProfile::Scope kernel_scope(context.profile,
+                        ComponentCostProfile::Phase::NativeKernel, context.function);
+                    return context.operations->execute_native_admitted(*operation, *context.access, *context.error,context.plan)
                         ? ComponentNativeHelperStatus::Success
                         : ComponentNativeHelperStatus::Rejected;
+                }
                 // Reference-bearing operations without the bounded helper
                 // contract return to the managed frame before publication.
+                if (context.profile) context.profile->record_native_machine_handoff_path(context.function,3);
                 return ComponentNativeHelperStatus::Handoff;
+            } catch (...) {
+                if (context.exception) *context.exception = std::current_exception();
+                return ComponentNativeHelperStatus::Exception;
+            }
+        }
+
+        static ComponentNativeHelperStatus synchronous_batch(void* opaque,
+            const ComponentOperationPlan* first, std::uint64_t count) noexcept {
+            auto& context = *static_cast<NativeMachineContext*>(opaque);
+            try {
+                if (context.profile)
+                    context.profile->record_native_machine_helper_entry(context.function, false);
+                if (!first || count == 0 || !context.layout || !context.body ||
+                    !context.access || !context.error) {
+                    if (context.error) *context.error = "machine operation batch lacks its admitted owner";
+                    return ComponentNativeHelperStatus::Rejected;
+                }
+                const auto& operations = context.layout->operations;
+                const auto begin = reinterpret_cast<std::uintptr_t>(operations.data());
+                const auto end = begin + operations.size() * sizeof(ComponentOperationPlan);
+                const auto address = reinterpret_cast<std::uintptr_t>(first);
+                if (operations.empty() || address < begin || address >= end ||
+                    (address - begin) % sizeof(ComponentOperationPlan) != 0) {
+                    *context.error = "machine operation batch is outside its admitted function";
+                    return ComponentNativeHelperStatus::Rejected;
+                }
+                const auto offset = (address - begin) / sizeof(ComponentOperationPlan);
+                if (count > operations.size() - offset || offset > context.body->instructions.size() ||
+                    count > context.body->instructions.size() - offset) {
+                    *context.error = "machine operation batch exceeds its admitted function";
+                    return ComponentNativeHelperStatus::Rejected;
+                }
+                if (!context.operations) {
+                    if (context.profile)
+                        context.profile->record_native_machine_handoff_path(context.function, 1);
+                    return ComponentNativeHelperStatus::Handoff;
+                }
+                // Preflight the whole range before publishing any result. A
+                // borrowed batch may only run checked, nonallocating kernels;
+                // allocation, host effects, and unsupported kernels return to
+                // the checked cursor before the first operation executes.
+                ComponentCostProfile::Scope kernel_scope(context.profile,
+                    ComponentCostProfile::Phase::NativeKernel, context.function);
+                for (std::uint64_t index = 0; index < count; ++index) {
+                    const auto& operation = operations[offset + index];
+                    if (&operation != first + index || operation.function() != context.function ||
+                        operation.instruction() != offset + index) {
+                        *context.error = "machine operation batch differs from its admitted function";
+                        return ComponentNativeHelperStatus::Rejected;
+                    }
+                    if (operation.kind() == ComponentOperationPlan::Kind::Boundary ||
+                        !operation.nonallocating() ||
+                        !context.operations->supports_borrowed_kernel(operation)) {
+                        if (context.profile)
+                            context.profile->record_native_machine_handoff_path(context.function, 3);
+                        return ComponentNativeHelperStatus::Handoff;
+                    }
+                }
+                for (std::uint64_t index = 0; index < count; ++index) {
+                    if (!context.operations->execute_native_admitted(operations[offset + index],
+                            *context.access, *context.error,context.plan))
+                        return ComponentNativeHelperStatus::Rejected;
+                }
+                return ComponentNativeHelperStatus::Success;
             } catch (...) {
                 if (context.exception) *context.exception = std::current_exception();
                 return ComponentNativeHelperStatus::Exception;
@@ -227,14 +360,16 @@ private:
         }
 
         static ComponentNativeHelperStatus closure(void* opaque,
-            std::uint32_t) noexcept {
+            std::uint32_t instruction) noexcept {
             auto& context = *static_cast<NativeMachineContext*>(opaque);
-            if (!context.frames || !context.error)
-                return ComponentNativeHelperStatus::Handoff;
+            if (!context.frames || !context.error || !context.cursor ||
+                context.cursor->instruction != instruction) {
+                if (context.error) *context.error = "machine closure differs from its current admitted instruction";
+                return ComponentNativeHelperStatus::Rejected;
+            }
             try {
-                return context.frames->complete_closure_impl(context.caller, *context.error)
-                    ? ComponentNativeHelperStatus::Success
-                    : ComponentNativeHelperStatus::Handoff;
+                return context.frames->complete_native_closure_impl(
+                    context.caller, instruction, *context.error);
             } catch (...) {
                 if (context.exception) *context.exception = std::current_exception();
                 return ComponentNativeHelperStatus::Exception;
@@ -282,19 +417,74 @@ private:
             const ComponentOperationPlan* operation) noexcept {
             auto& context = *static_cast<NativeMachineContext*>(opaque);
             try {
-                if (!admitted(context, operation)) {
-                    *context.error = "machine host operation is outside its admitted function";
+                if (context.profile) context.profile->record_native_machine_helper_entry(context.function,true);
+                if (!context.access || !context.error || !context.cursor || !context.frames ||
+                    !admitted(context, operation) || operation->instruction() != context.cursor->instruction) {
+                    if (context.error) *context.error = "machine host operation is outside its active checked instruction";
                     return ComponentNativeHelperStatus::Rejected;
                 }
-                if (context.operations && operation->requires_allocation())
-                    return context.operations->execute_bounded_allocation(
-                        *operation, *context.access, *context.error);
-                if (context.operations && context.operations->supports_borrowed_kernel(*operation)) {
-                    if (context.operations->execute(*operation, *context.access, *context.error))
-                        return ComponentNativeHelperStatus::Success;
+                if (context.profile) context.profile->record_native_host_call();
+                if (operation->kind() == ComponentOperationPlan::Kind::Boundary) {
+                    return context.frames->execute_native_inline_host(context.function, *context.layout,
+                        *context.body, context.cursor->instruction, *operation, *context.access, *context.error);
+                }
+                if (!context.operations) {
+                    if (context.profile) context.profile->record_native_machine_handoff_path(context.function,1);
+                    return ComponentNativeHelperStatus::Handoff;
+                }
+                ComponentNativeHelperStatus status = ComponentNativeHelperStatus::Handoff;
+                if (operation->requires_allocation()) {
+                    status = context.operations->execute_bounded_allocation(
+                        *operation, *context.access, *context.error,context.plan);
+                    if (status==ComponentNativeHelperStatus::Handoff && context.profile)
+                        context.profile->record_native_machine_handoff_path(context.function,2);
+                } else if (context.operations->supports_borrowed_kernel(*operation)) {
+                    status = context.operations->execute_native_admitted(*operation, *context.access, *context.error,context.plan)
+                        ? ComponentNativeHelperStatus::Success : ComponentNativeHelperStatus::Rejected;
+                } else if (context.profile) {
+                    context.profile->record_native_machine_handoff_path(context.function,3);
+                }
+                if (status == ComponentNativeHelperStatus::Success && context.profile)
+                    context.profile->record_native_host_completion();
+                return status;
+            } catch (...) {
+                if (context.exception) *context.exception = std::current_exception();
+                return ComponentNativeHelperStatus::Exception;
+            }
+        }
+
+        static ComponentNativeHelperStatus global(void* opaque,
+            std::uint32_t instruction) noexcept {
+            auto& context = *static_cast<NativeMachineContext*>(opaque);
+            try {
+                if (!context.frames || !context.cursor || !context.body || !context.layout ||
+                    !context.access || !context.error) {
+                    if (context.error) *context.error = "machine global operation lacks its admitted owner";
                     return ComponentNativeHelperStatus::Rejected;
                 }
-                return ComponentNativeHelperStatus::Handoff;
+                if (!context.frames->module_owner_) {
+                    if (context.profile)
+                        context.profile->record_native_machine_handoff_path(context.function, 1);
+                    return ComponentNativeHelperStatus::Handoff;
+                }
+                if (context.cursor->instruction != instruction ||
+                    instruction >= context.body->instructions.size() ||
+                    instruction >= context.layout->operations.size()) {
+                    *context.error = "machine global operation differs from its checked cursor";
+                    return ComponentNativeHelperStatus::Rejected;
+                }
+                const auto& operation = context.layout->operations[instruction];
+                const auto& checked = context.body->instructions[instruction];
+                if (!admitted(context, &operation) || operation.function() != context.function ||
+                    operation.instruction() != instruction ||
+                    (checked.opcode != VJ_CPP_OPCODE_LOAD_GLOBAL &&
+                     checked.opcode != VJ_CPP_OPCODE_STORE_GLOBAL)) {
+                    *context.error = "machine global operation differs from its admitted instruction";
+                    return ComponentNativeHelperStatus::Rejected;
+                }
+                return context.frames->module_owner_->execute(checked, *context.access, *context.error)
+                    ? ComponentNativeHelperStatus::Success
+                    : ComponentNativeHelperStatus::Rejected;
             } catch (...) {
                 if (context.exception) *context.exception = std::current_exception();
                 return ComponentNativeHelperStatus::Exception;
@@ -310,6 +500,73 @@ private:
     std::shared_ptr<ComponentJobOperations> operations_owner_;
     ComponentInlineHost* inline_host_=nullptr;
     ComponentCostProfile* cost_profile_=nullptr;
+    static ComponentCostProfile::Phase inline_host_phase(
+        std::uint32_t module,std::uint32_t identity) noexcept {
+        if(module==vj_http_host_module)
+            return identity==static_cast<std::uint32_t>(VJCompilerHostIdentity::HttpServe)
+                ? ComponentCostProfile::Phase::HttpOutput : ComponentCostProfile::Phase::HttpInput;
+        if(module==vj_http_router_host_module)return ComponentCostProfile::Phase::HttpInput;
+        if(module==vj_db_host_module)return ComponentCostProfile::Phase::Database;
+        if(module==vj_fs_host_module || module==vj_fs_async_host_module)
+            return ComponentCostProfile::Phase::Filesystem;
+        if(module==vj_json_host_module){
+            if(identity==static_cast<std::uint32_t>(VJCompilerHostIdentity::JsonStringify) ||
+               identity==static_cast<std::uint32_t>(VJCompilerHostIdentity::JsonStringifyValue))
+                return ComponentCostProfile::Phase::JsonStringify;
+            return ComponentCostProfile::Phase::JsonParse;
+        }
+        if(module==vj_crypto_host_module)return ComponentCostProfile::Phase::Crypto;
+        if(module==vj_string_host_module || module==vj_url_host_module ||
+           module==vj_bytes_host_module || module==vj_stdout_host_module ||
+           module==vj_clock_host_module || module==vj_datetime_host_module ||
+           module==vj_markdown_host_module)return ComponentCostProfile::Phase::StringHost;
+        return ComponentCostProfile::Phase::OtherHost;
+    }
+    // Rooted and borrowed native activations share the existing inline host
+    // owner. Unsupported leaves this exact checked instruction uncommitted.
+    ComponentNativeHelperStatus execute_native_inline_host(std::uint32_t function,
+        const CheckedComponentProgram::FunctionPlan& plan, const CheckedFunctionTables& body,
+        std::uint32_t instruction, const ComponentOperationPlan& operation,
+        ComponentValueAccess& access, std::string& error) {
+        if (plan.body_owner.get() != &body || instruction >= body.instructions.size() ||
+            instruction >= plan.operations.size() || &plan.operations[instruction] != &operation ||
+            operation.instruction() != instruction || operation.function() != function ||
+            operation.frame() != plan.frame.get() || access.layout().get() != plan.frame.get()) {
+            error = "native inline host differs from its active checked operation";
+            return ComponentNativeHelperStatus::Rejected;
+        }
+        const auto& host_instruction = body.instructions[instruction];
+        const bool static_miss = host_instruction.opcode == VJ_CPP_OPCODE_CALL_HOST &&
+            !component_inline_host_operation_supported(host_instruction.host_module_index,
+                host_instruction.host_function_ordinal, host_instruction.opcode);
+        if (inline_host_ && !static_miss) {
+            ComponentCostProfile::Scope host_scope(cost_profile_,
+                ComponentCostProfile::Phase::NativeHost, function);
+            ComponentCostProfile::InlineHostEffect inline_effect(cost_profile_,
+                inline_host_phase(host_instruction.host_module_index,host_instruction.host_function_ordinal),
+                host_instruction.opcode == VJ_CPP_OPCODE_CALL_HOST
+                    ? host_instruction.host_function_ordinal : UINT32_MAX);
+            const auto result = inline_host_->try_execute_inline(function, host_instruction, body,
+                operation, plan, access, error);
+            if (result == ComponentInlineHostResult::Completed) {
+                inline_effect.commit();
+                if (cost_profile_) {
+                    cost_profile_->record_native_host_completion();
+                    if (host_instruction.opcode == VJ_CPP_OPCODE_CALL_HOST)
+                        cost_profile_->record_host(host_instruction.host_function_ordinal);
+                }
+                return ComponentNativeHelperStatus::Success;
+            }
+            if (result == ComponentInlineHostResult::Failed) return ComponentNativeHelperStatus::Rejected;
+            error.clear();
+        }
+        if (cost_profile_) {
+            cost_profile_->record_native_host_handoff();
+            cost_profile_->record_native_host_handoff_identity(
+                host_instruction.host_module_index,host_instruction.host_function_ordinal);
+        }
+        return ComponentNativeHelperStatus::Handoff;
+    }
     static ComponentCostProfile::Phase allocation_phase(const ComponentOperationPlan& operation) noexcept {
         switch(operation.kind()){
         case ComponentOperationPlan::Kind::ArrayBuild:return ComponentCostProfile::Phase::ArrayBuild;
@@ -320,7 +577,23 @@ private:
     }
 
     std::shared_ptr<ComponentModuleState> module_owner_;
+    std::shared_ptr<const CheckedOptimizedGeneration::ModuleProof> module_candidate_proof_;
     std::shared_ptr<ComponentEnvironmentStore> environment_owner_;
+    std::shared_ptr<const CheckedOptimizedGeneration::ClosureMap> environment_candidate_map_;
+    // Constructed only by the scheduler while its publication lease is held.
+    // It authorizes one root already admitted before a concurrent retirement.
+    struct CandidateRootAdmission final {
+        std::shared_ptr<const CheckedOptimizedGeneration::ClosureMap> map;
+        bool consumed=false;
+        explicit CandidateRootAdmission(std::shared_ptr<const CheckedOptimizedGeneration::ClosureMap> value)
+            :map(std::move(value)){}
+        CandidateRootAdmission(const CandidateRootAdmission&)=delete;
+        CandidateRootAdmission& operator=(const CandidateRootAdmission&)=delete;
+        bool consume(const std::shared_ptr<const CheckedOptimizedGeneration::ClosureMap>& value) noexcept {
+            if(consumed || !map || map.get()!=value.get())return false;
+            consumed=true;return true;
+        }
+    };
     std::shared_ptr<ConstructionRoots> environment_roots_;
     std::shared_ptr<ComponentTaskStore> task_owner_;
     std::shared_ptr<ConstructionRoots> roots_owner_;
@@ -338,7 +611,20 @@ private:
     // host/module owners, not of one request activation. Share the immutable
     // decision cache across reusable jobs so a hot call site is not forced to
     // rebuild the same transitive native proof for every request.
+    enum class NativeBudgetOwnership { Borrowed, Independent };
     std::shared_ptr<std::vector<std::uint8_t>> native_direct_eligibility_cache_;
+    // A native operation handoff is deterministic for an authenticated
+    // function/instruction pair: the native emitter cannot execute that
+    // operation and the checked cursor owns its semantics. Retain that
+    // negative fact across activations in a direct bitmap so a hot request
+    // does not pay the same native-entry/deopt boundary on every invocation.
+    // The table is allocated at admission, so the quantum loop remains
+    // allocation-free. It never changes the checked fallback or deopt path.
+    std::shared_ptr<std::vector<std::vector<std::uint8_t>>> native_operation_handoff_sites_;
+    // Per-depth storage keeps borrowed alias tables reusable across sequential
+    // calls. It is declared before frames_ so active frame spans are destroyed
+    // before their backing workspace.
+    ComponentBorrowedValueWorkspace borrowed_value_workspace_;
     // Frame records are borrowed by ComponentValueAccess while a native
     // direct call pushes a nested frame. A vector reallocation invalidates the
     // caller's layout reference and causes use-after-reallocation in the
@@ -522,13 +808,16 @@ public:
     ComponentJobFrames(std::shared_ptr<const CheckedValueLayouts> shapes,
         std::shared_ptr<const ComponentReferenceOwner> references,std::size_t word_limit,
         std::size_t segment_words,std::size_t frame_limit=65536,ComponentCostProfile* cost_profile=nullptr,
-        std::shared_ptr<std::vector<std::uint8_t>> native_eligibility_cache={})
+        std::shared_ptr<std::vector<std::uint8_t>> native_eligibility_cache={},
+        std::shared_ptr<std::vector<std::vector<std::uint8_t>>> native_operation_handoff_sites={})
         :shapes_(std::move(shapes)),references_(std::move(references)),cost_profile_(cost_profile),storage_(word_limit,segment_words,frame_limit),continuation_storage_(word_limit,segment_words,frame_limit),frame_limit_(frame_limit),
-         native_direct_eligibility_cache_(std::move(native_eligibility_cache)){
+         native_direct_eligibility_cache_(std::move(native_eligibility_cache)),native_operation_handoff_sites_(std::move(native_operation_handoff_sites)){
         if(!shapes_ || !references_ || !references_->value_arena || !references_->task_arena || !references_->context || !references_->validate)
             throw std::invalid_argument("typed job frames require retained shape and reference owners");
         if(!native_direct_eligibility_cache_)
             native_direct_eligibility_cache_=std::make_shared<std::vector<std::uint8_t>>();
+        if(!native_operation_handoff_sites_)
+            native_operation_handoff_sites_=std::make_shared<std::vector<std::vector<std::uint8_t>>>();
         // Keep frame metadata lazy. The limit is a safety ceiling, not the
         // normal activation depth; reserving it for every reusable job made
         // the scheduler retain tens of thousands of unused records per job.
@@ -536,6 +825,12 @@ public:
     ComponentJobFrames(const ComponentJobFrames&)=delete;
     ComponentJobFrames& operator=(const ComponentJobFrames&)=delete;
     ~ComponentJobFrames(){if(thread_!=std::this_thread::get_id() || busy_ || collecting_ || enumerating_)std::terminate();}
+    // Equal cache contents are not interchangeable: published eligibility and
+    // handoff state belong to the exact retained owners.
+    [[nodiscard]] bool shares_native_cache_owners(const ComponentJobFrames& other) const noexcept {
+        return native_direct_eligibility_cache_.get()==other.native_direct_eligibility_cache_.get() &&
+            native_operation_handoff_sites_.get()==other.native_operation_handoff_sites_.get();
+    }
     std::size_t depth()const{if(thread_!=std::this_thread::get_id())throw std::logic_error("typed job depth requires its owner thread");return frames_.size();}
     std::size_t retained_words()const {
         if(thread_!=std::this_thread::get_id())return SIZE_MAX;
@@ -554,25 +849,52 @@ public:
     }
 private:
     std::optional<Handle> push_impl(std::shared_ptr<const ComponentFrameLayout> layout,std::string& error,
-        bool overflow=false,bool continuation=false){
+        bool overflow=false,bool continuation=false,bool native_call=false){
         if(!layout || layout->owner().get()!=shapes_.get() || frames_.size()==frame_limit_){error="typed job frame requires its admitted layout and available depth";return {};}
+        const auto traversal_start = cost_profile_ ? cost_profile_->diagnostic_clock() : 0;
         traversal_.resize(std::max(traversal_.size(),layout->storage().traversal_words));
+        if (cost_profile_ && traversal_start) {
+            const auto end = cost_profile_->diagnostic_clock();
+            cost_profile_->record_native_call_frame_traversal_cpu(
+                end >= traversal_start ? end - traversal_start : 0);
+        }
         auto& arena=continuation?continuation_storage_:storage_;
-        auto memory=overflow ? arena.push_overflow(layout->storage().total_words)
-                             : arena.push(layout->storage().total_words);
+        const auto retained_before = cost_profile_ && native_call ? arena.retained_words() : 0;
+        const auto records_before = cost_profile_ && native_call ? arena.retained_record_capacity() : 0;
+        const auto storage_start = cost_profile_ ? cost_profile_->diagnostic_clock() : 0;
+        auto memory=overflow ? arena.push_overflow_with_freshness(layout->storage().total_words)
+                             : arena.push_with_freshness(layout->storage().total_words);
+        if (cost_profile_ && native_call) {
+            cost_profile_->record_native_call_storage_push(overflow,!memory,
+                memory && arena.retained_words() > retained_before,
+                arena.retained_record_capacity() > records_before);
+        }
+        if (cost_profile_ && storage_start) {
+            const auto end = cost_profile_->diagnostic_clock();
+            cost_profile_->record_native_call_frame_storage_push_cpu(
+                end >= storage_start ? end - storage_start : 0);
+        }
         if(!memory){error="typed job frame storage capacity exhausted";return {};}
-        arena.with_words(*memory,[&](auto words){
+        const auto record_start = cost_profile_ ? cost_profile_->diagnostic_clock() : 0;
+        arena.with_words(*memory, [&](auto words){
             // Arena blocks may be recycled after a completed activation. The
-            // initialization bitmap is the semantic guard, but stale raw
-            // component words can still expose an old managed handle during
-            // partial publication. Clear the payload at the activation
-            // boundary so every frame starts from a deterministic state.
-            std::fill_n(words.begin(),2*layout->storage().component_words,0);
+            // initialization bitmap is the authoritative semantic guard for
+            // component payloads: root enumeration and every value access
+            // reject an uninitialized slot. Clear only the dynamic guards and
+            // bindings here; clearing stale payload words is unnecessary work
+            // and cannot make an uninitialized value observable. Staging is
+            // written before publication and likewise needs no eager clear.
             auto* flags=reinterpret_cast<unsigned char*>(words.data()+2*layout->storage().component_words);
             std::fill_n(flags,2*layout->storage().values,0);
             std::fill_n(words.begin()+layout->storage().binding_offset,layout->storage().binding_words,0);
         });
-        frames_.push_back({*memory,&arena,std::move(layout),Phase::Running,0,0,{},{},{},{}});
+        frames_.emplace_back(*memory,&arena,std::move(layout),Phase::Running,0,0,
+            std::nullopt,std::nullopt,std::nullopt,std::nullopt);
+        if (cost_profile_ && record_start) {
+            const auto end = cost_profile_->diagnostic_clock();
+            cost_profile_->record_native_call_frame_record_cpu(
+                end >= record_start ? end - record_start : 0);
+        }
         return Handle(*memory,&arena,frames_.size()-1);
     }
     // Cancellation must not silently bypass a registered cleanup region. An
@@ -589,7 +911,13 @@ private:
         }
         return true;
     }
-    void retire(const Handle& handle){if(handle.slot_+1!=frames_.size() || !handle.storage_->pop_admitted(handle.memory_))std::terminate();frames_.pop_back();}
+    void retire(const Handle& handle) {
+        if (handle.slot_ + 1 != frames_.size() || !handle.storage_->pop_admitted(handle.memory_))
+            std::terminate();
+        borrowed_value_workspace_.release(handle.slot_);
+        frames_.back().borrowed_values = {};
+        frames_.pop_back();
+    }
 public:
     std::optional<Handle> push(std::shared_ptr<const ComponentFrameLayout> layout,std::string& error){
         error.clear();if(!enter(error))return {};Busy guard(busy_);
@@ -752,7 +1080,10 @@ public:
         if(handle.slot_+1!=frames_.size()){error="typed job retirement requires its deepest frame";return false;}
         if(handle.slot_==0 && frames_[handle.slot_].producer && !frames_[handle.slot_].producer->settled){if(!frames_[handle.slot_].producer->resolver->cancel(error))return false;frames_[handle.slot_].producer->settled=true;}
         if(!handle.storage_->pop(handle.memory_)){error="typed job frame retirement requires the deepest frame";return false;}
-        frames_.pop_back();return true;
+        borrowed_value_workspace_.release(handle.slot_);
+        frames_.back().borrowed_values = {};
+        frames_.pop_back();
+        return true;
     }
     // Drive registered checked cleanup regions to a settled stack before a
     // producer is rejected or cancelled.  The ordinary checked cursor remains
@@ -884,9 +1215,14 @@ public:
         bool accepted=false;
         handle.storage_->with_words(handle.memory_,[&](auto words){
             if(!inline_value(layout,words,value,error))return;
-            auto staged=words.subspan(layout.storage().component_words,count);std::copy(input.begin(),input.end(),staged.begin());
-            std::copy(staged.begin(),staged.end(),words.begin()+at->offset);
-            auto* initialized=reinterpret_cast<unsigned char*>(words.data()+2*layout.storage().component_words);initialized[value]=1;accepted=true;
+            const auto& dimensions=layout.storage();
+            auto* flags=reinterpret_cast<unsigned char*>(words.data()+2*dimensions.component_words);
+            ComponentValueAccess access(frames_[handle.slot_].layout,references_,
+                words.first(dimensions.component_words),words.subspan(dimensions.component_words,dimensions.component_words),
+                {flags,dimensions.values},{flags+dimensions.values,dimensions.values},
+                words.subspan(2*dimensions.component_words+dimensions.flag_words,dimensions.traversal_words),{},
+                words.subspan(dimensions.binding_offset,dimensions.binding_words));
+            accepted=access.publish(value,input,error);
         });return accepted;
     }
 private:
@@ -902,6 +1238,7 @@ private:
     }
     template<class Mapping> bool transfer_impl(const Handle& destination,ComponentJobFrames& source_owner,const Handle& source,std::size_t count,Mapping mapping,std::string& error){
         const auto& target=*frames_[destination.slot_].layout;const auto& origin=*source_owner.frames_[source.slot_].layout;
+        const auto& source_record=source_owner.frames_[source.slot_];
         if(count>target.storage().values){error="typed job transfer exceeds its destination table";return false;}
         bool accepted=false;
         const auto stage_and_publish=[&](auto output,auto input){
@@ -911,23 +1248,28 @@ private:
             for(std::size_t i=0;i<count;++i){const auto item=mapping(i);
                 const auto* to=range(target,item.destination,error);const auto* from=range(origin,item.source,error);
                 if(!to||!from || !inline_value(target,output,item.destination,error) || !source_owner.inline_value(origin,input,item.source,error))return;
-                if(marked[item.destination] || !written[item.source] || !shape_compatible(to->shape, from->shape)){
+                const auto* borrowed=item.source<source_record.borrowed_values.size()
+                    ? source_record.borrowed_values[item.source] : nullptr;
+                if(marked[item.destination] || (!borrowed && !written[item.source]) || !shape_compatible(to->shape, from->shape)){
                     error="typed job transfer requires unique destinations and initialized matching shapes";return;
                 }
                 marked[item.destination]=1;const auto words_count=shapes_->layouts()[from->shape].words;
+                const auto source_words=borrowed
+                    ? std::span<const std::uint64_t>(borrowed,words_count)
+                    : input.subspan(from->offset,words_count);
                 // A return/argument boundary is a GC root publication point.
                 // Do not treat a copied reference word as ownership proof:
                 // validate every edge while the source frame is still live,
                 // before the child can be retired or collection can run.
                 if(shapes_->layouts()[from->shape].contains_references &&
                     !walk_component_value(*shapes_,from->shape,
-                        input.subspan(from->offset,words_count),{},true,source_owner.traversal_,
+                        source_words,{},true,source_owner.traversal_,
                         [&](std::uint32_t shape,IRTypeKind kind,std::uint64_t payload){
                             return source_owner.references_->validate(
                                 source_owner.references_->context.get(),*shapes_,shape,
                                 source_owner.reference(kind,payload),error);
                         },error)) return;
-                std::copy_n(input.begin()+from->offset,words_count,output.begin()+target.storage().component_words+to->offset);
+                std::copy_n(source_words.begin(),words_count,output.begin()+target.storage().component_words+to->offset);
             }
             // All source words were staged before any visible destination changes.
             for(std::size_t i=0;i<count;++i){const auto item=mapping(i);
@@ -967,6 +1309,7 @@ private:
                     {const_cast<unsigned char*>(source_flags)+source_dimensions.values,source_dimensions.values},
                     input_words.subspan(2*source_dimensions.component_words+source_dimensions.flag_words,source_dimensions.traversal_words),{},
                     input_words.subspan(source_dimensions.binding_offset,source_dimensions.binding_words));
+                input.borrowed_values_=source_record.borrowed_values;
                 const auto words=input.read(source_value,error);
                 if(words.empty() && !error.empty())return;
                 accepted=output.publish(destination_value,words,error);
@@ -982,8 +1325,12 @@ private:
     // retaining the defensive initialization, owner, shape, and shared-cell
     // checks needed to keep a corrupt artifact from becoming executable.
     bool transfer_admitted_arguments(const Handle& destination,const Handle& source,
-        const ComponentCallSite& site,const ComponentCallTarget& target,std::string& error){
+        const ComponentCallSite& site,const ComponentCallTarget& target,std::string& error,
+        bool authenticated=false,
+        const CheckedComponentProgram::NativeCallPlan* admitted_plan=nullptr,
+        bool allow_borrow=false){
         error.clear();
+        const auto preflight_start = cost_profile_ ? cost_profile_->diagnostic_clock() : 0;
         if(!valid(destination,error)||!valid(source,error) || destination.slot_!=frames_.size()-1 ||
             source.slot_+1!=destination.slot_ || frames_[destination.slot_].phase!=Phase::Running)
             return false;
@@ -993,48 +1340,557 @@ private:
             error="admitted argument transfer has a foreign call layout";
             return false;
         }
-        std::vector<bool> covered(site.arguments_.size(),false);
-        for(const auto parameter:target.parameters_){
-            if(parameter.argument>=site.arguments_.size()){
-                error="admitted argument transfer names an absent value";
+        // enter_admitted_call has already authenticated the frozen parameter
+        // coverage. Avoid allocating a temporary coverage bitmap on that hot
+        // native-call path; ordinary dynamic calls retain the full proof.
+        if (!authenticated) {
+            std::vector<bool> covered(site.arguments_.size(),false);
+            for(const auto parameter:target.parameters_){
+                if(parameter.argument>=site.arguments_.size()){
+                    error="admitted argument transfer names an absent value";
+                    return false;
+                }
+                covered[parameter.argument]=true;
+            }
+            if(std::any_of(covered.begin(),covered.end(),[](bool value){return !value;})){
+                error="admitted argument transfer omits a call argument";
                 return false;
             }
-            covered[parameter.argument]=true;
         }
-        if(std::any_of(covered.begin(),covered.end(),[](bool value){return !value;})){
-            error="admitted argument transfer omits a call argument";
-            return false;
+        if (cost_profile_ && preflight_start) {
+            const auto preflight_end = cost_profile_->diagnostic_clock();
+            cost_profile_->record_native_parameter_preflight_cpu(
+                preflight_end >= preflight_start ? preflight_end - preflight_start : 0);
         }
-        std::vector<std::pair<std::uint32_t,std::uint32_t>> reference_arguments;
-        for(const auto parameter:target.parameters_){
-            if(parameter.destination>=to_layout.ranges().values.size()){
-                error="admitted argument transfer names an absent value";return false;
-            }
-            const auto source_value=site.arguments_[parameter.argument];
-            if(source_value>=from_layout.ranges().values.size()){
-                error="admitted argument transfer names an absent value";return false;
-            }
-            bool source_initialized=false,destination_initialized=false;
-            source.storage_->with_words(source.memory_,[&](auto words){
-                const auto* flags=reinterpret_cast<const unsigned char*>(words.data()+2*from_layout.storage().component_words);
-                source_initialized=flags[source_value]!=0;
+        // Measure only the authenticated preflight after all fail-closed
+        // admission checks above have passed. Invalid attempts return before
+        // this point and are not presented as successful-admission CPU.
+        const auto admission_start = cost_profile_ ? cost_profile_->diagnostic_clock() : 0;
+        // A NativeCallPlan is an immutable checked calling convention.  When
+        // the target frame is exactly the plan's frame and every move is a
+        // single-word, non-reference value in independently validated storage,
+        // the
+        // generic transfer would repeat the same shape/offset work on every
+        // activation.  Keep all initialization and bounds checks, but use
+        // the plan's authenticated offsets for this scalar-only subset.
+        const bool plan_frame_matches = admitted_plan && admitted_plan->target_plan &&
+            admitted_plan->caller_plan &&
+            frames_[source.slot_].layout.get() == admitted_plan->caller_plan->frame.get() &&
+            target.frame_.get() == admitted_plan->target_plan->frame.get();
+        const auto& source_record=frames_[source.slot_];
+        const bool source_has_borrowed_argument=std::any_of(target.parameters_.begin(),target.parameters_.end(),
+            [&](const auto& parameter){
+                return parameter.argument<site.arguments_.size() &&
+                    site.arguments_[parameter.argument]<source_record.borrowed_values.size() &&
+                    source_record.borrowed_values[site.arguments_[parameter.argument]]!=nullptr;
             });
-            destination.storage_->with_words(destination.memory_,[&](auto words){
-                const auto* flags=reinterpret_cast<const unsigned char*>(words.data()+2*to_layout.storage().component_words);
-                destination_initialized=flags[parameter.destination]!=0;
-            });
-            const auto& to=to_layout.ranges().values[parameter.destination];
-            const auto& from=from_layout.ranges().values[source_value];
-            if(!source_initialized || destination_initialized || to.shape==UINT32_MAX || from.shape==UINT32_MAX ||
-                !(shapes_->graph().structurally_equivalent(to.shape,from.shape) ||
-                  shapes_->graph().relocatable_equivalent(to.shape,from.shape))){
-                error="admitted argument transfer has an invalid initialized value";return false;
+        if (authenticated && allow_borrow && plan_frame_matches && admitted_plan->site.get() == &site &&
+            admitted_plan->borrowed_parameter_candidate &&
+            admitted_plan->parameter_moves.size() == target.parameters_.size() &&
+            destination.storage_ && source.storage_ &&
+            destination.storage_ == source.storage_ &&
+            destination.storage_->contains(destination.memory_) && source.storage_->contains(source.memory_)) {
+            auto& destination_record = frames_[destination.slot_];
+            const auto& source_record = frames_[source.slot_];
+            std::span<const std::uint64_t*> aliases;
+            try {
+                aliases = borrowed_value_workspace_.prepare(
+                    destination.slot_, to_layout.ranges().values.size());
+            } catch (const std::bad_alloc&) {
+                // Alias metadata allocation is only an optimization. Continue
+                // through the ordinary transactional copy on allocation
+                // failure.
             }
-            if(shapes_->layouts()[to.shape].contains_references)
-                reference_arguments.emplace_back(parameter.destination,source_value);
+            if (!aliases.empty()) {
+                bool valid_values = true;
+                destination.storage_->with_pair_words_admitted(
+                    destination.memory_, source.memory_, [&](auto output, auto input) {
+                        const auto* source_flags = reinterpret_cast<const unsigned char*>(
+                            input.data() + 2 * from_layout.storage().component_words);
+                        const auto* destination_flags = reinterpret_cast<const unsigned char*>(
+                            output.data() + 2 * to_layout.storage().component_words);
+                        for (const auto& move : admitted_plan->parameter_moves) {
+                            if (move.source_value >= from_layout.ranges().values.size() ||
+                                move.destination >= to_layout.ranges().values.size() ||
+                                move.source_offset > from_layout.storage().component_words ||
+                                move.words > from_layout.storage().component_words - move.source_offset ||
+                                move.destination_offset > to_layout.storage().component_words ||
+                                move.words > to_layout.storage().component_words - move.destination_offset ||
+                                destination_flags[move.destination] != 0) {
+                                valid_values = false;
+                                return;
+                            }
+                            const auto* source_words = move.source_value < source_record.borrowed_values.size()
+                                ? source_record.borrowed_values[move.source_value] : nullptr;
+                            if (!source_words && source_flags[move.source_value] == 0) {
+                                valid_values = false;
+                                return;
+                            }
+                            if (!source_words) source_words = input.data() + move.source_offset;
+                            std::string validation_error;
+                            bool value_valid = true;
+                            if (!move.reference_leaves.empty()) {
+                                if (cost_profile_)
+                                    cost_profile_->record_native_parameter_borrowed_leaf_map_value();
+                                // The exact plan already flattened immutable
+                                // record/scalar shape structure. Reuse that
+                                // map instead of walking the type graph on
+                                // every borrowed call. Offsets are rebased
+                                // because source_words may itself be borrowed
+                                // from an ancestor frame.
+                                for (const auto& leaf : move.reference_leaves) {
+                                    if (leaf.source_offset < move.source_offset ||
+                                        leaf.source_offset - move.source_offset >= move.words ||
+                                        leaf.source_shape >= shapes_->graph().nodes().size()) {
+                                        validation_error = "borrowed reference leaf is outside its admitted parameter";
+                                        value_valid = false;
+                                        break;
+                                    }
+                                    const auto payload = source_words[leaf.source_offset - move.source_offset];
+                                    if (leaf.reference) {
+                                        if (cost_profile_)
+                                            cost_profile_->record_native_parameter_reference_validation();
+                                        if (!this->references_->validate(this->references_->context.get(),
+                                            *shapes_, leaf.source_shape, this->reference(leaf.kind, payload),
+                                            validation_error)) {
+                                            value_valid = false;
+                                            break;
+                                        }
+                                    } else if (leaf.kind == IR_TYPE_I1 && payload > 1) {
+                                        validation_error = "component Bool payload is invalid";
+                                        value_valid = false;
+                                        break;
+                                    }
+                                }
+                            } else {
+                                value_valid = walk_component_value(*shapes_, move.source_shape,
+                                    std::span<const std::uint64_t>(source_words, move.words), {}, true,
+                                    this->traversal_, [&](std::uint32_t shape, IRTypeKind kind,
+                                        std::uint64_t payload) {
+                                        if (cost_profile_)
+                                            cost_profile_->record_native_parameter_reference_validation();
+                                        return this->references_->validate(this->references_->context.get(),
+                                            *shapes_, shape, this->reference(kind, payload), validation_error);
+                                    }, validation_error);
+                            }
+                            if (!value_valid) {
+                                valid_values = false;
+                                return;
+                            }
+                            aliases[move.destination] = source_words;
+                        }
+                    });
+                if (valid_values) {
+                    destination_record.borrowed_values = aliases;
+                    if (cost_profile_)
+                        cost_profile_->record_native_parameter_borrowed_slots(
+                            admitted_plan->parameter_moves.size());
+                    return true;
+                }
+                error.clear();
+            }
+            borrowed_value_workspace_.release(destination.slot_);
+            destination_record.borrowed_values = {};
         }
-        for(const auto [destination_value,source_value]:reference_arguments)
-            if(!publish_return_value(destination,source,destination_value,source_value,error)) return false;
+        const bool direct_scalar_plan = authenticated && !source_has_borrowed_argument && plan_frame_matches &&
+            admitted_plan->parameter_moves.size() == target.parameters_.size() &&
+            admitted_plan->direct_scalar_transfer_candidate;
+        bool direct_scalar_transfer = direct_scalar_plan &&
+            destination.storage_ && source.storage_ &&
+            destination.storage_->contains(destination.memory_) &&
+            source.storage_->contains(source.memory_);
+        std::uint32_t direct_reject_reason = 0;
+        if (authenticated && !direct_scalar_transfer && cost_profile_) {
+            // Keep this classification diagnostic-only. The checked transfer
+            // below remains the sole fallback and still performs every shape,
+            // root, binding, and ownership validation.
+            std::uint32_t reason = 1; // missing or mismatched authenticated plan/frame
+            if (direct_scalar_plan) {
+                reason = !destination.storage_ ? 12 : !source.storage_ ? 13 : 7;
+            } else if (!admitted_plan || !admitted_plan->target_plan || !admitted_plan->caller_plan) {
+                reason = 8; // authenticated plan is incomplete
+            } else {
+                const bool caller_frame_matches =
+                    frames_[source.slot_].layout.get() == admitted_plan->caller_plan->frame.get();
+                const bool target_frame_matches =
+                    target.frame_.get() == admitted_plan->target_plan->frame.get();
+                if (!caller_frame_matches && !target_frame_matches) reason = 11;
+                else if (!caller_frame_matches) reason = 9;
+                else if (!target_frame_matches) reason = 10;
+            }
+            if (plan_frame_matches) {
+                reason = admitted_plan->parameter_moves.size() != target.parameters_.size() ? 2 : 3;
+                if (admitted_plan->parameter_moves.size() == target.parameters_.size()) {
+                    if (!destination.storage_) reason = 12;
+                    else if (!source.storage_) reason = 13;
+                    else if (!destination.storage_->contains(destination.memory_)) reason = 14;
+                    else if (!source.storage_->contains(source.memory_)) reason = 15;
+                }
+                if (admitted_plan->parameter_moves.size() == target.parameters_.size() &&
+                    destination.storage_ && source.storage_ &&
+                    destination.storage_->contains(destination.memory_) &&
+                    source.storage_->contains(source.memory_)) {
+                    reason = 4; // move shape/layout/binding/reference certificate
+                    for (const auto& move : admitted_plan->parameter_moves) {
+                        const auto source_shape = move.source_value < from_layout.ranges().values.size()
+                            ? from_layout.ranges().values[move.source_value].shape : UINT32_MAX;
+                        const auto destination_shape = move.destination < to_layout.ranges().values.size()
+                            ? to_layout.ranges().values[move.destination].shape : UINT32_MAX;
+                        if (move.source_binding != UINT32_MAX || move.destination_binding != UINT32_MAX) {
+                            reason = 5; // canonical binding/cell transfer
+                            break;
+                        }
+                        const bool unavailable_shape =
+                            move.source_value >= from_layout.ranges().values.size() ||
+                            move.destination >= to_layout.ranges().values.size() ||
+                            source_shape == UINT32_MAX || destination_shape == UINT32_MAX ||
+                            source_shape >= shapes_->layouts().size() || destination_shape >= shapes_->layouts().size();
+                        const bool reference_shape = !unavailable_shape &&
+                            (shapes_->layouts()[source_shape].contains_references ||
+                             shapes_->layouts()[destination_shape].contains_references);
+                        if (reference_shape || unavailable_shape) {
+                            // Keep reference-bearing and absent-shape causes
+                            // distinct: the former is handled by the
+                            // transactional owner-copy fast path, while the
+                            // latter requires checked fallback.
+                            reason = reference_shape ? 16 : 17;
+                            break;
+                        }
+                        if (move.words != 1 ||
+                            move.source_offset != from_layout.ranges().values[move.source_value].offset ||
+                            move.destination_offset != to_layout.ranges().values[move.destination].offset) {
+                            reason = 4;
+                            break;
+                        }
+                    }
+                }
+            }
+            direct_reject_reason = reason;
+        }
+        if (cost_profile_ && admission_start) {
+            const auto admission_end = cost_profile_->diagnostic_clock();
+            cost_profile_->record_native_parameter_admission_cpu(
+                admission_end >= admission_start ? admission_end - admission_start : 0);
+        }
+        if (direct_scalar_transfer) {
+            bool valid_values=true;
+            const auto validate_and_copy = [&](auto output, auto input) {
+                auto* destination_flags=reinterpret_cast<unsigned char*>(
+                    output.data()+2*to_layout.storage().component_words);
+                const auto* source_flags=reinterpret_cast<const unsigned char*>(
+                    input.data()+2*from_layout.storage().component_words);
+                for (const auto& move : admitted_plan->parameter_moves) {
+                    if (move.source_value >= from_layout.ranges().values.size() ||
+                        move.destination >= to_layout.ranges().values.size() ||
+                        source_flags[move.source_value] == 0 ||
+                        destination_flags[move.destination] != 0) {
+                        valid_values=false; return;
+                    }
+                }
+                for (const auto& move : admitted_plan->parameter_moves) {
+                    std::copy_n(input.begin()+move.source_offset,1,
+                        output.begin()+move.destination_offset);
+                    destination_flags[move.destination]=1;
+                }
+            };
+            if (destination.storage_ == source.storage_) {
+                    destination.storage_->with_pair_words_admitted(destination.memory_,source.memory_,validate_and_copy);
+            } else {
+                destination.storage_->with_words(destination.memory_,[&](auto output) {
+                    source.storage_->with_words(source.memory_,[&](auto input) {
+                        validate_and_copy(output,input);
+                    });
+                });
+            }
+            if (valid_values) {
+                if (cost_profile_) cost_profile_->record_native_parameter_direct_copy();
+                return true;
+            }
+            direct_reject_reason = 7; // initialized-state/ownership flags rejected the copy
+        }
+        if (authenticated && cost_profile_ && direct_reject_reason)
+            cost_profile_->record_native_parameter_transfer_reject(direct_reject_reason);
+        // Reference-bearing admitted calls can use the existing transactional
+        // transfer owner. It validates every reference edge while the source
+        // frame is live, stages all words before publication, and updates the
+        // destination initialized map atomically. This is deliberately not a
+        // raw copy: it preserves the GC/root and ownership contract. If the
+        // authenticated map is incomplete or the stronger shape proof does
+        // not hold, retain the general validated fallback below.
+        const bool has_reference_argument = authenticated && !source_has_borrowed_argument && admitted_plan &&
+            admitted_plan->reference_transfer_candidate;
+        if (has_reference_argument) {
+            // ComponentCallSite and NativeCallPlan are immutable and
+            // generation-bound. Admission already proved the complete
+            // parameter order, argument indices, destinations, offsets,
+            // shapes, and binding absence before publishing the plan. Once
+            // both frame owners match, rechecking that immutable mapping on
+            // every call only repeats proof work; dynamic initialized bits,
+            // storage ownership, reference validation, and transactional
+            // publication remain below. A mismatch still falls through to
+            // the checked transfer owner.
+            const bool reference_plan_complete = authenticated &&
+                plan_frame_matches &&
+                admitted_plan->site.get() == &site &&
+                admitted_plan->parameter_moves.size() == target.parameters_.size();
+            if (reference_plan_complete) {
+                bool transferred=false;
+                std::uint64_t callback_initialized_cpu = 0;
+                std::uint64_t callback_validation_cpu = 0;
+                std::uint64_t callback_staging_cpu = 0;
+                std::uint64_t callback_publication_cpu = 0;
+                const auto validate_copy_and_publish_admitted=[&](auto output,auto input) {
+                        // Validate all source leaves before touching the
+                        // destination payload. The callee's initialized bits
+                        // remain clear until every validated range is copied.
+                        const auto copy_words=[](auto* destination,const auto* source,
+                            std::size_t words) noexcept {
+                            if (words != 0)
+                                std::memcpy(destination,source,words*sizeof(std::uint64_t));
+                        };
+                        auto* initialized=reinterpret_cast<unsigned char*>(
+                            output.data()+2*to_layout.storage().component_words);
+                        const auto* written=reinterpret_cast<const unsigned char*>(
+                            input.data()+2*from_layout.storage().component_words);
+                        bool references_valid = true;
+                        // First validate every dynamic initialized bit before
+                        // validating references or touching the destination.
+                        // Plan/frame identity above authenticates all slot,
+                        // shape, offset, and width bounds once at admission;
+                        // repeating those immutable checks on every call was
+                        // measurable work in the transfer loop. Only source
+                        // initialization varies between activations.
+                        const auto initialized_check_start = cost_profile_ ? cost_profile_->diagnostic_clock() : 0;
+                        for (const auto& move : admitted_plan->parameter_moves) {
+                            if (!written[move.source_value]) {
+                                references_valid=false;
+                                break;
+                            }
+                        }
+                        if (cost_profile_ && initialized_check_start) {
+                            const auto initialized_check_end = cost_profile_->diagnostic_clock();
+                            callback_initialized_cpu = initialized_check_end >= initialized_check_start
+                                ? initialized_check_end - initialized_check_start : 0;
+                            cost_profile_->record_native_parameter_initialized_check_cpu(
+                                callback_initialized_cpu);
+                        }
+                        if (references_valid && admitted_plan->reference_leaf_map_complete) {
+                            if (cost_profile_) {
+                                for (const auto& leaf : admitted_plan->reference_leaves) {
+                                    if (cost_profile_) {
+                                        cost_profile_->record_native_parameter_reference_leaf();
+                                        if (leaf.reference)
+                                            cost_profile_->record_native_parameter_reference_validation();
+                                    }
+                                }
+                            }
+                            const auto validation_start = cost_profile_ ? cost_profile_->diagnostic_clock() : 0;
+                            references_valid=this->references_->validate_authenticated_leaves(
+                                *shapes_,input,admitted_plan->reference_leaves,error);
+                            if (cost_profile_ && validation_start) {
+                                const auto validation_end = cost_profile_->diagnostic_clock();
+                                const auto validation_cpu = validation_end >= validation_start
+                                    ? validation_end - validation_start : 0;
+                                callback_validation_cpu += validation_cpu;
+                                cost_profile_->record_native_parameter_validation_cpu(validation_cpu);
+                            }
+                        } else if (references_valid) {
+                            // Dynamic-discriminator shapes keep the checked
+                            // per-value traversal and its original fallback.
+                            for (const auto& move : admitted_plan->parameter_moves) {
+                                const auto words_count=move.words;
+                                bool move_valid=false;
+                                const auto validation_start = cost_profile_ ? cost_profile_->diagnostic_clock() : 0;
+                                if (!move.reference_leaves.empty()) {
+                                    move_valid=true;
+                                    for (const auto& leaf : move.reference_leaves) {
+                                        if (cost_profile_) {
+                                            cost_profile_->record_native_parameter_reference_leaf();
+                                            if (leaf.reference)
+                                                cost_profile_->record_native_parameter_reference_validation();
+                                        }
+                                        const auto payload=input[leaf.source_offset];
+                                        if (leaf.reference && !this->references_->validate_authenticated_leaf(
+                                            leaf.kind,*shapes_,leaf.source_shape,
+                                            this->reference(leaf.kind,payload),error)) {
+                                            move_valid=false;
+                                            break;
+                                        }
+                                        if (!leaf.reference && leaf.kind==IR_TYPE_I1 && payload>1) {
+                                            error="component Bool payload is invalid";
+                                            move_valid=false;
+                                            break;
+                                        }
+                                    }
+                                } else {
+                                    move_valid=walk_component_value(*shapes_,move.source_shape,
+                                        input.subspan(move.source_offset,words_count),{},true,this->traversal_,
+                                        [&](std::uint32_t shape,IRTypeKind kind,std::uint64_t payload){
+                                            if (cost_profile_)
+                                                cost_profile_->record_native_parameter_reference_validation();
+                                            return this->references_->validate(
+                                                this->references_->context.get(),*shapes_,shape,
+                                                this->reference(kind,payload),error);
+                                        },error);
+                                }
+                                if (cost_profile_ && validation_start) {
+                                    const auto validation_end=cost_profile_->diagnostic_clock();
+                                    const auto validation_cpu = validation_end>=validation_start
+                                        ? validation_end-validation_start : 0;
+                                    callback_validation_cpu += validation_cpu;
+                                    cost_profile_->record_native_parameter_validation_cpu(validation_cpu);
+                                }
+                                if (!move_valid) {
+                                    references_valid=false;
+                                    break;
+                                }
+                            }
+                        }
+                        if(!references_valid)return;
+                        const auto staging_start = cost_profile_ ? cost_profile_->diagnostic_clock() : 0;
+                        for (const auto& move : admitted_plan->parameter_moves) {
+                            const auto words_count=move.words;
+                            if (cost_profile_)
+                                cost_profile_->record_native_parameter_copied_words(words_count);
+                            copy_words(output.data()+move.destination_offset,
+                                input.data()+move.source_offset,words_count);
+                        }
+                        if (cost_profile_ && staging_start) {
+                            const auto staging_end = cost_profile_->diagnostic_clock();
+                            callback_staging_cpu = staging_end >= staging_start
+                                ? staging_end - staging_start : 0;
+                            cost_profile_->record_native_parameter_staging_cpu(callback_staging_cpu);
+                        }
+                        // Initialized bits are the publication boundary seen
+                        // by root enumeration and value access. Publish none
+                        // until every validated payload range has been copied.
+                        const auto publication_start = cost_profile_ ? cost_profile_->diagnostic_clock() : 0;
+                        for (const auto& move : admitted_plan->parameter_moves) {
+                            initialized[move.destination]=1;
+                        }
+                        if (cost_profile_ && publication_start) {
+                            const auto publication_end = cost_profile_->diagnostic_clock();
+                            callback_publication_cpu = publication_end >= publication_start
+                                ? publication_end - publication_start : 0;
+                            cost_profile_->record_native_parameter_publication_cpu(callback_publication_cpu);
+                        }
+                        transferred=true;
+                };
+                std::uint64_t callback_cpu = 0;
+                const auto timed_stage_and_publish = [&](auto output, auto input) {
+                    const auto callback_start = cost_profile_ ? cost_profile_->diagnostic_clock() : 0;
+                    validate_copy_and_publish_admitted(output, input);
+                    if (cost_profile_ && callback_start) {
+                        const auto callback_end = cost_profile_->diagnostic_clock();
+                        callback_cpu = callback_end >= callback_start ? callback_end - callback_start : 0;
+                        const auto attributed = callback_initialized_cpu + callback_validation_cpu +
+                            callback_staging_cpu + callback_publication_cpu;
+                        cost_profile_->record_native_parameter_owner_setup_cpu(
+                            callback_cpu >= attributed ? callback_cpu - attributed : 0);
+                    }
+                };
+                const auto storage_start = cost_profile_ ? cost_profile_->diagnostic_clock() : 0;
+                if (destination.storage_ == source.storage_)
+                    destination.storage_->with_pair_words_admitted(destination.memory_,source.memory_,timed_stage_and_publish);
+                else
+                    destination.storage_->with_words(destination.memory_,[&](auto output) {
+                        source.storage_->with_words(source.memory_,[&](auto input) {
+                            timed_stage_and_publish(output,input);
+                        });
+                    });
+                if (cost_profile_ && storage_start) {
+                    const auto storage_end = cost_profile_->diagnostic_clock();
+                    const auto storage_cpu = storage_end >= storage_start ? storage_end - storage_start : 0;
+                    cost_profile_->record_native_parameter_storage_boundary_cpu(
+                        storage_cpu >= callback_cpu ? storage_cpu - callback_cpu : 0);
+                }
+                if (transferred) {
+                    if (cost_profile_) cost_profile_->record_native_parameter_owner_copy();
+                    return true;
+                }
+                error.clear();
+                const bool complete_mapping = std::all_of(target.parameters_.begin(),
+                    target.parameters_.end(), [&](const auto& parameter) {
+                        return parameter.argument < site.arguments_.size();
+                    });
+                if (complete_mapping) {
+                    std::string staged_error;
+                    const auto fallback_start = cost_profile_ ? cost_profile_->diagnostic_clock() : 0;
+                    const auto transferred = transfer_impl(destination, *this, source,
+                        target.parameters_.size(), [&](auto index) {
+                            const auto parameter = target.parameters_[index];
+                            return ComponentTransfer{parameter.destination, site.arguments_[parameter.argument]};
+                        }, staged_error);
+                    if (cost_profile_ && fallback_start) {
+                        const auto fallback_end = cost_profile_->diagnostic_clock();
+                        cost_profile_->record_native_parameter_checked_fallback_cpu(
+                            fallback_end >= fallback_start ? fallback_end - fallback_start : 0);
+                    }
+                    if (transferred) {
+                        if (cost_profile_) cost_profile_->record_native_parameter_owner_copy();
+                        return true;
+                    }
+                }
+            }
+        }
+        // Validate every argument before publishing any reference.  A second
+        // read-only pass below preserves that atomicity without allocating a
+        // temporary vector for the common scalar-only native call.
+        const auto fallback_start = cost_profile_ ? cost_profile_->diagnostic_clock() : 0;
+        const auto record_fallback_cpu = [&]() {
+            if (cost_profile_ && fallback_start) {
+                const auto fallback_end = cost_profile_->diagnostic_clock();
+                cost_profile_->record_native_parameter_checked_fallback_cpu(
+                    fallback_end >= fallback_start ? fallback_end - fallback_start : 0);
+            }
+        };
+        std::size_t reference_argument_count=0;
+        bool arguments_valid=true;
+        source.storage_->with_words(source.memory_,[&](auto input_words){
+            destination.storage_->with_words(destination.memory_,[&](auto output_words){
+                const auto* source_flags=reinterpret_cast<const unsigned char*>(
+                    input_words.data()+2*from_layout.storage().component_words);
+                const auto* destination_flags=reinterpret_cast<const unsigned char*>(
+                    output_words.data()+2*to_layout.storage().component_words);
+                for(const auto parameter:target.parameters_){
+                    if(parameter.destination>=to_layout.ranges().values.size() ||
+                       parameter.argument>=site.arguments_.size()){
+                        error="admitted argument transfer names an absent value";
+                        arguments_valid=false;return;
+                    }
+                    const auto source_value=site.arguments_[parameter.argument];
+                    if(source_value>=from_layout.ranges().values.size()){
+                        error="admitted argument transfer names an absent value";
+                        arguments_valid=false;return;
+                    }
+                    const auto& to=to_layout.ranges().values[parameter.destination];
+                    const auto& from=from_layout.ranges().values[source_value];
+                    const bool source_borrowed=source_value<source_record.borrowed_values.size() &&
+                        source_record.borrowed_values[source_value]!=nullptr;
+                    if((!source_borrowed && source_flags[source_value]==0) || destination_flags[parameter.destination]!=0 ||
+                       to.shape==UINT32_MAX || from.shape==UINT32_MAX ||
+                       !(shapes_->graph().structurally_equivalent(to.shape,from.shape) ||
+                         shapes_->graph().relocatable_equivalent(to.shape,from.shape))){
+                        error="admitted argument transfer has an invalid initialized value";
+                        arguments_valid=false;return;
+                    }
+                    if(shapes_->layouts()[to.shape].contains_references)
+                        ++reference_argument_count;
+                }
+            });
+        });
+        if(!arguments_valid){record_fallback_cpu();return false;}
+        if(reference_argument_count!=0){
+            for(const auto parameter:target.parameters_){
+                const auto source_value=site.arguments_[parameter.argument];
+                const auto& to=to_layout.ranges().values[parameter.destination];
+                if(shapes_->layouts()[to.shape].contains_references &&
+                   !publish_return_value(destination,source,parameter.destination,source_value,error)){
+                    record_fallback_cpu();
+                    return false;
+                }
+            }
+        }
         bool accepted=false;
         const auto transfer=[&](auto output,auto input){
             auto* initialized=reinterpret_cast<unsigned char*>(output.data()+2*to_layout.storage().component_words);
@@ -1044,18 +1900,24 @@ private:
                     error="admitted argument transfer names an absent value";return;
                 }
                 const auto source_value=site.arguments_[parameter.argument];
-                const auto contains_references = source_value<from_layout.ranges().values.size() &&
-                    shapes_->layouts()[from_layout.ranges().values[source_value].shape].contains_references;
-                if(source_value>=from_layout.ranges().values.size() ||
-                    !inline_value(to_layout,output,parameter.destination,error) ||
-                    !inline_value(from_layout,input,source_value,error) ||
-                    !source_initialized[source_value] || (initialized[parameter.destination] && !contains_references)){
-                    error="admitted argument transfer has an invalid initialized value";return;
+                if(source_value>=from_layout.ranges().values.size()){
+                    error="admitted argument transfer names an absent value";return;
                 }
                 const auto& to=to_layout.ranges().values[parameter.destination];
                 const auto& from=from_layout.ranges().values[source_value];
                 if(to.shape==UINT32_MAX || from.shape==UINT32_MAX ||
-                    !(shapes_->graph().structurally_equivalent(to.shape,from.shape) ||
+                    to.shape>=shapes_->layouts().size() || from.shape>=shapes_->layouts().size()){
+                    error="admitted argument transfer has an absent shape";return;
+                }
+                const auto contains_references=shapes_->layouts()[from.shape].contains_references;
+                const auto* borrowed=source_value<source_record.borrowed_values.size()
+                    ? source_record.borrowed_values[source_value] : nullptr;
+                if(!inline_value(to_layout,output,parameter.destination,error) ||
+                    !inline_value(from_layout,input,source_value,error) ||
+                    (!borrowed && !source_initialized[source_value]) || (initialized[parameter.destination] && !contains_references)){
+                    error="admitted argument transfer has an invalid initialized value";return;
+                }
+                if(!(shapes_->graph().structurally_equivalent(to.shape,from.shape) ||
                       shapes_->graph().relocatable_equivalent(to.shape,from.shape))){
                     error="admitted argument transfer differs from its frozen shape";return;
                 }
@@ -1064,7 +1926,8 @@ private:
                 // The frozen call site and canonical shape certificate make
                 // this an internal word transfer; ownership was established
                 // when the value entered the managed domain.
-                std::copy_n(input.begin()+from.offset,words,output.begin()+to.offset);
+                const auto* source_words=borrowed ? borrowed : input.data()+from.offset;
+                if(words)std::memmove(output.data()+to.offset,source_words,words*sizeof(std::uint64_t));
             }
             for(const auto parameter:target.parameters_){
                 initialized[parameter.destination]=1;
@@ -1075,6 +1938,9 @@ private:
             destination.storage_->with_pair_words(destination.memory_,source.memory_,transfer);
         else
             destination.storage_->with_words(destination.memory_,[&](auto output){source.storage_->with_words(source.memory_,[&](auto input){transfer(output,input);});});
+        if (accepted && cost_profile_)
+            cost_profile_->record_native_parameter_validated_copy();
+        record_fallback_cpu();
         return accepted;
     }
 public:
@@ -1099,14 +1965,22 @@ public:
     }
 private:
     bool install_captures_impl(const Handle& child,const CheckedComponentProgram& program,
-        std::uint32_t selected_function,VjValue closure,std::string& error){
+        std::uint32_t selected_function,VjValue closure,std::string& error,
+        std::shared_ptr<const CheckedComponentProgram::FunctionPlan> pinned_plan={}){
         if(!closure.payload)return true;
-        if(!program.ensure_function_plan(selected_function,error))return false;
-        if(!busy_ || !valid(child,error) || !environment_owner_ || selected_function>=program.functions().size() ||
-            frames_[child.slot_].layout.get()!=program.functions()[selected_function].executable->frame.get()){
+        if(!busy_ || !valid(child,error) || !environment_owner_ || selected_function>=program.functions().size()){
             error="capture installation requires its private exact child owner";return false;
         }
-        const auto& selected_layout=*program.functions()[selected_function].executable;
+        const auto& execution=frames_[child.slot_].execution;
+        if(execution && (execution->program!=&program || execution->function!=selected_function)){
+            error="capture installation differs from its bound child";return false;
+        }
+        const auto selected_plan=execution ? execution->plan :
+            (pinned_plan ? std::move(pinned_plan) : program.function_plan(selected_function,error));
+        if(!selected_plan || !selected_plan->target || frames_[child.slot_].layout.get()!=selected_plan->frame.get()){
+            if(error.empty())error="capture installation requires its private exact child plan";return false;
+        }
+        const auto& selected_layout=*selected_plan;
         const auto& target=selected_layout.target;
         const bool installed=environment_owner_->borrow_closure(closure,[&](const auto& plan,const auto& captures,auto& detail){
             if(plan.target!=selected_function || plan.signature!=target->signature_){detail="closure capture plan differs from selected child";return false;}
@@ -1137,12 +2011,19 @@ private:
         const ComponentEnvironmentStore::PreparedClosure& prepared,
         std::string& error) {
         if (!busy_ || !valid(child,error) || !environment_owner_ ||
-            selected_function >= program.functions().size() ||
-            frames_[child.slot_].layout.get() != program.functions()[selected_function].executable->frame.get()) {
+            selected_function >= program.functions().size()) {
             error = "prepared capture installation requires its private exact child owner";
             return false;
         }
-        const auto& selected_layout = *program.functions()[selected_function].executable;
+        const auto& execution=frames_[child.slot_].execution;
+        if(execution && (execution->program!=&program || execution->function!=selected_function)){
+            error="prepared capture installation differs from its bound child";return false;
+        }
+        const auto selected_plan=execution ? execution->plan : program.function_plan(selected_function,error);
+        if(!selected_plan || !selected_plan->target || frames_[child.slot_].layout.get()!=selected_plan->frame.get()){
+            if(error.empty())error="prepared capture installation requires its private exact child plan";return false;
+        }
+        const auto& selected_layout = *selected_plan;
         const auto& target = selected_layout.target;
         if (prepared.target != selected_function || prepared.signature != target->signature_) {
             error = "prepared closure capture plan differs from selected child";
@@ -1192,6 +2073,7 @@ private:
     struct Invocation {
         std::shared_ptr<const ComponentCallSite> site;
         std::shared_ptr<const ComponentCallTarget> target;
+        std::shared_ptr<const CheckedComponentProgram::FunctionPlan> plan;
         std::uint32_t function;
         VjValue closure{};
         VjValue callable{};
@@ -1207,7 +2089,9 @@ private:
         const auto& record=frames_[caller.slot_];
         if(caller.slot_+1!=frames_.size() || record.phase!=Phase::Running || !record.execution || record.execution->returned ||
             !record.execution->pending || record.execution->pending->action!=Action::IndirectCall){error="indirect entry requires its pending deepest caller";return {};}
-        const auto& cursor=*record.execution;const auto& function=*cursor.program->functions()[cursor.function].executable;
+        const auto& cursor=*record.execution;
+        if(!cursor.plan){error="indirect selection has no pinned caller plan";return {};}
+        const auto& function=*cursor.plan;
         if(cursor.instruction>=function.indirect_indices.size() || function.indirect_indices[cursor.instruction]==SIZE_MAX){error="indirect entry has no frozen site";return {};}
         const auto& admitted=cursor.program->indirect_sites()[function.indirect_indices[cursor.instruction]];site=admitted.site;
         const auto* at=range(*record.layout,admitted.function_value,error);if(!at)return {};
@@ -1235,7 +2119,7 @@ private:
             const auto native=ComponentNativeCallable::lookup(*program_owner_,*payload,error);
             if(!native)return {};
             if(native->signature!=site->signature_){error="native callable differs from frozen indirect caller signature";return {};}
-            return Invocation{std::move(site),{},UINT32_MAX,{},callable,true};
+            return Invocation{std::move(site),{}, {},UINT32_MAX,{},callable,true};
         }else{
             if(*payload>=cursor.program->functions().size() || cursor.program->functions()[*payload].closure_code){error="plain callable has no valid uncaptured body";return {};}
             if (cursor.program->linked_program()) {
@@ -1248,20 +2132,37 @@ private:
             }
             selected=static_cast<std::uint32_t>(*payload);
         }
-        if (!cursor.program->ensure_function_plan(*selected,error)) return {};
-        target=cursor.program->functions()[*selected].executable->target;
-        return Invocation{std::move(site),std::move(target),*selected,closure,callable,false};
+        std::shared_ptr<const CheckedComponentProgram::FunctionPlan> plan;
+        if(environment_candidate_map_)
+            plan=environment_candidate_map_->function_plan(*cursor.program,*selected);
+        else {
+            if (!cursor.program->ensure_function_plan(*selected,error)) return {};
+            plan=cursor.program->function_plan(*selected,error);
+        }
+        if (!plan) return {};
+        target=plan->target;
+        return Invocation{std::move(site),std::move(target),std::move(plan),*selected,closure,callable,false};
     }
     std::optional<Handle> enter_call_impl(const Handle& caller,std::shared_ptr<const ComponentCallSite> site,std::string& error,
-        std::shared_ptr<const ComponentCallTarget> selected={},std::optional<std::uint32_t> indirect_target={},VjValue closure={},bool admitted_static=false,bool overflow=false){
+        std::shared_ptr<const ComponentCallTarget> selected={},std::optional<std::uint32_t> indirect_target={},VjValue closure={},bool admitted_static=false,bool overflow=false,
+        std::shared_ptr<const CheckedComponentProgram::FunctionPlan> preauthenticated_plan={},
+        const CheckedComponentProgram::NativeCallPlan* native_call_plan=nullptr){
         error.clear();if(!enter(error)||!valid(caller,error))return {};Busy guard(busy_);
         auto target=selected?selected:(site?site->target_:nullptr);
-        const bool signature_matches = site && target && site->signature_ && target->signature_ &&
-            site->signature_ <= shapes_->graph().nodes().size() && target->signature_ <= shapes_->graph().nodes().size() &&
-            shapes_->graph().structurally_equivalent(site->signature_-1, target->signature_-1);
+        // An admitted native call already carries the immutable signature
+        // proof from the checked call plan.  Repeating structural graph
+        // equivalence here was the dominant avoidable cost in nativeCall.
+        // Keep the dynamic owner check below; only the expensive graph walk
+        // is elided for the authenticated path.
+        const bool signature_matches = admitted_static ? true :
+            (site && target && site->signature_ && target->signature_ &&
+             site->signature_ <= shapes_->graph().nodes().size() && target->signature_ <= shapes_->graph().nodes().size() &&
+             shapes_->graph().structurally_equivalent(site->signature_-1, target->signature_-1));
+        const bool target_owner_matches = target && target->frame_ &&
+            target->frame_->owner().get()==shapes_.get();
         const bool invalid_deepest = caller.slot_+1!=frames_.size() || frames_[caller.slot_].phase!=Phase::Running ||
             frames_[caller.slot_].sequence==UINT64_MAX || !site || !target || target->asynchronous_ ||
-            (!admitted_static && (site->caller_.get()!=frames_[caller.slot_].layout.get() || target->frame_->owner().get()!=shapes_.get() ||
+            !target_owner_matches || (!admitted_static && (site->caller_.get()!=frames_[caller.slot_].layout.get() ||
             !signature_matches || (!indirect_target && site->target_ && site->target_.get()!=target.get())));
         if(invalid_deepest){
             error="call requires a running deepest caller and its admitted synchronous target";
@@ -1269,22 +2170,33 @@ private:
                 error += " [caller=" + std::to_string(site->caller_.get()==frames_[caller.slot_].layout.get()) +
                     ",owner=" + std::to_string(target->frame_->owner().get()==shapes_.get()) +
                     ",sig=" + std::to_string(signature_matches) +
-                    ",target=" + std::to_string(!site->target_ || site->target_.get()==target.get()) + "]";
+                    ",target=" + std::to_string(!site->target_ || site->target_.get()==target.get()) +
+                    ",deepest=" + std::to_string(caller.slot_ + 1 == frames_.size()) +
+                    ",phase=" + std::to_string(static_cast<unsigned>(frames_[caller.slot_].phase)) +
+                    ",incoming=" + std::to_string(frames_[caller.slot_].incoming.has_value()) +
+                    ",execution=" + std::to_string(frames_[caller.slot_].execution.has_value()) +
+                    ",sequence_max=" + std::to_string(frames_[caller.slot_].sequence == UINT64_MAX) +
+                    ",async=" + std::to_string(target->asynchronous()) + "]";
             }
             return {};
         }
         std::optional<Execution> execution;
         if(const auto& cursor=frames_[caller.slot_].execution){
-            const auto& function=*cursor->program->functions()[cursor->function].executable;
+            if(!cursor->plan){error="call has no pinned caller plan";return {};}
+            const auto& function=*cursor->plan;
             if(indirect_target){
+                const auto target_plan=environment_candidate_map_
+                    ? environment_candidate_map_->function_plan(*cursor->program,*indirect_target)
+                    : cursor->program->function_plan(*indirect_target,error);
                 if(cursor->returned || !cursor->pending || cursor->pending->action!=Action::IndirectCall ||
                     cursor->instruction>=function.indirect_indices.size() || function.indirect_indices[cursor->instruction]==SIZE_MAX ||
                     *indirect_target>=cursor->program->functions().size() ||
                     cursor->program->indirect_sites()[function.indirect_indices[cursor->instruction]].site.get()!=site.get() ||
-                    cursor->program->functions()[*indirect_target].executable->target.get()!=target.get()){
+                    !target_plan || target_plan->target.get()!=target.get()){
                     error="indirect call differs from its pending admitted target";return {};
                 }
-                const auto target_body=cursor->program->executable_body(*indirect_target);
+                const auto target_body=environment_candidate_map_ && target_plan
+                    ? target_plan->body_owner : cursor->program->executable_body(*indirect_target);
                 if(!target_body){error="indirect call target has no executable body";return {};}
                 execution.emplace(Execution{cursor->program,*indirect_target,target_body->descriptor.entry_block});
             }else{
@@ -1292,34 +2204,217 @@ private:
                 cursor->pending->action!=Action::ManagedCall ||
                 cursor->instruction>=function.direct_indices.size() || function.direct_indices[cursor->instruction]==SIZE_MAX ||
                 function.direct_indices[cursor->instruction]>=cursor->program->direct_sites().size()){error="call is not the cursor's pending admitted direct call";return {};}
+            // The native caller already carries the immutable direct-site,
+            // caller-plan, caller-body, and target-body proof.  Reuse that
+            // exact generation-bound target when every identity matches;
+            // otherwise retain the ordinary catalog lookup below.  This
+            // removes repeated direct-site/target resolution from the hot
+            // admitted-call path without weakening the dynamic pending-call
+            // or frame-owner checks that follow.
+            bool authenticated_direct_plan = admitted_static && native_call_plan &&
+                native_call_plan->site.get()==site.get() &&
+                native_call_plan->caller==cursor->function &&
+                native_call_plan->instruction==cursor->instruction &&
+                native_call_plan->caller_plan.get()==cursor->plan.get() &&
+                native_call_plan->caller_body.get()==cursor->body_owner.get() &&
+                native_call_plan->target<cursor->program->functions().size() &&
+                native_call_plan->target_body &&
+                native_call_plan->target_plan &&
+                !cursor->program->functions()[native_call_plan->target].closure_code &&
+                native_call_plan->target_plan->target.get()==target.get() &&
+                cursor->program->is_current_function_plan(native_call_plan->target,native_call_plan->target_plan.get());
+            if (authenticated_direct_plan) {
+                const auto current_body=cursor->program->executable_body(native_call_plan->target);
+                authenticated_direct_plan = current_body &&
+                    current_body.get() == native_call_plan->target_body.get();
+            }
+            if (authenticated_direct_plan) {
+                const auto& authenticated_body=*native_call_plan->target_body;
+                if (authenticated_body.descriptor.asynchronous ||
+                    !cursor->program->is_current_function_plan(native_call_plan->target,native_call_plan->target_plan.get())) {
+                    error="authenticated direct call plan is stale";return {};
+                }
+                execution.emplace(Execution{cursor->program,native_call_plan->target,
+                    native_call_plan->target_body->descriptor.entry_block});
+            } else {
             const auto direct_index=function.direct_indices[cursor->instruction];
             const auto& admitted=cursor->program->direct_sites()[direct_index];
             const auto resolved_target=admitted.resolved_target;
+            const auto target_plan=environment_candidate_map_
+                ? environment_candidate_map_->function_plan(*cursor->program,resolved_target)
+                : cursor->program->function_plan(resolved_target,error);
             if(resolved_target==UINT32_MAX || resolved_target>=cursor->program->functions().size() ||
                 admitted.site.get()!=site.get() ||
-                cursor->program->functions()[resolved_target].executable->target.get()!=target.get() ||
+                !target_plan || target_plan->target.get()!=target.get() ||
                 cursor->program->functions()[resolved_target].closure_code){error="call target differs from its executable body";return {};}
-                const auto target_body=cursor->program->executable_body(resolved_target);
+                const auto target_body=environment_candidate_map_ && target_plan
+                    ? target_plan->body_owner : cursor->program->executable_body(resolved_target);
                 if(!target_body){error="direct call target has no executable body";return {};}
                 execution.emplace(Execution{cursor->program,resolved_target,target_body->descriptor.entry_block});
             }
+            }
         }
-        auto child=push_impl(target->frame_,error,overflow);
+        if (!execution) { error="call has no authenticated child execution"; return {}; }
+        const auto* plan_program = execution->program;
+        if (!plan_program) { error="call target has no owning program"; return {}; }
+        const auto generation_plan=environment_candidate_map_
+            ? environment_candidate_map_->function_plan(*plan_program,execution->function) : nullptr;
+        auto child_body = generation_plan ? generation_plan->body_owner : plan_program->executable_body(execution->function);
+        if (!child_body) { error="call target has no executable body"; return {}; }
+        const auto plan_matches_body = [&](const auto& plan, const auto& body) {
+            return plan && plan->frame && plan->body_owner && body &&
+                plan->body_owner.get() == body.get() &&
+                plan->frame->ranges().values.size() ==
+                    static_cast<std::size_t>(body->descriptor.value_count) + body->descriptor.local_count;
+        };
+        if (!generation_plan && target->frame_->ranges().values.size() !=
+            static_cast<std::size_t>(child_body->descriptor.value_count) + child_body->descriptor.local_count) {
+            plan_program->invalidate_function_plan_if_body_shape_mismatch(
+                execution->function,
+                static_cast<std::size_t>(child_body->descriptor.value_count) + child_body->descriptor.local_count);
+        }
+        // Read the plan through the synchronized snapshot API.  Direct reads
+        // of functions()[].executable can observe a plan replacement between
+        // body publication and call admission, which was the source of the
+        // non-convergent plan/body failure.  One retry is enough because each
+        // retry is tied to a new immutable body identity; repeated failure is
+        // reported with both identities instead of looping.
+        std::shared_ptr<const CheckedComponentProgram::FunctionPlan> admitted_plan =
+            std::move(preauthenticated_plan);
+        bool native_shape_proof = false;
+        if(generation_plan){
+            if(!plan_matches_body(generation_plan,child_body) || target.get()!=generation_plan->target.get()){
+                error="indirect candidate call differs from its pinned generation";return {};
+            }
+            admitted_plan=generation_plan;
+        } else if (admitted_static && admitted_plan) {
+            // NativeCallPlan is published from the same checked program and
+            // body generation that authenticated this call. Reuse that
+            // immutable proof, but retain the body/shape check at the frame
+            // boundary so a retired generation can only fall back.
+            const auto& caller_cursor = frames_[caller.slot_].execution;
+            const auto caller_body = caller_cursor && caller_cursor->body_owner
+                ? caller_cursor->body_owner
+                : (caller_cursor ? plan_program->executable_body(caller_cursor->function) : nullptr);
+            // This is intentionally stricter than target body/frame identity:
+            // two call sites may share a target while carrying different
+            // parameter maps.  Only the exact authenticated site, caller
+            // cursor and generation may skip the repeated immutable proof.
+            native_shape_proof = native_call_plan &&
+                native_call_plan->site.get() == site.get() &&
+                native_call_plan->target == execution->function &&
+                native_call_plan->target_plan.get() == admitted_plan.get() &&
+                native_call_plan->target_body.get() == child_body.get() &&
+                admitted_plan->body_owner.get() == child_body.get() &&
+                target->frame_.get() == admitted_plan->frame.get() &&
+                caller_cursor &&
+                native_call_plan->caller == caller_cursor->function &&
+                native_call_plan->instruction == caller_cursor->instruction &&
+                native_call_plan->caller_plan &&
+                caller_cursor->plan.get() == native_call_plan->caller_plan.get() &&
+                native_call_plan->caller_body.get() == caller_body.get();
+            if (!native_shape_proof && !plan_matches_body(admitted_plan, child_body)) {
+                error="admitted native call plan no longer matches its executable body";
+                return {};
+            }
+            // Keep the O(1) frame-size invariant below even for the fast path;
+            // malformed or stale package data must still fail closed.
+            if (target->frame_->ranges().values.size() !=
+                static_cast<std::size_t>(child_body->descriptor.value_count) + child_body->descriptor.local_count) {
+                error="admitted native call target frame/body shape mismatch";
+                return {};
+            }
+            if (native_shape_proof) {
+                child_body = admitted_plan->body_owner;
+            }
+        } else {
+            for (unsigned attempt = 0; attempt != 2; ++attempt) {
+                if (!plan_program->ensure_function_plan(execution->function, error)) return {};
+                admitted_plan = plan_program->function_plan(execution->function, error);
+                if (plan_matches_body(admitted_plan, child_body)) break;
+                child_body = plan_program->executable_body(execution->function);
+                if (!child_body || !plan_matches_body(admitted_plan, child_body)) {
+                    if (child_body)
+                        plan_program->invalidate_function_plan_if_body_shape_mismatch(
+                            execution->function,
+                    static_cast<std::size_t>(child_body->descriptor.value_count) + child_body->descriptor.local_count);
+                    if (attempt == 0) continue;
+                    error = "call target plan did not converge on its body shape (plan=" +
+                        std::to_string(admitted_plan && admitted_plan->frame ? admitted_plan->frame->ranges().values.size() : 0) +
+                        ", body=" + std::to_string(child_body ? child_body->descriptor.value_count : 0) +
+                        ", body_locals=" + std::to_string(child_body ? child_body->descriptor.local_count : 0) +
+                        ", plan_body_values=" + std::to_string(admitted_plan && admitted_plan->body_owner ? admitted_plan->body_owner->descriptor.value_count : 0) +
+                        ", plan_body_locals=" + std::to_string(admitted_plan && admitted_plan->body_owner ? admitted_plan->body_owner->descriptor.local_count : 0) +
+                        ", same_body=" + std::to_string(admitted_plan && admitted_plan->body_owner && child_body && admitted_plan->body_owner.get() == child_body.get()) +
+                        ", owner=" + std::to_string(admitted_plan && admitted_plan->body_owner ? 1 : 0) + ")";
+                    return {};
+                }
+            }
+        }
+        if (!native_shape_proof && !plan_matches_body(admitted_plan, child_body)) {
+            error = "call target plan/body snapshot is not admissible";
+            return {};
+        }
+        child_body = admitted_plan->body_owner;
+        if (!native_shape_proof && target->frame_->ranges().values.size() !=
+            static_cast<std::size_t>(child_body->descriptor.value_count) + child_body->descriptor.local_count) {
+            target = ComponentCallTarget::freeze(admitted_plan->frame, target->signature_,
+                target->parameters_, error);
+            if (!target) return {};
+        }
+        if (!native_shape_proof && target->frame_->ranges().values.size() !=
+            static_cast<std::size_t>(child_body->descriptor.value_count) + child_body->descriptor.local_count) {
+            error = "call target frame/body shape mismatch (function=" + std::to_string(execution->function) +
+                ", frame_values=" + std::to_string(target->frame_->ranges().values.size()) +
+                ", body_values=" + std::to_string(child_body->descriptor.value_count) + ")";
+            return {};
+        }
+        const auto frame_setup_start = cost_profile_ && admitted_static
+            ? cost_profile_->diagnostic_clock() : 0;
+        auto child=push_impl(target->frame_,error,overflow,false,admitted_static);
         if(!child && !overflow){
             const auto primary_error=error;
             error.clear();
-            child=push_impl(target->frame_,error,true,false);
+            child=push_impl(target->frame_,error,true,false,admitted_static);
             if(!child && error.empty()) error=primary_error;
         }
+        if (cost_profile_ && frame_setup_start) {
+            const auto frame_setup_end = cost_profile_->diagnostic_clock();
+            cost_profile_->record_native_call_frame_setup_cpu(
+                frame_setup_end >= frame_setup_start ? frame_setup_end - frame_setup_start : 0);
+        }
         if(!child)return {};
+        std::uint64_t publication_start = 0;
+        std::uint64_t capture_publication_start = 0;
         try {
-            if(!transfer_admitted_arguments(*child,caller,*site,*target,error)){retire(*child);return {};}
-            if(closure.payload && !install_captures_impl(*child,*execution->program,*indirect_target,closure,error)){retire(*child);return {};}
+            const auto transfer_start = cost_profile_ ? cost_profile_->diagnostic_clock() : 0;
+            const bool transferred = transfer_admitted_arguments(*child,caller,*site,*target,error,
+                admitted_static,native_call_plan,
+                admitted_static && native_call_plan && !indirect_target && closure.payload == 0);
+            if (cost_profile_ && transfer_start) {
+                const auto transfer_end = cost_profile_->diagnostic_clock();
+                cost_profile_->record_native_parameter_transfer_cpu(
+                    transfer_end >= transfer_start ? transfer_end - transfer_start : 0);
+            }
+            if(!transferred){retire(*child);return {};}
+            publication_start = cost_profile_ && admitted_static
+                ? cost_profile_->diagnostic_clock() : 0;
+            capture_publication_start = publication_start;
+            if(closure.payload && !install_captures_impl(*child,*execution->program,*indirect_target,closure,error,admitted_plan)){retire(*child);return {};}
+            if (cost_profile_ && capture_publication_start) {
+                const auto capture_publication_end = cost_profile_->diagnostic_clock();
+                cost_profile_->record_native_call_capture_publication_cpu(
+                    capture_publication_end >= capture_publication_start
+                        ? capture_publication_end - capture_publication_start : 0);
+            }
 
         }catch(...){retire(*child);throw;}
-        if(site->receiver_)caller.storage_->with_words(caller.memory_,[&](auto words){auto* flags=reinterpret_cast<unsigned char*>(words.data()+2*site->caller_->storage().component_words);flags[*site->receiver_]=0;});
+        const auto identity_publication_start = cost_profile_ && admitted_static
+            ? cost_profile_->diagnostic_clock() : 0;
         auto& parent=frames_[caller.slot_];const auto epoch=++parent.sequence;
-        if(execution)frames_.back().execution.emplace(std::move(*execution));
+        frames_.back().execution.emplace(std::move(*execution));
+        frames_.back().execution->plan = admitted_plan;
+        frames_.back().execution->body_owner = child_body;
         if (frames_.back().execution && frames_.back().execution->program->linked_program()) {
             auto& child_execution = *frames_.back().execution;
             child_execution.identity = child_execution.program->function_owner(
@@ -1329,7 +2424,29 @@ private:
                 retire(*child);return {};
             }
         }
+        if (cost_profile_ && identity_publication_start) {
+            const auto identity_publication_end = cost_profile_->diagnostic_clock();
+            cost_profile_->record_native_call_identity_publication_cpu(
+                identity_publication_end >= identity_publication_start
+                    ? identity_publication_end - identity_publication_start : 0);
+        }
+        const auto parent_publication_start = cost_profile_ && admitted_static
+            ? cost_profile_->diagnostic_clock() : 0;
+        if(site->receiver_)caller.storage_->with_words(caller.memory_,[&](auto words){auto* flags=reinterpret_cast<unsigned char*>(words.data()+2*site->caller_->storage().component_words);flags[*site->receiver_]=0;});
         frames_.back().incoming.emplace(Incoming{caller,std::move(site),std::move(target),epoch});parent.pending=epoch;parent.phase=Phase::Calling;
+        if (cost_profile_ && parent_publication_start) {
+            const auto parent_publication_end = cost_profile_->diagnostic_clock();
+            cost_profile_->record_native_call_parent_publication_cpu(
+                parent_publication_end >= parent_publication_start
+                    ? parent_publication_end - parent_publication_start : 0);
+        }
+        if (cost_profile_ && publication_start) {
+            const auto publication_end = cost_profile_->diagnostic_clock();
+            // This second timer covers transfer completion through
+            // Incoming/parent publication and remains diagnostic-only.
+            cost_profile_->record_native_call_publication_cpu(
+                publication_end >= publication_start ? publication_end - publication_start : 0);
+        }
         return child;
     }
 public:
@@ -1343,9 +2460,11 @@ public:
     std::optional<Handle> enter_admitted_call(const Handle& caller,
         std::shared_ptr<const ComponentCallSite> site,
         std::shared_ptr<const ComponentCallTarget> target,std::string& error,
-        std::optional<std::uint32_t> indirect_target={},VjValue closure={},bool overflow=false){
+        std::optional<std::uint32_t> indirect_target={},VjValue closure={},bool overflow=false,
+        std::shared_ptr<const CheckedComponentProgram::FunctionPlan> admitted_plan={},
+        const CheckedComponentProgram::NativeCallPlan* native_call_plan=nullptr){
         return enter_call_impl(caller,std::move(site),error,std::move(target),indirect_target,
-            std::move(closure),true,overflow);
+            std::move(closure),true,overflow,std::move(admitted_plan),native_call_plan);
     }
     // Publish an asynchronous child Task and keep the child frame in this
     // owner. This preserves the Task producer/completion contract while
@@ -1370,7 +2489,8 @@ public:
         }
         auto& parent=frames_[caller.slot_];
         auto& cursor=*parent.execution;
-        const auto& function=*cursor.program->functions()[cursor.function].executable;
+        if(!cursor.plan){error="fused async entry has no pinned caller plan";return {};}
+        const auto& function=*cursor.plan;
         std::uint32_t selected_function=UINT32_MAX; VjValue closure{};
         if(resolved_invocation){
             if(resolved_invocation->native || !resolved_invocation->target ||
@@ -1388,8 +2508,11 @@ public:
                 error="fused async entry direct site is outside its published table";return {};
             }
             const auto resolved=cursor.program->direct_sites()[direct_index].resolved_target;
+            const auto target_plan=environment_candidate_map_
+                ? environment_candidate_map_->function_plan(*cursor.program,resolved)
+                : cursor.program->function_plan(resolved,error);
             if(resolved==UINT32_MAX || resolved>=cursor.program->functions().size() ||
-                cursor.program->functions()[resolved].executable->target.get()!=target.get() ||
+                !target_plan || target_plan->target.get()!=target.get() ||
                 cursor.program->direct_sites()[direct_index].site.get()!=site.get() ||
                 cursor.program->functions()[resolved].closure_code){
                 if(error.empty())error="fused async entry target differs from its admitted body";
@@ -1430,7 +2553,7 @@ public:
             const auto formal=target->parameters_[i];
             return ComponentTransfer{formal.destination,site->arguments_[formal.argument]};
         },error)){retire(*child);return {};}
-        if(!bind_execution_impl(*child,program_owner_,selected_function,error,tiers_owner_,bool(closure.payload))){retire(*child);return {};}
+        if(!bind_execution_impl(*child,program_owner_,selected_function,error,tiers_owner_,bool(closure.payload),environment_candidate_map_)){retire(*child);return {};}
         if(closure.payload){Busy capture_guard(busy_);if(!install_captures_impl(*child,*program_owner_,selected_function,closure,error)){retire(*child);return {};}}
         auto& child_record=frames_[child->slot_];
         child_record.producer.emplace(*child,std::move(*publication),std::move(roots),target->completion_shape_);
@@ -1477,7 +2600,11 @@ public:
         if(returned){
             const auto* at=range(*record.layout,*returned,error);if(!at)return false;
             if(!shapes_->graph().structurally_equivalent(at->shape,edge.target->result_shape_)){error="call result shape differs";return false;}
-            bool initialized=false;child.storage_->with_words(child.memory_,[&](auto words){const auto* flags=reinterpret_cast<const unsigned char*>(words.data()+2*record.layout->storage().component_words);initialized=flags[*returned]!=0;});
+            bool initialized=false;child.storage_->with_words(child.memory_,[&](auto words){
+                const auto* flags=reinterpret_cast<const unsigned char*>(words.data()+2*record.layout->storage().component_words);
+                const bool borrowed=*returned<record.borrowed_values.size() && record.borrowed_values[*returned];
+                initialized=borrowed || flags[*returned]!=0;
+            });
             if(!initialized){error="call result is uninitialized";return false;}
             if(edge.site->receiver_){
                 const auto* destination=range(*frames_[parent.slot_].layout,*edge.site->receiver_,error);
@@ -1485,7 +2612,43 @@ public:
                     destination->shape,edge.target->result_shape_)){
                     error="call receiver shape differs from admitted result";return false;
                 }
-                if(!publish_return_value(parent,child,*edge.site->receiver_,*returned,error)) return false;
+                const auto& source_shape=shapes_->layouts()[at->shape];
+                const auto* destination_range=destination;
+                const auto& destination_shape=shapes_->layouts()[destination_range->shape];
+                const auto source_binding=record.layout->binding_index(*returned);
+                const auto destination_binding=frames_[parent.slot_].layout->binding_index(*edge.site->receiver_);
+                const bool boolean_scalar=shapes_->graph().nodes()[at->shape].kind==IR_TYPE_I1;
+                const bool borrowed_result=*returned<record.borrowed_values.size() &&
+                    record.borrowed_values[*returned]!=nullptr;
+                bool published=false;
+                // Native scalar returns are already shape-authenticated and
+                // have no managed references or bindings. Copy the single
+                // word while both frames are in the same storage arena;
+                // retain the general publication path for every other shape
+                // and for any cross-storage boundary.
+                if(source_shape.kind==ValueLayoutKind::Scalar && source_shape.words==1 &&
+                   destination_shape.kind==ValueLayoutKind::Scalar && destination_shape.words==1 &&
+                   source_binding==UINT32_MAX && destination_binding==UINT32_MAX && !boolean_scalar &&
+                   !borrowed_result &&
+                   parent.storage_==child.storage_ &&
+                   parent.storage_->contains(parent.memory_) && parent.storage_->contains(child.memory_)){
+                    parent.storage_->with_pair_words(parent.memory_,child.memory_,[&](auto output,auto input){
+                        auto* destination_flags=reinterpret_cast<unsigned char*>(
+                            output.data()+2*frames_[parent.slot_].layout->storage().component_words);
+                        const auto* source_flags=reinterpret_cast<const unsigned char*>(
+                            input.data()+2*record.layout->storage().component_words);
+                        if(destination_flags[*edge.site->receiver_]!=0 || source_flags[*returned]==0){
+                            error="scalar call return has an invalid initialized state";
+                            return;
+                        }
+                        output[destination_range->offset]=input[at->offset];
+                        destination_flags[*edge.site->receiver_]=1;
+                        published=true;
+                    });
+                } else {
+                    published=publish_return_value(parent,child,*edge.site->receiver_,*returned,error);
+                }
+                if(!published) return false;
             }
         }
         retire(child);auto& resumed=frames_[parent.slot_];resumed.phase=Phase::Running;resumed.pending=0;
@@ -1498,7 +2661,7 @@ public:
         if(!frames_[child.slot_].incoming){error="cancellation requires an incoming call";return false;}
         for(std::size_t i=child.slot_;i<frames_.size();++i){
             const auto& edge=frames_[i].incoming;if(!edge)continue;
-            if(!valid(edge->parent,error)||edge->parent.slot_+1!=i || frames_[edge->parent.slot_].phase!=Phase::Calling || frames_[edge->parent.slot_].pending!=edge->epoch){error="cancelled call issuer is invalid";return false;}
+            if(!valid(edge->parent,error)||edge->parent.slot_+1!=i || (frames_[edge->parent.slot_].phase!=Phase::Calling && frames_[edge->parent.slot_].phase!=Phase::Failed) || frames_[edge->parent.slot_].pending!=edge->epoch){error="cancelled call issuer is invalid";return false;}
         }
         while(frames_.size()>child.slot_){const auto slot=frames_.size()-1;
             if(auto& producer=frames_.back().producer){
@@ -1539,12 +2702,15 @@ public:
     }
     template<class Use> bool with_value(const Handle& handle,std::uint32_t value,Use&& use,std::string& error){
         error.clear();if(!enter(error)||!valid(handle,error))return false;Busy guard(busy_);
-        const auto& layout=*frames_[handle.slot_].layout;const auto* at=range(layout,value,error);if(!at)return false;
+        const auto& record=frames_[handle.slot_];const auto& layout=*record.layout;const auto* at=range(layout,value,error);if(!at)return false;
         bool accepted=false;handle.storage_->with_words(handle.memory_,[&](auto words){
             if(!inline_value(layout,words,value,error))return;
             const auto* initialized=reinterpret_cast<const unsigned char*>(words.data()+2*layout.storage().component_words);
-            if(!initialized[value]){error="typed job value is uninitialized";return;}
-            accepted=use(std::span<const std::uint64_t>(words).subspan(at->offset,shapes_->layouts()[at->shape].words));
+            const auto word_count=shapes_->layouts()[at->shape].words;
+            const auto* borrowed=value<record.borrowed_values.size()?record.borrowed_values[value]:nullptr;
+            if(!borrowed && !initialized[value]){error="typed job value is uninitialized";return;}
+            accepted=use(borrowed?std::span<const std::uint64_t>(borrowed,word_count):
+                std::span<const std::uint64_t>(words).subspan(at->offset,word_count));
         });return accepted;
     }
     template<class Use> bool with_canonical_value(const Handle& handle,std::uint32_t value,Use&& use,std::string& error){
@@ -1554,23 +2720,68 @@ public:
             auto* flags=reinterpret_cast<unsigned char*>(words.data()+2*dimensions.component_words);
             ComponentValueAccess access(record.layout,references_,words.first(dimensions.component_words),words.subspan(dimensions.component_words,dimensions.component_words),
                 {flags,dimensions.values},{flags+dimensions.values,dimensions.values},words.subspan(2*dimensions.component_words+dimensions.flag_words,dimensions.traversal_words),{},words.subspan(dimensions.binding_offset,dimensions.binding_words));
+            access.borrowed_values_ = record.borrowed_values;
             accepted=access.with_value(value,std::forward<Use>(use),error);
         });return accepted;
     }
 private:
-    bool bind_execution_impl(const Handle& handle,std::shared_ptr<const CheckedComponentProgram> program,std::uint32_t function,std::string& error,std::shared_ptr<const ComponentExecutionTiers> tiers={},bool prepared_closure=false){
+    bool bind_execution_impl(const Handle& handle,std::shared_ptr<const CheckedComponentProgram> program,std::uint32_t function,std::string& error,std::shared_ptr<const ComponentExecutionTiers> tiers={},bool prepared_closure=false,
+        std::shared_ptr<const CheckedOptimizedGeneration::ClosureMap> inherited_generation={},
+        std::shared_ptr<const CheckedComponentProgram::FunctionPlan> scheduler_root_plan={}){
         error.clear();
         // Binding a frame only needs its immutable function plan.  The call
         // site catalog is published at the first admitted call/closure
         // instruction; constructing it here makes every root pay for calls
         // it may never execute.
-        if (!program || !program->ensure_function_plan(function,error)) return false;
+        if (!program) return false;
+        std::shared_ptr<const CheckedComponentProgram::FunctionPlan> admitted_plan;
+        const bool has_scheduler_root_plan=static_cast<bool>(scheduler_root_plan);
+        if(has_scheduler_root_plan){
+            admitted_plan=std::move(scheduler_root_plan);
+            // Root arguments have already been published into this exact
+            // frame. A candidate map may authenticate that plan, but must
+            // never substitute another plan with merely equivalent storage.
+            if(inherited_generation &&
+               !inherited_generation->authorizes_function_plan(*program,function,admitted_plan.get())){
+                error="scheduler root plan differs from its candidate generation";return false;
+            }
+        }else if(inherited_generation){
+            admitted_plan=inherited_generation->function_plan(*program,function);
+            if(!admitted_plan){error="inherited candidate generation has no target plan";return false;}
+        }else{
+            if(!program->ensure_function_plan(function,error))return false;
+            admitted_plan=program->function_plan(function,error);
+        }
+        if (!admitted_plan) return false;
         if(!enter(error)||!valid(handle,error))return false;Busy guard(busy_);auto& record=frames_[handle.slot_];
-        const auto bound_body=program->executable_body(function);
+        // The frame and plan were admitted as one immutable generation. Pin
+        // that exact body for this activation; a later package publication may
+        // replace the program's current generation, but it must not rewrite an
+        // already admitted frame underneath the scheduler.
+        const auto bound_body=admitted_plan->body_owner;
+        // A deferred publication may replace an unstarted root plan between
+        // the caller's push() and this bind. If storage shape is identical and
+        // no execution has started, retarget the empty record to the admitted
+        // immutable layout; a different shape remains a hard admission error.
+        if (!has_scheduler_root_plan && record.layout && admitted_plan->frame && !record.execution &&
+            record.layout->ranges().values.size() == admitted_plan->frame->ranges().values.size() &&
+            record.layout->storage().total_words == admitted_plan->frame->storage().total_words)
+            record.layout = admitted_plan->frame;
         if(handle.slot_+1!=frames_.size() || record.phase!=Phase::Running || record.incoming || record.execution || !program || !bound_body ||
-            function>=program->functions().size() || program->functions()[function].executable->frame.get()!=record.layout.get() || (program->functions()[function].closure_code && !prepared_closure) ||
+            function>=program->functions().size() || admitted_plan->frame.get()!=record.layout.get() || (program->functions()[function].closure_code && !prepared_closure) ||
             (program_owner_ && program_owner_.get()!=program.get()) || (tiers && tiers->program().get()!=program.get()) ||
-            (program_owner_ && tiers && tiers_owner_.get()!=tiers.get())){error="execution binding requires its unbound exact admitted root body";return false;}
+            (program_owner_ && tiers && tiers_owner_.get()!=tiers.get())){
+            error="execution binding requires its unbound exact admitted root body";
+            if (program && admitted_plan)
+                error += " (function=" + std::to_string(function) + ", frame_values=" +
+                    std::to_string(record.layout ? record.layout->ranges().values.size() : 0) +
+                    ", plan_values=" + std::to_string(admitted_plan->frame ?
+                        admitted_plan->frame->ranges().values.size() : 0) +
+                    ", body_values=" + std::to_string(bound_body ? bound_body->descriptor.value_count : 0) +
+                    ", plan_body=" + std::to_string(reinterpret_cast<std::uintptr_t>(admitted_plan->body_owner.get())) +
+                    ", current_body=" + std::to_string(reinterpret_cast<std::uintptr_t>(bound_body.get())) + ")";
+            return false;
+        }
         const bool claimed_owner = !program_owner_;
         if(claimed_owner){program_owner_=std::move(program);tiers_owner_=std::move(tiers);}
         // The native eligibility table is immutable in shape after the
@@ -1582,6 +2793,17 @@ private:
             if (!native_direct_eligibility_cache_)
                 native_direct_eligibility_cache_=std::make_shared<std::vector<std::uint8_t>>();
             native_direct_eligibility_cache_->assign(program_owner_->functions().size(),0);
+        }
+        if (claimed_owner) {
+            if (native_operation_handoff_sites_->size() != program_owner_->functions().size())
+                native_operation_handoff_sites_->assign(program_owner_->functions().size(), {});
+            for (std::size_t index = 0; index < program_owner_->functions().size(); ++index) {
+                const auto candidate = program_owner_->current_function_plan(index);
+                if (candidate && candidate->body_owner &&
+                    native_operation_handoff_sites_->at(index).size() != candidate->body_owner->instructions.size())
+                    native_operation_handoff_sites_->at(index).assign(
+                        candidate->body_owner->instructions.size(), 0);
+            }
         }
         record.execution.emplace(Execution{program_owner_.get(),function,0});
         if (program_owner_->linked_program())
@@ -1595,7 +2817,7 @@ private:
             error="execution binding lacks an authenticated package function owner";return false;
         }
         record.execution->block=bound_body->descriptor.entry_block;
-        record.execution->plan=program_owner_->functions()[function].executable;
+        record.execution->plan=admitted_plan;
         return true;
     }
 public:
@@ -1619,7 +2841,15 @@ public:
             if(host && inline_host_==host)return true;
             if(error.empty())error="job inline host binding requires one live owner";return false;
         }
-        inline_host_=host;return true;
+        inline_host_=host;
+        // A missing inline host is a transient admission condition, not a
+        // semantic rejection. Clear only that state so a later binding can
+        // retry the authenticated proof; permanent rejection facts remain
+        // cached for the checked generation.
+        if (native_direct_eligibility_cache_)
+            for (auto& state : *native_direct_eligibility_cache_)
+                if (state == 3) state = 0;
+        return true;
     }
     std::unique_ptr<AsyncPreparation> prepare_async_child(const Handle& caller,
         std::shared_ptr<ConstructionRoots> roots,std::size_t word_limit,std::size_t segment_words,std::string& error){
@@ -1630,7 +2860,10 @@ public:
         if(record.producer || !task_owner_ || frames_.size()!=1 || handle.slot_!=0 || record.phase!=Phase::Running || !record.execution ||
             record.execution->entered || record.execution->pending || !roots || !roots->belongs_to(*references_) || !publication.resolver ||
             !publication.resolver->belongs_to(*task_owner_,publication.task)){error="producer binding requires its unstarted root and exact Task publication";return false;}
-        const auto& target=*program_owner_->functions()[record.execution->function].executable->target;
+        if(!record.execution->plan || !record.execution->plan->target){
+            error="producer binding has no pinned target plan";return false;
+        }
+        const auto& target=*record.execution->plan->target;
         if(!target.asynchronous() || !task_owner_->validate(target.result_shape_,publication.task,error)){
             if(error.empty())error="producer Task differs from its asynchronous result contract";return false;
         }
@@ -1744,8 +2977,9 @@ public:
         if (!validate_execution_identity(cursor,error)) return {};
         if (tiers_owner_ && cursor.identity && !tiers_owner_->validate_function_identity(
                 cursor.function, *cursor.identity, error)) return {};
-        const auto& function=*cursor.program->functions()[cursor.function].executable;
-        const auto body_owner=cursor.program->executable_body(cursor.function);
+        if(!cursor.plan){error="Await issue has no pinned function plan";return {};}
+        const auto& function=*cursor.plan;
+        const auto body_owner=cursor.body_owner ? cursor.body_owner : cursor.program->executable_body(cursor.function);
         if(!body_owner){error="Await issue has no executable body";return {};}
         const auto& body=*body_owner;
         const auto& block=body.blocks[function.block_indices[cursor.block]];const auto& term=block.terminator;
@@ -1780,6 +3014,10 @@ public:
             record.phase=Phase::Failed;
             return ReadyAwait::Failed;
         }
+        if(!cursor.plan){error="ready Await has no pinned function plan";record.phase=Phase::Failed;return ReadyAwait::Failed;}
+        const auto& function = *cursor.plan;
+        const auto body_owner = cursor.body_owner ? cursor.body_owner :
+            cursor.program->executable_body(cursor.function);
         // The scheduler probes this before issuing the notification.  With
         // no descriptor there is nothing to complete inline yet; let the
         // normal issue path authenticate and publish the suspension.
@@ -1812,6 +3050,25 @@ public:
                 return access.publish(waiting.result_value,result,detail);
             },error);
             if(!completed){record.phase=Phase::Failed;ready=ReadyAwait::Failed;return;}
+            // The wait descriptor was authenticated against this checked
+            // frame before the result was published. Count the continuation
+            // only after successful completion; trace proof remains separate.
+            if (tiers_owner_) tiers_owner_->observe_async_continuation(cursor.function);
+            // An async loop's back edge is represented by the suspend
+            // terminator's authenticated resume block, not by a synchronous
+            // branch. Feed that edge into the same advisory CFG feedback
+            // channel; malformed identities are ignored here and remain
+            // governed by the checked continuation validation above.
+            if (tiers_owner_ && cursor.block < function.block_indices.size() &&
+                waiting.resume_block < function.block_indices.size()) {
+                const auto current_index = function.block_indices[cursor.block];
+                const auto target_index = function.block_indices[waiting.resume_block];
+                if (body_owner && current_index < body_owner->blocks.size() &&
+                    target_index < body_owner->blocks.size() &&
+                    function.cfg_feedback.observes_resume(body_owner->blocks[current_index], current_index,
+                                                          waiting.resume_block))
+                    tiers_owner_->observe_backedge(cursor.function);
+            }
             cursor.predecessor=cursor.block;cursor.block=waiting.resume_block;cursor.instruction=waiting.resume_instruction+1;cursor.entered=true;cursor.pending.reset();ready=ReadyAwait::Completed;
         });}catch(...){record.phase=Phase::Failed;throw;}
         return ready;
@@ -1841,6 +3098,7 @@ public:
             fail_await();
             return false;
         }
+        if(!cursor.plan){error="Await completion has no pinned function plan";fail_await();return false;}
         if (!cursor.waiting || cursor.waiting->await_value==UINT32_MAX ||
             cursor.waiting->resume_block==UINT32_MAX || cursor.waiting->resume_instruction==UINT32_MAX ||
             (cursor.waiting->result_type!=VJ_CPP_SCALAR_VOID && cursor.waiting->result_value==UINT32_MAX)) {
@@ -1875,6 +3133,25 @@ public:
             if(!completed){fail_await();return false;}
             const auto resume_block=waiting.resume_block;
             const auto resume_instruction=waiting.resume_instruction;
+            if (tiers_owner_) tiers_owner_->observe_async_continuation(cursor.function);
+            // Count an authenticated async resume as a CFG back edge when the
+            // immutable checked plan marks it as such. This is optimization
+            // feedback only; the continuation and result publication have
+            // already passed their ordinary checked validation.
+            if (tiers_owner_) {
+                const auto& function = *cursor.plan;
+                const auto body_owner = cursor.body_owner ? cursor.body_owner :
+                    cursor.program->executable_body(cursor.function);
+                if (body_owner && cursor.block < function.block_indices.size() &&
+                    resume_block < function.block_indices.size()) {
+                    const auto current_index = function.block_indices[cursor.block];
+                    const auto target_index = function.block_indices[resume_block];
+                    if (current_index < body_owner->blocks.size() && target_index < body_owner->blocks.size() &&
+                        function.cfg_feedback.observes_resume(body_owner->blocks[current_index], current_index,
+                                                              resume_block))
+                        tiers_owner_->observe_backedge(cursor.function);
+                }
+            }
             cursor.waiting.reset();cursor.predecessor=cursor.block;cursor.block=resume_block;cursor.instruction=resume_instruction+1;cursor.entered=true;cursor.pending.reset();return true;
         }catch(...){record.phase=Phase::Failed;throw;}
     }
@@ -1884,7 +3161,8 @@ public:
             record.execution->pending->action!=Action::Await || !record.execution->waiting){error="Await cancellation requires its issued suspension";return false;}
         record.execution->waiting.reset();record.execution->pending.reset();record.phase=Phase::Failed;return true;
     }
-    bool bind_module_state(std::shared_ptr<ComponentModuleState> state,std::string& error){
+    bool bind_module_state(std::shared_ptr<ComponentModuleState> state,std::string& error,
+        std::shared_ptr<const CheckedOptimizedGeneration::ModuleProof> candidate_proof={}){
         error.clear();if(!enter(error))return false;Busy guard(busy_);
         if(module_owner_){
             if(module_owner_.get()==state.get())return true;
@@ -1892,11 +3170,16 @@ public:
         }
         if(!program_owner_ || module_owner_ || frames_.size()!=1 || !frames_.back().execution ||
             frames_.back().phase!=Phase::Running || frames_.back().execution->entered || frames_.back().execution->pending ||
-            !state || !state->matches(*program_owner_,*references_)){error="module binding requires its unstarted exact job";return false;}
-        module_owner_=std::move(state);return true;
+            !state || (!state->matches(*program_owner_,*references_) &&
+                (!candidate_proof || !state->accepts_candidate(*program_owner_,*references_,*candidate_proof,error)))){
+            if(error.empty())error="module binding requires its unstarted authenticated job";return false;}
+        module_owner_=std::move(state);module_candidate_proof_=std::move(candidate_proof);return true;
     }
-    bool bind_environments(std::shared_ptr<ComponentEnvironmentStore> environments,
-        std::shared_ptr<ConstructionRoots> roots,std::string& error){
+private:
+    bool bind_environments_impl(std::shared_ptr<ComponentEnvironmentStore> environments,
+        std::shared_ptr<ConstructionRoots> roots,std::string& error,
+        std::shared_ptr<const CheckedOptimizedGeneration::ClosureMap> candidate_map,
+        const ComponentJobFrames* admitted_parent,CandidateRootAdmission* admitted_root=nullptr){
         error.clear();if(!enter(error))return false;Busy guard(busy_);
         if(environment_owner_){
             if(environment_owner_.get()==environments.get() && environment_roots_.get()==roots.get())return true;
@@ -1904,10 +3187,25 @@ public:
         }
         if(!program_owner_ || environment_owner_ || frames_.size()!=1 || !frames_.back().execution ||
             frames_.back().phase!=Phase::Running || frames_.back().execution->entered || frames_.back().execution->pending ||
-            !environments || !roots || !roots->idle() || !environments->belongs_to(*program_owner_,*references_,*roots)){
+            !environments || !roots || !roots->idle() ||
+            (!environments->belongs_to(*program_owner_,*references_,*roots) &&
+                (!candidate_map || candidate_map->candidate()!=program_owner_.get() || !candidate_map->original() ||
+                 !(admitted_parent ? admitted_parent->thread_==std::this_thread::get_id() && admitted_parent->busy_ &&
+                     admitted_parent->program_owner_.get()==program_owner_.get() && admitted_parent->environment_owner_.get()==environments.get() &&
+                     admitted_parent->environment_roots_.get()==roots.get() && admitted_parent->environment_candidate_map_.get()==candidate_map.get()
+                     : admitted_root ? admitted_root->consume(candidate_map) : candidate_map->current()) ||
+                 !environments->belongs_to(*candidate_map->original(),*references_,*roots)))){
             error="environment binding requires its unstarted exact job";return false;
         }
-        environment_owner_=std::move(environments);environment_roots_=std::move(roots);return true;
+        if(environments->program().get()==program_owner_.get())candidate_map.reset();
+        environment_owner_=std::move(environments);environment_roots_=std::move(roots);
+        environment_candidate_map_=std::move(candidate_map);return true;
+    }
+public:
+    bool bind_environments(std::shared_ptr<ComponentEnvironmentStore> environments,
+        std::shared_ptr<ConstructionRoots> roots,std::string& error,
+        std::shared_ptr<const CheckedOptimizedGeneration::ClosureMap> candidate_map={}){
+        return bind_environments_impl(std::move(environments),std::move(roots),error,std::move(candidate_map),nullptr);
     }
     // Internal closure publication used by both the scheduler Effect owner
     // and the native baseline helper. The caller owns the busy guard; this
@@ -1922,9 +3220,19 @@ public:
         if(!record.execution->pending){error="closure completion has no pending effect";return false;}
         if(record.execution->pending->action!=Action::Effect){error="closure completion pending action is not Effect";return false;}
         if(!environment_owner_){error="closure completion has no environment owner";return false;}
-        auto& cursor=*record.execution;const auto& function=*cursor.program->functions()[cursor.function].executable;
-        const auto body_owner=cursor.program->executable_body(cursor.function);
-        if(!body_owner){error="closure completion has no executable body";return false;}
+        auto& cursor=*record.execution;
+        if (cursor.program != program_owner_.get()) {
+            error="allocating completion crossed its authenticated program owner";
+            return {};
+        }
+        if (!cursor.plan || !cursor.body_owner) { error="closure completion has no pinned execution generation"; return false; }
+        const auto& function=*cursor.plan;
+        if (record.layout.get() != function.frame.get()) {
+            error="allocating completion crossed its canonical frame layout";
+            return {};
+        }
+        const auto body_owner=cursor.body_owner;
+        if(!body_owner){error="closure completion has no pinned executable body";return false;}
         const auto& instructions=body_owner->instructions;
         if(cursor.instruction>=instructions.size() || cursor.pending->instruction!=cursor.instruction ||
             instructions[cursor.instruction].opcode!=VJ_CPP_OPCODE_MAKE_CLOSURE){
@@ -1933,11 +3241,18 @@ public:
         const auto site=function.closure_indices[cursor.instruction];
         if(site>=cursor.program->closure_sites().size()){error="closure creation has no frozen capture plan";return false;}
         const auto& plan=cursor.program->closure_sites()[site];const auto& op=instructions[cursor.instruction];bool completed=false;
+        std::size_t storage_site=site;
+        if(environment_candidate_map_){
+            const auto mapped=environment_candidate_map_->original_site(*cursor.program,site,function);
+            if(!mapped){error="candidate closure creation has no mapping for its pinned plan";return false;}
+            storage_site=*mapped;
+        }
         try{handle.storage_->with_words(handle.memory_,[&](auto words){const auto& dimensions=record.layout->storage();
             auto* flags=reinterpret_cast<unsigned char*>(words.data()+2*dimensions.component_words);
             auto bindings=words.subspan(dimensions.binding_offset,dimensions.binding_words);
             ComponentValueAccess access(record.layout,references_,words.first(dimensions.component_words),words.subspan(dimensions.component_words,dimensions.component_words),
                 {flags,dimensions.values},{flags+dimensions.values,dimensions.values},words.subspan(2*dimensions.component_words+dimensions.flag_words,dimensions.traversal_words),{},bindings);
+            access.borrowed_values_ = record.borrowed_values;
             for(const auto& capture:plan.captures){
                 if(!capture.shared)continue;const auto local=function.local_base+capture.source_local;
                 const auto binding=record.layout->binding_index(local);
@@ -1951,7 +3266,7 @@ public:
                 if(!access.with_value(local,[&](const auto& value){return environment_owner_->assign(*cell,value,error);},error))return;
                 bindings[binding]=cell->payload;flags[local]=0;
             }
-            auto closure=environment_owner_->build_closure(site,[&](auto& writer,auto& detail){
+            auto closure=environment_owner_->build_closure(storage_site,[&](auto& writer,auto& detail){
                 for(const auto& capture:plan.captures){
                     const auto local=function.local_base+capture.source_local;
                     const auto binding=record.layout->binding_index(local);
@@ -1971,6 +3286,49 @@ public:
         });}catch(...){record.phase=Phase::Failed;throw;}
         if(!completed)record.phase=Phase::Failed;return completed;
     }
+    // Native closure publication must enter the same exact Effect boundary as
+    // checked execution before reusing the existing capture/root owner. Native
+    // code has not yielded to the scheduler, so it supplies the authenticated
+    // instruction identity and the helper publishes only this local boundary.
+    ComponentNativeHelperStatus complete_native_closure_impl(
+        const Handle& handle,std::uint32_t instruction,std::string& error){
+        error.clear();
+        if(handle.slot_>=frames_.size() || handle.slot_+1!=frames_.size() ||
+            frames_[handle.slot_].phase!=Phase::Running || !frames_[handle.slot_].execution){
+            error="native closure requires its exact deepest running frame";
+            return ComponentNativeHelperStatus::Rejected;
+        }
+        auto& execution=*frames_[handle.slot_].execution;
+        const auto body_owner=execution.body_owner ? execution.body_owner :
+            (execution.program ? execution.program->executable_body(execution.function) : nullptr);
+        if(!execution.program || !body_owner || !execution.plan || instruction>=body_owner->instructions.size() ||
+            instruction>=execution.plan->operations.size() ||
+            body_owner->instructions[instruction].opcode!=VJ_CPP_OPCODE_MAKE_CLOSURE ||
+            execution.plan->operations[instruction].instruction()!=instruction){
+            error="native closure instruction is outside its pinned checked plan";
+            return ComponentNativeHelperStatus::Rejected;
+        }
+        // Checked execution publishes the lazy closure/call-site shape before
+        // entering the Effect owner. Native execution must cross that same
+        // publication boundary before the capture plan can be consumed.
+        if(!execution.program->ensure_call_site(execution.function,instruction,error))
+            return ComponentNativeHelperStatus::Rejected;
+        if(!environment_owner_) return ComponentNativeHelperStatus::Handoff;
+        if(execution.pending){
+            error="native closure cannot replace an existing checked boundary";
+            return ComponentNativeHelperStatus::Rejected;
+        }
+        const auto& operation=body_owner->instructions[instruction];
+        execution.instruction=instruction;
+        execution.pending=Boundary{Action::Effect,instruction,
+            operation.result_type==VJ_CPP_SCALAR_VOID || operation.result==UINT32_MAX
+                ? std::optional<std::uint32_t>{}
+                : std::optional<std::uint32_t>(operation.result),
+            0,execution.function,{}};
+        return complete_closure_impl(handle,error)
+            ? ComponentNativeHelperStatus::Success
+            : ComponentNativeHelperStatus::Rejected;
+    }
     bool complete_closure(const Handle& handle,std::string& error){
         error.clear();if(!enter(error)||!valid(handle,error))return false;Busy guard(busy_);
         return complete_closure_impl(handle,error);
@@ -1981,8 +3339,10 @@ public:
             !record.execution->pending || record.execution->pending->action!=Action::Effect || !environment_owner_){
             error="shared local completion requires its deepest pending Effect";return false;
         }
-        auto& cursor=*record.execution;const auto& function=*cursor.program->functions()[cursor.function].executable;
-        const auto body_owner=cursor.program->executable_body(cursor.function);
+        auto& cursor=*record.execution;
+        if(!cursor.plan){error="shared local completion has no pinned function plan";return false;}
+        const auto& function=*cursor.plan;
+        const auto body_owner=cursor.body_owner ? cursor.body_owner : cursor.program->executable_body(cursor.function);
         if(!body_owner){error="shared local completion has no executable body";return false;}
         const auto& instructions=body_owner->instructions;
         if(cursor.instruction>=instructions.size() || cursor.pending->instruction!=cursor.instruction){
@@ -2003,6 +3363,7 @@ public:
             auto& payload=words[dimensions.binding_offset+binding];
             ComponentValueAccess access(record.layout,references_,words.first(dimensions.component_words),words.subspan(dimensions.component_words,dimensions.component_words),
                 {flags,dimensions.values},{flags+dimensions.values,dimensions.values},words.subspan(2*dimensions.component_words+dimensions.flag_words,dimensions.traversal_words),{},words.subspan(dimensions.binding_offset,dimensions.binding_words));
+            access.borrowed_values_ = record.borrowed_values;
             VjValue cell{VJ_VALUE_HEAP_HANDLE,environment_owner_->cell_arena(),payload};
             if(payload){if(!environment_owner_->validate_cell(cell,type,error))return;}
             else{
@@ -2024,7 +3385,7 @@ public:
         if(handle.slot_+1!=frames_.size() || record.phase!=Phase::Running || !record.execution || record.execution->returned ||
             !record.execution->pending || record.execution->pending->action!=Action::Effect || !module_owner_){error="global completion requires its deepest pending Effect";return false;}
         auto& cursor=*record.execution;
-        const auto body_owner=cursor.program->executable_body(cursor.function);
+        const auto body_owner=cursor.body_owner ? cursor.body_owner : cursor.program->executable_body(cursor.function);
         if(!body_owner){error="global completion has no executable body";return false;}
         const auto& instructions=body_owner->instructions;
         if(cursor.instruction>=instructions.size() || cursor.pending->instruction!=cursor.instruction ||
@@ -2035,6 +3396,7 @@ public:
         try{handle.storage_->with_words(handle.memory_,[&](auto words){const auto& dimensions=record.layout->storage();auto* flags=reinterpret_cast<unsigned char*>(words.data()+2*dimensions.component_words);
             ComponentValueAccess access(record.layout,references_,words.first(dimensions.component_words),words.subspan(dimensions.component_words,dimensions.component_words),
                 {flags,dimensions.values},{flags+dimensions.values,dimensions.values},words.subspan(2*dimensions.component_words+dimensions.flag_words,dimensions.traversal_words),{},words.subspan(dimensions.binding_offset,dimensions.binding_words));
+            access.borrowed_values_ = record.borrowed_values;
             completed=module_owner_->execute(instructions[cursor.instruction],access,error);
             if(completed){++cursor.instruction;cursor.pending.reset();}else record.phase=Phase::Failed;
         });}catch(...){record.phase=Phase::Failed;throw;}return completed;
@@ -2045,20 +3407,31 @@ public:
             !record.execution->pending || record.execution->pending->action!=Action::Effect || !operations_owner_){
             error="allocating completion requires its deepest pending Effect";return {};
         }
-        auto& cursor=*record.execution;const auto& function=*cursor.program->functions()[cursor.function].executable;
+        auto& cursor=*record.execution;
+        if(!cursor.plan){error="allocating completion has no pinned function plan";return {};}
+        const auto& function=*cursor.plan;
         if(cursor.instruction>=function.operations.size() || cursor.pending->instruction!=cursor.instruction ||
             !ComponentJobOperations::allocating_kernel(function.operations[cursor.instruction])){
             error="pending Effect is not an admitted allocating kernel";return {};
         }
-        const auto& operation=function.operations[cursor.instruction];const auto& layout=*function.frame;
+        const auto& candidate=function.operations[cursor.instruction];
+        const auto* canonical_operation=operations_owner_->canonical_operation(
+            candidate.function(),candidate.instruction(),function);
+        if(!canonical_operation || canonical_operation->function()!=candidate.function() ||
+            canonical_operation->instruction()!=candidate.instruction()){
+            error="allocating completion has no canonical operation owner";
+            return {};
+        }
+        const auto& operation=*canonical_operation;const auto& layout=*function.frame;
         // Attribute pending allocation at its owning completion boundary. This
         // includes capacity checks and retry requests, not only successful work.
         ComponentCostProfile::Scope allocation_scope(cost_profile_,allocation_phase(operation),cursor.function);
         std::optional<KernelCompletion> result;
-        try{handle.storage_->with_words(handle.memory_,[&](auto words){
+        try{handle.storage_->with_words_admitted(handle.memory_,[&](auto words){
             const auto& dimensions=layout.storage();auto* flags=reinterpret_cast<unsigned char*>(words.data()+2*dimensions.component_words);
             ComponentValueAccess access(function.frame,references_,words.first(dimensions.component_words),words.subspan(dimensions.component_words,dimensions.component_words),
                 {flags,dimensions.values},{flags+dimensions.values,dimensions.values},words.subspan(2*dimensions.component_words+dimensions.flag_words,dimensions.traversal_words),{},words.subspan(dimensions.binding_offset,dimensions.binding_words));
+            access.borrowed_values_ = record.borrowed_values;
             const auto demand=operations_owner_->allocation_entries(operation,access,error);
             if(!demand){record.phase=Phase::Failed;return;}
             const auto available=operations_owner_->heap_->available_entries(error);
@@ -2071,7 +3444,7 @@ public:
                 if(collection_boundary)cursor.allocation_retry=true;
                 result=KernelCompletion::NeedsCollection;return;
             }
-            if(!operations_owner_->execute(operation,access,error,true)){record.phase=Phase::Failed;return;}
+            if(!operations_owner_->execute(operation,access,error,true,cursor.plan)){record.phase=Phase::Failed;return;}
             ++cursor.instruction;cursor.pending.reset();cursor.allocation_retry=false;result=KernelCompletion::Completed;
         });}catch(...){record.phase=Phase::Failed;throw;}
         return result;
@@ -2109,12 +3482,13 @@ public:
             // callback boundary. Managed calls remain scheduler-owned; async
             // calls are admitted only as explicit fused activation boundaries.
             std::string plan_error;
-            if (!program_owner_->ensure_function_plan(index, plan_error)) {
+            const auto plan=program_owner_->function_plan(index,plan_error);
+            if (!plan) {
                 error = std::move(plan_error);
                 return reject_eligibility(4,index);
             }
             state[index] = 1;
-            const auto& layout = *program_owner_->functions()[index].executable;
+            const auto& layout = *plan;
             // An asynchronous function may still have a native prefix. Its
             // suspend terminator and asynchronous direct calls are explicit
             // scheduler boundaries in the native ABI; only the managed body
@@ -2194,7 +3568,7 @@ public:
                 case VJ_CPP_OPCODE_FLOAT_CONSTANT: case VJ_CPP_OPCODE_FUNCTION_ID:
                 case VJ_CPP_OPCODE_PHI:
                 case VJ_CPP_OPCODE_LOAD_LOCAL: case VJ_CPP_OPCODE_STORE_LOCAL:
-                case VJ_CPP_OPCODE_LOAD_GLOBAL:
+                case VJ_CPP_OPCODE_LOAD_GLOBAL: case VJ_CPP_OPCODE_STORE_GLOBAL:
                     if((instruction.opcode==VJ_CPP_OPCODE_LOAD_GLOBAL ||
                         instruction.opcode==VJ_CPP_OPCODE_STORE_GLOBAL) && !module_owner_){
                         if(cost_profile_) cost_profile_->record_native_direct_eligibility_opcode(instruction.opcode);
@@ -2338,6 +3712,44 @@ public:
         return true;
     }
 
+    std::uint8_t admit_native_direct_call(std::uint32_t target) {
+        if (!native_direct_eligibility_cache_ ||
+            target >= native_direct_eligibility_cache_->size()) return 0;
+        auto& eligibility = (*native_direct_eligibility_cache_)[target];
+        if (eligibility == 3 && inline_host_) {
+            // A host owner may be bound after a context-dependent rejection.
+            eligibility = 0;
+        }
+        if (eligibility == 0) {
+            std::string eligibility_error;
+            bool transient_context = false;
+            bool eligible = false;
+            try {
+                eligible = native_direct_call_eligible(
+                    target, eligibility_error, &transient_context);
+            } catch (const std::bad_alloc&) {
+                // Tier admission is optional. Do not turn memory pressure in
+                // the proof builder into a language-level call failure. Cache
+                // this generation as managed-only to avoid retrying an
+                // allocation-heavy proof at every invocation.
+                if (cost_profile_)
+                    cost_profile_->record_native_direct_eligibility_transient_reject();
+                eligibility = 4;
+                return eligibility;
+            } catch (const std::length_error&) {
+                if (cost_profile_)
+                    cost_profile_->record_native_direct_eligibility_transient_reject();
+                eligibility = 4;
+                return eligibility;
+            }
+            // State 3 suppresses repeated proof work for a context-dependent
+            // rejection until bind_inline_host() makes the proof possible;
+            // state 4 preserves managed dispatch after proof-resource failure.
+            eligibility = transient_context ? 3 : (eligible ? 1 : 2);
+        }
+        return eligibility;
+    }
+
 
     // Execute a structurally pure synchronous body through its published
     // machine entry. The body may contain ordinary branches and authenticated
@@ -2346,7 +3758,9 @@ public:
     // exit retains the same slots, roots and resumable cursor.
     std::optional<ComponentNativeHelperStatus> run_native_machine_call(const Handle& caller,
         std::uint32_t instruction,
-        std::uint32_t target,std::uint64_t& remaining,std::string& error) {
+        std::uint32_t target,std::uint64_t& remaining,std::string& error,
+        NativeBudgetOwnership budget_ownership,
+        std::shared_ptr<const CheckedComponentProgram::NativeCallPlan> authenticated_plan = {}) {
         const auto unsupported = [&](std::uint32_t reason = 0) -> std::optional<ComponentNativeHelperStatus> {
             if (cost_profile_) cost_profile_->record_native_machine_reject(reason);
             error.clear(); return std::nullopt;
@@ -2354,24 +3768,45 @@ public:
         if (!tiers_owner_ || target >= program_owner_->functions().size() ||
             caller.slot_ >= frames_.size() || !frames_[caller.slot_].execution)
             return unsupported(1);
-        if (!program_owner_->ensure_function_plan(target, error)) return ComponentNativeHelperStatus::Rejected;
+        if (!authenticated_plan && !program_owner_->ensure_function_plan(target, error))
+            return ComponentNativeHelperStatus::Rejected;
+        const bool plan_authenticated=static_cast<bool>(authenticated_plan);
         const auto& caller_execution = *frames_[caller.slot_].execution;
-        const auto& caller_layout = *program_owner_->functions()[caller_execution.function].executable;
-        if (instruction >= caller_layout.direct_indices.size()) return unsupported(2);
-        const auto site_index = caller_layout.direct_indices[instruction];
-        if (site_index == SIZE_MAX || site_index >= program_owner_->direct_sites().size()) return unsupported(2);
-        const auto& site = program_owner_->direct_sites()[site_index];
-        const auto native_plan=program_owner_->native_call_plan(caller_execution.function,instruction,error);
-        if (site.resolved_target == UINT32_MAX ||
-            (site.resolved_target != target && site.target != target) ||
-            !native_plan || !native_plan->activation_candidate ||
+        if (!caller_execution.plan) return unsupported(2);
+        const CheckedComponentProgram::DirectSite* site_record = nullptr;
+        std::shared_ptr<const ComponentCallSite> authenticated_site;
+        if (plan_authenticated) {
+            if (authenticated_plan->caller != caller_execution.function ||
+                authenticated_plan->instruction != instruction ||
+                authenticated_plan->target != target || !authenticated_plan->site ||
+                authenticated_plan->caller_plan.get() != caller_execution.plan.get())
+                return unsupported(2);
+            authenticated_site = authenticated_plan->site;
+        } else {
+            const auto& caller_layout = *caller_execution.plan;
+            if (instruction >= caller_layout.direct_indices.size()) return unsupported(2);
+            const auto site_index = caller_layout.direct_indices[instruction];
+            if (site_index == SIZE_MAX || site_index >= program_owner_->direct_sites().size()) return unsupported(2);
+            site_record = &program_owner_->direct_sites()[site_index];
+        }
+        const auto native_plan = plan_authenticated ? std::move(authenticated_plan) :
+            program_owner_->native_call_plan(caller_execution.function,instruction,error);
+        if (!native_plan) return unsupported(3);
+        if (native_plan->caller_plan.get()!=caller_execution.plan.get()) return unsupported(2);
+        if (plan_authenticated && (!native_plan->caller_body || !native_plan->target_body))
+            return unsupported(4);
+        const auto resolved_target = plan_authenticated ? native_plan->target : site_record->resolved_target;
+        const auto target_plan = native_plan->target_plan;
+        if (resolved_target == UINT32_MAX || !target_plan || !target_plan->target ||
+            (!plan_authenticated && resolved_target != target && site_record->target != target) ||
+            !native_plan->activation_candidate ||
             (native_plan->parameter_moves.empty() &&
-             program_owner_->functions()[target].executable->target &&
-             !program_owner_->functions()[target].executable->target->parameters().empty()))
+             !target_plan->target->parameters().empty()))
             return unsupported(3);
-        const auto& target_layout = *program_owner_->functions()[target].executable;
-        const auto body_ptr = program_owner_->executable_body(target);
-        if (!body_ptr) return unsupported(4);
+        const auto& target_layout = *target_plan;
+        const auto body_ptr = plan_authenticated ? native_plan->target_body :
+            program_owner_->executable_body(target);
+        if (!body_ptr || target_plan->body_owner.get()!=body_ptr.get()) return unsupported(4);
         const auto& body = *body_ptr;
         if (body.descriptor.asynchronous || body.blocks.empty())
             return unsupported(4);
@@ -2379,7 +3814,7 @@ public:
         // allocate, publish references, or suspend.  Those operations can use
         // the same authenticated typed activation without entering the
         // scheduler; all other effects remain explicit call boundaries.
-        for (const auto& operation : body.instructions) {
+        if (!plan_authenticated) for (const auto& operation : body.instructions) {
             switch (operation.opcode) {
             case VJ_CPP_OPCODE_BOOL_CONSTANT: case VJ_CPP_OPCODE_INT_CONSTANT:
             case VJ_CPP_OPCODE_FLOAT_CONSTANT: case VJ_CPP_OPCODE_LOAD_LOCAL:
@@ -2422,11 +3857,11 @@ public:
         // already available after initialization.
         if (!tiers_owner_->native_for_progress(target,true)) return unsupported(6);
         if (tiers_owner_->jit_candidate(target)) (void)tiers_owner_->schedule_jit(target);
-        (void)tiers_owner_->promote_trace_for_invocation(target);
+        const bool use_trace=tiers_owner_->promote_trace_for_invocation(target);
         const bool use_optimized=tiers_owner_->promote_optimized_for_invocation(target);
         const bool use_jit=!use_optimized && tiers_owner_->promote_jit_for_invocation(target);
-        auto native_code=use_optimized ? tiers_owner_->native_optimized() :
-            (use_jit ? tiers_owner_->jit_for(target) : tiers_owner_->native_baseline());
+        const auto* native_code=use_optimized ? tiers_owner_->native_optimized_dispatch() :
+            (use_jit ? tiers_owner_->jit_dispatch(target) : tiers_owner_->native_baseline_dispatch());
         if (!native_code) return unsupported(7);
         // A published catalog is shared by the program, but individual entry
         // versions may still be lazy.  Compile the exact target before
@@ -2435,7 +3870,8 @@ public:
         if (!native_code->ensure_compiled(target,error)) return unsupported(7);
         const auto selected_tier=use_optimized ? ComponentCostProfile::RootedNativeTier::Optimized :
             (use_jit ? ComponentCostProfile::RootedNativeTier::Jit : ComponentCostProfile::RootedNativeTier::Baseline);
-        const auto caller_body_owner = program_owner_->executable_body(caller_execution.function);
+        const auto caller_body_owner = plan_authenticated ? native_plan->caller_body :
+            program_owner_->executable_body(caller_execution.function);
         if(!caller_body_owner) return unsupported(8);
         const auto& caller_body = *caller_body_owner;
         if (instruction >= caller_body.instructions.size()) return unsupported(8);
@@ -2458,7 +3894,9 @@ public:
         // site, target, signature and frame owner. Reuse that proof at the
         // machine boundary; enter_admitted_call keeps the dynamic deepest
         // caller/phase checks while avoiding a second static admission pass.
-        const auto child=idle([&]{return enter_admitted_call(caller,site.site,target_layout.target,error);});
+        const auto admitted_site = plan_authenticated ? authenticated_site : site_record->site;
+        const auto child=idle([&]{return enter_admitted_call(caller,admitted_site,target_layout.target,error,
+            {},{},false,native_plan->target_plan,native_plan.get());});
         if(!child){
             if (cost_profile_) cost_profile_->record_native_machine_failure(error);
             parent_execution.pending.reset();
@@ -2466,9 +3904,16 @@ public:
         }
         auto& child_record=frames_[child->slot_];
         auto& execution=*child_record.execution;
-        execution.plan=program_owner_->functions()[target].executable;
+        execution.plan=target_plan;
         execution.body_owner=body_ptr;
         execution.tier_decided=true;
+        // A recoverable borrowed exit keeps this same activation. Preserve
+        // its selected tier so rooted continuation does not treat published
+        // native code as a fresh cold invocation.
+        execution.use_native=true;
+        execution.use_jit=use_jit;
+        execution.use_optimized=use_optimized;
+        execution.use_trace=use_trace;
         (void)tiers_owner_->promote_native_for_invocation(target);
         if(!validate_execution_identity(execution,error)) {
             child_record.phase=Phase::Failed;return ComponentNativeHelperStatus::Rejected;
@@ -2486,38 +3931,63 @@ public:
                 {flags,dimensions.values},{flags+dimensions.values,dimensions.values},
                 words.subspan(2*dimensions.component_words+dimensions.flag_words,dimensions.traversal_words),
                 {},words.subspan(dimensions.binding_offset,dimensions.binding_words));
+            access.borrowed_values_ = child_record.borrowed_values;
             NativeMachineContext machine_context{
                 &access,operations_owner_.get(),&body,&target_layout,&error,&machine_exception,
-                target,cost_profile_,nullptr,this,*child,&control.remaining};
+                target,cost_profile_,nullptr,this,*child,&control.remaining,target_plan};
             machine_context.cursor = &cursor;
             const ComponentNativeFrame::PublishReference publish_reference = &NativeMachineContext::reference;
-            const ComponentNativeFrame::SynchronousOperationBatch reject_operation_batch = [](void*,const ComponentOperationPlan*,std::uint64_t) noexcept { return ComponentNativeHelperStatus::Handoff; };
             const ComponentNativeFrame::DirectCall direct_call = &NativeMachineContext::direct;
             const ComponentNativeFrame::IndirectCall indirect_call = &NativeMachineContext::indirect;
             const ComponentNativeFrame::ClosureOperation closure_operation = &NativeMachineContext::closure;
-            const ComponentNativeFrame::GlobalOperation reject_global = [](void*,std::uint32_t) noexcept { return ComponentNativeHelperStatus::Handoff; };
             ComponentNativeFrame frame{
                 words.data(),flags,words.data()+dimensions.component_words,
                 flags+dimensions.values,dimensions.component_words,dimensions.values,
                 &machine_context,publish_reference,&NativeMachineContext::parallel,&NativeMachineContext::synchronous,
-                reject_operation_batch,&NativeMachineContext::host,direct_call,indirect_call,
-                closure_operation,reject_global};
+                &NativeMachineContext::synchronous_batch,&NativeMachineContext::host,direct_call,indirect_call,
+                closure_operation,&NativeMachineContext::global};
+            frame.borrowed_values = child_record.borrowed_values.empty()
+                ? nullptr : child_record.borrowed_values.data();
+            frame.observe_backedge=+[](void* raw,std::uint32_t source,std::uint32_t target) noexcept {
+                auto& context=*static_cast<NativeMachineContext*>(raw);
+                if(!context.frames || !context.layout || source>=context.layout->block_indices.size() ||
+                   target>=context.layout->block_indices.size()) return;
+                const auto source_index=context.layout->block_indices[source];
+                const auto target_index=context.layout->block_indices[target];
+                if(source_index>=context.body->blocks.size() || target_index>=context.body->blocks.size() ||
+                   target_index>source_index || !context.frames->tiers_owner_) return;
+                context.frames->tiers_owner_->observe_backedge(context.function);
+            };
             if (cost_profile_) {
-                cost_profile_->record_borrowed_native_entry(selected_tier,target);
+                if (budget_ownership == NativeBudgetOwnership::Independent) {
+                    cost_profile_->record_native_run(target);
+                    if(!use_trace)cost_profile_->record_rooted_native_entry(selected_tier,target);
+                } else if(!use_trace) {
+                    cost_profile_->record_borrowed_native_entry(selected_tier,target);
+                }
                 frame.trace_attempt=+[](void* raw) noexcept {
                     auto& context=*static_cast<NativeMachineContext*>(raw);
                     context.profile->record_native_trace_attempt(context.function);
                 };
-                frame.trace_exit=+[](void* raw,ComponentNativeExit) noexcept {
+                frame.trace_exit=+[](void* raw,ComponentNativeExit exit) noexcept {
                     auto& context=*static_cast<NativeMachineContext*>(raw);
-                    context.profile->record_native_trace_exit(context.function);
+                    context.profile->record_native_trace_exit(context.function, exit);
                 };
                 frame.trace_completed=+[](void* raw,std::uint64_t count) noexcept {
                     auto& context=*static_cast<NativeMachineContext*>(raw);
                     context.profile->record_native_trace_completion(count,context.function);
                 };
             }
-            accepted=native_code->run(target,frame,cursor,control,error);
+            const auto child_cpu_start=cost_profile_ ? cost_profile_->diagnostic_clock() : 0;
+            accepted=native_code->run(target,frame,cursor,control,error,
+                use_trace ? ComponentNativeEntryTier::Trace
+                    : ((use_optimized || use_jit) ? ComponentNativeEntryTier::Optimized
+                                                 : ComponentNativeEntryTier::Baseline),*execution.plan);
+            if(cost_profile_){
+                const auto child_cpu_end=cost_profile_->diagnostic_clock();
+                if(child_cpu_end>=child_cpu_start)
+                    cost_profile_->record_native_call_child(target,child_cpu_end-child_cpu_start);
+            }
         });
         if(control.remaining>entry_budget){
             error="native callee increased its checked-work budget";
@@ -2525,14 +3995,38 @@ public:
         }
         remaining=control.remaining;
         const auto consumed=entry_budget-remaining;
-        if(cost_profile_)cost_profile_->record_borrowed_native_instructions(selected_tier,consumed,target);
+        if (cost_profile_) {
+            if (budget_ownership == NativeBudgetOwnership::Independent) {
+                cost_profile_->record_native_instructions(consumed,target);
+                if(!use_trace)cost_profile_->record_rooted_native_instructions(selected_tier,consumed,target);
+            } else if(!use_trace) {
+                cost_profile_->record_borrowed_native_instructions(selected_tier,consumed,target);
+            }
+        }
         tiers_owner_->observe_execution(target,consumed);
         execution.block=cursor.block;execution.instruction=cursor.instruction;
         execution.predecessor=cursor.predecessor;execution.entered=cursor.entered!=0;
         if(machine_exception){child_record.phase=Phase::Failed;std::rethrow_exception(machine_exception);}
         if(!accepted){child_record.phase=Phase::Failed;return ComponentNativeHelperStatus::Rejected;}
+        if (cost_profile_) {
+            const auto opcode = cursor.instruction < body.instructions.size()
+                ? body.instructions[cursor.instruction].opcode : UINT32_MAX;
+            cost_profile_->record_native_machine_exit(target,
+                static_cast<std::uint32_t>(control.exit), control.reserved, opcode);
+            if (control.exit == ComponentNativeExit::Handoff &&
+                control.reserved == static_cast<std::uint32_t>(ComponentNativeHandoffReason::Operation) &&
+                cursor.instruction < target_layout.operations.size())
+                cost_profile_->record_native_machine_handoff_kind(target,
+                    static_cast<std::uint32_t>(target_layout.operations[cursor.instruction].kind()));
+        }
         if(control.exit==ComponentNativeExit::Continue)
             return ComponentNativeHelperStatus::CallActivation;
+        if(control.exit==ComponentNativeExit::Handoff &&
+            control.reserved==static_cast<std::uint32_t>(ComponentNativeHandoffReason::PlanMismatch)){
+            if(cost_profile_)cost_profile_->record_deoptimization();
+            execution.native_fallback.deoptimize();
+            execution.use_native=execution.use_jit=execution.use_optimized=execution.use_trace=false;
+        }
         if(control.exit==ComponentNativeExit::Yield || control.exit==ComponentNativeExit::Handoff)
             return ComponentNativeHelperStatus::CallActivation;
         if(control.exit!=ComponentNativeExit::Return || cursor.block>=target_layout.block_indices.size()){
@@ -2567,7 +4061,7 @@ public:
         if (caller.slot_ >= frames_.size() || !frames_[caller.slot_].execution) return fallback(4);
         auto& cursor=*frames_[caller.slot_].execution;
         cursor.instruction=instruction;
-        const auto caller_body_owner=cursor.program->executable_body(cursor.function);
+        const auto caller_body_owner=cursor.body_owner ? cursor.body_owner : cursor.program->executable_body(cursor.function);
         if(!caller_body_owner)return fallback(5);
         const auto& caller_body=*caller_body_owner;
         if(instruction>=caller_body.instructions.size())return fallback(5);
@@ -2580,12 +4074,20 @@ public:
             caller_body.instructions[instruction].result_type==VJ_CPP_SCALAR_VOID
                 ? std::optional<std::uint32_t>{}
                 : std::optional<std::uint32_t>(caller_body.instructions[instruction].result),0,cursor.function};
+        // Selection borrows this boundary until a synchronous child owns it.
+        // Inline Success/Handoff and exceptions must leave no pending marker
+        // that could reject a later advance or closure publication. The
+        // caller's Execution remains stable when the deque gains a child.
+        struct SelectionBoundary {
+            Execution* owner;
+            ~SelectionBoundary(){if(owner)owner->pending.reset();}
+        } selection_boundary{&cursor};
         std::optional<Invocation> selected;
         selected=select_indirect_impl(caller,error);
         if (!selected) {
             if(cost_profile_)cost_profile_->record_native_indirect_fallback_reason(0);
             if(cost_profile_ && !error.empty())cost_profile_->record_native_indirect_failure(error);
-            cursor.pending.reset();error.clear();return ComponentNativeHelperStatus::Handoff;
+            error.clear();return ComponentNativeHelperStatus::Handoff;
         }
         if (selected->native) {
             // A native callable is an authenticated host identity, not a
@@ -2594,18 +4096,23 @@ public:
             // a scheduler boundary. Async or allocating hosts return
             // Unsupported and retain the ordinary effect owner.
             if (!inline_host_) return fallback(0);
+            ComponentCostProfile::InlineHostEffect inline_effect(cost_profile_,
+                ComponentCostProfile::Phase::OtherHost);
             const auto result = inline_host_->try_execute_inline(
                 cursor.function, caller_body.instructions[instruction], caller_body,
+                cursor.plan->operations[instruction], *cursor.plan,
                 caller_access, error);
-            if (result == ComponentInlineHostResult::Completed)
+            if (result == ComponentInlineHostResult::Completed) {
+                inline_effect.commit();
                 return ComponentNativeHelperStatus::Success;
+            }
             if (result == ComponentInlineHostResult::Unsupported)
                 return fallback(0);
             return ComponentNativeHelperStatus::Rejected;
         }
         if (!selected->target) return fallback(0);
         if(selected->target->asynchronous()){
-            if(!roots_owner_ || !task_owner_){if(cost_profile_)cost_profile_->record_native_indirect_fallback_reason(1);cursor.pending.reset();error.clear();return ComponentNativeHelperStatus::Handoff;}
+            if(!roots_owner_ || !task_owner_){if(cost_profile_)cost_profile_->record_native_indirect_fallback_reason(1);error.clear();return ComponentNativeHelperStatus::Handoff;}
             const bool was_busy_after_selection=busy_;busy_=false;
             std::optional<Handle> child;
             try {
@@ -2627,12 +4134,25 @@ public:
         const bool was_busy=busy_;busy_=false;
         std::optional<Handle> child;
         try {
-            child=enter_call_impl(caller,selected->site,error,selected->target,
-                selected->function,selected->closure);
+            // Selection already authenticated the indirect site's signature,
+            // package owner, closure target, and checked function plan. Reuse
+            // that immutable proof at the frame boundary so synchronous
+            // closure calls do not repeat the generic structural-admission
+            // path on every invocation. enter_call_impl still verifies the
+            // live body/shape, exact pending site, capture destinations, and
+            // owner; any mismatch remains a typed-slot fallback.
+            if (!selected->plan) {
+                busy_=was_busy;
+                error.clear();
+                return fallback(3);
+            }
+            child=enter_admitted_call(caller,selected->site,selected->target,error,
+                selected->function,selected->closure,false,selected->plan);
         } catch (...) { busy_=was_busy; throw; }
         busy_=was_busy;
         if(child){
             cursor.instruction=instruction;
+            selection_boundary.owner=nullptr;
             return ComponentNativeHelperStatus::CallActivation;
         }
         return fallback(3);
@@ -2650,8 +4170,8 @@ public:
             caller.slot_ + 1 != frames_.size() || !frames_[caller.slot_].execution) return reject(1);
         auto& record = frames_[caller.slot_];
         auto& cursor = *record.execution;
-        const auto caller_body_owner=program_owner_->executable_body(cursor.function);
-        if(!caller_body_owner)return reject(9);
+        const auto caller_body_owner=cursor.body_owner ? cursor.body_owner : program_owner_->executable_body(cursor.function);
+        if(!caller_body_owner || !cursor.plan)return reject(9);
         const auto& caller_body=*caller_body_owner;
         if (instruction>=caller_body.instructions.size()) return reject(9);
         const auto& call=caller_body.instructions[instruction];
@@ -2660,17 +4180,35 @@ public:
         // before publishing the site, then demand only the resolved plan.
         if (call.opcode!=VJ_CPP_OPCODE_CALL_DIRECT || call.target_function!=target)
             return reject(7);
-        if (!program_owner_->ensure_call_site(cursor.function,instruction,error))
-            return reject(6);
         // Native code owns the live cursor while it is running. Publish the
         // call instruction into the checked cursor before entering the shared
         // call-frame machinery; the outer advance copies the native cursor
         // back after the native activation returns.
         cursor.instruction = instruction;
-        const auto& function = *program_owner_->functions()[cursor.function].executable;
-        if (instruction >= function.direct_indices.size() || function.direct_indices[instruction] == SIZE_MAX ||
-            function.direct_indices[instruction] >= program_owner_->direct_sites().size()) return reject(6);
-        const auto site_index=function.direct_indices[instruction];
+        const auto& function = *cursor.plan;
+        // A published checked plan already carries the authenticated site
+        // index. Reusing that immutable site avoids re-entering the lazy
+        // catalog publication path on every native direct call. If the index
+        // is absent or the site is not fully published, retain the original
+        // materialization path and then re-read the plan.
+        auto site_index = instruction < function.direct_indices.size()
+            ? function.direct_indices[instruction] : SIZE_MAX;
+        bool published_site = site_index != SIZE_MAX &&
+            site_index < program_owner_->direct_sites().size() &&
+            program_owner_->direct_sites()[site_index].site &&
+            program_owner_->direct_sites()[site_index].resolved_target != UINT32_MAX;
+        if (!published_site) {
+            if (!program_owner_->ensure_call_site(cursor.function,instruction,error))
+                return reject(6);
+            const auto& refreshed = *cursor.plan;
+            site_index = instruction < refreshed.direct_indices.size()
+                ? refreshed.direct_indices[instruction] : SIZE_MAX;
+            published_site = site_index != SIZE_MAX &&
+                site_index < program_owner_->direct_sites().size() &&
+                program_owner_->direct_sites()[site_index].site &&
+                program_owner_->direct_sites()[site_index].resolved_target != UINT32_MAX;
+        }
+        if (!published_site) return reject(6);
         const auto& direct_site=program_owner_->direct_sites()[site_index];
         // Publication authenticated the package relocation. Never treat the
         // source body's logical symbol as a component frame index.
@@ -2678,10 +4216,15 @@ public:
             return reject(7);
         target=direct_site.resolved_target;
         resolved_target=target;
-        if (target>=program_owner_->functions().size() ||
-            !program_owner_->ensure_function_plan(target,error)) return reject(2);
+        if (target>=program_owner_->functions().size()) return reject(2);
         if (direct_site.dispatch_class == CheckedComponentProgram::DirectDispatchClass::Asynchronous) {
             if(cost_profile_)cost_profile_->record_direct_dispatch_class(2);
+            // Async activation still needs its target frame plan before the
+            // scheduler takes ownership. Synchronous calls obtain the same
+            // authenticated target plan from native_call_plan below, so do
+            // not repeat this gate on the hot direct-call path.
+            const auto target_plan=program_owner_->function_plan(target,error);
+            if (!target_plan || !target_plan->target) return reject(2);
             if(!roots_owner_ || !task_owner_)return reject(3);
             cursor.pending=Boundary{Action::Effect,instruction,
                 call.result_type==VJ_CPP_SCALAR_VOID?std::optional<std::uint32_t>{}:std::optional<std::uint32_t>(call.result),0,cursor.function};
@@ -2689,7 +4232,7 @@ public:
             std::optional<Handle> child;
             try {
                 child=enter_admitted_fused_async_call(caller,direct_site.site,
-                    program_owner_->functions()[target].executable->target,roots_owner_,error);
+                    target_plan->target,roots_owner_,error);
             } catch (...) { busy_=was_busy; throw; }
             busy_=was_busy;
             if(child){
@@ -2699,22 +4242,288 @@ public:
             cursor.pending.reset();error.clear();return reject(3);
         }
         std::uint32_t managed_reason=2;
-        const auto native_plan=program_owner_->native_call_plan(cursor.function,instruction,error);
-        if (!native_plan) return reject(3);
-        if(cost_profile_)cost_profile_->record_direct_dispatch_class(native_plan->activation_candidate?1:0);
-        if (native_plan->activation_candidate) {
-            if (!native_direct_eligibility_cache_ || target>=native_direct_eligibility_cache_->size()) return reject(3);
-            auto& eligibility=(*native_direct_eligibility_cache_)[target];
-            if (!eligibility) {
-                std::string eligibility_error;
-                bool transient_context=false;
-                const bool eligible=native_direct_call_eligible(target,eligibility_error,&transient_context);
-                if (!transient_context) eligibility=eligible?1:2;
+        std::shared_ptr<const CheckedComponentProgram::NativeCallPlan> native_plan;
+        if (cursor.native_call_plan_instruction == instruction && cursor.native_call_plan &&
+            cursor.native_call_plan->caller == cursor.function &&
+            cursor.native_call_plan->target == target) {
+            native_plan = cursor.native_call_plan;
+        } else {
+            native_plan = program_owner_->native_call_plan(cursor.function,instruction,error,
+                cursor.plan,site_index);
+            if (native_plan) {
+                cursor.native_call_plan_instruction = instruction;
+                cursor.native_call_plan = native_plan;
             }
+        }
+        if (!native_plan) return reject(3);
+        // A call-plan cache is activation-local, but body publication can
+        // replace an executable generation without changing its frame shape.
+        // Never apply parameter moves or scalar-leaf facts from an older
+        // generation to the current body. Invalidate and re-authenticate the
+        // cache entry; a mismatch remains a checked fallback, never a guess.
+        const auto current_caller_body = cursor.body_owner ? cursor.body_owner :
+            program_owner_->executable_body(cursor.function);
+        const auto current_target_body = program_owner_->executable_body(target);
+        const bool plan_generation_matches = current_caller_body && current_target_body &&
+            native_plan->caller_plan && native_plan->target_plan &&
+            native_plan->caller_plan.get() == cursor.plan.get() &&
+            program_owner_->is_current_function_plan(target,native_plan->target_plan.get()) &&
+            native_plan->caller_plan->body_owner.get() == current_caller_body.get() &&
+            native_plan->target_plan->body_owner.get() == current_target_body.get();
+        if (!plan_generation_matches) {
+            cursor.native_call_plan_instruction = UINT32_MAX;
+            cursor.native_call_plan.reset();
+            native_plan = program_owner_->native_call_plan(cursor.function,instruction,error,
+                cursor.plan,site_index);
+            if (!native_plan) return reject(3);
+            if (!current_caller_body || !current_target_body || !native_plan->caller_plan ||
+                !native_plan->target_plan ||
+                native_plan->caller_plan.get() != cursor.plan.get() ||
+                !program_owner_->is_current_function_plan(target,native_plan->target_plan.get()) ||
+                native_plan->caller_plan->body_owner.get() != current_caller_body.get() ||
+                native_plan->target_plan->body_owner.get() != current_target_body.get())
+                return reject(3);
+            cursor.native_call_plan_instruction = instruction;
+            cursor.native_call_plan = native_plan;
+        }
+        if(cost_profile_)cost_profile_->record_direct_dispatch_class(native_plan->activation_candidate?1:0);
+        if (native_plan->activation_candidate && !native_plan->scalar_leaf_candidate) {
+            if (!native_direct_eligibility_cache_ || target>=native_direct_eligibility_cache_->size()) return reject(3);
+            const auto eligibility = admit_native_direct_call(target);
             if (eligibility==1) {
                 managed_reason=3;
-                if (const auto machine_call=run_native_machine_call(caller,instruction,target,remaining,error))
+                if (const auto machine_call=run_native_machine_call(caller,instruction,target,remaining,error,
+                    NativeBudgetOwnership::Borrowed,native_plan))
                     return *machine_call;
+            }
+        }
+        // A scalar leaf with one authenticated constant or parameter-load
+        // instruction has no frame-local roots, host effects, suspension, or
+        // control-flow continuation. Complete this narrow case directly in
+        // the caller's checked frame; every other callee keeps the ordinary
+        // native child frame and deoptimization boundary below.
+        const auto target_body_owner = native_plan->target_body
+            ? native_plan->target_body
+            : program_owner_->executable_body(target);
+        if (native_plan->scalar_leaf_candidate && target_body_owner &&
+            remaining >= target_body_owner->instructions.size()) {
+            // Select the callee's published tier, not the caller's entry
+            // flags. A scalar leaf executes inside the caller frame, so its
+            // tier is otherwise invisible to the aggregate accounting and
+            // JIT/optimized borrowed work is mislabeled as baseline.
+            if (tiers_owner_->jit_candidate(target))
+                (void)tiers_owner_->schedule_jit(target);
+            (void)tiers_owner_->promote_trace_for_invocation(target);
+            const bool target_use_optimized = tiers_owner_->promote_optimized_for_invocation(target);
+            const bool target_use_jit = !target_use_optimized &&
+                (tiers_owner_->promote_jit_for_invocation(target) ||
+                 tiers_owner_->jit_dispatch(target) != nullptr);
+            const auto borrowed_tier = target_use_optimized
+                ? ComponentCostProfile::RootedNativeTier::Optimized
+                : (target_use_jit ? ComponentCostProfile::RootedNativeTier::Jit
+                                  : ComponentCostProfile::RootedNativeTier::Baseline);
+            if (cost_profile_)
+                cost_profile_->record_borrowed_native_entry(borrowed_tier, target);
+            // The authenticated plan already pins the exact checked target
+            // body for this generation. Reuse it here; unauthenticated
+            // callers retain the canonical lookup before admission.
+            const auto* target_body=target_body_owner.get();
+            const bool shape_candidate=call.result!=UINT32_MAX &&
+                call.result<record.layout->ranges().values.size() &&
+                call.result_type!=VJ_CPP_SCALAR_VOID &&
+                call.result_type!=VJ_CPP_SCALAR_STRING &&
+                call.result_type!=VJ_CPP_SCALAR_HANDLE && target_body &&
+                target_body->descriptor.result_type==call.result_type &&
+                target_body->instructions.size()>=1 && target_body->instructions.size()<=8 &&
+                target_body->blocks.front().terminator.kind==VJ_CPP_TERMINATOR_RETURN &&
+                target_body->blocks.front().instruction_count==target_body->instructions.size() &&
+                target_body->blocks.front().first_instruction==0 &&
+                target_body->blocks.front().terminator.value==target_body->instructions.back().result;
+            if (shape_candidate) {
+                const auto& destination=record.layout->ranges().values[call.result];
+                const auto& destination_shape=shapes_->layouts()[destination.shape];
+                if (destination_shape.kind==ValueLayoutKind::Scalar && destination_shape.words==1) {
+                    bool published=false;
+                    caller.storage_->with_words_admitted(caller.memory_,[&](auto words) {
+                        const auto& dimensions=record.layout->storage();
+                        auto* flags=reinterpret_cast<unsigned char*>(words.data()+2*dimensions.component_words);
+                        ComponentValueAccess access(record.layout,references_,
+                            words.first(dimensions.component_words),
+                            words.subspan(dimensions.component_words,dimensions.component_words),
+                            {flags,dimensions.values},{flags+dimensions.values,dimensions.values},
+                            words.subspan(2*dimensions.component_words+dimensions.flag_words,dimensions.traversal_words),{},
+                            words.subspan(dimensions.binding_offset,dimensions.binding_words));
+                        access.borrowed_values_ = record.borrowed_values;
+                        const auto target_value_count=native_plan->target_plan->frame->ranges().values.size();
+                        // Scalar-leaf admission is deliberately bounded to a
+                        // tiny, nonallocating body. Keep its temporary SSA
+                        // values on the stack for the common case; retain a
+                        // vector spill for an unusually large admitted frame.
+                        // This changes allocation policy only: slot identity,
+                        // initialized checks and publication remain identical.
+                        constexpr std::size_t inline_value_capacity=16;
+                        std::array<std::uint64_t,inline_value_capacity> inline_values{};
+                        std::array<std::uint8_t,inline_value_capacity> inline_initialized{};
+                        std::array<const std::uint64_t*,inline_value_capacity> borrowed_values{};
+                        std::vector<std::uint64_t> spilled_values;
+                        std::vector<std::uint8_t> spilled_initialized;
+                        std::span<std::uint64_t> values;
+                        std::span<std::uint8_t> initialized;
+                        if (target_value_count <= inline_value_capacity) {
+                            values = std::span<std::uint64_t>(inline_values.data(),target_value_count);
+                            initialized = std::span<std::uint8_t>(inline_initialized.data(),target_value_count);
+                        } else {
+                            spilled_values.assign(target_value_count,0);
+                            spilled_initialized.assign(target_value_count,0);
+                            values = std::span<std::uint64_t>(spilled_values.data(),spilled_values.size());
+                            initialized = std::span<std::uint8_t>(spilled_initialized.data(),spilled_initialized.size());
+                        }
+                        const auto source_for_target_value = [&](std::uint32_t target_value,
+                            std::uint64_t& result) -> bool {
+                            if (target_value>=values.size() || !initialized[target_value]) {
+                                error="native scalar leaf operand is not initialized";
+                                return false;
+                            }
+                            if (target_value < borrowed_values.size() && borrowed_values[target_value]) {
+                                result = *borrowed_values[target_value];
+                                return true;
+                            }
+                            result=values[target_value]; return true;
+                        };
+                        const bool borrow_parameters = native_plan->scalar_leaf_borrow_candidate &&
+                            target_value_count <= inline_value_capacity;
+                        for (const auto& move : native_plan->parameter_moves) {
+                            if (move.destination>=values.size() ||
+                                move.source_value>=record.layout->ranges().values.size()) {
+                                error="native scalar leaf parameter move is outside its admitted frame";
+                                return;
+                            }
+                            const auto& source_range=record.layout->ranges().values[move.source_value];
+                            std::uint64_t validated_word = 0;
+                            if (!access.scalar_admitted(move.source_value,source_range,
+                                    validated_word,error)) return;
+                            if (borrow_parameters) {
+                                // The caller storage lock remains held for the
+                                // complete scalar-leaf evaluation. Admission
+                                // proves this word is an initialized scalar,
+                                // and proves the callee never redefines the
+                                // borrowed parameter slot.
+                                if (source_range.offset >= words.size()) {
+                                    error="native scalar leaf borrowed parameter is outside its caller storage";
+                                    return;
+                                }
+                                borrowed_values[move.destination] = words.data()+source_range.offset;
+                            } else {
+                                values[move.destination] = validated_word;
+                            }
+                            initialized[move.destination]=1;
+                        }
+                        bool computed = true;
+                        for (const auto& instruction : target_body->instructions) {
+                        std::uint64_t word=0;
+                        const auto read_operand = [&](std::uint32_t operand, std::uint64_t& result) -> bool {
+                            return source_for_target_value(operand,result);
+                        };
+                        switch (instruction.opcode) {
+                        case VJ_CPP_OPCODE_LOAD_LOCAL: {
+                            if (!read_operand(native_plan->target_plan->local_base+instruction.local_slot,word)) return;
+                            break;
+                        }
+                        case VJ_CPP_OPCODE_BOOL_CONSTANT:
+                        case VJ_CPP_OPCODE_INT_CONSTANT:
+                        case VJ_CPP_OPCODE_FLOAT_CONSTANT:
+                            word=static_cast<std::uint64_t>(instruction.immediate);
+                            break;
+                        case VJ_CPP_OPCODE_NEGATE_INT:
+                            computed=read_operand(instruction.left,word);
+                            if (computed) word=std::uint64_t{0}-word;
+                            break;
+                        case VJ_CPP_OPCODE_NOT_BOOL:
+                            computed=read_operand(instruction.left,word);
+                            if (computed) word=word==0;
+                            break;
+                        case VJ_CPP_OPCODE_NEGATE_FLOAT:
+                            computed=read_operand(instruction.left,word);
+                            if (computed) word=std::bit_cast<std::uint64_t>(-
+                                std::bit_cast<double>(word));
+                            break;
+                        case VJ_CPP_OPCODE_INT_TO_FLOAT:
+                            computed=read_operand(instruction.left,word);
+                            if (computed) word=std::bit_cast<std::uint64_t>(static_cast<double>(
+                                std::bit_cast<std::int64_t>(word)));
+                            break;
+                        case VJ_CPP_OPCODE_ADD_INT:
+                        case VJ_CPP_OPCODE_SUBTRACT_INT:
+                        case VJ_CPP_OPCODE_MULTIPLY_INT:
+                        case VJ_CPP_OPCODE_LESS_THAN_INT:
+                        case VJ_CPP_OPCODE_EQUAL_INT:
+                        case VJ_CPP_OPCODE_EQUAL_BOOL:
+                        case VJ_CPP_OPCODE_ADD_FLOAT:
+                        case VJ_CPP_OPCODE_SUBTRACT_FLOAT:
+                        case VJ_CPP_OPCODE_MULTIPLY_FLOAT:
+                        case VJ_CPP_OPCODE_DIVIDE_FLOAT:
+                        case VJ_CPP_OPCODE_LESS_THAN_FLOAT:
+                        case VJ_CPP_OPCODE_EQUAL_FLOAT: {
+                            std::uint64_t left=0,right=0;
+                            computed=read_operand(instruction.left,left) &&
+                                read_operand(instruction.right,right);
+                            if (computed) {
+                                if (instruction.opcode==VJ_CPP_OPCODE_ADD_INT) word=left+right;
+                                else if (instruction.opcode==VJ_CPP_OPCODE_SUBTRACT_INT) word=left-right;
+                                else if (instruction.opcode==VJ_CPP_OPCODE_MULTIPLY_INT) word=left*right;
+                                else if (instruction.opcode==VJ_CPP_OPCODE_LESS_THAN_INT)
+                                    word=std::bit_cast<std::int64_t>(left)<std::bit_cast<std::int64_t>(right);
+                                else if (instruction.opcode==VJ_CPP_OPCODE_EQUAL_INT ||
+                                         instruction.opcode==VJ_CPP_OPCODE_EQUAL_BOOL) word=left==right;
+                                else if (instruction.opcode==VJ_CPP_OPCODE_ADD_FLOAT)
+                                    word=std::bit_cast<std::uint64_t>(std::bit_cast<double>(left)+std::bit_cast<double>(right));
+                                else if (instruction.opcode==VJ_CPP_OPCODE_SUBTRACT_FLOAT)
+                                    word=std::bit_cast<std::uint64_t>(std::bit_cast<double>(left)-std::bit_cast<double>(right));
+                                else if (instruction.opcode==VJ_CPP_OPCODE_MULTIPLY_FLOAT)
+                                    word=std::bit_cast<std::uint64_t>(std::bit_cast<double>(left)*std::bit_cast<double>(right));
+                                else if (instruction.opcode==VJ_CPP_OPCODE_DIVIDE_FLOAT)
+                                    word=std::bit_cast<std::uint64_t>(std::bit_cast<double>(left)/std::bit_cast<double>(right));
+                                else if (instruction.opcode==VJ_CPP_OPCODE_LESS_THAN_FLOAT)
+                                    word=std::bit_cast<double>(left)<std::bit_cast<double>(right);
+                                else word=std::bit_cast<double>(left)==std::bit_cast<double>(right);
+                            }
+                            break;
+                        }
+                        default:
+                            computed=false;
+                            error="native scalar leaf opcode is not admitted";
+                            break;
+                        }
+                        if (!computed || instruction.result>=values.size()) return;
+                        values[instruction.result]=word;
+                        initialized[instruction.result]=1;
+                        }
+                        const auto result_value=target_body->blocks.front().terminator.value;
+                        if (result_value>=values.size() || !initialized[result_value]) {
+                            error="native scalar leaf result is not initialized";
+                            return;
+                        }
+                        published=access.publish_scalar_admitted(call.result,destination,values[result_value],error);
+                    });
+                    if (published) {
+                        // Scheduler work is charged per checked instruction,
+                        // including instructions executed inside a borrowed
+                        // scalar leaf. Charging only the helper entry made a
+                        // caller with two three-instruction callees report
+                        // six units instead of the ten units actually run.
+                        remaining -= target_body->instructions.size();
+                        if (cost_profile_) {
+                            cost_profile_->record_native_scalar_leaf_completion();
+                            cost_profile_->record_borrowed_native_instructions(
+                                borrowed_tier, target_body->instructions.size(), target);
+                            // The rooted native span owns this shared budget
+                            // delta; the leaf completion is an overlapping view.
+                        }
+                        tiers_owner_->observe_execution(target, target_body->instructions.size());
+                        return ComponentNativeHelperStatus::Success;
+                    }
+                    error.clear();
+                }
             }
         }
         // A synchronous callee that is not eligible for borrowed native
@@ -2726,14 +4535,14 @@ public:
         // second dispatch boundary on every invocation.
         if (direct_site.dispatch_class == CheckedComponentProgram::DirectDispatchClass::Synchronous &&
             direct_site.site &&
-            target < program_owner_->functions().size() &&
-            program_owner_->functions()[target].executable &&
-            program_owner_->functions()[target].executable->target) {
+            target < program_owner_->functions().size() && native_plan &&
+            native_plan->target_plan && native_plan->target_plan->target) {
             // This is the managed deoptimization boundary: the native
             // activation has authenticated the call site but cannot execute
             // the callee in its borrowed ABI. Publish the boundary before
             // entering the managed child so diagnostics distinguish a real
             // deoptimization from an asynchronous JIT compilation failure.
+            if (cost_profile_) cost_profile_->record_deoptimization();
             if (vj::runtime::startup_trace_process_enabled())
                 vj::runtime::startup_trace_process_metric("cpp.component-tier.deoptimized", target);
             cursor.pending = Boundary{Action::ManagedCall, instruction,
@@ -2744,8 +4553,16 @@ public:
             busy_ = false;
             std::optional<Handle> child;
             try {
-                child = enter_call_impl(caller, direct_site.site, error,
-                    program_owner_->functions()[target].executable->target);
+                // The native call plan already authenticated this exact
+                // synchronous site, target, and immutable target body. Reuse
+                // its target plan at the managed deoptimization boundary so
+                // direct calls do not repeat generic signature admission on
+                // every unsupported native activation. The admitted entry
+                // still checks the live cursor, body/shape, owner, and frame
+                // capture invariants; any mismatch falls back below.
+                child = enter_admitted_call(caller, direct_site.site,
+                    native_plan->target_plan->target,
+                    error, {}, {}, false, native_plan->target_plan, native_plan.get());
             } catch (...) {
                 busy_ = was_busy;
                 throw;
@@ -2782,25 +4599,47 @@ public:
             return boundary;
         }
         auto& cursor=*record.execution;
-        if (!validate_execution_identity(cursor,error)) return {};
-        // Function plans are the immutable execution contract.  Call-site
-        // catalogs are a separate publication boundary and must stay lazy:
-        // entering a function that never reaches a call must not construct
-        // every direct/indirect site in that body.  The concrete call cases
-        // below publish their site immediately before consuming it.
-        if (!cursor.plan) {
-            if (!cursor.program->ensure_function_plan(cursor.function,error)) return {};
-            if (cursor.function >= cursor.program->functions().size() ||
-                !(cursor.plan = cursor.program->functions()[cursor.function].executable)) {
+        (void)cursor.native_fallback.resume_after_checked_progress(cursor.native_position());
+        bool checked_attempt_recorded=false;
+        if (!cursor.contract_authenticated) {
+            if (!validate_execution_identity(cursor,error)) return {};
+            // Function plans are the immutable execution contract. Call-site
+            // catalogs are a separate publication boundary and must stay lazy:
+            // entering a function that never reaches a call must not construct
+            // every direct/indirect site in that body. The concrete call cases
+            // below publish their site immediately before consuming it.
+            if (cursor.function >= cursor.program->functions().size()) {
                 error = "execution advance has no admitted function plan";
                 return {};
             }
+            if (cursor.program != program_owner_.get()) {
+                error = "execution advance crossed its authenticated program owner";
+                return {};
+            }
+            auto expected_plan = cursor.plan;
+            if (!expected_plan) {
+                if (!program_owner_->ensure_function_plan(cursor.function,error)) return {};
+                expected_plan = program_owner_->function_plan(cursor.function,error);
+                if (!expected_plan) {
+                    error = "execution advance has no admitted function plan";
+                    return {};
+                }
+                cursor.plan = expected_plan;
+            }
+            if (record.layout.get() != expected_plan->frame.get()) {
+                error="execution advance crossed its canonical frame layout";
+                return {};
+            }
+            const auto expected_body = cursor.body_owner ? cursor.body_owner : expected_plan->body_owner;
+            if (!expected_body) { error="execution advance has no pinned executable body"; return {}; }
+            if (!cursor.body_owner) cursor.body_owner = expected_body;
+            if (!expected_plan->body_owner || expected_plan->body_owner.get() != cursor.body_owner.get()) {
+                error="execution plan/body owner differs after activation binding";
+                return {};
+            }
+            cursor.contract_authenticated=true;
         }
         const auto& function=*cursor.plan;
-        if (!cursor.body_owner) {
-            cursor.body_owner = cursor.program->executable_body(cursor.function);
-            if (!cursor.body_owner) { error="execution advance has no executable body"; return {}; }
-        }
         const auto& body=*cursor.body_owner;
         // A resumed cursor may be executing a callee after a native/managed
         // boundary while the frame record still carries the caller's cached
@@ -2813,12 +4652,12 @@ public:
             error="execution eligibility table was not materialized at admission";
             return {};
         }
-        if (!cursor.tier_decided) {
+        if (!cursor.native_fallback.blocked() && !cursor.tier_decided) {
             cursor.tier_decided = true;
             cursor.use_native = tiers_owner_ &&
-                tiers_owner_->promote_native_for_invocation(cursor.function);
+                tiers_owner_->promote_native_for_invocation(cursor.function, true);
             entry_feedback_sampled = tiers_owner_ != nullptr;
-        } else if (tiers_owner_ && !cursor.use_native) {
+        } else if (!cursor.native_fallback.blocked() && tiers_owner_ && !cursor.use_native) {
             // Resume the same words/flags/cursor at an existing scheduler
             // boundary. Borrowed callee eligibility does not gate this frame.
             cursor.use_native = tiers_owner_->native_for_progress(cursor.function);
@@ -2828,6 +4667,10 @@ public:
                 (void)tiers_owner_->schedule_jit(cursor.function);
             const auto epoch = tiers_owner_->publication_epoch();
             const auto feedback_epoch = tiers_owner_->feedback_epoch();
+            const bool trace_epoch_changed =
+                !cursor.trace_promotion_checked ||
+                cursor.tier_epoch != epoch ||
+                cursor.feedback_epoch != feedback_epoch;
             if (cursor.tier_epoch != epoch || cursor.feedback_epoch != feedback_epoch) {
                 cursor.use_optimized = cursor.use_native &&
                     tiers_owner_->has(ComponentExecutionTiers::Kind::NativeOptimized) &&
@@ -2837,7 +4680,11 @@ public:
                 cursor.tier_epoch = epoch;
                 cursor.feedback_epoch = feedback_epoch;
             }
-            (void)tiers_owner_->promote_trace_for_invocation(cursor.function);
+            if (trace_epoch_changed) {
+                cursor.use_trace = cursor.use_native &&
+                    tiers_owner_->promote_trace_for_invocation(cursor.function);
+                cursor.trace_promotion_checked = true;
+            }
         }
         if (cursor.use_native && tiers_owner_ && tiers_owner_->has(ComponentExecutionTiers::Kind::NativeBaseline)) {
             // Reserve only the small reusable segment.  Do not preallocate the
@@ -2847,19 +4694,44 @@ public:
             // can_push_without_growth() and takes the managed fallback.
             (void)storage_.prepare_nested_segment();
         }
+        ComponentCostProfile::Scope frame_storage_scope(cost_profile_,ComponentCostProfile::Phase::FrameStorageExecution,cursor.function);
+        std::optional<ComponentCostProfile::Scope> native_frame_scope;
+        std::optional<ComponentCostProfile::Scope> checked_loop_scope;
+        // `valid(handle)` above authenticated owner, generation and deepest
+        // frame before this synchronous borrow.  The admitted variant keeps
+        // that proof as the boundary contract and avoids repeating the same
+        // metadata lookup on every scheduler quantum; nested calls still
+        // retain the borrow-depth and lifetime checks.
         try { handle.storage_->with_words(handle.memory_,[&](auto words){
             auto* flags=reinterpret_cast<unsigned char*>(words.data()+2*layout.storage().component_words);
             const auto& dimensions=layout.storage();
             ComponentValueAccess access(function.frame,references_,words.first(dimensions.component_words),words.subspan(dimensions.component_words,dimensions.component_words),
                 {flags,dimensions.values},{flags+dimensions.values,dimensions.values},words.subspan(2*dimensions.component_words+dimensions.flag_words,dimensions.traversal_words),{},words.subspan(dimensions.binding_offset,dimensions.binding_words));
+            access.borrowed_values_ = record.borrowed_values;
             const auto read=[&](std::uint32_t value,std::uint64_t& bits){return access.scalar(value,bits,error);};
             const auto write=[&](std::uint32_t value,std::uint64_t bits,bool reference_value=false){return reference_value?access.publish_reference(value,bits,error):access.publish_scalar(value,bits,error);};
-            const auto parallel=[&](std::span<const ComponentTransfer> moves){return access.parallel(moves,error);};
+            const auto parallel=[&](std::span<const ComponentTransfer> moves){
+                if(access.parallel(moves,error))return true;
+                error += " [phiBlock=" + std::to_string(cursor.block) +
+                    ", predecessor=" + std::to_string(cursor.predecessor) + ", transfers=";
+                for(std::size_t i=0;i<moves.size();++i){
+                    if(i)error += ",";
+                    error += std::to_string(moves[i].destination) + "<-" + std::to_string(moves[i].source);
+                }
+                error += "]";
+                return false;
+            };
             const auto stop=[&](Action action,std::optional<std::uint32_t> result={},std::optional<ManagedCallRequest> managed_call={}){
                 output=Boundary{action,cursor.instruction,result,budget-quantum,cursor.function,std::move(managed_call)};
                 cursor.pending=output;
             };
             const auto fail=[&]{
+                if (!error.empty()) {
+                    error += " [function=" + std::to_string(cursor.function) +
+                        ", instruction=" + std::to_string(cursor.instruction) +
+                        ", bodyValues=" + std::to_string(body.descriptor.value_count) +
+                        ", frameValues=" + std::to_string(layout.ranges().values.size()) + "]";
+                }
                 if(cursor.cleanup_cursor && cursor.cleanup_cursor->active){
                     std::string cleanup_error;
                     (void)cursor.cleanup.abort_remaining(cleanup_error);
@@ -2868,385 +4740,475 @@ public:
                 record.phase=Phase::Failed;
                 output.reset();
             };
-            // Compute dominators from the authenticated checked CFG once per
-            // activation. A CFG backedge is an edge to a block that
-            // dominates its source; block-array order is not a valid proxy.
-            if (!cursor.cfg_dominators_ready) {
-                const auto block_count = function.blocks.size();
-                if (block_count <= cursor.cfg_dominators.size()) {
-                    const auto all = block_count == 64 ? UINT64_MAX :
-                        (block_count ? ((UINT64_C(1) << block_count) - 1) : 0);
-                    const auto entry_id = body.descriptor.entry_block;
-                    const auto entry_index = entry_id < function.block_indices.size()
-                        ? function.block_indices[entry_id] : block_count;
-                    std::fill(cursor.cfg_dominators.begin(), cursor.cfg_dominators.end(), 0);
-                    std::fill(cursor.cfg_predecessors.begin(), cursor.cfg_predecessors.end(), 0);
-                    for (std::size_t predecessor_index = 0; predecessor_index < block_count; ++predecessor_index) {
-                        const auto& terminator = body.blocks[predecessor_index].terminator;
-                        const auto add_successor = [&](std::uint32_t successor) {
-                            if (successor >= function.block_indices.size()) return;
-                            const auto successor_index = function.block_indices[successor];
-                            if (successor_index < block_count)
-                                cursor.cfg_predecessors[successor_index] |= UINT64_C(1) << predecessor_index;
-                        };
-                        if (terminator.kind == VJ_CPP_TERMINATOR_BRANCH)
-                            add_successor(terminator.first_block);
-                        else if (terminator.kind == VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH) {
-                            add_successor(terminator.first_block);
-                            add_successor(terminator.second_block);
-                        }
-                    }
-                    if (entry_index < block_count) {
-                        cursor.cfg_dominators[entry_index] = UINT64_C(1) << entry_index;
-                        for (std::size_t index = 0; index < block_count; ++index)
-                            if (index != entry_index)
-                            cursor.cfg_dominators[index] = all;
-                    }
-                    bool changed = true;
-                    while (changed) {
-                        changed = false;
-                        for (std::size_t index = 0; index < block_count; ++index) {
-                            if (index == entry_index) continue;
-                            auto next = all;
-                            const auto predecessors = cursor.cfg_predecessors[index];
-                            if (!predecessors) next = 0;
-                            else for (std::size_t predecessor_index = 0; predecessor_index < block_count; ++predecessor_index)
-                                if (predecessors & (UINT64_C(1) << predecessor_index))
-                                    next &= cursor.cfg_dominators[predecessor_index];
-                            next |= UINT64_C(1) << index;
-                            if (next != cursor.cfg_dominators[index]) {
-                                cursor.cfg_dominators[index] = next;
-                                changed = true;
-                            }
-                        }
-                    }
-                    cursor.cfg_dominator_count = static_cast<std::uint32_t>(block_count);
-                }
-                cursor.cfg_dominators_ready = true;
-            }
             const auto branch=[&](std::uint32_t block){
+                // A native return is an untrusted cursor boundary until the
+                // checked dispatcher validates it.  Never index the block
+                // catalog before proving both cursor and target identities;
+                // malformed/deoptimized state must fall back, not crash.
+                if (cursor.block >= function.block_indices.size() ||
+                    block >= function.block_indices.size()) {
+                    error = "execution branch cursor is outside its admitted CFG";
+                    return false;
+                }
                 // Backedge feedback is advisory only and never bypasses trace
                 // proof or checked fallback.
                 if (tiers_owner_) {
                     const auto current_index = function.block_indices[cursor.block];
                     const auto target_index = function.block_indices[block];
-                    if (cursor.cfg_dominators_ready && current_index < cursor.cfg_dominator_count &&
-                        target_index < cursor.cfg_dominator_count &&
-                        (cursor.cfg_dominators[current_index] & (UINT64_C(1) << target_index)))
+                    if (current_index >= function.blocks.size() || target_index >= function.blocks.size()) {
+                        error = "execution branch index is outside its admitted CFG";
+                        return false;
+                    }
+                    if (function.cfg_feedback.observes(body.blocks[current_index], current_index, block))
                         tiers_owner_->observe_backedge(cursor.function);
                 }
                 cursor.predecessor=cursor.block;cursor.block=block;cursor.entered=false;
+                return true;
             };
-            if(cursor.use_native && tiers_owner_ && tiers_owner_->has(ComponentExecutionTiers::Kind::NativeBaseline)){
-                if(cost_profile_)cost_profile_->record_native_run(cursor.function);
-                ComponentNativeCursor native_cursor{cursor.block,cursor.instruction,cursor.predecessor,cursor.entered?1u:0u};
-                ComponentNativeControl control{quantum};
-                std::optional<ComponentCostProfile::Scope> native_prepare_scope;
-                if(cost_profile_) native_prepare_scope.emplace(cost_profile_,ComponentCostProfile::Phase::NativePrepare,cursor.function);
-                struct NativeContext {
-                    Record& record;ComponentNativeCursor& cursor;std::string& error;
-                    ComponentValueAccess& access;ComponentJobOperations* operations;
-                    ComponentModuleState* module;
-                    ComponentInlineHost* inline_host;
-                    ComponentCostProfile* profile;
-                    ComponentJobFrames* owner;Handle caller;ComponentNativeControl& control;
-                    decltype(write)& writer;decltype(parallel)& mover;std::exception_ptr exception;
-                    std::uint32_t direct_instruction=UINT32_MAX, direct_target=UINT32_MAX;
-                    static ComponentNativeHelperStatus reference(void* opaque,std::uint32_t value,std::uint64_t bits)noexcept{
-                        auto& context=*static_cast<NativeContext*>(opaque);
-                        try{return context.writer(value,bits,true)?ComponentNativeHelperStatus::Success:ComponentNativeHelperStatus::Rejected;}
-                        catch(...){context.exception=std::current_exception();return ComponentNativeHelperStatus::Exception;}
+            auto native_span = [&] {
+                const auto native_entry_instruction = cursor.instruction;
+                const auto span_budget = quantum;
+                if(!cursor.native_fallback.blocked() && cursor.use_native && tiers_owner_ && tiers_owner_->has(ComponentExecutionTiers::Kind::NativeBaseline)){
+                    native_frame_scope.emplace(cost_profile_,ComponentCostProfile::Phase::NativeFrameExecution,cursor.function);
+                    const bool known_native_operation_handoff =
+                        native_operation_handoff_sites_ && cursor.function < native_operation_handoff_sites_->size() &&
+                        native_entry_instruction < native_operation_handoff_sites_->at(cursor.function).size() &&
+                        native_operation_handoff_sites_->at(cursor.function)[native_entry_instruction] != 0 &&
+                        // A published trace owns the entry decision for this
+                        // immutable function.  The old operation-handoff cache
+                        // may describe a host-effect boundary at the first
+                        // instruction, but consulting it here would prevent the
+                        // trace version from being entered at all.  The trace
+                        // emitter still stops at that boundary and returns the
+                        // same checked cursor, so this does not bypass host,
+                        // cancellation, roots, or deoptimization contracts.
+                        !(tiers_owner_ && tiers_owner_->trace_for(cursor.function));
+                    if (known_native_operation_handoff) {
+                        // This exact site already returned Operation without
+                        // native progress in an earlier activation.  Resume the
+                        // checked cursor directly; the site cache is advisory and
+                        // is never used to bypass checked execution.
+                        cursor.native_fallback.handoff(cursor.native_position());
                     }
-                    static ComponentNativeHelperStatus parallel(void* opaque,const ComponentTransfer* moves,std::uint64_t count)noexcept{
-                        auto& context=*static_cast<NativeContext*>(opaque);
-                        try{
-                            const auto& execution=*context.record.execution;const auto& function=*execution.program->functions()[execution.function].executable;
-                            if(context.cursor.block>=function.block_indices.size()){context.error="native phi block differs from its catalog";return ComponentNativeHelperStatus::Rejected;}
-                            const auto& incoming=function.blocks[function.block_indices[context.cursor.block]].incoming;
-                            const auto found=incoming.find(context.cursor.predecessor);
-                            if(found==incoming.end() || found->second.data()!=moves || found->second.size()!=count){context.error="native phi map differs from its admitted edge";return ComponentNativeHelperStatus::Rejected;}
-                            return context.mover({moves,static_cast<std::size_t>(count)})?ComponentNativeHelperStatus::Success:ComponentNativeHelperStatus::Rejected;
-                        }catch(...){context.exception=std::current_exception();return ComponentNativeHelperStatus::Exception;}
-                    }
-                    static ComponentNativeHelperStatus synchronous(void* opaque,const ComponentOperationPlan* operation)noexcept{
-                        auto& context=*static_cast<NativeContext*>(opaque);
-                        try{
-                            const auto& execution=*context.record.execution;const auto& operations=execution.program->functions()[execution.function].executable->operations;
-                            // The native emitter passes an operation pointer
-                            // from this authenticated function table. The
-                            // public checked boundary has already validated
-                            // function and instruction identity; repeating
-                            // those pointer checks for every helper call made
-                            // the internal ABI pay scheduler-level costs.
-                            if(!operation || operation->instruction()>=operations.size()){context.error="native helper plan is absent or outside its admitted function";return ComponentNativeHelperStatus::Rejected;}
-                            if(!context.operations)return ComponentNativeHelperStatus::Handoff;
-                            if(operation->requires_allocation()){
-                                // No collection can run with native operand views
-                                // alive. Capacity decline leaves this instruction
-                                // uncommitted for the existing scheduler retry.
-                                ComponentCostProfile::Scope allocation_scope(context.profile,
-                                    ComponentJobFrames::allocation_phase(*operation),execution.function);
-                                return context.operations->execute_bounded_allocation(*operation,context.access,context.error);
-                            }
-                            if(operation->nonallocating())
-                                return context.operations->execute(*operation,context.access,context.error)?ComponentNativeHelperStatus::Success:ComponentNativeHelperStatus::Rejected;
-                            // Boundary plans keep their ordinary host/effect
-                            // protocol; they are not checked kernel operations.
-                            return ComponentNativeHelperStatus::Handoff;
-                        }catch(...){context.exception=std::current_exception();return ComponentNativeHelperStatus::Exception;}
-                    }
-                    static ComponentNativeHelperStatus host(void* opaque,const ComponentOperationPlan* operation)noexcept{
-                        auto& context=*static_cast<NativeContext*>(opaque);
-                        try{
-                            const auto& execution=*context.record.execution;
-                            const auto& function=*execution.program->functions()[execution.function].executable;
-                            const auto body_owner=execution.body_owner;
-                            if(!body_owner){context.error="native host operation has no executable body";return ComponentNativeHelperStatus::Rejected;}
-                            const auto& body=*body_owner;
-                            if(!operation || operation->instruction()>=function.operations.size() ||
-                                operation->instruction()>=body.instructions.size()){
-                                context.error="native host operation is absent or outside its admitted function";
-                                return ComponentNativeHelperStatus::Rejected;
-                            }
-                            if(context.profile)context.profile->record_native_host_call();
-                            // Checked language-runtime and aggregate operations are already
-                            // represented by an immutable operation plan. Execute them through
-                            // the existing typed kernel while the native frame is borrowed;
-                            // crossing the scheduler here only adds a continuation boundary.
-                            if(context.operations && operation->kind()!=ComponentOperationPlan::Kind::Boundary){
-                                // This frame owns a durable cursor and checked
-                                // roots. Use the same publication contract as
-                                // rooted synchronous/batch operations, including
-                                // reference-bearing values and capacity-bounded
-                                // allocation. Borrowed callees retain their
-                                // separate leaf capability proof.
-                                const auto status=synchronous(opaque,operation);
-                                if(status==ComponentNativeHelperStatus::Success && context.profile)
-                                    context.profile->record_native_host_completion();
-                                return status;
-                            }
-                            // Boundary host operations may have a synchronous
-                            // implementation even when they publish a managed
-                            // result (for example UUID or a bounded string).
-                            // Native activations are registered with the job
-                            // root enumerator while active, and the inline
-                            // host owner performs its own capacity and
-                            // suspension checks. Try the authenticated host
-                            // implementation first; only an explicit
-                            // Unsupported result crosses the scheduler.
-                            const auto& host_instruction=body.instructions[operation->instruction()];
-                            if(context.inline_host){
-                                const auto inline_result=context.inline_host->try_execute_inline(
-                                    execution.function,host_instruction,body,
-                                    context.access,context.error);
-                                if(inline_result==ComponentInlineHostResult::Completed){
-                                    if(context.profile)context.profile->record_native_host_completion();
-                                    return ComponentNativeHelperStatus::Success;
+                }
+                if(!cursor.native_fallback.blocked() && cursor.use_native && tiers_owner_ && tiers_owner_->has(ComponentExecutionTiers::Kind::NativeBaseline)){
+                    if(cost_profile_)cost_profile_->record_native_run(cursor.function);
+                    ComponentNativeCursor native_cursor=cursor.native_position();
+                    ComponentNativeControl control{quantum};
+                    std::optional<ComponentCostProfile::Scope> native_prepare_scope;
+                    if(cost_profile_) native_prepare_scope.emplace(cost_profile_,ComponentCostProfile::Phase::NativePrepare,cursor.function);
+                    struct NativeContext {
+                        Record& record;ComponentNativeCursor& cursor;std::string& error;
+                        ComponentValueAccess& access;ComponentJobOperations* operations;
+                        ComponentModuleState* module;
+                        ComponentCostProfile* profile;
+                        ComponentJobFrames* owner;Handle caller;ComponentNativeControl& control;
+                        decltype(write)& writer;decltype(parallel)& mover;std::exception_ptr exception;
+                        std::uint32_t direct_instruction=UINT32_MAX, direct_target=UINT32_MAX;
+                        static ComponentNativeHelperStatus reference(void* opaque,std::uint32_t value,std::uint64_t bits)noexcept{
+                            auto& context=*static_cast<NativeContext*>(opaque);
+                            try{return context.writer(value,bits,true)?ComponentNativeHelperStatus::Success:ComponentNativeHelperStatus::Rejected;}
+                            catch(...){context.exception=std::current_exception();return ComponentNativeHelperStatus::Exception;}
+                        }
+                        static ComponentNativeHelperStatus parallel(void* opaque,const ComponentTransfer* moves,std::uint64_t count)noexcept{
+                            auto& context=*static_cast<NativeContext*>(opaque);
+                            try{
+                                const auto& execution=*context.record.execution;
+                                if (!execution.plan) { context.error="native helper execution has no pinned function plan"; return ComponentNativeHelperStatus::Rejected; }
+                                const auto& function=*execution.plan;
+                                if(context.cursor.block>=function.block_indices.size()){context.error="native phi block differs from its catalog";return ComponentNativeHelperStatus::Rejected;}
+                                const auto& incoming=function.blocks[function.block_indices[context.cursor.block]].incoming;
+                                const auto found=incoming.find(context.cursor.predecessor);
+                                if(found==incoming.end() || found->second.data()!=moves || found->second.size()!=count){context.error="native phi map differs from its admitted edge";return ComponentNativeHelperStatus::Rejected;}
+                                return context.mover({moves,static_cast<std::size_t>(count)})?ComponentNativeHelperStatus::Success:ComponentNativeHelperStatus::Rejected;
+                            }catch(...){context.exception=std::current_exception();return ComponentNativeHelperStatus::Exception;}
+                        }
+                        static ComponentNativeHelperStatus synchronous(void* opaque,const ComponentOperationPlan* operation)noexcept{
+                            auto& context=*static_cast<NativeContext*>(opaque);
+                            try{
+                                const auto& execution=*context.record.execution;
+                                if (!execution.plan) { context.error="native helper execution has no pinned function plan"; return ComponentNativeHelperStatus::Rejected; }
+                                const auto& operations=execution.plan->operations;
+                                // The native emitter passes an operation pointer
+                                // from this authenticated function table. The
+                                // public checked boundary has already validated
+                                // function and instruction identity; repeating
+                                // those pointer checks for every helper call made
+                                // the internal ABI pay scheduler-level costs.
+                                if(!operation || operation->instruction()>=operations.size()){context.error="native helper plan is absent or outside its admitted function";return ComponentNativeHelperStatus::Rejected;}
+                                if (operation->kind() == ComponentOperationPlan::Kind::Boundary) {
+                                    return transfer_native_local(*operation, *execution.plan,
+                                        execution.body_owner.get(), context.cursor.instruction,
+                                        context.access, context.error);
                                 }
-                                if(inline_result==ComponentInlineHostResult::Failed)
+                                if(!context.operations)return ComponentNativeHelperStatus::Handoff;
+                                if(operation->kind()==ComponentOperationPlan::Kind::String &&
+                                   ComponentStringContract::baseline_safe(operation->string_identity())){
+                                    // These string kernels have a bounded,
+                                    // authenticated demand and a dedicated
+                                    // checked publication path.  Keep the
+                                    // native frame borrowed, but avoid routing
+                                    // them through the generic allocation
+                                    // owner; exhaustion still returns Handoff
+                                    // before any publication.
+                                    ComponentCostProfile::Scope allocation_scope(context.profile,
+                                        ComponentJobFrames::allocation_phase(*operation),execution.function);
+                                    ComponentCostProfile::Scope kernel_scope(context.profile,
+                                        ComponentCostProfile::Phase::NativeKernel,execution.function);
+                                    return context.operations->execute_baseline_safe(*operation,context.access,context.error,execution.plan);
+                                }
+                                if(operation->requires_allocation()){
+                                    // No collection can run with native operand views
+                                    // alive. Capacity decline leaves this instruction
+                                    // uncommitted for the existing scheduler retry.
+                                    ComponentCostProfile::Scope allocation_scope(context.profile,
+                                        ComponentJobFrames::allocation_phase(*operation),execution.function);
+                                    ComponentCostProfile::Scope kernel_scope(context.profile,
+                                        ComponentCostProfile::Phase::NativeKernel,execution.function);
+                                    return context.operations->execute_bounded_allocation(*operation,context.access,context.error,execution.plan);
+                                }
+                                if(operation->nonallocating()) {
+                                    ComponentCostProfile::Scope kernel_scope(context.profile,
+                                        ComponentCostProfile::Phase::NativeKernel,execution.function);
+                                    return context.operations->execute(*operation,context.access,context.error)?ComponentNativeHelperStatus::Success:ComponentNativeHelperStatus::Rejected;
+                                }
+                                // Boundary plans keep their ordinary host/effect
+                                // protocol; they are not checked kernel operations.
+                                return ComponentNativeHelperStatus::Handoff;
+                            }catch(...){context.exception=std::current_exception();return ComponentNativeHelperStatus::Exception;}
+                        }
+                        static ComponentNativeHelperStatus host(void* opaque,const ComponentOperationPlan* operation)noexcept{
+                            auto& context=*static_cast<NativeContext*>(opaque);
+                            try{
+                                const auto& execution=*context.record.execution;
+                                if (!execution.plan) { context.error="native helper execution has no pinned function plan"; return ComponentNativeHelperStatus::Rejected; }
+                                const auto& function=*execution.plan;
+                                const auto body_owner=execution.body_owner;
+                                if(!body_owner){context.error="native host operation has no executable body";return ComponentNativeHelperStatus::Rejected;}
+                                const auto& body=*body_owner;
+                                if(!operation || operation->instruction()>=function.operations.size() ||
+                                    operation->instruction()>=body.instructions.size()){
+                                    context.error="native host operation is absent or outside its admitted function";
                                     return ComponentNativeHelperStatus::Rejected;
-                                context.error.clear();
-                            }
-                            if(context.profile){context.profile->record_native_host_handoff();context.profile->record_native_host_handoff_identity(host_instruction.host_module_index,host_instruction.host_function_ordinal);}
-                            return ComponentNativeHelperStatus::Handoff;
-                        }catch(...){context.exception=std::current_exception();return ComponentNativeHelperStatus::Exception;}
-                    }
-                    static ComponentNativeHelperStatus direct(void* opaque,std::uint32_t instruction,std::uint32_t target)noexcept{
-                        auto& context=*static_cast<NativeContext*>(opaque);
-                        try {
-                            if (context.profile) context.profile->record_native_direct_call();
-                            context.direct_instruction=instruction;
-                            const auto status=context.owner->run_native_direct_call(context.caller,instruction,target,
-                                context.control.remaining,context.error,context.direct_target);
-                            if (status==ComponentNativeHelperStatus::Success) {
-                                if (context.profile) context.profile->record_native_direct_completion(context.direct_target);
-                            } else if(status==ComponentNativeHelperStatus::Activation){
-                                context.cursor.instruction=instruction+1;
-                                if(context.profile)context.profile->record_async_fused_entry();
-                            } else if(status==ComponentNativeHelperStatus::CallActivation){
-                                if (context.profile) context.profile->record_native_managed_frame_activation(context.direct_target);
-                            } else if(status==ComponentNativeHelperStatus::Handoff){
-                                if (context.profile) context.profile->record_native_direct_fallback();
-                            }
-                            return status;
-                        } catch (...) { context.exception=std::current_exception(); return ComponentNativeHelperStatus::Exception; }
-                    }
-                    static ComponentNativeHelperStatus indirect(void* opaque,std::uint32_t instruction)noexcept{
-                        auto& context=*static_cast<NativeContext*>(opaque);
-                        try {
-                            const auto status=context.owner->run_native_indirect_call(
-                                context.caller,instruction,context.access,context.error);
-                            if(status==ComponentNativeHelperStatus::Activation)
-                                context.cursor.instruction=instruction+1;
-                            if(context.profile){
-                                if(status==ComponentNativeHelperStatus::Activation)context.profile->record_native_indirect_activation();
-                                else if(status==ComponentNativeHelperStatus::CallActivation)context.profile->record_native_indirect_frame_activation();
-                                else if(status==ComponentNativeHelperStatus::Handoff){
-                                    context.profile->record_native_indirect_fallback();
-                                    context.profile->record_native_indirect_fallback_reason(7);
                                 }
-                            }
-                            return status;
-                        } catch (...) { context.exception=std::current_exception(); return ComponentNativeHelperStatus::Exception; }
-                    }
-                    static ComponentNativeHelperStatus closure(void* opaque,std::uint32_t)noexcept{
-                        auto& context=*static_cast<NativeContext*>(opaque);
-                        try {
-                            return context.owner->complete_closure_impl(context.caller,context.error)
-                                ? ComponentNativeHelperStatus::Success
-                                : ComponentNativeHelperStatus::Handoff;
-                        } catch (...) { context.exception=std::current_exception(); return ComponentNativeHelperStatus::Exception; }
-                    }
-                    static ComponentNativeHelperStatus global(void* opaque,std::uint32_t instruction)noexcept{
-                        auto& context=*static_cast<NativeContext*>(opaque);
-                        try {
-                            if(!context.module)return ComponentNativeHelperStatus::Handoff;
-                            const auto body_owner=context.record.execution->body_owner;
-                            if(!body_owner){context.error="native global operation has no executable body";return ComponentNativeHelperStatus::Rejected;}
-                            const auto& body=*body_owner;
-                            if(instruction>=body.instructions.size()){
-                                context.error="native global operation is outside its admitted function";
-                                return ComponentNativeHelperStatus::Rejected;
-                            }
-                            return context.module->execute(body.instructions[instruction],context.access,context.error)
-                                ? ComponentNativeHelperStatus::Success : ComponentNativeHelperStatus::Rejected;
-                        } catch (...) { context.exception=std::current_exception(); return ComponentNativeHelperStatus::Exception; }
-                    }
-                    static ComponentNativeHelperStatus synchronous_batch(void* opaque,const ComponentOperationPlan* first,std::uint64_t count)noexcept{
-                        auto& context=*static_cast<NativeContext*>(opaque);
-                        try{
-                            const auto& execution=*context.record.execution;const auto& operations=execution.program->functions()[execution.function].executable->operations;
-                            const auto begin=reinterpret_cast<std::uintptr_t>(operations.data());
-                            const auto end=begin+operations.size()*sizeof(ComponentOperationPlan);
-                            const auto at=reinterpret_cast<std::uintptr_t>(first);
-                            if(!first || !count || at<begin || at>end || (at-begin)%sizeof(ComponentOperationPlan)!=0 ||
-                                count>operations.size()-(at-begin)/sizeof(ComponentOperationPlan)){
-                                context.error="native operation batch differs from its admitted function";return ComponentNativeHelperStatus::Rejected;
-                            }
-                            const auto offset=(at-begin)/sizeof(ComponentOperationPlan);
-                            if(!context.operations)return ComponentNativeHelperStatus::Handoff;
-                            for(std::uint64_t i=0;i<count;++i){
-                                const auto& operation=operations[offset+i];
-                                if(operation.function()!=execution.function || !operation.nonallocating()){
-                                    context.error="native operation batch crosses its admitted execution boundary";return ComponentNativeHelperStatus::Rejected;
+                                if(context.profile)context.profile->record_native_host_call();
+                                // Checked language-runtime and aggregate operations are already
+                                // represented by an immutable operation plan. Execute them through
+                                // the existing typed kernel while the native frame is borrowed;
+                                // crossing the scheduler here only adds a continuation boundary.
+                                if(context.operations && operation->kind()!=ComponentOperationPlan::Kind::Boundary){
+                                    // This frame owns a durable cursor and checked
+                                    // roots. Use the same publication contract as
+                                    // rooted synchronous/batch operations, including
+                                    // reference-bearing values and capacity-bounded
+                                    // allocation. Borrowed callees retain their
+                                    // separate leaf capability proof.
+                                    const auto status=synchronous(opaque,operation);
+                                    if(status==ComponentNativeHelperStatus::Success && context.profile)
+                                        context.profile->record_native_host_completion();
+                                    return status;
                                 }
-                                const bool ok=context.operations->execute(operation,context.access,context.error);
-                                if(!ok)return ComponentNativeHelperStatus::Rejected;
-                            }
-                            return ComponentNativeHelperStatus::Success;
-                        }catch(...){context.exception=std::current_exception();return ComponentNativeHelperStatus::Exception;}
+                                return context.owner->execute_native_inline_host(execution.function, function,
+                                    body, context.cursor.instruction, *operation, context.access, context.error);
+                            }catch(...){context.exception=std::current_exception();return ComponentNativeHelperStatus::Exception;}
+                        }
+                        static ComponentNativeHelperStatus direct(void* opaque,std::uint32_t instruction,std::uint32_t target)noexcept{
+                            auto& context=*static_cast<NativeContext*>(opaque);
+                            try {
+                                if (context.profile) context.profile->record_native_direct_call();
+                                ComponentCostProfile::Scope call_scope(context.profile,
+                                    ComponentCostProfile::Phase::NativeCall,
+                                    context.record.execution ? context.record.execution->function : UINT32_MAX);
+                                context.direct_instruction=instruction;
+                                const auto status=context.owner->run_native_direct_call(context.caller,instruction,target,
+                                    context.control.remaining,context.error,context.direct_target);
+                                if (status==ComponentNativeHelperStatus::Success) {
+                                    if (context.profile) context.profile->record_native_direct_completion(context.direct_target);
+                                } else if(status==ComponentNativeHelperStatus::Activation){
+                                    context.cursor.instruction=instruction+1;
+                                    if(context.profile)context.profile->record_async_fused_entry();
+                                } else if(status==ComponentNativeHelperStatus::CallActivation){
+                                    if (context.profile) context.profile->record_native_managed_frame_activation(context.direct_target);
+                                } else if(status==ComponentNativeHelperStatus::Handoff){
+                                    if (context.profile) context.profile->record_native_direct_fallback();
+                                }
+                                return status;
+                            } catch (...) { context.exception=std::current_exception(); return ComponentNativeHelperStatus::Exception; }
+                        }
+                        static ComponentNativeHelperStatus indirect(void* opaque,std::uint32_t instruction)noexcept{
+                            auto& context=*static_cast<NativeContext*>(opaque);
+                            try {
+                                ComponentCostProfile::Scope call_scope(context.profile,
+                                    ComponentCostProfile::Phase::NativeCall,
+                                    context.record.execution ? context.record.execution->function : UINT32_MAX);
+                                const auto status=context.owner->run_native_indirect_call(
+                                    context.caller,instruction,context.access,context.error);
+                                if(status==ComponentNativeHelperStatus::Activation)
+                                    context.cursor.instruction=instruction+1;
+                                if(context.profile){
+                                    if(status==ComponentNativeHelperStatus::Activation)context.profile->record_native_indirect_activation();
+                                    else if(status==ComponentNativeHelperStatus::CallActivation)context.profile->record_native_indirect_frame_activation();
+                                    else if(status==ComponentNativeHelperStatus::Handoff){
+                                        context.profile->record_native_indirect_fallback();
+                                        context.profile->record_native_indirect_fallback_reason(7);
+                                    }
+                                }
+                                return status;
+                            } catch (...) { context.exception=std::current_exception(); return ComponentNativeHelperStatus::Exception; }
+                        }
+                        static ComponentNativeHelperStatus closure(void* opaque,std::uint32_t instruction)noexcept{
+                            auto& context=*static_cast<NativeContext*>(opaque);
+                            try {
+                                if(context.cursor.instruction!=instruction){
+                                    context.error="native closure differs from its current admitted instruction";
+                                    return ComponentNativeHelperStatus::Rejected;
+                                }
+                                return context.owner->complete_native_closure_impl(
+                                    context.caller,instruction,context.error);
+                            } catch (...) { context.exception=std::current_exception(); return ComponentNativeHelperStatus::Exception; }
+                        }
+                        static ComponentNativeHelperStatus global(void* opaque,std::uint32_t instruction)noexcept{
+                            auto& context=*static_cast<NativeContext*>(opaque);
+                            try {
+                                if(!context.module)return ComponentNativeHelperStatus::Handoff;
+                                const auto body_owner=context.record.execution->body_owner;
+                                if(!body_owner){context.error="native global operation has no executable body";return ComponentNativeHelperStatus::Rejected;}
+                                const auto& body=*body_owner;
+                                if(instruction>=body.instructions.size()){
+                                    context.error="native global operation is outside its admitted function";
+                                    return ComponentNativeHelperStatus::Rejected;
+                                }
+                                return context.module->execute_native_admitted(body.instructions[instruction],context.access,context.error)
+                                    ? ComponentNativeHelperStatus::Success : ComponentNativeHelperStatus::Rejected;
+                            } catch (...) { context.exception=std::current_exception(); return ComponentNativeHelperStatus::Exception; }
+                        }
+                        static ComponentNativeHelperStatus synchronous_batch(void* opaque,const ComponentOperationPlan* first,std::uint64_t count)noexcept{
+                            auto& context=*static_cast<NativeContext*>(opaque);
+                            try{
+                                const auto& execution=*context.record.execution;
+                                if (!execution.plan) { context.error="native helper execution has no pinned function plan"; return ComponentNativeHelperStatus::Rejected; }
+                                const auto& operations=execution.plan->operations;
+                                const auto begin=reinterpret_cast<std::uintptr_t>(operations.data());
+                                const auto end=begin+operations.size()*sizeof(ComponentOperationPlan);
+                                const auto at=reinterpret_cast<std::uintptr_t>(first);
+                                if(!first || !count || at<begin || at>end || (at-begin)%sizeof(ComponentOperationPlan)!=0 ||
+                                    count>operations.size()-(at-begin)/sizeof(ComponentOperationPlan)){
+                                    context.error="native operation batch differs from its admitted function";return ComponentNativeHelperStatus::Rejected;
+                                }
+                                const auto offset=(at-begin)/sizeof(ComponentOperationPlan);
+                                if(!context.operations)return ComponentNativeHelperStatus::Handoff;
+                                for(std::uint64_t i=0;i<count;++i){
+                                    const auto& operation=operations[offset+i];
+                                    if(operation.function()!=execution.function || !operation.nonallocating()){
+                                        context.error="native operation batch crosses its admitted execution boundary";return ComponentNativeHelperStatus::Rejected;
+                                    }
+                                    const bool ok=context.operations->execute_native_admitted(operation,context.access,context.error,execution.plan);
+                                    if(!ok)return ComponentNativeHelperStatus::Rejected;
+                                }
+                                return ComponentNativeHelperStatus::Success;
+                            }catch(...){context.exception=std::current_exception();return ComponentNativeHelperStatus::Exception;}
+                        }
+                    } context{record,native_cursor,error,access,operations_owner_.get(),module_owner_.get(),cost_profile_,this,handle,control,write,parallel,{}};
+                    ComponentNativeFrame frame{words.data(),flags,words.data()+layout.storage().component_words,flags+layout.storage().values,
+                        layout.ranges().words,layout.storage().values,&context,NativeContext::reference,NativeContext::parallel,
+                        NativeContext::synchronous,NativeContext::synchronous_batch,NativeContext::host,NativeContext::direct,
+                        NativeContext::indirect,NativeContext::closure,NativeContext::global};
+                    frame.borrowed_values = record.borrowed_values.empty()
+                        ? nullptr : record.borrowed_values.data();
+                    frame.observe_backedge=+[](void* raw,std::uint32_t source,std::uint32_t target) noexcept {
+                        auto& context=*static_cast<NativeContext*>(raw);
+                        if(!context.record.execution || !context.record.execution->plan ||
+                           source>=context.record.execution->plan->block_indices.size() ||
+                           target>=context.record.execution->plan->block_indices.size() || !context.owner->tiers_owner_) return;
+                        const auto source_index=context.record.execution->plan->block_indices[source];
+                        const auto target_index=context.record.execution->plan->block_indices[target];
+                        if(source_index>=context.record.execution->plan->blocks.size() ||
+                           target_index>=context.record.execution->plan->blocks.size() || target_index>source_index) return;
+                        context.owner->tiers_owner_->observe_backedge(context.record.execution->function);
+                    };
+                    if (cost_profile_) {
+                        frame.trace_attempt=+[](void* raw) noexcept {
+                            auto& context=*static_cast<NativeContext*>(raw);
+                            context.profile->record_native_trace_attempt(context.record.execution->function);
+                        };
+                        frame.trace_exit=+[](void* raw,ComponentNativeExit exit) noexcept {
+                            auto& context=*static_cast<NativeContext*>(raw);
+                            context.profile->record_native_trace_exit(context.record.execution->function, exit);
+                        };
+                        frame.trace_completed=+[](void* raw,std::uint64_t count) noexcept {
+                            auto& context=*static_cast<NativeContext*>(raw);
+                            context.profile->record_native_trace_completion(count,context.record.execution->function);
+                        };
                     }
-                } context{record,native_cursor,error,access,operations_owner_.get(),module_owner_.get(),inline_host_,cost_profile_,this,handle,control,write,parallel,{}};
-                ComponentNativeFrame frame{words.data(),flags,words.data()+layout.storage().component_words,flags+layout.storage().values,
-                    layout.ranges().words,layout.storage().values,&context,NativeContext::reference,NativeContext::parallel,
-                    NativeContext::synchronous,NativeContext::synchronous_batch,NativeContext::host,NativeContext::direct,
-                    NativeContext::indirect,NativeContext::closure,NativeContext::global};
-                if (cost_profile_) {
-                    frame.trace_attempt=+[](void* raw) noexcept {
-                        auto& context=*static_cast<NativeContext*>(raw);
-                        context.profile->record_native_trace_attempt(context.record.execution->function);
-                    };
-                    frame.trace_exit=+[](void* raw,ComponentNativeExit) noexcept {
-                        auto& context=*static_cast<NativeContext*>(raw);
-                        context.profile->record_native_trace_exit(context.record.execution->function);
-                    };
-                    frame.trace_completed=+[](void* raw,std::uint64_t count) noexcept {
-                        auto& context=*static_cast<NativeContext*>(raw);
-                        context.profile->record_native_trace_completion(count,context.record.execution->function);
-                    };
-                }
-                const auto native_code = cursor.use_optimized ? tiers_owner_->native_optimized() :
-                    (cursor.use_jit ? tiers_owner_->jit_for(cursor.function) : tiers_owner_->native_baseline());
-                if (!native_code) {
-                    // Retirement may win after the eligibility check. Nothing
-                    // has executed: resume the same checked cursor and budget.
-                    cursor.use_native = false;
-                    cursor.use_jit = false;
-                    cursor.use_optimized = false;
-                } else {
+                    const auto* native_code = cursor.use_optimized ? tiers_owner_->native_optimized_dispatch() :
+                        (cursor.use_jit ? tiers_owner_->jit_dispatch(cursor.function) : tiers_owner_->native_baseline_dispatch());
+                    if (!native_code) {
+                        // Retirement may win after the eligibility check. Nothing
+                        // has executed: resume the same checked cursor and budget.
+                        cursor.use_native = false;
+                        cursor.use_jit = false;
+                        cursor.use_optimized = false;
+                        cursor.use_trace = false;
+                    } else {
                     const auto selected_tier=cursor.use_optimized ? ComponentCostProfile::RootedNativeTier::Optimized :
-                        (cursor.use_jit ? ComponentCostProfile::RootedNativeTier::Jit :
-                         ComponentCostProfile::RootedNativeTier::Baseline);
-                    if (cost_profile_) cost_profile_->record_rooted_native_entry(selected_tier,cursor.function);
-                    native_prepare_scope.reset();
-                    bool accepted=false;
-                    {
-                        ComponentCostProfile::Scope native_scope(cost_profile_,ComponentCostProfile::Phase::Native,cursor.function);
-                        accepted=native_code->run(cursor.function,frame,native_cursor,control,error);
-                    }
-                    if(cost_profile_) cost_profile_->record_native_instructions(budget-control.remaining,cursor.function);
-                    if(cost_profile_) cost_profile_->record_rooted_native_instructions(selected_tier,budget-control.remaining,cursor.function);
-                    if(context.exception)std::rethrow_exception(context.exception);
-                    cursor.block=native_cursor.block;cursor.instruction=native_cursor.instruction;cursor.predecessor=native_cursor.predecessor;cursor.entered=native_cursor.entered!=0;
-                    quantum=control.remaining;
-                    if(!accepted){fail();return;}
-                    if(control.exit==ComponentNativeExit::Continue){
-                        // A synchronous indirect call pushed a managed child
-                        // frame into this job. Let the scheduler re-enter the
-                        // deepest frame without publishing a ready boundary.
-                        output=Boundary{Action::Continue,cursor.instruction,{},budget-quantum,cursor.function};
-                        return;
-                    }
-                    if(control.exit==ComponentNativeExit::Yield){output=Boundary{Action::Yield,cursor.instruction,{},budget-quantum,cursor.function};return;}
-                    if(control.exit==ComponentNativeExit::Return || control.exit==ComponentNativeExit::Await){
-                        if(cursor.block>=function.block_indices.size()){
-                            error="native terminal exit has no admitted block";fail();return;
+                            (cursor.use_jit ? ComponentCostProfile::RootedNativeTier::Jit :
+                             ComponentCostProfile::RootedNativeTier::Baseline);
+                        if (cost_profile_ && !cursor.use_trace)
+                            cost_profile_->record_rooted_native_entry(selected_tier,cursor.function);
+                        native_prepare_scope.reset();
+                        bool accepted=false;
+                        {
+                            ComponentCostProfile::Scope native_scope(cost_profile_,ComponentCostProfile::Phase::Native,cursor.function);
+                            accepted=native_code->run(cursor.function,frame,native_cursor,control,error,
+                                cursor.use_trace ? ComponentNativeEntryTier::Trace
+                                    : ((cursor.use_optimized || cursor.use_jit) ? ComponentNativeEntryTier::Optimized
+                                                                                 : ComponentNativeEntryTier::Baseline),*cursor.plan);
                         }
-                        const auto& terminal=body.blocks[function.block_indices[cursor.block]].terminator;
-                        if(control.exit==ComponentNativeExit::Return){
-                            if(terminal.kind!=VJ_CPP_TERMINATOR_RETURN){
-                                error="native return exit disagrees with its checked terminator";fail();return;
-                            }
-                            const auto result=terminal.result_type==VJ_CPP_SCALAR_VOID
-                                ? std::optional<std::uint32_t>{} : std::optional<std::uint32_t>(terminal.value);
-                            if(result && (*result>=layout.ranges().values.size() || !flags[*result])){
-                                error="native return exit has an uninitialized result";fail();return;
-                            }
-                            cursor.returned=true;
-                            if (cursor.cleanup_cursor && cursor.cleanup_cursor->active) {
-                                const auto identity=cursor.cleanup_cursor->site_identity;
-                                const auto registration=cursor.cleanup_cursor->registration;
-                                (void)complete_cleanup(handle,identity,registration,error);
-                                if(!error.empty()){fail();return;}
-                                output=Boundary{Action::Continue,cursor.instruction,{},budget-quantum,cursor.function};
-                                return;
-                            }
-                            stop(Action::Return,result);
-                        }else{
-                            if(terminal.kind!=VJ_CPP_TERMINATOR_SUSPEND){
-                                error="native await exit disagrees with its checked terminator";fail();return;
-                            }
-                            stop(Action::Await);
+                        if(cost_profile_) cost_profile_->record_native_instructions(span_budget-control.remaining,cursor.function);
+                        if(cost_profile_ && !cursor.use_trace)
+                            cost_profile_->record_rooted_native_instructions(selected_tier,span_budget-control.remaining,cursor.function);
+                        if(context.exception)std::rethrow_exception(context.exception);
+                        cursor.block=native_cursor.block;cursor.instruction=native_cursor.instruction;cursor.predecessor=native_cursor.predecessor;cursor.entered=native_cursor.entered!=0;
+                        quantum=control.remaining;
+                        if(!accepted){fail();return;}
+                        if(control.exit==ComponentNativeExit::Continue){
+                            // A synchronous indirect call pushed a managed child
+                            // frame into this job. Let the scheduler re-enter the
+                            // deepest frame without publishing a ready boundary.
+                            output=Boundary{Action::Continue,cursor.instruction,{},budget-quantum,cursor.function};
+                            return;
                         }
-                        return;
-                    }
-                    if(control.exit==ComponentNativeExit::Handoff && cost_profile_){
-                        cost_profile_->record_native_handoff();
-                        cost_profile_->record_native_handoff_reason(control.reserved);
-                        if(cursor.instruction<body.instructions.size()){
-                            cost_profile_->record_native_handoff_opcode(body.instructions[cursor.instruction].opcode);
-                            if(body.instructions[cursor.instruction].opcode==VJ_CPP_OPCODE_CALL_DIRECT)
-                                cost_profile_->record_native_direct_handoff_target(
-                                    context.direct_instruction==cursor.instruction?context.direct_target:UINT32_MAX);
+                        if(control.exit==ComponentNativeExit::Yield){output=Boundary{Action::Yield,cursor.instruction,{},budget-quantum,cursor.function};return;}
+                        if(control.exit==ComponentNativeExit::Return || control.exit==ComponentNativeExit::Await){
+                            if(cursor.block>=function.block_indices.size()){
+                                error="native terminal exit has no admitted block";fail();return;
+                            }
+                            const auto terminal_index = function.block_indices[cursor.block];
+                            if (terminal_index >= body.blocks.size()) {
+                                error="native terminal block identity is outside its admitted CFG";fail();return;
+                            }
+                            const auto& terminal=body.blocks[terminal_index].terminator;
+                            if(control.exit==ComponentNativeExit::Return){
+                                if(terminal.kind!=VJ_CPP_TERMINATOR_RETURN){
+                                    // A native terminal is advisory until the
+                                    // checked CFG confirms the same terminator.
+                                    // Treat a mismatch as deoptimization and
+                                    // resume the authenticated checked cursor;
+                                    // never turn a recoverable tier boundary into
+                                    // a product 500 response.
+                                    if (cost_profile_) cost_profile_->record_deoptimization();
+                                    cursor.native_fallback.deoptimize();
+                                    cursor.use_native = false;
+                                    cursor.use_jit = false;
+                                    cursor.use_optimized = false;
+                                    cursor.use_trace = false;
+                                    control.exit = ComponentNativeExit::Handoff;
+                                    control.reserved = static_cast<std::uint32_t>(ComponentNativeHandoffReason::Terminator);
+                                } else {
+                                    const auto result=terminal.result_type==VJ_CPP_SCALAR_VOID
+                                        ? std::optional<std::uint32_t>{} : std::optional<std::uint32_t>(terminal.value);
+                                    if(result && (*result>=layout.ranges().values.size() || !flags[*result])){
+                                        error="native return exit has an uninitialized result";fail();return;
+                                    }
+                                    cursor.returned=true;
+                                    if (cursor.cleanup_cursor && cursor.cleanup_cursor->active) {
+                                        const auto identity=cursor.cleanup_cursor->site_identity;
+                                        const auto registration=cursor.cleanup_cursor->registration;
+                                        (void)complete_cleanup(handle,identity,registration,error);
+                                        if(!error.empty()){fail();return;}
+                                        output=Boundary{Action::Continue,cursor.instruction,{},budget-quantum,cursor.function};
+                                        return;
+                                    }
+                                    stop(Action::Return,result);
+                                    return;
+                                }
+                            }else{
+                                if(terminal.kind!=VJ_CPP_TERMINATOR_SUSPEND){
+                                    cursor.native_fallback.deoptimize();
+                                    cursor.use_native = false;
+                                    cursor.use_jit = false;
+                                    cursor.use_optimized = false;
+                                    cursor.use_trace = false;
+                                    control.exit = ComponentNativeExit::Handoff;
+                                    control.reserved = static_cast<std::uint32_t>(ComponentNativeHandoffReason::Terminator);
+                                } else {
+                                    stop(Action::Await);
+                                    return;
+                                }
+                            }
                         }
-                    }
-                    if(control.exit!=ComponentNativeExit::Handoff){
-                        if(error.empty()) {
-                            if(control.exit==ComponentNativeExit::Uninitialized) {
-                                error="native cursor input is uninitialized (function="+std::to_string(cursor.function)+
-                                    ", block="+std::to_string(cursor.block)+", instruction="+std::to_string(cursor.instruction)+
-                                    ", entered="+std::to_string(cursor.entered)+")";
-                            } else error="native cursor or helper rejected execution";
+                        if(control.exit==ComponentNativeExit::Handoff && cost_profile_){
+                            cost_profile_->record_native_handoff();
+                            cost_profile_->record_native_handoff_reason(control.reserved);
+                            if (control.reserved == static_cast<std::uint32_t>(ComponentNativeHandoffReason::Operation))
+                                if (native_operation_handoff_sites_ && cursor.function < native_operation_handoff_sites_->size() &&
+                                    cursor.instruction < native_operation_handoff_sites_->at(cursor.function).size())
+                                    native_operation_handoff_sites_->at(cursor.function)[cursor.instruction] = 1;
+                            if(cursor.instruction<body.instructions.size()){
+                                cost_profile_->record_native_handoff_opcode(body.instructions[cursor.instruction].opcode);
+                                if(body.instructions[cursor.instruction].opcode==VJ_CPP_OPCODE_CALL_DIRECT)
+                                    cost_profile_->record_native_direct_handoff_target(
+                                        context.direct_instruction==cursor.instruction?context.direct_target:UINT32_MAX);
+                            }
                         }
-                        fail();return;
+                        if(control.exit==ComponentNativeExit::Uninitialized){
+                            // An advisory native prefix can reach a checked value
+                            // before its initialization proof is available on a
+                            // platform-specific lowering path.  This is a
+                            // deoptimization boundary, not a product error: the
+                            // authenticated cursor is still authoritative and
+                            // must resume through the checked loop at the same
+                            // instruction.  Preserve the existing root, host
+                            // effect, cancellation, and value validation rules.
+                            if (cost_profile_) cost_profile_->record_deoptimization();
+                            error.clear();
+                            cursor.native_fallback.deoptimize();
+                            cursor.use_native = false;
+                            cursor.use_jit = false;
+                            cursor.use_optimized = false;
+                            cursor.use_trace = false;
+                            control.exit = ComponentNativeExit::Handoff;
+                            control.reserved = static_cast<std::uint32_t>(ComponentNativeHandoffReason::Terminator);
+                        }
+                        if(control.exit!=ComponentNativeExit::Handoff){
+                            if(error.empty()) error="native cursor or helper rejected execution";
+                            fail();return;
+                        }
+                        if(control.reserved==static_cast<std::uint32_t>(ComponentNativeHandoffReason::PlanMismatch)){
+                            if(cost_profile_)cost_profile_->record_deoptimization();
+                            cursor.native_fallback.deoptimize();
+                            cursor.use_native=cursor.use_jit=cursor.use_optimized=cursor.use_trace=false;
+                        }else cursor.native_fallback.handoff(cursor.native_position());
+                        // Resume the one checked loop at the uncommitted instruction.
+                        // It owns scalar fallback, lazy call-site admission and every
+                        // Effect/Call/Await boundary, so native prefixes are not replayed.
                     }
-                    // Resume the one checked loop at the uncommitted instruction.
-                    // It owns scalar fallback, lazy call-site admission and every
-                    // Effect/Call/Await boundary, so native prefixes are not replayed.
                 }
-            }
-            while(quantum){--quantum;
+            };
+            while(quantum){
+                (void)cursor.native_fallback.resume_after_checked_progress(cursor.native_position());
+                if (!cursor.native_fallback.blocked() && cursor.use_native && tiers_owner_ &&
+                    tiers_owner_->has(ComponentExecutionTiers::Kind::NativeBaseline)) {
+                    checked_loop_scope.reset();
+                    native_span();
+                    native_frame_scope.reset();
+                    if (output || record.phase==Phase::Failed) return;
+                    if (!quantum) break;
+                }
+                if (!checked_loop_scope)
+                    checked_loop_scope.emplace(cost_profile_,ComponentCostProfile::Phase::CheckedLoopExecution,cursor.function);
+                --quantum;
+                if (cursor.block >= function.block_indices.size()) {
+                    error = "execution cursor block is outside its admitted CFG";
+                    fail();
+                    return;
+                }
                 const auto index = function.block_indices[cursor.block];
+                if (index >= body.blocks.size() || index >= function.blocks.size()) {
+                    error = "execution cursor block index is outside its admitted CFG";
+                    fail();
+                    return;
+                }
                 const auto& block=body.blocks[index];
                 if(!cursor.entered){const auto& plan=function.blocks[index];if(!plan.incoming.empty()){
                     const auto found=plan.incoming.find(cursor.predecessor);if(found==plan.incoming.end()){error="cursor phi predecessor is absent";fail();return;}
@@ -3254,8 +5216,16 @@ public:
                     cursor.instruction=plan.first_non_phi;cursor.entered=true;
                 }
                 if(cursor.instruction==block.first_instruction+block.instruction_count){const auto& term=block.terminator;
-                    if(term.kind==VJ_CPP_TERMINATOR_BRANCH){branch(term.first_block);continue;}
-                    if(term.kind==VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH){std::uint64_t condition;if(!read(term.value,condition)){fail();return;}branch(condition?term.first_block:term.second_block);continue;}
+                    if(term.kind==VJ_CPP_TERMINATOR_BRANCH){
+                        if(!branch(term.first_block)){fail();return;}
+                        continue;
+                    }
+                    if(term.kind==VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH){
+                        std::uint64_t condition;
+                        if(!read(term.value,condition)){fail();return;}
+                        if(!branch(condition?term.first_block:term.second_block)){fail();return;}
+                        continue;
+                    }
                     if(term.kind==VJ_CPP_TERMINATOR_SUSPEND){stop(Action::Await);return;}
                     if(term.kind==VJ_CPP_TERMINATOR_FAILURE){
                         error="language throw";
@@ -3275,14 +5245,82 @@ public:
                     }
                     stop(Action::Return,returned);return;
                 }
+                if (cursor.instruction >= body.instructions.size() ||
+                    cursor.instruction >= function.operations.size()) {
+                    error = "execution cursor instruction is outside its admitted function";
+                    fail();
+                    return;
+                }
                 const auto& op=body.instructions[cursor.instruction];
-                const auto& operation=function.operations[cursor.instruction];
+                const auto& candidate=function.operations[cursor.instruction];
+                const auto* canonical_operation=operations_owner_
+                    ? operations_owner_->canonical_operation(candidate.function(),candidate.instruction(),function) : nullptr;
+                if(operations_owner_ && (!canonical_operation ||
+                    canonical_operation->function()!=candidate.function() ||
+                    canonical_operation->instruction()!=candidate.instruction())){
+                    error="execution has no canonical operation owner";
+                    fail();return;
+                }
+                // A component operations owner is an optional host-effect
+                // capability. Typed-slot execution remains valid without it;
+                // the immutable admitted function plan is the canonical
+                // operation table for scalar and scheduler boundaries.
+                const auto& operation=canonical_operation ? *canonical_operation : candidate;
+                const auto invalid_slot = [&](std::uint32_t slot) {
+                    return slot != UINT32_MAX &&
+                        (slot >= layout.ranges().values.size() ||
+                         layout.ranges().values[slot].shape == UINT32_MAX);
+                };
+                const bool uses_left =
+                    op.opcode == VJ_CPP_OPCODE_STORE_LOCAL ||
+                    op.opcode == VJ_CPP_OPCODE_ADD_INT || op.opcode == VJ_CPP_OPCODE_SUBTRACT_INT ||
+                    op.opcode == VJ_CPP_OPCODE_MULTIPLY_INT || op.opcode == VJ_CPP_OPCODE_LESS_THAN_INT ||
+                    op.opcode == VJ_CPP_OPCODE_EQUAL_INT || op.opcode == VJ_CPP_OPCODE_EQUAL_BOOL ||
+                    op.opcode == VJ_CPP_OPCODE_ADD_FLOAT || op.opcode == VJ_CPP_OPCODE_SUBTRACT_FLOAT ||
+                    op.opcode == VJ_CPP_OPCODE_MULTIPLY_FLOAT || op.opcode == VJ_CPP_OPCODE_DIVIDE_FLOAT ||
+                    op.opcode == VJ_CPP_OPCODE_LESS_THAN_FLOAT || op.opcode == VJ_CPP_OPCODE_EQUAL_FLOAT ||
+                    op.opcode == VJ_CPP_OPCODE_NEGATE_INT || op.opcode == VJ_CPP_OPCODE_NEGATE_FLOAT ||
+                    op.opcode == VJ_CPP_OPCODE_NOT_BOOL || op.opcode == VJ_CPP_OPCODE_INT_TO_FLOAT ||
+                    op.opcode == VJ_CPP_OPCODE_TASK_CLOSE ||
+                    op.opcode == VJ_CPP_OPCODE_CALL_DIRECT;
+                const bool uses_right =
+                    op.opcode == VJ_CPP_OPCODE_ADD_INT || op.opcode == VJ_CPP_OPCODE_SUBTRACT_INT ||
+                    op.opcode == VJ_CPP_OPCODE_MULTIPLY_INT || op.opcode == VJ_CPP_OPCODE_LESS_THAN_INT ||
+                    op.opcode == VJ_CPP_OPCODE_EQUAL_INT || op.opcode == VJ_CPP_OPCODE_EQUAL_BOOL ||
+                    op.opcode == VJ_CPP_OPCODE_ADD_FLOAT || op.opcode == VJ_CPP_OPCODE_SUBTRACT_FLOAT ||
+                    op.opcode == VJ_CPP_OPCODE_MULTIPLY_FLOAT || op.opcode == VJ_CPP_OPCODE_DIVIDE_FLOAT ||
+                    op.opcode == VJ_CPP_OPCODE_LESS_THAN_FLOAT || op.opcode == VJ_CPP_OPCODE_EQUAL_FLOAT;
+                const auto canonical_result = operation.result();
+                const auto canonical_operands = operation.operands();
+                const bool invalid_canonical_operand = std::any_of(
+                    canonical_operands.begin(), canonical_operands.end(),
+                    [&](const auto& operand) { return invalid_slot(operand.value); });
+                if ((uses_left && invalid_slot(op.left)) || (uses_right && invalid_slot(op.right)) || invalid_slot(op.result) ||
+                    invalid_slot(canonical_result) || invalid_canonical_operand) {
+                    const auto function_name = cursor.program && cursor.function < cursor.program->source()->function_names().size()
+                        ? std::string{cursor.program->source()->function_names()[cursor.function].data(),
+                            cursor.program->source()->function_names()[cursor.function].size()}
+                        : std::string("<unknown>");
+                    error = "checked operation slot function=" + std::to_string(cursor.function) +
+                        " name=" + function_name + " raw=" +
+                        std::to_string(op.left) + "," + std::to_string(op.right) + "," +
+                        std::to_string(op.result) + "; opcode=" + std::to_string(op.opcode) + "; canonical=" +
+                        std::to_string(canonical_result) + ", operands=" +
+                        std::to_string(canonical_operands.size()) + "; body_values=" +
+                        std::to_string(body.descriptor.value_count) + "; frame_values=" +
+                        std::to_string(layout.ranges().values.size()) + ")";
+                    fail(); return;
+                }
                 if(cost_profile_) {
+                    if (!checked_attempt_recorded) {
+                        cost_profile_->record_checked_attempt(cursor.function);
+                        checked_attempt_recorded=true;
+                    }
                     cost_profile_->record_checked_instruction(cursor.function);
                     cost_profile_->record_checked_opcode(op.opcode);
                 }
                 if(operations_owner_ && operation.nonallocating()){
-                    if(!operations_owner_->execute_admitted(operation,access,error)){fail();return;}
+                    if(!operations_owner_->execute_admitted(operation,access,error,cursor.plan)){fail();return;}
                     ++cursor.instruction;continue;
                 }
                 if (op.opcode == VJ_CPP_OPCODE_REGISTER_CLEANUP) {
@@ -3309,13 +5347,29 @@ public:
                     ++cursor.instruction;
                     continue;
                 }
-                if (inline_host_) {
+                // Inline host implementations own host-call boundaries, not
+                // arbitrary checked operations. Direct calls have an
+                // authenticated identity and can skip a permanent capability
+                // miss; indirect calls still require a dynamic probe because
+                // their effective host identity is resolved at runtime.
+                const bool inline_host_candidate = inline_host_ &&
+                    (op.opcode == VJ_CPP_OPCODE_CALL_INDIRECT ||
+                     (op.opcode == VJ_CPP_OPCODE_CALL_HOST &&
+                      component_inline_host_operation_supported(
+                          op.host_module_index, op.host_function_ordinal, op.opcode)));
+                if (inline_host_candidate) {
+                    ComponentCostProfile::InlineHostEffect inline_effect(cost_profile_,
+                        inline_host_phase(op.host_module_index,op.host_function_ordinal),
+                        op.opcode==VJ_CPP_OPCODE_CALL_HOST ? op.host_function_ordinal : UINT32_MAX);
                     const auto inline_result=inline_host_->try_execute_inline(
-                        cursor.function,op,body,access,error);
+                        cursor.function,op,body,operation,*cursor.plan,access,error);
                     if (inline_result==ComponentInlineHostResult::Failed){
                         fail();return;
                     }
                     if (inline_result==ComponentInlineHostResult::Completed){
+                        inline_effect.commit();
+                        if(cost_profile_ && op.opcode==VJ_CPP_OPCODE_CALL_HOST)
+                            cost_profile_->record_host(op.host_function_ordinal);
                         ++cursor.instruction;continue;
                     }
                 }
@@ -3349,6 +5403,13 @@ public:
                     else value=std::bit_cast<double>(left)==std::bit_cast<double>(right);break;
                 case VJ_CPP_OPCODE_NEGATE_INT:case VJ_CPP_OPCODE_NOT_BOOL:
                     if(!read(op.left,left)){fail();return;}value=op.opcode==VJ_CPP_OPCODE_NEGATE_INT?std::uint64_t{0}-left:left==0;break;
+                case VJ_CPP_OPCODE_TASK_CLOSE: {
+                    if (!task_owner_) { error="Task close requires its bound Task owner"; fail(); return; }
+                    if (!read(op.left,left)) { fail(); return; }
+                    const auto closed=task_owner_->close({VJ_VALUE_TASK_HANDLE,task_owner_->arena_id(),left},error);
+                    if (!closed) { fail(); return; }
+                    value=*closed; break;
+                }
                 case VJ_CPP_OPCODE_NEGATE_FLOAT:
                     if(!read(op.left,left)){fail();return;}value=std::bit_cast<std::uint64_t>(-std::bit_cast<double>(left));break;
                 case VJ_CPP_OPCODE_INT_TO_FLOAT:
@@ -3382,11 +5443,12 @@ public:
                     if (published_site.dispatch_class == CheckedComponentProgram::DirectDispatchClass::Synchronous &&
                         tiers_owner_ && tiers_owner_->native_for_progress(resolved_target,true) &&
                         native_direct_eligibility_cache_ && resolved_target < native_direct_eligibility_cache_->size()) {
-                        auto& eligibility = (*native_direct_eligibility_cache_)[resolved_target];
-                        // Checked execution consumes only an already-published
-                        // proof. First admission remains owned by the native
-                        // boundary, where the complete host/root context is
-                        // available; this path must not change cache timing.
+                        // A checked async entry can reach a synchronous callee
+                        // before a native caller has populated its admission
+                        // cache. Prove the callee here with the same complete
+                        // program/runtime owners; rejection preserves the
+                        // ordinary managed-call fallback.
+                        const auto eligibility = admit_native_direct_call(resolved_target);
                         if (eligibility == 1) {
                             const auto target_body = cursor.program->executable_body(resolved_target);
                             // A checked caller may borrow the machine callee
@@ -3405,7 +5467,8 @@ public:
                                 const auto caller_function = cursor.function;
                                 const auto call_instruction = cursor.instruction;
                                 const auto native_call = run_native_machine_call(
-                                    handle, call_instruction, resolved_target, quantum, error);
+                                    handle, call_instruction, resolved_target, quantum, error,
+                                    NativeBudgetOwnership::Independent);
                                 if (native_call) {
                                     if (*native_call == ComponentNativeHelperStatus::Success) {
                                     // finish_call committed the result and
@@ -3437,7 +5500,13 @@ public:
                         op.result_type==VJ_CPP_SCALAR_VOID?std::nullopt:std::optional(op.result),
                         ManagedCallRequest{site,resolved_target,published_site.target_identity});return;}
                 case VJ_CPP_OPCODE_RECORD_PRIMITIVE:case VJ_CPP_OPCODE_ARRAY_PRIMITIVE:
-                    if(op.immediate==4){if(!access.copy(op.result,body.call_arguments[op.first_call_argument].value,error)){fail();return;}++cursor.instruction;continue;}
+                    if(op.immediate==4){
+                        if(operation.operands().size()!=1 ||
+                            !access.copy(op.result,operation.operands().front().value,error)){
+                            fail();return;
+                        }
+                        ++cursor.instruction;continue;
+                    }
                     stop(Action::Effect,op.result_type==VJ_CPP_SCALAR_VOID?std::nullopt:std::optional(op.result));return;
                 case VJ_CPP_OPCODE_CALL_INDIRECT:
                     if (!cursor.program->ensure_call_site(cursor.function,cursor.instruction,error)){fail();return;}
@@ -3449,6 +5518,7 @@ public:
                 }
                 if(!write(op.result,value,reference_value)){fail();return;}++cursor.instruction;
             }
+            checked_loop_scope.reset();
             output=Boundary{Action::Yield,cursor.instruction,{},budget,cursor.function};
         }); }catch(...){record.phase=Phase::Failed;throw;}
         if(output && tiers_owner_)tiers_owner_->observe_execution(output->function,output->steps,entry_feedback_sampled);
@@ -3474,15 +5544,17 @@ public:
             record.execution->pending->instruction!=record.execution->instruction){
             error="inline effect completion requires its exact deepest boundary";return false;
         }
-        auto& cursor=*record.execution;const auto& function=*cursor.program->functions()[cursor.function].executable;
-        const auto body_owner=cursor.program->executable_body(cursor.function);
+        auto& cursor=*record.execution;
+        if(!cursor.plan){error="inline effect has no pinned function plan";record.phase=Phase::Failed;return false;}
+        const auto& function=*cursor.plan;
+        const auto body_owner=cursor.body_owner ? cursor.body_owner : cursor.program->executable_body(cursor.function);
         if(!body_owner){error="inline effect has no executable body";record.phase=Phase::Failed;return false;}
         const auto& body=*body_owner;
         if(cursor.instruction>=body.instructions.size() || cursor.instruction>=function.operations.size()){
             error="inline effect cursor is outside its admitted tables";record.phase=Phase::Failed;return false;
         }
         ComponentInlineHostResult result=ComponentInlineHostResult::Unsupported;
-        try{handle.storage_->with_words(handle.memory_,[&](auto words){
+        try{handle.storage_->with_words_admitted(handle.memory_,[&](auto words){
             const auto& dimensions=function.frame->storage();
             auto* flags=reinterpret_cast<unsigned char*>(words.data()+2*dimensions.component_words);
             ComponentValueAccess access(function.frame,references_,words.first(dimensions.component_words),
@@ -3490,6 +5562,7 @@ public:
                 {flags,dimensions.values},{flags+dimensions.values,dimensions.values},
                 words.subspan(2*dimensions.component_words+dimensions.flag_words,dimensions.traversal_words),{},
                 words.subspan(dimensions.binding_offset,dimensions.binding_words));
+            access.borrowed_values_ = record.borrowed_values;
             result=std::forward<Complete>(complete)(cursor.function,body.instructions[cursor.instruction],body,access,error);
         });}catch(...){record.phase=Phase::Failed;throw;}
         if(result==ComponentInlineHostResult::Unsupported){error.clear();return std::nullopt;}
@@ -3507,8 +5580,10 @@ public:
             record.execution->pending->instruction!=record.execution->instruction){
             error="effect completion requires its exact deepest pending job boundary";return false;
         }
-        auto& cursor=*record.execution;const auto& function=*cursor.program->functions()[cursor.function].executable;
-        const auto body_owner=cursor.program->executable_body(cursor.function);
+        auto& cursor=*record.execution;
+        if(!cursor.plan){error="effect completion has no pinned function plan";record.phase=Phase::Failed;return false;}
+        const auto& function=*cursor.plan;
+        const auto body_owner=cursor.body_owner ? cursor.body_owner : cursor.program->executable_body(cursor.function);
         if(!body_owner){error="effect completion has no executable body";record.phase=Phase::Failed;return false;}
         const auto& body=*body_owner;
         if(cursor.instruction>=body.instructions.size() || cursor.instruction>=function.operations.size()){
@@ -3516,7 +5591,7 @@ public:
         }
         bool completed=false;
         try{
-            handle.storage_->with_words(handle.memory_,[&](auto words){
+            handle.storage_->with_words_admitted(handle.memory_,[&](auto words){
                 const auto& dimensions=function.frame->storage();
                 auto* flags=reinterpret_cast<unsigned char*>(words.data()+2*dimensions.component_words);
                 ComponentValueAccess access(function.frame,references_,
@@ -3527,6 +5602,7 @@ public:
                     words.subspan(2*dimensions.component_words+dimensions.flag_words,
                         dimensions.traversal_words),{},
                     words.subspan(dimensions.binding_offset,dimensions.binding_words));
+                access.borrowed_values_ = record.borrowed_values;
                 completed=std::forward<Complete>(complete)(body.instructions[cursor.instruction],body,access,error);
             });
         }catch(...){record.phase=Phase::Failed;throw;}
@@ -3552,10 +5628,19 @@ public:
             }
             const auto* initialized=reinterpret_cast<const unsigned char*>(words.data()+2*layout.storage().component_words);
             for(std::size_t value=0;value<layout.storage().values;++value){
-                if(!initialized[value])continue;
                 const auto at=layout.ranges().values[value];
+                if(at.shape==UINT32_MAX)continue;
+                if(at.shape>=job.shapes_->layouts().size()){
+                    error="typed job root has an invalid admitted value shape";
+                    accepted=false;return;
+                }
                 if(!job.shapes_->layouts()[at.shape].contains_references)continue;
-                if(!walk_component_value(*job.shapes_,at.shape,words.subspan(at.offset,job.shapes_->layouts()[at.shape].words),{},true,job.traversal_,
+                const auto* borrowed=value<frame.borrowed_values.size()?frame.borrowed_values[value]:nullptr;
+                if(!borrowed&&!initialized[value])continue;
+                const auto value_words=borrowed
+                    ? std::span<const std::uint64_t>(borrowed,job.shapes_->layouts()[at.shape].words)
+                    : std::span<const std::uint64_t>(words).subspan(at.offset,job.shapes_->layouts()[at.shape].words);
+                if(!walk_component_value(*job.shapes_,at.shape,value_words,{},true,job.traversal_,
                     [&](std::uint32_t,IRTypeKind kind,std::uint64_t payload){const auto reference=job.reference(kind,payload);return sink(sink_context,{&reference,1},error);},error)){accepted=false;return;}
             }
             });
@@ -3599,8 +5684,10 @@ inline std::unique_ptr<ComponentJobFrames::AsyncPreparation> ComponentJobFrames:
         !roots || !roots->belongs_to(*references_)){
         error="async preparation requires its deepest running caller and exact idle Task/root owners";return {};
     }
-    const auto& cursor=*record.execution;const auto& function=*cursor.program->functions()[cursor.function].executable;
-    const auto body_owner=cursor.program->executable_body(cursor.function);
+    const auto& cursor=*record.execution;
+    if(!cursor.plan){error="async preparation has no pinned caller plan";return {};}
+    const auto& function=*cursor.plan;
+    const auto body_owner=cursor.body_owner ? cursor.body_owner : cursor.program->executable_body(cursor.function);
     if(!body_owner){error="async preparation has no executable body";return {};}
     const auto& body=*body_owner;
     if(cursor.returned || !cursor.pending || cursor.pending->instruction!=cursor.instruction || cursor.instruction>=body.instructions.size()){
@@ -3614,10 +5701,13 @@ inline std::unique_ptr<ComponentJobFrames::AsyncPreparation> ComponentJobFrames:
             error="native indirect callable cannot enter an asynchronous language child";
             return {};
         }
+        const auto target_plan=environment_candidate_map_
+            ? environment_candidate_map_->function_plan(*cursor.program,selected->function)
+            : cursor.program->function_plan(selected->function,error);
         if(selected->function>=cursor.program->functions().size() || cursor.instruction>=function.indirect_indices.size() ||
             function.indirect_indices[cursor.instruction]==SIZE_MAX ||
             cursor.program->indirect_sites()[function.indirect_indices[cursor.instruction]].site.get()!=selected->site.get() ||
-            cursor.program->functions()[selected->function].executable->target.get()!=selected->target.get()){
+            !target_plan || target_plan->target.get()!=selected->target.get()){
             error="resolved async invocation differs from its pending site";return {};
         }
     }
@@ -3627,9 +5717,13 @@ inline std::unique_ptr<ComponentJobFrames::AsyncPreparation> ComponentJobFrames:
             error="async preparation has no frozen direct call";return {};
         }
         const auto& admitted=cursor.program->direct_sites()[function.direct_indices[cursor.instruction]];
-        if(!cursor.program->ensure_function_plan(admitted.target,error)) return {};
+        if(!environment_candidate_map_ && !cursor.program->ensure_function_plan(admitted.target,error)) return {};
         if(cursor.program->functions()[admitted.target].closure_code){error="direct async target requires capture authority";return {};}
-        selected=Invocation{admitted.site,cursor.program->functions()[admitted.target].executable->target,admitted.target,{},{}};
+        auto plan=environment_candidate_map_
+            ? environment_candidate_map_->function_plan(*cursor.program,admitted.target)
+            : cursor.program->function_plan(admitted.target,error);
+        if(!plan)return {};
+        selected=Invocation{admitted.site,plan->target,std::move(plan),admitted.target,{},{},false};
     }
     const auto& target=selected->target;
     const bool async_signature_matches = selected->site && selected->site->signature_ && target->signature_ &&
@@ -3640,20 +5734,24 @@ inline std::unique_ptr<ComponentJobFrames::AsyncPreparation> ComponentJobFrames:
         error="async preparation requires its exact admitted asynchronous target";return {};
     }
     const auto task_shape=target->result_shape_;
-    auto child=std::make_unique<ComponentJobFrames>(shapes_,references_,word_limit,segment_words,frame_limit_,cost_profile_);
+    // An attached child executes in the parent's exact checked generation.
+    // Preserve its native admission and handoff cache owners as well as the
+    // value and reference owners; scheduler reuse must not mix these domains.
+    auto child=std::make_unique<ComponentJobFrames>(shapes_,references_,word_limit,segment_words,
+        frame_limit_,cost_profile_,native_direct_eligibility_cache_,native_operation_handoff_sites_);
     auto root=child->push(target->frame_,error);if(!root)return {};
     {Busy child_guard(child->busy_);
         if(!child->transfer_impl(*root,*this,caller,target->parameters_.size(),[&](auto i){
             const auto formal=target->parameters_[i];return ComponentTransfer{formal.destination,selected->site->arguments_[formal.argument]};
         },error))return {};
     }
-    if(!child->bind_execution_impl(*root,program_owner_,selected->function,error,tiers_owner_,bool(selected->closure.payload)) ||
+    if(!child->bind_execution_impl(*root,program_owner_,selected->function,error,tiers_owner_,bool(selected->closure.payload),environment_candidate_map_) ||
         !child->bind_tasks(task_owner_,error) ||
         !child->bind_roots(roots,error) ||
         (operations_owner_ && !child->bind_operations(operations_owner_,error)) ||
         (inline_host_ && !child->bind_inline_host(inline_host_,error)) ||
-        (module_owner_ && !child->bind_module_state(module_owner_,error)) ||
-        (environment_owner_ && !child->bind_environments(environment_owner_,environment_roots_,error)))return {};
+        (module_owner_ && !child->bind_module_state(module_owner_,error,module_candidate_proof_)) ||
+        (environment_owner_ && !child->bind_environments_impl(environment_owner_,environment_roots_,error,environment_candidate_map_,this)))return {};
     {Busy child_guard(child->busy_);
         if(!child->install_captures_impl(*root,*program_owner_,selected->function,selected->closure,error))return {};
     }

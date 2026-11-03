@@ -1,5 +1,6 @@
 #include "vj/checked_component_program.hpp"
 #include "vj/component_frame.hpp"
+#include "vj/value_construction.hpp"
 #include <cassert>
 #include <iostream>
 
@@ -39,8 +40,56 @@ int main() {
     auto source = CheckedSourceProgram::publish_tables(std::move(tables), error);
     if (!source) std::cerr << error << '\n';
     assert(source && source->admitted_types().values[0][0] == integer_word);
+    {
+        using Binding = CheckedPackageUnit::Binding;
+        CheckedPackageId package{};
+        auto memory = std::make_shared<ComponentCandidateMemory>(1024 * 1024);
+        {
+            CheckedPackageUnit::CandidateVector<Binding> rows{
+                ComponentCandidateAllocator<Binding>{memory}};
+            rows.push_back({901, 0});
+            auto view = CheckedPackageUnit::create_view(package, source, std::move(rows), error,
+                {}, memory);
+            assert(view && error.empty() && memory->reserved_bytes() > 0);
+            view.reset();
+        }
+        assert(memory->reserved_bytes() == 0);
+
+        auto bounded = std::make_shared<ComponentCandidateMemory>(sizeof(Binding));
+        bool rejected = false;
+        {
+            CheckedPackageUnit::CandidateVector<Binding> rows{
+                ComponentCandidateAllocator<Binding>{bounded}};
+            rows.push_back({901, 0});
+            try {
+                (void)CheckedPackageUnit::create_view(package, source, std::move(rows), error,
+                    {}, bounded);
+            } catch (const ComponentCandidateMemory::LimitExceeded&) {
+                rejected = true;
+            }
+            assert(rejected && bounded->reserved_bytes() == 0);
+        }
+        assert(bounded->reserved_bytes() == 0);
+    }
     assert(!CheckedComponentProgram::freeze(source, 0, error));
     auto program = CheckedComponentProgram::freeze(source, 64, error); assert(program);
+    {
+        auto memory = std::make_shared<ComponentCandidateMemory>(1024 * 1024);
+        const std::uint32_t frame_words[]{integer_word, integer_word};
+        auto frame = ComponentFrameLayout::freeze(program->shapes(), frame_words, 64, error, {}, memory);
+        assert(frame && error.empty());
+        const ComponentParameter parameters[]{{0, 1}};
+        auto target = ComponentCallTarget::freeze(frame, callee_word, parameters, error);
+        assert(target && error.empty() && memory->reserved_bytes() > 0);
+        const std::uint32_t arguments[]{0};
+        auto site = ComponentCallSite::freeze_caller(frame, callee_word, arguments, 1,
+            error, target);
+        assert(site && error.empty() && site->argument_count() == 1);
+        site.reset();
+        target.reset();
+        frame.reset();
+        assert(memory->reserved_bytes() == 0);
+    }
     assert(program->shapes()->layouts()[3].kind == ValueLayoutKind::Reference);
     assert(program->shapes()->layouts()[3].resource_kind == static_cast<std::uint32_t>(VJCompilerHostType::DbDatabase));
     assert(program->shapes()->layouts()[4].kind == ValueLayoutKind::Record);

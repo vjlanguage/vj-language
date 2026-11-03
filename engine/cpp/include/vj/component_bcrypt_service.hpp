@@ -106,6 +106,9 @@ public:
         { std::lock_guard lock(pool_->mutex); pool_->jobs.push_back(std::move(job)); } pool_->changed.notify_one(); return publication->task;
     }
     bool set_wakeup(std::shared_ptr<NativeCompletionWake> wake, std::string& error) { return operations_->set_wakeup(std::move(wake), error); }
+    std::optional<bool> admission_available(std::string& error) const {
+        return operations_->admission_available(error);
+    }
     bool drain(std::string& error) { return operations_->drain(builder(), error).has_value(); }
     std::optional<bool> pending(std::string& error) const { const auto quiet = operations_->quiescent(error); if (!quiet) return {}; return !*quiet; }
     bool close(std::string& error) {

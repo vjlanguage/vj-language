@@ -21,8 +21,34 @@ struct HttpRateLimitDecision {
 // ordered deadline index expires idle clients without scanning live buckets.
 class HttpRateLimitStore final {
     using Key = std::tuple<std::string, std::string, std::int64_t>;
+    struct KeyView {
+        std::string_view scope;
+        std::string_view remote;
+        std::int64_t window;
+    };
+    struct KeyLess {
+        using is_transparent = void;
+        static bool less(std::string_view left_scope, std::string_view left_remote, std::int64_t left_window,
+                         std::string_view right_scope, std::string_view right_remote, std::int64_t right_window) noexcept {
+            if (const auto order = left_scope.compare(right_scope); order != 0) return order < 0;
+            if (const auto order = left_remote.compare(right_remote); order != 0) return order < 0;
+            return left_window < right_window;
+        }
+        bool operator()(const Key& left, const Key& right) const noexcept {
+            return less(std::get<0>(left), std::get<1>(left), std::get<2>(left),
+                        std::get<0>(right), std::get<1>(right), std::get<2>(right));
+        }
+        bool operator()(const Key& left, const KeyView& right) const noexcept {
+            return less(std::get<0>(left), std::get<1>(left), std::get<2>(left),
+                        right.scope, right.remote, right.window);
+        }
+        bool operator()(const KeyView& left, const Key& right) const noexcept {
+            return less(left.scope, left.remote, left.window,
+                        std::get<0>(right), std::get<1>(right), std::get<2>(right));
+        }
+    };
     struct Bucket { std::uint64_t deadline; std::int64_t count; };
-    using Buckets = std::map<Key, Bucket>;
+    using Buckets = std::map<Key, Bucket, KeyLess>;
     using Deadlines = std::multimap<std::uint64_t, Key>;
 public:
     // The serialized owner outlives this lease. No bucket/clock mutation occurs
@@ -79,10 +105,11 @@ public:
             error = "Invalid fixed-window rate limit, busy owner or nonmonotonic clock"; return {}; }
         try {
             Prepared prepared(*this, now);
+            // Existing client windows are looked up through borrowed views;
+            // own the composite key only when a new bucket must be staged.
             // Window duration belongs to identity; expired owners are replaced
             // only at commit. Map node transfer commits without allocation.
-            Key key{std::string(scope), std::string(remote), window};
-            auto found = buckets_.find(key);
+            auto found = buckets_.find(KeyView{scope, remote, window});
             const bool existing = found != buckets_.end() && found->second.deadline > now;
             const auto deadline = existing ? found->second.deadline : now + static_cast<std::uint64_t>(window);
             const auto count = existing ? found->second.count : 0;
@@ -91,6 +118,7 @@ public:
                 : HttpRateLimitDecision{true, maximum - count - 1, 0};
             if (existing) prepared.existing_ = found;
             else {
+                Key key{std::string(scope), std::string(remote), window};
                 prepared.deadlines_.emplace(deadline, key);
                 prepared.buckets_.emplace(std::move(key), Bucket{deadline, prepared.decision_.allowed ? 1 : 0});
             }

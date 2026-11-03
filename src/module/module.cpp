@@ -29,6 +29,7 @@ using enum ASTDeclType;
 #include "vj/preprocessor.hpp"
 #include "vj/semantic_analyzer.hpp"
 #include "vj/module.hpp"
+#include "module_internal.hpp"
 #include "vj/package_compilation.hpp"
 #include "vj/platform.hpp"
 
@@ -515,6 +516,15 @@ bool module_loader_resolution_inputs(const VJModuleLoader* loader, VjResolutionI
     if (!cache->packages) return false;
     output = cache->packages->snapshot_inputs();
     return true;
+}
+
+int module_loader_nearest_manifest(const VJModuleLoader* loader,
+    const char* canonical_source, std::string& root,
+    std::shared_ptr<const VjPackageManifest>& manifest) {
+    if (!loader || !loader->resolution_cache) return -1;
+    auto* cache = static_cast<VJModuleResolutionCache*>(loader->resolution_cache);
+    if (!cache->packages) return -1;
+    return cache->packages->nearest_manifest(canonical_source, root, manifest);
 }
 
 static bool module_loader_resolve_cache_key(const VJModuleLoader* loader, const char* module_path,
@@ -3331,8 +3341,9 @@ static bool module_loader_analyze_parsed_source(VJModuleLoader* loader, VJModule
     return true;
 }
 
-VJModule* module_loader_load(VJModuleLoader* loader, const char* module_path,
-                             const char* from_path) {
+static VJModule* module_loader_load_impl(VJModuleLoader* loader, const char* module_path,
+                                        const char* from_path,
+                                        const char* resolved_path_override) {
     if (!loader || !module_path) return nullptr;
     module_loader_debug_log(loader, "load.begin", module_path, from_path, nullptr);
     const char* profile_module = std::getenv("VJ_MODULE_LOAD_PROFILE_MODULE");
@@ -3346,10 +3357,19 @@ VJModule* module_loader_load(VJModuleLoader* loader, const char* module_path,
     // package probing, filesystem existence checks, and realpath work for the
     // same import edge only adds cold-start cost without changing ownership.
     char resolved_path[1024];
-    if (!module_loader_resolve_cache_key(loader, module_path, from_path,
-                                         resolved_path, sizeof(resolved_path))) {
-        loader->last_error = "Could not resolve module path";
-        return nullptr;
+    if (resolved_path_override) {
+        const size_t resolved_length = strlen(resolved_path_override);
+        if (resolved_length == 0 || resolved_length >= sizeof(resolved_path)) {
+            loader->last_error = "Invalid canonical module path";
+            return nullptr;
+        }
+        memcpy(resolved_path, resolved_path_override, resolved_length + 1);
+    } else {
+        if (!module_loader_resolve_cache_key(loader, module_path, from_path,
+                                             resolved_path, sizeof(resolved_path))) {
+            loader->last_error = "Could not resolve module path";
+            return nullptr;
+        }
     }
     const auto resolved_at = profile_load ? std::chrono::steady_clock::now()
                                           : std::chrono::steady_clock::time_point{};
@@ -3523,6 +3543,17 @@ VJModule* module_loader_load(VJModuleLoader* loader, const char* module_path,
     }
 
     return module;
+}
+
+VJModule* module_loader_load(VJModuleLoader* loader, const char* module_path,
+                             const char* from_path) {
+    return module_loader_load_impl(loader, module_path, from_path, nullptr);
+}
+
+VJModule* module_loader_load_resolved(VJModuleLoader* loader,
+                                      const char* canonical_module_path) {
+    return module_loader_load_impl(loader, canonical_module_path, nullptr,
+                                   canonical_module_path);
 }
 
 VJModule* module_loader_admit_parsed_module(VJModuleLoader* loader, VJModule* module) {

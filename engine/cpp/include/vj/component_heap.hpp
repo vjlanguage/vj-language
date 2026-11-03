@@ -5,10 +5,13 @@
 #include "vj/root_source.hpp"
 #include "vj/value_store.hpp"
 #include "vj/utf8_scalars.hpp"
+#include "vj/runtime/startup_trace_impl.hpp"
 #include <memory>
 #include <cstdlib>
 #include <thread>
 #include <variant>
+#include <array>
+#include <unordered_map>
 
 namespace vj::engine::cpp {
 
@@ -29,6 +32,18 @@ class ComponentCollector;
 class ComponentJson;
 
 class ComponentHeap final {
+public:
+    enum class AllocationOrigin : std::uint8_t { Unknown, HttpInput, Json, Aggregate, HostResult, LiteralPool, StringRuntime, AggregateBuild, AggregateUpdate, AggregateAppend, Count };
+    class AllocationOriginScope final {
+        ComponentHeap* heap_;
+        AllocationOrigin previous_;
+    public:
+        AllocationOriginScope(ComponentHeap& heap, AllocationOrigin origin) noexcept
+            : heap_(&heap), previous_(heap.allocation_origin_) { heap.allocation_origin_ = origin; }
+        AllocationOriginScope(const AllocationOriginScope&) = delete;
+        AllocationOriginScope& operator=(const AllocationOriginScope&) = delete;
+        ~AllocationOriginScope() { heap_->allocation_origin_ = previous_; }
+    };
 public:
     class StringView final {
         friend class ComponentHeap;
@@ -138,9 +153,25 @@ private:
     std::vector<std::uint32_t> free_;
     std::vector<std::uint64_t> scratch_;
     mutable std::vector<std::uint64_t> array_scratch_;
+    // Collector-owned scratch retains capacity between quiescent collections.
+    // The component runtime is single-owner and collection holds busy guards.
+    std::vector<VjValue> collection_pending_;
+    std::vector<std::uint8_t> collection_heap_marked_;
     std::thread::id thread_ = std::this_thread::get_id();
     bool busy_ = false;
     std::uint64_t allocation_debt_ = 0;
+    std::uint64_t string_allocations_ = 0;
+    std::uint64_t bytes_allocations_ = 0;
+    std::uint64_t array_allocations_ = 0;
+    std::uint64_t resource_allocations_ = 0;
+    AllocationOrigin allocation_origin_ = AllocationOrigin::Unknown;
+    std::array<std::uint64_t, static_cast<std::size_t>(AllocationOrigin::Count)> origin_allocations_{};
+    std::uint32_t aggregate_build_hot_function_ = UINT32_MAX;
+    std::uint32_t aggregate_append_hot_function_ = UINT32_MAX;
+    std::uint64_t aggregate_build_hot_count_ = 0;
+    std::uint64_t aggregate_append_hot_count_ = 0;
+    std::unordered_map<std::uint32_t, std::uint64_t> aggregate_build_functions_;
+    std::unordered_map<std::uint32_t, std::uint64_t> aggregate_append_functions_;
 
     struct Busy { bool& flag; explicit Busy(bool& value) : flag(value) { flag = true; } ~Busy() { flag = false; } };
     bool enter(std::string& error) const {
@@ -178,6 +209,19 @@ private:
         } else { index = free_.back(); free_.pop_back(); }
         auto& slot = slots_[index]; slot.entry = std::move(entry);
         if(allocation_debt_!=UINT64_MAX)++allocation_debt_;
+        if (vj::runtime::startup_trace_process_enabled()) {
+            auto& origin_count = origin_allocations_[static_cast<std::size_t>(allocation_origin_)];
+            if (origin_count != UINT64_MAX) ++origin_count;
+            if (std::holds_alternative<String>(slot.entry->data)) {
+                if (string_allocations_ != UINT64_MAX) ++string_allocations_;
+            } else if (std::holds_alternative<std::vector<std::uint8_t>>(slot.entry->data)) {
+                if (bytes_allocations_ != UINT64_MAX) ++bytes_allocations_;
+            } else if (std::holds_alternative<Array>(slot.entry->data)) {
+                if (array_allocations_ != UINT64_MAX) ++array_allocations_;
+            } else if (resource_allocations_ != UINT64_MAX) {
+                ++resource_allocations_;
+            }
+        }
         return reference((std::uint64_t(slot.generation) << 32) | (std::uint64_t(index) + 1));
     }
     std::optional<std::size_t> array_components(std::uint32_t id, std::size_t count, std::string& error) const {
@@ -212,6 +256,18 @@ private:
             chunks->push_back(std::move(chunk));
         }
         return chunks;
+    }
+    std::shared_ptr<const ArrayChunks> build_array_chunks_owned(std::size_t stride,
+        std::size_t count, std::vector<std::uint64_t>&& words) const {
+        if (count <= array_chunk_elements) {
+            auto chunks = std::make_shared<ArrayChunks>();
+            auto chunk = std::make_shared<ArrayChunk>();
+            chunk->elements = count;
+            chunk->words = std::move(words);
+            chunks->push_back(std::move(chunk));
+            return chunks;
+        }
+        return build_array_chunks(stride, count, words);
     }
     std::span<const std::uint64_t> array_element_words(const Array& array, std::size_t index) const {
         const auto chunk_index = index / array_chunk_elements;
@@ -262,6 +318,11 @@ public:
         }
         const auto* entry = resolve(value, error);
         if (!entry) { error += " [shape=" + std::to_string(id) + ", kind=" + std::to_string(static_cast<unsigned>(shapes_->graph().nodes()[id].kind)) + "]"; return false; }
+        // References published from the same checked shape already carry the
+        // exact shape identity. Avoid walking the immutable graph in this
+        // common case; differing shapes retain the structural and relocatable
+        // equivalence checks below.
+        if (entry->shape == id) return true;
         if (!shapes_->graph().structurally_equivalent(id, entry->shape) &&
             !shapes_->graph().relocatable_equivalent(id, entry->shape)) {
             error = "typed heap reference shape differs"; return false;
@@ -327,7 +388,7 @@ public:
         const auto total = array_components(*id, count, error); if (!total) return {};
         if (words.size() != *total) { error = "typed array component count differs"; return {}; }
         const auto element = shapes_->graph().nodes()[*id].children[0], stride = shapes_->layouts()[element].words;
-        Array pending{count, stride, build_array_chunks(stride, count, words)};
+        Array pending{count, stride, build_array_chunks_owned(stride, count, std::move(words))};
         for (std::size_t i = 0; i < count; ++i)
             if (!walk_component_value(*shapes_, element, array_element_words(pending, i),
                 {}, true, scratch_, [&](std::uint32_t child, IRTypeKind kind, std::uint64_t payload) {
@@ -379,6 +440,79 @@ public:
                 std::copy(replacement.begin(), replacement.end(), copied->words.begin() + local * stride);
             }
             (*chunks)[chunk_index] = std::move(copied);
+        }
+        return publish(*id, Array{new_count, stride, std::move(chunks)}, error);
+    }
+
+    std::optional<VjValue> make_array_extend(std::uint32_t word, VjValue source,
+        VjValue extension, std::string& error) {
+        error.clear(); if (!enter(error)) return {}; Busy guard(busy_);
+        const auto id = shape(word, error); if (!id) return {};
+        const auto* source_entry = resolve(source, error);
+        const auto* extension_entry = resolve(extension, error);
+        if (!source_entry || !extension_entry) return {};
+        const auto* source_array = std::get_if<Array>(&source_entry->data);
+        const auto* extension_array = std::get_if<Array>(&extension_entry->data);
+        if (!source_array || !extension_array ||
+            !shapes_->graph().structurally_equivalent(*id, source_entry->shape) ||
+            !shapes_->graph().structurally_equivalent(*id, extension_entry->shape)) {
+            error = "typed array extension source shape differs"; return {};
+        }
+        if (extension_array->count > SIZE_MAX - source_array->count) {
+            error = "typed array extension length overflow"; return {};
+        }
+        const auto element = shapes_->graph().nodes()[*id].children[0];
+        const auto stride = shapes_->layouts()[element].words;
+        const auto new_count = source_array->count + extension_array->count;
+        if (!array_components(*id, new_count, error)) return {};
+        for (std::size_t i = 0; i < extension_array->count; ++i)
+            if (!walk_component_value(*shapes_, element, array_element_words(*extension_array, i), {}, true,
+                scratch_, [&](std::uint32_t child, IRTypeKind kind, std::uint64_t payload) {
+                    return validate_edge(child, kind, payload, error);
+                }, error)) return {};
+        // Preserve the persistent representation, but append whole immutable
+        // extension chunks whenever the source is already chunk-aligned.  The
+        // old element-at-a-time loop copied the source tail once per element;
+        // that made a policy-header extend O(n * chunk-size) in allocations
+        // even though both operands already owned chunked storage.
+        auto chunks = std::make_shared<ArrayChunks>(*source_array->chunks);
+        std::size_t extension_index = 0;
+        if (!chunks->empty() && chunks->back()->elements < array_chunk_elements) {
+            auto copied = std::make_shared<ArrayChunk>(*chunks->back());
+            while (extension_index < extension_array->count &&
+                   copied->elements < array_chunk_elements) {
+                const auto chunk_index = extension_index / array_chunk_elements;
+                const auto local = extension_index % array_chunk_elements;
+                const auto& extension_chunk = *extension_array->chunks->at(chunk_index);
+                const auto take = std::min(array_chunk_elements - copied->elements,
+                    extension_chunk.elements - local);
+                copied->words.insert(copied->words.end(),
+                    extension_chunk.words.begin() + local * stride,
+                    extension_chunk.words.begin() + (local + take) * stride);
+                copied->elements += take;
+                extension_index += take;
+            }
+            (*chunks)[chunks->size() - 1] = std::move(copied);
+        }
+        while (extension_index < extension_array->count) {
+            const auto chunk_index = extension_index / array_chunk_elements;
+            const auto local = extension_index % array_chunk_elements;
+            const auto& extension_chunk = *extension_array->chunks->at(chunk_index);
+            const auto take = std::min(array_chunk_elements - local,
+                extension_chunk.elements - local);
+            if (local == 0 && take == extension_chunk.elements) {
+                // The extension chunk is immutable and independently rooted
+                // by the new Array entry, so sharing it is safe.
+                chunks->push_back((*extension_array->chunks)[chunk_index]);
+            } else {
+                auto copied = std::make_shared<ArrayChunk>();
+                copied->elements = take;
+                copied->words.assign(
+                    extension_chunk.words.begin() + local * stride,
+                    extension_chunk.words.begin() + (local + take) * stride);
+                chunks->push_back(std::move(copied));
+            }
+            extension_index += take;
         }
         return publish(*id, Array{new_count, stride, std::move(chunks)}, error);
     }
@@ -477,13 +611,47 @@ public:
         if (std::getenv("VJ_COMPONENT_GC_STRESS")) return true;
         // Large product heaps must collect before their half-capacity limit:
         // association-heavy requests otherwise retain hundreds of thousands of
-        // immutable string/array slots through one transaction. Keep the
-        // small deterministic test heaps on the original threshold.
+        // immutable string/array slots through one transaction. Use an eighth
+        // capacity debt window so service workloads do not trigger a full root
+        // traversal for every small allocation burst; the hard max_entries_
+        // limit remains the allocation boundary. Keep small deterministic test
+        // heaps on the original threshold.
         const auto budget = max_entries_ >= 65536
-            ? std::max(std::uint32_t{1024}, max_entries_ / 64)
+            ? std::max(std::uint32_t{1024}, max_entries_ / 8)
             : std::max(std::uint32_t{1}, max_entries_ / 2);
         return allocation_debt_>=budget;
     }
+    std::uint64_t allocation_debt() const noexcept { return allocation_debt_; }
+    std::uint64_t string_allocations() const noexcept { return string_allocations_; }
+    std::uint64_t bytes_allocations() const noexcept { return bytes_allocations_; }
+    std::uint64_t array_allocations() const noexcept { return array_allocations_; }
+    std::uint64_t resource_allocations() const noexcept { return resource_allocations_; }
+    AllocationOriginScope allocation_origin_scope(AllocationOrigin origin) noexcept {
+        return AllocationOriginScope(*this, origin);
+    }
+    std::uint64_t origin_allocations(AllocationOrigin origin) const noexcept {
+        return origin_allocations_[static_cast<std::size_t>(origin)];
+    }
+    void record_aggregate_function(AllocationOrigin origin, std::uint32_t function) noexcept {
+        if (!vj::runtime::startup_trace_process_enabled()) return;
+        if (origin == AllocationOrigin::AggregateBuild) {
+            auto& count = aggregate_build_functions_[function];
+            if (count != UINT64_MAX) ++count;
+            if (count > aggregate_build_hot_count_) {
+                aggregate_build_hot_count_ = count; aggregate_build_hot_function_ = function;
+            }
+        } else if (origin == AllocationOrigin::AggregateAppend) {
+            auto& count = aggregate_append_functions_[function];
+            if (count != UINT64_MAX) ++count;
+            if (count > aggregate_append_hot_count_) {
+                aggregate_append_hot_count_ = count; aggregate_append_hot_function_ = function;
+            }
+        }
+    }
+    std::uint32_t aggregate_build_hot_function() const noexcept { return aggregate_build_hot_function_; }
+    std::uint32_t aggregate_append_hot_function() const noexcept { return aggregate_append_hot_function_; }
+    std::uint64_t aggregate_build_hot_count() const noexcept { return aggregate_build_hot_count_; }
+    std::uint64_t aggregate_append_hot_count() const noexcept { return aggregate_append_hot_count_; }
     bool allocation_blocked(std::string& error) const {
         error.clear();if(!enter(error))return false;
         return free_.empty() && slots_.size()>=max_entries_;

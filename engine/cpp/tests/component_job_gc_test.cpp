@@ -16,7 +16,7 @@ void operator delete(void* p)noexcept{std::free(p);}
 void operator delete[](void* p)noexcept{std::free(p);}
 void operator delete(void* p,std::size_t)noexcept{std::free(p);}
 void operator delete[](void* p,std::size_t)noexcept{std::free(p);}
-static CheckedTypeNode node(IRTypeKind kind,std::vector<std::uint32_t> children={}){CheckedTypeNode n;n.kind=kind;n.children=std::move(children);return n;}
+static CheckedTypeNode node(IRTypeKind kind,std::vector<std::uint32_t> children={}){CheckedTypeNode n;n.kind=kind;n.children.assign(children.begin(), children.end());return n;}
 static void check_roots(bool native, std::uint32_t function){
     std::string error;auto graph=CheckedTypeGraph::admit_owned({node(IR_TYPE_STRING),node(IR_TYPE_FUNCTION,{0,0})},{1},error);VJ_TEST_REQUIRE(graph);
     CheckedProgramTables tables;tables.function_signatures_={*graph->identity(1)};tables.function_results_={*graph->identity(0)};tables.checked_types_=std::move(*graph);tables.function_names_={"identity"};tables.functions_.resize(1);
@@ -69,7 +69,10 @@ static void check_roots(bool native, std::uint32_t function){
         VJ_TEST_REQUIRE(store->sweep_traced(reachable));
     };
     collect();VJ_TEST_REQUIRE(store->string_view(*live,error));VJ_TEST_REQUIRE(!store->string_view(*dead,error));
-    auto step=job.advance(*frame,32,error);VJ_TEST_REQUIRE(step);
+    auto step=job.advance(*frame,32,error);
+    if(!step)std::fprintf(stderr,"GC frame advance failed (function=%u, native=%u): %s\n",
+        function,native?1u:0u,error.c_str());
+    VJ_TEST_REQUIRE(step);
     if (!native && function==1) VJ_TEST_REQUIRE(step->action==ComponentJobFrames::Action::ManagedCall);
     if (step->action==ComponentJobFrames::Action::ManagedCall) {
         VJ_TEST_REQUIRE(function==1 && step->managed_call);
@@ -309,7 +312,9 @@ static void check_continuation(unsigned lane, bool artifact, bool retire_code) {
     VJ_TEST_REQUIRE(at != std::string::npos && std::sscanf(report.c_str() + at,
         "\"rootedTierInstructions\":[%llu,%llu,%llu]", &work[0], &work[1], &work[2]) == 3);
     if (lane == 0) VJ_TEST_REQUIRE(work[0] + work[1] + work[2] == 0);
-    else if (lane == 3) VJ_TEST_REQUIRE(work[0] + work[1] >= 3);
+    // Trace work has its own attribution stream; it must not be folded into
+    // the three rooted tier buckets or counted twice.
+    else if (lane == 3) VJ_TEST_REQUIRE(work[0] + work[1] + work[2] == 0);
     else VJ_TEST_REQUIRE(work[lane == 2 ? 1 : (lane == 4 ? 2 : 0)] >= 3);
     const auto trace_at = report.find("\"nativeTraceInstructions\":", function);
     unsigned long long traced = 0;

@@ -3,22 +3,34 @@
 #include "vj/checked_storage_unit_codec.hpp"
 #include "vj/checked_component_program.hpp"
 #include "vj/checked_linked_program_codec.hpp"
+#include "vj/component_candidate_allocator.hpp"
+#include <algorithm>
 #include <map>
+#include <limits>
+#include <memory_resource>
+#include <stop_token>
 #include <sodium.h>
 #include <tuple>
+#include <unordered_map>
 
 namespace vj::engine::cpp {
 
-// Compiler/artifact capture, never runtime execution. Every lazy body first
-// passes through the ordinary shared publisher and its single private job.
+// Compiler/artifact capture, never runtime execution. Artifact capture uses
+// the shared publisher; private lowering retains its CFG pools in the capture.
 class CheckedStorageUnitCapture final {
-    static CheckedProgramTables snapshot(const CheckedSourceProgram& source) {
+    using CapturedUnits = std::vector<CheckedStorageUnit::Owner,
+        ComponentCandidateAllocator<CheckedStorageUnit::Owner>>;
+
+    static CheckedProgramTables snapshot(const CheckedSourceProgram& source,
+        const std::shared_ptr<ComponentCandidateMemory>& memory) {
         const auto publication = source.publication_view();
-        return source.owned_tables();
+        return memory ? source.owned_tables().clone_function_rows_into(memory) : source.owned_tables();
     }
     static std::optional<CheckedProgramTables> canonical_tables(
-        const CheckedSourceProgram& leaf, std::string& error) {
-        auto tables = snapshot(leaf);
+        const CheckedSourceProgram& leaf, const CheckedComponentProgram& component,
+        std::string& error, bool private_lowering = false, std::stop_token cancellation = {},
+        const std::shared_ptr<ComponentCandidateMemory>& memory = {}) {
+        auto tables = snapshot(leaf, memory);
         const auto& base = leaf.source_unit_base();
         if (!base) {
             if (leaf.lowering_context()) {
@@ -32,14 +44,41 @@ class CheckedStorageUnitCapture final {
             base->captures > tables.capture_types_.size()) {
             error = "canonical unit capture has an invalid original resource boundary"; return {};
         }
-        CheckedProgramLiterals prefix;
-        if (!prefix.append_from(tables.literals_.strings().first(base->literals), error)) return {};
+        auto prefix = tables.literals_.prefix(base->literals);
         tables.literals_ = std::move(prefix);
         tables.captures_.resize(base->captures);
         tables.capture_types_.resize(base->captures);
         for (std::uint32_t i=0; i<tables.functions_.size(); ++i) {
+            if (cancellation.stop_requested()) {
+                error = "private capture cancelled"; return {};
+            }
             if (!base->deferred[i]) continue;
-            const auto private_body = leaf.published_private_body_result(i);
+            auto private_body = leaf.published_private_body_result(i);
+            if (!private_body && private_lowering) {
+                // Compiler workers have the stack required for CFG lowering.
+                // Do not synchronously submit from a compiler worker: all
+                // workers could otherwise wait for jobs in their own queue.
+                CheckedExecutableBodyJobRegistry::Result lowered;
+                if (CheckedComponentProgram::CompilerPool::on_compiler_worker()) {
+                    lowered = leaf.lower_deferred_body_result(i, error);
+                } else if (auto* pool = component.compiler_pool()) {
+                    lowered = pool->submit([&leaf, i, &error, cancellation] {
+                        if (cancellation.stop_requested()) {
+                            error = "private capture cancelled";
+                            return CheckedExecutableBodyJobRegistry::Result{nullptr, error, false, {}};
+                        }
+                        return leaf.lower_deferred_body_result(i, error);
+                    });
+                } else {
+                    error = "private capture has no compiler worker with an admitted stack";
+                    return {};
+                }
+                if (!lowered.succeeded()) return {};
+                if (cancellation.stop_requested()) {
+                    error = "private capture cancelled"; return {};
+                }
+                private_body = std::move(lowered);
+            }
             if (!private_body || !private_body->succeeded() || !private_body->resources.coherent()) {
                 error="canonical unit capture lacks the completed private body job";return {};
             }
@@ -47,8 +86,7 @@ class CheckedStorageUnitCapture final {
             const CheckedProgramLiterals empty_literals;
             const auto captures = resources.captures
                 ? std::span<const VjCppScalarCfgCapture>(*resources.captures) : std::span<const VjCppScalarCfgCapture>{};
-            const auto capture_types = resources.capture_types
-                ? std::span<const std::uint32_t>(*resources.capture_types) : std::span<const std::uint32_t>{};
+            const auto capture_types = resources.capture_type_roots();
             if (tables.captures_.size()>UINT32_MAX) {
                 error="canonical unit capture exceeds capture placement limits";return {};
             }
@@ -59,35 +97,48 @@ class CheckedStorageUnitCapture final {
             if (!body || !tables.literals_.append_from(body->literals.strings(),error)) return {};
             tables.captures_.insert(tables.captures_.end(),body->captures.begin(),body->captures.end());
             tables.capture_types_.insert(tables.capture_types_.end(),body->capture_types.begin(),body->capture_types.end());
-            tables.functions_[i]=std::move(body->body);
+            tables.functions_[i]=memory ? body->body.clone_into(memory) : std::move(body->body);
         }
         return tables;
     }
     static bool append_catalog(const CheckedSourceProgram::StorageUnitCatalog& catalog,
-        std::vector<CheckedStorageUnit::Owner>& units,
-        const CheckedProgramTablesCodec::Limits& limits, std::string& error) {
+        CapturedUnits& units,
+        const CheckedProgramTablesCodec::Limits& limits, std::string& error,
+        std::size_t& wire_bytes,std::size_t wire_limit,std::pmr::memory_resource* scratch) {
         if (catalog.empty() || catalog.size() > 1024 || units.size() > 1024 - catalog.size()) {
             error = "canonical unit capture exceeds catalog limits"; return false;
         }
         for (const auto& unit : catalog) {
             if (!unit) { error = "canonical unit capture has a null retained unit"; return false; }
-            if (!CheckedStorageUnitCodec::encode(*unit, limits, error)) return false;
+            auto bounded=limits;
+            if(wire_limit!=std::numeric_limits<std::size_t>::max()) {
+                if(wire_bytes>wire_limit || wire_limit-wire_bytes<64){error="canonical unit capture exceeds aggregate wire budget";return false;}
+                bounded.bytes=std::min(bounded.bytes,wire_limit-wire_bytes);
+                bounded.types.bytes=std::min(bounded.types.bytes,bounded.bytes);
+            }
+            const auto wire=CheckedStorageUnitCodec::encode_scratch(*unit, bounded, error, scratch);
+            if (!wire) return false;
+            if(wire->size()>wire_limit-wire_bytes){error="canonical unit capture exceeds aggregate wire budget";return false;}
+            wire_bytes+=wire->size();
         }
         units.insert(units.end(), catalog.begin(), catalog.end());
         return true;
     }
-    static bool validate_export_projection(const std::vector<CheckedStorageUnit::Owner>& units,
-        const CheckedComponentProgram& component, std::string& error) {
-        std::map<std::array<std::uint8_t,32>,CheckedModuleOwner> modules;
+    static bool validate_export_projection(std::span<const CheckedStorageUnit::Owner> units,
+        const CheckedComponentProgram& component, std::string& error,
+        std::pmr::memory_resource* scratch) {
+        std::pmr::map<std::array<std::uint8_t,32>,CheckedModuleOwner> modules{scratch};
         for (const auto& unit:units) if (const auto& owner=unit->module_owner()) {
             auto [at,inserted]=modules.emplace(owner->identity,*owner);
             if (!inserted && at->second!=*owner) {
                 error="canonical module definitions conflict";return false;
             }
         }
-        std::map<std::tuple<std::string, std::string, std::uint32_t>, CheckedFunctionId> definitions;
+        using ExportIdentity = std::tuple<std::string_view, std::string_view, std::uint32_t>;
+        std::pmr::map<ExportIdentity, CheckedFunctionId> definitions{scratch};
         for (const auto& unit : units) for (const auto& item : unit->exports()) {
-            auto [at, inserted] = definitions.emplace(std::tuple{item.module_context, item.link_name, item.overload}, item.target);
+            const ExportIdentity identity{item.module_context, item.link_name, item.overload};
+            auto [at, inserted] = definitions.emplace(identity, item.target);
             if (!inserted && at->second != item.target) { error = "canonical export definitions conflict"; return false; }
         }
         const auto& closure = component.linked_program();
@@ -115,7 +166,7 @@ class CheckedStorageUnitCapture final {
             error = "canonical exports differ from the checked source projection"; return false;
         }
         if (closure) for (const auto& item : closure->exports()) {
-            const auto found = definitions.find({item.module_context, item.link_name, item.overload});
+            const auto found = definitions.find(ExportIdentity{item.module_context, item.link_name, item.overload});
             if (found == definitions.end() || found->second != item.target) {
                 error = "canonical export target differs from its checked source definition"; return false;
             }
@@ -148,7 +199,7 @@ class CheckedStorageUnitCapture final {
         std::sort(exports.begin(),exports.end(),[](const auto& a,const auto& b) {
             return std::tie(a.module_context,a.link_name,a.overload)<std::tie(b.module_context,b.link_name,b.overload);
         });
-        const auto string=[&](const std::string& value) {
+        const auto string=[&](std::string_view value) {
             integer(value.size());crypto_hash_sha256_update(&state,
                 reinterpret_cast<const unsigned char*>(value.data()),value.size());
         };
@@ -158,47 +209,86 @@ class CheckedStorageUnitCapture final {
         CheckedStorageUnitId identity;crypto_hash_sha256_final(&state,identity.digest.data());return identity;
     }
 public:
-    static std::optional<std::vector<CheckedStorageUnit::Owner>> capture(
+    static std::optional<CapturedUnits> capture(
         const CheckedComponentProgram& component, const CheckedProgramTablesCodec::Limits& limits,
-        std::string& error) {
+        std::string& error, bool private_lowering = false, std::stop_token cancellation = {},
+        std::size_t wire_limit = std::numeric_limits<std::size_t>::max(),
+        std::pmr::memory_resource* scratch = std::pmr::new_delete_resource(),
+        std::shared_ptr<ComponentCandidateMemory> retained_memory = {}) {
         error.clear();
+        if (retained_memory && retained_memory.get()!=scratch) {
+            error="candidate capture resource does not match retained owner";return {};
+        }
+        std::size_t wire_bytes=0;
+        if (cancellation.stop_requested()) { error = "private capture cancelled"; return {}; }
+        if(wire_limit!=std::numeric_limits<std::size_t>::max() && wire_limit<64){
+            error="canonical unit capture exceeds aggregate wire budget";return {};
+        }
         const auto& source = component.source();
         if (!source) { error = "canonical unit capture has no checked source"; return {}; }
         if (const auto& catalog = source->storage_unit_catalog()) {
-            std::vector<CheckedStorageUnit::Owner> units;
-            if (!append_catalog(*catalog, units, limits, error) || !validate_export_projection(units, component, error)) return {};
+            CapturedUnits units{ComponentCandidateAllocator<CheckedStorageUnit::Owner>{retained_memory}};
+            if (!append_catalog(*catalog, units, limits, error,wire_bytes,wire_limit,scratch) ||
+                !validate_export_projection({units.data(), units.size()}, component, error, scratch)) return {};
+            if (cancellation.stop_requested()) { error = "private capture cancelled"; return {}; }
             return units;
         }
         if (source->module_initialization() && source->storage_sources().empty()) {
             error="source graph capture requires its complete canonical unit catalog";return {};
         }
-        if (!component.materialize_all_bodies_for_artifact(error)) return {};
-        auto canonical_root = source->storage_sources().empty()
-            ? canonical_tables(*source, error) : std::optional{snapshot(*source)};
-        if (!canonical_root) return {};
-        const auto& root = *canonical_root;
-        std::vector<CheckedFunctionId> root_ids;
+        if (!private_lowering && !component.materialize_all_bodies_for_artifact(error)) return {};
+        const bool single_owner=source->storage_sources().empty();
         const auto& closure = component.linked_program();
+        std::optional<CheckedProgramTables> canonical_root;
+        if(single_owner) {
+            canonical_root=canonical_tables(*source, component, error, private_lowering, cancellation, retained_memory);
+            if(!canonical_root)return {};
+        } else if(!closure) {
+            // Anonymous linked construction still needs the complete root wire
+            // to derive its fallback package identity.
+            canonical_root=snapshot(*source, retained_memory);
+        }
+        std::pmr::vector<std::uint8_t> root_async{scratch};
+        if(!canonical_root) {
+            // Only descriptor facts are needed here. Keep the publication
+            // locks out of leaf capture and all subsequent construction.
+            const auto publication=source->publication_view();
+            const auto functions=source->functions();
+            root_async.reserve(functions.size());
+            for(const auto& function:functions)root_async.push_back(function.descriptor.asynchronous!=0);
+        }
+        std::vector<CheckedFunctionId> root_ids;
         CheckedPackageId fallback{};
         if (!closure) {
-            auto wire = CheckedProgramTablesCodec::encode_unit(root, limits, error);
+            auto bounded=limits;
+            if(wire_limit!=std::numeric_limits<std::size_t>::max()){
+                bounded.bytes=std::min(bounded.bytes,wire_limit);
+                bounded.types.bytes=std::min(bounded.types.bytes,bounded.bytes);
+            }
+            auto wire = CheckedProgramTablesCodec::encode_unit(*canonical_root, bounded, error);
             if (!wire) return {};
             fallback = CheckedLinkedProgramCodec::package_id(*wire);
         }
-        std::unordered_map<CheckedFunctionId, bool, CheckedFunctionIdHash> target_async;
-        for (std::uint32_t i=0; i<root.functions_.size(); ++i) {
+        std::pmr::unordered_map<CheckedFunctionId, bool, CheckedFunctionIdHash> target_async{scratch};
+        const auto root_count=canonical_root ? canonical_root->functions_.size() : root_async.size();
+        for (std::uint32_t i=0; i<root_count; ++i) {
             const auto id = closure ? closure->function_identity(i) : std::optional<CheckedFunctionId>{{fallback,i}};
-            if (!id || !target_async.emplace(*id,root.functions_[i].descriptor.asynchronous!=0).second) {
+            const bool asynchronous=canonical_root ? canonical_root->functions_[i].descriptor.asynchronous!=0 : root_async[i]!=0;
+            if (!id || !target_async.emplace(*id,asynchronous).second) {
                 error = "canonical unit capture has an incomplete root binding layout"; return {};
             }
-            root_ids.push_back(*id);
+            if(single_owner)root_ids.push_back(*id);
         }
-        std::vector<CheckedStorageUnit::Owner> units;
-        const auto append = [&](const CheckedSourceProgram& leaf, std::vector<CheckedFunctionId> ids) {
+        CapturedUnits units{ComponentCandidateAllocator<CheckedStorageUnit::Owner>{retained_memory}};
+        const auto append = [&](const CheckedSourceProgram& leaf, std::span<const CheckedFunctionId> ids) {
+            if (cancellation.stop_requested()) { error = "private capture cancelled"; return false; }
             if (const auto& catalog = leaf.storage_unit_catalog()) {
-                return append_catalog(*catalog, units, limits, error);
+                return append_catalog(*catalog, units, limits, error,wire_bytes,wire_limit,scratch);
             }
-            auto canonical = canonical_tables(leaf, error);
+            // The single-source root is consumed exactly once, after the
+            // root binding and target maps have finished reading it.
+            auto canonical = &leaf == source.get() && single_owner
+                ? std::move(canonical_root) : canonical_tables(leaf, component, error, private_lowering, cancellation, retained_memory);
             if (!canonical) return false;
             auto tables = std::move(*canonical);
             if (ids.size()!=tables.functions_.size()) {
@@ -241,21 +331,34 @@ public:
                 const std::unordered_set<CheckedFunctionId, CheckedFunctionIdHash> owned(ids.begin(), ids.end());
                 for (const auto& item : closure->exports()) if (owned.contains(item.target)) exports.push_back(item);
             }
+            auto bounded=limits;
+            if(wire_limit!=std::numeric_limits<std::size_t>::max()){
+                if(wire_bytes>wire_limit || wire_limit-wire_bytes<64){error="canonical unit capture exceeds aggregate wire budget";return false;}
+                bounded.bytes=std::min(bounded.bytes,wire_limit-wire_bytes);
+                bounded.types.bytes=std::min(bounded.types.bytes,bounded.bytes);
+            }
             auto identity=leaf.construction_identity();
             if (!identity) {
                 if (!leaf.semantic_function_identities().empty()) {
                     error="named source unit has no sealed construction identity";return false;
                 }
-                identity=anonymous_identity(tables,ids,references,exports,limits,error);
+                identity=anonymous_identity(tables,ids,references,exports,bounded,error);
                 if (!identity) return false;
             }
-            auto unit=CheckedStorageUnit::create(*identity,tables,std::move(ids),std::move(references),limits,error,
-                std::move(exports),leaf.module_owner());
+            std::vector<CheckedFunctionId> owned_ids(ids.begin(), ids.end());
+            auto unit=CheckedStorageUnit::create_owned(*identity,std::move(tables),std::move(owned_ids),std::move(references),bounded,error,
+                std::move(exports),leaf.module_owner(),retained_memory);
             if (!unit) return false;
+            if(wire_limit!=std::numeric_limits<std::size_t>::max()){
+                const auto wire=CheckedStorageUnitCodec::encode_scratch(*unit,bounded,error,scratch);
+                if(!wire)return false;
+                if(wire->size()>wire_limit-wire_bytes){error="canonical unit capture exceeds aggregate wire budget";return false;}
+                wire_bytes+=wire->size();
+            }
             units.push_back(std::move(unit));return true;
         };
-        if (source->storage_sources().empty()) {
-            if (!append(*source,std::move(root_ids))) return {};
+        if (single_owner) {
+            if (!append(*source,root_ids)) return {};
         } else {
             for (const auto& retained : source->storage_sources()) {
                 if (!retained.program || !retained.layout) {
@@ -267,7 +370,8 @@ public:
         if (units.empty() || units.size()>1024) {
             error="canonical unit capture exceeds catalog limits";return {};
         }
-        if (!validate_export_projection(units, component, error)) return {};
+        if (!validate_export_projection({units.data(), units.size()}, component, error, scratch)) return {};
+        if (cancellation.stop_requested()) { error = "private capture cancelled"; return {}; }
         return units;
     }
 };

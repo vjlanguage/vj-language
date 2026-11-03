@@ -1,0 +1,110 @@
+#pragma once
+
+#include "vj/component_candidate_memory.hpp"
+#include <limits>
+#include <functional>
+#include <memory>
+#include <new>
+#include <type_traits>
+#include <utility>
+
+namespace vj::engine::cpp {
+
+// A container retains its accounting resource even if it outlives the task
+// that created it. Cross-generation copies must specify their destination.
+template<class T>
+class ComponentCandidateAllocator {
+    template<class> friend class ComponentCandidateAllocator;
+    std::shared_ptr<ComponentCandidateMemory> memory_;
+public:
+    using value_type = T;
+    using propagate_on_container_move_assignment = std::true_type;
+    using propagate_on_container_swap = std::true_type;
+    using propagate_on_container_copy_assignment = std::false_type;
+    using is_always_equal = std::false_type;
+
+    ComponentCandidateAllocator() noexcept = default;
+    explicit ComponentCandidateAllocator(std::shared_ptr<ComponentCandidateMemory> memory) noexcept
+        : memory_(std::move(memory)) {}
+    template<class U>
+    ComponentCandidateAllocator(const ComponentCandidateAllocator<U>& other) noexcept : memory_(other.memory_) {}
+
+    [[nodiscard]] T* allocate(std::size_t count) {
+        if (count > std::numeric_limits<std::size_t>::max() / sizeof(T)) throw std::bad_array_new_length{};
+        if (memory_) return static_cast<T*>(memory_->allocate(count * sizeof(T), alignof(T)));
+        return std::allocator<T>{}.allocate(count);
+    }
+    void deallocate(T* pointer, std::size_t count) noexcept {
+        if (memory_) memory_->deallocate(pointer, count * sizeof(T), alignof(T));
+        else std::allocator<T>{}.deallocate(pointer, count);
+    }
+    [[nodiscard]] ComponentCandidateAllocator select_on_container_copy_construction() const noexcept { return *this; }
+    [[nodiscard]] const std::shared_ptr<ComponentCandidateMemory>& memory() const noexcept { return memory_; }
+
+    template<class U>
+    [[nodiscard]] bool operator==(const ComponentCandidateAllocator<U>& other) const noexcept {
+        return memory_.get() == other.memory_.get();
+    }
+};
+
+using ComponentCandidateString = std::basic_string<char, std::char_traits<char>,
+    ComponentCandidateAllocator<char>>;
+
+template<class T, class... Args>
+[[nodiscard]] std::shared_ptr<T> component_candidate_make_shared(
+    const std::shared_ptr<ComponentCandidateMemory>& memory, Args&&... args) {
+    return std::allocate_shared<T>(ComponentCandidateAllocator<T>{memory},
+        std::forward<Args>(args)...);
+}
+
+// Allocator-aware type erasure for generation-retained callables. C++20
+// std::function does not expose an allocator for its potentially heap-backed
+// target; storing the erased target as an explicit shared owner keeps both its
+// payload and control block inside the candidate's memory budget.
+template<class Signature>
+class ComponentCandidateFunction;
+
+template<class Result, class... Args>
+class ComponentCandidateFunction<Result(Args...)> final {
+    struct Interface {
+        virtual ~Interface() = default;
+        virtual Result invoke(Args... args) const = 0;
+    };
+    template<class Callable>
+    struct Model final : Interface {
+        mutable Callable callable;
+        template<class Value>
+        explicit Model(Value&& value) : callable(std::forward<Value>(value)) {}
+        Result invoke(Args... args) const override {
+            if constexpr (std::is_void_v<Result>)
+                std::invoke(callable, std::forward<Args>(args)...);
+            else
+                return std::invoke(callable, std::forward<Args>(args)...);
+        }
+    };
+    std::shared_ptr<const Interface> target_;
+public:
+    ComponentCandidateFunction() = default;
+    template<class Callable>
+    ComponentCandidateFunction(std::shared_ptr<ComponentCandidateMemory> memory,
+        Callable&& callable) {
+        using Stored = std::decay_t<Callable>;
+        std::shared_ptr<Model<Stored>> model;
+        if (memory)
+            model = component_candidate_make_shared<Model<Stored>>(memory,
+                std::forward<Callable>(callable));
+        else
+            model = std::make_shared<Model<Stored>>(std::forward<Callable>(callable));
+        target_ = std::move(model);
+    }
+    [[nodiscard]] explicit operator bool() const noexcept { return static_cast<bool>(target_); }
+    Result operator()(Args... args) const {
+        if (!target_) throw std::bad_function_call{};
+        if constexpr (std::is_void_v<Result>)
+            target_->invoke(std::forward<Args>(args)...);
+        else
+            return target_->invoke(std::forward<Args>(args)...);
+    }
+};
+
+} // namespace vj::engine::cpp

@@ -1,5 +1,7 @@
 #include "vj/http_rate_limit.hpp"
 #include <cassert>
+#include <string>
+#include <string_view>
 int main() {
     using namespace vj::engine::cpp;
     HttpRateLimitStore limits;
@@ -39,4 +41,11 @@ int main() {
     HttpRateLimitStore keys;
     assert(keys.consume_at("a:b", "c", 1, 1, 0, error)->allowed);
     assert(keys.consume_at("a", "b:c", 1, 1, 0, error)->allowed);
+    const std::string scope_storage = "!api!suffix";
+    const std::string remote_storage = "!127.0.0.1!suffix";
+    const std::string_view scope_view(scope_storage.data() + 1, 3);
+    const std::string_view remote_view(remote_storage.data() + 1, 9);
+    assert(keys.consume_at(scope_view, remote_view, 1000, 2, 0, error)->remaining == 1);
+    assert(keys.consume_at("api", "127.0.0.1", 1000, 2, 1, error)->remaining == 0);
+    assert(!keys.consume_at("api", "127.0.0.1", 1000, 2, 2, error)->allowed);
 }

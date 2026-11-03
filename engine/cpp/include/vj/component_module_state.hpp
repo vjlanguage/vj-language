@@ -1,12 +1,13 @@
 #pragma once
 #include "vj/checked_component_program.hpp"
+#include "vj/checked_optimized_generation.hpp"
 #include "vj/component_value_access.hpp"
 #include "vj/root_source.hpp"
 #include <algorithm>
 #include <thread>
 namespace vj::engine::cpp {
 // Persistent typed module storage; no activation or registered frame wrapper.
-class ComponentModuleState final {
+class ComponentModuleState final : public std::enable_shared_from_this<ComponentModuleState> {
     friend class ComponentJobFrames;
     struct Domain final {
         std::shared_ptr<const ComponentFrameLayout> layout;
@@ -73,6 +74,49 @@ class ComponentModuleState final {
         }
         ComponentValueAccess globals(layout_,references_,words_,staging_,initialized_,destinations_,traversal_);
         if(op.opcode==VJ_CPP_OPCODE_STORE_GLOBAL){const auto input=frame.read(value,error);return error.empty() && globals.publish(op.local_slot,input,error);}
+        const auto input=globals.read(op.local_slot,error);return error.empty() && frame.publish(value,input,error);
+    }
+    // Native execution reaches this owner only after the checked program has
+    // authenticated the exact module operation, frame layout, global owner,
+    // and package route. Keep the thread/busy/root mutation guard, but avoid
+    // repeating immutable shape and owner graph walks on every native global
+    // load/store. Any dynamic storage or publication failure still returns a
+    // normal native rejection and preserves the checked fallback boundary.
+    bool execute_native_admitted(const VjCppScalarCfgInstruction& op,
+        ComponentValueAccess& frame,std::string& error){
+        error.clear();if(!idle(error))return false;Busy guard(busy_);
+        if(op.local_slot>=layout_->ranges().values.size() ||
+            (op.opcode!=VJ_CPP_OPCODE_LOAD_GLOBAL && op.opcode!=VJ_CPP_OPCODE_STORE_GLOBAL)){
+            error="admitted module transfer is outside its immutable global contract";return false;
+        }
+        if(!global_owner_seen_.empty() &&
+            (op.local_slot>=global_owner_seen_.size() || !global_owner_seen_[op.local_slot])){
+            error="admitted module transfer has no published package global owner";return false;
+        }
+        const auto value=op.opcode==VJ_CPP_OPCODE_STORE_GLOBAL?op.left:op.result;
+        if(value>=frame.layout()->ranges().values.size()){
+            error="admitted module transfer value is outside its frame";return false;
+        }
+        if(!domains_.empty()){
+            if(op.local_slot>=global_routes_.size() || global_routes_[op.local_slot].first>=domains_.size()){
+                error="admitted module transfer has no package global route";return false;
+            }
+            auto& domain=domains_[global_routes_[op.local_slot].first];
+            const auto local=global_routes_[op.local_slot].second;
+            if(local>=domain.layout->ranges().values.size()){
+                error="admitted module transfer route is outside its domain";return false;
+            }
+            ComponentValueAccess globals(domain.layout,references_,domain.words,domain.staging,
+                domain.initialized,domain.destinations,domain.traversal);
+            if(op.opcode==VJ_CPP_OPCODE_STORE_GLOBAL){
+                const auto input=frame.read(value,error);return error.empty() && globals.publish(local,input,error);
+            }
+            const auto input=globals.read(local,error);return error.empty() && frame.publish(value,input,error);
+        }
+        ComponentValueAccess globals(layout_,references_,words_,staging_,initialized_,destinations_,traversal_);
+        if(op.opcode==VJ_CPP_OPCODE_STORE_GLOBAL){
+            const auto input=frame.read(value,error);return error.empty() && globals.publish(op.local_slot,input,error);
+        }
         const auto input=globals.read(op.local_slot,error);return error.empty() && frame.publish(value,input,error);
     }
     static bool enumerate(const void* context,RootSink sink,void* sink_context,std::string& error){
@@ -188,6 +232,17 @@ public:
     ComponentModuleState& operator=(const ComponentModuleState&)=delete;
     bool belongs_to(const CheckedComponentProgram& program,const ComponentReferenceOwner& references) const noexcept {
         return matches(program,references);
+    }
+    bool accepts_candidate(const CheckedComponentProgram& candidate,
+        const ComponentReferenceOwner& references,const CheckedOptimizedGeneration::ModuleProof& proof,
+        std::string& error) const {
+        error.clear();
+        if(!idle(error) || references_.get()!=&references) {
+            if(error.empty())error="candidate module requires its original reference owner";
+            return false;
+        }
+        const std::weak_ptr<const void> self=weak_from_this();
+        return CheckedOptimizedGeneration::verify_module_proof(proof,*program_,candidate,self,this,error);
     }
     ~ComponentModuleState(){if(thread_!=std::this_thread::get_id() || busy_ || collecting_)std::terminate();}
     class CollectionLease final {

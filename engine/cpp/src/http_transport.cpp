@@ -1,15 +1,37 @@
 #include "vj/http_transport.hpp"
 #include "vj/runtime/startup_trace_impl.hpp"
 #include "App.h"
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <chrono>
 #include <cctype>
+#include <cstdio>
+#include <cstdlib>
+#include <cstddef>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace vj::engine::cpp {
 namespace {
+std::uint64_t profile_request_id_hash(std::string_view value) noexcept {
+    if (value.empty() || value.size() > 128) return 0;
+    std::uint64_t hash = 14695981039346656037ull;
+    for (const unsigned char ch : value) {
+        const bool safe = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+            (ch >= '0' && ch <= '9') || ch == '.' || ch == '_' || ch == '-';
+        if (!safe) return 0;
+        hash ^= ch;
+        hash *= 1099511628211ull;
+    }
+    return hash;
+}
 bool identity_content_coding(std::string_view value) noexcept {
     while (!value.empty() && (value.front() == ' ' || value.front() == '\t')) value.remove_prefix(1);
     while (!value.empty() && (value.back() == ' ' || value.back() == '\t')) value.remove_suffix(1);
@@ -45,14 +67,158 @@ bool valid_header(const std::pair<std::string, std::string>& header) {
 }
 }
 struct HttpTransport::Impl {
+    // Keep diagnostic resolution at one microsecond while avoiding the old
+    // 4.095 ms ceiling, which made ordinary Blog API p99 values indistinguishable
+    // from histogram saturation.  This state is allocated only when profiling
+    // is explicitly enabled, so it does not change the disabled request path.
+    static constexpr std::size_t profile_bucket_count = 65536;
+    static constexpr std::size_t profile_window_max_requests = 65536;
+    static constexpr std::size_t profile_request_sample_max = 4096;
+
+    static std::size_t profile_window_capacity_from_environment() {
+        const char* value = std::getenv("VJ_HTTP_PROFILE_WINDOW_REQUESTS");
+        if (!value || !*value) return 0;
+        const auto* end = value + std::strlen(value);
+        std::uint64_t parsed = 0;
+        const auto result = std::from_chars(value, end, parsed);
+        if (result.ec != std::errc{} || result.ptr != end || parsed == 0 ||
+            parsed > profile_window_max_requests) {
+            throw std::invalid_argument(
+                "VJ_HTTP_PROFILE_WINDOW_REQUESTS must be an integer from 1 to 65536");
+        }
+        return static_cast<std::size_t>(parsed);
+    }
+
+    struct Profile {
+        struct RequestSample {
+            std::uint64_t request_id_hash = 0;
+            std::uint64_t elapsed_us = 0;
+            std::uint64_t admission_us = 0;
+            std::uint64_t handler_response_us = 0;
+            std::uint64_t response_write_us = 0;
+        };
+
+        std::uint64_t count = 0;
+        std::uint64_t overflow = 0;
+        std::array<std::uint64_t, profile_bucket_count> latency_us{};
+
+        // Optional bounded trailing window lets a load generator separate its
+        // measured requests from completed readiness and warmup traffic.
+        std::vector<std::uint64_t> trailing_latency_us;
+        std::size_t trailing_next = 0;
+        std::size_t trailing_count = 0;
+        std::vector<RequestSample> request_samples;
+        std::size_t request_sample_next = 0;
+        std::size_t request_sample_count = 0;
+
+        explicit Profile(std::size_t window_capacity)
+            : trailing_latency_us(window_capacity),
+              request_samples(std::min(window_capacity, profile_request_sample_max)) {}
+
+        void record(std::uint64_t request_id_hash,
+                    std::chrono::steady_clock::duration elapsed,
+                    std::chrono::steady_clock::duration admission,
+                    std::chrono::steady_clock::duration handler_response,
+                    std::chrono::steady_clock::duration response_write) noexcept {
+            const auto micros = std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count();
+            ++count;
+            const auto nonnegative_micros = micros < 0 ? std::uint64_t{0}
+                : static_cast<std::uint64_t>(micros);
+            if (!trailing_latency_us.empty()) {
+                trailing_latency_us[trailing_next] = nonnegative_micros;
+                trailing_next = (trailing_next + 1) % trailing_latency_us.size();
+                if (trailing_count < trailing_latency_us.size()) ++trailing_count;
+            }
+            if (request_id_hash != 0 && !request_samples.empty()) {
+                const auto to_us=[](auto duration) {
+                    const auto value=std::chrono::duration_cast<std::chrono::microseconds>(duration).count();
+                    return value < 0 ? std::uint64_t{0} : static_cast<std::uint64_t>(value);
+                };
+                request_samples[request_sample_next] = {
+                    request_id_hash, nonnegative_micros, to_us(admission),
+                    to_us(handler_response), to_us(response_write)};
+                request_sample_next = (request_sample_next + 1) % request_samples.size();
+                if (request_sample_count < request_samples.size()) ++request_sample_count;
+            }
+            if (micros < 0) {
+                ++latency_us[0];
+            } else if (static_cast<std::uint64_t>(micros) >= profile_bucket_count) {
+                ++overflow;
+            } else {
+                ++latency_us[static_cast<std::size_t>(micros)];
+            }
+        }
+        void report() noexcept {
+            const auto percentile = [&](std::uint64_t fraction) {
+                if (count == 0) return std::uint64_t{0};
+                const auto rank = (count * fraction + 99) / 100;
+                std::uint64_t cumulative = 0;
+                for (std::size_t bucket = 0; bucket < latency_us.size(); ++bucket) {
+                    cumulative += latency_us[bucket];
+                    if (cumulative >= rank) return static_cast<std::uint64_t>(bucket);
+                }
+                if (cumulative + overflow >= rank) return static_cast<std::uint64_t>(latency_us.size());
+                return static_cast<std::uint64_t>(latency_us.size());
+            };
+            std::fprintf(stderr,
+                "[VJ_HTTP_PROFILE] owner=component-http-transport count=%llu "
+                "request_span_p50_ms=%.3f request_span_p95_ms=%.3f request_span_p99_ms=%.3f "
+                "request_span_overflow_count=%llu\n",
+                static_cast<unsigned long long>(count),
+                static_cast<double>(percentile(50)) / 1000.0,
+                static_cast<double>(percentile(95)) / 1000.0,
+                static_cast<double>(percentile(99)) / 1000.0,
+                static_cast<unsigned long long>(overflow));
+
+            if (trailing_count != 0) {
+                std::sort(trailing_latency_us.begin(),
+                    trailing_latency_us.begin() + static_cast<std::ptrdiff_t>(trailing_count));
+                const auto trailing_percentile = [&](std::uint64_t fraction) {
+                    const auto rank = (trailing_count * fraction + 99) / 100;
+                    return trailing_latency_us[static_cast<std::size_t>(rank - 1)];
+                };
+                std::fprintf(stderr,
+                    "[VJ_HTTP_PROFILE] owner=component-http-transport "
+                    "window_capacity=%llu window_count=%llu "
+                    "request_span_window_p50_ms=%.3f "
+                    "request_span_window_p95_ms=%.3f "
+                    "request_span_window_p99_ms=%.3f\n",
+                    static_cast<unsigned long long>(trailing_latency_us.size()),
+                    static_cast<unsigned long long>(trailing_count),
+                    static_cast<double>(trailing_percentile(50)) / 1000.0,
+                    static_cast<double>(trailing_percentile(95)) / 1000.0,
+                    static_cast<double>(trailing_percentile(99)) / 1000.0);
+            }
+            const auto first_sample = request_sample_count == request_samples.size()
+                ? request_sample_next : std::size_t{0};
+            for (std::size_t offset = 0; offset < request_sample_count; ++offset) {
+                const auto& sample = request_samples[(first_sample + offset) % request_samples.size()];
+                std::fprintf(stderr,
+                    "[VJ_HTTP_PROFILE] owner=component-http-transport request_id_hash=%016llx "
+                    "request_span_us=%llu admission_us=%llu handler_response_us=%llu response_write_us=%llu\n",
+                    static_cast<unsigned long long>(sample.request_id_hash),
+                    static_cast<unsigned long long>(sample.elapsed_us),
+                    static_cast<unsigned long long>(sample.admission_us),
+                    static_cast<unsigned long long>(sample.handler_response_us),
+                    static_cast<unsigned long long>(sample.response_write_us));
+            }
+        }
+    };
+    std::unique_ptr<Profile> profile;
     struct Connection {
         std::uint64_t id;
         uWS::HttpResponse<false>* response;
         HttpTransportRequest request;
         std::string output;
+        std::uint64_t profile_request_id_hash = 0;
+        std::chrono::steady_clock::time_point started{};
+        std::chrono::steady_clock::time_point dispatched_at{};
+        std::chrono::steady_clock::time_point response_ready_at{};
         bool head = false;
         bool dispatched = false;
         bool writing = false;
+        bool response_completed = false;
+        bool profile_recorded = false;
     };
     std::thread::id owner = std::this_thread::get_id();
     std::unique_ptr<uWS::App> app;
@@ -96,6 +262,19 @@ struct HttpTransport::Impl {
         if (completed) completed();
     }
     void discard(const std::shared_ptr<Connection>& connection) {
+        if (connection->response_completed && !connection->profile_recorded) {
+            connection->profile_recorded = true;
+            if (vj::runtime::startup_trace_process_enabled())
+                vj::runtime::startup_trace_process_metric("cpp.http.transport.write-completed", connection->id);
+            if (profile) {
+                const auto completed_at=std::chrono::steady_clock::now();
+                profile->record(connection->profile_request_id_hash,
+                    completed_at - connection->started,
+                    connection->dispatched_at - connection->started,
+                    connection->response_ready_at - connection->dispatched_at,
+                    completed_at - connection->response_ready_at);
+            }
+        }
         connection->response = nullptr;
         connections.erase(connection->id);
         finish_drain();
@@ -109,12 +288,16 @@ struct HttpTransport::Impl {
         const auto [accepted, complete] = connection->response->tryEnd(
             std::string_view(connection->output).substr(static_cast<std::size_t>(offset)),
             connection->output.size());
-        if (complete) discard(connection);
+        if (complete) {
+            connection->response_completed = true;
+            discard(connection);
+        }
         return accepted;
     }
     void dispatch(const std::shared_ptr<Connection>& connection) {
         if (!connection->response || stopping || connection->dispatched) return;
         connection->dispatched = true;
+        if (profile) connection->dispatched_at = std::chrono::steady_clock::now();
         try {
             request_callback(connection->id, std::move(connection->request));
         } catch (...) {
@@ -133,6 +316,11 @@ HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallb
     impl->app = std::make_unique<uWS::App>();
     impl_ = std::move(impl);
     auto* owner = impl_.get();
+    if (const char* value = std::getenv("VJ_HTTP_PROFILE");
+        value && value[0] != '\0' && value[0] != '0') {
+        owner->profile = std::make_unique<Impl::Profile>(
+            Impl::profile_window_capacity_from_environment());
+    }
     owner->app->filter([owner](auto* socket, int change) {
         if (change < 0) {
             owner->sockets.erase(socket);
@@ -165,6 +353,9 @@ HttpTransport::HttpTransport(HostLoop& loop, RequestCallback request, AbortCallb
             connection = std::make_shared<Impl::Connection>();
             connection->id = owner->next++;
             connection->response = response;
+            if (owner->profile) connection->started = std::chrono::steady_clock::now();
+            if (vj::runtime::startup_trace_process_enabled())
+                vj::runtime::startup_trace_process_metric("cpp.http.transport.request-started", connection->id);
             response->onAborted([owner, connection] {
                 const auto id = connection->id;
                 const bool active = connection->response != nullptr;
@@ -227,6 +418,7 @@ HttpTransport::~HttpTransport() {
     impl_->app->close();
     impl_->connections.clear();
     impl_->app.reset();
+    if (impl_->profile) impl_->profile->report();
     impl_.reset();
     loop_.detach_service();
 }
@@ -270,7 +462,29 @@ bool HttpTransport::respond(std::uint64_t id, HttpTransportResponse response, st
             return false;
         }
     }
+    if (vj::runtime::startup_trace_process_enabled())
+        vj::runtime::startup_trace_process_metric("cpp.http.response.ready", id);
     auto connection = found->second;
+    if (impl_->profile) connection->response_ready_at = std::chrono::steady_clock::now();
+    if (impl_->profile) {
+        for (const auto& [name, value] : response.headers) {
+            if (name.size() != 12) continue;
+            constexpr std::string_view request_id_header = "x-request-id";
+            bool matches = true;
+            for (std::size_t index = 0; index < request_id_header.size(); ++index) {
+                const auto ch = static_cast<unsigned char>(name[index]);
+                const auto lowered = ch >= 'A' && ch <= 'Z' ? ch + ('a' - 'A') : ch;
+                if (lowered != static_cast<unsigned char>(request_id_header[index])) {
+                    matches = false;
+                    break;
+                }
+            }
+            if (matches) {
+                connection->profile_request_id_hash = profile_request_id_hash(value);
+                break;
+            }
+        }
+    }
     connection->output = std::move(response.body);
     connection->writing = true;
     const bool bodyless = response.status == 204 || response.status == 304 || connection->head;
@@ -291,6 +505,7 @@ bool HttpTransport::respond(std::uint64_t id, HttpTransportResponse response, st
         impl_->write(connection, 0);
     });
     if (bodyless) {
+        connection->response_completed = true;
         impl_->discard(connection);
         return true;
     }

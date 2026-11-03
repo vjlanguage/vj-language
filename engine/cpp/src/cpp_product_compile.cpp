@@ -160,7 +160,12 @@ std::optional<PublishedDependency> load_graph_dependencies(
     for (const auto& path : paths) {
         StartupPhaseTimer read_phase(trace, trace_context,
             "cpp.lowering.dependencies.read-artifact");
-        auto loaded = read_checked_artifact_file(path.path.c_str(), producer, {}, error, nullptr, nullptr, nullptr,
+        // Preserve the caller's bounded startup trace through dependency
+        // decoding. Suppressing it here collapses catalog decode, complete
+        // unit linking, table verification, and execution-table decoding into
+        // one opaque read-artifact duration, preventing source-cold cost
+        // attribution at the artifact reader's owning boundary.
+        auto loaded = read_checked_artifact_file(path.path.c_str(), producer, {}, error, trace, trace_context, nullptr,
             path.fingerprint ? &*path.fingerprint : nullptr);
         if (!loaded || !loaded->program || !loaded->linked_metadata || !loaded->program->storage_unit_catalog()) {
             if (error.empty()) error = "checked graph executable provider has no canonical construction units";
@@ -176,8 +181,9 @@ std::optional<PublishedDependency> load_graph_dependencies(
         const auto& binding=loaded->program->module_initialization();
         if (!binding) {error="ordinary checked provider has no admitted module graph";return {};}
         if (!initialization_root) initialization_root=binding->root();
-        graph_rows.insert(graph_rows.end(),binding->graph().modules().begin(),binding->graph().modules().end());
         const auto& catalog = *loaded->program->storage_unit_catalog();
+        const auto& modules = binding->graph().modules();
+        graph_rows.insert(graph_rows.end(), modules.begin(), modules.end());
         units.insert(units.end(), catalog.begin(), catalog.end());
         crypto_hash_sha256_update(&hash, loaded->storage_generation.data(), loaded->storage_generation.size());
         read_phase.finish();
@@ -215,7 +221,8 @@ std::optional<PublishedDependency> load_graph_dependencies(
     compose_phase.finish();
     StartupPhaseTimer link_phase(trace, trace_context,
         "cpp.lowering.dependencies.link-storage");
-    auto program = CheckedStorageUnit::link(units,error,primary,&*execution_order,&*admitted_graph,&*initialization_root);
+    auto program = CheckedStorageUnit::link(units,error,primary,&*execution_order,&*admitted_graph,
+        &*initialization_root,trace,trace_context);
     if (!program) return {};
     link_phase.finish();
     StartupPhaseTimer freeze_phase(trace, trace_context,
@@ -256,7 +263,7 @@ std::shared_ptr<const vj::engine::cpp::CheckedLinkedProgramMetadata> make_storag
             if (error.empty()) error="ordinary source storage has no sealed module owner";
             return {};
         }
-        for (const auto& item:source->semantic_function_exports()) if (!metadata->add_export(item,error)) return {};
+        for (const auto& item:source->semantic_function_exports()) if (!metadata->merge_export(item,error)) return {};
     }
     if (dependency) {
         if (!append(*dependency->program,dependency->metadata->body_order())) return {};
@@ -264,7 +271,7 @@ std::shared_ptr<const vj::engine::cpp::CheckedLinkedProgramMetadata> make_storag
             if (!metadata->contains_package(package) && !metadata->add_package(package,error)) return {};
         for (const auto& owner:dependency->metadata->module_owners())
             if (!metadata->add_module_owner(owner,error)) return {};
-        for (const auto& item:dependency->metadata->exports()) if (!metadata->add_export(item,error)) return {};
+        for (const auto& item:dependency->metadata->exports()) if (!metadata->merge_export(item,error)) return {};
     }
     metadata->set_primary_package(primary,static_cast<std::uint32_t>(std::count_if(
         metadata->body_order().begin(),metadata->body_order().end(),[&](const auto& id){return id.package==primary;})));
@@ -347,9 +354,14 @@ bool bind_source_semantic_functions(
     construction_keys.reserve(origins.size());
     std::vector<CheckedFunctionId> identities;
     identities.reserve(origins.size());
+    std::vector<std::string> source_paths;
+    source_paths.reserve(origins.size());
     for (const auto& origin : origins) {
         const auto* declaration = product->declaration(origin.declaration);
         if (!declaration || !checked_construction_declaration(graph,*product,*declaration,error)) return false;
+        if (declaration->module_index >= modules.size()) {
+            error = "source function publication has an invalid module provenance"; return false;
+        }
         const auto package_index = declaration->package_index;
         CheckedPackageId package{};
         package.digest = product->packages()[package_index].identity;
@@ -368,6 +380,7 @@ bool bind_source_semantic_functions(
         CheckedFunctionId id{package,0};
         for (std::size_t byte=0;byte<8;++byte) id.symbol|=std::uint64_t((*key)[byte])<<(byte*8);
         identities.push_back(id);construction_keys.push_back(*key);
+        source_paths.push_back(modules[declaration->module_index].canonical_path);
     }
     std::vector<CheckedFunctionExport> exports;
     std::unordered_map<std::size_t, std::string> module_contexts;
@@ -385,8 +398,9 @@ bool bind_source_semantic_functions(
         if (!name || !*name) { error = "dependency export declaration has no link name"; return false; }
         exports.push_back({source->second, name, symbol->overload_index, identities[index]});
     }
-    if (!program.bind_semantic_function_identities(std::move(identities), error, std::move(exports))) return false;
-    std::vector<CheckedGlobalBinding> globals;
+    if (!program.bind_semantic_function_identities(
+            std::move(identities), error, std::move(exports), std::move(source_paths))) return false;
+    CheckedProgramTables::CandidateVector<CheckedGlobalBinding> globals;
     globals.reserve(program.source_global_origins().size());
     const auto& existing_globals=program.owned_tables().global_bindings_;
     for (const auto* origin : program.source_global_origins()) {
@@ -487,6 +501,8 @@ std::shared_ptr<const vj::engine::cpp::CheckedSourceProgram> compile_checked_gra
         set_error(error_buffer, error_buffer_size, lowering_error); return {};
     }
     std::unordered_map<const Symbol*, std::uint32_t> external_functions;
+    StartupPhaseTimer external_binding_phase(startup_trace_event, startup_trace_context,
+        "cpp.checked-program-lowering.external-binding");
     if (dependency) {
         std::unordered_map<const VJModule*, std::string> module_contexts;
         const auto find_external = [&](const Symbol* symbol) -> std::optional<std::uint32_t> {
@@ -615,13 +631,17 @@ std::shared_ptr<const vj::engine::cpp::CheckedSourceProgram> compile_checked_gra
                 }, &external_state);
         }
     }
+    external_binding_phase.finish();
     using namespace vj::engine::cpp;
     // Keep the plan boundary explicit so startup profiling can attribute its
     // inventory, instance, catalog, and unit phases without changing the
     // checked ownership contract.
+    StartupPhaseTimer plan_phase(startup_trace_event, startup_trace_context,
+        "cpp.checked-program-lowering.plan-admitted-graph");
     auto plan=CheckedSourceProgram::plan_admitted_graph(graph,*typed_product,entry,lowering_error,
         &lowering_profile,external_functions.empty()?nullptr:&external_functions,
         dependency?dependency->program:nullptr);
+    plan_phase.finish();
     if (!plan) {set_error(error_buffer,error_buffer_size,lowering_error);return {};}
     const auto source_path=graph.nodes().front().analyzer->source_path;
     const auto primary=package_identity(source_path?source_path:"",lowering_error,typed_product);
@@ -630,12 +650,21 @@ std::shared_ptr<const vj::engine::cpp::CheckedSourceProgram> compile_checked_gra
     sources.reserve(plan->units.size());
     std::size_t trace_offset=0;
     for (const auto& unit:plan->units) {
+        StartupPhaseTimer unit_phase(startup_trace_event, startup_trace_context,
+            "cpp.checked-program-lowering.lower-construction-unit");
         auto lowered=CheckedSourceProgram::lower_construction_unit(graph,entry,lowering_error,unit,
             plan->nominals,&lowering_profile,graph_owner);
-        if (!lowered || !bind_source_semantic_functions(*lowered,graph,typed_product,lowering_error,
+        unit_phase.finish();
+        if (!lowered) {
+            set_error(error_buffer,error_buffer_size,lowering_error);return {};
+        }
+        StartupPhaseTimer binding_phase(startup_trace_event, startup_trace_context,
+            "cpp.checked-program-lowering.bind-semantic-functions");
+        if (!bind_source_semantic_functions(*lowered,graph,typed_product,lowering_error,
                 startup_trace_event,startup_trace_context,trace_offset)) {
             set_error(error_buffer,error_buffer_size,lowering_error);return {};
         }
+        binding_phase.finish();
         trace_offset+=lowered->functions().size();
         if (source_generation) lowered->attach_source_generation(source_generation);
         sources.push_back(std::make_shared<CheckedSourceProgram>(std::move(*lowered)));

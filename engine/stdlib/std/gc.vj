@@ -1,97 +1,99 @@
+import { metric as runtimeMetric, exportReport as runtimeExportReport } from "intrinsic.gc"
+
 /// Stable GC diagnostic surface (VJLANG-LT-023.3 / 023.4).
 /// Read-only snapshots for product tooling. Not a hard-real-time API.
 /// Metric IDs match include/vj/gc_diagnostics.hpp (use numeric literals so
 /// native link does not depend on module-const lowering).
 
 export func metric(id: int) -> int {
-    return _gc_metric(id)
+    return runtimeMetric(id)
 }
 
 export func heapBytes() -> int {
-    return _gc_metric(1)
+    return runtimeMetric(1)
 }
 
 export func peakHeapBytes() -> int {
-    return _gc_metric(2)
+    return runtimeMetric(2)
 }
 
 export func liveObjects() -> int {
-    return _gc_metric(3)
+    return runtimeMetric(3)
 }
 
 export func totalAllocatedBytes() -> int {
-    return _gc_metric(4)
+    return runtimeMetric(4)
 }
 
 export func totalFreedBytes() -> int {
-    return _gc_metric(5)
+    return runtimeMetric(5)
 }
 
 export func objectsAllocated() -> int {
-    return _gc_metric(6)
+    return runtimeMetric(6)
 }
 
 export func objectsFreed() -> int {
-    return _gc_metric(7)
+    return runtimeMetric(7)
 }
 
 export func gcCycles() -> int {
-    return _gc_metric(8)
+    return runtimeMetric(8)
 }
 
 export func totalGcTimeUs() -> int {
-    return _gc_metric(9)
+    return runtimeMetric(9)
 }
 
 export func lastGcTimeUs() -> int {
-    return _gc_metric(10)
+    return runtimeMetric(10)
 }
 
 export func incrementalSteps() -> int {
-    return _gc_metric(11)
+    return runtimeMetric(11)
 }
 
 export func incrementalCycles() -> int {
-    return _gc_metric(12)
+    return runtimeMetric(12)
 }
 
 export func totalIncrementalTimeUs() -> int {
-    return _gc_metric(13)
+    return runtimeMetric(13)
 }
 
 export func isCollecting() -> bool {
-    return _gc_metric(14) != 0
+    return runtimeMetric(14) != 0
 }
 
 export func allocationRateBytesPerSec() -> int {
-    return _gc_metric(15)
+    return runtimeMetric(15)
 }
 
 export func rootCount() -> int {
-    return _gc_metric(16)
+    return runtimeMetric(16)
 }
 
 export func rootStackCount() -> int {
-    return _gc_metric(17)
+    return runtimeMetric(17)
 }
 
 export func rootGlobalCount() -> int {
-    return _gc_metric(18)
+    return runtimeMetric(18)
 }
 
 export func rootTempCount() -> int {
-    return _gc_metric(19)
+    return runtimeMetric(19)
 }
 
 export func rootReturnedCount() -> int {
-    return _gc_metric(20)
+    return runtimeMetric(20)
 }
 
 export func finalizersInvoked() -> int {
-    return _gc_metric(21)
+    return runtimeMetric(21)
 }
 
 /// Single-line JSON snapshot for benchmarks and bug reports (schema v1).
 export func exportReport() -> string {
-    return _gc_export_report()
+    return runtimeExportReport()
 }

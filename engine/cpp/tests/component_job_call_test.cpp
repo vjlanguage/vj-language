@@ -12,7 +12,7 @@ void operator delete(void* p)noexcept{std::free(p);}
 void operator delete[](void* p)noexcept{std::free(p);}
 void operator delete(void* p,std::size_t)noexcept{std::free(p);}
 void operator delete[](void* p,std::size_t)noexcept{std::free(p);}
-static CheckedTypeNode node(IRTypeKind kind,std::vector<std::uint32_t> children={}){CheckedTypeNode v;v.kind=kind;v.children=std::move(children);return v;}
+static CheckedTypeNode node(IRTypeKind kind,std::vector<std::uint32_t> children={}){CheckedTypeNode v;v.kind=kind;v.children.assign(children.begin(), children.end());return v;}
 int main(){
     std::string error;auto graph=CheckedTypeGraph::admit_owned({node(IR_TYPE_I64),node(IR_TYPE_I1),node(IR_TYPE_VOID),node(IR_TYPE_FUNCTION,{0,0}),node(IR_TYPE_FUNCTION,{2,0}),node(IR_TYPE_STRUCT),node(IR_TYPE_FUNCTION,{5,5})},{3,4,6},error);assert(graph);
     auto value=CheckedValueLayouts::build(std::move(*graph),4096,error);assert(value);auto shapes=std::make_shared<const CheckedValueLayouts>(std::move(*value));

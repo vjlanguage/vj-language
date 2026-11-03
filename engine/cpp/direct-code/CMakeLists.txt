@@ -7,10 +7,31 @@ include(../cmake/DirectCodeOwner.cmake)
 # The maintained product needs executable memory and the component baseline
 # owner only. Historical continuation compilation is not part of this graph;
 # its source remains available to its separate owner and historical tests.
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
-    set(VJ_COMPONENT_BASELINE_SOURCE "${CMAKE_CURRENT_LIST_DIR}/../src/component_baseline_x86.cpp")
+include(CheckCXXSourceCompiles)
+if(APPLE AND CMAKE_OSX_ARCHITECTURES)
+    set(VJ_DIRECT_PROCESSOR "${CMAKE_OSX_ARCHITECTURES}")
 else()
+    set(VJ_DIRECT_PROCESSOR "${CMAKE_SYSTEM_PROCESSOR}")
+endif()
+if(VJ_DIRECT_PROCESSOR MATCHES "^(x86_64|AMD64)$")
+    set(VJ_COMPONENT_BASELINE_SOURCE "${CMAKE_CURRENT_LIST_DIR}/../src/component_baseline_x86.cpp")
+    set(VJ_DIRECT_COMPILER_ISA "__x86_64__")
+elseif(VJ_DIRECT_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
     set(VJ_COMPONENT_BASELINE_SOURCE "${CMAKE_CURRENT_LIST_DIR}/../src/component_baseline_code.cpp")
+    set(VJ_DIRECT_COMPILER_ISA "__aarch64__")
+else()
+    message(FATAL_ERROR "Unsupported direct-code processor: ${VJ_DIRECT_PROCESSOR}")
+endif()
+# Recheck even when a compiler wrapper changes behind the same cached path.
+unset(VJ_DIRECT_COMPILER_MATCHES_PROCESSOR CACHE)
+check_cxx_source_compiles("
+#if !defined(${VJ_DIRECT_COMPILER_ISA})
+#error Direct-code compiler ISA disagrees with selected processor
+#endif
+int main() { return 0; }
+" VJ_DIRECT_COMPILER_MATCHES_PROCESSOR)
+if(NOT VJ_DIRECT_COMPILER_MATCHES_PROCESSOR)
+    message(FATAL_ERROR "Direct-code compiler ISA disagrees with processor ${VJ_DIRECT_PROCESSOR}")
 endif()
 vj_add_component_code_owner()
 if(VJ_DIRECT_TRAP_UNDEFINED)

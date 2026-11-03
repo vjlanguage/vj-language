@@ -1,5 +1,6 @@
 #pragma once
 #include "vj/component_execution_types.hpp"
+#include "vj/component_candidate_allocator.hpp"
 #include <array>
 #include <limits>
 
@@ -15,9 +16,12 @@ private:
         std::array<std::uint32_t, 2> successors{absent, absent};
     };
     std::uint32_t entry_ = 0;
-    std::vector<Node> nodes_;
-    std::vector<std::uint32_t> offsets_, predecessors_;
-    CheckedCfgTopology() = default;
+    std::vector<Node, ComponentCandidateAllocator<Node>> nodes_;
+    std::vector<std::uint32_t, ComponentCandidateAllocator<std::uint32_t>> offsets_, predecessors_;
+    explicit CheckedCfgTopology(std::shared_ptr<ComponentCandidateMemory> memory = {})
+        : nodes_(ComponentCandidateAllocator<Node>{memory}),
+          offsets_(ComponentCandidateAllocator<std::uint32_t>{memory}),
+          predecessors_(ComponentCandidateAllocator<std::uint32_t>{std::move(memory)}) {}
     template<class Block>
     static std::array<std::uint32_t, 2> targets(const Block& block) noexcept {
         const auto kind = static_cast<std::uint32_t>(block.terminator.kind);
@@ -37,13 +41,14 @@ public:
     CheckedCfgTopology& operator=(const CheckedCfgTopology&) = delete;
     template<class Block>
     [[nodiscard]] static std::optional<CheckedCfgTopology> build(
-        std::span<const Block> blocks, std::uint32_t entry, std::string& error) {
+        std::span<const Block> blocks, std::uint32_t entry, std::string& error,
+        std::shared_ptr<ComponentCandidateMemory> memory = {}) {
         error.clear();
         const auto count = blocks.size();
         if (!count || count >= absent || entry >= count) {
             error = "checked CFG topology requires a bounded entry block"; return {};
         }
-        CheckedCfgTopology result;
+        CheckedCfgTopology result(std::move(memory));
         result.entry_ = entry;
         result.nodes_.resize(count);
         result.offsets_.resize(count + 1, 0);

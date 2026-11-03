@@ -3,11 +3,17 @@
 #include <cstdlib>
 #include <cstdint>
 #include <cstring>
+#include <algorithm>
+#include <cerrno>
+#include <limits>
 #include <mutex>
+#ifndef _WIN32
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 #ifdef _WIN32
 #include <process.h>
-#else
-#include <unistd.h>
 #endif
 
 namespace vj::runtime {
@@ -61,35 +67,662 @@ long trace_process_id() {
 #endif
 }
 
+std::uint64_t trace_limit(const char* name, std::uint64_t fallback) {
+    const char* value = std::getenv(name);
+    if (!value || !value[0]) return fallback;
+    char* end = nullptr;
+    errno = 0;
+    const unsigned long long parsed = std::strtoull(value, &end, 10);
+    if (errno != 0 || end == value || *end != '\0' || parsed == 0) return fallback;
+    const std::uint64_t requested = static_cast<std::uint64_t>(parsed);
+    if (std::strcmp(name, "VJ_STARTUP_TRACE_MAX_BYTES") == 0)
+        return std::min(requested, kStartupTraceHardMaxBytes);
+    if (std::strcmp(name, "VJ_STARTUP_TRACE_MAX_EVENTS") == 0)
+        return std::min(requested, kStartupTraceHardMaxEvents);
+    return requested;
+}
+
+void initialize_limits(StartupTraceState* state) {
+    if (!state) return;
+    state->max_bytes = trace_limit("VJ_STARTUP_TRACE_MAX_BYTES", state->max_bytes);
+    state->max_events = trace_limit("VJ_STARTUP_TRACE_MAX_EVENTS", state->max_events);
+}
+
+bool write_record(StartupTraceState* state, const char* record, std::size_t size) {
+    if (!state || !state->output || !record || size == 0 || state->truncated) return false;
+#ifndef _WIN32
+    const int descriptor = fileno(state->output);
+    const bool locked = descriptor >= 0 && flock(descriptor, LOCK_EX) == 0;
+    struct stat file_status {};
+    if (descriptor >= 0 && fstat(descriptor, &file_status) == 0) {
+        // A process can load more than one runtime image. Each image has its
+        // own StartupTraceState, so the in-memory byte counter is not a
+        // process-wide budget. Re-anchor under the file lock before every
+        // record, including owner FILE* writes.
+        state->bytes_written = static_cast<std::uint64_t>(file_status.st_size);
+    }
+#endif
+    const auto remaining = state->bytes_written >= state->max_bytes
+        ? std::uint64_t{0} : state->max_bytes - state->bytes_written;
+    if (state->events_written >= state->max_events ||
+        size > remaining ||
+        size > remaining - std::min(remaining, kStartupTraceTruncationReserveBytes)) {
+        if (!state->truncation_recorded) {
+            char marker[512];
+            const int marker_size = std::snprintf(
+                marker, sizeof(marker),
+                "{\"schema\":\"vj.startup.v1\",\"phase\":\"trace.truncated\",\"duration_ms\":0,"
+                "\"reason\":\"budget\",\"events_written\":%llu,\"bytes_written\":%llu,"
+                "\"max_events\":%llu,\"max_bytes\":%llu,\"trace_pid\":%ld}\n",
+                static_cast<unsigned long long>(state->events_written),
+                static_cast<unsigned long long>(state->bytes_written),
+                static_cast<unsigned long long>(state->max_events),
+                static_cast<unsigned long long>(state->max_bytes),
+                trace_process_id());
+            if (marker_size > 0 && static_cast<std::size_t>(marker_size) <= state->max_bytes &&
+                state->bytes_written <= state->max_bytes - static_cast<std::size_t>(marker_size)) {
+                std::fwrite(marker, 1, static_cast<std::size_t>(marker_size), state->output);
+                state->bytes_written += static_cast<std::size_t>(marker_size);
+                state->events_written++;
+                state->truncation_recorded = true;
+            }
+        }
+        state->truncated = true;
+#ifndef _WIN32
+        if (locked) flock(descriptor, LOCK_UN);
+#endif
+        return false;
+    }
+    const std::size_t written = std::fwrite(record, 1, size, state->output);
+    if (written != size) {
+        state->truncated = true;
+#ifndef _WIN32
+        if (locked) flock(descriptor, LOCK_UN);
+#endif
+        return false;
+    }
+    state->bytes_written += written;
+    state->events_written++;
+    std::fflush(state->output);
+#ifndef _WIN32
+    if (locked) flock(descriptor, LOCK_UN);
+#endif
+    return true;
+}
+
+StartupTraceState::AggregatedPhase* baseline_invocation_bucket(
+    StartupTraceState* state, const char* phase, bool& first);
+StartupTraceState::AggregatedPhase* repeated_phase_bucket(
+    StartupTraceState* state, const char* phase, bool& first);
+void note_phase_overflow(StartupTraceState* state);
+
+bool is_priority_profile_phase(const char* phase) {
+    if (!phase) return false;
+    static constexpr const char* phases[] = {
+        // Lifecycle ownership events must remain observable even when the
+        // bounded repeated-phase table is saturated by package/semantic
+        // identities. They are correctness evidence for GC/cleanup gates,
+        // not high-cardinality workload diagnostics.
+        "cpp.component-gc.collect.begin",
+        "cpp.component-gc.collect.complete",
+        // Promotion latency is a bounded, low-cardinality diagnostic. Keep
+        // queue wait and compiler duration even when package identities fill
+        // the ordinary repeated-phase table.
+        "cpp.component-tier.jit-queue-delay",
+        "cpp.component-tier.jit-compile-duration",
+        "cpp.lowering.identities",
+        "cpp.lowering.discovery-publication",
+        "cpp.lowering.body-type-discovery",
+        "cpp.lowering.type-capture",
+        "cpp.lowering.host-type-binding",
+        "cpp.lowering.aggregate-plan",
+        "cpp.lowering.runtime-type-maps",
+        "cpp.lowering.function-declarations",
+        "cpp.lowering.lambda-bodies",
+        "cpp.lowering.initializer-bodies",
+        "cpp.lowering.program-publication",
+        "cpp.admission.initial",
+        "cpp.admission.optimized-recheck",
+        "cpp.lowering.instances.summary-scan-ms",
+        "cpp.lowering.instances.call-fact-retention-ms",
+        "cpp.lowering.instances.typed-body-materialization-ms",
+        "cpp.lowering.instances.body-summary-seal-ms",
+        "cpp.lowering.instances.seal-expression-order-ms",
+        "cpp.lowering.instances.seal-structure-copy-ms",
+        "cpp.checked-program-lowering.external-binding",
+        "cpp.lowering.instances.seal-fact-index-ms",
+        "cpp.lowering.instances.seal-topology-finalize-ms",
+        "cpp.lowering.instances.seal-expression-structure-index-ms",
+        "cpp.lowering.instances.seal-statement-structure-index-ms",
+        "cpp.lowering.instances.seal-expression-topology-ms",
+        "cpp.lowering.instances.seal-statement-topology-ms",
+        "cpp.lowering.instances.seal-discovery-index-ms",
+        "cpp.lowering.plan.instances",
+        "cpp.lowering.plan.catalog",
+        "cpp.lowering.plan.units",
+        "cpp.checked-program-lowering.plan-admitted-graph",
+        "cpp.checked-program-lowering.lower-construction-unit",
+        "cpp.checked-program-lowering.bind-semantic-functions",
+        "cpp.lowering.dependencies.discover-provider",
+        "cpp.lowering.dependencies.producer-identity",
+        "cpp.lowering.dependencies.read-artifact",
+        "cpp.lowering.dependencies.compose-metadata",
+        "cpp.lowering.dependencies.link-storage",
+        "cpp.lowering.dependencies.freeze-component",
+        // Artifact validation/decoding is a bounded startup cost. Preserve
+        // these owner-level phases when dynamic package identities saturate
+        // the ordinary phase table, so source-startup profiling can separate
+        // file I/O, integrity validation, table decoding, and unit linking.
+        "artifact.file-read",
+        "artifact.file-read.io",
+        "artifact.file-read.digest",
+        "artifact.integrity",
+        "artifact.transfer-decode",
+        "artifact.layouts-decode",
+        "artifact.execution-image-decode",
+        "artifact.native-image-decode",
+        "artifact.complete-unit-decode",
+        "artifact.complete-unit.catalog-decode",
+        "artifact.complete-unit.storage-link",
+        "artifact.complete-unit.storage-link.owner-selection",
+        "artifact.complete-unit.storage-link.metadata",
+        "artifact.complete-unit.storage-link.initialization",
+        "artifact.complete-unit.storage-link.relocations",
+        "artifact.complete-unit.storage-link.publication",
+        "artifact.complete-unit.optimized-publish",
+        "artifact.linked-metadata-decode",
+        "artifact.complete-unit.tables-reencode",
+        "artifact.complete-unit.tables-encode",
+        "artifact.complete-unit.tables-compare",
+        "artifact.tables-decode",
+    };
+    for (const char* candidate : phases)
+        if (std::strcmp(phase, candidate) == 0) return true;
+    return false;
+}
+
+StartupTraceState::AggregatedPhase* priority_profile_bucket(
+    StartupTraceState* state, const char* phase, bool& first) {
+    first = false;
+    if (!state || !phase || !is_priority_profile_phase(phase)) return nullptr;
+    for (auto& bucket : state->priority_profile_phases) {
+        if (bucket.active && std::strcmp(bucket.phase, phase) == 0) return &bucket;
+    }
+    for (auto& bucket : state->priority_profile_phases) {
+        if (bucket.active) continue;
+        const auto size = std::strlen(phase);
+        if (size >= sizeof(bucket.phase)) return nullptr;
+        std::memcpy(bucket.phase, phase, size + 1);
+        bucket.active = true;
+        first = true;
+        return &bucket;
+    }
+    return nullptr;
+}
+
+bool is_reserved_admission_phase(const char* phase) {
+    if (!phase) return false;
+    if (std::strcmp(phase, "startup.begin") == 0 ||
+        std::strcmp(phase, "vm.execute.begin") == 0 ||
+        std::strcmp(phase, "vm.execute.end") == 0 ||
+        std::strcmp(phase, "listener.ready") == 0 ||
+        std::strcmp(phase, "startup.end") == 0)
+        return true;
+    if (std::strcmp(phase, "cpp.component-gc.collect.begin") == 0 ||
+        std::strcmp(phase, "cpp.component-gc.collect.complete") == 0 ||
+        std::strcmp(phase, "cpp.checked-program-lowering") == 0 ||
+                     std::strcmp(phase, "cpp.checked-program-admission") == 0 ||
+                     std::strcmp(phase, "cpp.initializers.complete") == 0 ||
+                     std::strcmp(phase, "artifact.native-image-decode") == 0 ||
+                     std::strcmp(phase, "cpp.component-runtime.aot") == 0 ||
+                     std::strcmp(phase, "cpp.component-tier.native-optimized-published") == 0 ||
+                     std::strcmp(phase, "cpp.component-tier.trace-published") == 0 ||
+                     std::strcmp(phase, "cpp.component-tier.promotion-enabled") == 0 ||
+                     std::strcmp(phase, "cpp.component-tier.trace-backedge-threshold") == 0)
+        return true;
+    return std::strcmp(phase, "cpp.component-tier.jit-published.function.total") == 0 ||
+           std::strcmp(phase, "cpp.component-tier.native-promotion.function.total") == 0;
+}
+
+bool reserved_admission_phase_recorded(StartupTraceState* state, const char* phase) {
+    if (!state || !phase) return true;
+    if (std::strcmp(phase, "startup.begin") == 0) return state->startup_begin_recorded;
+    if (std::strcmp(phase, "vm.execute.begin") == 0) return state->vm_execute_begin_recorded;
+    if (std::strcmp(phase, "vm.execute.end") == 0) return state->vm_execute_end_recorded;
+    if (std::strcmp(phase, "listener.ready") == 0) return state->listener_ready_recorded;
+    if (std::strcmp(phase, "startup.end") == 0) return state->startup_end_recorded;
+    if (std::strcmp(phase, "cpp.checked-program-lowering") == 0)
+        return state->checked_program_lowering_recorded;
+    if (std::strcmp(phase, "cpp.checked-program-admission") == 0)
+        return state->checked_program_admission_recorded;
+    if (std::strcmp(phase, "cpp.initializers.complete") == 0)
+        return state->initializers_complete_recorded;
+    if (std::strcmp(phase, "artifact.native-image-decode") == 0)
+        return state->artifact_native_image_decode_recorded;
+    if (std::strcmp(phase, "cpp.component-runtime.aot") == 0)
+        return state->component_runtime_aot_recorded;
+    if (std::strcmp(phase, "cpp.component-tier.native-optimized-published") == 0)
+        return state->component_tier_native_optimized_recorded;
+    if (std::strcmp(phase, "cpp.component-tier.trace-published") == 0)
+        return state->component_tier_trace_published_recorded;
+    if (std::strcmp(phase, "cpp.component-tier.promotion-enabled") == 0)
+        return state->component_tier_promotion_enabled_recorded;
+    if (std::strcmp(phase, "cpp.component-tier.trace-backedge-threshold") == 0)
+        return state->component_tier_trace_backedge_threshold_recorded;
+    if (std::strcmp(phase, "cpp.component-tier.jit-published.function.total") == 0)
+        return state->component_tier_jit_published_total_recorded;
+    if (std::strcmp(phase, "cpp.component-tier.native-promotion.function.total") == 0)
+        return state->component_tier_native_promotion_total_recorded;
+    if (std::strcmp(phase, "cpp.component-gc.collect.begin") == 0)
+        return state->component_gc_collect_begin_recorded;
+    if (std::strcmp(phase, "cpp.component-gc.collect.complete") == 0)
+        return state->component_gc_collect_complete_recorded;
+    return true;
+}
+
+void mark_reserved_admission_phase_recorded(StartupTraceState* state, const char* phase) {
+    if (!state || !phase) return;
+    if (std::strcmp(phase, "startup.begin") == 0)
+        state->startup_begin_recorded = true;
+    else if (std::strcmp(phase, "vm.execute.begin") == 0)
+        state->vm_execute_begin_recorded = true;
+    else if (std::strcmp(phase, "vm.execute.end") == 0)
+        state->vm_execute_end_recorded = true;
+    else if (std::strcmp(phase, "listener.ready") == 0)
+        state->listener_ready_recorded = true;
+    else if (std::strcmp(phase, "startup.end") == 0)
+        state->startup_end_recorded = true;
+    else if (std::strcmp(phase, "cpp.checked-program-lowering") == 0)
+        state->checked_program_lowering_recorded = true;
+    else if (std::strcmp(phase, "cpp.checked-program-admission") == 0)
+        state->checked_program_admission_recorded = true;
+    else if (std::strcmp(phase, "cpp.initializers.complete") == 0)
+        state->initializers_complete_recorded = true;
+    else if (std::strcmp(phase, "artifact.native-image-decode") == 0)
+        state->artifact_native_image_decode_recorded = true;
+    else if (std::strcmp(phase, "cpp.component-runtime.aot") == 0)
+        state->component_runtime_aot_recorded = true;
+    else if (std::strcmp(phase, "cpp.component-tier.native-optimized-published") == 0)
+        state->component_tier_native_optimized_recorded = true;
+    else if (std::strcmp(phase, "cpp.component-tier.trace-published") == 0)
+        state->component_tier_trace_published_recorded = true;
+    else if (std::strcmp(phase, "cpp.component-tier.promotion-enabled") == 0)
+        state->component_tier_promotion_enabled_recorded = true;
+    else if (std::strcmp(phase, "cpp.component-tier.trace-backedge-threshold") == 0)
+        state->component_tier_trace_backedge_threshold_recorded = true;
+    else if (std::strcmp(phase, "cpp.component-tier.jit-published.function.total") == 0)
+        state->component_tier_jit_published_total_recorded = true;
+    else if (std::strcmp(phase, "cpp.component-tier.native-promotion.function.total") == 0)
+        state->component_tier_native_promotion_total_recorded = true;
+    else if (std::strcmp(phase, "cpp.component-gc.collect.begin") == 0)
+        state->component_gc_collect_begin_recorded = true;
+    else if (std::strcmp(phase, "cpp.component-gc.collect.complete") == 0)
+        state->component_gc_collect_complete_recorded = true;
+}
+
+void write_phase_record(StartupTraceState* state, const char* phase, double duration_ms) {
+    if (!state || !phase) return;
+    const double elapsed_ms = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - state->started).count();
+    char record[2048];
+    const int size = std::snprintf(record, sizeof(record),
+        "{\"schema\":\"vj.startup.v1\",\"phase\":\"%s\","
+        "\"elapsed_ms\":%.3f,\"duration_ms\":%.3f,\"trace_pid\":%ld,"
+        "\"observed_unix_us\":%lld,\"process_entry_unix_us\":%lld}\n",
+        phase, elapsed_ms, duration_ms, trace_process_id(),
+        static_cast<long long>(wall_unix_microseconds()),
+        static_cast<long long>(process_entry_unix_microseconds()));
+    if (size > 0 && static_cast<std::size_t>(size) < sizeof(record))
+        write_record(state, record, static_cast<std::size_t>(size));
+}
+
 void write_event(StartupTraceState* state, const char* phase, double duration_ms) {
     if (!state || !state->output || !phase) {
         return;
     }
-    const double elapsed_ms = std::chrono::duration<double, std::milli>(
-        std::chrono::steady_clock::now() - state->started).count();
-    std::fprintf(state->output,
-                 "{\"schema\":\"vj.startup.v1\",\"phase\":\"%s\","
-                 "\"elapsed_ms\":%.3f,\"duration_ms\":%.3f,\"trace_pid\":%ld,"
-                 "\"observed_unix_us\":%lld,\"process_entry_unix_us\":%lld}\n",
-                 phase, elapsed_ms, duration_ms, trace_process_id(),
-                 static_cast<long long>(wall_unix_microseconds()),
-                 static_cast<long long>(process_entry_unix_microseconds())
-    );
-    std::fflush(state->output);
+    // Preserve the bounded, low-cardinality compiler profile even after
+    // dynamic semantic/package identities exhaust the ordinary table. This
+    // is an observability priority only; it does not alter admission or
+    // execution and still goes through the same hard byte/event budget.
+    bool first_priority_profile = false;
+    if (priority_profile_bucket(state, phase, first_priority_profile)) {
+        if (first_priority_profile) write_phase_record(state, phase, duration_ms);
+        return;
+    }
+    bool first_baseline_invocation = false;
+    if (baseline_invocation_bucket(state, phase, first_baseline_invocation) &&
+        !first_baseline_invocation) {
+        return;
+    }
+    // Audit-critical lifecycle boundaries must not depend on capacity in the
+    // dynamic repeated-phase table. Record their first occurrence directly,
+    // then use the dedicated state bit to suppress repeats.
+    if (is_reserved_admission_phase(phase) &&
+        !reserved_admission_phase_recorded(state, phase)) {
+        write_phase_record(state, phase, duration_ms);
+        mark_reserved_admission_phase_recorded(state, phase);
+        return;
+    }
+    bool first_repeated_phase = false;
+    if (auto* bucket = repeated_phase_bucket(state, phase, first_repeated_phase)) {
+        if (!first_repeated_phase) {
+            if (bucket->repeats != UINT64_MAX) ++bucket->repeats;
+            return;
+        }
+    } else {
+        note_phase_overflow(state);
+        return;
+    }
+    // Do not turn a long-lived service into an unbounded JSONL producer. A
+    // repeated phase carries no new startup information; retain its count and
+    // flush one authenticated summary when the phase changes or the owner
+    // closes. This keeps the existing byte/event budget as a hard upper bound.
+    const std::size_t phase_size = std::strlen(phase);
+    if (phase_size < sizeof(state->last_phase) &&
+        std::strcmp(state->last_phase, phase) == 0) {
+        if (state->repeated_phase_count != UINT64_MAX)
+            ++state->repeated_phase_count;
+        return;
+    }
+    if (state->repeated_phase_count != 0) {
+        char summary[1024];
+        const int summary_size = std::snprintf(
+            summary, sizeof(summary),
+            "{\"schema\":\"vj.startup.v1\",\"kind\":\"repeat\",\"duration_ms\":0,"
+            "\"phase\":\"%s\",\"count\":%llu,\"trace_pid\":%ld,"
+            "\"observed_unix_us\":%lld,\"process_entry_unix_us\":%lld}\n",
+            state->last_phase,
+            static_cast<unsigned long long>(state->repeated_phase_count),
+            trace_process_id(), static_cast<long long>(wall_unix_microseconds()),
+            static_cast<long long>(process_entry_unix_microseconds()));
+        if (summary_size > 0 && static_cast<std::size_t>(summary_size) < sizeof(summary))
+            write_record(state, summary, static_cast<std::size_t>(summary_size));
+        state->repeated_phase_count = 0;
+    }
+    if (phase_size < sizeof(state->last_phase)) {
+        std::memcpy(state->last_phase, phase, phase_size + 1);
+    } else {
+        state->last_phase[0] = '\0';
+    }
+    write_phase_record(state, phase, duration_ms);
+}
+
+void flush_repeated_phase(StartupTraceState* state) {
+    if (!state || state->repeated_phase_count == 0 || state->last_phase[0] == '\0') return;
+    char summary[1024];
+    const int summary_size = std::snprintf(
+        summary, sizeof(summary),
+        "{\"schema\":\"vj.startup.v1\",\"kind\":\"repeat\",\"duration_ms\":0,"
+        "\"phase\":\"%s\",\"count\":%llu,\"trace_pid\":%ld}\n",
+        state->last_phase,
+        static_cast<unsigned long long>(state->repeated_phase_count),
+        trace_process_id());
+    if (summary_size > 0 && static_cast<std::size_t>(summary_size) < sizeof(summary))
+        write_record(state, summary, static_cast<std::size_t>(summary_size));
+    state->repeated_phase_count = 0;
+}
+
+StartupTraceState::AggregatedPhase* baseline_invocation_bucket(
+    StartupTraceState* state, const char* phase, bool& first) {
+    first = false;
+    if (!state || !phase) return nullptr;
+    constexpr char prefix[] = "cpp.component-baseline.invoke.";
+    constexpr std::size_t prefix_size = sizeof(prefix) - 1;
+    if (std::strncmp(phase, prefix, prefix_size) != 0) return nullptr;
+    const char* kind = phase + prefix_size;
+    const char* suffix = std::strstr(kind, ".f");
+    if (!suffix || suffix == kind) return nullptr;
+    const std::size_t kind_size = static_cast<std::size_t>(suffix - kind);
+    if (kind_size >= sizeof(state->baseline_invocation_phases[0].phase)) return nullptr;
+    for (auto& bucket : state->baseline_invocation_phases) {
+        if (bucket.active && std::strncmp(bucket.phase, kind, kind_size) == 0 &&
+            bucket.phase[kind_size] == '\0') {
+            if (bucket.repeats != UINT64_MAX) ++bucket.repeats;
+            return &bucket;
+        }
+    }
+    for (auto& bucket : state->baseline_invocation_phases) {
+        if (!bucket.active) {
+            std::memcpy(bucket.phase, kind, kind_size);
+            bucket.phase[kind_size] = '\0';
+            bucket.repeats = 0;
+            bucket.active = true;
+            first = true;
+            return &bucket;
+        }
+    }
+    return nullptr;
+}
+
+void flush_baseline_invocation_buckets(StartupTraceState* state) {
+    if (!state) return;
+    for (auto& bucket : state->baseline_invocation_phases) {
+        if (!bucket.active || bucket.repeats == 0) continue;
+        char summary[512];
+        const int size = std::snprintf(
+            summary, sizeof(summary),
+            "{\"schema\":\"vj.startup.v1\",\"kind\":\"repeat\",\"duration_ms\":0,"
+            "\"phase\":\"cpp.component-baseline.invoke.%s\",\"count\":%llu,"
+            "\"trace_pid\":%ld,\"observed_unix_us\":%lld,"
+            "\"process_entry_unix_us\":%lld}\n", bucket.phase,
+            static_cast<unsigned long long>(bucket.repeats), trace_process_id(),
+            static_cast<long long>(wall_unix_microseconds()),
+            static_cast<long long>(process_entry_unix_microseconds()));
+        if (size > 0 && static_cast<std::size_t>(size) < sizeof(summary))
+            write_record(state, summary, static_cast<std::size_t>(size));
+        bucket.repeats = 0;
+    }
+}
+
+StartupTraceState::AggregatedPhase* repeated_phase_bucket(
+    StartupTraceState* state, const char* phase, bool& first) {
+    first = false;
+    if (!state || !phase) return nullptr;
+    const std::size_t size = std::strlen(phase);
+    if (size == 0 || size >= sizeof(state->repeated_phases[0].phase)) return nullptr;
+    for (auto& bucket : state->repeated_phases) {
+        if (bucket.active && std::strcmp(bucket.phase, phase) == 0) return &bucket;
+    }
+    for (auto& bucket : state->repeated_phases) {
+        if (!bucket.active) {
+            std::memcpy(bucket.phase, phase, size + 1);
+            bucket.active = true;
+            first = true;
+            return &bucket;
+        }
+    }
+    return nullptr;
+}
+
+void note_phase_overflow(StartupTraceState* state) {
+    if (!state) return;
+    if (state->phase_overflow_events != UINT64_MAX) ++state->phase_overflow_events;
+}
+
+void flush_phase_overflow(StartupTraceState* state) {
+    if (!state || state->phase_overflow_events == 0 || state->phase_overflow_recorded)
+        return;
+    char summary[512];
+    const int size = std::snprintf(
+        summary, sizeof(summary),
+        "{\"schema\":\"vj.startup.v1\",\"kind\":\"phase-overflow\",\"duration_ms\":0,"
+        "\"count\":%llu,\"trace_pid\":%ld,\"observed_unix_us\":%lld,"
+        "\"process_entry_unix_us\":%lld}\n",
+        static_cast<unsigned long long>(state->phase_overflow_events), trace_process_id(),
+        static_cast<long long>(wall_unix_microseconds()),
+        static_cast<long long>(process_entry_unix_microseconds()));
+    if (size > 0 && static_cast<std::size_t>(size) < sizeof(summary) &&
+        write_record(state, summary, static_cast<std::size_t>(size)))
+        state->phase_overflow_recorded = true;
+}
+
+void flush_repeated_phase_buckets(StartupTraceState* state) {
+    if (!state) return;
+    for (auto& bucket : state->repeated_phases) {
+        if (!bucket.active || bucket.repeats == 0) continue;
+        char summary[768];
+        const int size = std::snprintf(
+            summary, sizeof(summary),
+            "{\"schema\":\"vj.startup.v1\",\"kind\":\"repeat\",\"duration_ms\":0,"
+            "\"phase\":\"%s\",\"count\":%llu,\"trace_pid\":%ld,"
+            "\"observed_unix_us\":%lld,\"process_entry_unix_us\":%lld}\n",
+            bucket.phase, static_cast<unsigned long long>(bucket.repeats),
+            trace_process_id(), static_cast<long long>(wall_unix_microseconds()),
+            static_cast<long long>(process_entry_unix_microseconds()));
+        if (size > 0 && static_cast<std::size_t>(size) < sizeof(summary))
+            write_record(state, summary, static_cast<std::size_t>(size));
+        bucket.repeats = 0;
+    }
+}
+
+StartupTraceState::AggregatedMetric* metric_bucket(
+    StartupTraceState* state, const char* metric, bool& first) {
+    first = false;
+    if (!state || !metric) return nullptr;
+    const std::size_t size = std::strlen(metric);
+    if (size == 0 || size >= sizeof(state->repeated_metrics[0].metric)) return nullptr;
+    for (auto& bucket : state->repeated_metrics) {
+        if (bucket.active && std::strcmp(bucket.metric, metric) == 0) return &bucket;
+    }
+    for (auto& bucket : state->repeated_metrics) {
+        if (!bucket.active) {
+            std::memcpy(bucket.metric, metric, size + 1);
+            bucket.active = true;
+            first = true;
+            return &bucket;
+        }
+    }
+    return nullptr;
+}
+
+void flush_metric_buckets(StartupTraceState* state) {
+    if (!state) return;
+    for (auto& bucket : state->repeated_metrics) {
+        if (!bucket.active || bucket.repeats == 0) continue;
+        char summary[768];
+        const int size = std::snprintf(
+            summary, sizeof(summary),
+            "{\"schema\":\"vj.startup.v1\",\"kind\":\"metric-repeat\",\"duration_ms\":0,"
+            "\"metric\":\"%s\",\"count\":%llu,\"last_value\":%llu,"
+            "\"trace_pid\":%ld,\"observed_unix_us\":%lld,"
+            "\"process_entry_unix_us\":%lld}\n", bucket.metric,
+            static_cast<unsigned long long>(bucket.repeats), bucket.last_value,
+            trace_process_id(), static_cast<long long>(wall_unix_microseconds()),
+            static_cast<long long>(process_entry_unix_microseconds()));
+        if (size > 0 && static_cast<std::size_t>(size) < sizeof(summary))
+            write_record(state, summary, static_cast<std::size_t>(size));
+        bucket.repeats = 0;
+    }
+}
+
+bool refresh_fallback_budget(StartupTraceState* state, FILE* output) {
+    if (!state || !output || state->truncated) return false;
+    if (std::fseek(output, 0, SEEK_END) != 0) {
+        state->truncated = true;
+        return false;
+    }
+    const long offset = std::ftell(output);
+    if (offset < 0) {
+        state->truncated = true;
+        return false;
+    }
+    // Fallback writers live in separate runtime images, so their counters
+    // are not shared. Re-anchor the budget to the actual append file before
+    // every record; this makes the cap process-wide even when several images
+    // emit diagnostics concurrently.
+    state->bytes_written = static_cast<std::uint64_t>(offset);
+    if (state->bytes_written >= state->max_bytes) {
+        state->truncated = true;
+        return false;
+    }
+    return true;
 }
 
 void write_metric(StartupTraceState* state, const char* metric, unsigned long long value) {
     if (!state || !state->output || !metric) return;
+    const bool coalescible_metric = std::strncmp(metric, "cpp.component-gc.", 17) == 0;
+    if (coalescible_metric) {
+        bool first_metric = false;
+        if (auto* bucket = metric_bucket(state, metric, first_metric)) {
+            if (!first_metric) {
+                if (bucket->repeats != UINT64_MAX) ++bucket->repeats;
+                bucket->last_value = value;
+                return;
+            }
+        }
+    }
     const double elapsed_ms = std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - state->started).count();
-    std::fprintf(state->output,
+    char record[2048];
+    const int size = std::snprintf(record, sizeof(record),
                  "{\"schema\":\"vj.startup.v1\",\"kind\":\"metric\",\"metric\":\"%s\","
                  "\"elapsed_ms\":%.3f,\"value\":%llu,\"trace_pid\":%ld,"
                  "\"observed_unix_us\":%lld,\"process_entry_unix_us\":%lld}\n",
                  metric, elapsed_ms, value, trace_process_id(),
                  static_cast<long long>(wall_unix_microseconds()),
                  static_cast<long long>(process_entry_unix_microseconds()));
-    std::fflush(state->output);
+    if (size > 0 && static_cast<std::size_t>(size) < sizeof(record))
+        write_record(state, record, static_cast<std::size_t>(size));
+}
+
+void write_phase(StartupTraceState* state, const char* phase,
+                 double cumulative_duration_ms, double exclusive_duration_ms,
+                 const char* category) {
+    if (!state || !state->output || !phase) return;
+    bool first_repeated_phase = false;
+    if (auto* bucket = repeated_phase_bucket(state, phase, first_repeated_phase)) {
+        if (!first_repeated_phase) {
+            if (bucket->repeats != UINT64_MAX) ++bucket->repeats;
+            return;
+        }
+    } else {
+        note_phase_overflow(state);
+        return;
+    }
+    const double elapsed_ms = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - state->started).count();
+    char record[3072];
+    const int size = std::snprintf(record, sizeof(record),
+                 "{\"schema\":\"vj.startup.v1\",\"phase\":\"%s\","
+                 "\"elapsed_ms\":%.3f,\"duration_ms\":%.3f,"
+                 "\"cumulative_duration_ms\":%.3f,\"exclusive_duration_ms\":%.3f,"
+                 "\"category\":\"%s\",\"trace_pid\":%ld,"
+                 "\"observed_unix_us\":%lld,\"process_entry_unix_us\":%lld}\n",
+                 phase, elapsed_ms, cumulative_duration_ms,
+                 cumulative_duration_ms, exclusive_duration_ms,
+                 category ? category : "", trace_process_id(),
+                 static_cast<long long>(wall_unix_microseconds()),
+                 static_cast<long long>(process_entry_unix_microseconds()));
+    if (size > 0 && static_cast<std::size_t>(size) < sizeof(record))
+        write_record(state, record, static_cast<std::size_t>(size));
+}
+
+StartupTraceState& process_fallback_state() {
+    static StartupTraceState state;
+    static bool initialized = false;
+    if (!initialized) {
+        initialize_limits(&state);
+        initialized = true;
+    }
+    return state;
+}
+
+void write_fallback_event(const char* path, const char* phase, double duration_ms) {
+    if (!path || !path[0] || !phase) return;
+    StartupTraceState& state = process_fallback_state();
+    if (state.truncated) return;
+    FILE* output = std::fopen(path, "a");
+    if (!output) return;
+    state.output = output;
+    if (refresh_fallback_budget(&state, output)) {
+        write_event(&state, phase, duration_ms);
+        // Fallback writers have no owner close hook. Publish the bounded
+        // overflow witness while the append handle is open so a short-lived
+        // runtime image cannot retain the only audit record in memory.
+        flush_phase_overflow(&state);
+    }
+    std::fclose(output);
+    state.output = nullptr;
 }
 
 } // namespace
@@ -109,6 +742,7 @@ void startup_trace_init(StartupTraceState* state) {
     }
     startup_trace_claim_process_owner();
     state->started = std::chrono::steady_clock::now();
+    initialize_limits(state);
     const char* path = std::getenv("VJ_STARTUP_TRACE_FILE");
     std::lock_guard<std::mutex> lock(startup_trace_mutex());
     StartupTraceState* const parent = active_startup_trace();
@@ -174,6 +808,22 @@ void startup_trace_process_event(const char* phase, double duration_ms) {
     void* hook_opaque = nullptr;
     {
         std::lock_guard<std::mutex> lock(startup_trace_mutex());
+        // Process-event producers may cross runtime-image and short-lived
+        // owner boundaries. Keep their repetition ledger in the persistent
+        // fallback state before dispatching to the current owner.
+        const bool coalescible_process_phase =
+            std::strcmp(phase, "cpp.plan.entry-gate") == 0 ||
+            std::strcmp(phase, "cpp.function-plan.materialize") == 0;
+        if (coalescible_process_phase) {
+            StartupTraceState& process_aggregate = process_fallback_state();
+            bool first_process_phase = false;
+            if (auto* bucket = repeated_phase_bucket(&process_aggregate, phase, first_process_phase)) {
+                if (!first_process_phase) {
+                    if (bucket->repeats != UINT64_MAX) ++bucket->repeats;
+                    return;
+                }
+            }
+        }
         // The VM owns the process trace stream while an application is
         // executing. Writing through the same FILE keeps records ordered and
         // prevents an append-only side stream from racing the owner's file
@@ -183,20 +833,7 @@ void startup_trace_process_event(const char* phase, double duration_ms) {
         if (owner && owner->output) {
             write_event(owner, phase, duration_ms);
         } else if (path && path[0] != '\0') {
-            FILE* const output = std::fopen(path, "a");
-            if (output) {
-                static const auto process_started = std::chrono::steady_clock::now();
-                const double elapsed_ms = std::chrono::duration<double, std::milli>(
-                    std::chrono::steady_clock::now() - process_started).count();
-                std::fprintf(output,
-                             "{\"schema\":\"vj.startup.v1\",\"phase\":\"%s\","
-                             "\"elapsed_ms\":%.3f,\"duration_ms\":%.3f,\"trace_pid\":%ld,"
-                             "\"observed_unix_us\":%lld,\"process_entry_unix_us\":%lld}\n",
-                             phase, elapsed_ms, duration_ms, trace_process_id(),
-                             static_cast<long long>(wall_unix_microseconds()),
-                             static_cast<long long>(process_entry_unix_microseconds()));
-                std::fclose(output);
-            }
+            write_fallback_event(path, phase, duration_ms);
         }
         hook = active_phase_hook();
         hook_opaque = active_phase_hook_opaque();
@@ -215,20 +852,14 @@ void startup_trace_process_metric(const char* metric, unsigned long long value) 
     if (owner && owner->output) {
         write_metric(owner, metric, value);
     } else if (path && path[0] != '\0') {
-        FILE* const output = std::fopen(path, "a");
-        if (output) {
-            static const auto process_started = std::chrono::steady_clock::now();
-            const double elapsed_ms = std::chrono::duration<double, std::milli>(
-                std::chrono::steady_clock::now() - process_started).count();
-            std::fprintf(output,
-                         "{\"schema\":\"vj.startup.v1\",\"kind\":\"metric\",\"metric\":\"%s\","
-                         "\"elapsed_ms\":%.3f,\"value\":%llu,\"trace_pid\":%ld,"
-                         "\"observed_unix_us\":%lld,\"process_entry_unix_us\":%lld}\n",
-                         metric, elapsed_ms, value, trace_process_id(),
-                         static_cast<long long>(wall_unix_microseconds()),
-                         static_cast<long long>(process_entry_unix_microseconds()));
-            std::fclose(output);
+        StartupTraceState& state = process_fallback_state();
+        if (state.truncated) return;
+        state.output = std::fopen(path, "a");
+        if (state.output && refresh_fallback_budget(&state, state.output)) {
+            write_metric(&state, metric, value);
         }
+        if (state.output) std::fclose(state.output);
+        state.output = nullptr;
     }
 }
 
@@ -239,11 +870,21 @@ void startup_trace_process_phase(const char* phase,
     if (!phase) return;
     const char* const path = std::getenv("VJ_STARTUP_TRACE_FILE");
     std::lock_guard<std::mutex> lock(startup_trace_mutex());
+    // Process-phase producers may create and close short-lived owner states
+    // during artifact deserialization. Keep the repetition ledger in the
+    // process fallback state so those state transitions cannot reset the
+    // coalescing budget and reintroduce one record per worker turn.
+    StartupTraceState& process_aggregate = process_fallback_state();
+    bool first_process_phase = false;
+    if (auto* bucket = repeated_phase_bucket(&process_aggregate, phase, first_process_phase)) {
+        if (!first_process_phase) {
+            if (bucket->repeats != UINT64_MAX) ++bucket->repeats;
+            return;
+        }
+    }
     StartupTraceState* const owner = active_startup_trace();
-    const double elapsed_ms = owner
-        ? std::chrono::duration<double, std::milli>(
-              std::chrono::steady_clock::now() - owner->started).count()
-        : 0.0;
+    StartupTraceState& fallback = process_fallback_state();
+    if (!owner && fallback.truncated) return;
     FILE* output = owner && owner->output ? owner->output : nullptr;
     bool close_output = false;
     if (!output && path && path[0] != '\0') {
@@ -251,18 +892,15 @@ void startup_trace_process_phase(const char* phase,
         close_output = output != nullptr;
     }
     if (output) {
-        std::fprintf(output,
-                     "{\"schema\":\"vj.startup.v1\",\"phase\":\"%s\","
-                     "\"elapsed_ms\":%.3f,\"duration_ms\":%.3f,"
-                     "\"cumulative_duration_ms\":%.3f,\"exclusive_duration_ms\":%.3f,"
-                     "\"category\":\"%s\",\"trace_pid\":%ld,"
-                     "\"observed_unix_us\":%lld,\"process_entry_unix_us\":%lld}\n",
-                     phase, elapsed_ms, cumulative_duration_ms,
-                     cumulative_duration_ms, exclusive_duration_ms,
-                     category ? category : "", trace_process_id(),
-                     static_cast<long long>(wall_unix_microseconds()),
-                     static_cast<long long>(process_entry_unix_microseconds()));
-        std::fflush(output);
+        if (owner && owner->output) {
+            write_phase(owner, phase, cumulative_duration_ms, exclusive_duration_ms, category);
+        } else {
+            fallback.output = output;
+            if (refresh_fallback_budget(&fallback, output)) {
+                write_phase(&fallback, phase, cumulative_duration_ms, exclusive_duration_ms, category);
+            }
+            fallback.output = nullptr;
+        }
     }
     if (close_output) std::fclose(output);
 }
@@ -290,6 +928,11 @@ void startup_trace_close(StartupTraceState* state) {
         active_startup_trace() = state->parent;
     }
     if (state->owns_output && state->output) {
+        flush_repeated_phase(state);
+        flush_baseline_invocation_buckets(state);
+        flush_metric_buckets(state);
+        flush_repeated_phase_buckets(state);
+        flush_phase_overflow(state);
         write_event(state, "startup.end", 0.0);
         std::fclose(state->output);
     }

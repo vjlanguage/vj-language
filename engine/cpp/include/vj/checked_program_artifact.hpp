@@ -915,7 +915,8 @@ public:
         auto canonical = CheckedStorageUnit::link(catalog->units, error,
             catalog->primary,catalog->order ? &*catalog->order : nullptr,
             catalog->initialization?&catalog->initialization->graph:nullptr,
-            catalog->initialization?&catalog->initialization->root:nullptr);
+            catalog->initialization?&catalog->initialization->root:nullptr,
+            trace, trace_context);
         if (!canonical) return {};
         storage_link_timer.finish();
         CheckedSourceProgram::LoweringProfile profile{trace, trace_context};
@@ -930,7 +931,8 @@ public:
         auto linked_metadata = std::move(*linked);
         TraceTimer tables_reencode_timer(trace, trace_context, "artifact.complete-unit.tables-reencode");
         TraceTimer tables_encode_timer(trace, trace_context, "artifact.complete-unit.tables-encode");
-        auto derived_wire = CheckedProgramTablesCodec::encode_admitted(derived->owned_tables(), limits.tables, error);
+        auto derived_wire = CheckedProgramTablesCodec::encode_admitted(
+            derived->owned_tables(), limits.tables, error, sections[0].size());
         if (!derived_wire) return {};
         tables_encode_timer.finish();
         TraceTimer tables_compare_timer(trace, trace_context, "artifact.complete-unit.tables-compare");
@@ -942,15 +944,16 @@ public:
         tables_reencode_timer.finish();
         const auto storage_generation = storage_generation_digest(sections[8]);
         storage_timer.finish();
-        TraceTimer tables_timer(trace, trace_context, "artifact.tables-decode");
-        auto tables = CheckedProgramTablesCodec::decode(sections[0], limits.tables, error,
-            trace, trace_context);
-        if (!tables) return std::nullopt;
-        tables_timer.finish();
+        // The complete-unit derivation has already been authenticated against
+        // the persisted tables byte-for-byte above. Reuse its owned tables
+        // instead of decoding the same table wire a second time. This keeps
+        // one checked representation while preserving the exact producer,
+        // content, format, and generation checks at the admission boundary.
+        auto tables = derived->owned_tables();
         // Source and artifact construct bodies from the same checked CFG.
         // Persisted type facts avoid repeating graph inference, not structural
         // or program-body verification. AOT changes tier policy only.
-        auto program = CheckedSourceProgram::publish_tables(std::move(*tables), error,
+        auto program = CheckedSourceProgram::publish_tables(std::move(tables), error,
             trace ? &profile : nullptr, CheckedSourceProgram::PublicationTier::Baseline,
             &*transfer,
             std::make_shared<const std::vector<ValueLayout>>(std::move(*layouts)), {},

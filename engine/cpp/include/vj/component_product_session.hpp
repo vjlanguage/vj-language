@@ -34,12 +34,11 @@ class ComponentProductSession final {
         return true;
     }
     static bool result_shape(const CheckedComponentProgram& program,unsigned function,
-        unsigned& result,std::string& error){
-        if (!program.ensure_function_plan(function,error)) return false;
-        if(function>=program.functions().size() || !program.functions()[function].executable->target){
+        const CheckedComponentProgram::FunctionPlan& plan,unsigned& result,std::string& error){
+        if(function>=program.functions().size() || !plan.target){
             error="product submission requires an admitted executable function";return false;
         }
-        const auto canonical=program.shapes()->graph().identity(program.functions()[function].executable->target->result_shape());
+        const auto canonical=program.shapes()->graph().identity(plan.target->result_shape());
         if(!canonical){error="product function has no canonical result shape";return false;}
         result=*canonical;return true;
     }
@@ -47,8 +46,12 @@ class ComponentProductSession final {
         if(initializers_done_)return true;
         const auto initializers = program_->source()->initializers_snapshot();
         const auto initializers_started = std::chrono::steady_clock::now();
-        vj::runtime::startup_trace_process_event(
-            "cpp.initializers.begin", static_cast<double>(initializers.size()));
+        // The initializer count is a cardinality metric, not elapsed time.
+        // Keep duration fields reserved for measured milliseconds so startup
+        // attribution cannot mistake the number of initializers for latency.
+        vj::runtime::startup_trace_process_event("cpp.initializers.begin", 0.0);
+        vj::runtime::startup_trace_process_metric(
+            "cpp.initializers.count", static_cast<unsigned long long>(initializers.size()));
         const std::array<std::span<const std::uint64_t>,0> arguments{};
         for(const auto function:initializers){
             const auto initializer_started = std::chrono::steady_clock::now();
@@ -102,7 +105,9 @@ class ComponentProductSession final {
     }
     std::optional<ComponentProductResult> drive(unsigned function,std::string& error,bool standalone){
         vj::runtime::startup_trace_process_event("cpp.scheduler-drive.begin", 0.0);
-        if (!program_->ensure_function_plan(function,error)) return {};
+        const auto plan=program_->function_plan(function,error);
+        if (!plan) return {};
+        if (!plan->target) { error="product submission has no admitted target"; return {}; }
         vj::runtime::startup_trace_process_event("cpp.scheduler-drive.entry-plan", 0.0);
         const auto initializers = program_->source()->initializers_snapshot();
         if(function>=program_->functions().size() || program_->functions()[function].closure_code ||
@@ -111,15 +116,15 @@ class ComponentProductSession final {
             error="product submission requires an ordinary zero-argument function";return {};
         }
         unsigned result_word=0;
-        if(!result_shape(*program_,function,result_word,error))return {};
-        const bool asynchronous=program_->functions()[function].executable->target->asynchronous();
+        if(!result_shape(*program_,function,*plan,result_word,error))return {};
+        const bool asynchronous=plan->target->asynchronous();
         if(asynchronous){
             const auto task_shape=program_->shapes()->graph().identity(
-                program_->functions()[function].executable->target->result_shape());
+                plan->target->result_shape());
             if(!task_shape || program_->shapes()->graph().nodes()[*task_shape-1].kind!=IR_TYPE_TASK){
                 error="product asynchronous entry has no canonical Task result (result kind="+
                     std::to_string(task_shape ? static_cast<unsigned>(program_->shapes()->graph().nodes()[*task_shape-1].kind) : 0U)+
-                    ", completion="+std::to_string(program_->functions()[function].executable->target->completion_shape())+")";
+                    ", completion="+std::to_string(plan->target->completion_shape())+")";
                 phase_=Phase::Faulted;return {};
             }
             const auto& children=program_->shapes()->graph().nodes()[*task_shape-1].children;
@@ -256,6 +261,7 @@ public:
         error.clear();
         if(thread_!=std::this_thread::get_id() || busy_){error="product close requires its idle owner thread";return false;}
         if(phase_==Phase::Closed)return true;
+        runtime_->stop_candidate_work();
         if(http_ && !http_->close(error)){phase_=Phase::Faulted;return false;}
         if(!runtime_->scheduler().shutdown(error)){phase_=Phase::Faulted;return false;}
         http_.reset();http_loop_.reset();phase_=Phase::Closed;return true;

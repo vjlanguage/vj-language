@@ -4,8 +4,15 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <memory_resource>
+#include <charconv>
+#include <iterator>
+#include <limits>
+#include <span>
+#include <initializer_list>
 #include <optional>
 #include <memory>
+#include "vj/component_candidate_allocator.hpp"
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -104,10 +111,18 @@ struct CheckedFunctionRelocation final {
 };
 
 struct CheckedFunctionExport final {
-    std::string module_context;
-    std::string link_name;
+    std::pmr::string module_context;
+    std::pmr::string link_name;
     std::uint32_t overload = 0;
     CheckedFunctionId target;
+
+    CheckedFunctionExport() = default;
+    CheckedFunctionExport(std::string_view module, std::string_view name,
+        std::uint32_t overload_index, CheckedFunctionId function,
+        std::pmr::memory_resource* resource = std::pmr::get_default_resource())
+        : module_context(module, std::pmr::polymorphic_allocator<char>{resource}),
+          link_name(name, std::pmr::polymorphic_allocator<char>{resource}),
+          overload(overload_index), target(function) {}
 };
 
 // Publication-time identity metadata. This is deliberately independent of
@@ -117,23 +132,77 @@ class CheckedLinkedProgramMetadata final {
     friend class CheckedStorageUnit;
     friend class CheckedSourceProgram;
     friend class CheckedLinkedProgramCodec;
+    // Keep the resource owner before PMR containers so those containers are
+    // destroyed first. Candidate metadata may outlive the derivation call.
+    std::shared_ptr<ComponentCandidateMemory> memory_owner_;
+    std::pmr::memory_resource* resource_ = std::pmr::get_default_resource();
     std::shared_ptr<const CheckedModuleInitializationBinding> module_initialization_;
-    std::unordered_set<CheckedPackageId, CheckedPackageIdHash> packages_;
-    std::unordered_set<CheckedFunctionId, CheckedFunctionIdHash> bodies_;
-    std::vector<CheckedFunctionId> body_order_;
-    std::unordered_map<CheckedRelocationKey, std::pair<CheckedFunctionId, CheckedFunctionReferenceKind>, CheckedRelocationKeyHash> relocation_targets_;
-    std::vector<CheckedFunctionRelocation> relocations_;
+    std::pmr::unordered_set<CheckedPackageId, CheckedPackageIdHash> packages_;
+    std::pmr::unordered_set<CheckedFunctionId, CheckedFunctionIdHash> bodies_;
+    std::pmr::vector<CheckedFunctionId> body_order_;
+    std::pmr::unordered_map<CheckedRelocationKey, std::pair<CheckedFunctionId, CheckedFunctionReferenceKind>, CheckedRelocationKeyHash> relocation_targets_;
+    std::pmr::vector<CheckedFunctionRelocation> relocations_;
     std::optional<CheckedPackageId> primary_package_;
     std::uint32_t primary_function_count_ = 0;
-    std::vector<CheckedFunctionExport> exports_;
-    std::unordered_map<std::string, CheckedFunctionId> export_targets_;
-    std::vector<CheckedModuleOwner> module_owners_;
-    std::map<std::array<std::uint8_t,32>,std::size_t> module_indices_;
-    static std::string export_key(std::string_view module, std::string_view name, std::uint32_t overload) {
-        return std::to_string(module.size()) + ":" + std::string(module) +
-            std::to_string(name.size()) + ":" + std::string(name) + ":" + std::to_string(overload);
+    std::pmr::vector<CheckedFunctionExport> exports_;
+    std::pmr::unordered_map<std::pmr::string, CheckedFunctionId> export_targets_;
+    std::pmr::vector<CheckedModuleOwner> module_owners_;
+    std::pmr::map<std::array<std::uint8_t,32>,std::size_t> module_indices_;
+    static void append_decimal(std::pmr::string& output, std::size_t value) {
+        char digits[std::numeric_limits<std::size_t>::digits10 + 2];
+        const auto converted = std::to_chars(std::begin(digits), std::end(digits), value);
+        output.append(digits, converted.ptr);
+    }
+    static std::pmr::string export_key(std::string_view module, std::string_view name,
+        std::uint32_t overload, std::pmr::memory_resource* resource) {
+        std::pmr::string result{resource};
+        result.reserve(module.size() + name.size() + 32);
+        append_decimal(result, module.size()); result.push_back(':'); result.append(module);
+        append_decimal(result, name.size()); result.push_back(':'); result.append(name);
+        result.push_back(':'); append_decimal(result, overload);
+        return result;
+    }
+    bool validate_export(const CheckedFunctionExport& item, std::string& error) const {
+        if (item.module_context.size() != 64 || item.link_name.empty() || item.link_name.size() > 65536 ||
+            !bodies_.contains(item.target)) {
+            error = "dependency export has an invalid module, declaration or body owner"; return false;
+        }
+        for (const auto byte : item.module_context)
+            if (!((byte >= '0' && byte <= '9') || (byte >= 'a' && byte <= 'f'))) {
+                error = "dependency export source identity is malformed"; return false;
+            }
+        return true;
     }
 public:
+    CheckedLinkedProgramMetadata() : CheckedLinkedProgramMetadata(std::shared_ptr<ComponentCandidateMemory>{}) {}
+    explicit CheckedLinkedProgramMetadata(std::shared_ptr<ComponentCandidateMemory> memory)
+        : memory_owner_(std::move(memory)),
+          resource_(memory_owner_ ? static_cast<std::pmr::memory_resource*>(memory_owner_.get())
+                                  : std::pmr::get_default_resource()),
+          packages_(resource_), bodies_(resource_), body_order_(resource_),
+          relocation_targets_(resource_), relocations_(resource_), exports_(resource_),
+          export_targets_(resource_), module_owners_(resource_), module_indices_(resource_) {}
+    CheckedLinkedProgramMetadata(const CheckedLinkedProgramMetadata& other)
+        : CheckedLinkedProgramMetadata(other.memory_owner_) {
+        module_initialization_ = other.module_initialization_;
+        packages_.insert(other.packages_.begin(), other.packages_.end());
+        bodies_.insert(other.bodies_.begin(), other.bodies_.end());
+        body_order_.insert(body_order_.end(), other.body_order_.begin(), other.body_order_.end());
+        relocation_targets_.insert(other.relocation_targets_.begin(), other.relocation_targets_.end());
+        relocations_.insert(relocations_.end(), other.relocations_.begin(), other.relocations_.end());
+        primary_package_ = other.primary_package_;
+        primary_function_count_ = other.primary_function_count_;
+        exports_.reserve(other.exports_.size());
+        for (const auto& item : other.exports_)
+            exports_.emplace_back(item.module_context, item.link_name, item.overload, item.target, resource_);
+        for (const auto& [key, target] : other.export_targets_)
+            export_targets_.emplace(std::pmr::string{key, resource_}, target);
+        module_owners_.insert(module_owners_.end(), other.module_owners_.begin(), other.module_owners_.end());
+        module_indices_.insert(other.module_indices_.begin(), other.module_indices_.end());
+    }
+    [[nodiscard]] const std::shared_ptr<ComponentCandidateMemory>& candidate_memory_owner() const noexcept {
+        return memory_owner_;
+    }
     const auto& module_initialization() const noexcept { return module_initialization_; }
     bool add_module_owner(const CheckedModuleOwner& owner, std::string& error) {
         error.clear();
@@ -161,15 +230,8 @@ public:
         return found==module_indices_.end()?nullptr:&module_owners_[found->second];
     }
     bool add_export(const CheckedFunctionExport& item, std::string& error) {
-        if (item.module_context.size() != 64 || item.link_name.empty() || item.link_name.size() > 65536 ||
-            !bodies_.contains(item.target)) {
-            error = "dependency export has an invalid module, declaration or body owner"; return false;
-        }
-        for (const auto byte : item.module_context)
-            if (!((byte >= '0' && byte <= '9') || (byte >= 'a' && byte <= 'f'))) {
-                error = "dependency export source identity is malformed"; return false;
-            }
-        const auto key = export_key(item.module_context, item.link_name, item.overload);
+        if (!validate_export(item, error)) return false;
+        const auto key = export_key(item.module_context, item.link_name, item.overload, resource_);
         if (export_targets_.contains(key)) { error = "dependency export identity is duplicated"; return false; }
         // All allocations precede the visible map/vector pair publication.
         if (exports_.size() == exports_.capacity()) {
@@ -177,15 +239,35 @@ public:
             if (capacity == exports_.max_size()) { error = "dependency export catalog exceeds limits"; return false; }
             exports_.reserve(capacity ? (capacity > exports_.max_size()/2 ? exports_.max_size() : capacity*2) : 1);
         }
-        auto row = item;
+        CheckedFunctionExport row{item.module_context, item.link_name, item.overload, item.target, resource_};
         export_targets_.emplace(key, item.target);
         exports_.push_back(std::move(row));
         error.clear(); return true;
     }
+    // Merge an already admitted closure projection. Repeated paths may expose
+    // the same export while composing overlapping dependency owners; only an
+    // identical target is idempotent. Serialized or unit-local declarations
+    // still use add_export(), which rejects every duplicate entry.
+    bool merge_export(const CheckedFunctionExport& item, std::string& error) {
+        if (!validate_export(item, error)) return false;
+        const auto key = export_key(item.module_context, item.link_name, item.overload, resource_);
+        const auto found = export_targets_.find(key);
+        if (found == export_targets_.end()) return add_export(item, error);
+        if (found->second != item.target) {
+            error = "dependency export identity has conflicting targets";
+            return false;
+        }
+        error.clear();
+        return true;
+    }
     const auto& exports() const noexcept { return exports_; }
     std::optional<CheckedFunctionId> find_export(std::string_view module, std::string_view name,
                                                std::uint32_t overload) const {
-        const auto found = export_targets_.find(export_key(module, name, overload));
+        // Runtime lookup scratch is not candidate-owned retained state. Keep it
+        // off the generation budget so an exhausted build budget cannot make
+        // an already published generation fail normal export lookup.
+        const auto found = export_targets_.find(export_key(
+            module, name, overload, std::pmr::get_default_resource()));
         return found == export_targets_.end() ? std::nullopt : std::optional{found->second};
     }
     bool add_package(const CheckedPackageId& id, std::string& error) {
@@ -215,19 +297,30 @@ public:
 
     // A table linker may place bodies differently from its input catalog.
     // Publish the exact resulting slot order atomically, with no new IDs.
-    bool replace_body_order(std::vector<CheckedFunctionId> order, std::string& error) {
+    bool replace_body_order_view(std::span<const CheckedFunctionId> order, std::string& error) {
         error.clear();
         if (order.size() != bodies_.size()) {
             error = "linked binding rows do not cover the body set"; return false;
         }
-        std::unordered_set<CheckedFunctionId, CheckedFunctionIdHash> seen;
+        std::pmr::unordered_set<CheckedFunctionId, CheckedFunctionIdHash> seen{resource_};
         seen.reserve(order.size());
         for (const auto& id : order)
             if (!bodies_.contains(id) || !seen.insert(id).second) {
                 error = "linked binding row is unauthenticated or duplicated"; return false;
             }
-        body_order_ = std::move(order);
+        body_order_.assign(order.begin(), order.end());
         return true;
+    }
+    bool replace_body_order(std::vector<CheckedFunctionId> order, std::string& error) {
+        return replace_body_order_view(std::span<const CheckedFunctionId>{order}, error);
+    }
+    template<class Allocator>
+        requires (!std::is_same_v<Allocator, std::allocator<CheckedFunctionId>>)
+    bool replace_body_order(const std::vector<CheckedFunctionId, Allocator>& order, std::string& error) {
+        return replace_body_order_view(std::span<const CheckedFunctionId>{order}, error);
+    }
+    bool replace_body_order(std::initializer_list<CheckedFunctionId> order, std::string& error) {
+        return replace_body_order_view(std::span<const CheckedFunctionId>{order.begin(), order.size()}, error);
     }
 
     bool add_relocation(const CheckedFunctionRelocation& relocation, std::string& error) {
@@ -299,24 +392,40 @@ public:
 // the later linked-table builder after type/function relocation succeeds.
 class CheckedLinkedProgram final {
     std::shared_ptr<const CheckedLinkedProgramMetadata> metadata_owner_;
-    std::unordered_map<CheckedFunctionId, std::uint32_t, CheckedFunctionIdHash> function_indices_;
-    std::unordered_map<std::uint32_t, CheckedFunctionId> index_identities_;
+    // Candidate generations retain these immutable identity indexes for the
+    // full generation lifetime. Keep both node storage and this owner itself
+    // inside the same budget as the metadata and executable tables.
+    std::shared_ptr<ComponentCandidateMemory> memory_owner_;
+    std::pmr::memory_resource* resource_ = std::pmr::get_default_resource();
+    std::pmr::unordered_map<CheckedFunctionId, std::uint32_t, CheckedFunctionIdHash> function_indices_;
+    std::pmr::unordered_map<std::uint32_t, CheckedFunctionId> index_identities_;
     bool frozen_ = false;
-    explicit CheckedLinkedProgram(std::shared_ptr<const CheckedLinkedProgramMetadata> metadata)
-        : metadata_owner_(std::move(metadata)) {}
+public:
+    explicit CheckedLinkedProgram(std::shared_ptr<const CheckedLinkedProgramMetadata> metadata,
+        std::shared_ptr<ComponentCandidateMemory> memory)
+        : metadata_owner_(std::move(metadata)), memory_owner_(std::move(memory)),
+          resource_(memory_owner_ ? static_cast<std::pmr::memory_resource*>(memory_owner_.get())
+                                  : std::pmr::get_default_resource()),
+          function_indices_(resource_), index_identities_(resource_) {}
 public:
     CheckedLinkedProgram(const CheckedLinkedProgram&) = delete;
     CheckedLinkedProgram& operator=(const CheckedLinkedProgram&) = delete;
     // Source checking and artifact decoding publish one immutable metadata
     // object. The runtime view owns only the generation's identity-to-slot map.
     static std::shared_ptr<CheckedLinkedProgram> from_metadata(
-        std::shared_ptr<const CheckedLinkedProgramMetadata> metadata, std::string& error) {
+        std::shared_ptr<const CheckedLinkedProgramMetadata> metadata, std::string& error,
+        std::shared_ptr<ComponentCandidateMemory> memory = {}) {
         error.clear();
         if (!metadata || metadata->packages().empty() || metadata->bodies().empty() ||
             metadata->body_order().size() != metadata->bodies().size()) {
             error = "linked package metadata is empty"; return {};
         }
-        return std::shared_ptr<CheckedLinkedProgram>(new CheckedLinkedProgram(std::move(metadata)));
+        if (!memory) memory = metadata->candidate_memory_owner();
+        if (memory)
+            return component_candidate_make_shared<CheckedLinkedProgram>(memory,
+                std::move(metadata), memory);
+        return std::shared_ptr<CheckedLinkedProgram>(
+            new CheckedLinkedProgram(std::move(metadata), {}));
     }
     bool bind_function_index(const CheckedFunctionId& id, std::uint32_t index,
         std::string& error) {

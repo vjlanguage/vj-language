@@ -215,6 +215,22 @@ inline std::shared_ptr<const CheckedTypedBody> materialize_checked_package_body(
     body->metadata_owner = metadata;
     body->owner = &definition.declaration->as.func;
     auto& entry = body->function_entry;
+    // The authenticated image already contains exact cardinalities. Reserve
+    // the immutable checked-body vectors before reconstruction so source-cold
+    // lowering does not repeatedly grow them while copying an admitted body.
+    // This is allocation-only: image order, identities, and all validation
+    // boundaries remain unchanged.
+    entry.formals.reserve(image->entry.formals.size());
+    body->expressions.reserve(image->expressions.size());
+    body->expression_structures.reserve(image->expressions.size());
+    body->expression_structure_indices.reserve(image->expressions.size());
+    body->statements.reserve(image->statements.size());
+    body->statement_structures.reserve(image->statements.size());
+    body->statement_structure_indices.reserve(image->statements.size());
+    body->patterns.reserve(image->patterns.size());
+    body->expression_order_indices.reserve(image->expression_order.size());
+    body->discovery_roots.reserve(image->discovery_roots.size() + image->hosts.size());
+    body->discovery_bindings.reserve(image->discovery_bindings.size());
     entry.owner = body->owner; entry.signature = admitted->signature();
     entry.root_statement_index = image->entry.statement.value;
     entry.is_async = image->entry.asynchronous; entry.is_variadic = image->entry.variadic;

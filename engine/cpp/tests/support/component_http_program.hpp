@@ -10,7 +10,7 @@ namespace vj::engine::cpp::test {
 inline CheckedTypeNode http_node(IRTypeKind kind, std::vector<std::uint32_t> children = {}) {
     CheckedTypeNode node;
     node.kind = kind;
-    node.children = std::move(children);
+    node.children.assign(children.begin(), children.end());
     return node;
 }
 

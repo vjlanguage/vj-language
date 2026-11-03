@@ -2,6 +2,7 @@
 #include "vj/database_resource.hpp"
 #include "vj/sqlite_worker_queue.hpp"
 #include "vj/runtime/startup_trace_impl.hpp"
+#include "vj/runtime/diagnostic_config.hpp"
 #include <map>
 
 namespace vj::engine::cpp {
@@ -28,6 +29,7 @@ public:
         SqliteError error;
         bool cancelled=false;
         Failure failure=Failure::None;
+        Clock::time_point profile_submitted{}, profile_acquired{}, profile_worker_started{}, profile_worker_finished{};
     };
 private:
     struct Wake{
@@ -69,6 +71,7 @@ private:
     std::vector<std::shared_ptr<DatabaseTransactionRetirement>> retirements_;
     std::uint64_t next_=1;
     std::size_t workers_,capacity_,budget_,bytes_=0,connections_;
+    std::uint32_t http_profile_samples_=0;
     SqliteStorageConfig storage_;
     const std::thread::id thread_=std::this_thread::get_id();
     bool stopped_=false,busy_=false;
@@ -168,6 +171,10 @@ private:
                 if(!job.budget_initialized){job.remaining=std::chrono::milliseconds(request.lease->busy_timeout_milliseconds());job.budget_initialized=true;}
                 request.busy_budget_exhausted=job.remaining.count()==0;
             }
+            if (vj::runtime::runtime_diagnostic_config().http_profile_set) {
+                request.profile = true;
+                request.profile_acquired = Clock::now();
+            }
             if(!queue_->submit(request,error)){
                 if(job.transaction && request.lease){job.transaction->lease=std::move(request.lease);job.transaction->in_flight=false;}
                 if(error.code==5)continue;fail(job,error.code,error.message);continue;
@@ -197,6 +204,28 @@ private:
         }
         completion.parked_read.reset();completion.deferred_write.reset();
         job.result.cancelled=job.cancelled;
+        job.result.profile_submitted=completion.profile_submitted;
+        job.result.profile_acquired=completion.profile_acquired;
+        job.result.profile_worker_started=completion.profile_worker_started;
+        job.result.profile_worker_finished=completion.profile_worker_finished;
+        // Keep per-operation diagnostics bounded. Aggregate phase data is
+        // written by the component cost profile; an unbounded stderr stream
+        // can backpressure the host loop and perturb HTTP lifecycle behavior.
+        if (job.operation == Operation::Query &&
+            completion.profile_worker_finished != Clock::time_point{} &&
+            vj::runtime::runtime_diagnostic_config().http_profile_set &&
+            http_profile_samples_ < 128) {
+            ++http_profile_samples_;
+            const auto ms = [](Clock::time_point start, Clock::time_point end) {
+                return start != Clock::time_point{} && end != Clock::time_point{}
+                    ? std::chrono::duration<double, std::milli>(end - start).count() : 0.0;
+            };
+            std::fprintf(stderr, "[VJ_HTTP_PROFILE] component_db_async owner=query queue_ms=%.3f acquire_ms=%.3f worker_ms=%.3f owner_after_ms=%.3f\n",
+                ms(completion.profile_submitted, completion.profile_worker_started),
+                ms(completion.profile_acquired, completion.profile_worker_started),
+                ms(completion.profile_worker_started, completion.profile_worker_finished),
+                ms(completion.profile_worker_finished, Clock::now()));
+        }
         if(job.cancelled){completion.lease.reset();job.cancelled_pool=std::move(completion.pool);if(job.cancelled_pool)job.cancelled_pool->begin_close(SqlitePool::OutcomeOwner::Registry);job.result.error={9,"native database operation cancelled"};job.result.failure=Failure::Cancelled;}
         else{
             job.result.error=std::move(completion.error);if(job.result.error.code)job.result.failure=Failure::Worker;
@@ -293,6 +322,10 @@ public:
             if(job.transaction)job.retirement=job.transaction->retirement;
             else if(job.database){job.retirement=std::make_shared<DatabaseTransactionRetirement>();retirements_.reserve(retirements_.size()+1);}
             job.waiting=SqliteWorkerQueue::Request{next_,job.operation,{},std::move(input.sql),std::move(input.parameters),{},bool(job.transaction),false,false,false,false,job.cancellation};
+            if (vj::runtime::runtime_diagnostic_config().http_profile_set) {
+                job.waiting->profile = true;
+                job.waiting->profile_submitted = Clock::now();
+            }
             if(job.operation==Operation::Open){const auto count=input.filename==":memory:"?1:connections_;job.waiting->open=SqliteWorkerQueue::OpenOptions{std::move(input.filename),count,storage_,cleanup_.get()};}
         }
         if(job.database){std::erase_if(databases_,[](const auto& d){return d.expired();});

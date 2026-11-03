@@ -109,6 +109,7 @@ private:
     std::uint32_t max_entries_;
     std::vector<Slot> slots_;
     std::vector<std::uint32_t> free_;
+    std::vector<std::uint8_t> collection_task_marked_;
     const std::thread::id thread_ = std::this_thread::get_id();
     bool busy_ = false;
     std::uint64_t allocation_debt_ = 0;
@@ -251,6 +252,11 @@ public:
         }
         const auto* entry = resolve(task, error);
         if (!entry) return false;
+        // A task published from the same checked shape already carries the
+        // exact completion-shape identity. Preserve the structural check for
+        // relocated or otherwise equivalent shapes, but avoid walking the
+        // graph for this common identity-equal case.
+        if (entry->shape == shape) return true;
         if (!shapes_->graph().structurally_equivalent(shape, entry->shape)) {
             error = "Task reference completion shape differs"; return false;
         }
@@ -288,6 +294,13 @@ public:
     std::optional<State> state(VjValue task, std::string& error) const {
         error.clear(); if (!enter(error)) return {}; const auto* entry = resolve(task, error);
         if (!entry) return {}; return entry->state;
+    }
+    // Close acknowledges a terminal Task; reachability alone owns reclamation.
+    // An empty result is an ownership error, distinct from a pending Task.
+    std::optional<bool> close(VjValue task, std::string& error) const {
+        const auto current = state(task, error);
+        if (!current) return {};
+        return *current != State::Pending;
     }
     template<class Reader>
     bool borrow_result(VjValue task, Reader&& reader, std::string& error) {

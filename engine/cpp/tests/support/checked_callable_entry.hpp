@@ -9,13 +9,16 @@ inline void checked_callable_entries_ignore_declaration_payloads() {
     using namespace vj::engine::cpp;
     const std::string synchronous =
         "enum Choice { Empty, Number(int) } "
+        "func makeValues() -> [int] { return [1, 2]; } "
         "func nullablePresent<T>(value: T?) -> bool { return value != null; } "
         "func withOptional<T>(value: T) -> bool { let optional: int? = 7; return nullablePresent<T>(value) && (optional ?? 0) == 7; } "
         "func selected(value: Choice) -> int { match value { Choice::Number(n) => { return n; } _ => { return 0; } } return 0; } "
         "func wrap<T>(value: T) -> T { let read: func() -> T = () => { return value; }; return read(); } "
         "func increment(value: int) -> int { let add: func(int) -> int = (delta: int) => value + delta; return add(1); } "
         "let globalSeed: int = 1; let globalRead: func() -> int = () => globalSeed; "
-        "func main() -> int { if !withOptional<string>(\"yes\") { return -5; } if wrap<string>(\"yes\") != \"yes\" { return -1; } "
+        "func main() -> int { let returnedValues: [int] = makeValues(); if returnedValues[0] != 1 { return -6; } "
+        "let makeValuesIndirect: func() -> [int] = makeValues; if makeValuesIndirect()[1] != 2 { return -7; } "
+        "if !withOptional<string>(\"yes\") { return -5; } if wrap<string>(\"yes\") != \"yes\" { return -1; } "
         "mut result: int = wrap<int>(20); result = result + increment(20); mut rangeSum: int = 0; for index in 0..2 { rangeSum = rangeSum + index; } "
         "if rangeSum != 1 { return -2; } mut arraySum: int = 0; for item in [1, 2] { arraySum = arraySum + item; } "
         "if arraySum != 3 { return -3; } if selected(Choice::Number(7)) != 7 { return -4; } return result + globalRead(); }";
@@ -167,7 +170,7 @@ inline void checked_callable_entries_ignore_declaration_payloads() {
                 structure.range_start = nullptr; structure.range_end = nullptr;
             }
             retired.expression_index.clear();
-            retired.expression_structure_index.clear();
+            retired.expression_order_index.clear();
             retired.function_entry.root = nullptr;
             for (auto& fact : retired.statements) { fact.source = nullptr; fact.parent = nullptr; }
             for (auto& structure : retired.statement_structures) {
@@ -291,7 +294,7 @@ inline void checked_callable_entries_ignore_declaration_payloads() {
         auto malformed = *sealed;
         for (auto& e : malformed.expressions) e.source = nullptr;
         for (auto& e : malformed.expression_structures) e.expression = nullptr;
-        malformed.expression_index.clear(); malformed.expression_structure_index.clear();
+        malformed.expression_index.clear(); malformed.expression_order_index.clear();
         const auto assignment = std::find_if(malformed.expression_structures.begin(), malformed.expression_structures.end(),
             [](const auto& e) { return e.kind == ASTExprType::EXPR_ASSIGNMENT; });
         VJ_TEST_REQUIRE(assignment != malformed.expression_structures.end() && !assignment->operand_expression_indices.empty());

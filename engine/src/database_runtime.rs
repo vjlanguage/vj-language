@@ -16,8 +16,19 @@ use crate::types::ExternalNominalType;
 pub(crate) type Pools = Arc<RwLock<HashMap<i64, SqlitePool>>>;
 pub(crate) type Transactions = Arc<Mutex<HashMap<i64, (i64, Transaction<'static, Sqlite>)>>>;
 
+// The Database capability is shared by concurrent HTTP handlers.  A pool
+// smaller than the runtime's logical connection/worker capacity turns normal
+// burst concurrency into host-level "no available connection" failures,
+// bypassing the API's response-policy boundary. Keep this bound aligned with
+// the native database handle capacity instead of hiding a smaller limit here.
+const DEFAULT_SQLITE_MAX_CONNECTIONS: u32 = 32;
+
 pub(crate) async fn open(pools: &Pools, token: i64, url: String) -> Result<HostValue, String> {
-    let max_connections = if url.contains(":memory:") { 1 } else { 8 };
+    let max_connections = if url.contains(":memory:") {
+        1
+    } else {
+        DEFAULT_SQLITE_MAX_CONNECTIONS
+    };
     let options = SqliteConnectOptions::from_str(&url)
         .map_err(|error| format!("invalid SQLite URL: {error}"))?
         .create_if_missing(true)

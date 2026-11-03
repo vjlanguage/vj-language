@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include "vj/utf8_scalars.hpp"
@@ -13,6 +14,15 @@ namespace vj::runtime {
 inline bool env_space(char c) { return c==' ' || c=='\t' || c=='\n' || c=='\r'; }
 inline bool env_key_start(char c) { return (c>='A' && c<='Z') || (c>='a' && c<='z') || c=='_'; }
 inline bool env_key_part(char c) { return env_key_start(c) || (c>='0' && c<='9'); }
+
+inline std::optional<std::string> require_environment_variable(std::string_view name,
+                                                               std::string& error) {
+    error.clear();
+    const std::string key(name);
+    if (const auto* value = std::getenv(key.c_str())) return std::string(value);
+    error = "required environment variable is not set: " + key;
+    return std::nullopt;
+}
 
 // Parse first, then install defaults on the startup thread. Never evaluate text.
 inline bool parse_env_file(std::string_view text,std::map<std::string,std::string>& values,std::string& error) {

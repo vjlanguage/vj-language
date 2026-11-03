@@ -247,6 +247,10 @@ bool native_net_server_reply_json_impl(int64_t server_id, int64_t conn_id, int64
 VjNativeString* native_net_get_header_impl(const VjNativeString* event_json,
                                            const VjNativeString* name);
 bool native_net_server_stop_impl(int64_t server_id);
+// Flush opt-in HTTP percentile diagnostics at the application shutdown
+// boundary, including signal-driven server teardown where no individual
+// listener stop callback is guaranteed to run.
+void native_net_http_profile_flush_impl();
 VjNativeString* native_net_last_error_impl(void);
 bool native_net_ws_send_impl(int64_t server_id, int64_t conn_id, const VjNativeString* data);
 bool native_net_serve_dir_impl(int64_t server_id, int64_t conn_id,

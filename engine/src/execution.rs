@@ -509,9 +509,13 @@ impl HostCallContext<'_> {
         self.tasks.release_external(task)
     }
 
-    /// Close a VJ task handle after its task has settled. Active tasks cannot
-    /// be closed through this capability; callers should cancel their owning
-    /// scope and await the resulting terminal state first.
+    /// Acknowledge a VJ task handle after its task has settled. Active tasks
+    /// cannot be closed through this capability; callers should cancel their
+    /// owning scope and await the resulting terminal state first. The handle
+    /// is deliberately not released here: task values are copyable aliases,
+    /// and an alias or an await continuation may still need the terminal
+    /// result. The unified runtime collector reclaims the task once no root
+    /// remains.
     pub fn close_terminal_task(&mut self, task: TaskId) -> bool {
         self.tasks.close_terminal(task)
     }
@@ -1652,12 +1656,11 @@ impl TaskArena {
         true
     }
 
-    fn close_terminal(&mut self, id: TaskId) -> bool {
-        let terminal = matches!(
+    fn close_terminal(&self, id: TaskId) -> bool {
+        matches!(
             self.get(id).map(|task| &task.state),
             Some(RuntimeTaskState::Fulfilled(_) | RuntimeTaskState::Failed(_))
-        );
-        terminal && self.release(id)
+        )
     }
 
     fn retain_external(&mut self, id: TaskId) -> Result<(), RuntimeError> {
@@ -6154,6 +6157,32 @@ mod tests {
             interpreter.release_task(host_owned).unwrap_err().kind,
             RuntimeErrorKind::TaskNotExternallyRooted
         );
+
+        let closed = interpreter.create_pending_task(result_type).unwrap();
+        assert!(
+            interpreter
+                .settle_task(closed, Ok(RuntimeValue::Integer(13)))
+                .unwrap()
+        );
+        let alias = closed;
+        assert!(interpreter.state.tasks.close_terminal(closed));
+        assert!(
+            interpreter.state.tasks.close_terminal(alias),
+            "close is idempotent for aliases"
+        );
+        assert_eq!(
+            interpreter.task_result(alias),
+            Some(Ok(RuntimeValue::Integer(13))),
+            "closing one alias must not destroy the terminal result"
+        );
+        interpreter
+            .state
+            .globals
+            .insert(declaration, RuntimeValue::Task(alias));
+        assert_eq!(interpreter.collect_unreachable_tasks().unwrap(), 0);
+        interpreter.state.globals.remove(&declaration);
+        assert_eq!(interpreter.collect_unreachable_tasks().unwrap(), 1);
+        assert_eq!(interpreter.task_result(alias), None);
     }
 
     #[test]

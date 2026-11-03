@@ -6,6 +6,9 @@
 #include "vj/type_metadata.hpp"
 #include "vj/ast.hpp"
 #include "vj/checked_compilation_graph.hpp"
+#include "vj/component_candidate_memory.hpp"
+#include "vj/component_candidate_allocator.hpp"
+#include <memory_resource>
 #include <unordered_set>
 
 #include <cstdint>
@@ -42,9 +45,11 @@ inline bool checked_type_paths_relocatable_equal(std::string_view left,
 // Owned execution-facing shape metadata. No parser or semantic pointers escape
 // capture(). Node identity is compilation-local, not a serialized artifact ID.
 struct CheckedTypeNode {
+    using String = std::pmr::string;
+    template<class T> using Vector = std::pmr::vector<T>;
     IRTypeKind kind = IR_TYPE_VOID;
-    std::string name;
-    std::string defining_module;
+    String name;
+    String defining_module;
     std::size_t declaration_offset = 0;
     bool has_declaration_offset = false;
     std::uint8_t metadata_kind = 0;
@@ -59,11 +64,15 @@ struct CheckedTypeNode {
     bool variadic = false;
     // Function edges: result followed by parameters. Record edges: field types.
     // Union edges: alternatives. Array/pointer/nullable: one child.
-    std::vector<std::uint32_t> children;
-    std::vector<std::string> field_names;
+    Vector<std::uint32_t> children;
+    Vector<String> field_names;
     bool is_variant = false;
-    std::vector<std::int64_t> variant_tags;
-    std::vector<std::uint32_t> nominal_arguments;
+    Vector<std::int64_t> variant_tags;
+    Vector<std::uint32_t> nominal_arguments;
+
+    explicit CheckedTypeNode(std::pmr::memory_resource* resource = std::pmr::get_default_resource())
+        : name(resource), defining_module(resource), children(resource), field_names(resource),
+          variant_tags(resource), nominal_arguments(resource) {}
 };
 
 // Admission-only borrowed source provenance, separate from owned graph metadata.
@@ -74,7 +83,35 @@ struct SourceNominalOrigin {
 };
 
 class CheckedTypeGraph final {
+    template<class T> using CandidateVector = std::vector<T, ComponentCandidateAllocator<T>>;
+    std::shared_ptr<ComponentCandidateMemory> memory_;
+    CandidateVector<std::uint32_t> representatives_;
+    CandidateVector<CheckedTypeNode> nodes_;
+    CandidateVector<std::uint32_t> roots_;
+
+    [[nodiscard]] std::pmr::memory_resource* resource() const noexcept {
+        return memory_ ? static_cast<std::pmr::memory_resource*>(memory_.get()) : std::pmr::get_default_resource();
+    }
+
 public:
+    CheckedTypeGraph() = default;
+    explicit CheckedTypeGraph(std::shared_ptr<ComponentCandidateMemory> memory)
+        : memory_(std::move(memory)),
+          representatives_(ComponentCandidateAllocator<std::uint32_t>{memory_}),
+          nodes_(ComponentCandidateAllocator<CheckedTypeNode>{memory_}),
+          roots_(ComponentCandidateAllocator<std::uint32_t>{memory_}) {}
+    CheckedTypeGraph(const CheckedTypeGraph& other) : CheckedTypeGraph(other.memory_) {
+        copy_contents_from(other);
+    }
+    CheckedTypeGraph& operator=(const CheckedTypeGraph& other) {
+        if (this == &other) return *this;
+        auto replacement = other.clone_into(memory_);
+        *this = std::move(replacement);
+        return *this;
+    }
+    CheckedTypeGraph(CheckedTypeGraph&&) noexcept = default;
+    CheckedTypeGraph& operator=(CheckedTypeGraph&&) noexcept = default;
+
     [[nodiscard]] static std::optional<CheckedTypeGraph> capture(
         std::span<const IRType* const> roots, std::string& error,
         std::unordered_map<const IRType*, std::uint32_t>* captured_ids = nullptr) {
@@ -98,7 +135,7 @@ public:
             ids.emplace(source, id);
             pending.push_back(source);
             parents.push_back(current_parent);
-            graph.nodes_.emplace_back();
+            graph.nodes_.emplace_back(graph.resource());
             return id;
         };
         for (const auto* root : roots) {
@@ -119,7 +156,7 @@ public:
                 (!source.is_checked_variant && (source.checked_variants || source.checked_variant_count))) {
                 error="checked enum metadata has an invalid owner"; return std::nullopt;
             }
-            CheckedTypeNode node;
+            CheckedTypeNode node{graph.resource()};
             node.kind = source.kind;
             if (source.name_length != 0 && !source.name) {
                 error = "checked type name has no storage";
@@ -131,7 +168,7 @@ public:
             node.has_declaration_offset = source.has_declaration_offset;
             node.metadata_kind = source.metadata_kind;
             node.visibility = source.metadata_visibility;
-            const auto edge = [&](const IRType* child, std::vector<std::uint32_t>& out) {
+            const auto edge = [&](const IRType* child, auto& out) {
                 const auto id = intern(child);
                 if (!id) {
                     error += " at parent kind " + std::to_string(source.kind);
@@ -141,8 +178,7 @@ public:
                 out.push_back(*id);
                 return true;
             };
-            const auto edges = [&](IRType* const* children, std::size_t count,
-                                   std::vector<std::uint32_t>& out) {
+            const auto edges = [&](IRType* const* children, std::size_t count, auto& out) {
                 if ((count != 0 && !children) ||
                     count > std::numeric_limits<std::uint32_t>::max()) {
                     error = "checked type graph contains an invalid child table";
@@ -263,6 +299,17 @@ public:
         std::unordered_map<Key, uint32_t, KeyHash, KeyEqual> ids;
         std::unordered_map<const Type*, uint32_t> source_ids;
         std::vector<Key> pending;
+        // Source lowering supplies the complete checked root set up front.
+        // Reserve the identity/index tables once so recursive graph discovery
+        // does not repeatedly rehash or grow while constructing the immutable
+        // generation-owned type graph. The reserve is an allocation policy
+        // only; graph identity, validation and recursive discovery are
+        // unchanged.
+        const auto root_capacity = roots.size() > SIZE_MAX - 16 ? roots.size() : roots.size() + 16;
+        ids.reserve(root_capacity);
+        source_ids.reserve(root_capacity);
+        pending.reserve(root_capacity);
+        origins.reserve(root_capacity);
         const auto intern_key = [&](Key key) -> std::optional<uint32_t> {
             const auto found = ids.find(key);
             if (found != ids.end()) return found->second;
@@ -270,7 +317,7 @@ public:
             const auto id = static_cast<uint32_t>(pending.size());
             ids.emplace(key, id);
             pending.push_back(key);
-            graph.nodes_.emplace_back();
+            graph.nodes_.emplace_back(graph.resource());
             origins.emplace_back();
             return id;
         };
@@ -323,7 +370,7 @@ public:
             const auto [source, nullable] = pending[cursor];
             // Synthetic payload records are already complete and have no source pointer.
             if (!source) continue;
-            CheckedTypeNode node;
+            CheckedTypeNode node{graph.resource()};
             if (nullable) {
                 node.kind = IR_TYPE_NULLABLE;
                 const auto inner = intern_key({source, false});
@@ -332,7 +379,7 @@ public:
                 graph.nodes_[cursor] = std::move(node);
                 continue;
             }
-            const auto edge = [&](const Type* type, std::vector<uint32_t>& output) {
+            const auto edge = [&](const Type* type, auto& output) {
                 const auto id = intern(type);
                 if (!id) return false;
                 output.push_back(*id);
@@ -449,7 +496,9 @@ public:
                                     CheckedTypeNode aggregate;
                                     aggregate.kind = IR_TYPE_STRUCT;
                                     aggregate.nominal_arguments = node.nominal_arguments;
-                                    aggregate.name = node.name + "::" + std::string(alternative.name, alternative.name_length);
+                                    aggregate.name.assign(node.name);
+                                    aggregate.name.append("::");
+                                    aggregate.name.append(alternative.name, alternative.name_length);
                                     aggregate.defining_module = node.defining_module;
                                     aggregate.declaration_offset = alternative.location.offset;
                                     aggregate.has_declaration_offset = true;
@@ -461,7 +510,10 @@ public:
                                                 error = "source enum payload field has no name"; return std::nullopt;
                                             }
                                             aggregate.field_names.emplace_back(declaration.name, declaration.name_length);
-                                        } else aggregate.field_names.push_back(std::to_string(field));
+                                        } else {
+                                            const auto field_name = std::to_string(field);
+                                            aggregate.field_names.emplace_back(field_name.data(), field_name.size());
+                                        }
                                     }
                                     if (pending.size() == UINT32_MAX) {
                                         error = "source type graph exceeds ABI limits"; return std::nullopt;
@@ -554,12 +606,33 @@ public:
         std::string& error) {
         error.clear();
         CheckedTypeGraph graph;
-        graph.nodes_ = std::move(nodes);
-        graph.roots_ = std::move(roots);
+        graph.nodes_.reserve(nodes.size());
+        for (auto& node : nodes) graph.nodes_.push_back(std::move(node));
+        graph.roots_.assign(roots.begin(), roots.end());
         if (!graph.finish_admission(error)) return std::nullopt;
         return graph;
     }
 
+    [[nodiscard]] CheckedTypeGraph clone_into(
+        const std::shared_ptr<ComponentCandidateMemory>& memory) const {
+        CheckedTypeGraph result{memory};
+        result.copy_contents_from(*this);
+        return result;
+    }
+
+private:
+    void copy_contents_from(const CheckedTypeGraph& source) {
+        nodes_.reserve(source.nodes_.size());
+        for (const auto& source_node : source.nodes_) {
+            CheckedTypeNode node{resource()};
+            node = source_node;
+            nodes_.push_back(std::move(node));
+        }
+        roots_.assign(source.roots_.begin(), source.roots_.end());
+        representatives_.assign(source.representatives_.begin(), source.representatives_.end());
+    }
+
+public:
     [[nodiscard]] std::span<const CheckedTypeNode> nodes() const noexcept { return nodes_; }
     [[nodiscard]] std::span<const std::uint32_t> roots() const noexcept { return roots_; }
 
@@ -720,7 +793,7 @@ private:
                         std::unordered_set<std::string> names;
                         std::unordered_set<std::int64_t> tags;
                         for (const auto& name : node.field_names)
-                            if (name.empty() || !names.insert(name).second)
+                            if (name.empty() || !names.emplace(name.data(), name.size()).second)
                                 return reject("owned field or alternative name is empty or duplicated");
                         for (const auto tag : node.variant_tags)
                             if (!tags.insert(tag).second) return reject("owned enum tag is duplicated");
@@ -832,7 +905,8 @@ private:
     void canonicalize() {
         using Label = std::tuple<IRTypeKind, std::uint8_t, std::uint8_t, std::size_t, bool, bool,
             std::size_t, std::size_t, bool, std::uint32_t, std::uint32_t,
-            std::string, std::string, std::size_t, bool, std::vector<std::string>, std::vector<std::int64_t>>;
+            CheckedTypeNode::String, CheckedTypeNode::String, std::size_t, bool,
+            CheckedTypeNode::Vector<CheckedTypeNode::String>, CheckedTypeNode::Vector<std::int64_t>>;
         std::map<Label, std::uint32_t> initial;
         std::vector<std::vector<std::uint32_t>> groups;
         std::vector<std::vector<std::pair<std::size_t, std::uint32_t>>> predecessors(nodes_.size());
@@ -849,10 +923,11 @@ private:
                 nominal && !source_nominal ? 0 : node.children.size(),
                 nominal && !source_nominal ? 0 : node.nominal_arguments.size(),
                 source_nominal, declaration, source_nominal ? node.nominal_alternative : UINT32_MAX,
-                nominal ? node.name : std::string{}, nominal ? node.defining_module : std::string{},
+                nominal ? node.name : CheckedTypeNode::String{},
+                nominal ? node.defining_module : CheckedTypeNode::String{},
                 nominal ? node.declaration_offset : 0, node.is_variant,
-                nominal ? node.field_names : std::vector<std::string>{},
-                nominal ? node.variant_tags : std::vector<std::int64_t>{}};
+                nominal ? node.field_names : CheckedTypeNode::Vector<CheckedTypeNode::String>{},
+                nominal ? node.variant_tags : CheckedTypeNode::Vector<std::int64_t>{}};
             const auto [entry, inserted] = initial.emplace(label, static_cast<std::uint32_t>(groups.size()));
             if (inserted) groups.emplace_back();
             const auto group = entry->second;
@@ -912,9 +987,6 @@ private:
         }
     }
 
-    std::vector<std::uint32_t> representatives_;
-    std::vector<CheckedTypeNode> nodes_;
-    std::vector<std::uint32_t> roots_;
 };
 
 } // namespace vj::engine::cpp

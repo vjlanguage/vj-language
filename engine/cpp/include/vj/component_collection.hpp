@@ -33,17 +33,25 @@ public:
         ComponentTaskStore::Busy task_guard(tasks ? tasks->busy_ : unused_task_guard);
         bool unused_environment_guard = false;
         ComponentEnvironmentStore::Busy environment_guard(environments ? environments->busy_ : unused_environment_guard);
-        std::vector<VjValue> pending;
+        auto& pending = heap.collection_pending_;
+        pending.clear();
         if (!materialize_root_sources(roots, pending, error)) return false;
         const bool trace_roots = vj::runtime::startup_trace_process_enabled();
         const auto trace_root_metric = [&](const char* name, std::size_t value) {
             if (trace_roots) vj::runtime::startup_trace_process_metric(name, value);
         };
         trace_root_metric("cpp.component-gc.roots.pending", pending.size());
-        std::vector<bool> heap_marked(heap.slots_.size());
-        std::vector<bool> task_marked(tasks ? tasks->slots_.size() : 0);
-        std::vector<bool> cell_marked(environments ? environments->cells_.size() : 0);
-        std::unordered_set<std::uint64_t> closure_marked;
+        auto& heap_marked = heap.collection_heap_marked_;
+        heap_marked.assign(heap.slots_.size(), 0);
+        std::vector<std::uint8_t> empty_task_marks;
+        auto& task_marked = tasks ? tasks->collection_task_marked_ : empty_task_marks;
+        task_marked.assign(tasks ? tasks->slots_.size() : 0, 0);
+        std::vector<std::uint8_t> empty_cell_marks;
+        auto& cell_marked = environments ? environments->collection_cell_marked_ : empty_cell_marks;
+        cell_marked.assign(environments ? environments->cells_.size() : 0, 0);
+        std::unordered_set<std::uint64_t> empty_closure_marks;
+        auto& closure_marked = environments ? environments->collection_closure_marked_ : empty_closure_marks;
+        closure_marked.clear();
         const auto append = [](void* context, std::span<const VjValue> values, std::string&) {
             auto& pending = *static_cast<std::vector<VjValue>*>(context);
             pending.insert(pending.end(), values.begin(), values.end()); return true;

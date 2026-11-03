@@ -11,7 +11,7 @@ void operator delete(void* p)noexcept{std::free(p);}
 void operator delete[](void* p)noexcept{std::free(p);}
 void operator delete(void* p,std::size_t)noexcept{std::free(p);}
 void operator delete[](void* p,std::size_t)noexcept{std::free(p);}
-static CheckedTypeNode node(IRTypeKind kind,std::vector<unsigned> children={}){CheckedTypeNode n;n.kind=kind;n.children=std::move(children);return n;}
+static CheckedTypeNode node(IRTypeKind kind,std::vector<unsigned> children={}){CheckedTypeNode n;n.kind=kind;n.children.assign(children.begin(), children.end());return n;}
 static std::shared_ptr<const CheckedComponentProgram> program(bool loop=false){
     std::string error;auto record=node(IR_TYPE_STRUCT,{8,0});record.field_names={"number","text"};auto graph=CheckedTypeGraph::admit_owned({node(IR_TYPE_STRING),node(IR_TYPE_VOID),node(IR_TYPE_TASK,{0}),node(IR_TYPE_TASK,{1}),node(IR_TYPE_FUNCTION,{1}),node(IR_TYPE_FUNCTION,{2,2}),node(IR_TYPE_FUNCTION,{3,3}),record,node(IR_TYPE_I64),node(IR_TYPE_TASK,{7}),node(IR_TYPE_FUNCTION,{9,9})},{4,5,6,10},error);assert(graph);
     const auto stringWord=*graph->identity(0),voidWord=*graph->identity(1),recordWord=*graph->identity(7);

@@ -10,29 +10,39 @@
 namespace vj::engine::cpp {
 // Compiler-owned backward dataflow over admitted SSA values and local slots.
 struct ComponentRootLiveness final {
+    template<class T> using CandidateVector = std::vector<T, ComponentCandidateAllocator<T>>;
+    template<class T> using CandidateDeque = std::deque<T, ComponentCandidateAllocator<T>>;
     struct Block {
         struct Incoming {
             unsigned predecessor;
             RootLiveSet roots;
         };
-        std::vector<RootLiveSet> before;
-        std::vector<Incoming> incoming;
+        CandidateVector<RootLiveSet> before;
+        CandidateVector<Incoming> incoming;
+        explicit Block(std::shared_ptr<ComponentCandidateMemory> memory = {})
+            : before(ComponentCandidateAllocator<RootLiveSet>{memory}),
+              incoming(ComponentCandidateAllocator<Incoming>{std::move(memory)}) {}
     };
-    std::vector<Block> blocks;
+    std::shared_ptr<ComponentCandidateMemory> memory_owner;
+    CandidateVector<Block> blocks;
     // Conservative-at-entry dependency sets for authenticated cleanup
     // regions.  Each set contains the values and local slots read by the
     // cleanup body reachable from that region's entry block.  Cleanup may
     // suspend and restore its ordinary cursor, so these dependencies remain
     // rooted for the whole joined unwind rather than only at one instruction.
-    std::vector<RootLiveSet> cleanup_entry;
+    CandidateVector<RootLiveSet> cleanup_entry;
     // Runtime maps pin the exact complete body used to compute these points.
     std::shared_ptr<const CheckedFunctionTables> body_owner;
     // All result bitsets borrow this stable arena. Keeping the arena with the
     // immutable analysis result removes one heap allocation per set while
     // preserving RootLiveSet's value-like public behavior.
-    std::shared_ptr<std::vector<std::uint64_t>> storage;
+    std::shared_ptr<CandidateVector<std::uint64_t>> storage;
+    explicit ComponentRootLiveness(std::shared_ptr<ComponentCandidateMemory> memory = {})
+        : memory_owner(memory), blocks(ComponentCandidateAllocator<Block>{memory}),
+          cleanup_entry(ComponentCandidateAllocator<RootLiveSet>{std::move(memory)}) {}
     static std::optional<ComponentRootLiveness> build(const CheckedFunctionTables& body,
-        std::span<const VjCppScalarCfgCapture> captures,std::string& error){
+        std::span<const VjCppScalarCfgCapture> captures,std::string& error,
+        std::shared_ptr<ComponentCandidateMemory> memory = {}){
         if(body.descriptor.entry_block==VJ_CPP_LAZY_FUNCTION_ENTRY || body.blocks.empty()){
             error="component root map requires a complete checked body";return {};
         }
@@ -45,12 +55,14 @@ struct ComponentRootLiveness final {
         };
         const std::size_t word_width=width / 64 + (width % 64 != 0);
         const std::size_t local_set_count = count * 4 + 4;
-        std::vector<std::uint64_t> local_storage(word_width * local_set_count);
+        CandidateVector<std::uint64_t> local_storage(
+            ComponentCandidateAllocator<std::uint64_t>{memory});
+        local_storage.resize(word_width * local_set_count);
         const auto local_slot=[&](std::size_t slot){
             return std::span<std::uint64_t>(local_storage).subspan(slot * word_width, word_width);
         };
         auto topology = CheckedCfgTopology::build(
-            std::span<const VjCppScalarCfgBlock>(body.blocks), body.descriptor.entry_block, error);
+            std::span<const VjCppScalarCfgBlock>(body.blocks), body.descriptor.entry_block, error, memory);
         if (!topology) return {};
         const auto visit_facts=[&](const VjCppScalarCfgInstruction& op,auto&& use,auto&& define){
             const auto value=[&](unsigned id){if(id<values)use(id);};
@@ -61,7 +73,7 @@ struct ComponentRootLiveness final {
             case VJ_CPP_OPCODE_ADD_FLOAT:case VJ_CPP_OPCODE_SUBTRACT_FLOAT:case VJ_CPP_OPCODE_MULTIPLY_FLOAT:
             case VJ_CPP_OPCODE_DIVIDE_FLOAT:case VJ_CPP_OPCODE_LESS_THAN_FLOAT:case VJ_CPP_OPCODE_EQUAL_FLOAT:
                 value(op.left);value(op.right);break;
-            case VJ_CPP_OPCODE_NEGATE_INT:case VJ_CPP_OPCODE_NEGATE_FLOAT:case VJ_CPP_OPCODE_NOT_BOOL:case VJ_CPP_OPCODE_INT_TO_FLOAT:case VJ_CPP_OPCODE_STORE_GLOBAL:value(op.left);break;
+            case VJ_CPP_OPCODE_NEGATE_INT:case VJ_CPP_OPCODE_NEGATE_FLOAT:case VJ_CPP_OPCODE_NOT_BOOL:case VJ_CPP_OPCODE_INT_TO_FLOAT:case VJ_CPP_OPCODE_STORE_GLOBAL:case VJ_CPP_OPCODE_TASK_CLOSE:value(op.left);break;
             case VJ_CPP_OPCODE_LOAD_LOCAL:local(op.local_slot);break;
             case VJ_CPP_OPCODE_STORE_LOCAL:value(op.left);if(op.local_slot<locals)define(static_cast<unsigned>(std::size_t(values)+op.local_slot));break;
             case VJ_CPP_OPCODE_CALL_DIRECT:case VJ_CPP_OPCODE_CALL_INDIRECT:value(op.left);[[fallthrough]];
@@ -86,13 +98,16 @@ struct ComponentRootLiveness final {
             if((term.kind==VJ_CPP_TERMINATOR_RETURN || term.kind==VJ_CPP_TERMINATOR_FAILURE || term.kind==VJ_CPP_TERMINATOR_SUSPEND ||
                 term.kind==VJ_CPP_TERMINATOR_CONDITIONAL_BRANCH) && term.value<values)use(term.value);
         };
-        std::vector<RootLiveSet> uses,defs,in,out;
+        CandidateVector<RootLiveSet> uses{ComponentCandidateAllocator<RootLiveSet>{memory}},
+            defs{ComponentCandidateAllocator<RootLiveSet>{memory}},
+            in{ComponentCandidateAllocator<RootLiveSet>{memory}},
+            out{ComponentCandidateAllocator<RootLiveSet>{memory}};
         uses.reserve(count); defs.reserve(count); in.reserve(count); out.reserve(count);
         for (std::size_t b = 0; b < count; ++b) {
-            uses.emplace_back(width, local_slot(b));
-            defs.emplace_back(width, local_slot(count + b));
-            in.emplace_back(width, local_slot(count * 2 + b));
-            out.emplace_back(width, local_slot(count * 3 + b));
+            uses.emplace_back(width, local_slot(b), memory);
+            defs.emplace_back(width, local_slot(count + b), memory);
+            in.emplace_back(width, local_slot(count * 2 + b), memory);
+            out.emplace_back(width, local_slot(count * 3 + b), memory);
         }
         for(std::size_t b=0;b<count;++b){
             const auto& block=body.blocks[b];
@@ -124,8 +139,9 @@ struct ComponentRootLiveness final {
             for (const auto target : topology->successors(body.blocks[b].id))
                 if (target != CheckedCfgTopology::absent) visit(target);
         };
-        std::deque<std::size_t> work;
-        std::vector<std::uint8_t> queued(count, 0);
+        CandidateDeque<std::size_t> work{ComponentCandidateAllocator<std::size_t>{memory}};
+        CandidateVector<std::uint8_t> queued(count, 0,
+            ComponentCandidateAllocator<std::uint8_t>{memory});
         for (std::size_t b = 0; b < count; ++b) {
             work.push_back(b);
             queued[b] = 1;
@@ -134,13 +150,13 @@ struct ComponentRootLiveness final {
             const auto b = work.front();
             work.pop_front();
             queued[b] = 0;
-            RootLiveSet next(width,local_slot(count * 4));
+            RootLiveSet next(width,local_slot(count * 4), memory);
             successors(b, [&](unsigned target){
-                RootLiveSet edge_live(width,local_slot(count * 4 + 1));
+                RootLiveSet edge_live(width,local_slot(count * 4 + 1), memory);
                 edge(b,target,edge_live);
                 next.merge(edge_live);
             });
-            RootLiveSet input(width,local_slot(count * 4 + 2));
+            RootLiveSet input(width,local_slot(count * 4 + 2), memory);
             input.transfer(uses[b],next,defs[b]);
             if(input==in[b] && next==out[b]) continue;
             in[b].assign_from(input);
@@ -153,12 +169,15 @@ struct ComponentRootLiveness final {
                 }
             }
         }
-        ComponentRootLiveness result;
-        result.blocks.resize(count);
+        ComponentRootLiveness result(memory);
+        result.blocks.reserve(count);
+        for (std::size_t block = 0; block < count; ++block)
+            result.blocks.emplace_back(memory);
         // Packed artifacts intentionally omit redundant cleanup-region rows;
         // reconstruct the same authenticated rows from their checked
         // REGISTER_CLEANUP instructions before deriving root liveness.
-        std::vector<VjCppScalarCfgCleanupRegion> derived_cleanup_regions;
+        CandidateVector<VjCppScalarCfgCleanupRegion> derived_cleanup_regions{
+            ComponentCandidateAllocator<VjCppScalarCfgCleanupRegion>{memory}};
         if (body.cleanup_regions.empty()) {
             std::size_t required = 0;
             for (const auto& block : body.blocks) {
@@ -181,12 +200,13 @@ struct ComponentRootLiveness final {
                 }
             }
         }
-        const auto& cleanup_regions = body.cleanup_regions.empty()
-            ? derived_cleanup_regions : body.cleanup_regions;
+        const std::span<const VjCppScalarCfgCleanupRegion> cleanup_regions = body.cleanup_regions.empty()
+            ? std::span<const VjCppScalarCfgCleanupRegion>{derived_cleanup_regions}
+            : std::span<const VjCppScalarCfgCleanupRegion>{body.cleanup_regions};
         result.cleanup_entry.reserve(cleanup_regions.size());
         for (std::size_t region_index = 0; region_index < cleanup_regions.size(); ++region_index) {
             const auto& region = cleanup_regions[region_index];
-            RootLiveSet cleanup(width);
+            RootLiveSet cleanup(width, 0, memory);
             if (region.site_identity == UINT32_MAX) {
                 result.cleanup_entry.push_back(std::move(cleanup));
                 continue;
@@ -204,8 +224,11 @@ struct ComponentRootLiveness final {
                 error = "component cleanup root map body block is outside the admitted CFG";
                 return {};
             }
-            std::deque<std::size_t> cleanup_work{entry};
-            std::vector<std::uint8_t> cleanup_seen(count, 0);
+            CandidateDeque<std::size_t> cleanup_work{
+                ComponentCandidateAllocator<std::size_t>{memory}};
+            cleanup_work.push_back(entry);
+            CandidateVector<std::uint8_t> cleanup_seen(count, 0,
+                ComponentCandidateAllocator<std::uint8_t>{memory});
             cleanup_seen[entry] = 1;
             while (!cleanup_work.empty()) {
                 const auto block_index = cleanup_work.front();
@@ -229,7 +252,10 @@ struct ComponentRootLiveness final {
             }
             result.cleanup_entry.push_back(std::move(cleanup));
         }
-        std::vector<std::size_t> before_offsets(count), incoming_offsets(count);
+        CandidateVector<std::size_t> before_offsets(count, 0,
+            ComponentCandidateAllocator<std::size_t>{memory});
+        CandidateVector<std::size_t> incoming_offsets(count, 0,
+            ComponentCandidateAllocator<std::size_t>{memory});
         std::size_t result_set_count = 0;
         for (std::size_t b = 0; b < count; ++b) {
             before_offsets[b] = result_set_count;
@@ -239,7 +265,9 @@ struct ComponentRootLiveness final {
             incoming_offsets[b] = result_set_count;
             successors(b, [&](unsigned){ ++result_set_count; });
         }
-        result.storage = std::make_shared<std::vector<std::uint64_t>>(result_set_count * word_width);
+        result.storage = component_candidate_make_shared<CandidateVector<std::uint64_t>>(
+            memory, ComponentCandidateAllocator<std::uint64_t>{memory});
+        result.storage->resize(result_set_count * word_width);
         const auto result_slot=[&](std::size_t index){
             return std::span<std::uint64_t>(*result.storage).subspan(index * word_width, word_width);
         };
@@ -248,7 +276,7 @@ struct ComponentRootLiveness final {
             points.reserve(std::size_t(block.instruction_count)+1);
             for (std::size_t point = 0; point <= block.instruction_count; ++point)
                 points.emplace_back(width, result_slot(before_offsets[b] + point));
-            RootLiveSet live(width,local_slot(count * 4 + 3));
+            RootLiveSet live(width,local_slot(count * 4 + 3), memory);
             live.assign_from(out[b]);
             terminal(block.terminator,[&](unsigned slot){if(tracked(slot))live[slot]=true;});
             points.back().assign_from(live);
@@ -260,7 +288,7 @@ struct ComponentRootLiveness final {
             }
             std::size_t incoming_index = incoming_offsets[b];
             successors(b,[&](unsigned target){
-                RootLiveSet edge_live(width,result_slot(incoming_index++));
+                RootLiveSet edge_live(width,result_slot(incoming_index++), memory);
                 edge(b,target,edge_live);
                 result.blocks[topology->position(target)].incoming.push_back({block.id,std::move(edge_live)});
             });

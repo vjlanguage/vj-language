@@ -6,6 +6,7 @@
 #include "vj/http_transport.hpp"
 #include "vj/process_shutdown.hpp"
 #include "vj/runtime/startup_trace_impl.hpp"
+#include "vj/runtime/diagnostic_config.hpp"
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
@@ -33,7 +34,7 @@ private:
         std::uint64_t transport_id=0;
         ComponentJobScheduler::Id scheduler_id;
         VjValue task{};
-        std::unique_ptr<ComponentOwnedValue> input_value;
+        std::shared_ptr<ComponentOwnedValue> input_value;
         unsigned response_word=0;
         std::string method, path, request_id;
         bool scheduler_pending=false;
@@ -62,7 +63,7 @@ private:
     // record can be published. Keep that producer value in an explicit root
     // slot for the whole admission window; the ordinary request list owns it
     // only after submit_callable has returned successfully.
-    std::vector<std::unique_ptr<ComponentOwnedValue>> pending_inputs_;
+    std::vector<std::shared_ptr<ComponentOwnedValue>> pending_inputs_;
     std::vector<VjValue> collection_roots_;
     RootSource collection_root_source_{};
     std::optional<ComponentJobScheduler::Id> source_id_;
@@ -75,6 +76,7 @@ private:
     State state_=State::New;
     bool pumping_=false,watched_=false,source_finished_=false,source_cancelled_=false,output_drained_=false,loop_work_=false;
     bool access_log_enabled_=false;
+    std::uint32_t http_profile_samples_=0;
     std::function<void()> request_admitted_hook_;
     // Keep tier promotion behind a real warm-up boundary.  A listener-ready
     // process must not compile optional code merely because the first probe
@@ -172,7 +174,7 @@ private:
         if(loop_work_){loop_.release_work();loop_work_=false;}
     }
 
-    bool complete_http(ComponentJobScheduler::Id,std::uint32_t function,
+    bool complete_http(ComponentJobScheduler::Id id,std::uint32_t function,
         const VjCppScalarCfgInstruction& op,const CheckedFunctionTables& body,
         ComponentValueAccess& frame,std::string& error){
         vj::runtime::startup_trace_process_event("cpp.http.effect.enter", 0.0);
@@ -189,12 +191,29 @@ private:
         if(type.kind!=IR_TYPE_FUNCTION || type.children.size()!=3 || op.result==UINT32_MAX){
             error="HTTP service signature is not its admitted Task/config/handler shape";return false;
         }
-        const auto expected_body=runtime_.program()->executable_body(function);
-        if(function>=runtime_.program()->functions().size() || !expected_body || &body!=expected_body.get()){
+        const auto plan=runtime_.scheduler().plan_for_turn(id,error);
+        if(function>=runtime_.program()->functions().size() || !plan || plan->body_owner.get()!=&body ||
+            !plan->frame || frame.layout().get()!=plan->frame.get()){
             error="HTTP service body has a foreign checked owner";return false;
         }
-        const auto config_id=body.call_arguments[op.first_call_argument].value;
-        const auto handler_id=body.call_arguments[op.first_call_argument+1].value;
+        const auto base=reinterpret_cast<std::uintptr_t>(body.instructions.data());
+        const auto address=reinterpret_cast<std::uintptr_t>(&op);
+        if(address<base || (address-base)%sizeof(VjCppScalarCfgInstruction)!=0){
+            error="HTTP service effect is outside its pinned body";return false;
+        }
+        const auto instruction_index=static_cast<std::size_t>((address-base)/sizeof(VjCppScalarCfgInstruction));
+        if (instruction_index>=body.instructions.size() || &body.instructions[instruction_index]!=&op ||
+            instruction_index >= plan->operations.size()) {
+            error = "HTTP service effect has no canonical operation owner";
+            return false;
+        }
+        const auto& operation = plan->operations[instruction_index];
+        if (operation.operands().size() != 2) {
+            error = "HTTP service effect lacks its canonical config and handler operands";
+            return false;
+        }
+        const auto config_id=operation.operands()[0].value;
+        const auto handler_id=operation.operands()[1].value;
         const auto config_word=values_->config_word();
         const auto handler_word=*graph.identity(type.children[2]);
         const auto task_word=*graph.identity(type.children[0]);
@@ -203,7 +222,7 @@ private:
             error="HTTP service config shape differs from the canonical HttpServerConfig contract";
             return false;
         }
-        const auto result_word=graph.identity(runtime_.program()->functions()[function].executable->frame->ranges().values[op.result].shape);
+        const auto result_word=graph.identity(plan->frame->ranges().values[op.result].shape);
         if(!result_word || !task_word || *result_word > graph.nodes().size() || task_word > graph.nodes().size() ||
             !graph.structurally_equivalent(*result_word - 1, task_word - 1)){
             error="HTTP service result differs from its admitted Task shape";return false;}
@@ -254,20 +273,17 @@ private:
                 if(error.empty())error="request value construction failed";else error="request value: "+error;
                 fail(error);return;
             }
-            auto retained=input->seal(error);
-            if(!retained){
+            auto sealed=input->seal(error);
+            if(!sealed){
                 if(error.empty())error="request value sealing failed";
                 fail(error);return;
             }
+            std::shared_ptr<ComponentOwnedValue> retained(std::move(sealed));
             pending_inputs_.push_back(std::move(retained));
             std::optional<ComponentJobScheduler::RootSubmission> submission;
-            const bool copied=pending_inputs_.back()->borrow([&](auto words,std::string& detail){
-                const std::span<const std::uint64_t> argument(words.data(),words.size());
-                const std::array arguments{argument};
-                submission=runtime_.scheduler().submit_callable(*handler_plan_,arguments,detail,runtime_.tiers(),runtime_.operations());
-                return bool(submission);
-            },error);
-            if(!copied || !submission){
+            submission=runtime_.scheduler().submit_callable(*handler_plan_,pending_inputs_.back(),
+                values_->request_word(),error,runtime_.tiers(),runtime_.operations());
+            if(!submission){
                 pending_inputs_.pop_back();
                 if(error.empty())error="handler submission failed";else error="handler submission: "+error;
                 fail(error);return;
@@ -306,6 +322,7 @@ private:
             Request pending{id,submission->id,submission->task,std::move(admitted_input),response_word_,
                 request.method,request.path,std::move(request_id),true,false,false,submission->synchronous_result,{} };
             requests_.push_back(std::move(pending));
+            runtime_.scheduler().bind_http_request_diagnostic(submission->id,id);
             // Publish the task handle at the exact ownership transition from
             // admission staging to the request table. GC stress may collect
             // during the same re-entrant loop turn; waiting for drain() to
@@ -355,6 +372,7 @@ private:
         // cannot be cancelled twice.
         if(found->cancellation_started)return;
         found->cancellation_started=true;
+        runtime_.scheduler().capture_http_abort_diagnostic(found->scheduler_id,id);
         std::string error;
         if(found->scheduler_pending && !runtime_.scheduler().cancel(found->scheduler_id,error)){fail(error);return;}
         if(found->task_notification && !found->task_notification->cancel(error)){fail(error);return;}
@@ -398,11 +416,24 @@ private:
         if(*state!=ComponentTaskStore::State::Fulfilled){error="HTTP handler Task was not fulfilled";return false;}
         auto response=ValueConstruction::create(runtime_.program()->shapes(),runtime_.roots(),request.response_word,error);
         if(!response || !runtime_.tasks()->borrow_result(request.task,[&](auto words,std::string& detail){return response->write({},words,detail);},error))return false;
+        const auto profile_start = std::chrono::steady_clock::now();
         auto output=values_->read_response(*response,error);
         if(!output)return false;
+        const auto profile_read_end = std::chrono::steady_clock::now();
         const auto status = output->status;
         const auto transport_id=request.transport_id;
         if(!transport_->respond(transport_id,std::move(*output),error))return false;
+        const auto profile_end = std::chrono::steady_clock::now();
+        // Per-request stderr is a bounded diagnostic sample only. The full
+        // phase distribution is persisted by the component cost profile; an
+        // unbounded line stream must never be allowed to perturb the HTTP
+        // scheduler or its shutdown/drain protocol under load.
+        if (vj::runtime::runtime_diagnostic_config().http_profile_set && http_profile_samples_ < 64) {
+            ++http_profile_samples_;
+            const auto ms=[](auto start,auto end){return std::chrono::duration<double,std::milli>(end-start).count();};
+            std::fprintf(stderr,"[VJ_HTTP_PROFILE] component_http_phase read_response_ms=%.3f respond_ms=%.3f\n",
+                ms(profile_start,profile_read_end),ms(profile_read_end,profile_end));
+        }
         if(access_log_enabled_){
             std::fprintf(stdout, "%s %s %u req=%s\n", log_field(request.method).c_str(),
                          log_field(request.path).c_str(), status, log_field(request.request_id).c_str());
@@ -444,6 +475,8 @@ private:
         const auto found=std::find_if(requests_.begin(),requests_.end(),[&](const auto& request){return request.scheduler_pending && same(request.scheduler_id,id);});
         if(found==requests_.end())return;
         const auto index=static_cast<std::size_t>(found-requests_.begin());
+        if(vj::runtime::startup_trace_process_enabled())
+            vj::runtime::startup_trace_process_metric("cpp.http.scheduler.terminal",found->transport_id);
         requests_[index].scheduler_pending=false;
         if(failure!=ComponentTaskStore::FailureKind::None){
             std::string response_error;
@@ -509,7 +542,11 @@ private:
         refresh_collection_roots();
         std::optional<ComponentJobPump::Turn> turn;
         try {
-            turn=pump_.pump(ComponentJobRuntime::product_quantum,error);
+            // drain() has already published native completions immediately
+            // before external notifications are consumed. Repeating the same
+            // host scan inside this pump turn only adds scheduler latency;
+            // later turns still use the default drain boundary.
+            turn=pump_.pump(ComponentJobRuntime::product_quantum,error,true);
         } catch(const std::exception& exception) {
             error=std::string("component HTTP pump threw: ")+exception.what();
             return false;
@@ -635,13 +672,12 @@ public:
     unsigned port()const noexcept{return transport_?transport_->port():0;}
     bool start(std::uint32_t entry,std::string& error){
         if(!owner(error) || state_!=State::New){if(error.empty())error="HTTP job coordinator requires a new owner";return false;}
-        if (!runtime_.program()->ensure_function_plan(entry,error)) return false;
-        if(entry>=runtime_.program()->functions().size() || !runtime_.program()->functions()[entry].executable->target ||
-            !runtime_.program()->functions()[entry].executable->target->asynchronous()){
+        const auto plan=runtime_.program()->function_plan(entry,error);
+        if(!plan || !plan->target || !plan->target->asynchronous()){
             error="HTTP product entry requires an admitted asynchronous function";return false;
         }
         const auto& graph=runtime_.program()->shapes()->graph();
-        const auto entry_shape=runtime_.program()->functions()[entry].executable->target->result_shape();
+        const auto entry_shape=plan->target->result_shape();
         const auto entry_word=*graph.identity(entry_shape);
         if(entry_word==0 || entry_word>graph.nodes().size()){
             error="HTTP source entry has an invalid result shape";return false;

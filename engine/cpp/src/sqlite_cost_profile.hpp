@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <string_view>
 #include "sqlite3.h"
 #if !defined(_WIN32)
 #include <fcntl.h>
@@ -66,7 +67,7 @@ public:
         if (!enabled()) return;
 #if !defined(_WIN32)
         constexpr std::array names{"prepare", "bind", "step", "decode", "finalize", "query", "execute", "reset", "close"};
-        char record[1536];
+        char record[16384];
         int length = std::snprintf(record, sizeof(record),
             "{\"schema\":2,\"event\":\"connection_complete\",\"pid\":%ld,\"epoch\":%llu,\"phases\":{",
             static_cast<long>(::getpid()), static_cast<unsigned long long>(epoch_));
@@ -82,12 +83,32 @@ public:
             used += static_cast<std::size_t>(length);
         }
         length = std::snprintf(record + used, sizeof(record) - used,
-            "},\"statementWork\":{\"runs\":%llu,\"reprepares\":%llu,\"fullScanSteps\":%llu,\"sorts\":%llu,\"vmSteps\":%llu}}\n",
+            "},\"statementWork\":{\"runs\":%llu,\"reprepares\":%llu,\"fullScanSteps\":%llu,\"sorts\":%llu,\"vmSteps\":%llu},\"statementShapes\":[",
             static_cast<unsigned long long>(work_[0]), static_cast<unsigned long long>(work_[1]),
             static_cast<unsigned long long>(work_[2]), static_cast<unsigned long long>(work_[3]),
             static_cast<unsigned long long>(work_[4]));
         if (length < 0 || static_cast<std::size_t>(length) >= sizeof(record) - used)
             invalid("statement work record is too large");
+        used += static_cast<std::size_t>(length);
+        for (std::size_t i = 0; i < shape_count_; ++i) {
+            const auto& shape = shapes_[i];
+            length = std::snprintf(record + used, sizeof(record) - used,
+                "%s{\"hash\":%llu,\"runs\":%llu,\"reprepares\":%llu,\"fullScanSteps\":%llu,\"sorts\":%llu,\"vmSteps\":%llu}",
+                i ? "," : "", static_cast<unsigned long long>(shape.hash),
+                static_cast<unsigned long long>(shape.work[0]),
+                static_cast<unsigned long long>(shape.work[1]),
+                static_cast<unsigned long long>(shape.work[2]),
+                static_cast<unsigned long long>(shape.work[3]),
+                static_cast<unsigned long long>(shape.work[4]));
+            if (length < 0 || static_cast<std::size_t>(length) >= sizeof(record) - used)
+                invalid("statement shape record is too large");
+            used += static_cast<std::size_t>(length);
+        }
+        length = std::snprintf(record + used, sizeof(record) - used,
+            "],\"statementShapesDropped\":%llu}\n",
+            static_cast<unsigned long long>(shapes_dropped_));
+        if (length < 0 || static_cast<std::size_t>(length) >= sizeof(record) - used)
+            invalid("statement shape trailer is too large");
         used += static_cast<std::size_t>(length);
         write_record(record, used);
         if (::close(descriptor_) != 0) invalid("profile close failed");
@@ -100,14 +121,47 @@ public:
         if (!enabled() || !statement) return;
         constexpr std::array counters{SQLITE_STMTSTATUS_RUN, SQLITE_STMTSTATUS_REPREPARE,
             SQLITE_STMTSTATUS_FULLSCAN_STEP, SQLITE_STMTSTATUS_SORT, SQLITE_STMTSTATUS_VM_STEP};
+        std::array<std::uint64_t, counters.size()> observed{};
         for (std::size_t i=0; i<counters.size(); ++i) {
             const int value=sqlite3_stmt_status(statement,counters[i],1);
             if (value<0 || static_cast<std::uint64_t>(value)>std::numeric_limits<std::uint64_t>::max()-work_[i])
                 invalid("statement work counter overflow");
-            work_[i]+=static_cast<std::uint64_t>(value);
+            observed[i] = static_cast<std::uint64_t>(value);
+            work_[i] += observed[i];
+        }
+        const auto* sql = sqlite3_sql(statement);
+        const auto hash = sql_shape_hash(sql ? std::string_view(sql) : std::string_view{});
+        std::size_t slot = shape_count_;
+        for (std::size_t i = 0; i < shape_count_; ++i)
+            if (shapes_[i].hash == hash) { slot = i; break; }
+        if (slot == shape_count_) {
+            if (shape_count_ == shapes_.size()) {
+                if (shapes_dropped_ == std::numeric_limits<std::uint64_t>::max())
+                    invalid("statement shape drop counter overflow");
+                ++shapes_dropped_;
+                return;
+            }
+            shapes_[shape_count_].hash = hash;
+            ++shape_count_;
+        }
+        for (std::size_t i = 0; i < counters.size(); ++i) {
+            if (observed[i] > std::numeric_limits<std::uint64_t>::max() - shapes_[slot].work[i])
+                invalid("statement shape counter overflow");
+            shapes_[slot].work[i] += observed[i];
         }
     }
 private:
+    struct StatementShape {
+        std::uint64_t hash = 0;
+        std::array<std::uint64_t, 5> work{};
+    };
+    static constexpr std::size_t max_statement_shapes = 64;
+    static std::uint64_t sql_shape_hash(std::string_view sql) noexcept {
+        // Bounded diagnostic identity only; SQL text is never emitted.
+        std::uint64_t hash = 1469598103934665603ULL;
+        for (const unsigned char byte : sql) { hash ^= byte; hash *= 1099511628211ULL; }
+        return hash;
+    }
 #if !defined(_WIN32)
     void write_record(const char* data, std::size_t size) noexcept {
         const auto written = ::write(descriptor_, data, size);
@@ -144,6 +198,9 @@ private:
     std::array<std::uint64_t, static_cast<std::size_t>(Phase::Count)> calls_{};
     std::array<std::uint64_t, static_cast<std::size_t>(Phase::Count)> cpu_{};
     std::array<std::uint64_t,5> work_{};
+    std::array<StatementShape, max_statement_shapes> shapes_{};
+    std::size_t shape_count_ = 0;
+    std::uint64_t shapes_dropped_ = 0;
 };
 
 } // namespace vj::engine::cpp

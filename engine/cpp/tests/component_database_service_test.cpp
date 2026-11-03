@@ -17,7 +17,7 @@ void operator delete(void* p,std::size_t) noexcept{std::free(p);}
 void operator delete[](void* p,std::size_t) noexcept{std::free(p);}
 using namespace vj::engine::cpp;
 using Service=ComponentDatabaseService;using I=VJCompilerHostIdentity;using T=VJCompilerHostType;
-static CheckedTypeNode node(IRTypeKind kind,std::vector<unsigned> children={}){CheckedTypeNode n;n.kind=kind;n.children=std::move(children);return n;}
+static CheckedTypeNode node(IRTypeKind kind,std::vector<unsigned> children={}){CheckedTypeNode n;n.kind=kind;n.children.assign(children.begin(), children.end());return n;}
 struct Domain{
     std::shared_ptr<ComponentHeap> heap;
     std::shared_ptr<ComponentTaskStore> tasks;

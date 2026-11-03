@@ -290,9 +290,14 @@ private:
             const auto* to = range(transfer.destination, error);
             const auto* from = source.range(transfer.source, error);
             if (!to || !from) return false;
-            if (to->shape != from->shape || !source.initialized_[transfer.source] ||
-                destinations_[transfer.destination]) {
-                error = "component transfer shape, initialization or destination is invalid"; return false;
+            if (to->shape != from->shape) {
+                error = "component transfer source and destination shapes differ"; return false;
+            }
+            if (!source.initialized_[transfer.source]) {
+                error = "component transfer reads an uninitialized source value"; return false;
+            }
+            if (destinations_[transfer.destination]) {
+                error = "component transfer writes a destination more than once"; return false;
             }
             const auto count = owner_->layouts()[to->shape].words;
             if(count>staging_.size()-cursor){error="component transfer exceeds staging capacity";return false;}

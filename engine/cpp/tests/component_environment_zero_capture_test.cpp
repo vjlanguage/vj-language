@@ -3,7 +3,7 @@
 #include <cassert>
 #include <iostream>
 using namespace vj::engine::cpp;
-static CheckedTypeNode node(IRTypeKind kind,std::vector<std::uint32_t> children={}){CheckedTypeNode n;n.kind=kind;n.children=std::move(children);return n;}
+static CheckedTypeNode node(IRTypeKind kind,std::vector<std::uint32_t> children={}){CheckedTypeNode n;n.kind=kind;n.children.assign(children.begin(), children.end());return n;}
 static std::shared_ptr<const CheckedComponentProgram> program(){
     std::string error;auto graph=CheckedTypeGraph::admit_owned({node(IR_TYPE_STRUCT),node(IR_TYPE_FUNCTION,{2}),node(IR_TYPE_VOID),node(IR_TYPE_FUNCTION,{2,0})},{1,3},error);assert(graph);
     CheckedProgramTables t;t.checked_types_=std::move(*graph);const auto word=[&](unsigned i){return *t.checked_types_.identity(i);};

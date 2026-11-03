@@ -1114,7 +1114,7 @@ async func main() -> int {
     let pending: Task<int> = value();
     let observed: int = await pending;
     if !task.close(pending) { return 1; }
-    if task.close(pending) { return 2; }
+    if !task.close(pending) { return 2; }
     return observed;
 }"#,
     );

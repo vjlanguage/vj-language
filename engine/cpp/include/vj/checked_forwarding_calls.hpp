@@ -3,6 +3,7 @@
 
 #include "vj/checked_function_tables.hpp"
 #include <algorithm>
+#include <functional>
 #include <optional>
 #include <span>
 
@@ -124,7 +125,8 @@ inline std::optional<CheckedForwardingCall> resolve_checked_forwarding_call(
 // proven direct callsites are rewritten, with exact argument evaluation/order
 // already represented by caller SSA values. The caller retains its result type
 // anchor and the host retains its original source and nominal-result metadata.
-inline size_t fold_checked_forwarding_calls(std::span<CheckedFunctionTables> functions) {
+inline size_t fold_checked_forwarding_calls(std::span<CheckedFunctionTables> functions,
+    const std::function<bool()>& cancelled = {}) {
     // Forwarding is an admission-time rewrite, so it must have a bounded
     // memory cost even when the source contains a large number of aliases.
     // The limit is derived from the admitted artifact rather than from a
@@ -134,13 +136,19 @@ inline size_t fold_checked_forwarding_calls(std::span<CheckedFunctionTables> fun
     constexpr std::size_t kMaximumArgumentWords = 1u << 20;
     std::vector<std::optional<CheckedForwardingCall>> delegates;
     delegates.reserve(functions.size());
-    for (const auto& function : functions) delegates.push_back(checked_forwarding_call(function));
+    for (const auto& function : functions) {
+        if (cancelled && cancelled()) return 0;
+        delegates.push_back(checked_forwarding_call(function));
+    }
     std::vector<std::optional<CheckedForwardingCall>> plans;
     plans.reserve(functions.size());
-    for (size_t index = 0; index < functions.size(); ++index)
+    for (size_t index = 0; index < functions.size(); ++index) {
+        if (cancelled && cancelled()) return 0;
         plans.push_back(resolve_checked_forwarding_call(delegates, static_cast<uint32_t>(index)));
+    }
     size_t changed = 0;
     for (auto& function : functions) {
+        if (cancelled && cancelled()) return changed;
         const auto initial_argument_words = function.call_arguments.size();
         const auto growth_limit = std::min<std::size_t>(
             kMaximumArgumentWords,

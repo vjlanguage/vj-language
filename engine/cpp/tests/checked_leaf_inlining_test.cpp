@@ -1,4 +1,5 @@
 #include "vj/checked_leaf_inlining.hpp"
+#include "vj/component_candidate_memory.hpp"
 #include <cassert>
 #include <iostream>
 
@@ -64,6 +65,20 @@ static CheckedFunctionTables static_caller() {
 }
 
 int main() {
+    {
+        std::vector<CheckedFunctionTables> functions{caller(), leaf_add()};
+        ComponentCandidateMemory denied(0);
+        bool exhausted = false;
+        try { (void)fold_checked_leaf_inlines(functions, nullptr, {}, &denied); }
+        catch (const ComponentCandidateMemory::LimitExceeded&) { exhausted = true; }
+        assert(exhausted && denied.reserved_bytes() == 0);
+        assert(functions[0].instructions.size() == 2 &&
+               functions[0].instructions[1].opcode == VJ_CPP_OPCODE_CALL_DIRECT);
+        ComponentCandidateMemory allowed(4096);
+        assert(fold_checked_leaf_inlines(functions, nullptr, {}, &allowed) == 1);
+        assert(allowed.peak_reserved_bytes() > 0 && allowed.reserved_bytes() == 0);
+        assert(functions[0].instructions[1].opcode == VJ_CPP_OPCODE_ADD_INT);
+    }
     {
         std::vector<CheckedFunctionTables> functions{caller(), leaf_add()};
         assert(fold_checked_leaf_inlines(functions) == 1);

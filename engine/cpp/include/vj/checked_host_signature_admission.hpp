@@ -7,9 +7,10 @@
 namespace vj::engine::cpp {
 
 // Structural host-type matching. Nominal equality uses caller-authenticated anchors.
+template<class NominalMap>
 [[nodiscard]] inline bool checked_graph_matches_host_type(const CheckedTypeGraph& graph,
     std::uint32_t index, VJCompilerHostType identity,
-    const std::unordered_map<std::uint32_t, std::uint32_t>& nominal_anchors) {
+    const NominalMap& nominal_anchors) {
     const auto nodes = graph.nodes();
     const auto matches = [&](const auto& self, std::uint32_t index, VJCompilerHostType identity) -> bool {
         const auto* expected = vj_compiler_host_type_node(identity);
@@ -76,9 +77,9 @@ namespace vj::engine::cpp {
 // Nominal anchors must come from an authenticated compiler/stdlib owner.
 // This checks metadata against those anchors; it does not authenticate them.
 // Maps hold host ABI IDs -> graph node indices, not canonical identity words.
+template<class SignatureMap, class NominalMap>
 [[nodiscard]] inline bool validate_host_signature_metadata(const CheckedTypeGraph& graph,
-    const std::unordered_map<std::uint32_t, std::uint32_t>& signatures,
-    const std::unordered_map<std::uint32_t, std::uint32_t>& nominal_anchors,
+    const SignatureMap& signatures, const NominalMap& nominal_anchors,
     std::string& error) {
     error.clear();
     const auto nodes = graph.nodes();

@@ -20,6 +20,14 @@ function(vj_add_code_memory_owner)
     target_link_libraries(vj_cpp_direct_code_memory PUBLIC asmjit::asmjit vj_cpp_value_store ${CMAKE_DL_LIBS})
     target_compile_options(vj_cpp_direct_code_memory PRIVATE -Wall -Wextra -Wpedantic)
     set_target_properties(vj_cpp_direct_code_memory PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+        find_package(Threads REQUIRED)
+        add_executable(vj_cpp_direct_code_memory_test EXCLUDE_FROM_ALL
+            "${VJ_CPP_DIRECT_ROOT}/tests/direct_code_memory_test.cpp")
+        target_link_libraries(vj_cpp_direct_code_memory_test PRIVATE vj_cpp_direct_code_memory Threads::Threads)
+        target_compile_options(vj_cpp_direct_code_memory_test PRIVATE
+            -UNDEBUG -fasynchronous-unwind-tables -fno-omit-frame-pointer -fno-optimize-sibling-calls)
+    endif()
 endfunction()
 
 function(vj_add_component_code_owner)

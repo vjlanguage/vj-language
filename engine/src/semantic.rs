@@ -286,7 +286,9 @@ pub fn resolve_module_symbols(
                 if existing == resolved {
                     if exported {
                         if let ModuleBinding::Declaration(declaration) = resolved {
-                            module_symbols.exports.insert(local_name.clone(), declaration);
+                            module_symbols
+                                .exports
+                                .insert(local_name.clone(), declaration);
                         }
                     }
                     continue;

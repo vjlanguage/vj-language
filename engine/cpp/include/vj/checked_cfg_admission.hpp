@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <limits>
 #include <chrono>
+#include <cstdlib>
+#include <cstring>
 #include "vj/startup_trace_event.h"
 
 namespace vj::engine::cpp {
@@ -31,7 +33,16 @@ namespace vj::engine::cpp {
     VjCppStartupTraceEventFn trace = nullptr, void* trace_context = nullptr) {
     using Clock = std::chrono::steady_clock;
     const auto emit = [&](const char* phase, const auto started) noexcept {
-        if (trace) trace(trace_context, phase, std::chrono::duration<double, std::milli>(
+        // CFG admission runs once per deserialized body in long-lived
+        // workers. These two validation phases carry no per-request startup
+        // information and may be emitted by short-lived compiler images, so
+        // stateful runtime coalescing cannot bound them across processes.
+        // Keep them opt-in for diagnostics while preserving all semantic
+        // validation and failure behavior.
+        const bool verbose = std::getenv("VJ_STARTUP_TRACE_VERBOSE") != nullptr;
+        const bool repetitive = std::strcmp(phase, "cpp.admission.cfg-copy-validate") == 0 ||
+            std::strcmp(phase, "cpp.admission.cfg-dominance-borrow") == 0;
+        if (trace && (verbose || !repetitive)) trace(trace_context, phase, std::chrono::duration<double, std::milli>(
             Clock::now() - started).count());
     };
     auto phase_started = trace ? Clock::now() : Clock::time_point{};
@@ -164,6 +175,7 @@ namespace vj::engine::cpp {
                 instruction.opcode != VJ_CPP_OPCODE_LESS_THAN_FLOAT &&
                 instruction.opcode != VJ_CPP_OPCODE_EQUAL_FLOAT &&
                 instruction.opcode != VJ_CPP_OPCODE_INT_TO_FLOAT &&
+                !(allow_strings && instruction.opcode == VJ_CPP_OPCODE_TASK_CLOSE) &&
                 !is_register_cleanup &&
                 !(allow_strings && (instruction.opcode == VJ_CPP_OPCODE_RECORD_PRIMITIVE ||
                     instruction.opcode == VJ_CPP_OPCODE_ARRAY_PRIMITIVE)) && instruction.opcode > (allow_closures ? VJ_CPP_OPCODE_MAKE_CLOSURE :
@@ -390,6 +402,9 @@ namespace vj::engine::cpp {
                       !operand_is(instruction.right, ScalarType::Bool) || instruction.result_type != ScalarType::Bool)) ||
                     (instruction.opcode == Opcode::NotBool &&
                      (!operand_is(instruction.left, ScalarType::Bool) || instruction.result_type != ScalarType::Bool)) ||
+                    (instruction.opcode == Opcode::TaskClose &&
+                     (!operand_is(instruction.left, ScalarType::Task) || instruction.result_type != ScalarType::Bool ||
+                      !instruction.call_arguments.empty() || !instruction.incoming.empty())) ||
                     ((instruction.opcode == Opcode::LessThanInt ||
                       instruction.opcode == Opcode::EqualInt) &&
                      instruction.result_type != ScalarType::Bool) ||
@@ -478,7 +493,17 @@ namespace vj::engine::cpp {
                   ? term.value != std::numeric_limits<std::uint32_t>::max()
                   : term.value >= value_types.size() ||
                         value_types[term.value] != function.result_type))) {
-            error = "typed-slot CFG terminator value has an invalid type";
+            const auto value_type = term.value < value_types.size()
+                ? static_cast<std::uint32_t>(value_types[term.value])
+                : UINT32_MAX;
+            error = "typed-slot CFG terminator value has an invalid type (block=" +
+                std::to_string(block.id) + ", kind=" +
+                std::to_string(static_cast<std::uint32_t>(term.kind)) + ", value=" +
+                std::to_string(term.value) + ", valueType=" + std::to_string(value_type) +
+                ", functionResult=" +
+                std::to_string(static_cast<std::uint32_t>(function.result_type)) +
+                ", terminatorResult=" +
+                std::to_string(static_cast<std::uint32_t>(term.result_type)) + ")";
             return std::nullopt;
         }
         if (term.kind == TerminatorKind::Failure &&

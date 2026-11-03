@@ -19,7 +19,7 @@ static std::string contents(std::FILE* file){
     assert(!std::ferror(file));assert(std::fseek(file,0,SEEK_END)==0);return result;
 }
 static CheckedTypeNode node(IRTypeKind kind,std::vector<unsigned> children={}){
-    CheckedTypeNode result;result.kind=kind;result.children=std::move(children);return result;
+    CheckedTypeNode result;result.kind=kind;result.children.assign(children.begin(), children.end());return result;
 }
 static std::shared_ptr<const CheckedComponentProgram> program(std::string_view text){
     std::string error;

@@ -3,14 +3,95 @@
 #include "vj/platform.hpp"
 #include <cstdio>
 #include <chrono>
+#include <cstdint>
 
 namespace vj::runtime {
 
+// Diagnostic output is never a product data sink.  Keep a process-wide hard
+// ceiling so an accidental or stale environment setting cannot turn a
+// long-lived service into a disk-filling JSONL producer.  Callers may choose
+// a smaller limit for a narrower experiment, but cannot raise this bound.
+inline constexpr std::uint64_t kStartupTraceHardMaxBytes = 16ULL * 1024ULL * 1024ULL;
+inline constexpr std::uint64_t kStartupTraceHardMaxEvents = 100000ULL;
+inline constexpr std::uint64_t kStartupTraceTruncationReserveBytes = 512ULL;
+
 struct StartupTraceState {
+    struct AggregatedPhase {
+        char phase[96] = {};
+        std::uint64_t repeats = 0;
+        bool active = false;
+    };
+    struct AggregatedMetric {
+        char metric[96] = {};
+        std::uint64_t repeats = 0;
+        unsigned long long last_value = 0;
+        bool active = false;
+    };
     FILE* output = nullptr;
     std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
     StartupTraceState* parent = nullptr;
     bool owns_output = false;
+    std::uint64_t max_bytes = kStartupTraceHardMaxBytes;
+    std::uint64_t max_events = kStartupTraceHardMaxEvents;
+    std::uint64_t bytes_written = 0;
+    std::uint64_t events_written = 0;
+    bool truncated = false;
+    bool truncation_recorded = false;
+    // Runtime diagnostics may observe the same phase repeatedly (for example
+    // a hot tier boundary). Keep the trace event stream bounded by coalescing
+    // consecutive identical phases and publishing their count at the next
+    // phase boundary or close.
+    char last_phase[256] = {};
+    std::uint64_t repeated_phase_count = 0;
+    // Invocation diagnostics are useful for proving admission, but recording
+    // one JSON object for every baseline call turns a long-lived service into
+    // an unbounded producer when the calls are interleaved with other phases.
+    // Keep a small, fixed aggregation table so the first observation remains
+    // visible and later observations become one audited count at close.
+    AggregatedPhase baseline_invocation_phases[2] = {};
+    // Repeated GC/scheduler metrics are aggregated by name so a long-lived
+    // worker cannot consume the trace budget once per pump turn.
+    AggregatedMetric repeated_metrics[32] = {};
+    AggregatedPhase repeated_phases[64] = {};
+    // Low-cardinality compiler profile phases must remain observable even
+    // when untrusted dynamic identities have filled the aggregation table.
+    // Keep their first observation in a fixed table; never allocate or reopen
+    // one record per invocation.
+    // Keep headroom for the complete bounded priority list. This table must
+    // not be smaller than is_priority_profile_phase()'s recognized names, or
+    // the last priority phases would silently fall back to the saturated
+    // dynamic table and disappear from root-cause traces.
+    AggregatedPhase priority_profile_phases[64] = {};
+    // Dynamic phase identities are untrusted input to diagnostics. Once the
+    // fixed aggregation table is full, never fall back to one record per
+    // observation; retain a bounded count and publish one overflow summary.
+    std::uint64_t phase_overflow_events = 0;
+    bool phase_overflow_recorded = false;
+    // Admission gates are audit-critical even when dynamic diagnostic phase
+    // identities exhaust the bounded aggregation table. Keep one record for
+    // each reserved compiler boundary without reopening per-event output.
+    bool checked_program_lowering_recorded = false;
+    bool checked_program_admission_recorded = false;
+    bool initializers_complete_recorded = false;
+    bool artifact_native_image_decode_recorded = false;
+    bool component_runtime_aot_recorded = false;
+    bool component_tier_native_optimized_recorded = false;
+    bool component_tier_trace_published_recorded = false;
+    bool component_tier_promotion_enabled_recorded = false;
+    bool component_tier_trace_backedge_threshold_recorded = false;
+    // The computation cancellation gate needs one function-level publication
+    // witness even after the bounded dynamic phase table is full. Keep this
+    // witness bounded to the aggregate `total` function identity; all other
+    // function identities remain summarized by the overflow counter.
+    bool component_tier_jit_published_total_recorded = false;
+    bool component_tier_native_promotion_total_recorded = false;
+    bool component_gc_collect_begin_recorded = false;
+    bool component_gc_collect_complete_recorded = false;
+    bool startup_begin_recorded = false;
+    bool vm_execute_begin_recorded = false;
+    bool vm_execute_end_recorded = false;
+    bool listener_ready_recorded = false;
+    bool startup_end_recorded = false;
 };
 
 using StartupTracePhaseHook = void (*)(const char* phase, void* opaque);

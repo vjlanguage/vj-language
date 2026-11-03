@@ -14,6 +14,7 @@
 #include "vj/native_filesystem.hpp"
 #include "vj/crypto_primitives.hpp"
 #include "vj/crypto_host.hpp"
+#include "vj/crypto_uuid.hpp"
 #include "vj/http_rate_limit.hpp"
 #include "vj/http_route_index_values.hpp"
 #include "vj/component_database_service.hpp"
@@ -22,6 +23,7 @@
 #include "vj/native_host_wake.hpp"
 #include "vj/native_stdout.hpp"
 #include "vj/component_inline_host.hpp"
+#include "vj/checked_optimized_generation.hpp"
 #include <bit>
 #include <filesystem>
 #include <array>
@@ -31,6 +33,7 @@
 #include "cmark-gfm-core-extensions.h"
 #include "cmark-gfm-extension_api.h"
 #include <mutex>
+#include <stop_token>
 
 namespace vj::engine::cpp {
 
@@ -50,16 +53,19 @@ class ComponentHostExecutor final : public ComponentInlineHost {
     static constexpr std::uint64_t binding_key(std::uint32_t module, std::uint32_t ordinal) noexcept {
         return (static_cast<std::uint64_t>(module) << 32) | ordinal;
     }
-    // Most admitted functions have no String operation. Keep the function
-    // index stable, but materialize an operation table only for functions that
-    // actually contain one; this keeps binding startup proportional to demand.
-    std::vector<std::unique_ptr<std::vector<const Binding*>>> string_operations_;
-    // Direct host call sites are immutable after checked-program admission.
-    // Resolve their binding once so ordinary execution does not repeat the
-    // global binding lookup and signature walk on every activation. Indirect
-    // calls and dynamically materialized environment bindings intentionally
-    // remain on the validating path below.
-    std::vector<std::unique_ptr<std::vector<const Binding*>>> direct_operations_;
+    // Instruction-indexed bindings must retain the checked program whose
+    // function and instruction offsets they describe. Service state remains
+    // owned by this executor and is not duplicated with this metadata.
+    struct ProgramBindings final {
+        struct DirectBinding final {
+            std::uint64_t identity = 0;
+            const Binding* binding = nullptr;
+        };
+        std::shared_ptr<const CheckedComponentProgram> program;
+        std::vector<std::unique_ptr<std::vector<const Binding*>>> string_operations;
+        std::vector<std::unique_ptr<std::vector<DirectBinding>>> direct_operations;
+    };
+    std::unique_ptr<ProgramBindings> program_bindings_;
     std::unique_ptr<ComponentJson> json_;
     std::shared_ptr<ComponentTaskStore> tasks_;
     std::unique_ptr<ComponentFilesystemService> filesystem_;
@@ -86,6 +92,56 @@ class ComponentHostExecutor final : public ComponentInlineHost {
         if (!process_current_directory_) { error = "process working directory was not captured at host binding"; return nullptr; }
         return &*process_current_directory_;
     }
+    std::unique_ptr<ProgramBindings> build_program_bindings(
+        std::shared_ptr<const CheckedComponentProgram> program, std::string& error) const {
+        // Until candidate host signatures and effects have their own
+        // admission certificate, only the executor's original program may
+        // construct an instruction-indexed binding table.
+        if (!program || program.get()!=program_.get() || !program->source()) {
+            error="host bindings require the executor's exact checked program";return {};
+        }
+        auto result=std::make_unique<ProgramBindings>();
+        result->program=std::move(program);
+        const auto publication=result->program->source()->publication_view();
+        const auto bodies=result->program->source()->functions();
+        if(bodies.size()!=result->program->functions().size()) {
+            error="host binding body count differs from its checked program";return {};
+        }
+        result->string_operations.resize(bodies.size());
+        result->direct_operations.resize(bodies.size());
+        for(std::size_t function=0;function<bodies.size();++function){
+            const auto& body=bodies[function];
+            std::unique_ptr<std::vector<const Binding*>> strings;
+            for(std::size_t instruction=0;instruction<body.instructions.size();++instruction){
+                const auto& op=body.instructions[instruction];
+                if(op.opcode!=VJ_CPP_OPCODE_CALL_HOST)continue;
+                const auto identity=static_cast<VJCompilerHostIdentity>(op.host_function_ordinal);
+                const auto* contract=vj_compiler_host_contract(identity);
+                const bool string_operation=ComponentStringContract::supports(identity) &&
+                    ((contract && contract->module==op.host_module_index) || op.host_module_index==language_value_module);
+                if(!string_operation)continue;
+                const auto found=bindings_.find(binding_key(op.host_module_index,op.host_function_ordinal));
+                if(found==bindings_.end() || found->second.module!=op.host_module_index){
+                    error="String operation has no exact implemented binding";return {};
+                }
+                if(!strings)strings=std::make_unique<std::vector<const Binding*>>(body.instructions.size());
+                (*strings)[instruction]=&found->second;
+            }
+            result->string_operations[function]=std::move(strings);
+        }
+        for(std::size_t function=0;function<bodies.size();++function){
+            const auto& body=bodies[function];
+            auto direct=std::make_unique<std::vector<ProgramBindings::DirectBinding>>(body.instructions.size());
+            for(std::size_t instruction=0;instruction<body.instructions.size();++instruction){
+                const auto& op=body.instructions[instruction];
+                if(op.opcode!=VJ_CPP_OPCODE_CALL_HOST)continue;
+                const auto found=bindings_.find(binding_key(op.host_module_index,op.host_function_ordinal));
+                if(found!=bindings_.end())(*direct)[instruction]={binding_key(op.host_module_index,op.host_function_ordinal),&found->second};
+            }
+            result->direct_operations[function]=std::move(direct);
+        }
+        return result;
+    }
     ComponentHostExecutor(std::shared_ptr<const CheckedComponentProgram> program,
         std::shared_ptr<ComponentHeap> heap, std::shared_ptr<const ComponentReferenceOwner> references,
         std::shared_ptr<ConstructionRoots> roots)
@@ -101,10 +157,50 @@ public:
     }
     ComponentInlineHostResult try_execute_inline(
         std::uint32_t function, const VjCppScalarCfgInstruction& instruction,
-        const CheckedFunctionTables& body, ComponentValueAccess& frame,
+        const CheckedFunctionTables& body, const ComponentOperationPlan& operation,
+        const CheckedComponentProgram::FunctionPlan& active_plan, ComponentValueAccess& frame,
         std::string& error) override {
         if (instruction.opcode != VJ_CPP_OPCODE_CALL_HOST && instruction.opcode != VJ_CPP_OPCODE_CALL_INDIRECT)
             return ComponentInlineHostResult::Unsupported;
+        // Direct CALL_HOST operations already carry an authenticated immutable
+        // plan.  Re-reading the owning body here was pure repeated work on
+        // every invocation.  Keep the identity/operand checks on the plan and
+        // use the supplied body only for indirect calls, whose host identity is
+        // resolved dynamically from the callable value.
+        const CheckedFunctionTables* admitted_body = &body;
+        const VjCppScalarCfgInstruction* admitted_instruction = &instruction;
+        const bool direct_host = instruction.opcode == VJ_CPP_OPCODE_CALL_HOST;
+        if (active_plan.body_owner.get()!=&body || !active_plan.frame ||
+            active_plan.frame.get()!=frame.layout().get() || active_plan.frame->owner().get()!=program_->shapes().get() ||
+            operation.instruction()>=active_plan.operations.size() ||
+            &active_plan.operations[operation.instruction()]!=&operation ||
+            operation.function() != function || operation.instruction() == UINT32_MAX ||
+            operation.module() != instruction.host_module_index ||
+            operation.host_function() != instruction.host_function_ordinal ||
+            operation.operands().size() != instruction.call_argument_count) {
+            error = "inline host operation differs from its authenticated operation plan";
+            return ComponentInlineHostResult::Failed;
+        }
+        if (!direct_host) {
+            if (operation.instruction() >= body.instructions.size()) {
+                error = "inline host operation has no canonical instruction owner";
+                return ComponentInlineHostResult::Failed;
+            }
+            admitted_instruction = &admitted_body->instructions[operation.instruction()];
+            if (admitted_instruction->call_argument_count != instruction.call_argument_count ||
+                admitted_instruction->opcode != instruction.opcode) {
+                error = "inline host operation differs from its canonical instruction owner";
+                return ComponentInlineHostResult::Failed;
+            }
+        }
+        const auto argument_slot = [&](std::size_t index) -> std::optional<std::uint32_t> {
+            if (index >= instruction.call_argument_count) return {};
+            if (direct_host) return operation.operands()[index].value;
+            if (admitted_instruction->first_call_argument > admitted_body->call_arguments.size() ||
+                index >= admitted_body->call_arguments.size() - admitted_instruction->first_call_argument)
+                return {};
+            return admitted_body->call_arguments[admitted_instruction->first_call_argument + index].value;
+        };
         std::uint32_t host_module = instruction.host_module_index;
         std::uint32_t host_function = instruction.host_function_ordinal;
         if (instruction.opcode == VJ_CPP_OPCODE_CALL_INDIRECT) {
@@ -117,18 +213,17 @@ public:
             host_function = native->function.function_ordinal;
         }
         const auto identity = static_cast<VJCompilerHostIdentity>(host_function);
-        const bool supported_module = host_module == vj_fs_host_module ||
-            host_module == vj_clock_host_module || host_module == vj_string_host_module ||
-            host_module == vj_bytes_host_module || host_module == integer_runtime_module ||
-            host_module == vj_crypto_host_module || host_module == vj_json_host_module ||
-            host_module == vj_http_host_module || host_module == vj_db_host_module ||
-            host_module == vj_url_host_module || host_module == vj_gc_host_module ||
-            host_module == vj_http_router_host_module;
-        if (!supported_module) return ComponentInlineHostResult::Unsupported;
+        if (!component_inline_host_operation_supported(host_module, host_function, instruction.opcode))
+            return ComponentInlineHostResult::Unsupported;
         const bool filesystem = host_module == vj_fs_host_module &&
-            (identity == VJCompilerHostIdentity::FsExists ||
+            (identity == VJCompilerHostIdentity::FsEntryDirectory ||
+             identity == VJCompilerHostIdentity::FsCurrentDirectory ||
+             identity == VJCompilerHostIdentity::FsAbsolutePath ||
+             identity == VJCompilerHostIdentity::FsCanonicalize ||
+             identity == VJCompilerHostIdentity::FsExists ||
              identity == VJCompilerHostIdentity::FsIsFile ||
-             identity == VJCompilerHostIdentity::FsIsDirectory);
+             identity == VJCompilerHostIdentity::FsIsDirectory ||
+             identity == VJCompilerHostIdentity::FsCreateDirectory);
         const bool clock = host_module == vj_clock_host_module &&
             identity != VJCompilerHostIdentity::ClockSleep;
         const bool scalar_string = host_module == vj_string_host_module &&
@@ -145,7 +240,16 @@ public:
              host_function == static_cast<std::uint32_t>(IntegerOperation::Remainder));
         const bool scalar_crypto = host_module == vj_crypto_host_module &&
             (identity == VJCompilerHostIdentity::CryptoVerifyEd25519 ||
-             identity == VJCompilerHostIdentity::CryptoUuid);
+             identity == VJCompilerHostIdentity::CryptoUuid ||
+             identity == VJCompilerHostIdentity::CryptoSignEd25519 ||
+             identity == VJCompilerHostIdentity::CryptoSha256Hex ||
+             identity == VJCompilerHostIdentity::CryptoRandomToken ||
+             identity == VJCompilerHostIdentity::CryptoBase64UrlEncode ||
+             identity == VJCompilerHostIdentity::CryptoBase64UrlDecode ||
+             identity == VJCompilerHostIdentity::CryptoEd25519KeypairHex);
+        const bool crypto_base64_decode = instruction.opcode == VJ_CPP_OPCODE_CALL_HOST &&
+            host_module == vj_crypto_host_module &&
+            identity == VJCompilerHostIdentity::CryptoBase64UrlDecode;
         const bool json_stringify = host_module == vj_json_host_module &&
             identity == VJCompilerHostIdentity::JsonStringifyValue;
         const bool json_is_valid = host_module == vj_json_host_module &&
@@ -161,15 +265,255 @@ public:
             identity == VJCompilerHostIdentity::DbQuery;
         const bool database_query_sync = host_module == vj_db_host_module &&
             identity == VJCompilerHostIdentity::DbQuerySync;
+        const bool database_submit = instruction.opcode == VJ_CPP_OPCODE_CALL_HOST &&
+            host_module == vj_db_host_module &&
+            ((host_function >= static_cast<std::uint32_t>(VJCompilerHostIdentity::DbOpen) &&
+              host_function <= static_cast<std::uint32_t>(VJCompilerHostIdentity::DbRollback)) ||
+             host_function == static_cast<std::uint32_t>(VJCompilerHostIdentity::DbQueryTransactionOrNull));
         const bool url_query = host_module == vj_url_host_module &&
             identity == VJCompilerHostIdentity::UrlParseQueryPairs;
         const bool url_decode = host_module == vj_url_host_module &&
             identity == VJCompilerHostIdentity::UrlDecodePathSegment;
         const bool route_match = host_module == vj_http_router_host_module &&
             identity == VJCompilerHostIdentity::HttpRouteMatch;
+        const bool route_compile = instruction.opcode == VJ_CPP_OPCODE_CALL_HOST &&
+            host_module == vj_http_router_host_module &&
+            identity == VJCompilerHostIdentity::HttpRouteCompile;
+        const bool timer_submit = instruction.opcode == VJ_CPP_OPCODE_CALL_HOST &&
+            host_module == vj_clock_host_module &&
+            identity == VJCompilerHostIdentity::ClockSleep;
+        const bool stdout_write = instruction.opcode == VJ_CPP_OPCODE_CALL_HOST &&
+            host_module == vj_stdout_host_module &&
+            identity == VJCompilerHostIdentity::WriteStdout;
+        const bool markdown_render = instruction.opcode == VJ_CPP_OPCODE_CALL_HOST &&
+            host_module == vj_markdown_host_module &&
+            identity == VJCompilerHostIdentity::MarkdownRenderHtml;
+        const bool datetime_format = instruction.opcode == VJ_CPP_OPCODE_CALL_HOST &&
+            host_module == vj_datetime_host_module &&
+            identity == VJCompilerHostIdentity::DatetimeFormatUtc;
+        const bool environment_get = instruction.opcode == VJ_CPP_OPCODE_CALL_HOST &&
+            host_module == vj_environment_host_module &&
+            identity == VJCompilerHostIdentity::EnvironmentGet;
+        const bool bcrypt_submit = instruction.opcode == VJ_CPP_OPCODE_CALL_HOST &&
+            host_module == vj_crypto_host_module &&
+            identity == VJCompilerHostIdentity::CryptoBcryptVerify;
         if (!filesystem && !clock && !scalar_string && !bounded_string && !scalar_bytes && !scalar_integer && !scalar_crypto &&
-            !json_stringify && !json_is_valid && !json_parse_value && !rate_limit && !database_query && !database_query_sync && !url_query && !url_decode && !route_match)
+            !json_stringify && !json_is_valid && !json_parse_value && !rate_limit && !database_query && !database_query_sync && !database_submit && !url_query && !url_decode && !route_match && !route_compile && !timer_submit && !stdout_write && !markdown_render && !datetime_format && !crypto_base64_decode && !environment_get && !bcrypt_submit)
             return ComponentInlineHostResult::Unsupported;
+        if (stdout_write) {
+            if (admitted_instruction->host_module_index != host_module ||
+                admitted_instruction->host_function_ordinal != host_function) {
+                error = "inline stdout operation differs from its admitted host identity";
+                return ComponentInlineHostResult::Failed;
+            }
+            // stdout is a synchronous, flushed effect owned by this execution
+            // thread. Reuse its existing host implementation and preserve
+            // source order; only omit the redundant scheduler transition.
+            const auto publish = [&frame](std::uint32_t slot,
+                std::span<const std::uint64_t> words, std::string& detail) {
+                return frame.publish(slot, words, detail);
+            };
+            const auto complete_effect = [](auto&& effect, std::string& detail) {
+                return effect(detail);
+            };
+            return complete_job_effect(function, *admitted_instruction, *admitted_body,
+                active_plan, frame, publish, complete_effect, error)
+                ? ComponentInlineHostResult::Completed
+                : ComponentInlineHostResult::Failed;
+        }
+        if (markdown_render) {
+            if (admitted_instruction->host_module_index != host_module ||
+                admitted_instruction->host_function_ordinal != host_function) {
+                error = "inline Markdown operation differs from its admitted host identity";
+                return ComponentInlineHostResult::Failed;
+            }
+            // Markdown rendering is synchronous and side-effect-free. Keep
+            // the checked CALL_HOST, host binding, allocation root and result
+            // publication in complete_job_effect; elide only its scheduler
+            // round trip, using the exact existing Markdown implementation.
+            const auto publish = [&frame](std::uint32_t slot,
+                std::span<const std::uint64_t> words, std::string& detail) {
+                return frame.publish(slot, words, detail);
+            };
+            const auto complete_effect = [](auto&&, std::string&) { return true; };
+            return complete_job_effect(function, *admitted_instruction, *admitted_body,
+                active_plan, frame, publish, complete_effect, error)
+                ? ComponentInlineHostResult::Completed
+                : ComponentInlineHostResult::Failed;
+        }
+        if (datetime_format) {
+            if (admitted_instruction->host_module_index != host_module ||
+                admitted_instruction->host_function_ordinal != host_function) {
+                error = "inline UTC date-time operation differs from its admitted host identity";
+                return ComponentInlineHostResult::Failed;
+            }
+            // UTC formatting is synchronous and has no external side effect.
+            // Keep host signature checks, temporary roots and String result
+            // publication in the existing job-effect owner.
+            const auto publish = [&frame](std::uint32_t slot,
+                std::span<const std::uint64_t> words, std::string& detail) {
+                return frame.publish(slot, words, detail);
+            };
+            const auto complete_effect = [](auto&&, std::string&) { return true; };
+            return complete_job_effect(function, *admitted_instruction, *admitted_body,
+                active_plan, frame, publish, complete_effect, error)
+                ? ComponentInlineHostResult::Completed
+                : ComponentInlineHostResult::Failed;
+        }
+        if (crypto_base64_decode) {
+            if (admitted_instruction->host_module_index != host_module ||
+                admitted_instruction->host_function_ordinal != host_function) {
+                error = "inline Base64 URL decode differs from its admitted host identity";
+                return ComponentInlineHostResult::Failed;
+            }
+            // Keep decoding, optional-value construction and precise roots in
+            // complete_job_effect; only the redundant scheduler transition
+            // around this exact synchronous host call is removed.
+            const auto publish = [&frame](std::uint32_t slot,
+                std::span<const std::uint64_t> words, std::string& detail) {
+                return frame.publish(slot, words, detail);
+            };
+            const auto complete_effect = [](auto&&, std::string&) { return true; };
+            return complete_job_effect(function, *admitted_instruction, *admitted_body,
+                active_plan, frame, publish, complete_effect, error)
+                ? ComponentInlineHostResult::Completed
+                : ComponentInlineHostResult::Failed;
+        }
+        if (timer_submit) {
+            if (admitted_instruction->host_module_index != host_module ||
+                admitted_instruction->host_function_ordinal != host_function) {
+                error = "inline timer submission differs from its admitted host identity";
+                return ComponentInlineHostResult::Failed;
+            }
+            if (!timers_ || !tasks_) {
+                error = "inline timer submission lacks its admitted Task owner";
+                return ComponentInlineHostResult::Failed;
+            }
+            const auto available = timers_->admission_available(error);
+            if (!available) return ComponentInlineHostResult::Failed;
+            if (!*available) {
+                error.clear();
+                return ComponentInlineHostResult::Unsupported;
+            }
+            // Keep timer scheduling, Task ownership, cancellation, and
+            // shutdown in ComponentTimerService; avoid only the duplicate
+            // native-to-scheduler admission hop.
+            const auto publish = [&frame](std::uint32_t slot,
+                std::span<const std::uint64_t> words, std::string& detail) {
+                return frame.publish(slot, words, detail);
+            };
+            const auto complete_effect = [](auto&& effect, std::string& detail) {
+                return effect(detail);
+            };
+            return complete_job_effect(function, *admitted_instruction, *admitted_body,
+                active_plan, frame, publish, complete_effect, error)
+                ? ComponentInlineHostResult::Completed
+                : ComponentInlineHostResult::Failed;
+        }
+        if (bcrypt_submit) {
+            if (admitted_instruction->host_module_index != host_module ||
+                admitted_instruction->host_function_ordinal != host_function) {
+                error = "inline bcrypt submission differs from its admitted host identity";
+                return ComponentInlineHostResult::Failed;
+            }
+            // Preserve bcrypt's worker, task publication, cancellation ticket,
+            // wakeup and shutdown owner. Only remove the redundant scheduler
+            // round trip around that existing asynchronous submission.
+            if (!bcrypt_) {
+                error = "inline bcrypt submission lacks its admitted async owner";
+                return ComponentInlineHostResult::Failed;
+            }
+            const auto available = bcrypt_->admission_available(error);
+            if (!available) return ComponentInlineHostResult::Failed;
+            if (!*available) {
+                error.clear();
+                return ComponentInlineHostResult::Unsupported;
+            }
+            const auto publish = [&frame](std::uint32_t slot,
+                std::span<const std::uint64_t> words, std::string& detail) {
+                return frame.publish(slot, words, detail);
+            };
+            const auto complete_effect = [](auto&& effect, std::string& detail) {
+                return effect(detail);
+            };
+            return complete_job_effect(function, *admitted_instruction, *admitted_body,
+                active_plan, frame, publish, complete_effect, error)
+                ? ComponentInlineHostResult::Completed
+                : ComponentInlineHostResult::Failed;
+        }
+        if (database_submit) {
+            if (admitted_instruction->host_module_index != host_module ||
+                admitted_instruction->host_function_ordinal != host_function) {
+                error = "inline database submission differs from its admitted host identity";
+                return ComponentInlineHostResult::Failed;
+            }
+            if (!database_) {
+                error = "inline database submission lacks its admitted async owner";
+                return ComponentInlineHostResult::Failed;
+            }
+            const auto available = database_->admission_available(identity, error);
+            if (!available) return ComponentInlineHostResult::Failed;
+            if (!*available) {
+                error.clear();
+                return ComponentInlineHostResult::Unsupported;
+            }
+            // Reuse the admitted database submitter. SQLite remains on its
+            // worker and completion still uses the same Task/scheduler owner.
+            const auto publish = [&frame](std::uint32_t slot,
+                std::span<const std::uint64_t> words, std::string& detail) {
+                return frame.publish(slot, words, detail);
+            };
+            const auto complete_effect = [](auto&& effect, std::string& detail) {
+                return effect(detail);
+            };
+            return complete_job_effect(function, *admitted_instruction, *admitted_body,
+                active_plan, frame, publish, complete_effect, error)
+                ? ComponentInlineHostResult::Completed
+                : ComponentInlineHostResult::Failed;
+        }
+        if (environment_get) {
+            if (instruction.call_argument_count != 1 || instruction.result == UINT32_MAX) {
+                error = "inline environment lookup requires one key and a result";
+                return ComponentInlineHostResult::Failed;
+            }
+            if (instruction.opcode != VJ_CPP_OPCODE_CALL_HOST ||
+                admitted_instruction->host_module_index != host_module ||
+                admitted_instruction->host_function_ordinal != host_function) {
+                error = "inline environment lookup differs from its admitted host identity";
+                return ComponentInlineHostResult::Failed;
+            }
+            const auto binding = bindings_.find(binding_key(host_module, host_function));
+            if (binding == bindings_.end() || binding->second.parameters.size() != 1 || !environment_) {
+                error = "inline environment lookup lacks its admitted snapshot binding";
+                return ComponentInlineHostResult::Failed;
+            }
+            const auto slot = argument_slot(0);
+            if (!slot) {
+                error = "inline environment key is outside its canonical call table";
+                return ComponentInlineHostResult::Failed;
+            }
+            const auto key = frame.read(*slot, error);
+            if (!error.empty() || key.size() != 1) return ComponentInlineHostResult::Failed;
+            const auto available = heap_->available_entries(error);
+            if (!available) return ComponentInlineHostResult::Failed;
+            // EnvironmentGet always publishes one managed String, including
+            // the empty value for a missing key. Leave collection and retry
+            // to the ordinary scheduler path when the current root domain
+            // cannot admit that entry.
+            if (*available < 1) {
+                error.clear();
+                return ComponentInlineHostResult::Unsupported;
+            }
+            auto output = ValueConstruction::create(program_->shapes(), roots_,
+                binding->second.result_word, error);
+            if (!output) return ComponentInlineHostResult::Failed;
+            const std::span<const std::uint64_t> arguments[]{key};
+            if (!environment_->execute(identity, arguments, binding->second.result_word,
+                    *output, error)) return ComponentInlineHostResult::Failed;
+            return output->borrow([&](auto words, std::string& detail) {
+                return frame.publish(instruction.result, words, detail);
+            }, error) ? ComponentInlineHostResult::Completed : ComponentInlineHostResult::Failed;
+        }
         if (route_match) {
             if (instruction.call_argument_count != 3 || instruction.result == UINT32_MAX) {
                 error = "inline route matching requires an index, method, path and result";
@@ -182,7 +526,9 @@ public:
                 return ComponentInlineHostResult::Failed;
             }
             const auto read_handle = [&](std::size_t index) -> std::optional<VjValue> {
-                const auto words = frame.read(body.call_arguments[instruction.first_call_argument + index].value, error);
+                const auto slot = argument_slot(index);
+                if (!slot) { error = "inline host argument is outside its canonical call table"; return {}; }
+                const auto words = frame.read(*slot, error);
                 if (!error.empty() || words.size() != 1) return {};
                 return VjValue{VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), words[0]};
             };
@@ -208,6 +554,32 @@ public:
             if (!frame.publish_scalar(instruction.result, std::bit_cast<std::uint64_t>(result), error))
                 return ComponentInlineHostResult::Failed;
             return ComponentInlineHostResult::Completed;
+        }
+        if (route_compile) {
+            if (instruction.call_argument_count != 2 || instruction.result == UINT32_MAX) {
+                error = "inline route compilation requires two route arrays and a result";
+                return ComponentInlineHostResult::Failed;
+            }
+            const auto available = heap_->available_entries(error);
+            if (!available) return ComponentInlineHostResult::Failed;
+            // Route compilation publishes one managed resource. If collection
+            // is needed, leave the checked cursor untouched for the existing
+            // scheduler effect and retry path.
+            if (*available < 1) {
+                error.clear();
+                return ComponentInlineHostResult::Unsupported;
+            }
+            const auto publish = [&frame](std::uint32_t slot,
+                std::span<const std::uint64_t> words, std::string& detail) {
+                return frame.publish(slot, words, detail);
+            };
+            const auto complete_effect = [](auto&& effect, std::string& detail) {
+                return effect(detail);
+            };
+            return complete_job_effect(function, *admitted_instruction, *admitted_body,
+                active_plan, frame, publish, complete_effect, error)
+                ? ComponentInlineHostResult::Completed
+                : ComponentInlineHostResult::Failed;
         }
         if (bounded_string && ComponentStringContract::allocates(identity)) {
             const auto available=heap_->available_entries(error);
@@ -256,7 +628,9 @@ public:
                 error = "JSON validation host requires one admitted argument";
                 return ComponentInlineHostResult::Failed;
             }
-            const auto input = frame.read(body.call_arguments[instruction.first_call_argument].value, error);
+            const auto slot = argument_slot(0);
+            if (!slot) { error = "inline host argument is outside its canonical call table"; return ComponentInlineHostResult::Failed; }
+            const auto input = frame.read(*slot, error);
             if (!error.empty() || input.size() != 1) return ComponentInlineHostResult::Failed;
             const auto text = heap_->string({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), input[0]}, error);
             if (!text) return ComponentInlineHostResult::Failed;
@@ -270,7 +644,9 @@ public:
                 error = "JSON parse host requires its bound unary codec";
                 return ComponentInlineHostResult::Failed;
             }
-            const auto input = frame.read(body.call_arguments[instruction.first_call_argument].value, error);
+            const auto slot = argument_slot(0);
+            if (!slot) { error = "inline host argument is outside its canonical call table"; return ComponentInlineHostResult::Failed; }
+            const auto input = frame.read(*slot, error);
             if (!error.empty() || input.size() != 1) return ComponentInlineHostResult::Failed;
             const auto text = heap_->string({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), input[0]}, error);
             if (!text) return ComponentInlineHostResult::Failed;
@@ -301,7 +677,9 @@ public:
                 error = "URL query host requires one admitted argument";
                 return ComponentInlineHostResult::Failed;
             }
-            const auto input = frame.read(body.call_arguments[instruction.first_call_argument].value, error);
+            const auto slot = argument_slot(0);
+            if (!slot) { error = "inline host argument is outside its canonical call table"; return ComponentInlineHostResult::Failed; }
+            const auto input = frame.read(*slot, error);
             if (!error.empty() || input.size() != 1) return ComponentInlineHostResult::Failed;
             const auto text = heap_->string({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), input[0]}, error);
             if (!text) return ComponentInlineHostResult::Failed;
@@ -341,7 +719,9 @@ public:
                 error = "URL path decode host requires one admitted argument";
                 return ComponentInlineHostResult::Failed;
             }
-            const auto input = frame.read(body.call_arguments[instruction.first_call_argument].value, error);
+            const auto slot = argument_slot(0);
+            if (!slot) { error = "inline host argument is outside its canonical call table"; return ComponentInlineHostResult::Failed; }
+            const auto input = frame.read(*slot, error);
             if (!error.empty() || input.size() != 1) return ComponentInlineHostResult::Failed;
             const auto text = heap_->string({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), input[0]}, error);
             if (!text) return ComponentInlineHostResult::Failed;
@@ -356,7 +736,23 @@ public:
                 return ComponentInlineHostResult::Unsupported;
             }
         }
-        const bool completed = complete_job_effect(function, instruction, body, frame,
+        const bool filesystem_string_result = filesystem &&
+            (identity == VJCompilerHostIdentity::FsEntryDirectory ||
+             identity == VJCompilerHostIdentity::FsCurrentDirectory ||
+             identity == VJCompilerHostIdentity::FsAbsolutePath ||
+             identity == VJCompilerHostIdentity::FsCanonicalize);
+        if (filesystem_string_result) {
+            const auto available = heap_->available_entries(error);
+            if (!available) return ComponentInlineHostResult::Failed;
+            // These synchronous filesystem operations publish one managed
+            // String. Capacity pressure is retryable: leave the checked
+            // cursor authoritative so the scheduler can collect and retry.
+            if (*available < 1) {
+                error.clear();
+                return ComponentInlineHostResult::Unsupported;
+            }
+        }
+        const bool completed = complete_job_effect(function, instruction, body, active_plan, frame,
             [&](std::uint32_t result, std::span<const std::uint64_t> words, std::string& detail) {
                 return frame.publish(result, words, detail);
             },
@@ -509,7 +905,9 @@ public:
                 std::optional<std::uint32_t> int_word;
                 for (std::uint32_t i = 0; i < graph.nodes().size(); ++i)
                     if (graph.nodes()[i].kind == IR_TYPE_I64) { int_word = graph.identity(i); break; }
-                if (!int_word) { error = "component integer host lacks its admitted Int type"; return {}; }
+                // A minimal checked program need not contain unused primitive
+                // types. No integer helper can be admitted without Int.
+                if (!int_word) continue;
                 owner->bindings_.emplace(binding_key(integer_runtime_module, ordinal), Binding{{*int_word, *int_word}, *int_word, integer_runtime_module, false});
             }
         }
@@ -722,45 +1120,8 @@ public:
             owner->bindings_.emplace(binding_key(vj_markdown_host_module, static_cast<unsigned>(VJCompilerHostIdentity::MarkdownRenderHtml)),
                 Binding{{*graph.identity(type.children[1])}, *graph.identity(type.children[0]), vj_markdown_host_module, true});
         }
-        owner->string_operations_.resize(owner->program_->functions().size());
-        // String capability identity is already part of the admitted source
-        // instruction. Do not materialize every artifact operation just to
-        // build this auxiliary table; the exact plan is validated when the
-        // string instruction is first executed.
-        for (std::size_t function = 0; function < owner->program_->functions().size(); ++function) {
-            const auto& body = source.functions()[function];
-            std::unique_ptr<std::vector<const Binding*>> table;
-            for (std::size_t instruction = 0; instruction < body.instructions.size(); ++instruction) {
-                const auto& op = body.instructions[instruction];
-                const auto identity = static_cast<VJCompilerHostIdentity>(op.host_function_ordinal);
-                const auto* contract = vj_compiler_host_contract(identity);
-                const bool string_operation = ComponentStringContract::supports(identity) &&
-                    ((contract && contract->module == op.host_module_index) ||
-                     op.host_module_index == language_value_module);
-                if (op.opcode != VJ_CPP_OPCODE_CALL_HOST || !string_operation)
-                    continue;
-                if (!table) table = std::make_unique<std::vector<const Binding*>>(body.instructions.size());
-                const auto found = owner->bindings_.find(binding_key(op.host_module_index, op.host_function_ordinal));
-                if (found == owner->bindings_.end() || found->second.module != op.host_module_index) {
-                    error = "String operation has no exact implemented binding";
-                    return {};
-                }
-                (*table)[instruction] = &found->second;
-            }
-            owner->string_operations_[function] = std::move(table);
-        }
-        owner->direct_operations_.resize(owner->program_->functions().size());
-        for(std::size_t function=0;function<owner->program_->functions().size();++function){
-            const auto& body=source.functions()[function];
-            auto table=std::make_unique<std::vector<const Binding*>>(body.instructions.size());
-            for(std::size_t instruction=0;instruction<body.instructions.size();++instruction){
-                const auto& op=body.instructions[instruction];
-                if(op.opcode!=VJ_CPP_OPCODE_CALL_HOST)continue;
-                const auto found=owner->bindings_.find(binding_key(op.host_module_index,op.host_function_ordinal));
-                if(found!=owner->bindings_.end())(*table)[instruction]=&found->second;
-            }
-            owner->direct_operations_[function]=std::move(table);
-        }
+        owner->program_bindings_=owner->build_program_bindings(owner->program_,error);
+        if(!owner->program_bindings_)return {};
         return owner;
     }
     // Native allocation effects are bound with the handler, not inferred from
@@ -815,21 +1176,27 @@ public:
         if(database_)database_->close();wake_->close();return true;
     }
     bool execute_string(const ComponentOperationPlan& plan,ComponentValueAccess& frame,std::string& error){
-        error.clear();if(thread_!=std::this_thread::get_id() || busy_ || plan.function()>=program_->functions().size() ||
-            plan.instruction()>=program_->functions()[plan.function()].executable->operations.size() ||
-            &program_->functions()[plan.function()].executable->operations[plan.instruction()]!=&plan ||
+        error.clear();
+        if(thread_!=std::this_thread::get_id() || busy_){
+            error="synchronous String execution requires its exact borrowed frame owner";return false;
+        }
+        const auto owner=program_->function_plan(plan.function(),error);
+        if(!owner || plan.function()>=program_->functions().size() ||
+            plan.instruction()>=owner->operations.size() ||
+            &owner->operations[plan.instruction()]!=&plan ||
             frame.layout().get()!=plan.frame() || frame.references().get()!=references_.get() ||
             plan.kind()!=ComponentOperationPlan::Kind::String ||
             (!plan.nonallocating() && !ComponentStringContract::baseline_safe(plan.string_identity()))){
             error="synchronous String execution requires its exact borrowed frame owner";return false;
         }
-        const auto& table=string_operations_[plan.function()];
+        auto origin = heap_->allocation_origin_scope(ComponentHeap::AllocationOrigin::HostResult);
+        const auto& table=program_bindings_->string_operations[plan.function()];
         if(!table || plan.instruction()>=table->size()){
             error="synchronous String plan lacks its exact bound handler";return false;
         }
         const auto* binding=(*table)[plan.instruction()];
         if(!binding){error="synchronous String plan lacks its exact bound handler";return false;}
-        if (!ComponentString::validate_plan(*program_, plan, error)) return false;
+        if (!ComponentString::validate_plan(*program_, plan, error,owner)) return false;
         Busy guard(busy_);
         std::array<std::span<const std::uint64_t>,3> arguments;
         for(std::size_t i=0;i<plan.operands().size();++i){
@@ -865,6 +1232,134 @@ private:
         }
         return true;
     }
+public:
+    class CandidateHostProof final {
+        friend class ComponentHostExecutor;
+        std::shared_ptr<ComponentCandidateMemory> memory_;
+        std::shared_ptr<const CheckedComponentProgram> program_;
+        std::pmr::vector<std::shared_ptr<const CheckedComponentProgram::FunctionPlan>> plans_;
+        std::pmr::vector<std::pair<std::uint32_t,std::uint32_t>> calls_;
+        std::pmr::vector<std::pair<std::uint32_t,std::uint32_t>> native_literals_;
+        bool indirect_calls_=false;
+        explicit CandidateHostProof(std::shared_ptr<ComponentCandidateMemory> memory)
+            :memory_(std::move(memory)),plans_(memory_ ? memory_.get() : std::pmr::new_delete_resource()),
+             calls_(memory_ ? memory_.get() : std::pmr::new_delete_resource()),
+             native_literals_(memory_ ? memory_.get() : std::pmr::new_delete_resource()) {}
+    public:
+        // Host-catalogue compatibility does not authorize closure or function
+        // values; a publisher must separately admit indirect call ownership.
+        [[nodiscard]] bool requires_indirect_admission() const noexcept {return indirect_calls_;}
+        // A host proof and closure map may be prepared at different times.
+        // Never combine facts captured from different plan generations.
+        // This identity check alone is not a publication or currentness proof.
+        [[nodiscard]] bool matches_plan_set(const CheckedOptimizedGeneration::ClosureMap& map) const noexcept {
+            if (!program_ || map.candidate()!=program_.get() || plans_.size()!=program_->functions().size()) return false;
+            for (std::size_t index=0;index<plans_.size();++index)
+                if (map.function_plan(*program_,static_cast<std::uint32_t>(index)).get()!=plans_[index].get()) return false;
+            return true;
+        }
+    };
+    // Compiler work belongs off the runtime thread. The proof pins every
+    // checked plan and records only direct host sites for owner-side checks.
+    [[nodiscard]] static std::shared_ptr<const CandidateHostProof> prepare_candidate_host_bindings(
+        std::shared_ptr<const CheckedComponentProgram> candidate, std::string& error,
+        std::stop_token cancellation = {}, std::shared_ptr<ComponentCandidateMemory> memory = {}) {
+        error.clear();
+        constexpr std::size_t max_functions=65536, max_host_calls=65536;
+        if (!candidate || !candidate->source() || candidate->functions().size()>max_functions) {
+            error="candidate host proof exceeds its admitted program limit";return {};
+        }
+        auto proof=std::shared_ptr<CandidateHostProof>(new CandidateHostProof(std::move(memory)));
+        proof->program_=std::move(candidate);
+        proof->plans_.reserve(proof->program_->functions().size());
+        for (std::uint32_t function=0; function<proof->program_->functions().size(); ++function) {
+            if (cancellation.stop_requested()) {error="candidate host proof cancelled";return {};}
+            auto plan=proof->program_->function_plan(function,error);
+            if (!plan || !plan->body_owner || !plan->frame) return {};
+            const auto& instructions=plan->body_owner->instructions;
+            for (std::size_t index=0; index<instructions.size(); ++index) {
+                if ((index & 1023U)==0 && cancellation.stop_requested()) {
+                    error="candidate host proof cancelled";return {};
+                }
+                const auto& op=instructions[index];
+                if (op.opcode==VJ_CPP_OPCODE_CALL_INDIRECT) {proof->indirect_calls_=true;continue;}
+                if (op.opcode==VJ_CPP_OPCODE_HOST_FUNCTION_ID) {
+                    if (proof->native_literals_.size()>=max_host_calls || index>UINT32_MAX) {
+                        error="candidate host proof exceeds its literal-site limit";return {};
+                    }
+                    proof->native_literals_.emplace_back(function,static_cast<std::uint32_t>(index));
+                    continue;
+                }
+                if (op.opcode!=VJ_CPP_OPCODE_CALL_HOST) continue;
+                if (proof->calls_.size()>=max_host_calls || index>UINT32_MAX) {
+                    error="candidate host proof exceeds its call-site limit";return {};
+                }
+                proof->calls_.emplace_back(function,static_cast<std::uint32_t>(index));
+            }
+            proof->plans_.push_back(std::move(plan));
+        }
+        if (cancellation.stop_requested()) {error="candidate host proof cancelled";return {};}
+        return proof;
+    }
+    // These bounded checks use the existing executor's service state; the
+    // returned result is not authority to switch frames or to publish.
+    bool verify_candidate_host_bindings(
+        const std::shared_ptr<const CandidateHostProof>& proof, std::string& error) const {
+        if (!idle(error)) return false;
+        const auto candidate=proof ? proof->program_ : nullptr;
+        if (!candidate || !candidate->source() || candidate->shapes().get()!=program_->shapes().get()) {
+            error="candidate host bindings require the existing value authority";return false;
+        }
+        for (std::uint32_t function=0; function<proof->plans_.size(); ++function)
+            if (!candidate->is_current_function_plan(function,proof->plans_[function].get())) {
+                error="candidate host proof has a stale function plan";return false;
+            }
+        if (proof->indirect_calls_ || !proof->native_literals_.empty()) {
+            const auto& original_tables=program_->source()->owned_tables();
+            const auto& candidate_tables=candidate->source()->owned_tables();
+            if (original_tables.host_signatures_!=candidate_tables.host_signatures_ ||
+                original_tables.host_nominals_!=candidate_tables.host_nominals_) {
+                error="candidate indirect host catalogue differs from its service owner";return false;
+            }
+        }
+        for (const auto& [function,instruction]:proof->native_literals_) {
+            const auto& plan=proof->plans_[function];
+            const auto& op=plan->body_owner->instructions[instruction];
+            const auto native=ComponentNativeCallable::lookup(*program_,
+                ComponentNativeCallable::encode(op.host_function_ordinal),error);
+            const auto& values=plan->frame->ranges().values;
+            if (!native || native->function.module_index!=op.host_module_index || op.result>=values.size() ||
+                candidate->shapes()->graph().identity(values[op.result].shape)!=std::optional(native->signature)) {
+                error="candidate native callable differs from its admitted host identity";return false;
+            }
+        }
+        for (const auto& [function,instruction]:proof->calls_) {
+                const auto& plan=proof->plans_[function];
+                const auto& body=*plan->body_owner;
+                const auto& op=body.instructions[instruction];
+                const VjHostFunctionId id{op.host_module_index,op.host_function_ordinal};
+                const auto original_signature=program_->source()->host_signature(id);
+                const auto candidate_signature=candidate->source()->host_signature(id);
+                const auto binding=bindings_.find(binding_key(id.module_index,id.function_ordinal));
+                if (!original_signature || !candidate_signature || *original_signature!=*candidate_signature ||
+                    binding==bindings_.end() || binding->second.module!=id.module_index) {
+                    error="candidate host call has no matching checked service binding";return false;
+                }
+                if (!validate_binding(op,body,*plan->frame,binding->second,error)) return false;
+        }
+        error.clear();return true;
+    }
+    // Combine owner-side host verification with the exact closure plan set.
+    // This is a snapshot prerequisite, not authority to publish a generation.
+    bool verify_candidate_generation_bindings(
+        const std::shared_ptr<const CandidateHostProof>& proof,
+        const CheckedOptimizedGeneration::ClosureMap& map,std::string& error) const {
+        if(!proof || map.original()!=program_.get() || !proof->matches_plan_set(map) || !map.current()) {
+            error="candidate host and closure proofs differ or are stale";return false;
+        }
+        return verify_candidate_host_bindings(proof,error);
+    }
+private:
     template<class Frame,class Publish>
     bool compute_string(const VjCppScalarCfgInstruction& op,const CheckedFunctionTables& body,const Frame& frame,
         const Binding& binding,std::string& error,Publish publish){
@@ -879,21 +1374,31 @@ private:
 public:
     // Owner-neutral completion for the job-owned execution path. The caller
     // has already authenticated the pending Effect and supplies the exact
-    // lexical borrow. This method deliberately covers only synchronous host
-    // contracts whose result can be published through that borrow; asynchronous
-    // services remain explicit scheduler boundaries.
+    // lexical borrow. Async services remain scheduler boundaries unless an
+    // explicit inline-submission candidate reuses their producer owner safely.
     template<class Publish,class CompleteEffect>
     bool complete_job_effect(std::uint32_t function,const VjCppScalarCfgInstruction& op,
-        const CheckedFunctionTables& body,ComponentValueAccess& frame,Publish publish,
+        const CheckedFunctionTables& body,const CheckedComponentProgram::FunctionPlan& active_plan,
+        ComponentValueAccess& frame,Publish publish,
         CompleteEffect complete_effect,std::string& error){
         error.clear();
-        const auto expected_body=(program_ && function<program_->functions().size())
-            ? program_->executable_body(function) : nullptr;
+        auto origin = heap_->allocation_origin_scope(ComponentHeap::AllocationOrigin::HostResult);
         if(thread_!=std::this_thread::get_id() || busy_ || !program_ || !references_ ||
-            function>=program_->functions().size() || !expected_body || &body!=expected_body.get() ||
-            frame.layout().get()!=program_->functions()[function].executable->frame.get() ||
+            function>=program_->functions().size() || active_plan.body_owner.get()!=&body ||
+            !active_plan.frame || active_plan.frame->owner().get()!=program_->shapes().get() ||
+            frame.layout().get()!=active_plan.frame.get() ||
             frame.references().get()!=references_.get()){
             error="job host completion requires its exact admitted program, body and lexical borrow";return false;
+        }
+        const auto& expected_body=active_plan.body_owner;
+        const auto base=reinterpret_cast<std::uintptr_t>(expected_body->instructions.data());
+        const auto address=reinterpret_cast<std::uintptr_t>(&op);
+        if(address<base || (address-base)%sizeof(VjCppScalarCfgInstruction)!=0){
+            error="job host completion instruction is outside its pinned body";return false;
+        }
+        const auto instruction=static_cast<std::size_t>((address-base)/sizeof(VjCppScalarCfgInstruction));
+        if(instruction>=expected_body->instructions.size() || &expected_body->instructions[instruction]!=&op){
+            error="job host completion instruction is outside its pinned body";return false;
         }
         if(op.opcode==VJ_CPP_OPCODE_HOST_FUNCTION_ID){
             if(op.result==UINT32_MAX || op.result>=frame.layout()->ranges().values.size()){
@@ -915,10 +1420,12 @@ public:
         }
         VjHostFunctionId host{op.host_module_index,op.host_function_ordinal};
         const Binding* admitted_binding=nullptr;
-        const auto instruction=static_cast<std::size_t>(&op-body.instructions.data());
-        if(op.opcode==VJ_CPP_OPCODE_CALL_HOST && function<direct_operations_.size() &&
-            direct_operations_[function] && instruction<direct_operations_[function]->size())
-            admitted_binding=(*direct_operations_[function])[instruction];
+        if(op.opcode==VJ_CPP_OPCODE_CALL_HOST && function<program_bindings_->direct_operations.size() &&
+            program_bindings_->direct_operations[function] && instruction<program_bindings_->direct_operations[function]->size()) {
+            const auto& cached=(*program_bindings_->direct_operations[function])[instruction];
+            if(cached.binding && cached.identity==binding_key(host.module_index,host.function_ordinal))
+                admitted_binding=cached.binding;
+        }
         if(op.opcode==VJ_CPP_OPCODE_CALL_INDIRECT){
             if(op.left==UINT32_MAX){error="job indirect host call has no callable operand";return false;}
             const auto words=frame.read(op.left,error);if(!error.empty() || words.size()!=1)return false;
@@ -939,7 +1446,7 @@ public:
             binding.may_allocate = host.function_ordinal != static_cast<unsigned>(VJCompilerHostIdentity::EnvironmentSet) &&
                 host.function_ordinal != static_cast<unsigned>(VJCompilerHostIdentity::EnvironmentRemove);
             for (std::size_t i = 0; i < op.call_argument_count; ++i) {
-                const auto value = body.call_arguments[op.first_call_argument + i].value;
+                const auto value = expected_body->call_arguments[op.first_call_argument + i].value;
                 binding.parameters.push_back(*program_->shapes()->graph().identity(ranges[value].shape));
             }
             if (op.result != UINT32_MAX) binding.result_word = *program_->shapes()->graph().identity(ranges[op.result].shape);
@@ -955,7 +1462,7 @@ public:
             Binding binding;
             binding.module = host.module_index;
             for (std::size_t i = 0; i < op.call_argument_count; ++i) {
-                const auto value = body.call_arguments[op.first_call_argument + i].value;
+                const auto value = expected_body->call_arguments[op.first_call_argument + i].value;
                 binding.parameters.push_back(*program_->shapes()->graph().identity(ranges[value].shape));
             }
             for (std::uint32_t i = 0; i < program_->shapes()->graph().nodes().size(); ++i)
@@ -970,18 +1477,16 @@ public:
                 std::to_string(host.module_index)+", ordinal="+std::to_string(host.function_ordinal)+")";
             return false;
         }
-        if(!admitted_binding){
-            if(!validate_binding(op,body,*frame.layout(),found->second,error))return false;
-            admitted_binding=&found->second;
-        }
+        if(!admitted_binding)admitted_binding=&found->second;
+        if(!validate_binding(op,*expected_body,*frame.layout(),*admitted_binding,error))return false;
         const auto& binding=*admitted_binding;
         Busy guard(busy_);
         const auto identity=static_cast<VJCompilerHostIdentity>(host.function_ordinal);
         if (host.module_index == vj_core_host_module && identity == VJCompilerHostIdentity::Assert) {
-            const auto condition = frame.read(body.call_arguments[op.first_call_argument].value, error);
+            const auto condition = frame.read(expected_body->call_arguments[op.first_call_argument].value, error);
             if (!error.empty() || condition.size() != 1) return false;
             if (std::bit_cast<std::int64_t>(condition[0]) == 0) {
-                const auto message = frame.read(body.call_arguments[op.first_call_argument + 1].value, error);
+                const auto message = frame.read(expected_body->call_arguments[op.first_call_argument + 1].value, error);
                 if (!error.empty() || message.size() != 1) return false;
                 const auto text = heap_->string({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), message[0]}, error);
                 if (!text) return false;
@@ -992,12 +1497,12 @@ public:
         }
         if (host.module_index == vj_bytes_host_module) {
             const auto read_bytes = [&](std::size_t index) -> std::optional<std::span<const std::uint8_t>> {
-                const auto words = frame.read(body.call_arguments[op.first_call_argument + index].value, error);
+                const auto words = frame.read(expected_body->call_arguments[op.first_call_argument + index].value, error);
                 if (!error.empty() || words.size() != 1) return {};
                 return heap_->bytes({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), words[0]}, error);
             };
             const auto read_string = [&](std::size_t index) -> std::optional<std::string_view> {
-                const auto words = frame.read(body.call_arguments[op.first_call_argument + index].value, error);
+                const auto words = frame.read(expected_body->call_arguments[op.first_call_argument + index].value, error);
                 if (!error.empty() || words.size() != 1) return {};
                 return heap_->string({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), words[0]}, error);
             };
@@ -1022,7 +1527,7 @@ public:
                     std::bit_cast<std::uint64_t>(static_cast<std::int64_t>(input->size()))}, error);
             }
             if (identity == VJCompilerHostIdentity::BytesByteAt) {
-                const auto index_words = frame.read(body.call_arguments[op.first_call_argument + 1].value, error);
+                const auto index_words = frame.read(expected_body->call_arguments[op.first_call_argument + 1].value, error);
                 if (!error.empty() || index_words.size() != 1) return false;
                 const auto index = std::bit_cast<std::int64_t>(index_words[0]);
                 auto output = ValueConstruction::create(program_->shapes(), roots_, binding.result_word, error);
@@ -1041,9 +1546,9 @@ public:
                 }, error);
             }
             if (identity == VJCompilerHostIdentity::BytesSlice) {
-                const auto start_words = frame.read(body.call_arguments[op.first_call_argument + 1].value, error);
+                const auto start_words = frame.read(expected_body->call_arguments[op.first_call_argument + 1].value, error);
                 if (!error.empty() || start_words.size() != 1) return false;
-                const auto end_words = frame.read(body.call_arguments[op.first_call_argument + 2].value, error);
+                const auto end_words = frame.read(expected_body->call_arguments[op.first_call_argument + 2].value, error);
                 if (!error.empty() || end_words.size() != 1) return false;
                 const auto start = std::bit_cast<std::int64_t>(start_words[0]);
                 const auto end = std::bit_cast<std::int64_t>(end_words[0]);
@@ -1079,7 +1584,7 @@ public:
             return publish(op.result, std::array<std::uint64_t, 1>{result ? 1U : 0U}, error);
         }
         if (host.module_index == vj_crypto_host_module && identity == VJCompilerHostIdentity::CryptoRandomToken) {
-            const auto input = frame.read(body.call_arguments[op.first_call_argument].value, error);
+            const auto input = frame.read(expected_body->call_arguments[op.first_call_argument].value, error);
             if (!error.empty() || input.size() != 1 || binding.parameters.size() != 1) return false;
             const auto size = std::bit_cast<std::int64_t>(input[0]);
             if (size < 0 || size > 1024 * 1024) { error = "Random token entropy must be between 0 and 1048576 bytes"; return false; }
@@ -1092,7 +1597,7 @@ public:
             return publish(op.result, std::array<std::uint64_t, 1>{value->payload}, error);
         }
         if (host.module_index == vj_crypto_host_module && identity == VJCompilerHostIdentity::CryptoSha256Hex) {
-            const auto input = frame.read(body.call_arguments[op.first_call_argument].value, error);
+            const auto input = frame.read(expected_body->call_arguments[op.first_call_argument].value, error);
             if (!error.empty() || input.size() != 1) return false;
             const auto text = heap_->string({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), input[0]}, error); if (!text) return false;
             static const int initialized = sodium_init(); if (initialized < 0) { error = "libsodium initialization failed"; return false; }
@@ -1102,7 +1607,7 @@ public:
             return publish(op.result, std::array<std::uint64_t, 1>{value->payload}, error);
         }
         if (host.module_index == vj_crypto_host_module && identity == VJCompilerHostIdentity::CryptoBase64UrlEncode) {
-            const auto input = frame.read(body.call_arguments[op.first_call_argument].value, error); if (!error.empty() || input.size() != 1) return false;
+            const auto input = frame.read(expected_body->call_arguments[op.first_call_argument].value, error); if (!error.empty() || input.size() != 1) return false;
             const auto text = heap_->string({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), input[0]}, error); if (!text) return false;
             static const int initialized = sodium_init(); if (initialized < 0) { error = "libsodium initialization failed"; return false; }
             const auto length = sodium_base64_encoded_len(text->size(), sodium_base64_VARIANT_URLSAFE_NO_PADDING); std::string encoded(length, '\0');
@@ -1111,8 +1616,8 @@ public:
             return publish(op.result, std::array<std::uint64_t, 1>{value->payload}, error);
         }
         if (host.module_index == vj_crypto_host_module && identity == VJCompilerHostIdentity::CryptoSignEd25519) {
-            const auto key_words = frame.read(body.call_arguments[op.first_call_argument].value, error); if (!error.empty() || key_words.empty()) return false;
-            const auto message_words = frame.read(body.call_arguments[op.first_call_argument + 1].value, error); if (!error.empty() || message_words.size() != 1) return false;
+            const auto key_words = frame.read(expected_body->call_arguments[op.first_call_argument].value, error); if (!error.empty() || key_words.empty()) return false;
+            const auto message_words = frame.read(expected_body->call_arguments[op.first_call_argument + 1].value, error); if (!error.empty() || message_words.size() != 1) return false;
             const auto key_shape = binding.parameters[0]; auto resource = heap_->resource({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), key_words[0]}, key_shape, error); if (!resource) return false;
             auto key = std::dynamic_pointer_cast<Ed25519KeyResource>(resource); if (!key) { error = "Ed25519 signing key resource is invalid"; return false; }
             const auto message = heap_->string({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), message_words[0]}, error); if (!message) return false;
@@ -1122,7 +1627,7 @@ public:
             return publish(op.result, std::array<std::uint64_t, 1>{value->payload}, error);
         }
         if (host.module_index == vj_crypto_host_module && identity == VJCompilerHostIdentity::CryptoBase64UrlDecode) {
-            const auto input = frame.read(body.call_arguments[op.first_call_argument].value, error); if (!error.empty() || input.size() != 1) return false;
+            const auto input = frame.read(expected_body->call_arguments[op.first_call_argument].value, error); if (!error.empty() || input.size() != 1) return false;
             const auto encoded = heap_->string({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), input[0]}, error); if (!encoded) return false;
             const auto shape = binding.result_word - 1; const auto optional = component_optional_layout(*program_->shapes(), shape, error); if (!optional) return false;
             std::vector<std::uint64_t> words(program_->shapes()->layouts()[shape].words, 0); std::string decoded(encoded->size(), '\0'); std::size_t length = 0; const char* end = nullptr;
@@ -1136,7 +1641,7 @@ public:
             return output->borrow([&](auto result_words, std::string& detail) { return publish(op.result, result_words, detail); }, error);
         }
         if (host.module_index == vj_markdown_host_module && identity == VJCompilerHostIdentity::MarkdownRenderHtml) {
-            const auto input = frame.read(body.call_arguments[op.first_call_argument].value, error); if (!error.empty() || input.size() != 1) return false;
+            const auto input = frame.read(expected_body->call_arguments[op.first_call_argument].value, error); if (!error.empty() || input.size() != 1) return false;
             const auto source = heap_->string({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), input[0]}, error); if (!source) return false;
             static std::once_flag registration; std::call_once(registration, [] { cmark_gfm_core_extensions_ensure_registered(); });
             constexpr auto options = CMARK_OPT_DEFAULT | CMARK_OPT_VALIDATE_UTF8;
@@ -1149,9 +1654,9 @@ public:
             return publish(op.result, std::array<std::uint64_t, 1>{value->payload}, error);
         }
         if (host.module_index == vj_crypto_host_module && identity == VJCompilerHostIdentity::CryptoVerifyEd25519) {
-            const auto key_words = frame.read(body.call_arguments[op.first_call_argument].value, error); if (!error.empty() || key_words.empty()) return false;
-            const auto message_words = frame.read(body.call_arguments[op.first_call_argument + 1].value, error); if (!error.empty() || message_words.size() != 1) return false;
-            const auto encoded_words = frame.read(body.call_arguments[op.first_call_argument + 2].value, error); if (!error.empty() || encoded_words.size() != 1) return false;
+            const auto key_words = frame.read(expected_body->call_arguments[op.first_call_argument].value, error); if (!error.empty() || key_words.empty()) return false;
+            const auto message_words = frame.read(expected_body->call_arguments[op.first_call_argument + 1].value, error); if (!error.empty() || message_words.size() != 1) return false;
+            const auto encoded_words = frame.read(expected_body->call_arguments[op.first_call_argument + 2].value, error); if (!error.empty() || encoded_words.size() != 1) return false;
             auto resource = heap_->resource({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), key_words[0]}, binding.parameters[0], error); if (!resource) return false;
             auto key = std::dynamic_pointer_cast<Ed25519KeyResource>(resource); if (!key) { error = "Ed25519 verification key resource is invalid"; return false; }
             const auto message = heap_->string({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), message_words[0]}, error); if (!message) return false;
@@ -1162,8 +1667,8 @@ public:
             return publish(op.result, std::array<std::uint64_t, 1>{valid ? 1u : 0u}, error);
         }
         if (host.module_index == vj_datetime_host_module && identity == VJCompilerHostIdentity::DatetimeFormatUtc) {
-            const auto timestamp = frame.read(body.call_arguments[op.first_call_argument].value, error); if (!error.empty() || timestamp.size() != 1) return false;
-            const auto format_words = frame.read(body.call_arguments[op.first_call_argument + 1].value, error); if (!error.empty() || format_words.size() != 1) return false;
+            const auto timestamp = frame.read(expected_body->call_arguments[op.first_call_argument].value, error); if (!error.empty() || timestamp.size() != 1) return false;
+            const auto format_words = frame.read(expected_body->call_arguments[op.first_call_argument + 1].value, error); if (!error.empty() || format_words.size() != 1) return false;
             const auto format = heap_->string({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), format_words[0]}, error); if (!format) return false;
             std::tm calendar{}; const auto seconds = std::bit_cast<std::int64_t>(timestamp[0]); const auto instant = static_cast<std::time_t>(seconds);
             if (!gmtime_r(&instant, &calendar)) { error = "UTC date-time conversion failed"; return false; }
@@ -1177,9 +1682,9 @@ public:
             if (!bcrypt_ || binding.parameters.size() != 2 || op.call_argument_count != 2) {
                 error = "job bcrypt host has no admitted async owner"; return false;
             }
-            const auto password_words = frame.read(body.call_arguments[op.first_call_argument].value, error);
+            const auto password_words = frame.read(expected_body->call_arguments[op.first_call_argument].value, error);
             if (!error.empty() || password_words.size() != 1) return false;
-            const auto hash_words = frame.read(body.call_arguments[op.first_call_argument + 1].value, error);
+            const auto hash_words = frame.read(expected_body->call_arguments[op.first_call_argument + 1].value, error);
             if (!error.empty() || hash_words.size() != 1) return false;
             const auto password = heap_->string({VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), password_words[0]}, error);
             if (!password) return false;
@@ -1194,9 +1699,9 @@ public:
                 error = "job integer host requires two admitted Int operands";
                 return false;
             }
-            const auto left_words = frame.read(body.call_arguments[op.first_call_argument].value, error);
+            const auto left_words = frame.read(expected_body->call_arguments[op.first_call_argument].value, error);
             if (!error.empty() || left_words.size() != 1) return false;
-            const auto right_words = frame.read(body.call_arguments[op.first_call_argument + 1].value, error);
+            const auto right_words = frame.read(expected_body->call_arguments[op.first_call_argument + 1].value, error);
             if (!error.empty() || right_words.size() != 1) return false;
             const auto left = std::bit_cast<std::int64_t>(left_words[0]);
             const auto right = std::bit_cast<std::int64_t>(right_words[0]);
@@ -1220,7 +1725,7 @@ public:
             return publish(op.result,std::array<std::uint64_t,1>{value->payload},error);
         }
         if(host.module_index==vj_fs_host_module){
-            const auto path_words=frame.read(body.call_arguments[op.first_call_argument].value,error);if(!error.empty())return false;
+            const auto path_words=frame.read(expected_body->call_arguments[op.first_call_argument].value,error);if(!error.empty())return false;
             const auto path=heap_->string({VJ_VALUE_HEAP_HANDLE,heap_->arena_id(),path_words[0]},error);if(!path)return false;
             NativeFilesystemOperation operation;
             switch(identity){
@@ -1250,15 +1755,15 @@ public:
                 error="job HTTP rate-limit host has an invalid admitted signature";return false;
             }
             const auto read_string=[&](std::size_t index)->std::optional<std::string_view>{
-                const auto words=frame.read(body.call_arguments[op.first_call_argument+index].value,error);
+                const auto words=frame.read(expected_body->call_arguments[op.first_call_argument+index].value,error);
                 if(!error.empty() || words.size()!=1)return {};
                 return heap_->string({VJ_VALUE_HEAP_HANDLE,heap_->arena_id(),words[0]},error);
             };
             const auto scope=read_string(0);if(!scope)return false;
             const auto remote=read_string(1);if(!remote)return false;
-            const auto window_words=frame.read(body.call_arguments[op.first_call_argument+2].value,error);
+            const auto window_words=frame.read(expected_body->call_arguments[op.first_call_argument+2].value,error);
             if(!error.empty() || window_words.size()!=1)return false;
-            const auto maximum_words=frame.read(body.call_arguments[op.first_call_argument+3].value,error);
+            const auto maximum_words=frame.read(expected_body->call_arguments[op.first_call_argument+3].value,error);
             if(!error.empty() || maximum_words.size()!=1)return false;
             auto prepared=rate_limits_.prepare_consume(*scope,*remote,
                 std::bit_cast<std::int64_t>(window_words[0]),
@@ -1284,9 +1789,9 @@ public:
                 error = "job route compilation requires two admitted String arrays";
                 return false;
             }
-            const auto method_words = frame.read(body.call_arguments[op.first_call_argument].value, error);
+            const auto method_words = frame.read(expected_body->call_arguments[op.first_call_argument].value, error);
             if (!error.empty() || method_words.size() != 1) return false;
-            const auto pattern_words = frame.read(body.call_arguments[op.first_call_argument + 1].value, error);
+            const auto pattern_words = frame.read(expected_body->call_arguments[op.first_call_argument + 1].value, error);
             if (!error.empty() || pattern_words.size() != 1) return false;
             const VjValue methods{VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), method_words[0]};
             const VjValue patterns{VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), pattern_words[0]};
@@ -1321,11 +1826,11 @@ public:
                 error = "job route matching requires an index, method and path";
                 return false;
             }
-            const auto index_words = frame.read(body.call_arguments[op.first_call_argument].value, error);
+            const auto index_words = frame.read(expected_body->call_arguments[op.first_call_argument].value, error);
             if (!error.empty() || index_words.size() != 1) return false;
-            const auto method_words = frame.read(body.call_arguments[op.first_call_argument + 1].value, error);
+            const auto method_words = frame.read(expected_body->call_arguments[op.first_call_argument + 1].value, error);
             if (!error.empty() || method_words.size() != 1) return false;
-            const auto path_words = frame.read(body.call_arguments[op.first_call_argument + 2].value, error);
+            const auto path_words = frame.read(expected_body->call_arguments[op.first_call_argument + 2].value, error);
             if (!error.empty() || path_words.size() != 1) return false;
             const VjValue index_value{VJ_VALUE_HEAP_HANDLE, heap_->arena_id(), index_words[0]};
             const auto native = heap_->resource(index_value, binding.parameters[0], error);
@@ -1341,7 +1846,7 @@ public:
             return publish(op.result, std::array<std::uint64_t, 1>{std::bit_cast<std::uint64_t>(result)}, error);
         }
         if(host.module_index==vj_url_host_module && identity==VJCompilerHostIdentity::UrlParseQueryPairs){
-            const auto input=frame.read(body.call_arguments[op.first_call_argument].value,error);
+            const auto input=frame.read(expected_body->call_arguments[op.first_call_argument].value,error);
             if(!error.empty() || input.size()!=1)return false;
             const auto text=heap_->string({VJ_VALUE_HEAP_HANDLE,heap_->arena_id(),input[0]},error);if(!text)return false;
             if(!valid_utf8(*text)){error="job URL query input requires valid UTF-8";return false;}
@@ -1382,7 +1887,7 @@ public:
                 program_->shapes()->graph().nodes()[binding.result_word-1].kind!=IR_TYPE_NULLABLE){
                 error="job URL path decode has an invalid admitted nullable String contract";return false;
             }
-            const auto input=frame.read(body.call_arguments[op.first_call_argument].value,error);
+            const auto input=frame.read(expected_body->call_arguments[op.first_call_argument].value,error);
             if(!error.empty() || input.size()!=1)return false;
             const auto text=heap_->string({VJ_VALUE_HEAP_HANDLE,heap_->arena_id(),input[0]},error);
             if(!text)return false;
@@ -1418,7 +1923,7 @@ public:
                 error="job crypto UUID host has an invalid admitted signature";return false;
             }
             static const int initialized=sodium_init();if(initialized<0){error="libsodium initialization failed";return false;}
-            std::array<unsigned char,16> bytes{};randombytes_buf(bytes.data(),bytes.size());
+            std::array<unsigned char,16> bytes{};crypto_uuid_random_block(bytes);
             bytes[6]=static_cast<unsigned char>((bytes[6]&0x0f)|0x40);
             bytes[8]=static_cast<unsigned char>((bytes[8]&0x3f)|0x80);
             constexpr char hex[]="0123456789abcdef";std::array<char,36> text{};std::size_t output=0;
@@ -1435,7 +1940,7 @@ public:
             const bool signing=identity==VJCompilerHostIdentity::CryptoLoadSigningKey;
             std::array<std::string_view,2> texts{};
             for(std::size_t i=0;i<(signing?2u:1u);++i){
-                const auto words=frame.read(body.call_arguments[op.first_call_argument+i].value,error);if(!error.empty())return false;
+                const auto words=frame.read(expected_body->call_arguments[op.first_call_argument+i].value,error);if(!error.empty())return false;
                 const auto text=heap_->string({VJ_VALUE_HEAP_HANDLE,heap_->arena_id(),words[0]},error);if(!text)return false;texts[i]=*text;
             }
             static const int initialized=sodium_init();if(initialized<0){error="libsodium initialization failed";return false;}
@@ -1469,14 +1974,14 @@ public:
         }
         if(identity==VJCompilerHostIdentity::WriteStdout){
             if(binding.parameters.size()!=1){error="job stdout host has an invalid admitted arity";return false;}
-            const auto words=frame.read(body.call_arguments[op.first_call_argument].value,error);if(!error.empty())return false;
+            const auto words=frame.read(expected_body->call_arguments[op.first_call_argument].value,error);if(!error.empty())return false;
             const auto bytes=heap_->string({VJ_VALUE_HEAP_HANDLE,heap_->arena_id(),words[0]},error);if(!bytes)return false;
             return complete_effect([&](std::string& detail){return native_write_stdout(output_,*bytes,detail);},error);
         }
         if(host.module_index==vj_clock_host_module){
             if(identity==VJCompilerHostIdentity::ClockSleep){
                 if(!timers_ || !tasks_){error="job clock host has no admitted timer owner";return false;}
-                const auto delay=frame.read(body.call_arguments[op.first_call_argument].value,error);
+                const auto delay=frame.read(expected_body->call_arguments[op.first_call_argument].value,error);
                 if(!error.empty() || delay.size()!=1)return false;
                 auto output=ValueConstruction::create(program_->shapes(),roots_,binding.result_word,error);
                 if(!output)return false;
@@ -1490,7 +1995,7 @@ public:
         if(host.module_index==vj_gc_host_module){
             if(identity==VJCompilerHostIdentity::GcMetric){
                 if(op.call_argument_count!=1){error="GC metric requires one integer argument";return false;}
-                const auto words=frame.read(body.call_arguments[op.first_call_argument].value,error);
+                const auto words=frame.read(expected_body->call_arguments[op.first_call_argument].value,error);
                 if(!error.empty() || words.size()!=1)return false;
                 const auto metric=std::bit_cast<std::int64_t>(words[0]);
                 const auto value=(metric>=1 && metric<=21) ? std::int64_t{0} : std::int64_t{-1};
@@ -1507,11 +2012,11 @@ public:
         }
         if(host.module_index==vj_fs_async_host_module){
             if(!tasks_ || !filesystem_task_word_){error="job filesystem host has no admitted Task owner";return false;}
-            const auto path_words=frame.read(body.call_arguments[op.first_call_argument].value,error);if(!error.empty())return false;
+            const auto path_words=frame.read(expected_body->call_arguments[op.first_call_argument].value,error);if(!error.empty())return false;
             const auto path=heap_->string({VJ_VALUE_HEAP_HANDLE,heap_->arena_id(),path_words[0]},error);if(!path)return false;
             std::span<const std::uint8_t> bytes;
             if(binding.parameters.size()==2){
-                const auto data=frame.read(body.call_arguments[op.first_call_argument+1].value,error);if(!error.empty())return false;
+                const auto data=frame.read(expected_body->call_arguments[op.first_call_argument+1].value,error);if(!error.empty())return false;
                 const auto view=heap_->bytes({VJ_VALUE_HEAP_HANDLE,heap_->arena_id(),data[0]},error);if(!view)return false;bytes=*view;
             }
             if(!filesystem_){
@@ -1526,7 +2031,7 @@ public:
             std::array<std::span<const std::uint64_t>,3> arguments;
             if(binding.parameters.size()>arguments.size()){error="job database argument count is invalid";return false;}
             for(std::size_t i=0;i<binding.parameters.size();++i){
-                arguments[i]=frame.read(body.call_arguments[op.first_call_argument+i].value,error);if(!error.empty())return false;
+                arguments[i]=frame.read(expected_body->call_arguments[op.first_call_argument+i].value,error);if(!error.empty())return false;
             }
             auto output=ValueConstruction::create(program_->shapes(),roots_,binding.result_word,error);if(!output)return false;
             const auto& graph=program_->shapes()->graph();
@@ -1541,7 +2046,7 @@ public:
             std::array<std::span<const std::uint64_t>,3> arguments;
             if(binding.parameters.size()>arguments.size()){error="job environment argument count is invalid";return false;}
             for(std::size_t i=0;i<binding.parameters.size();++i){
-                arguments[i]=frame.read(body.call_arguments[op.first_call_argument+i].value,error);if(!error.empty())return false;
+                arguments[i]=frame.read(expected_body->call_arguments[op.first_call_argument+i].value,error);if(!error.empty())return false;
             }
             const auto& graph=program_->shapes()->graph();
             const bool void_result=graph.nodes()[binding.result_word-1].kind==IR_TYPE_VOID;
@@ -1557,7 +2062,7 @@ public:
                 (identity!=VJCompilerHostIdentity::JsonIsValid && !json_)){
                 error="job JSON host requires its bound unary codec";return false;
             }
-            const auto input=frame.read(body.call_arguments[op.first_call_argument].value,error);if(!error.empty())return false;
+            const auto input=frame.read(expected_body->call_arguments[op.first_call_argument].value,error);if(!error.empty())return false;
             if(identity==VJCompilerHostIdentity::JsonStringifyValue){
                 std::string encoded;if(!json_->stringify(input,encoded,error))return false;
                 auto value=heap_->make_string(binding.result_word,encoded,error);if(!value)return false;

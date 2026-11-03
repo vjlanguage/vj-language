@@ -8,6 +8,19 @@
 
 namespace vj::engine::cpp {
 
+// Checked package types may be loaded from either the build tree or an
+// installed artifact root. Their nominal identity is the logical module
+// suffix, not the physical installation path. Keep ordinary project paths
+// exact; normalize only the relocatable roots already recognized by checked
+// type linking.
+inline std::string_view checked_function_type_module_identity(std::string_view path) noexcept {
+    for (const auto marker : {std::string_view{"/stdlib/"}, std::string_view{"/vj_packages/"}}) {
+        const auto at=path.rfind(marker);
+        if (at!=std::string_view::npos && at+marker.size()<path.size()) return path.substr(at);
+    }
+    return path;
+}
+
 // Private compiler construction. Numeric type words select admitted roots;
 // only deterministic rooted shape digests enter persistent function identity.
 class CheckedFunctionConstruction final {
@@ -65,7 +78,8 @@ public:
             hash.number(node.array_fixed_length);hash.number(node.array_fixed_length?node.array_length:0);
             hash.number(node.variadic);hash.number(node.is_variant);
             if(node.kind==IR_TYPE_STRUCT) {
-                hash.string(node.name);hash.string(node.defining_module);
+                hash.string(node.name);
+                hash.string(checked_function_type_module_identity(node.defining_module));
                 hash.number(node.has_declaration_offset);hash.number(node.declaration_offset);
                 hash.number(node.nominal_alternative);
                 hash.number(node.field_names.size());for(const auto& name:node.field_names) hash.string(name);

@@ -117,10 +117,37 @@ class Publisher final {
         const auto& info = found->second;
         const auto parent = declaration(info.enclosing);
         DeclarationRow row; row.enclosing = parent;
+        // Intrinsic providers are compiler-owned contracts, not source-owned
+        // VJ modules. They intentionally have no source generation to publish;
+        // host_symbol() authenticates their exports separately.
+        if (info.module && info.module->resolved_path &&
+            vj_intrinsic_module_by_virtual_path(info.module->resolved_path))
+            return {};
+        // A declaration can be reached through a checked body imported from a
+        // module that was not itself eligible for the initial discovery pass
+        // (notably compiler-owned intrinsic providers). Resolve and retain its
+        // checked context at the point of use instead of treating the discovery
+        // map as a complete ownership proof.
+        auto context = contexts_.find(info.module);
+        if (context == contexts_.end()) {
+            std::string resolved;
+            std::string context_error;
+            if (!module_loader_checked_context_identity(loader_, info.module, resolved, context_error)) {
+                error_ = "body catalogue source generation unavailable for " +
+                    std::string(info.module && info.module->resolved_path ? info.module->resolved_path : "<missing>") +
+                    (context_error.empty() ? std::string{} : ": " + context_error);
+                return {};
+            }
+            context = contexts_.emplace(info.module, std::move(resolved)).first;
+        }
         if (!relative_identity(loader_, info.module->resolved_path, &row.module) ||
-            !identity_from_hex(contexts_.at(info.module), row.generation)) { fail("body catalogue source generation unavailable"); return {}; }
+            !identity_from_hex(context->second, row.generation)) {
+            error_ = "body catalogue source generation unavailable for " +
+                std::string(info.module && info.module->resolved_path ? info.module->resolved_path : "<missing>");
+            return {};
+        }
         row.kind = static_cast<std::uint32_t>(source->type); row.source_offset = source->location.offset;
-        row.identity = vj::checked_declaration_identity(info.module->resolved_path, contexts_.at(info.module), row.kind, row.source_offset);
+        row.identity = vj::checked_declaration_identity(info.module->resolved_path, context->second, row.kind, row.source_offset);
         row.signature = type(info.signature);
         if (!parent.empty()) row.parameters = current_.declarations[parent.value-1].parameters;
         const ASTTypeParam* parameters = nullptr; std::size_t count = 0;
@@ -236,10 +263,16 @@ class Publisher final {
         const bool compiler_host = source->compiler_host_identity != static_cast<std::uint32_t>(VJCompilerHostIdentity::None);
         if (compiler_host && !host_symbol(source)) return {};
         row.declaration = compiler_host ? DeclarationRef{} : declaration(source->declaration);
-        if (const auto owned = symbol_owners_.find(source); owned != symbol_owners_.end()) row.lexical_owner = declaration(owned->second);
-        else for (auto* scope = source->declaring_scope; scope; scope = scope->parent) {
-            const auto owned = scope_owners_.find(scope);
-            if (owned != scope_owners_.end()) { row.lexical_owner = declaration(owned->second); break; }
+        // Compiler-host symbols have no VJ lexical declaration owner. Their
+        // authenticated intrinsic contract is the owner; attempting to attach
+        // the imported provider's virtual declaration forces source-generation
+        // publication for `/__vj_intrinsic__/*` modules.
+        if (!compiler_host) {
+            if (const auto owned = symbol_owners_.find(source); owned != symbol_owners_.end()) row.lexical_owner = declaration(owned->second);
+            else for (auto* scope = source->declaring_scope; scope; scope = scope->parent) {
+                const auto owned = scope_owners_.find(scope);
+                if (owned != scope_owners_.end()) { row.lexical_owner = declaration(owned->second); break; }
+            }
         }
         if (!row.declaration.empty() && (source->kind == SYMBOL_FUNCTION || source->kind == SYMBOL_VARIABLE || source->kind == SYMBOL_CONSTANT))
             row.lexical_owner = current_.declarations[row.declaration.value-1].enclosing;

@@ -46,6 +46,7 @@
 #include <cstring>
 #include <ctime>
 #include <chrono>
+#include <cmath>
 #include <algorithm>
 #include <array>
 #include <mutex>
@@ -1996,6 +1997,9 @@ static constexpr uint64_t kNativeHttpProfileSampleMask = 63;
 static constexpr size_t kNativeHttpProfileSampleCapacity = 256;
 static constexpr size_t kNativeHttpProfileCpuScopeCapacity = 32;
 static constexpr size_t kNativeHttpProfileNoSample = SIZE_MAX;
+// Fixed microsecond buckets keep percentile diagnostics bounded and avoid
+// per-request allocation or file I/O. The final bucket captures longer spans.
+static constexpr size_t kNativeHttpProfileLatencyBucketCount = 4097;
 
 static bool native_http_profile_thread_cpu_time_ns(uint64_t* out_ns) noexcept {
     if (!out_ns) return false;
@@ -2093,6 +2097,8 @@ struct NativeHttpProfileStats {
     std::atomic<double> dequeue_to_commit_max_ms{0.0};
     std::atomic<double> callback_to_commit_max_ms{0.0};
     std::atomic<double> poll_start_to_submit_max_ms{0.0};
+    std::array<std::atomic<uint64_t>, kNativeHttpProfileLatencyBucketCount>
+        request_span_latency_us{};
     std::atomic<uint64_t> owner_cpu_sample_count{0};
     std::atomic<uint64_t> owner_cpu_total_ns{0};
     std::atomic<uint64_t> owner_cpu_clock_failures{0};
@@ -2404,6 +2410,36 @@ static void native_http_profile_request_base_url_boxed_cache(bool hit) {
     }
 }
 
+static size_t native_http_profile_latency_bucket(double elapsed_ms) noexcept {
+    if (!(elapsed_ms > 0.0) || !std::isfinite(elapsed_ms)) return 0;
+    double const micros = elapsed_ms * 1000.0;
+    if (micros >= static_cast<double>(kNativeHttpProfileLatencyBucketCount - 1)) {
+        return kNativeHttpProfileLatencyBucketCount - 1;
+    }
+    return static_cast<size_t>(micros);
+}
+
+static void native_http_profile_record_request_span(double elapsed_ms) noexcept {
+    NativeHttpProfileState& state = native_http_profile_state();
+    state.stats.request_span_latency_us[
+        native_http_profile_latency_bucket(elapsed_ms)].fetch_add(
+            1, std::memory_order_relaxed);
+}
+
+static double native_http_profile_latency_percentile(
+    const std::array<std::atomic<uint64_t>, kNativeHttpProfileLatencyBucketCount>& histogram,
+    uint64_t sample_count, double percentile) noexcept {
+    if (sample_count == 0) return 0.0;
+    uint64_t const rank = std::max<uint64_t>(
+        1, static_cast<uint64_t>(std::ceil(static_cast<double>(sample_count) * percentile)));
+    uint64_t cumulative = 0;
+    for (size_t bucket = 0; bucket < histogram.size(); ++bucket) {
+        cumulative += histogram[bucket].load(std::memory_order_relaxed);
+        if (cumulative >= rank) return static_cast<double>(bucket) / 1000.0;
+    }
+    return static_cast<double>(histogram.size() - 1) / 1000.0;
+}
+
 static void native_http_profile_request_dequeued(int64_t server_id, int64_t conn_id,
                                             std::chrono::steady_clock::time_point poll_start) {
     vj_native_feedback_mark_hot();
@@ -2701,9 +2737,12 @@ static void native_http_profile_reply(int64_t server_id, int64_t conn_id,
     double const transport_submit_ms = ms(completed - reply_start);
     double const poll_start_to_submit_ms = sample.callback_path
         ? 0.0 : ms(completed - sample.poll_start);
+    double const request_span_ms = sample.callback_path
+        ? callback_to_commit_ms : poll_start_to_submit_ms;
     NativeHttpProfileState& state = native_http_profile_state();
     NativeHttpProfileStats& stats = state.stats;
     stats.count.fetch_add(1, std::memory_order_relaxed);
+    native_http_profile_record_request_span(request_span_ms);
     if (sample.owner_cpu_measured) {
         stats.owner_cpu_sample_count.fetch_add(1, std::memory_order_relaxed);
         stats.owner_cpu_total_ns.fetch_add(sample.owner_cpu_ns, std::memory_order_relaxed);
@@ -2937,15 +2976,23 @@ static void native_http_profile_report() {
     stats.scope_reused_arrays_last = read_size(atomic_stats.scope_reused_arrays_last);
     stats.scope_reused_objects_last = read_size(atomic_stats.scope_reused_objects_last);
     stats.scope_direct_array_consumptions_last = read_size(atomic_stats.scope_direct_array_consumptions_last);
-    const bool has_route_activity = stats.route_plan_hits != 0 ||
-        stats.route_plan_refreshes != 0 || stats.route_feedback_samples != 0;
-    if (stats.count == 0 && !has_route_activity) {
-        return;
-    }
+    // Do not silently discard an opt-in shutdown report when no request-span
+    // sample was observed. A zero-sample record is bounded and is essential
+    // for distinguishing a missing transport event from a missing flush.
     // Route-plan admission is observable before the legacy per-sample timing
     // record is published. Keep the report useful for that path as well, and
     // avoid dividing by zero when a process only exercised route admission.
     double const count = static_cast<double>(std::max<uint64_t>(stats.count, 1));
+    uint64_t request_span_sample_count = 0;
+    for (const auto& bucket : atomic_stats.request_span_latency_us) {
+        request_span_sample_count += read(bucket);
+    }
+    double const request_span_p50_ms = native_http_profile_latency_percentile(
+        atomic_stats.request_span_latency_us, request_span_sample_count, 0.50);
+    double const request_span_p95_ms = native_http_profile_latency_percentile(
+        atomic_stats.request_span_latency_us, request_span_sample_count, 0.95);
+    double const request_span_p99_ms = native_http_profile_latency_percentile(
+        atomic_stats.request_span_latency_us, request_span_sample_count, 0.99);
     std::fprintf(stderr,
                  "[VJ_HTTP_PROFILE] count=%llu requests_seen=%llu sample_rate=1/64 sample_drops=%llu route_plan_hits=%llu route_plan_refreshes=%llu "
                  "route_feedback_samples=%llu route_feedback_promotions=%llu "
@@ -2965,6 +3012,7 @@ static void native_http_profile_report() {
                  "poll_count=%llu owner_poll_wait_avg_ms=%.3f dequeue_to_commit_avg_ms=%.3f "
                  "callback_count=%llu callback_to_commit_avg_ms=%.3f callback_to_commit_max_ms=%.3f "
                  "transport_submit_avg_ms=%.3f poll_start_to_submit_avg_ms=%.3f dequeue_to_commit_max_ms=%.3f poll_start_to_submit_max_ms=%.3f "
+                 "request_span_sample_count=%llu request_span_p50_ms=%.3f request_span_p95_ms=%.3f request_span_p99_ms=%.3f "
                  "owner_cpu_sample_count=%llu owner_cpu_avg_ms=%.3f owner_cpu_clock_failures=%llu owner_cpu_scope_errors=%llu "
                  "owner_dispatch_cpu_sample_count=%llu owner_dispatch_cpu_avg_ms=%.3f "
                  "owner_checkpoint_cpu_sample_count=%llu owner_checkpoint_cpu_avg_ms=%.3f "
@@ -3029,6 +3077,8 @@ static void native_http_profile_report() {
                  stats.poll_start_to_submit_sum_ms /
                      static_cast<double>(std::max<uint64_t>(stats.poll_count, 1)),
                  stats.dequeue_to_commit_max_ms, stats.poll_start_to_submit_max_ms,
+                 static_cast<unsigned long long>(request_span_sample_count),
+                 request_span_p50_ms, request_span_p95_ms, request_span_p99_ms,
                  static_cast<unsigned long long>(stats.owner_cpu_sample_count),
                  stats.owner_cpu_sample_count == 0 ? 0.0 :
                      static_cast<double>(stats.owner_cpu_total_ns) /
@@ -6087,6 +6137,10 @@ bool native_net_server_stop_impl(int64_t server_id) {
     native_http_profile_report();
     return true;
 #endif
+}
+
+void native_net_http_profile_flush_impl() {
+    native_http_profile_report();
 }
 
 struct NativeIntegratedMiddlewareStep {

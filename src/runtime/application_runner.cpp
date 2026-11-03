@@ -1149,6 +1149,11 @@ cleanup:
         vj::runtime::native_json_profile_report();
     }
     if (vj_net_has_active_servers()) vj_net_stop_all_servers();
+    // Signal-driven shutdown may bypass an individual listener stop callback.
+    // Flush the opt-in HTTP percentile profile once at the owning application
+    // boundary; the reporter is idempotent and the normal product path remains
+    // allocation-free when VJ_HTTP_PROFILE is disabled.
+    vj::runtime::native_net_http_profile_flush_impl();
     write_vm_stats(vm);
     if (exit_code == 0 && !has_prepared_state && vm->runtime_profile_manager) {
         write_feedback_cache(artifact_path, module, vm->runtime_profile_manager);

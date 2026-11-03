@@ -212,7 +212,8 @@ public:
     [[nodiscard]] static std::optional<CheckedProgramTables> link(
         std::span<const CheckedProgramTables* const> packages, std::string& error,
         std::vector<std::vector<std::uint32_t>>* remaps_out = nullptr,
-        std::vector<std::vector<std::uint32_t>>* global_maps_out = nullptr) {
+        std::vector<std::vector<std::uint32_t>>* global_maps_out = nullptr,
+        std::shared_ptr<ComponentCandidateMemory> candidate_memory = {}) {
         error.clear();
         if (packages.empty()) { error = "program table link requires at least one storage chunk"; return std::nullopt; }
 
@@ -234,7 +235,7 @@ public:
         }
         auto linked_graph = CheckedTypeGraphLinker::link(graphs, error);
         if (!linked_graph) return std::nullopt;
-        CheckedProgramTables result;
+        CheckedProgramTables result{std::move(candidate_memory)};
         result.checked_types_ = std::move(linked_graph->graph);
         std::vector<CheckedAggregateLayoutPlan> source_layouts;
         source_layouts.reserve(packages.size());
@@ -313,7 +314,21 @@ public:
                 if (!relocated) { error = "program table link found an invalid function result"; return std::nullopt; }
                 result.function_results_.push_back(*relocated);
             }
-            result.function_names_.insert(result.function_names_.end(), source.function_names_.begin(), source.function_names_.end());
+            result.function_names_.reserve(result.function_names_.size() + source.function_names_.size());
+            for (const auto& name : source.function_names_)
+                CheckedProgramTables::append_candidate_string(result.function_names_, name);
+            if (source.function_source_offsets_.size() != source.function_names_.size())
+                result.function_source_offsets_.insert(result.function_source_offsets_.end(), source.function_names_.size(), UINT64_MAX);
+            else
+                result.function_source_offsets_.insert(result.function_source_offsets_.end(), source.function_source_offsets_.begin(), source.function_source_offsets_.end());
+            result.function_source_paths_.reserve(result.function_source_paths_.size() + source.function_names_.size());
+            if (source.function_source_paths_.size() != source.function_names_.size()) {
+                for (std::size_t index = 0; index < source.function_names_.size(); ++index)
+                    CheckedProgramTables::append_candidate_string(result.function_source_paths_, {});
+            } else {
+                for (const auto& path : source.function_source_paths_)
+                    CheckedProgramTables::append_candidate_string(result.function_source_paths_, path);
+            }
 
             for (std::size_t index = 0; index < source.globals_.size(); ++index) {
                 auto global = source.globals_[index];
@@ -337,12 +352,6 @@ public:
 
             for (const auto& input : source.functions_) {
                 auto function = input;
-                function.descriptor = input.descriptor;
-                function.parameters = input.parameters;
-                function.blocks = input.blocks;
-                function.instructions = input.instructions;
-                function.phi_inputs = input.phi_inputs;
-                function.call_arguments = input.call_arguments;
                 if (!relocate_function_types(function,source.checked_types_,result.checked_types_,raw_remap,
                         source_layouts[package_index],*linked_layout,error)) return std::nullopt;
                 for (auto& instruction : function.instructions) {
@@ -407,9 +416,13 @@ public:
         if (logical_globals) {
             struct Definition final { std::uint32_t old_slot; std::uint32_t physical; };
             std::unordered_map<CheckedGlobalId, Definition, CheckedGlobalIdHash> definitions;
-            std::vector<VjCppScalarCfgGlobal> globals;
-            std::vector<std::uint32_t> types;
-            std::vector<CheckedGlobalBinding> bindings;
+            const auto candidate_resource = result.function_signatures_.get_allocator().memory();
+            CheckedProgramTables::CandidateVector<VjCppScalarCfgGlobal> globals{
+                ComponentCandidateAllocator<VjCppScalarCfgGlobal>{candidate_resource}};
+            CheckedProgramTables::CandidateVector<std::uint32_t> types{
+                ComponentCandidateAllocator<std::uint32_t>{candidate_resource}};
+            CheckedProgramTables::CandidateVector<CheckedGlobalBinding> bindings{
+                ComponentCandidateAllocator<CheckedGlobalBinding>{candidate_resource}};
             std::uint32_t old_base = 0;
             for (const auto* package : packages) {
                 if (package->global_bindings_.size() != package->globals_.size()) {
@@ -487,7 +500,8 @@ public:
         std::vector<Function>* admitted_functions = nullptr,
         CheckedTypeTransferResult* admitted_types = nullptr,
         std::vector<std::vector<std::uint32_t>>* storage_type_remaps = nullptr,
-        std::vector<std::vector<std::uint32_t>>* storage_global_maps = nullptr) {
+        std::vector<std::vector<std::uint32_t>>* storage_global_maps = nullptr,
+        std::shared_ptr<ComponentCandidateMemory> candidate_memory = {}) {
         error.clear();
         if (inputs.empty()) { error = "program closure link requires at least one storage chunk"; return std::nullopt; }
         std::vector<const CheckedProgramTables*> tables;
@@ -541,7 +555,7 @@ public:
         const bool require_certificates = admitted_functions || admitted_types;
         std::vector<std::vector<std::uint32_t>> remaps;
         std::vector<std::vector<std::uint32_t>> global_maps;
-        auto linked = link(tables, error, &remaps, &global_maps);
+        auto linked = link(tables, error, &remaps, &global_maps, std::move(candidate_memory));
         if (!linked) return std::nullopt;
         for (const auto& relocation : metadata.relocations()) {
             const auto caller = functions.find(relocation.caller);

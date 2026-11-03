@@ -32,13 +32,22 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <unordered_set>
+#include "vj/component_candidate_allocator.hpp"
 
 namespace vj::engine::cpp {
+
+struct CheckedExpressionVariantPayload final {
+    std::uint32_t layout = 0;
+    std::vector<const Type*> fields;
+    std::vector<std::string> names;
+};
 
 // Initial direct producer component, not a complete source-function compiler.
 // Input expression and parameter bindings must come from successful checking.
 // Unsupported syntax rejects; this producer never invokes generic IR lowering.
-class CheckedExpressionCfg final {
+template<class CaptureAllocator = std::allocator<VjCppScalarCfgCapture>,
+         class CaptureTypeAllocator = std::allocator<std::uint32_t>>
+class CheckedExpressionCfgImpl final {
     // Indexed uses belong to the current sealed body. Syntax is only used by
     // the raw diagnostic entry; indexed lowering never needs an AST address.
     struct ExpressionUse final {
@@ -57,25 +66,21 @@ public:
     using GlobalIdentities = std::unordered_map<const Symbol*, uint32_t>;
     using LambdaIdentities = std::unordered_map<CheckedLambdaIdentity, uint32_t, CheckedLambdaIdentityHash>;
     using RecordLayouts = std::unordered_map<const Type*, uint32_t>;
-    struct VariantPayload {
-        std::uint32_t layout = 0;
-        std::vector<const Type*> fields;
-        std::vector<std::string> names;
-    };
+    using VariantPayload = CheckedExpressionVariantPayload;
     using VariantPayloads = std::unordered_map<const Type*, std::vector<VariantPayload>>;
     static std::optional<uint32_t> storage_type(const Type* type, const RecordLayouts* layouts) {
         std::string error;
-        CheckedExpressionCfg producer(error); producer.layouts_ = layouts;
+        CheckedExpressionCfgImpl producer(error); producer.layouts_ = layouts;
         return producer.value_type(type);
     }
     static std::optional<CheckedFunctionTables> lower_function(
         const CheckedTypedBody& body, const Type& signature, std::string& error,
         const FunctionIdentities* functions = nullptr, CheckedProgramLiterals* literals = nullptr,
         const RecordLayouts* layouts = nullptr,
-        const LambdaIdentities* lambdas = nullptr, std::vector<VjCppScalarCfgCapture>* capture_table = nullptr,
+        const LambdaIdentities* lambdas = nullptr, std::vector<VjCppScalarCfgCapture, CaptureAllocator>* capture_table = nullptr,
         const GlobalIdentities* globals = nullptr, const HostTypes* host_types = nullptr,
         const TypeIdentities* type_identities = nullptr, const VariantPayloads* variant_payloads = nullptr,
-        std::vector<uint32_t>* capture_types = nullptr, CheckedInstanceTypeView* instance_types = nullptr) {
+        std::vector<uint32_t, CaptureTypeAllocator>* capture_types = nullptr, CheckedInstanceTypeView* instance_types = nullptr) {
         const auto& entry = body.function_entry;
         if (!entry.published || !body.owner || body.initializer_owner || entry.owner != body.owner) {
             error = "direct CFG function lacks its sealed callable entry"; return std::nullopt;
@@ -101,10 +106,10 @@ private:
         const FunctionIdentities* functions = nullptr, CheckedProgramLiterals* literals = nullptr,
         const RecordLayouts* layouts = nullptr,
         std::span<const CheckedCaptureRecord> captures = {},
-        const LambdaIdentities* lambdas = nullptr, std::vector<VjCppScalarCfgCapture>* capture_table = nullptr,
+        const LambdaIdentities* lambdas = nullptr, std::vector<VjCppScalarCfgCapture, CaptureAllocator>* capture_table = nullptr,
         const GlobalIdentities* globals = nullptr, const HostTypes* host_types = nullptr,
         const TypeIdentities* type_identities = nullptr, const VariantPayloads* variant_payloads = nullptr,
-        std::vector<uint32_t>* capture_types = nullptr, CheckedInstanceTypeView* instance_types = nullptr,
+        std::vector<uint32_t, CaptureTypeAllocator>* capture_types = nullptr, CheckedInstanceTypeView* instance_types = nullptr,
         const CheckedTypedBody* typed_body = nullptr) {
         error.clear();
         const bool expression_root = function.expression_root != UINT32_MAX;
@@ -120,7 +125,7 @@ private:
             error = "direct CFG requires a checked callable entry";
             return std::nullopt;
         }
-        CheckedExpressionCfg producer(error);
+        CheckedExpressionCfgImpl producer(error);
         producer.instance_types_ = instance_types;
         producer.typed_body_ = typed_body;
         if (instance_types && instance_types->body() != typed_body) {
@@ -263,11 +268,11 @@ public:
         const GlobalIdentities& globals,
         const FunctionIdentities* functions, CheckedProgramLiterals* literals,
         const RecordLayouts* layouts,
-        const LambdaIdentities* lambdas, std::vector<VjCppScalarCfgCapture>* captures,
+        const LambdaIdentities* lambdas, std::vector<VjCppScalarCfgCapture, CaptureAllocator>* captures,
         const HostTypes* host_types = nullptr, const TypeIdentities* type_identities = nullptr,
-        const VariantPayloads* variant_payloads = nullptr, std::vector<uint32_t>* capture_types = nullptr, CheckedInstanceTypeView* instance_types = nullptr) {
+        const VariantPayloads* variant_payloads = nullptr, std::vector<uint32_t, CaptureTypeAllocator>* capture_types = nullptr, CheckedInstanceTypeView* instance_types = nullptr) {
         error.clear();
-        CheckedExpressionCfg producer(error);
+        CheckedExpressionCfgImpl producer(error);
         producer.instance_types_ = instance_types;
         producer.typed_body_ = &body;
         if (instance_types && instance_types->body() != &body) {
@@ -305,10 +310,10 @@ public:
         const CheckedTypedBody& body, std::uint32_t structure_index, std::string& error,
         const FunctionIdentities* functions = nullptr, CheckedProgramLiterals* literals = nullptr,
         const RecordLayouts* layouts = nullptr,
-        const LambdaIdentities* lambdas = nullptr, std::vector<VjCppScalarCfgCapture>* capture_table = nullptr,
+        const LambdaIdentities* lambdas = nullptr, std::vector<VjCppScalarCfgCapture, CaptureAllocator>* capture_table = nullptr,
         const GlobalIdentities* globals = nullptr, const HostTypes* host_types = nullptr,
         const TypeIdentities* type_identities = nullptr, const VariantPayloads* variant_payloads = nullptr,
-        std::vector<uint32_t>* capture_types = nullptr, CheckedInstanceTypeView* instance_types = nullptr) {
+        std::vector<uint32_t, CaptureTypeAllocator>* capture_types = nullptr, CheckedInstanceTypeView* instance_types = nullptr) {
         if (structure_index >= body.expression_structures.size()) {
             error = "direct CFG lambda lacks its sealed structure identity"; return std::nullopt;
         }
@@ -331,7 +336,7 @@ private:
         std::vector<VjCppScalarCfgInstruction> instructions;
         VjCppScalarCfgTerminator terminator{};
     };
-    explicit CheckedExpressionCfg(std::string& error) : error_(error), blocks_(1) {}
+    explicit CheckedExpressionCfgImpl(std::string& error) : error_(error), blocks_(1) {}
     void elide_readonly_aggregate_parameter_copies() {
         if (aggregate_parameter_slots_.empty()) return;
         const std::unordered_set<uint32_t> parameter_slots(
@@ -2651,18 +2656,18 @@ private:
                 }
                 const auto layout = layouts_->at(current_input_type);
                 if (!has_spread)
-                    return aggregate_call(static_cast<uint32_t>(ArrayOperation::Construct), layout,
-                        *type, arguments, array_runtime_module);
-                auto result = aggregate_call(static_cast<uint32_t>(ArrayOperation::Construct), layout,
-                    *type, {}, array_runtime_module);
+                    return publish_checked_root(aggregate_call(static_cast<uint32_t>(ArrayOperation::Construct), layout,
+                        *type, arguments, array_runtime_module), current_input_type);
+                auto result = publish_checked_root(aggregate_call(static_cast<uint32_t>(ArrayOperation::Construct), layout,
+                    *type, {}, array_runtime_module), current_input_type);
                 if (!result) return std::nullopt;
                 for (size_t index = 0; index < arguments.size(); ++index) {
                     const bool spread = typed_body_ ? structure->operand_is_spread[index]
                         : (literal->is_spread && literal->is_spread[index]);
                     const uint32_t call_arguments[]{*result, arguments[index]};
                     const auto operation = spread ? ArrayOperation::Extend : ArrayOperation::Append;
-                    auto next = aggregate_call(static_cast<uint32_t>(operation), layout, *type,
-                        call_arguments, array_runtime_module);
+                    auto next = publish_checked_root(aggregate_call(static_cast<uint32_t>(operation), layout, *type,
+                        call_arguments, array_runtime_module), current_input_type);
                     if (!next) return std::nullopt;
                     result = *next;
                 }
@@ -2954,7 +2959,7 @@ private:
                     if (typed_body_) {
                         const auto operand_index = typed_operand_index(node,
                             index + (has_sealed_callee ? 1 : 0));
-                        return operand_index ? sealed_expression_type(*operand_index) : nullptr;
+                        return operand_index.has_value() ? sealed_expression_type(*operand_index) : nullptr;
                     }
                     return expression_type(argument_operand(index));
                 };
@@ -2972,7 +2977,7 @@ private:
                 const auto* callee_structure = [&]() -> const CheckedExpressionStructure* {
                     if (typed_body_ && has_sealed_callee) {
                         const auto callee_index = typed_operand_index(node, 0);
-                        return callee_index ? typed_structure(*callee_index) : nullptr;
+                        return callee_index.has_value() ? typed_structure(*callee_index) : nullptr;
                     }
                     return typed_structure(callee_operand);
                 }();
@@ -3060,6 +3065,41 @@ private:
                     call_argument_count > SIZE_MAX - call_receiver_parameter_count ||
                     call_checked_argument_count != call_argument_count + call_receiver_parameter_count)
                     return fail("direct CFG call lacks normalized checked operands");
+                // The compiler-owned Task close intrinsic is a checked CFG
+                // operation, not an ordinary generic function instance.  Its
+                // wrapper is generic only so the concrete Task<T> completion
+                // shape remains in the checked type graph; retaining a
+                // callable instance here would fabricate a program identity
+                // for an operation that has no source body.  Lower the
+                // authenticated intrinsic directly after validating the
+                // complete checked signature and operand shape.
+                const bool is_task_close_intrinsic = target &&
+                    target->kind == SYMBOL_FUNCTION &&
+                    (target->flags & SYMBOL_FLAG_COMPILER_PRIVATE) &&
+                    target->name && std::strcmp(target->name, "_task_close") == 0 &&
+                    target->module_path && std::strcmp(target->module_path, "std.task") == 0;
+                if (is_task_close_intrinsic) {
+                    if (!call_structure || call_type_arg_count || call_receiver_parameter_count ||
+                        call_has_workflow_input || call_argument_count != 1 ||
+                        call_checked_argument_count != 1 || !signature ||
+                        signature->kind != TypeKind::TYPE_FUNCTION ||
+                        signature->as.function.param_count != 1 ||
+                        signature->as.function.is_variadic ||
+                        signature->as.function.type_param_count ||
+                        *type != VJ_CPP_SCALAR_BOOL ||
+                        !same_checked_type(signature->as.function.return_type, current_input_type) ||
+                        !signature->as.function.param_types ||
+                        value_type(signature->as.function.param_types[0]) !=
+                            std::optional<std::uint32_t>(VJ_CPP_SCALAR_TASK) ||
+                        !same_checked_type(call_operand_type(0), signature->as.function.param_types[0]))
+                        return fail("direct CFG Task close lacks its checked Task<T> contract");
+                    const auto operand = lower_normalized_argument(0, depth + 1);
+                    if (!operand) return std::nullopt;
+                    instruction.opcode = VJ_CPP_OPCODE_TASK_CLOSE;
+                    instruction.result_type = VJ_CPP_SCALAR_BOOL;
+                    instruction.left = *operand;
+                    return emit(instruction);
+                }
                 if (!target || target->kind != SYMBOL_FUNCTION) {
                     if (!callee_operand || !signature || signature->kind != TypeKind::TYPE_FUNCTION ||
                         call_type_arg_count || call_receiver_parameter_count || call_has_workflow_input ||
@@ -3123,7 +3163,9 @@ private:
                     instruction.first_call_argument = static_cast<uint32_t>(tables_.call_arguments.size());
                     instruction.call_argument_count = static_cast<uint32_t>(arguments.size());
                     for (auto argument : arguments) tables_.call_arguments.push_back({argument});
-                    return emit(instruction);
+                    const auto result = emit(instruction);
+                    if (result && current_input_type) value_source_types_[*result] = current_input_type;
+                    return result;
                 }
                 CheckedInstanceTypeView::FunctionReference sealed_reference{};
                 const auto* reference_structure = typed_body_
@@ -3246,7 +3288,9 @@ private:
                 instruction.opcode = VJ_CPP_OPCODE_CALL_DIRECT;
                 instruction.left = *function_value;
                 instruction.target_function = *selected;
-                return emit(instruction);
+                const auto result = emit(instruction);
+                if (result && current_input_type) value_source_types_[*result] = current_input_type;
+                return result;
             }
             case EXPR_ASSIGNMENT: {
                 const ASTAssignExpr* assignment = typed_body_ ? nullptr : &node->as.assign;
@@ -3893,12 +3937,7 @@ private:
         }
         const auto result = emit(call);
         if (result && type == VJ_CPP_SCALAR_HANDLE && layouts_ && type_identities_ &&
-            ((module == array_runtime_module &&
-              (operation == static_cast<uint32_t>(ArrayOperation::Construct) ||
-               operation == static_cast<uint32_t>(ArrayOperation::Copy) ||
-               operation == static_cast<uint32_t>(ArrayOperation::Write) ||
-               operation == static_cast<uint32_t>(ArrayOperation::Extend))) ||
-             (module == record_runtime_module &&
+            ((module == record_runtime_module &&
               (operation == static_cast<uint32_t>(RecordOperation::Construct) ||
                operation == static_cast<uint32_t>(RecordOperation::Copy) ||
                operation == static_cast<uint32_t>(RecordOperation::Write))) ||
@@ -3928,6 +3967,7 @@ private:
              (module == array_runtime_module &&
               (operation == static_cast<uint32_t>(ArrayOperation::Construct) ||
                operation == static_cast<uint32_t>(ArrayOperation::Read) ||
+               operation == static_cast<uint32_t>(ArrayOperation::Append) ||
                operation == static_cast<uint32_t>(ArrayOperation::Extend)))))
             fresh_owned_values_.insert(*result);
         return result;
@@ -3940,8 +3980,8 @@ private:
     const TypeIdentities* type_identities_ = nullptr;
     const VariantPayloads* variant_payloads_ = nullptr;
     const LambdaIdentities* lambdas_ = nullptr;
-    std::vector<VjCppScalarCfgCapture>* capture_table_ = nullptr;
-    std::vector<uint32_t>* capture_types_ = nullptr;
+    std::vector<VjCppScalarCfgCapture, CaptureAllocator>* capture_table_ = nullptr;
+    std::vector<uint32_t, CaptureTypeAllocator>* capture_types_ = nullptr;
     CheckedInstanceTypeView* instance_types_ = nullptr;
     const CheckedTypedBody* typed_body_ = nullptr;
     // Expression-bodied lambdas are lowered through a compiler-created return
@@ -3969,6 +4009,10 @@ private:
     uint32_t active_ = 0;
     uint32_t next_value_ = 0;
 };
+
+using CheckedExpressionCfg = CheckedExpressionCfgImpl<>;
+using CheckedCandidateExpressionCfg = CheckedExpressionCfgImpl<
+    ComponentCandidateAllocator<VjCppScalarCfgCapture>, ComponentCandidateAllocator<std::uint32_t>>;
 
 } // namespace vj::engine::cpp
 #endif

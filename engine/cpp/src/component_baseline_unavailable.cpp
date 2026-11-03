@@ -8,6 +8,7 @@ namespace vj::engine::cpp {
 // runtime contract, while the product remains link-complete for the target.
 struct ComponentBaselineCode::Storage {};
 class ComponentBaselineCode::Version {};
+const CheckedComponentProgram::FunctionPlan* ComponentBaselineCode::version_plan(const Version&) noexcept { return nullptr; }
 
 ComponentBaselineCode::ComponentBaselineCode(
     std::shared_ptr<const CheckedComponentProgram> program)
@@ -56,7 +57,8 @@ std::shared_ptr<const ComponentBaselineCode> ComponentBaselineCode::load_image(
 }
 
 bool ComponentBaselineCode::run(std::uint32_t, ComponentNativeFrame&,
-    ComponentNativeCursor&, ComponentNativeControl&, std::string& error) const {
+    ComponentNativeCursor&, ComponentNativeControl&, std::string& error,
+    ComponentNativeEntryTier,const CheckedComponentProgram::FunctionPlan&) const {
     error = "component baseline native execution is unavailable for this target";
     return false;
 }

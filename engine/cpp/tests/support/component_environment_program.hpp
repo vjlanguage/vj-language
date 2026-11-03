@@ -4,7 +4,7 @@
 #include <iostream>
 namespace vj::engine::cpp::test {
 inline CheckedTypeNode environment_node(IRTypeKind kind, std::vector<std::uint32_t> children = {}) {
-    CheckedTypeNode n; n.kind = kind; n.children = std::move(children); return n;
+    CheckedTypeNode n; n.kind = kind; n.children.assign(children.begin(), children.end()); return n;
 }
 inline CheckedProgramTables component_environment_tables() {
     std::string error;

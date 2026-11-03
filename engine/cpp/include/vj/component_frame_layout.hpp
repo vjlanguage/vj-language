@@ -10,16 +10,18 @@ namespace vj::engine::cpp {
 // component storage. Layout identity is scoped by this retained shape owner.
 class ComponentFrameLayout final {
 public:
+    template<class T> using CandidateVector = std::vector<T, ComponentCandidateAllocator<T>>;
     struct Storage {
         std::size_t component_words,values,flag_words,traversal_words,total_words;
         std::size_t binding_offset,binding_words;
     };
-private:
+public:
     static_assert(sizeof(std::size_t)>=8,"frame storage admission requires a 64-bit target");
+private:
     std::shared_ptr<const CheckedValueLayouts> owner_;
     ValueFrameLayout ranges_;
-    std::vector<std::uint32_t> binding_indices_;
-    std::vector<std::uint32_t> reference_values_;
+    CandidateVector<std::uint32_t> binding_indices_;
+    CandidateVector<std::uint32_t> reference_values_;
     Storage storage_;
     static Storage storage_for(const CheckedValueLayouts& owner,const ValueFrameLayout& ranges,std::size_t bindings){
         std::uint32_t depth=0;
@@ -31,9 +33,12 @@ private:
         const auto binding_offset=2*words+flags+traversal;
         return {words,values,flags,traversal,std::max(std::size_t{1},binding_offset+bindings),binding_offset,bindings};
     }
+public:
     ComponentFrameLayout(std::shared_ptr<const CheckedValueLayouts> owner, ValueFrameLayout ranges,
-        std::vector<std::uint32_t> indices,std::size_t bindings)
+        CandidateVector<std::uint32_t> indices,std::size_t bindings,
+        std::shared_ptr<ComponentCandidateMemory> memory)
         : owner_(std::move(owner)), ranges_(std::move(ranges)),binding_indices_(std::move(indices)),
+          reference_values_(ComponentCandidateAllocator<std::uint32_t>{memory}),
           storage_(storage_for(*owner_,ranges_,bindings)) {
         reference_values_.reserve(ranges_.values.size());
         for(std::uint32_t value=0;value<ranges_.values.size();++value){
@@ -42,23 +47,24 @@ private:
                 reference_values_.push_back(value);
         }
     }
-public:
     [[nodiscard]] static std::shared_ptr<const ComponentFrameLayout> freeze(
         std::shared_ptr<const CheckedValueLayouts> owner,
         std::span<const std::uint32_t> type_words, std::uint32_t max_words, std::string& error,
-        std::span<const std::uint32_t> shared_values={}) {
+        std::span<const std::uint32_t> shared_values={},
+        std::shared_ptr<ComponentCandidateMemory> candidate_memory={}) {
         error.clear();
         if (!owner || type_words.size() > UINT32_MAX) {
             error = "frame layout requires a retained shape owner and bounded state table"; return {};
         }
-        auto ranges = owner->frame_from_type_words(type_words, max_words, error);
+        const auto memory = candidate_memory ? std::move(candidate_memory) : owner->candidate_memory();
+        auto ranges = owner->frame_from_type_words(type_words, max_words, error, memory);
         if (!ranges) return {};
         // max_words bounds value payload plus shared-cell payloads. Flags and
         // traversal scratch are separately derived from bounded type metadata.
         if(shared_values.size()>max_words-ranges->words){
             error="frame shared bindings exceed its payload budget";return {};
         }
-        std::vector<std::uint32_t> indices;
+        CandidateVector<std::uint32_t> indices{ComponentCandidateAllocator<std::uint32_t>{memory}};
         if(!shared_values.empty())indices.assign(type_words.size(),UINT32_MAX);
         for(std::size_t index=0;index<shared_values.size();++index){
             const auto value=shared_values[index];
@@ -67,8 +73,9 @@ public:
             }
             indices[value]=static_cast<std::uint32_t>(index);
         }
-        return std::shared_ptr<const ComponentFrameLayout>(
-            new ComponentFrameLayout(std::move(owner),std::move(*ranges),std::move(indices),shared_values.size()));
+        auto layout = component_candidate_make_shared<ComponentFrameLayout>(memory,
+            std::move(owner),std::move(*ranges),std::move(indices),shared_values.size(),memory);
+        return layout;
     }
     [[nodiscard]] static std::shared_ptr<const ComponentFrameLayout> restore_authenticated(
         std::shared_ptr<const CheckedValueLayouts> owner, ValueFrameLayout ranges,
@@ -126,10 +133,17 @@ public:
             error = "authenticated frame image bindings exceed its payload budget";
             return {};
         }
-        return std::shared_ptr<const ComponentFrameLayout>(new ComponentFrameLayout(
-            std::move(owner), std::move(ranges), std::move(binding_indices), binding_count));
+        CandidateVector<std::uint32_t> admitted_indices{
+            binding_indices.begin(), binding_indices.end(), ComponentCandidateAllocator<std::uint32_t>{}};
+        auto layout = component_candidate_make_shared<ComponentFrameLayout>({},
+            std::move(owner), std::move(ranges), std::move(admitted_indices), binding_count,
+            std::shared_ptr<ComponentCandidateMemory>{});
+        return layout;
     }
     [[nodiscard]] const auto& owner() const noexcept { return owner_; }
+    [[nodiscard]] std::shared_ptr<ComponentCandidateMemory> candidate_memory() const noexcept {
+        return binding_indices_.get_allocator().memory();
+    }
     [[nodiscard]] const Storage& storage() const noexcept { return storage_; }
     [[nodiscard]] const ValueFrameLayout& ranges() const noexcept { return ranges_; }
     [[nodiscard]] std::span<const std::uint32_t> reference_values() const noexcept { return reference_values_; }

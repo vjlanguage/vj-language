@@ -52,7 +52,18 @@ template <bool image_restore>
             return std::nullopt;
         }
     }
-    const bool reuse_live_functions = image_restore && precomputed_functions;
+    // A linked image may carry a live admission graph as a shortcut, but that
+    // graph is only reusable when every body still owns its dense scalar facts.
+    // Older/linker-produced graphs can legitimately omit value_types; feeding
+    // those into program-wide host-call admission turns a valid argument into
+    // a false out-of-range failure. Fall back to canonical CFG admission and
+    // keep the authenticated transfer facts for the image boundary.
+    const bool reuse_live_functions = image_restore && precomputed_functions &&
+        precomputed_functions->size() == tables.functions_.size() &&
+        std::all_of(precomputed_functions->begin(), precomputed_functions->end(),
+            [](const Function& function) {
+                return function.value_types.size() == function.value_count;
+            });
     if (reuse_live_functions) {
         // The internal linker just reconstructed these graphs from the exact
         // relocated canonical tables. Artifact publication always builds here.
@@ -78,7 +89,7 @@ template <bool image_restore>
                 tables.captures_.data(), static_cast<std::uint32_t>(tables.captures_.size()), true,
                 trace, trace_context);
             if (!function) {
-                error = tables.function_names_[index] + ": " + error; return std::nullopt;
+                error = std::string{tables.function_names_[index].data(), tables.function_names_[index].size()} + ": " + error; return std::nullopt;
             }
             // Source publication may carry an authenticated lazy declaration.
             // Its semantic body was checked before admission; executable CFG
@@ -128,7 +139,7 @@ template <bool image_restore>
                     tables.globals_.size(), [&](std::size_t i) {
                         return static_cast<ScalarType>(tables.globals_[i].scalar_type);
                     }, error)) {
-                error = tables.function_names_[index] + ": " + error; return std::nullopt;
+                error = std::string{tables.function_names_[index].data(), tables.function_names_[index].size()} + ": " + error; return std::nullopt;
             }
     }
     emit("cpp.admission.bodies", phase_started);
@@ -140,7 +151,8 @@ template <bool image_restore>
             const auto identity = anchors.value_type_roots[value];
             if (identity && checked_type_storage(tables.checked_types_, identity - 1) !=
                 static_cast<uint32_t>(function.value_types[value])) {
-                error = tables.function_names_[index] + ": owned SSA type anchor disagrees with admitted storage"
+                error = std::string{tables.function_names_[index].data(), tables.function_names_[index].size()} +
+                    ": owned SSA type anchor disagrees with admitted storage"
                     " (value=" + std::to_string(value) + ", root=" + std::to_string(identity) +
                     ", anchor=" + std::to_string(checked_type_storage(tables.checked_types_, identity - 1).value_or(UINT32_MAX)) +
                     ", storage=" + std::to_string(static_cast<uint32_t>(function.value_types[value])) + ")";

@@ -66,7 +66,7 @@ public:
                         node.nominal_declaration_id += nominal_base;
                     }
                 }
-                const auto rebase = [&](std::vector<std::uint32_t>& edges) {
+                const auto rebase = [&](auto& edges) {
                     for (auto& edge : edges) {
                         if (edge >= remap.size()) return false;
                         edge = remap[edge];

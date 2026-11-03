@@ -122,9 +122,11 @@ template <typename FunctionAt, typename GlobalTypeAt>
                     continue;
                 }
                 for (const auto argument : instruction.call_arguments) {
-                    if (argument >= caller.value_types.size()) {
-                        return fail("typed-slot host call argument type is unsupported");
-                    }
+                    if (argument >= caller.value_types.size())
+                        return fail("typed-slot host call argument type is unsupported (caller=" +
+                            std::to_string(caller_index) + ", argument=" +
+                            std::to_string(argument) + ", values=" +
+                            std::to_string(caller.value_types.size()) + ")");
                 }
                 continue;
             }

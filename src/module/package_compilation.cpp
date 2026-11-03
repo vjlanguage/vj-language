@@ -7,6 +7,7 @@
 #include "vj/semantic_analyzer.hpp"
 #include "vj/symbol_table_impl.hpp"
 #include "vj/type_impl.hpp"
+#include "module_internal.hpp"
 
 #include <cstdio>
 #include <chrono>
@@ -535,6 +536,13 @@ bool PackageCompilationSession::admit_dependencies() {
     PackageTraceTimer total_timer(startup_trace_event_, startup_trace_context_,
                                   "cpp.package-admission.total");
     error_.clear();
+    // Discovery has already fixed the complete module population. Reserve
+    // both admission indexes before publishing owners so the checked package
+    // transaction does not repeatedly rehash while dependency bodies are
+    // admitted. This is storage planning only: every insertion, identity
+    // check, rollback, and owner publication remains unchanged.
+    admitted_module_index_.reserve(modules_.size());
+    definition_owner_index_.reserve(modules_.size() * 2);
     // Discovery already retained the complete source graph and indexed every
     // import edge. Admit modules in dependency order with bodies enabled so
     // each owner runs semantic analysis once. The former interface-first pass
@@ -699,7 +707,19 @@ std::array<std::uint8_t, 32> checked_declaration_identity(
         const auto result = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
         feed(std::string_view(buffer.data(), static_cast<std::size_t>(result.ptr - buffer.data())));
     };
-    feed("vj-checked-declaration/v2"); feed(canonical_module); feed(checked_context);
+    const bool canonical_context=checked_context.size()==64 &&
+        std::all_of(checked_context.begin(),checked_context.end(),[](char value) {
+            return (value>='0' && value<='9') || (value>='a' && value<='f');
+        });
+    if (canonical_context) {
+        // The authenticated module context already binds the logical module
+        // owner, source bytes, package manifest and outgoing checked edges.
+        // Re-adding a checkout path here would make the same declaration
+        // acquire a different identity after package relocation.
+        feed("vj-checked-declaration/v3"); feed(checked_context);
+    } else {
+        feed("vj-checked-declaration/v2"); feed(canonical_module); feed(checked_context);
+    }
     number(kind); number(source_offset);
     std::array<std::uint8_t, 32> identity{};
     crypto_hash_sha256_final(&state, identity.data());
@@ -779,7 +799,7 @@ bool PackageTypedProduct::validate_body_summaries(const SemanticAnalyzer* analyz
         if (!summary.execution_structure_validated ||
             summary.expression_order.size() != summary.expression_structures.size() ||
             summary.statement_structures.size() != summary.statements.size() ||
-            summary.statement_keys.size() != summary.statements.size()) {
+            summary.statement_ids.size() != summary.statements.size()) {
             error_ = "typed package product contains an incomplete checked body summary";
             return false;
         }
@@ -833,6 +853,11 @@ bool PackageTypedProduct::compute_identity(VJModuleLoader* loader, std::string_v
         for (auto component = root.begin(); component != root.end(); ++component, ++current)
             if (current == source.end() || *component != *current) return false;
         return true;
+    };
+    auto canonical_path = [](const std::filesystem::path& path) {
+        std::error_code error;
+        auto result = std::filesystem::weakly_canonical(path, error);
+        return error ? path.lexically_normal() : result;
     };
     crypto_hash_sha256_state closure_state{};
     crypto_hash_sha256_init(&closure_state);
@@ -902,11 +927,20 @@ bool PackageTypedProduct::compute_identity(VJModuleLoader* loader, std::string_v
             }
         }
         const bool named = nearest && !nearest->name.empty();
+        bool reserved_standard = false;
+        if (!named && loader->config.std_lib_path && loader->config.std_lib_path[0]) {
+            const auto standard_root = canonical_path(loader->config.std_lib_path);
+            const auto module_path = canonical_path(module.canonical_path);
+            const auto relative = module_path.lexically_relative(standard_root);
+            if (!relative.empty() && *relative.begin() != "..") {
+                reserved_standard = true;
+            }
+        }
         // Reserved concrete providers retain their linked namespace. Named
         // declared dependencies also publish construction declarations below.
         if (module.external && !named) continue;
-        const auto location = named ? root : module.canonical_path;
-        const auto key = std::string(named ? "manifest:" : "source:") + location;
+        const auto location = named ? root : (reserved_standard ? std::string("std") : module.canonical_path);
+        const auto key = std::string(named ? "manifest:" : (reserved_standard ? "reserved:" : "source:")) + location;
         auto [found, inserted] = staged_by_location.try_emplace(key);
         auto& package = found->second;
         if (inserted) {
@@ -915,6 +949,8 @@ bool PackageTypedProduct::compute_identity(VJModuleLoader* loader, std::string_v
                 package.name = nearest->name;
                 package.version = nearest->version;
                 package.manifest = nearest;
+            } else if (reserved_standard) {
+                package.name = "std";
             }
         }
         package.modules.push_back(index);
@@ -938,6 +974,7 @@ bool PackageTypedProduct::compute_identity(VJModuleLoader* loader, std::string_v
         // importer-specific checked context generations must not enter this
         // identity because they describe incoming context, not the owner.
         const bool manifest_namespace = package.manifest && !package.name.empty();
+        const bool reserved_standard = key == "reserved:std";
         const bool authenticated_external = manifest_namespace || std::any_of(
             package.modules.begin(), package.modules.end(),
             [&](const auto index) { return modules_[index].external; });
@@ -950,7 +987,14 @@ bool PackageTypedProduct::compute_identity(VJModuleLoader* loader, std::string_v
         // generations remain freshness/authentication facts below. Reserved
         // providers without a manifest still derive their namespace from
         // authenticated module generations and interface fingerprints.
-        if (authenticated_external) {
+        if (reserved_standard) {
+            // The standard library has a reserved owner namespace independent
+            // of its checkout/install path. Each module's checked generation
+            // authenticates its source and outgoing edges, so source bytes do
+            // not belong in this package-level namespace identity.
+            feed(package_state, "reserved-standard-library/v1");
+            feed(package_state, "std");
+        } else if (authenticated_external) {
             if (manifest_namespace) {
                 // Do not hash package.modules here: an importer may retain
                 // only a public export while the provider contains private or
@@ -985,7 +1029,7 @@ bool PackageTypedProduct::compute_identity(VJModuleLoader* loader, std::string_v
         std::sort(package_modules.begin(), package_modules.end(), [&](const auto left, const auto right) {
             return modules_[left].canonical_path < modules_[right].canonical_path;
         });
-        if (!authenticated_external) {
+        if (!authenticated_external && !reserved_standard) {
             feed(package_state, std::to_string(package_modules.size()));
             for (const auto index : package_modules) {
                 const auto& module = modules_[index];
@@ -1413,20 +1457,27 @@ void PackageCompilationSession::index_export_record(std::size_t record_index) {
 }
 
 bool PackageCompilationSession::admit_checked_provider(const char* canonical_path) {
-    VjResolutionInputs inputs;
-    if (!module_loader_resolution_inputs(loader_, inputs)) return false;
-    const auto owner = [&](const std::string& path) {
-        std::string nearest;
-        for (const auto& [root, manifest] : inputs.manifests) {
-            const auto relative = std::filesystem::path(path).lexically_relative(root);
-            if (!relative.empty() && *relative.begin() != ".." && root.size() > nearest.size()) nearest = root;
-        }
-        return nearest;
-    };
-    const auto root = owner(canonical_path);
-    if (root.empty() || root == owner(entry_path_)) return true;
-    const auto& manifest = *inputs.manifests.at(root);
-    if (manifest.checked_interface.empty()) return true;
+    std::string root, entry_root;
+    std::shared_ptr<const VjPackageManifest> manifest;
+    int owner_status = -2;
+    if (canonical_path) {
+        // The loader/session owns the authenticated nearest-owner cache. Do
+        // not maintain a second per-discovery cache here: it duplicates the
+        // lookup, lock and manifest lifetime while allowing malformed status
+        // policy to diverge from ordinary module resolution.
+        owner_status = module_loader_nearest_manifest(
+            loader_, canonical_path, root, manifest);
+    }
+    if (entry_manifest_status_ == -2) {
+        entry_manifest_status_ = module_loader_nearest_manifest(
+            loader_, entry_path_.c_str(), entry_manifest_root_, entry_manifest_);
+    }
+    const auto entry_status = entry_manifest_status_;
+    entry_root = entry_manifest_root_;
+    if (owner_status < 0 || entry_status < 0) return false;
+    if (owner_status == 0 || root == entry_root) return true;
+    if (!manifest) return false;
+    if (manifest->checked_interface.empty()) return true;
     const auto prior = checked_provider_roots_.find(root);
     if (prior != checked_provider_roots_.end()) {
         if (prior->second && module_is_authenticated_executable_owner(
@@ -1438,7 +1489,7 @@ bool PackageCompilationSession::admit_checked_provider(const char* canonical_pat
     checked_provider_roots_.emplace(root, false);
     std::string interface_path, program_path;
     if (checked_provider_fingerprint_.empty() ||
-        !vj_package_checked_paths(root, manifest, interface_path, program_path) ||
+        !vj_package_checked_paths(root, *manifest, interface_path, program_path) ||
         !module_semantic_pack_load_for_entry(loader_, semantic_type_context(), interface_path.c_str(),
             checked_provider_fingerprint_.c_str(), canonical_path, nullptr,
             root.c_str(), program_path.c_str()) ||
@@ -1459,7 +1510,8 @@ bool PackageCompilationSession::admit_checked_provider(const char* canonical_pat
     return true;
 }
 
-bool PackageCompilationSession::visit_imports(std::size_t module_index) {
+bool PackageCompilationSession::visit_imports(
+    std::size_t module_index, ImportDiscoveryTraceSummary& trace_summary) {
     if (module_index >= modules_.size() || !modules_[module_index].program) {
         error_ = "Package discovery encountered an invalid module index";
         return false;
@@ -1467,58 +1519,165 @@ bool PackageCompilationSession::visit_imports(std::size_t module_index) {
     const std::string importer_path = modules_[module_index].canonical_path;
     ASTProgram* program = modules_[module_index].program;
     VJModuleLoader* resolver = discovery_loader_ ? discovery_loader_ : loader_;
+    const bool profile_imports = startup_trace_event_ != nullptr;
     modules_[module_index].import_begin = imports_.size();
     modules_[module_index].import_count = 0;
 
     auto ensure_module = [&](const char* spelling, std::size_t spelling_length,
                              std::size_t* imported_index) -> bool {
         if (!spelling || spelling_length == 0 || !imported_index) return false;
+        const auto lookup_started = profile_imports ? std::chrono::steady_clock::now()
+                                                    : std::chrono::steady_clock::time_point{};
         std::string path(spelling, spelling_length);
+        const auto cached_path = import_path_index_.find(import_path_key(importer_path, path));
+        if (profile_imports) {
+            trace_summary.path_lookup_ms += std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - lookup_started).count();
+        }
+        if (cached_path != import_path_index_.end()) {
+            const auto cached_index_started = profile_imports
+                ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+            const auto indexed = module_index_.find(cached_path->second);
+            if (profile_imports) {
+                trace_summary.module_index_ms += std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now() - cached_index_started).count();
+            }
+            if (indexed != module_index_.end() && indexed->second < modules_.size()) {
+                *imported_index = indexed->second;
+                return true;
+            }
+            // A stale mapping cannot admit a module. Keep the existing error
+            // boundary by falling through to canonical resolution, which will
+            // either rebuild the mapping or report the original failure.
+        }
         char canonical[1024] = {};
-        if (!resolver || !module_loader_resolve_canonical_path(
+        const auto resolve_started = profile_imports ? std::chrono::steady_clock::now()
+                                                     : std::chrono::steady_clock::time_point{};
+        std::chrono::steady_clock::time_point resolve_finished;
+        bool canonical_resolved = false;
+        {
+            PackageTraceTimer resolve_timer(startup_trace_event_, startup_trace_context_,
+                                            "cpp.package-discovery.resolve");
+            canonical_resolved = resolver && module_loader_resolve_canonical_path(
                 resolver, path.c_str(), importer_path.c_str(), canonical,
-                sizeof(canonical))) {
+                sizeof(canonical));
+            if (profile_imports) resolve_finished = std::chrono::steady_clock::now();
+        }
+        if (profile_imports) {
+            trace_summary.canonical_resolve_ms += std::chrono::duration<double, std::milli>(
+                resolve_finished - resolve_started).count();
+        }
+        if (!canonical_resolved) {
             error_ = "Package discovery could not resolve import: " + path;
             return false;
         }
+        const auto module_index_started = profile_imports ? std::chrono::steady_clock::now()
+                                                          : std::chrono::steady_clock::time_point{};
         const auto indexed = module_index_.find(canonical);
+        if (profile_imports) {
+            trace_summary.module_index_ms += std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - module_index_started).count();
+        }
         *imported_index = indexed == module_index_.end() ? modules_.size() : indexed->second;
         if (*imported_index == modules_.size()) {
             if (!resolver) {
                 error_ = "Package discovery has no module loader";
                 return false;
             }
-            if (!admit_checked_provider(canonical)) return false;
+            const auto owner_started = profile_imports ? std::chrono::steady_clock::now()
+                                                       : std::chrono::steady_clock::time_point{};
+            std::chrono::steady_clock::time_point owner_finished;
+            bool provider_admitted = false;
+            {
+                PackageTraceTimer owner_timer(startup_trace_event_, startup_trace_context_,
+                                              "cpp.package-discovery.owner-admission");
+                provider_admitted = admit_checked_provider(canonical);
+                if (profile_imports) owner_finished = std::chrono::steady_clock::now();
+            }
+            if (profile_imports) {
+                trace_summary.provider_admission_ms += std::chrono::duration<double, std::milli>(
+                    owner_finished - owner_started).count();
+            }
+            if (!provider_admitted) return false;
             const bool previous_parse_only = resolver->parse_only;
             resolver->parse_only = true;
-            VJModule* imported = module_loader_load(resolver, path.c_str(), importer_path.c_str());
+            const auto load_started = profile_imports ? std::chrono::steady_clock::now()
+                                                      : std::chrono::steady_clock::time_point{};
+            PackageTraceTimer load_timer(startup_trace_event_, startup_trace_context_,
+                                         "cpp.package-discovery.load");
+            // The exact spelling/importer pair was resolved and authenticated
+            // immediately above. Reuse that loader-lifetime resolution-cache
+            // entry during load instead of resolving the canonical path under
+            // a different cache key; package identity remains canonical below.
+            VJModule* imported = module_loader_load_resolved(resolver, canonical);
             resolver->parse_only = previous_parse_only;
             if (!imported || !imported->ast) {
                 error_ = "Package discovery could not parse import: " + path;
                 return false;
             }
             if (!add_module(canonical, imported->ast, imported)) return false;
+            if (profile_imports) {
+                trace_summary.module_load_publish_ms += std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now() - load_started).count();
+            }
             *imported_index = modules_.size() - 1;
         }
+        const auto edge_publish_started = profile_imports ? std::chrono::steady_clock::now()
+                                                          : std::chrono::steady_clock::time_point{};
         import_path_index_[import_path_key(importer_path, path)] = canonical;
+        if (profile_imports) {
+            trace_summary.edge_publish_ms += std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - edge_publish_started).count();
+        }
         return true;
     };
 
-    for (std::size_t index=0;index<program->decl_count;++index) {
-        const auto* declaration=program->declarations[index];
-        if (!declaration) {error_="Package discovery encountered a null declaration";return false;}
-        std::size_t length=0;
-        const char* spelling=semantic_static_module_specifier(*declaration,length);
-        if (!spelling || !length) continue;
+    const auto append_static_edge = [&](const char* spelling, std::size_t length) -> bool {
+        if (!spelling || !length) return true;
         // Reserved providers already have an authenticated semantic/host owner.
         // Every application static edge, including re-exports, belongs to the
         // same package discovery and declaration-index transaction.
-        const std::string_view path(spelling,length);
-        if (path.starts_with("std.") || path.starts_with("intrinsic.")) continue;
-        std::size_t imported_index=modules_.size();
-        if (!ensure_module(spelling,length,&imported_index)) return false;
-        imports_.push_back(ImportEdge{module_index,imported_index,std::string(path)});
+        const std::string_view path(spelling, length);
+        if (path.starts_with("std.") || path.starts_with("intrinsic.")) return true;
+        std::size_t imported_index = modules_.size();
+        if (!ensure_module(spelling, length, &imported_index)) return false;
+        const auto edge_started = profile_imports ? std::chrono::steady_clock::now()
+                                                  : std::chrono::steady_clock::time_point{};
+        imports_.push_back(ImportEdge{module_index, imported_index, std::string(path)});
         ++modules_[module_index].import_count;
+        if (profile_imports) {
+            trace_summary.edge_publish_ms += std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - edge_started).count();
+        }
+        return true;
+    };
+
+    // ASTProgram owns a canonical import index. Use it directly instead of
+    // rescanning every declaration and re-running static-specifier dispatch
+    // for each module. Re-export declarations remain in the declaration walk
+    // below because they are not represented in ASTProgram::imports.
+    if (program->import_count && !program->imports) {
+        error_ = "Package discovery encountered missing import index";
+        return false;
+    }
+    for (std::size_t index = 0; index < program->import_count; ++index) {
+        const VJImportDecl* import = program->imports[index];
+        if (!import) {
+            error_ = "Package discovery encountered a null import";
+            return false;
+        }
+        if (!append_static_edge(import->module_path, import->module_path_length)) return false;
+    }
+    for (std::size_t index = 0; index < program->decl_count; ++index) {
+        const auto* declaration = program->declarations[index];
+        if (!declaration) {
+            error_ = "Package discovery encountered a null declaration";
+            return false;
+        }
+        if (declaration->type != ASTDeclType::DECL_EXPORT) continue;
+        std::size_t length = 0;
+        const char* spelling = semantic_static_module_specifier(*declaration, length);
+        if (!append_static_edge(spelling, length)) return false;
     }
 
     return true;
@@ -1550,10 +1709,32 @@ bool PackageCompilationSession::discover(const char* entry_path, ASTProgram* ent
     pending_paths_.clear();
     error_.clear();
     entry_path_.clear();
+    entry_manifest_root_.clear();
+    entry_manifest_.reset();
+    entry_manifest_status_ = -2;
     if (!loader_ || !entry_path || !entry_program) {
         error_ = "Package discovery received invalid entry state";
         return false;
     }
+    // The entry AST already provides a lower bound for the graph indexes.
+    // Reserve those slots before walking imports and declarations so source
+    // cold startup does not repeatedly grow/hash the same vectors while the
+    // package owner is still being assembled. These are capacity hints only;
+    // dependency admission and ownership remain fully checked and dynamic.
+    const std::size_t entry_declarations = entry_program->decl_count;
+    // The entry AST also gives a checked lower bound for the number of graph
+    // nodes: every direct import becomes a module candidate before transitive
+    // discovery.  Use it to avoid repeated vector/hash growth on ordinary
+    // service packages while keeping a small floor for import-light programs.
+    const std::size_t module_capacity = std::max<std::size_t>(
+        16, entry_program->import_count + 1);
+    modules_.reserve(module_capacity);
+    module_index_.reserve(module_capacity);
+    export_records_by_module_.reserve(module_capacity);
+    imports_.reserve(entry_declarations);
+    declarations_.reserve(entry_declarations);
+    import_path_index_.reserve(entry_declarations);
+    export_index_.reserve(entry_declarations);
     // Discovery must use the product loader and its cache. An isolated loader
     // reparses the same graph and creates a second ownership universe, which
     // defeats the package owner contract.
@@ -1576,11 +1757,27 @@ bool PackageCompilationSession::discover(const char* entry_path, ASTProgram* ent
         return false;
     }
     entry_path_ = canonical;
+    {
+        PackageTraceTimer manifest_timer(startup_trace_event_, startup_trace_context_,
+                                         "cpp.package-discovery.entry-manifest");
+        entry_manifest_status_ = module_loader_nearest_manifest(
+            loader_, entry_path_.c_str(), entry_manifest_root_, entry_manifest_);
+    }
+    if (entry_manifest_status_ < 0) {
+        error_ = "Package discovery could not inspect the entry manifest";
+        restore_loader_policy();
+        return false;
+    }
     if (!add_module(canonical, entry_program, nullptr)) {
         restore_loader_policy();
         return false;
     }
 
+    PackageTraceTimer module_walk_timer(startup_trace_event_, startup_trace_context_,
+                                        "cpp.package-discovery.module-walk");
+    double import_walk_ms = 0.0;
+    double declaration_walk_ms = 0.0;
+    ImportDiscoveryTraceSummary import_trace_summary;
     for (std::size_t index = 0; index < modules_.size(); ++index) {
         if (!modules_[index].program) {
             error_ = "Package discovery encountered a null module program";
@@ -1588,18 +1785,48 @@ bool PackageCompilationSession::discover(const char* entry_path, ASTProgram* ent
             return false;
         }
         {
+            const auto started = std::chrono::steady_clock::now();
             PackageTraceTimer imports_timer(startup_trace_event_, startup_trace_context_,
                                             "cpp.package-discovery.imports");
-            if (!visit_imports(index)) {
+            if (!visit_imports(index, import_trace_summary)) {
                 restore_loader_policy();
                 return false;
             }
+            import_walk_ms += std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - started).count();
         }
         {
+            const auto started = std::chrono::steady_clock::now();
             PackageTraceTimer declarations_timer(startup_trace_event_, startup_trace_context_,
                                                  "cpp.package-discovery.declarations");
             index_declarations(index);
+            declaration_walk_ms += std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - started).count();
         }
+    }
+    if (startup_trace_event_) {
+        startup_trace_event_(startup_trace_context_, "cpp.package-discovery.imports.total",
+                             import_walk_ms);
+        startup_trace_event_(startup_trace_context_, "cpp.package-discovery.declarations.total",
+                             declaration_walk_ms);
+        startup_trace_event_(startup_trace_context_,
+                             "cpp.package-discovery.imports.path-lookup.total",
+                             import_trace_summary.path_lookup_ms);
+        startup_trace_event_(startup_trace_context_,
+                             "cpp.package-discovery.imports.canonical-resolve.total",
+                             import_trace_summary.canonical_resolve_ms);
+        startup_trace_event_(startup_trace_context_,
+                             "cpp.package-discovery.imports.module-index.total",
+                             import_trace_summary.module_index_ms);
+        startup_trace_event_(startup_trace_context_,
+                             "cpp.package-discovery.imports.provider-admission.total",
+                             import_trace_summary.provider_admission_ms);
+        startup_trace_event_(startup_trace_context_,
+                             "cpp.package-discovery.imports.module-load-publish.total",
+                             import_trace_summary.module_load_publish_ms);
+        startup_trace_event_(startup_trace_context_,
+                             "cpp.package-discovery.imports.edge-publish.total",
+                             import_trace_summary.edge_publish_ms);
     }
     {
         PackageTraceTimer reexports_timer(startup_trace_event_, startup_trace_context_,

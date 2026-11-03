@@ -44,7 +44,10 @@ std::optional<CheckedExpressionCfg::VariantPayloads> checked_variant_payloads(
                     const auto layout = layout_for(child);
                     if (!layout) { error = "direct source enum payload has no bound record layout"; return std::nullopt; }
                     payload.layout = *layout;
-                    payload.names = graph.nodes()[child].field_names;
+                    payload.names.clear();
+                    payload.names.reserve(graph.nodes()[child].field_names.size());
+                    for (const auto& name : graph.nodes()[child].field_names)
+                        payload.names.emplace_back(name.data(), name.size());
                     if (payload.names.size() != count) {
                         error = "direct source enum payload field layout is incomplete"; return std::nullopt;
                     }

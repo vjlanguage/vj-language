@@ -34,6 +34,10 @@ struct DirectPointerPatch {
     std::size_t offset = 0;
     std::uintptr_t value = 0;
     std::uint8_t reg = 1;
+    // 0 is the original AArch64 mov-wide site; 1 is an x86-64 movabs site.
+    // The encoding is part of the in-process admission contract and is never
+    // persisted as a raw pointer in the artifact.
+    std::uint8_t encoding = 0;
 };
 
 class DirectCodeMemory;
@@ -59,6 +63,10 @@ private:
     std::shared_ptr<Runtime> runtime_;
     void* base_ = nullptr;
     std::size_t size_ = 0;
+#if defined(__linux__) && defined(__x86_64__)
+    // OS mapping extent for independently sealed Linux x86-64 code pages.
+    std::size_t mapped_size_ = 0;
+#endif
     std::vector<std::uintptr_t> entries_;
     std::vector<std::uint8_t> unwind_;
     std::vector<std::size_t> fdes_;

@@ -7,6 +7,8 @@
 #include "vj/checked_source_owner.hpp"
 #include "require.hpp"
 #include <iostream>
+#include <memory>
+#include <utility>
 
 inline void checked_body_images_are_bounded_and_source_free() {
     using namespace vj::semantic::body_image;
@@ -234,7 +236,7 @@ inline void checked_source_bodies_capture_without_syntax_payloads() {
                 f.match_patterns.clear(); f.match_values.clear(); f.match_bodies.clear();
             }
             indexed.expression_order.clear(); indexed.expression_order_index.clear();
-            indexed.expression_index.clear(); indexed.expression_structure_index.clear();
+            indexed.expression_index.clear();
             indexed.statement_structure_index.clear(); indexed.pattern_index.clear(); indexed.lambda_structure_index.clear();
             auto second = capture(indexed, publisher, environment, error);
             VJ_TEST_REQUIRE(second && second == first);
@@ -345,4 +347,108 @@ inline void checked_source_bodies_capture_without_syntax_payloads() {
     std::cout << "checked body catalogue capture: four real bodies share a frozen universe after source-owner destruction\n";
     std::cout << "checked body capture: " << captured
               << " sealed generic/async/closure/loop/initializer bodies survive syntax poisoning and source-owner destruction\n";
+}
+
+inline void candidate_generation_clone_accounts_tables_and_cleanup_rows() {
+    using namespace vj::engine::cpp;
+
+    CheckedProgramTables source;
+    source.host_nominals_.emplace(3, 7);
+    source.host_signatures_.emplace(5, 11);
+    source.function_names_.push_back("body");
+    source.function_source_offsets_.push_back(23);
+    source.function_source_paths_.push_back("pkg/body.vj");
+    source.function_signatures_.push_back(11);
+    source.function_results_.push_back(7);
+    source.globals_.push_back({1, 1, {}});
+    source.global_types_.push_back(13);
+    source.global_bindings_.emplace_back();
+    source.initializers_.push_back(0);
+    source.captures_.push_back({1, 2, 3, 4});
+    source.capture_types_.push_back(19);
+    CheckedFunctionTables function;
+    VjCppScalarCfgBlock block{};
+    block.instruction_count = 1;
+    function.blocks.push_back(block);
+    VjCppScalarCfgInstruction instruction{};
+    instruction.opcode = VJ_CPP_OPCODE_REGISTER_CLEANUP;
+    instruction.reserved = 1;
+    instruction.immediate = 17;
+    instruction.reserved2 = 3;
+    function.instructions.push_back(instruction);
+    source.functions_.push_back(std::move(function));
+
+    auto complete_budget = std::make_shared<ComponentCandidateMemory>(4096);
+    auto clone = source.clone_function_rows_into(complete_budget);
+    VJ_TEST_REQUIRE(clone.host_nominals_ == source.host_nominals_);
+    VJ_TEST_REQUIRE(clone.host_signatures_ == source.host_signatures_);
+    VJ_TEST_REQUIRE(clone.function_signatures_ == source.function_signatures_);
+    VJ_TEST_REQUIRE(clone.function_results_ == source.function_results_);
+    VJ_TEST_REQUIRE(clone.function_names_ == source.function_names_);
+    VJ_TEST_REQUIRE(clone.function_source_offsets_ == source.function_source_offsets_);
+    VJ_TEST_REQUIRE(clone.function_source_paths_ == source.function_source_paths_);
+    VJ_TEST_REQUIRE(clone.globals_.size() == source.globals_.size());
+    VJ_TEST_REQUIRE(clone.globals_[0].scalar_type == source.globals_[0].scalar_type);
+    VJ_TEST_REQUIRE(clone.globals_[0].initialized == source.globals_[0].initialized);
+    VJ_TEST_REQUIRE(clone.global_types_ == source.global_types_);
+    VJ_TEST_REQUIRE(clone.global_bindings_ == source.global_bindings_);
+    VJ_TEST_REQUIRE(clone.initializers_ == source.initializers_);
+    VJ_TEST_REQUIRE(clone.captures_.size() == source.captures_.size());
+    VJ_TEST_REQUIRE(clone.captures_[0].source_local_slot == source.captures_[0].source_local_slot);
+    VJ_TEST_REQUIRE(clone.captures_[0].target_local_slot == source.captures_[0].target_local_slot);
+    VJ_TEST_REQUIRE(clone.captures_[0].scalar_type == source.captures_[0].scalar_type);
+    VJ_TEST_REQUIRE(clone.captures_[0].mode == source.captures_[0].mode);
+    VJ_TEST_REQUIRE(clone.capture_types_ == source.capture_types_);
+    VJ_TEST_REQUIRE(clone.function_signatures_.get_allocator().memory() == complete_budget);
+    VJ_TEST_REQUIRE(clone.function_results_.get_allocator().memory() == complete_budget);
+    VJ_TEST_REQUIRE(clone.function_names_.get_allocator().memory() == complete_budget);
+    VJ_TEST_REQUIRE(clone.function_source_offsets_.get_allocator().memory() == complete_budget);
+    VJ_TEST_REQUIRE(clone.function_source_paths_.get_allocator().memory() == complete_budget);
+    VJ_TEST_REQUIRE(clone.globals_.get_allocator().memory() == complete_budget);
+    VJ_TEST_REQUIRE(clone.global_types_.get_allocator().memory() == complete_budget);
+    VJ_TEST_REQUIRE(clone.global_bindings_.get_allocator().memory() == complete_budget);
+    VJ_TEST_REQUIRE(clone.initializers_.get_allocator().memory() == complete_budget);
+    VJ_TEST_REQUIRE(clone.captures_.get_allocator().memory() == complete_budget);
+    VJ_TEST_REQUIRE(clone.capture_types_.get_allocator().memory() == complete_budget);
+    VJ_TEST_REQUIRE(clone.functions_.get_allocator().memory() == complete_budget);
+    VJ_TEST_REQUIRE(clone.host_nominals_.get_allocator().memory() == complete_budget);
+    VJ_TEST_REQUIRE(clone.host_signatures_.get_allocator().memory() == complete_budget);
+    VJ_TEST_REQUIRE(clone.functions_[0].blocks.get_allocator().memory() == complete_budget);
+    VJ_TEST_REQUIRE(clone.functions_[0].instructions.get_allocator().memory() == complete_budget);
+    VJ_TEST_REQUIRE(clone.functions_[0].cleanup_regions.get_allocator().memory() == complete_budget);
+    VJ_TEST_REQUIRE(clone.functions_[0].derived_cleanup_regions.empty());
+    CheckedProgramTables map_source;
+    map_source.host_nominals_.emplace(3, 7);
+    map_source.host_signatures_.emplace(5, 11);
+    auto map_budget = std::make_shared<ComponentCandidateMemory>(4096);
+    auto map_clone = map_source.clone_function_rows_into(map_budget);
+    const auto host_map_bytes = map_budget->reserved_bytes();
+    VJ_TEST_REQUIRE(map_clone.host_nominals_.get_allocator().memory() == map_budget);
+    VJ_TEST_REQUIRE(map_clone.host_signatures_.get_allocator().memory() == map_budget);
+    const auto expected_accounted_bytes = host_map_bytes + 2 * sizeof(std::uint32_t) +
+        2 * sizeof(CheckedProgramTables::CandidateString) +
+        sizeof(std::uint64_t) + sizeof(VjCppScalarCfgGlobal) + sizeof(CheckedGlobalBinding) +
+        3 * sizeof(std::uint32_t) + sizeof(VjCppScalarCfgCapture) + sizeof(CheckedFunctionTables) +
+        sizeof(VjCppScalarCfgBlock) +
+        sizeof(VjCppScalarCfgInstruction) +
+        2 * sizeof(VjCppScalarCfgCleanupRegion);
+    VJ_TEST_REQUIRE(complete_budget->reserved_bytes() == expected_accounted_bytes);
+    const auto source_view = source.functions_[0].view();
+    const auto clone_view = clone.functions_[0].view();
+    VJ_TEST_REQUIRE(clone_view.cleanup_region_count == source_view.cleanup_region_count);
+    for (std::size_t i = 0; i < source_view.cleanup_region_count; ++i) {
+        VJ_TEST_REQUIRE(clone_view.cleanup_regions[i].site_identity == source_view.cleanup_regions[i].site_identity);
+        VJ_TEST_REQUIRE(clone_view.cleanup_regions[i].body_block == source_view.cleanup_regions[i].body_block);
+        VJ_TEST_REQUIRE(clone_view.cleanup_regions[i].parent_block == source_view.cleanup_regions[i].parent_block);
+    }
+
+    auto insufficient_budget = std::make_shared<ComponentCandidateMemory>(expected_accounted_bytes - 1);
+    bool rejected = false;
+    try {
+        (void)source.clone_function_rows_into(insufficient_budget);
+    } catch (const ComponentCandidateMemory::LimitExceeded&) {
+        rejected = true;
+    }
+    VJ_TEST_REQUIRE(rejected && insufficient_budget->reserved_bytes() == 0);
+    VJ_TEST_REQUIRE(source.functions_[0].instructions.size() == 1);
 }

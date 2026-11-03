@@ -88,6 +88,14 @@ public:
     bool set_wakeup(std::shared_ptr<NativeCompletionWake> wake, std::string& error) {
         return enter(error) && inbox_.set_wakeup(std::move(wake), error);
     }
+    std::optional<bool> admission_available(std::string& error) const {
+        error.clear();
+        if (thread_ != std::this_thread::get_id() || busy_ || !roots_->idle()) {
+            error = "native admission capacity requires its idle execution/root owner";
+            return {};
+        }
+        return !closing_ && !delivery_ && active_ < operations_.size();
+    }
     ComponentTaskStore::Scope current_scope(std::string& error) const {
         error.clear();
         if (thread_ != std::this_thread::get_id() || busy_) {

@@ -4,7 +4,9 @@
 #include "vj/checked_function_tables.hpp"
 #include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <limits>
+#include <memory_resource>
 #include <optional>
 #include <span>
 #include <vector>
@@ -18,13 +20,14 @@ namespace vj::engine::cpp {
 // they are re-admitted against the caller's frame after the rewrite; a Task
 // result is refused so asynchronous work cannot be hidden in a fused body.
 struct CheckedLeafInlinePlan {
-    std::vector<std::int32_t> value_parameters;
-    std::vector<std::int32_t> local_parameters;
+    std::pmr::vector<std::int32_t> value_parameters;
+    std::pmr::vector<std::int32_t> local_parameters;
     std::size_t terminal_instruction = 0;
 };
 
 inline std::optional<CheckedLeafInlinePlan> checked_leaf_inline_plan(
-    const CheckedFunctionTables& function) {
+    const CheckedFunctionTables& function,
+    std::pmr::memory_resource* scratch = std::pmr::new_delete_resource()) {
     constexpr std::size_t kMaximumInlineInstructions = 32;
     if (function.descriptor.asynchronous || function.blocks.size() != 1 ||
         function.blocks.front().terminator.kind != VJ_CPP_TERMINATOR_RETURN ||
@@ -36,8 +39,8 @@ inline std::optional<CheckedLeafInlinePlan> checked_leaf_inline_plan(
     if (end != function.instructions.size() || block.first_instruction >= end ||
         block.terminator.value >= function.descriptor.value_count)
         return std::nullopt;
-    std::vector<std::int32_t> value_parameters(function.descriptor.value_count, -1);
-    std::vector<std::int32_t> local_parameters(function.descriptor.local_count, -1);
+    std::pmr::vector<std::int32_t> value_parameters(function.descriptor.value_count, -1, scratch);
+    std::pmr::vector<std::int32_t> local_parameters(function.descriptor.local_count, -1, scratch);
     for (std::size_t index = 0; index < function.parameters.size(); ++index) {
         const auto& parameter = function.parameters[index];
         if (parameter.local_slot >= local_parameters.size() ||
@@ -101,7 +104,8 @@ inline std::optional<CheckedLeafInlinePlan> checked_leaf_inline_plan(
 
 inline bool checked_leaf_inline_call(
     CheckedFunctionTables& caller, std::size_t call_index,
-    const CheckedFunctionTables& callee, const CheckedLeafInlinePlan& plan) {
+    const CheckedFunctionTables& callee, const CheckedLeafInlinePlan& plan,
+    std::pmr::memory_resource* scratch = std::pmr::new_delete_resource()) {
     if (call_index >= caller.instructions.size()) return false;
     const auto call = caller.instructions[call_index];
     if (call.opcode != VJ_CPP_OPCODE_CALL_DIRECT || call.result == UINT32_MAX ||
@@ -113,10 +117,10 @@ inline bool checked_leaf_inline_call(
     for (std::size_t argument = 0; argument < call.call_argument_count; ++argument)
         if (caller.call_arguments[call.first_call_argument + argument].value >= caller.descriptor.value_count)
             return false;
-    std::vector<std::uint32_t> values(callee.descriptor.value_count, UINT32_MAX);
-    std::vector<VjCppScalarCfgCallArgument> appended_arguments;
-    std::vector<std::uint32_t> cloned_roots;
-    std::vector<VjCppScalarCfgInstruction> cloned;
+    std::pmr::vector<std::uint32_t> values(callee.descriptor.value_count, UINT32_MAX, scratch);
+    std::pmr::vector<VjCppScalarCfgCallArgument> appended_arguments{scratch};
+    std::pmr::vector<std::uint32_t> cloned_roots{scratch};
+    std::pmr::vector<VjCppScalarCfgInstruction> cloned{scratch};
     cloned.reserve(callee.instructions.size());
     cloned_roots.reserve(callee.instructions.size());
     if (caller.descriptor.value_count > std::numeric_limits<std::uint32_t>::max() - 32u) return false;
@@ -219,10 +223,12 @@ inline bool checked_leaf_inline_call(
 }
 
 inline std::size_t fold_checked_leaf_inlines(std::span<CheckedFunctionTables> functions,
-    std::size_t* rewrite_count = nullptr) {
+    std::size_t* rewrite_count = nullptr, const std::function<bool()>& cancelled = {},
+    std::pmr::memory_resource* scratch = std::pmr::new_delete_resource()) {
     constexpr std::size_t kMaximumCallerInstructions = 4096;
     std::size_t changed = 0;
     for (std::size_t caller_index = 0; caller_index < functions.size(); ++caller_index) {
+        if (cancelled && cancelled()) return changed;
         auto& caller = functions[caller_index];
         for (std::size_t index = 0; index < caller.instructions.size(); ++index) {
             const auto& call = caller.instructions[index];
@@ -242,12 +248,12 @@ inline std::size_t fold_checked_leaf_inlines(std::span<CheckedFunctionTables> fu
             // direct-site catalog is the authoritative proof here; indirect
             // calls never enter this pass.
             const auto target_function = call.target_function;
-            const auto plan = checked_leaf_inline_plan(functions[target_function]);
+            const auto plan = checked_leaf_inline_plan(functions[target_function], scratch);
             if (!plan) continue;
             if (caller.instructions.size() + functions[target_function].instructions.size() > kMaximumCallerInstructions)
                 continue;
             const auto caller_instruction_count = caller.instructions.size();
-            if (checked_leaf_inline_call(caller, index, functions[target_function], *plan)) {
+            if (checked_leaf_inline_call(caller, index, functions[target_function], *plan, scratch)) {
                 ++changed;
                 const auto inserted_instruction_count = caller.instructions.size() - caller_instruction_count + 1;
                 index += inserted_instruction_count - 1;

@@ -33,6 +33,16 @@ std::string unicode_simple_case(std::string_view text, bool upper) {
     return result;
 }
 std::string_view unicode_trim_space(std::string_view text) {
+    bool ascii = true;
+    for (const unsigned char byte : text) {
+        if (byte >= 0x80) { ascii = false; break; }
+    }
+    if (ascii) {
+        std::size_t start = 0, end = text.size();
+        while (start < end && space(static_cast<std::int32_t>(static_cast<unsigned char>(text[start])))) ++start;
+        while (end > start && space(static_cast<std::int32_t>(static_cast<unsigned char>(text[end - 1])))) --end;
+        return text.substr(start, end - start);
+    }
     std::size_t start = text.size(), end = text.size();
     for (std::size_t index = 0; index < text.size();) {
         const auto before = index;

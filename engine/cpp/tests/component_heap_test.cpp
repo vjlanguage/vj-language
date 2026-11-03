@@ -3,11 +3,12 @@
 #include <array>
 #include <cassert>
 #include <iostream>
+#include <vector>
 
 using namespace vj::engine::cpp;
 
 static CheckedTypeNode node(IRTypeKind kind, std::vector<std::uint32_t> children = {}) {
-    CheckedTypeNode result; result.kind = kind; result.children = std::move(children);
+    CheckedTypeNode result; result.kind = kind; result.children.assign(children.begin(), children.end());
     if (kind == IR_TYPE_STRUCT)
         for (std::size_t i = 0; i < result.children.size(); ++i) result.field_names.push_back("field" + std::to_string(i));
     return result;
@@ -115,6 +116,21 @@ int main() {
     assert((*heap->array_element(array, 0, error))[1] == UINT64_MAX);
     assert((*heap->array_element(array, 1, error))[1] == std::bit_cast<std::uint64_t>(-0.0));
     assert(!heap->array_element(array, 4, error));
+    // Array extension must preserve immutable source chunks while handling a
+    // partial source tail, a completed tail, and a multi-chunk extension.
+    std::vector<std::uint64_t> extension_words;
+    extension_words.reserve(130 * 2);
+    for (std::uint64_t index = 0; index != 130; ++index) {
+        extension_words.push_back(2);
+        extension_words.push_back(index + 1000);
+    }
+    const auto extension = *heap->make_array(word(6), 130, extension_words, error);
+    const auto extended = *heap->make_array_extend(word(6), array, extension, error);
+    assert(heap->array_count(extended, error) == 134);
+    assert((*heap->array_element(extended, 3, error))[1] == 4);
+    assert((*heap->array_element(extended, 4, error))[1] == 1000);
+    assert((*heap->array_element(extended, 133, error))[1] == 1129);
+    assert(heap->array_count(array, error) == 4);
     const std::uint64_t bad_bool[]{1, 2}, bad_tag[]{7, 0};
     assert(!heap->make_array(word(6), 1, bad_bool, error));
     assert(!heap->make_array(word(6), 1, bad_tag, error));

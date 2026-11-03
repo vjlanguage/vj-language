@@ -26,7 +26,7 @@ public:
         Handle& operator=(const Handle&)=default;
     };
 private:
-    struct Segment { std::unique_ptr<std::uint64_t[]> data;std::size_t capacity; };
+    struct Segment { std::unique_ptr<std::uint64_t[]> data;std::size_t capacity;bool overflow_reusable=false; };
     struct Record { std::uint64_t generation;std::size_t segment,offset,words; };
     inline static std::atomic<std::uint64_t> identities_{1};
     static std::uint64_t identity(){
@@ -136,7 +136,8 @@ public:
         ++segment; offset=0;
         return segment<segments_.size() && words<=segments_[segment].capacity;
     }
-    std::optional<Handle> push(std::size_t words){
+private:
+    std::optional<Handle> push_with_freshness(std::size_t words){
         on_thread();if(words>limit_ || records_.size()==frame_limit_ || generation_==UINT64_MAX)return {};
         std::size_t segment=0,offset=0;
         if(!records_.empty()){const auto& top=records_.back();segment=top.segment;offset=top.offset+top.words;
@@ -148,10 +149,13 @@ public:
             const auto capacity=std::max(std::size_t{1},std::max(words,std::min(segment_words_,limit_-retained)));
             if(capacity>limit_-retained)return {};
             // Stage allocation and metadata growth before publishing any record.
-            auto data=std::make_unique<std::uint64_t[]>(capacity);
+            // The frame owner initializes its semantic regions at publication;
+            // do not zero an entire retained segment whose capacity may be
+            // much larger than this frame.
+            auto data=std::make_unique_for_overwrite<std::uint64_t[]>(capacity);
             reserve_record();if(segment==segments_.capacity())segments_.reserve(segment?segment+std::min(segment,limit_-segment):std::size_t{1});
             segments_.resize(segment);segments_.push_back({std::move(data),capacity});offset=0;
-            retained_words_+=capacity;
+            retained_words_=retained+capacity;
         }else if (records_.size()==records_.capacity()) {
             if (borrow_depth_) return {};
             reserve_record();
@@ -159,27 +163,53 @@ public:
         const auto next=generation_+1;records_.push_back({next,segment,offset,words});generation_=next;
         return Handle(identity_,next,records_.size()-1);
     }
+public:
+    std::optional<Handle> push(std::size_t words){
+        return push_with_freshness(words);
+    }
     // Native code may hold a read borrow of the caller's words while it
     // discovers an allocating child call.  Allocate that child in a new
     // owned segment without moving any existing word buffer.  This is an
     // exceptional growth path, never the reusable segment prepared for every
     // job, and therefore does not recreate the old retained-arena reservation.
-    std::optional<Handle> push_overflow(std::size_t words){
+private:
+    std::optional<Handle> push_overflow_with_freshness(std::size_t words){
         on_thread();
         if(words>limit_ || records_.size()==frame_limit_ || generation_==UINT64_MAX)return {};
         reserve_record();
-        const auto retained=retained_words_;
-        if(words>limit_-retained)return {};
+        // Overflow frames are the allocation fallback while caller words are
+        // borrowed. Keep one reusable segment at this nesting depth so
+        // repeated calls with the same frame shape do not allocate on every
+        // activation. Segments after the active top are spare and may be
+        // replaced atomically after staging allocation; no live frame refers
+        // to that suffix, and the caller's borrowed word buffer never moves.
+        const auto segment=records_.empty()?std::size_t{0}:records_.back().segment+1;
+        if(segment>segments_.size())return {};
+        if(segment<segments_.size() && segments_[segment].capacity>=words){
+            segments_[segment].overflow_reusable=true;
+            const auto next=generation_+1;
+            records_.push_back({next,segment,0,words});generation_=next;
+            return Handle(identity_,next,records_.size()-1);
+        }
+        std::size_t retained_prefix=0;
+        for(std::size_t index=0;index<segment && index<segments_.size();++index)
+            retained_prefix+=segments_[index].capacity;
+        if(retained_prefix>limit_ || words>limit_-retained_prefix)return {};
         const auto capacity=std::max(std::size_t{1},words);
-        if(capacity>limit_-retained)return {};
-        auto data=std::make_unique<std::uint64_t[]>(capacity);
-        if(segments_.size()==segments_.capacity())segments_.reserve(segments_.size()+1);
-        segments_.push_back({std::move(data),capacity});
-        retained_words_+=capacity;
+        if(capacity>limit_-retained_prefix)return {};
+        auto data=std::make_unique_for_overwrite<std::uint64_t[]>(capacity);
+        if(segments_.capacity()<segment+1)segments_.reserve(segment+1);
+        segments_.resize(segment);
+        segments_.push_back({std::move(data),capacity,true});
+        retained_words_=retained_prefix+capacity;
         const auto next=generation_+1;
-        records_.push_back({next,segments_.size()-1,0,words});
+        records_.push_back({next,segment,0,words});
         generation_=next;
         return Handle(identity_,next,records_.size()-1);
+    }
+public:
+    std::optional<Handle> push_overflow(std::size_t words){
+        return push_overflow_with_freshness(words);
     }
     bool pop(const Handle& handle){
         on_thread();if(borrow_depth_ || !matches(handle) || handle.slot_+1!=records_.size())return false;
@@ -193,14 +223,18 @@ public:
     // storage and the borrow itself still controls its lifetime.
     bool pop_admitted(const Handle& handle){
         on_thread();if(!matches(handle) || handle.slot_+1!=records_.size())return false;
-        const auto segment = records_.back().segment;
-        const auto offset = records_.back().offset;
-        const auto words = records_.back().words;
+        const auto segment=records_.back().segment;
+        const auto offset=records_.back().offset;
+        const auto words=records_.back().words;
         records_.pop_back();
-        if (segment + 1 == segments_.size() && offset == 0 &&
-            (records_.empty() || records_.back().segment != segment) &&
-            words == segments_.back().capacity) {
-            retained_words_ -= segments_.back().capacity;
+        // Backing segments remain owned by this bounded job arena and are
+        // reused by the next activation at the same nesting depth. Scheduler
+        // job retention limits decide whether the now-idle arena is cached or
+        // destroyed; live borrowed spans always refer to unchanged segments.
+        // Ordinary one-off segments keep their prior release behavior.
+        if(!segments_[segment].overflow_reusable && segment+1==segments_.size() && offset==0 &&
+            (records_.empty() || records_.back().segment!=segment) && words==segments_.back().capacity){
+            retained_words_-=segments_.back().capacity;
             segments_.pop_back();
         }
         return true;
@@ -224,6 +258,15 @@ public:
         on_thread();if(!matches(first)||!matches(second))throw std::logic_error("job transfer requires two live handles");
         Borrow borrow(*this);use(words(records_[first.slot_]),words(records_[second.slot_]));
     }
+private:
+    // The owning frame boundary has already validated both handles and keeps
+    // the storage borrow synchronous. Reuse that proof on authenticated calls
+    // without repeating the generation/owner lookup; callers must not retain
+    // either span, suspend, collect, or mutate the record stack.
+    template<class F> void with_pair_words_admitted(const Handle& first,const Handle& second,F&& use){
+        on_thread();Borrow borrow(*this);use(words(records_[first.slot_]),words(records_[second.slot_]));
+    }
+public:
     // Enumerate storage only. Typed owners select initialized values and roots.
     template<class F> bool visit_words(F&& visit){
         Borrow borrow(*this);
