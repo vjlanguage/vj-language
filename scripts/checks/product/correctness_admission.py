@@ -22,23 +22,76 @@ def require_current_admission(gate: Path) -> None:
         raise ValueError("Correctness admission belongs to a different gate identity")
 
 
-def require_candidate_correctness(gate: Path) -> None:
-    """Allow only an explicit, non-performance candidate correctness run.
+class _CandidateLease:
+    """One authenticated current gate, bounded to this checker process."""
 
-    This breaks the bootstrap cycle where the cross-runtime correctness gate
-    itself must be acquired before the formal admission can be published. The
-    candidate gate is still qualified by the caller against the exact binary,
-    installed inputs, and source manifest; this function only bypasses the
-    formal admission record for correctness-only acquisition.
-    """
+    def __init__(self, path: Path, expected: str) -> None:
+        self.path, self.sha256 = path, expected
+
+
+_candidate_lease: _CandidateLease | None = None
+
+
+def _read_gate(path: Path) -> dict:
+    from correctness_evidence import decode
+    value = decode(path.read_bytes())
+    if not isinstance(value, dict):
+        raise ValueError("Correctness gate must be an object")
+    return value
+
+
+def require_candidate_correctness(gate: Path) -> None:
+    """Recheck the current acquisition lease before a Node action."""
     if os.environ.get("VJ_ALLOW_CANDIDATE_CORRECTNESS") != "1":
         require_current_admission(gate)
         return
-    try:
-        candidate = json.loads(gate.read_text())
-    except (OSError, ValueError) as error:
-        raise ValueError("Candidate correctness gate is unavailable") from error
-    if candidate.get("replacementCorrectnessGate") != "candidate-current-producer-correctness-acquisition":
-        raise ValueError("Candidate correctness gate has an invalid status")
-    if candidate.get("performance") != "unknown" or candidate.get("nodeComparisons") != "correctness-only candidate acquisition":
-        raise ValueError("Candidate correctness gate cannot authorize performance")
+    path = gate.resolve(strict=True)
+    value = _read_gate(path)
+    if value.get("status") == "passed-full-replacement-correctness":
+        require_current_admission(path)
+        return
+    if (_candidate_lease is None or _candidate_lease.path != path or
+            _candidate_lease.sha256 != hashlib.sha256(path.read_bytes()).hexdigest()):
+        raise ValueError("Current VJ prerequisite has no authenticated acquisition lease")
+
+
+def qualify_gate(path: Path, binary: Path, *, candidate_mode: bool = False) -> dict:
+    """Replay current predicates before permitting correctness acquisition."""
+    global _candidate_lease
+    _candidate_lease = None
+    from correctness_evidence import EvidenceSet, digest, require
+    from check_vj_complete_correctness_gate import authenticate_prerequisite
+
+    if not candidate_mode:
+        require_current_admission(path)
+    elif os.environ.get("VJ_ALLOW_CANDIDATE_CORRECTNESS") != "1":
+        raise ValueError("Explicit correctness-only candidate mode is required")
+    path = path.resolve(strict=True)
+    expected = digest(path)
+    gate = _read_gate(path)
+    if gate.get("status") == "passed-vj-complete-prerequisite":
+        require(candidate_mode, "VJ prerequisite permits correctness acquisition only")
+        _candidate_lease = None
+        owner = authenticate_prerequisite(path, binary, gate["targetTriple"])
+        owner.verify_unchanged()
+        require(digest(path) == expected, "VJ prerequisite changed during admission")
+        _candidate_lease = _CandidateLease(path, expected)
+        return gate
+    require_current_admission(path)
+    active = _read_gate(ADMISSION)
+    require(active.get("producerSha256") == digest(binary),
+            "admitted producer does not match VJ binary")
+    require(gate.get("schema") == "vj-current-correctness-gate/v3" and
+            gate.get("status") == "passed-full-replacement-correctness" and
+            gate.get("fullReplacementGate") is True,
+            "Current complete correctness gate is required; historical formats are retired")
+    owner = EvidenceSet(Path(gate["evidenceManifest"]), binary, gate["targetTriple"])
+    from check_vj_full_replacement_correctness_gate import check
+    require(gate.get("evidenceManifestSha256") == owner.manifest_sha256 and
+            gate.get("producerSha256") == owner.producer_sha256 and
+            gate.get("verifierInputs") == owner.verifier_inputs and
+            gate.get("checks") == check(owner), "Current correctness predicates changed")
+    owner.verify_unchanged()
+    require(digest(path) == expected, "Current correctness gate changed during admission")
+    require_current_admission(path)
+    return gate

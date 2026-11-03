@@ -17,29 +17,38 @@ import time
 import cryptography
 
 from check_http_application_equivalence import input_inventory
-from check_vjblog_application_equivalence import qualify_gate
-from check_vj_service_correctness import Process, ROOT, digest, json_equal, require, strict_json, verify_lane_trace, write_json
+from check_vj_service_correctness import Process, REPOSITORY_ROOT as ROOT, digest, json_equal, require, strict_json, verify_lane_trace, write_json
 from check_vjblog_worker_ownership import GROUP_OWNER_PATH, exclusive, interrupted, snapshot
-from correctness_admission import require_candidate_correctness
+from correctness_admission import qualify_gate, require_candidate_correctness
 
 POLICY = "SQLite storage: profile=rollback-full journal=delete synchronous=2 autocheckpoint=0 ephemeral=0"
 ERROR_RESULT = {"status": "error", "published_count": 0, "message": "Failed to publish due scheduled posts."}
 MISSING = "VJBlog schema is not ready; run vjblog/migrate.vj before starting the publish worker"
 
 
-def authenticate_prerequisite(path: Path) -> dict:
-    seal = strict_json((path.parent / "correctness-prerequisite-seal.json").read_bytes())
-    require(seal["state"] == "passed-current-declared-correctness-prerequisite", "prerequisite is not sealed")
-    manifest_path = path.parent / seal["payloadManifest"]
-    require(digest(manifest_path) == seal["payloadManifestSha256"], "prerequisite manifest changed")
-    payloads = strict_json(manifest_path.read_bytes())
-    require(len(payloads) == seal["payloadCount"] and sum(row["bytes"] for row in payloads.values()) == seal["payloadBytes"], "prerequisite population changed")
-    require(path.name in payloads and seal["proofs"][path.name] == digest(path), "gate is not bound to prerequisite")
-    for name, row in payloads.items():
-        payload = path.parent / name
-        require(payload.resolve().is_relative_to(path.parent.resolve()), "prerequisite payload escapes cohort")
-        require(payload.stat().st_size == row["bytes"] and digest(payload) == row["sha256"], "prerequisite payload changed: " + name)
-    return seal
+def validate_stderr(owner: str, case: str, lines: list[str]) -> None:
+    """Require the expected native failure identity without admitting arbitrary logs."""
+    if owner == "vj":
+        require(not lines, "unexpected worker stderr")
+        return
+    require(owner == "node" and bool(lines) and POLICY in lines, "unexpected worker stderr")
+    diagnostics = [line for line in lines if line != POLICY]
+    expected = {"sqlFailure": ("SQLITE_CONSTRAINT_TRIGGER", sqlite3.SQLITE_CONSTRAINT_TRIGGER),
+                "nativeCancel": ("SQLITE_INTERRUPT", sqlite3.SQLITE_INTERRUPT)}
+    require(len(diagnostics) == (1 if case in expected else 0), "unexpected worker native diagnostics")
+    for line in diagnostics:
+        prefix = "SQLite operation failure: "
+        require(line.startswith(prefix), "unexpected worker stderr")
+        value = strict_json(line[len(prefix):].encode())
+        require(isinstance(value, dict) and set(value) ==
+                {"code", "errno", "lastNativeOperation", "writer", "leaseId"},
+                "worker native diagnostic fields differ")
+        code, errno = expected[case]
+        lease = value["leaseId"]
+        require(value["code"] == code and type(value["errno"]) is int and value["errno"] == errno and
+                value["lastNativeOperation"] == "run" and value["writer"] is True and
+                isinstance(lease, str) and 0 < len(lease) <= 32 and lease.isascii() and
+                lease.isdigit() and not lease.startswith("0"), "worker native failure identity differs")
 
 
 def result(count: int) -> dict:
@@ -148,7 +157,8 @@ def timing_contract(vj: dict, node: dict) -> dict:
     return observations
 
 
-def acquire_owner(owner: str, directory: Path, program: Path, binary: Path, node: Path, seed: Path, lane: str, *, gate: Path | None) -> dict:
+def acquire_owner(owner: str, directory: Path, program: Path, binary: Path, node: Path, seed: Path, lane: str, *, gate: Path | None,
+                 diagnostic_tiers: bool = False) -> dict:
     directory.mkdir(parents=True)
     records = {}
     retained_clocks = {}
@@ -178,7 +188,8 @@ def acquire_owner(owner: str, directory: Path, program: Path, binary: Path, node
         if owner == "node":
             require(gate is not None, "Node worker acquisition requires its pinned gate")
             require_candidate_correctness(gate)
-        with Process(directory / case, base_command, environment) as worker:
+        with Process(directory / case, base_command, environment,
+                     diagnostic_tiers=diagnostic_tiers) as worker:
             if case in ("loop", "nativeCancel"):
                 deadline = time.monotonic() + 15
                 consecutive, released, probes = 0, False, []
@@ -229,7 +240,7 @@ def acquire_owner(owner: str, directory: Path, program: Path, binary: Path, node
         expected = [result(2)] if case == "once" else [result(0)] if case == "idempotent" else [result(2), result(1)] if case == "loop" else [ERROR_RESULT] if case == "sqlFailure" else []
         require(json_equal(values, expected), "worker result differs: " + case)
         stderr = (worker.directory / "stderr").read_text().splitlines()
-        require(not stderr if owner == "vj" else bool(stderr) and all(line == POLICY for line in stderr), "unexpected worker stderr")
+        validate_stderr(owner, case, stderr)
         after = snapshot(database)
         if case == "missing":
             require(after == before, "worker repaired missing schema")
@@ -249,7 +260,9 @@ def acquire_owner(owner: str, directory: Path, program: Path, binary: Path, node
         require(after_files == before_files, "unexpected owned file/directory effects")
         exclusive(database)
         if owner == "vj":
-            verify_lane_trace(worker.directory, lane)
+            verify_lane_trace(worker.directory, lane, diagnostic_tiers=diagnostic_tiers,
+                              allow_forced_exit=case in ("loop", "nativeCancel"),
+                              expected_exit=1 if case == "missing" else 0)
         records[case] = {"exit": 1 if case == "missing" else 0, "results": values,
                          "database": normalized, "files": after_files, "timing": timing,
                          "validated": True}
@@ -267,19 +280,16 @@ def main() -> None:
     parser.add_argument("--seed", type=Path, required=True)
     parser.add_argument("--evidence", type=Path, required=True)
     parser.add_argument("--node", type=Path, default=Path(shutil.which("node") or "node"))
+    parser.add_argument("--diagnostic-tiers", action="store_true",
+                        help="record tier counters for the real worker loop and cancellation cases")
     args = parser.parse_args()
     require(args.vj_only or args.gate is not None, "--gate is required unless --vj-only is selected")
     binary, node, directory = args.binary.resolve(), args.node.resolve(), args.evidence.resolve()
     candidate_mode = os.environ.get("VJ_ALLOW_CANDIDATE_CORRECTNESS") == "1"
     gate = (qualify_gate(args.gate.resolve(), binary, candidate_mode=candidate_mode)
             if not args.vj_only else None)
-    candidate_gate = bool(gate and gate.get("replacementCorrectnessGate") == "candidate-current-producer-correctness-acquisition")
     if not args.vj_only:
-        if candidate_gate:
-            prerequisite = {"status": "candidate-correctness-acquisition", "performance": "unknown"}
-        else:
-            require(gate.get("preComparisonCorrectnessPrerequisite") is True, "complete VJ prerequisite not admitted")
-            prerequisite = authenticate_prerequisite(args.gate.resolve())
+        prerequisite = {"status": gate["status"], "performance": "unknown"}
     directory.mkdir(parents=True, exist_ok=False)
     base = {binary, args.seed.resolve(), Path(sys.executable).resolve(), Path(__file__).resolve(), GROUP_OWNER_PATH,
             Path(__file__).parent / "check_http_application_equivalence.py", Path(__file__).parent / "check_vjblog_application_equivalence.py",
@@ -288,7 +298,9 @@ def main() -> None:
         base.update({node, args.gate.resolve()})
         base.update(p for p in (ROOT / "benchmarks/http").iterdir() if p.is_file() and p.suffix in (".mjs", ".cjs", ".json"))
     base.update(p for p in (ROOT / "vjblog").rglob("*.vj"))
-    dependencies = [ROOT / "benchmarks/http/node_modules", binary.parent.parent / "stdlib", binary.parent.parent / "cpp-runtime/stdlib", Path(cryptography.__file__).parent]
+    dependencies = [binary.parent.parent / "stdlib", binary.parent.parent / "cpp-runtime/stdlib", Path(cryptography.__file__).parent]
+    if not args.vj_only:
+        dependencies.append(ROOT / "benchmarks/http/node_modules")
     before_inputs = input_inventory(base, dependencies)
     write_json(directory / "inputs.json", before_inputs)
     if not args.vj_only:
@@ -316,11 +328,13 @@ def main() -> None:
                         generated[str(artifact)] = digest(artifact)
                 write_json(directory / "generated-inputs.json", generated)
             vj = acquire_owner("vj", directory / lane / "vj", program, binary, node, seed, lane,
-                               gate=args.gate.resolve() if args.gate is not None else None)
+                               gate=args.gate.resolve() if args.gate is not None else None,
+                               diagnostic_tiers=args.diagnostic_tiers)
             if args.vj_only:
                 report["lanes"][lane] = {"validatedCases": len(vj), "nodeComparisons": "not run"}
             else:
-                node_result = acquire_owner("node", directory / lane / "node", program, binary, node, seed, lane, gate=args.gate.resolve())
+                node_result = acquire_owner("node", directory / lane / "node", program, binary, node, seed, lane,
+                                            gate=args.gate.resolve(), diagnostic_tiers=False)
                 comparable_vj = {case: {key: value for key, value in record.items() if key != "timing"}
                                  for case, record in vj.items()}
                 comparable_node = {case: {key: value for key, value in record.items() if key != "timing"}
@@ -336,8 +350,6 @@ def main() -> None:
         require(all(digest(Path(name)) == sha for name, sha in generated.items()), "generated inputs changed")
         if not args.vj_only:
             qualify_gate(args.gate.resolve(), binary, candidate_mode=candidate_mode)
-            if not candidate_gate:
-                require(authenticate_prerequisite(args.gate.resolve()) == prerequisite, "prerequisite changed")
             report.update(status="passed-bounded-worker-equivalence", matchingCasePairs=18, inputStability="verified")
         else:
             report.update(status="passed-vj-only-worker-equivalence", validatedCases=sum(row["validatedCases"] for row in report["lanes"].values()), inputStability="verified", nodeComparisons="not run")

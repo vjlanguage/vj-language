@@ -2,7 +2,11 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
-artifact_root="${VJ_ARTIFACT_ROOT:-$repo_root/zig-out/targets/aarch64-macos.26.6.2...26.6.2-none/ReleaseFast-llvm-dynamic-none-macos-compiler-ccc7c53b1fa7160}"
+if [[ -z "${VJ_ARTIFACT_ROOT:-}" ]]; then
+    echo "ERROR: VJ_ARTIFACT_ROOT must name the target-specific artifact root" >&2
+    exit 2
+fi
+artifact_root="$VJ_ARTIFACT_ROOT"
 compiler="$artifact_root/bin/vj"
 check_root="$(mktemp -d /private/tmp/vjblog-static-literal-lowering.XXXXXX)"
 trap 'rm -rf "$check_root"' EXIT

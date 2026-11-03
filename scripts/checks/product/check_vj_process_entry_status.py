@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import signal
 
-from check_vj_service_correctness import Process, ROOT, digest, require, write_json
+from check_vj_service_correctness import Process, REPOSITORY_ROOT as ROOT, digest, require, write_json
 from check_vjblog_worker_ownership import inputs, interrupted
 
 

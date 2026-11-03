@@ -23,11 +23,15 @@ def digest(path: Path) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
+    parser.add_argument("--artifact-root", type=Path,
+                        help="installed target root used to resolve its checked stdlib providers")
     parser.add_argument("--seed", type=Path, required=True)
     parser.add_argument("--evidence", type=Path, required=True)
     args = parser.parse_args()
     binary, seed, output = args.binary.resolve(), args.seed.resolve(), args.evidence.resolve()
+    artifact_root = (args.artifact_root or binary.parent.parent).resolve()
     require(binary.is_file(), "missing VJ binary")
+    require(artifact_root.is_dir(), "missing VJ artifact root")
     require(seed.is_dir(), "missing Blog runtime seed")
     output.mkdir(parents=True, exist_ok=False)
     report = {"status": "acquiring", "scope": "VJ-only", "nodeComparisons": "not run", "pairs": {}}
@@ -41,7 +45,8 @@ def main() -> None:
                 command.append("--aot")
             command.extend(["-o", str(artifact)])
             with Process(output / (lane + "-build"), command,
-                         {"VJ_ARTIFACT_ROOT": str(binary.parent.parent)}) as build:
+                         {"VJ_ARTIFACT_ROOT": str(artifact_root),
+                          "VJBLOG_PACKAGE_ROOT": str(ROOT / "vjblog")}) as build:
                 build.finish(120)
             programs[lane] = artifact
             for item in artifact.parent.glob(artifact.name + "*"):

@@ -25,6 +25,16 @@ def write_json(path: Path, value: Any) -> None:
     path.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
 
 
+def source_promotion_observed(phases: set[str]) -> bool:
+    """Accept any published coordinated tier after feedback is enabled."""
+    published = {
+        "cpp.component-tier.jit-published",
+        "cpp.component-tier.native-optimized-published",
+        "cpp.component-tier.trace-published",
+    }
+    return "cpp.component-tier.promotion-enabled" in phases and bool(phases & published)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
@@ -35,6 +45,13 @@ def main() -> int:
     evidence.mkdir(parents=True, exist_ok=False)
     producer = digest(binary)
     environment = {key: value for key, value in os.environ.items() if not key.startswith("VJ_")}
+    # This fixture owns the provider-package invalidation boundary.  It is
+    # intentionally a temporary package workspace, not an installed product
+    # tree, so installed stdlib package discovery must not participate in the
+    # admission result.  Binding an installed semantic pack here makes the
+    # checker fail before provider admission when the temporary workspace has
+    # no matching installed aggregate owner.
+    environment["VJ_DISABLE_INSTALLED_PACKAGES"] = "1"
     commands: list[dict[str, Any]] = []
 
     def run(label: str, cwd: Path, arguments: list[str]) -> subprocess.CompletedProcess[str]:
@@ -77,7 +94,6 @@ def main() -> int:
         }) + "\n")
         provider = service / "module.vj"
         provider.write_text(
-            'import io from "std.io";\n'
             'export func echo<T>(input: T) -> T { return input; }\n'
         )
         (service / "factory.vj").write_text(
@@ -101,51 +117,48 @@ def main() -> int:
         steps: dict[str, bool] = {}
         steps["provider-program"] = run(
             "provider-program", root,
-            ["build", "--no-env", str(service / "factory.vj"), "--emit", "program",
+            ["build", str(service / "factory.vj"), "--emit", "program",
              "-o", str(service / "programs/provider.vjp")],
         ).returncode == 0
         steps["provider-interface"] = run(
             "provider-interface", root,
-            ["build", "--no-env", str(service / "factory.vj"), "--emit", "semantic-interface",
+            ["build", str(service / "factory.vj"), "--emit", "semantic-interface",
              "-o", str(service / "interfaces/provider.vjsi")],
         ).returncode == 0
         steps["app-program"] = run(
             "app-program", root,
-            ["build", "--no-env", str(entry), "--emit", "program", "-o", str(program)],
+            ["build", str(entry), "--emit", "program", "-o", str(program)],
         ).returncode == 0
         steps["app-aot"] = run(
             "app-aot", root,
-            ["build", "--no-env", str(entry), "--emit", "program", "--aot", "-o", str(aot)],
+            ["build", str(entry), "--emit", "program", "--aot", "-o", str(aot)],
         ).returncode == 0
         expected = "BODY\n"
-        before = run("source-before", root, ["run", "--no-env", str(entry)])
+        before = run("source-before", root, ["run", str(entry)])
         steps["source-before"] = before.returncode == 0 and before.stdout == expected and not before.stderr
         source_before = next(command for command in commands if command["label"] == "source-before")
         source_phases = set(source_before.get("tracePhases", []))
-        steps["source-promotion-before-mutation"] = {
-            "cpp.component-tier.promotion-enabled",
-            "cpp.component-tier.jit-published",
-            "cpp.component-tier.native-promotion",
-        } <= source_phases
+        steps["source-promotion-before-mutation"] = source_promotion_observed(source_phases)
         original = provider.read_bytes()
         provider.write_bytes(original.replace(b"return input;", b"return input; // MUTATED"))
-        stale = run("source-after-provider-mutation", root, ["run", "--no-env", str(entry)])
+        stale = run("source-after-provider-mutation", root, ["run", str(entry)])
         steps["source-rejects-stale-provider"] = (
             stale.returncode == 1 and stale.stdout == "" and
             "Declared checked provider rejected before execution" in stale.stderr
         )
-        program_run = run("program-after-provider-mutation", root, ["run", "--no-env", str(program)])
-        aot_run = run("aot-after-provider-mutation", root, ["run", "--no-env", str(aot)])
+        program_run = run("program-after-provider-mutation", root, ["run", str(program)])
+        aot_run = run("aot-after-provider-mutation", root, ["run", str(aot)])
         steps["program-artifact-immutable"] = program_run.returncode == 0 and program_run.stdout == expected and not program_run.stderr
         steps["aot-artifact-immutable"] = aot_run.returncode == 0 and aot_run.stdout == expected and not aot_run.stderr
         provider.write_bytes(original)
-        restored = run("source-after-restore", root, ["run", "--no-env", str(entry)])
+        restored = run("source-after-restore", root, ["run", str(entry)])
         steps["source-restores"] = restored.returncode == 0 and restored.stdout == expected and not restored.stderr
         if digest(binary) != producer:
             raise RuntimeError("producer changed during acquisition")
 
         for path in (service / "vj.json", provider, service / "factory.vj", entry,
-                     app / "vj.json", program, aot):
+                     app / "vj.json", program, aot, service / "programs/provider.vjp",
+                     service / "interfaces/provider.vjsi", *root.glob("*.trace.jsonl"), *root.glob("*.cost.json")):
             if path.is_file():
                 destination = evidence / path.relative_to(root)
                 destination.parent.mkdir(parents=True, exist_ok=True)

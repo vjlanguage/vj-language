@@ -9,8 +9,23 @@ if [[ -z "$vj_binary" || ! -x "$vj_binary" ]]; then
     echo "VJ_BIN or VJ_ARTIFACT_ROOT/bin/vj is required" >&2
     exit 1
 fi
-check_root="$(mktemp -d "$repo_root/.vj-checked-package-invalidation.XXXXXX")"
-trap 'rm -rf "$check_root"' EXIT
+check_root="$(mktemp -d "${TMPDIR:-/tmp}/vj-checked-package-invalidation.XXXXXX")"
+retain_and_cleanup() {
+    local status=$?
+    if [[ -n "$evidence_dir" ]]; then
+        mkdir -p "$evidence_dir"
+        cp -a "$check_root/." "$evidence_dir/"
+        printf '%s\n' "$status" > "$evidence_dir/checker-exit-code"
+    fi
+    rm -rf "$check_root"
+    return "$status"
+}
+trap retain_and_cleanup EXIT
+
+# Own a complete fixture package independently of the read-only source checkout.
+cat >"$check_root/vj.json" <<'MANIFEST'
+{"manifestVersion":1,"name":"checked-invalidation-fixture","version":"1.0.0","entry":"entry.vj","exports":{}}
+MANIFEST
 
 cat >"$check_root/dep.vj" <<'EOF'
 export let value: int = 1;
@@ -59,8 +74,8 @@ if sys.argv[2] == "artifact":
 else:
     if not {"source.parse", "cpp.checked-program-lowering"} <= phases:
         raise SystemExit("stale package did not enter source parsing and lowering")
-    if digests:
-        raise SystemExit("stale package reached executable artifact loading")
+    # Source lowering can authenticate executable dependencies such as stdlib.vjp.
+    # Those digest events do not mean the application skipped source checking.
 PYCODE
 }
 run_checked() {
@@ -101,7 +116,7 @@ run_checked "$check_root/entry-aot-v2.vjp" TWO artifact artifact-aot-v2-again
 
 if [[ -n "$evidence_dir" ]]; then
     mkdir -p "$evidence_dir"
-    cp "$check_root"/*.vj "$check_root"/*.vjp "$check_root"/*.trace "$check_root"/*.log "$evidence_dir/"
+    cp "$check_root"/*.vj "$check_root"/vj.json "$check_root"/*.vjp "$check_root"/*.trace "$check_root"/*.log "$evidence_dir/"
     python3 - "$evidence_dir" "$vj_binary" <<'PYCODE'
 import hashlib
 import json

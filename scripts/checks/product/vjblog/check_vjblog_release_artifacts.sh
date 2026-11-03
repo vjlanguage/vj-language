@@ -22,6 +22,13 @@ require_ignore_rule '/vjblog/.env'
 require_ignore_rule '/vjblog/.env.*'
 
 while IFS= read -r -d '' path; do
+    # The committed local template contains placeholders only and is part of
+    # the published package contract. Runtime state and every real .env file
+    # remain excluded; do not classify this non-secret template as runtime
+    # data merely because its basename matches the ignored-file glob.
+    if [[ "$path" == "vjblog/.env.example" ]]; then
+        continue
+    fi
     case "$path" in
         vjblog/data/*|vjblog/media/uploads/*|vjblog/media/derived/*|vjblog/.env|vjblog/.env.*|*.db|*.sqlite|*.sqlite3)
             fail "runtime-private path is tracked: ${path}"

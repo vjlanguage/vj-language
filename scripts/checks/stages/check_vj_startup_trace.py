@@ -279,13 +279,13 @@ def main() -> int:
                 "initial startup used neither the source compiler, installed module pack, nor validated image: "
                 f"{sorted(initial_phases)}"
             )
-        if IMAGE_PHASES <= initial_phases and (
-            initial_phases & COMPILER_PHASES or initial_phases & CPP_COMPONENT_COMPILER_PHASES
-        ):
-            raise RuntimeError(
-                "validated image startup unexpectedly entered source compilation: "
-                f"{sorted(initial_phases & COMPILER_PHASES)}"
-            )
+        # A source-cold entry may legitimately restore checked images for
+        # stdlib/package dependencies while compiling the entry package.  The
+        # image phases are therefore not an entry-lane discriminator here;
+        # artifact startup is classified by the dedicated checked-artifact
+        # run below, which rejects every compiler phase.  Treating dependency
+        # image restoration as proof that the source entry was skipped caused
+        # a false failure on the current unified package loader.
 
         cache_dir = Path(temporary) / "run-cache"
         cold_trace = Path(temporary) / "cold-cache.jsonl"

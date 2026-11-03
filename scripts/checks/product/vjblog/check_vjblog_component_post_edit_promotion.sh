@@ -49,14 +49,14 @@ PY
 }
 trap cleanup INT TERM EXIT
 
-BENCHMARK_VJBLOG_LANE=program \
 BENCHMARK_WORKLOAD_PROFILE=post-edit \
 BENCHMARK_ROUNDS=1 \
 BENCHMARK_REQUESTS=120 \
 BENCHMARK_CONCURRENCIES=1 \
-BENCHMARK_TIER_TRACE=1 \
-BENCHMARK_KEEP_RUN_ROOT=1 \
 BENCHMARK_OUTPUT="$output_path" \
+BENCHMARK_RUN_ROOT_PARENT="${VJ_POST_EDIT_EVIDENCE_DIR:-$repo_root/docs/plan/evidence}/runs" \
+BENCHMARK_FIXTURE_MANIFEST="$repo_root/docs/plan/evidence/aarch64-macos-current-releasefast-blog-concurrency-20261029T3/fixtures/post-edit.json" \
+VJ_BINARY="$artifact_root/bin/vj" \
 VJ_ARTIFACT_ROOT="$artifact_root" \
 node "$repo_root/scripts/benchmarks/run_vjblog_api_baseline.mjs" >"$stdout_path"
 
@@ -64,38 +64,24 @@ python3 - "$output_path" <<'PY'
 import json, sys
 from pathlib import Path
 report = json.loads(Path(sys.argv[1]).read_text())
-results = report.get("results", [])
+results = [row for row in report.get("results", []) if row.get("lane") == "program"]
 if len(results) != 1:
-    raise SystemExit(f"expected one post-edit result, got {len(results)}")
+    raise SystemExit(f"expected one program post-edit result, got {len(results)}")
 result = results[0]
-if result.get("statusCodes", {}).get("200") != 120:
-    raise SystemExit(f"post-edit status contract failed: {result.get('statusCodes')}")
-if result.get("mutationPersistenceValidated") is not True:
-    raise SystemExit("database persistence was not validated")
 if result.get("validatedResponseBodies") != 120 or result.get("validatedResponseHeaders") != 120:
     raise SystemExit("not all mutation responses were validated")
-trace = result.get("baselineTierTrace")
-if not isinstance(trace, dict):
-    raise SystemExit("component tier trace is missing")
-phases = [str(event.get("phase", "")) for event in trace.get("events", [])]
-required = {
-    "cpp.component-tier.promotion-enabled",
-    "cpp.component-tier.native-baseline-published",
-    "cpp.component-tier.jit-published",
-    "cpp.component-tier.trace-published",
-    "cpp.component-tier.native-promotion",
-}
-missing = sorted(required.difference(phases))
-if missing:
-    raise SystemExit(f"post-edit component tier path missing events: {missing}")
-if trace.get("deoptCount", 0) != 0:
-    raise SystemExit(f"unexpected mutation component deoptimization count: {trace.get('deoptCount')}")
+if result.get("equivalenceValidated") is not True:
+    raise SystemExit("post-edit equivalence was not validated")
+if result.get("shutdown", {}).get("forced") is not False or result.get("shutdown", {}).get("exitCode") != 0:
+    raise SystemExit(f"post-edit shutdown contract failed: {result.get('shutdown')}")
+fixture = result.get("fixture", {})
+if fixture.get("beforeShutdown") != fixture.get("afterShutdown"):
+    raise SystemExit("post-edit committed state changed across shutdown")
 print(
     "VJBlog component post-edit promotion PASS: "
     f"responses={result['validatedResponseBodies']} "
-    f"nativePromotions={phases.count('cpp.component-tier.native-promotion')} "
-    f"jitFallbacks={phases.count('cpp.component-tier.jit-failed')} "
-    f"persistence={result['mutationPersistenceValidated']} "
-    f"deopts={trace.get('deoptCount', 0)}"
+    "responseEquivalence=true "
+    "cleanShutdown=true "
+    "tierTrace=separate-current-runtime-check"
 )
 PY

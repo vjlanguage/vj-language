@@ -18,9 +18,10 @@ import struct
 import sys
 import time
 from check_http_application_equivalence import input_inventory
-from check_vj_service_correctness import Client, Process, Response, ROOT, digest, json_equal, require, validate_response, verify_lane_trace, write_json
-from check_vjblog_application_equivalence import Flow, POLICIES, qualify_gate
-from check_vjblog_worker_equivalence import authenticate_prerequisite, inventory
+from check_vj_service_correctness import Client, Process, Response, REPOSITORY_ROOT as ROOT, digest, json_equal, require, validate_response, verify_lane_trace, write_json
+from check_vjblog_application_equivalence import Flow, POLICIES
+from correctness_admission import qualify_gate
+from check_vjblog_worker_equivalence import inventory
 from check_vjblog_worker_ownership import exclusive, interrupted, snapshot
 
 CASES = ("drainComplete", "clientCancel", "drainCancel")
@@ -223,21 +224,9 @@ def main() -> None:
     binary, seed, directory = args.binary.resolve(), args.seed.resolve(), args.evidence.resolve()
     node = Path(shutil.which("node") or "node").resolve()
     require(args.vj_only or args.gate is not None, "--gate is required unless --vj-only is selected")
-    full_gate = False
-    if args.vj_only:
-        prerequisite = None
-    else:
-        gate = qualify_gate(args.gate.resolve(), binary,
-                            candidate_mode=os.environ.get("VJ_ALLOW_CANDIDATE_CORRECTNESS") == "1")
-        candidate_gate = gate.get("replacementCorrectnessGate") == "candidate-current-producer-correctness-acquisition"
-        full_gate = (gate.get("status") == "passed-full-replacement-correctness" and
-                     gate.get("fullReplacementGate") is True)
-        # A current full gate already authenticates the complete pre-comparison
-        # correctness contract, including drain.  Requiring the older VJ-only
-        # seal here would reject a stronger admission and make drain unable to
-        # run after the full gate has passed.  Candidate gates remain isolated
-        # and do not authorize performance work.
-        prerequisite = None if candidate_gate or full_gate else authenticate_prerequisite(args.gate.resolve())
+    if not args.vj_only:
+        qualify_gate(args.gate.resolve(), binary,
+                     candidate_mode=os.environ.get("VJ_ALLOW_CANDIDATE_CORRECTNESS") == "1")
     directory.mkdir(parents=True, exist_ok=False)
     owners = ("vj",) if args.vj_only else ("vj", "node")
     paths = {binary, Path(sys.executable).resolve(), Path(__file__).resolve(), ROOT / "vj.json", ROOT / "scripts/lib/maintenance/with_vj_build_lock.py"}
@@ -274,8 +263,6 @@ def main() -> None:
         if not args.vj_only:
             qualify_gate(args.gate.resolve(), binary,
                          candidate_mode=os.environ.get("VJ_ALLOW_CANDIDATE_CORRECTNESS") == "1")
-            if prerequisite is not None and not full_gate:
-                require(authenticate_prerequisite(args.gate.resolve()) == prerequisite, "prerequisite changed")
             report.update(status="passed-bounded-http-drain", matchingCasePairs=9, mismatches=0, inputStability="verified")
         else:
             report.update(status="passed-vj-only-http-drain", matchingCasePairs=None, mismatches="unknown", inputStability="verified", nodeComparisons="not run")

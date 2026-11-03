@@ -31,7 +31,7 @@ run_lane() {
         command=("$candidate_vj" run "$aot")
     fi
     VJ_ARTIFACT_ROOT="$artifact_root" VJ_ENV=test VJBLOG_ROOT="$root" "${command[@]}" >"$work_root/$lane.log"
-    rg -q '^VJBLOG_HOST_EFFECTS_PASS$' "$work_root/$lane.log"
+    grep -Eq '^VJBLOG_HOST_EFFECTS_PASS$' "$work_root/$lane.log"
     [[ ! -e "$root/host-effects/probe.txt" ]]
     if [[ -n "$evidence_dir" ]]; then
         mkdir -p "$evidence_dir"
@@ -46,7 +46,17 @@ if [[ -n "$evidence_dir" ]]; then
     cp "$fixture" "$evidence_dir/hostEffectsProductContract.vj"
     cp "$work_root/program-build.log" "$evidence_dir/program-build.log"
     cp "$work_root/aot-build.log" "$evidence_dir/aot-build.log"
-    shasum -a 256 "$candidate_vj" "$fixture" > "$evidence_dir/identities.sha256"
+    python3 - "$candidate_vj" "$fixture" > "$evidence_dir/identities.sha256" <<'PYCODE'
+import hashlib
+import sys
+from pathlib import Path
+for name in sys.argv[1:]:
+    digest = hashlib.sha256()
+    with Path(name).open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    print(f"{digest.hexdigest()}  {name}")
+PYCODE
     printf '%s\n' '{"schema":"vjblog-host-effects/v2","status":"passed","lanes":["source","program","aot"],"cleanupVerified":true,"nodeComparisons":"not run","performance":"unknown"}' > "$evidence_dir/result.json"
 fi
 printf '%s\n' 'VJBlog host effects: source/program/AOT async filesystem, crypto signing and cleanup PASS'

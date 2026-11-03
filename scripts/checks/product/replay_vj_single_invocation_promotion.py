@@ -32,6 +32,18 @@ def safe_extract(archive: Path, destination: Path) -> None:
         stream.extractall(destination, members=members, filter="data")
 
 
+def replay_matches(output_valid: bool, observed: dict[str, object],
+                   original: dict[str, object]) -> bool:
+    """Accept a verified tier path even when trace publication bypasses JIT publication."""
+    return (
+        output_valid is True and observed.get("executionValid") is True and
+        original.get("executionValid") is True and
+        observed.get("laneAdmissionValid") is True and
+        observed.get("enabledAfterInitialization") is True and
+        observed.get("tracePublished") is True
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
@@ -91,15 +103,10 @@ def main() -> int:
                 case.update({key: observed[key] for key in (
                     "targetNativeInstructions", "targetJitInstructions", "targetTraceInstructions",
                     "laneAdmissionValid", "enabledAfterInitialization", "jitPublished",
-                    "tracePublished", "executionValid")})
+                    "nativeOptimizedPublished", "optimizedPublished", "tracePublished", "executionValid")})
                 expected = expected_cases.get(label, {})
                 case["originalExecutionValid"] = expected.get("executionValid") is True
-                case["replaySemanticsMatch"] = (
-                    case["outputValid"] is True and case["executionValid"] is True and
-                    expected.get("executionValid") is True and case["laneAdmissionValid"] is True and
-                    case["enabledAfterInitialization"] is True and case["jitPublished"] is True and
-                    case["tracePublished"] is True
-                )
+                case["replaySemanticsMatch"] = replay_matches(case["outputValid"], case, expected)
                 case["passed"] = case["replaySemanticsMatch"]
                 replay_cases[label] = case
 

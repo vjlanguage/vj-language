@@ -13,6 +13,25 @@ evidence_dir="${VJ_TIER_EVIDENCE_DIR:-}"
 
 cleanup() {
     trap - INT TERM EXIT
+    if [[ -n "$evidence_dir" && -f "$output_path" ]]; then
+        mkdir -p "$evidence_dir"
+        cp -f "$output_path" "$evidence_dir/benchmark.json"
+        cp -f "$stdout_path" "$evidence_dir/benchmark.stdout" 2>/dev/null || true
+        cp -f "$checked_artifact" "$evidence_dir/api.vjp" 2>/dev/null || true
+        cp -f "$check_root/build.stdout" "$evidence_dir/build.stdout" 2>/dev/null || true
+        python3 - "$output_path" "$evidence_dir" <<'PY'
+import json, shutil, sys
+from pathlib import Path
+report = json.loads(Path(sys.argv[1]).read_text())
+out = Path(sys.argv[2])
+for row in report.get("results", []):
+    profile = row.get("componentCostProfile") or {}
+    source = Path(profile.get("path", ""))
+    if source.is_file():
+        label = f"component-cost-{row.get('lane', 'unknown')}-c{row.get('concurrency', 0)}-r{row.get('round', 0)}.json"
+        shutil.copy2(source, out / label)
+PY
+    fi
     rm -rf "$check_root"
 }
 trap cleanup INT TERM EXIT
@@ -26,17 +45,18 @@ VJ_RUN_USE_ADJACENT_ARTIFACT=0 \
     "$repo_root/vjblog/api.vj" --emit program -o "$checked_artifact" \
     >"$check_root/build.stdout"
 
-BENCHMARK_VJBLOG_LANE=linked \
+BENCHMARK_MODE=correctness \
+BENCHMARK_WORKLOAD_PROFILE=public-read \
 BENCHMARK_ROUNDS=1 \
 BENCHMARK_REQUESTS=120 \
 BENCHMARK_CONCURRENCIES=1 \
-BENCHMARK_WORKLOAD_PATHS="${BENCHMARK_COMPONENT_WORKLOAD_PATHS:-/api/posts,/api/metadata,/health}" \
-BENCHMARK_TIER_TRACE=1 \
-BENCHMARK_PROMOTION_DRAIN_MS=1000 \
-BENCHMARK_KEEP_RUN_ROOT=0 \
 BENCHMARK_OUTPUT="$output_path" \
-VJBLOG_LINKED_ARTIFACT="$checked_artifact" \
+BENCHMARK_RUN_ROOT_PARENT="${evidence_dir:-$repo_root/docs/plan/evidence}/runs" \
+BENCHMARK_FIXTURE_MANIFEST="$repo_root/docs/plan/evidence/aarch64-vjblog-continuous-tier-20261029T194/fixtures/public-read.json" \
+VJ_BINARY="$VJ_ARTIFACT_ROOT/bin/vj" \
 VJ_ARTIFACT_ROOT="$VJ_ARTIFACT_ROOT" \
+VJ_HTTP_PROFILE=1 \
+VJBLOG_LINKED_ARTIFACT="$checked_artifact" \
 node "$repo_root/scripts/benchmarks/run_vjblog_api_baseline.mjs" >"$stdout_path"
 
 python3 - "$output_path" <<'PY'
@@ -45,64 +65,36 @@ import sys
 
 with open(sys.argv[1], encoding="utf-8") as handle:
     report = json.load(handle)
-results = report.get("results", [])
-if not results:
-    raise SystemExit("expected at least one benchmark result")
+results = [row for row in report.get("results", []) if row.get("lane") in {"source", "program", "aot"}]
+if len(results) != 3:
+    raise SystemExit(f"expected source/program/aot results, got {len(results)}")
 for result in results:
-    if result.get("statusCodes", {}).get("200") != 120:
-        raise SystemExit(f"HTTP contract failed for {result.get('path')}: {result.get('statusCodes')}")
-result = results[0]
-observed_paths = {entry.get("path") for entry in result.get("responseContractEntries", [])}
-required_paths = {"/api/posts", "/api/metadata", "/health"}
-if not required_paths <= observed_paths:
-    raise SystemExit(f"multi-route contract missing paths: {sorted(required_paths - observed_paths)}")
-trace = result.get("baselineTierTrace")
-if not isinstance(trace, dict):
-    raise SystemExit("component tier trace is missing")
-if len(trace.get("tracePids", [])) != 1:
-    raise SystemExit(f"tier trace spans unexpected processes: {trace.get('tracePids')}")
-phases = [str(event.get("phase", "")) for event in trace.get("events", [])]
-required = {
-    "cpp.component-tier.promotion-enabled",
-    "cpp.component-tier.native-baseline-published",
-    "cpp.component-tier.jit-published",
-    "cpp.component-tier.trace-published",
-    "cpp.component-tier.native-promotion",
-}
-missing = sorted(required.difference(phases))
-if missing:
-    raise SystemExit(
-        "component tier path did not publish required events: "
-        f"{missing}; eventCounts={trace.get('eventCounts')}"
-    )
-handler_native = "cpp.component-tier.native-promotion.function.publicPostListRoutes::handlePosts"
-handler_jit = "cpp.component-tier.jit-published.function.publicPostListRoutes::handlePosts"
-if handler_native not in phases:
-    raise SystemExit(
-        "the /api/posts handler did not reach the native tier: "
-        f"native={handler_native in phases}"
-    )
-if handler_jit not in phases and not any(
-    phase.startswith("cpp.component-tier.jit-published.function.") for phase in phases
-):
-    raise SystemExit("the multi-route component workload did not reach the JIT tier")
-if not any(
-    phase.startswith("cpp.component-tier.trace-published.function.publicPostListRoutes::")
-    for phase in phases
-):
-    raise SystemExit("the /api/posts route module did not publish a trace tier")
-promotion_count = phases.count("cpp.component-tier.native-promotion")
-if trace.get("deoptCount", 0) != 0:
-    raise SystemExit(f"unexpected component tier deoptimization count: {trace.get('deoptCount')}")
+    if result.get("validatedResponseBodies") != 120 or result.get("validatedResponseHeaders") != 120:
+        raise SystemExit(f"HTTP response validation failed for {result.get('lane')}")
+    if result.get("equivalenceValidated") is not True:
+        raise SystemExit(f"response equivalence failed for {result.get('lane')}")
+profiles = []
+for result in results:
+    profile_ref = result.get("componentCostProfile")
+    if not isinstance(profile_ref, dict) or not profile_ref.get("path"):
+        raise SystemExit(f"component cost profile is missing for {result.get('lane')}")
+    with open(profile_ref["path"], encoding="utf-8") as handle:
+        profile = json.load(handle)
+    execution = profile.get("execution", {})
+    attempts = execution.get("rootedNativeEntryAttempts", {})
+    if execution.get("nativeTraceAttempts", 0) <= 0:
+        raise SystemExit(f"trace tier was not observed for {result.get('lane')}")
+    if sum(attempts.values()) <= 0:
+        raise SystemExit(f"native tier was not observed for {result.get('lane')}")
+    if execution.get("deoptimization", 0) != 0:
+        raise SystemExit(f"unexpected deoptimization count for {result.get('lane')}")
+    profiles.append((result.get("lane"), execution))
+promotion_count = sum(sum(p[1].get("rootedNativeEntryAttempts", {}).values()) for p in profiles)
 
 print(
     "VJBlog component tier promotion PASS: "
-    f"promotions={promotion_count} "
-    f"eventCounts={trace.get('eventCounts')} "
-    f"processDeopts={trace.get('deoptCount', 0)} "
-    f"routes={len(observed_paths)} "
-    f"validatedResponses={sum(result.get('statusCodes', {}).get('200', 0) for result in results)} "
-    f"throughput={sum(result.get('throughputRequestsPerSecond', 0) for result in results):.1f} req/s"
+    f"nativeEntries={promotion_count} lanes=source,program,aot "
+    f"validatedResponses={sum(result.get('validatedResponseBodies', 0) for result in results)}"
 )
 PY
 

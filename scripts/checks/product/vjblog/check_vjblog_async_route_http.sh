@@ -59,7 +59,12 @@ run_lane() {
         # separate native executable lane in the component-runtime CLI; execute
         # the artifact through the same product owner used by `vj run`.
         local checked_artifact="$check_root/vjblog-async.vjp"
-        env "${lane_env[@]}" "$binary" build "$fixture" --emit program -o "$checked_artifact" \
+        local -a build_args=("$binary" build "$fixture" --emit program)
+        if [[ "$lane" == "aot" ]]; then
+            build_args+=(--aot)
+        fi
+        build_args+=(-o "$checked_artifact")
+        env "${lane_env[@]}" "${build_args[@]}" \
             >"$check_root/program-build.log" 2>"$check_root/program-build.stderr"
         lane_env+=("VJ_NATIVE_INTEGRATED=1")
         env "${lane_env[@]}" "$binary" run "$checked_artifact" >"$log" 2>"$stderr" &
@@ -93,6 +98,17 @@ run_lane() {
         -o "$success_body" "http://127.0.0.1:$port/api/runtime/async"
     rg -q '"route":"vjblog_async_success"' "$success_body"
     rg -q '"path":"/api/runtime/async"' "$success_body"
+
+    local params_body="$check_root/$lane-params.body"
+    curl --silent --show-error --noproxy '*' --fail --max-time 5 \
+        -o "$params_body" "http://127.0.0.1:$port/api/runtime/params/alpha%2Fbeta/gamma%20delta"
+    [[ "$(cat "$params_body")" == 'alpha/beta|gamma delta' ]]
+
+    local malformed_status
+    malformed_status="$(curl --silent --show-error --noproxy '*' --max-time 5 \
+        -o "$check_root/$lane-malformed.body" -w '%{http_code}' \
+        "http://127.0.0.1:$port/api/runtime/params/alpha%ZZ/beta")"
+    [[ "$malformed_status" == "400" ]]
 
     local rejection_body="$check_root/$lane-rejection.body"
     local rejection_status
@@ -131,5 +147,6 @@ PY
 run_migration
 run_lane vm
 run_lane program
+run_lane aot
 
-echo "VJBlog async route HTTP: source/program success, rejection and abort cleanup PASS"
+echo "VJBlog async route HTTP: source/program/AOT parameter decoding, malformed path, rejection and abort cleanup PASS"

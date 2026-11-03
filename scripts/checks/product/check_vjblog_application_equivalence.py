@@ -8,6 +8,8 @@ from contextlib import closing
 import datetime as dt
 import hashlib
 import json
+import os
+import tempfile
 from pathlib import Path
 import re
 import shutil
@@ -18,8 +20,7 @@ from typing import Any
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 import cryptography
-import correctness_admission
-from correctness_admission import (require_candidate_correctness,
+from correctness_admission import (qualify_gate, require_candidate_correctness,
                                    require_current_admission as _require_current_admission)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -56,57 +57,6 @@ def require_current_admission(path: Path) -> None:
     _require_current_admission(path)
 
 
-def qualify_gate(path: Path, binary: Path, *, require_admission: bool = True,
-                 candidate_mode: bool = False) -> dict[str, Any]:
-    if require_admission:
-        if candidate_mode:
-            require_candidate_correctness(path)
-        else:
-            require_current_admission(path)
-    gate = json.loads(path.read_text())
-    if (gate.get("status") == "passed-full-replacement-correctness" and
-            gate.get("fullReplacementGate") is True):
-        # A current full gate is meaningful only while the same admission
-        # record is still active.  Do not let require_admission=False turn a
-        # revoked gate into an accepted producer merely because its hash fits.
-        require_current_admission(path)
-        try:
-            active = json.loads(correctness_admission.ADMISSION.read_text())
-        except (OSError, ValueError) as error:
-            raise ValueError("Current correctness admission is unavailable") from error
-        require(active.get("schema") == 1 and active.get("state") == "admitted",
-                "current correctness admission is not active")
-        require(active.get("gate") == str(path.resolve()) and
-                active.get("gateSha256") == digest(path),
-                "current correctness admission gate identity changed")
-        require(active.get("producerSha256") == digest(binary),
-                "admitted producer does not match VJ binary")
-        return gate
-    require(gate.get("replacementCorrectnessGate") in {
-        "passed-current-declared-contract",
-        "passed-current-producer-full-replacement-correctness",
-        "candidate-current-producer-correctness-acquisition",
-    }, "replacement correctness gate has not passed")
-    require(gate.get("qualifiedProducers", {}).get(str(binary)) == digest(binary), "unqualified VJ producer")
-    prefix = binary.parent.parent
-    required = {str(prefix / name) for name in ["bin/vj", "CPP-BUILD.json", "stdlib/stdlib.vjp", "stdlib/stdlib.vjsi"]}
-    for directory in [prefix / "stdlib", prefix / "cpp-runtime/stdlib"]:
-        require(directory.is_dir() and not directory.is_symlink(), "qualified installed package missing")
-        required.update(str(item) for item in directory.rglob("*") if item.is_file())
-    require(required.issubset(gate["installedInputs"]), "gate lacks consumed installed inputs")
-    for name, sha in gate["installedInputs"].items():
-        require(digest(Path(name)) == sha, "installed correctness input changed: " + name)
-    manifest = Path(gate["sourceManifest"])
-    require(digest(manifest) == gate["sourceManifestSha256"], "gate manifest changed")
-    for name, identity in json.loads(manifest.read_text()).items():
-        source = ROOT / name
-        if identity.get("absent"):
-            require(not source.exists(), "retired owner returned")
-        else:
-            require(digest(source) == identity["sha256"], "correctness source changed: " + name)
-    return gate
-
-
 def database_rows(database: Path) -> dict[str, list[dict[str, Any]]]:
     with closing(sqlite3.connect(database, timeout=2)) as db:
         db.row_factory = sqlite3.Row
@@ -122,15 +72,63 @@ def routes() -> list[dict[str, str]]:
     return result
 
 
+def retain_request_input(body: bytes, path: Path, store: Path | None = None) -> None:
+    """Retain exact input bytes; an acquisition may own one immutable shared blob."""
+    expected = hashlib.sha256(body).hexdigest()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    require(not path.is_symlink(), "request input path must not be a symlink")
+    if store is None:
+        if not path.exists():
+            path.write_bytes(body)
+    else:
+        require(not store.is_symlink(), "request input store must not be a symlink")
+        store = store.resolve()
+        store.mkdir(parents=True, exist_ok=True)
+        canonical = store / (expected + ".bin")
+        if not canonical.exists():
+            temporary = None
+            try:
+                with tempfile.NamedTemporaryFile(dir=store, prefix=".publishing-", delete=False) as output:
+                    temporary = Path(output.name)
+                    output.write(body)
+                    output.flush()
+                    os.fsync(output.fileno())
+                try:
+                    os.link(temporary, canonical)
+                except FileExistsError:
+                    pass
+            finally:
+                if temporary is not None:
+                    temporary.unlink(missing_ok=True)
+        require(not canonical.is_symlink() and canonical.is_file() and
+                canonical.stat().st_size == len(body) and digest(canonical) == expected,
+                "retained request input differs")
+        canonical.chmod(0o444)
+        if not path.exists():
+            try:
+                os.link(canonical, path)
+            except FileExistsError:
+                pass
+        require(not path.is_symlink() and path.is_file() and
+                (path.stat().st_dev, path.stat().st_ino) ==
+                (canonical.stat().st_dev, canonical.stat().st_ino),
+                "retained request input storage identity differs")
+    require(not path.is_symlink() and path.is_file() and
+            path.stat().st_size == len(body) and digest(path) == expected,
+            "retained request input differs")
+
+
 class Flow:
     def __init__(self, owner: str, directory: Path, runtime: Path, binary: Path, node: str,
                  *, program: Path | None = None, correctness_gate: Path | None = None,
-                 diagnostic_tiers: bool = False, candidate_mode: bool = False):
+                 diagnostic_tiers: bool = False, candidate_mode: bool = False,
+                 request_input_store: Path | None = None):
         if owner == "node":
             require(correctness_gate is not None, "Node acquisition requires its pinned correctness gate")
             (require_candidate_correctness if candidate_mode else require_current_admission)(correctness_gate)
         self.correctness_gate = correctness_gate
         self.candidate_mode = candidate_mode
+        self.request_input_store = request_input_store
         self.owner, self.directory, self.runtime = owner, directory, runtime
         self.database = runtime / "data/vjblog.db"
         self.port = free_port()
@@ -268,10 +266,7 @@ class Flow:
         if body is not None and len(body) > 2 * 1024 * 1024:
             hashed = hashlib.sha256(body).hexdigest()
             input_path = self.directory.parent / "request-inputs" / (hashed + ".bin")
-            input_path.parent.mkdir(exist_ok=True)
-            if not input_path.exists():
-                input_path.write_bytes(body)
-            require(digest(input_path) == hashed, "retained request input differs")
+            retain_request_input(body, input_path, self.request_input_store)
             item.update(inputFile=str(input_path), inputSha256=hashed, inputBytes=len(body))
         else:
             item["inputBase64"] = base64.b64encode(body or b"").decode()
@@ -455,6 +450,8 @@ def main() -> int:
     parser.add_argument("--candidate-correctness", action="store_true",
                         help="explicitly acquire correctness-only candidate evidence; never permits performance")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--request-input-store", type=Path,
+                        help="one acquisition-owned store on the same filesystem as its lane payloads")
     args = parser.parse_args(); binary = args.vj.resolve(); output = args.output.resolve()
     require(args.vj_only or args.correctness_gate is not None,
             "--correctness-gate is required unless --vj-only is selected")
@@ -522,7 +519,8 @@ def main() -> int:
             runtime = output / (owner + "-runtime"); shutil.copytree(seed, runtime)
             flow = Flow(owner, output / owner, runtime, binary, node or "", program=program,
                         correctness_gate=None if args.vj_only else args.correctness_gate.resolve(),
-                        candidate_mode=args.candidate_correctness); flows[owner] = flow; flow.run()
+                        candidate_mode=args.candidate_correctness,
+                        request_input_store=args.request_input_store); flows[owner] = flow; flow.run()
         differences = []
         if not args.vj_only:
             for a, b in zip(flows["vj"].records, flows["node"].records, strict=True):
@@ -532,6 +530,8 @@ def main() -> int:
                                         "responseEqual": json_equal(a.get("canonical", {}).get("payload"), b.get("canonical", {}).get("payload")),
                                         "headersEqual": json_equal(a.get("canonical", {}).get("headers"), b.get("canonical", {}).get("headers")),
                                         "effectsEqual": json_equal(a.get("effects"), b.get("effects"))})
+        if not args.vj_only:
+            qualify_gate(args.correctness_gate.resolve(), binary, candidate_mode=args.candidate_correctness)
         require(input_inventory(base, trees) == identities, "inputs changed during acquisition")
         for input_path in (output / "request-inputs").glob("*.bin"):
             require(digest(input_path) == input_path.stem, "retained large request input changed")

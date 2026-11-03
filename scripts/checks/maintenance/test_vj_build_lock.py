@@ -56,6 +56,18 @@ class BuildProbeTest(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 self.owner.terminate_group(991, signal.SIGTERM)
 
+    def test_ordinary_build_pruning_uses_target_cache_manager(self):
+        for explicit in (None, '1'):
+            with self.subTest(explicit=explicit), \
+                 mock.patch.dict(self.owner.os.environ,
+                                 {'VJ_BUILD_AUTO_PRUNE': '1'}, clear=True), \
+                 mock.patch.object(self.owner.subprocess, 'run') as run:
+                if explicit is not None:
+                    self.owner.os.environ['VJ_DEV_PRUNE_ZIG_CACHE'] = explicit
+                self.owner.auto_prune(str(ROOT), prune_zig_cache=True)
+                guard_env = run.call_args.kwargs['env']
+                self.assertNotIn('VJ_DEV_PRUNE_ZIG_CACHE', guard_env)
+
 
 class BuildOwnershipTest(unittest.TestCase):
     def environment(self, root):
@@ -179,6 +191,9 @@ class BuildOwnershipTest(unittest.TestCase):
                 # dependency and compiler fixtures only make a sleeping process
                 # tree; this test does not qualify a compiler or product build.
                 for relative in ('scripts/maintenance/vj_build.sh',
+                                 'scripts/maintenance/vj_build_cache_env.py',
+                                 'scripts/env/env_file.py',
+                                 'scripts/maintenance/resolve_vj_build_cache.py',
                                  'scripts/lib/maintenance/with_vj_build_lock.py'):
                     target = root / relative
                     target.parent.mkdir(parents=True, exist_ok=True)
@@ -189,8 +204,14 @@ class BuildOwnershipTest(unittest.TestCase):
                 compiler = root / 'compiler-fixture'
                 compiler.write_text('#!' + sys.executable + '\n'
                     'import subprocess,sys,time\nfrom pathlib import Path\n'
-                    'p=subprocess.Popen([sys.executable,"-c","import time; time.sleep(30)"])\n'
-                    'Path("descendant.pid").write_text(str(p.pid))\ntime.sleep(30)\n')
+                    'if len(sys.argv) > 1 and sys.argv[1] == "env":\n'
+                    ' print(\'.target = "aarch64-macos-none",\')\n'
+                    'elif len(sys.argv) > 1 and sys.argv[1] == "version":\n'
+                    ' print("0.14.1")\n'
+                    'else:\n'
+                    ' p=subprocess.Popen([sys.executable,"-c","import time; time.sleep(30)"])\n'
+                    ' Path("descendant.pid").write_text(str(p.pid))\n'
+                    ' time.sleep(30)\n')
                 compiler.chmod(0o755)
                 environment = self.environment(root)
                 environment['ZIG'] = str(compiler)
@@ -221,7 +242,13 @@ class BuildOwnershipTest(unittest.TestCase):
                         break
                 time.sleep(.02)
             else:
-                self.fail('guard did not publish its ownership handshake')
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                stdout, stderr = process.communicate(timeout=5)
+                self.fail('guard did not publish its ownership handshake; '
+                          f'stdout={stdout!r}, stderr={stderr!r}')
             self.assertEqual(value['parentPid'], process.pid)
             process.send_signal(signum)  # Terminate only the driver, not its process group.
             _, stderr = process.communicate(timeout=20)

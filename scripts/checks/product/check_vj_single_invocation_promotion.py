@@ -16,17 +16,26 @@ from check_vj_source_package_authority import digest, write_json
 def verify_observations(profile: dict[str, Any], events: list[dict[str, Any]],
                         target: str, lane: str) -> dict[str, Any]:
     """Bind executed work to one physical target and require lane admission."""
-    if (profile.get("schema") != "vj-component-cost/v5" or
+    if (profile.get("schema") not in {
+            "vj-component-cost/v9", "vj-component-cost/v15",
+            "vj-component-cost/v16", "vj-component-cost/v17", "vj-component-cost/v18",
+            "vj-component-cost/v19", "vj-component-cost/v20", "vj-component-cost/v21",
+        } or
             profile.get("borrowedCountersOverlapRootedBudget") is not True):
         raise ValueError("unexpected promotion profile schema")
     phases = [event.get("phase", "") for event in events]
     phase_set = set(phases)
     source_phases = {"source.parse", "cpp.checked-program-lowering"}
     package_phases = {"artifact.file-read.digest", "artifact.load"}
-    aot_phases = {"artifact.native-image-decode", "cpp.component-runtime.aot",
-                  "cpp.component-tier.native-optimized-published"}
+    # Optimized publication is a shared tier event.  Source and checked
+    # program lanes legitimately publish the same optimized catalog after
+    # feedback; only artifact decoding/runtime admission identifies AOT.
+    aot_phases = {"artifact.native-image-decode", "cpp.component-runtime.aot"}
     if lane == "source":
-        admitted = source_phases <= phase_set and not phase_set & (aot_phases | package_phases)
+        # Source compilation may read/authenticate stdlib semantic-pack files;
+        # artifact.file-read.digest alone does not mean the entry came from a
+        # checked program. artifact.load is the runtime admission boundary.
+        admitted = source_phases <= phase_set and not phase_set & aot_phases and "artifact.load" not in phase_set
     elif lane in {"program", "aot"}:
         admitted = (not phase_set & source_phases and package_phases <= phase_set
                     and (aot_phases <= phase_set if lane == "aot" else not phase_set & aot_phases))
@@ -53,12 +62,21 @@ def verify_observations(profile: dict[str, Any], events: list[dict[str, Any]],
     borrowed_attempts = function["borrowedTierAttempts"]
     borrowed_instructions = function["borrowedTierInstructions"]
     trace = function["nativeTraceInstructions"]
+    trace_attempts = function["nativeTraceAttempts"]
+    trace_exits = function["nativeTraceExits"]
+    total_trace = execution["nativeTraceCompletedInstructions"]
+    total_attempts = execution["nativeTraceAttempts"]
+    total_exits = execution["nativeTraceExits"]
+    orphan_exits = execution["nativeTraceOrphanExits"]
+    orphan_completions = execution["nativeTraceOrphanCompletions"]
     if (not isinstance(attempts, list) or not isinstance(instructions, list)
             or len(attempts) != 3 or len(instructions) != 3
             or not isinstance(borrowed_attempts, list) or len(borrowed_attempts) != 3
             or not isinstance(borrowed_instructions, list) or len(borrowed_instructions) != 3
             or any(type(value) is not int or value < 0 or value > (1 << 64) - 1
-                   for value in [runs, native, trace, *attempts, *instructions, *borrowed_attempts, *borrowed_instructions])):
+                   for value in [runs, native, trace, trace_attempts, trace_exits,
+                                 total_trace, total_attempts, total_exits, orphan_exits, orphan_completions,
+                                 *attempts, *instructions, *borrowed_attempts, *borrowed_instructions])):
         raise ValueError("malformed target execution counters")
     if any(work and not attempt for work, attempt in zip(instructions + borrowed_instructions, attempts + borrowed_attempts)):
         raise ValueError("target work lacks an acquired entry")
@@ -69,21 +87,44 @@ def verify_observations(profile: dict[str, Any], events: list[dict[str, Any]],
     native += sum(borrowed_instructions)
     jit_attempts = attempts[1] + borrowed_attempts[1]
     jit_instructions = instructions[1] + borrowed_instructions[1]
-    if trace > native:
-        raise ValueError("target trace exceeds actual native work")
+    # Borrowed trace instructions are charged to the caller's budget, but
+    # attributed to the callee's trace row. Compare like-for-like trace
+    # counters rather than the callee's independent native budget.
+    if (trace > total_trace or trace_attempts > total_attempts or trace_exits > total_exits
+            or trace_exits > trace_attempts or total_exits > total_attempts
+            or (trace and not trace_attempts) or (total_trace and not total_attempts)
+            or orphan_exits or orphan_completions):
+        raise ValueError("inconsistent trace attribution")
     enabled = phases.index("cpp.component-tier.promotion-enabled") if "cpp.component-tier.promotion-enabled" in phases else -1
     initialized = phases.index("cpp.initializers.complete") if "cpp.initializers.complete" in phases else -1
+    jit_published = "cpp.component-tier.jit-published" in phase_set
+    native_optimized_published = "cpp.component-tier.native-optimized-published" in phase_set
+    optimized_published = jit_published or native_optimized_published
     case = {"targetFunction": function["id"], "targetNativeRuns": runs,
             "targetNativeInstructions": native, "targetRootedNativeRuns": rooted_runs,
             "targetRootedNativeInstructions": rooted_native,
             "targetBorrowedAttempts": borrowed_attempts, "targetBorrowedInstructions": borrowed_instructions,
             "targetJitAttempts": jit_attempts, "targetJitInstructions": jit_instructions, "targetTraceInstructions": trace,
             "laneAdmissionValid": bool(admitted), "enabledAfterInitialization": 0 <= initialized < enabled,
-            "jitPublished": "cpp.component-tier.jit-published" in phase_set,
+            "jitPublished": jit_published,
+            "nativeOptimizedPublished": native_optimized_published,
+            "optimizedPublished": optimized_published,
             "tracePublished": "cpp.component-tier.trace-published" in phase_set}
-    case["executionValid"] = (admitted and (not sum(instructions) or rooted_runs > 0) and runs > 0 and native > 0 and jit_attempts > 0
-                              and jit_instructions > 0 and trace > 0
-                              and case["enabledAfterInitialization"] and case["jitPublished"] and case["tracePublished"])
+    jit_executed = jit_attempts > 0 and jit_instructions > 0
+    # A long synchronous backedge can publish and enter trace before a JIT
+    # invocation is observed.  That is a valid coordinated path when the
+    # checked baseline ran, the trace threshold was crossed, and publication
+    # was recorded.  Do not infer it from a large counter or a fixture name.
+    trace_dominated = (rooted_runs > 0 and rooted_native > 0 and trace > 0
+                       and "cpp.component-tier.trace-published" in phase_set
+                       and "cpp.component-tier.trace-backedge-threshold" in phase_set
+                       and ((lane == "aot" and native_optimized_published)
+                            or (lane != "aot" and not optimized_published)))
+    case["executionValid"] = (admitted and (not sum(instructions) or rooted_runs > 0) and runs > 0 and native > 0
+                              and (jit_executed or trace_dominated)
+                              and trace > 0
+                              and case["enabledAfterInitialization"] and (optimized_published or trace_dominated)
+                              and case["tracePublished"])
     return case
 
 

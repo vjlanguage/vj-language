@@ -6,7 +6,7 @@ import argparse
 from pathlib import Path
 
 from check_vj_service_correctness import (
-    ROOT, Process, digest, require, verify_lane_trace, write_json,
+    REPOSITORY_ROOT as ROOT, Process, digest, require, verify_lane_trace, write_json,
 )
 
 

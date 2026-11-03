@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import argparse
 import base64
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import dataclass
+import gzip
 import hashlib
 import http.client
 import importlib.util
@@ -20,11 +21,17 @@ import socket
 import sqlite3
 import struct
 import subprocess
+import tarfile
 import time
 from typing import Any, Callable
 
-ROOT = Path(__file__).resolve().parents[3]
-GROUP_OWNER_PATH = ROOT / "scripts/lib/maintenance/with_vj_build_lock.py"
+REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
+# The checker and its lifecycle owner always come from this checkout. Package
+# inputs may be rooted at a separately frozen source tree for reproducible
+# cross-producer correctness runs.
+PACKAGE_ROOT = REPOSITORY_ROOT
+SUPPORTED_TIER_PROFILE_SCHEMAS = {"vj-component-cost/v9", "vj-component-cost/v15", "vj-component-cost/v16", "vj-component-cost/v17", "vj-component-cost/v18", "vj-component-cost/v19", "vj-component-cost/v20", "vj-component-cost/v21"}
+GROUP_OWNER_PATH = REPOSITORY_ROOT / "scripts/lib/maintenance/with_vj_build_lock.py"
 _group_spec = importlib.util.spec_from_file_location("service_process_group_owner", GROUP_OWNER_PATH)
 assert _group_spec is not None and _group_spec.loader is not None
 _group_owner = importlib.util.module_from_spec(_group_spec)
@@ -40,6 +47,25 @@ class CheckFailure(RuntimeError):
 def require(condition: bool, message: str) -> None:
     if not condition:
         raise CheckFailure(message)
+
+
+def validate_package_root(path: Path) -> Path:
+    """Require the complete Express and VJ Blog input package tree."""
+    try:
+        root = path.resolve(strict=True)
+    except OSError as error:
+        raise CheckFailure(f"package source root cannot be resolved: {path}") from error
+    require(root.is_dir(), f"package source root is not a directory: {root}")
+    required = (
+        "vj.json",
+        "benchmarks/http/vjExpressBenchmarkServer.vj",
+        "vjblog/migrate.vj",
+        "vjblog/api.vj",
+        "vjblog/worker.vj",
+    )
+    missing = [relative for relative in required if not (root / relative).is_file()]
+    require(not missing, "package source root is incomplete: " + ", ".join(missing))
+    return root
 
 
 def write_json(path: Path, value: JSON) -> None:
@@ -81,7 +107,8 @@ def json_equal(actual: JSON, expected: JSON) -> bool:
 def verify_tier_profile(profile: JSON, process_id: int) -> dict[str, JSON]:
     """Validate actual execution evidence without treating publication as use."""
     require(isinstance(profile, dict), "tier profile must be an object")
-    require(profile.get("schema") == "vj-component-cost/v5", "unexpected tier profile schema")
+    require(profile.get("schema") in SUPPORTED_TIER_PROFILE_SCHEMAS, "unexpected tier profile schema")
+    require(isinstance(profile.get("inlineHostEffects"), dict), "inline host effect profile is missing")
     require(profile.get("performanceScoresExcluded") is True, "profile is not excluded from performance scores")
     require(profile.get("borrowedCountersOverlapRootedBudget") is True, "borrowed attribution lacks overlap declaration")
     require(type(process_id) is int and process_id > 0 and
@@ -137,6 +164,66 @@ def verify_tier_profile(profile: JSON, process_id: int) -> dict[str, JSON]:
             "profile lacks its admitted entry identity")
     execution = profile.get("execution")
     require(isinstance(execution, dict), "missing execution counters")
+    if profile.get("schema") in {"vj-component-cost/v16", "vj-component-cost/v17", "vj-component-cost/v18", "vj-component-cost/v19", "vj-component-cost/v20", "vj-component-cost/v21"}:
+        for field in ("nativeCallFrameTraversalCpuNs", "nativeCallFrameStoragePushCpuNs",
+                      "nativeCallFrameRecordCpuNs"):
+            count_value = execution.get(field)
+            require(type(count_value) is int and 0 <= count_value <= (1 << 64) - 1,
+                "malformed frame setup counter: " + field)
+    if profile.get("schema") in {"vj-component-cost/v17", "vj-component-cost/v18", "vj-component-cost/v19", "vj-component-cost/v20", "vj-component-cost/v21"}:
+        count_value = execution.get("nativeParameterPreflightCpuNs")
+        require(type(count_value) is int and 0 <= count_value <= (1 << 64) - 1,
+                "malformed preflight counter")
+    if profile.get("schema") in {"vj-component-cost/v18", "vj-component-cost/v19", "vj-component-cost/v20", "vj-component-cost/v21"}:
+        require(profile.get("functionExclusiveTimingMode") in
+                {"phase-scope-flat", "disabled-by-sampling"},
+                "malformed function exclusive timing mode")
+        exclusive_total = 0
+        for function in functions:
+            value = function.get("attributedExclusiveCpuNs")
+            if profile["functionExclusiveTimingMode"] == "disabled-by-sampling":
+                require(value is None, "sampled profile published exact exclusive CPU")
+            else:
+                exclusive_total += count(value)
+        if profile["functionExclusiveTimingMode"] == "phase-scope-flat":
+            phases = profile.get("phases")
+            require(isinstance(phases, dict), "profile lacks phase counters")
+            phase_total = 0
+            for phase in phases.values():
+                require(isinstance(phase, dict), "malformed phase counter")
+                phase_cpu = phase.get("cpuNs")
+                if phase_cpu is not None:
+                    phase_total += count(phase_cpu)
+            require(exclusive_total <= phase_total,
+                    "function exclusive CPU exceeds measured phase CPU")
+        native_children = profile.get("nativeCallChildByFunction")
+        require(isinstance(native_children, dict),
+                "profile lacks native child timing owners")
+        for child in native_children.values():
+            require(isinstance(child, dict), "malformed native child timing owner")
+            child_cpu = child.get("cpuNs")
+            if profile["functionExclusiveTimingMode"] == "disabled-by-sampling":
+                require(child_cpu is None,
+                        "sampled profile published exact native child CPU")
+            else:
+                count(child_cpu)
+    if profile.get("schema") in {"vj-component-cost/v19", "vj-component-cost/v20", "vj-component-cost/v21"}:
+        for field in ("nativeCallStoragePushAttempts", "nativeCallStoragePushReuses",
+                      "nativeCallStoragePushSegmentGrowths", "nativeCallStoragePushRecordGrowths",
+                      "nativeCallStoragePushOverflows", "nativeCallStoragePushRejections"):
+            value = execution.get(field)
+            require(type(value) is int and 0 <= value <= (1 << 64) - 1,
+                    "malformed v19 storage-push counter: " + field)
+    if profile.get("schema") in {"vj-component-cost/v20", "vj-component-cost/v21"}:
+        for field in ("nativeParameterOwnerSetupCpuNs", "nativeParameterInitializedCheckCpuNs",
+                      "nativeParameterStagingCpuNs", "nativeParameterPublicationCpuNs"):
+            value = execution.get(field)
+            require(type(value) is int and 0 <= value <= (1 << 64) - 1,
+                    "malformed v20 parameter-transfer counter: " + field)
+    if profile.get("schema") == "vj-component-cost/v21":
+        value = execution.get("nativeParameterBorrowedLeafMapValues")
+        require(type(value) is int and 0 <= value <= (1 << 64) - 1,
+                "malformed v21 borrowed leaf-map counter")
 
     def counter_map(name: str, total: str) -> dict[str, int]:
         values = execution.get(name)
@@ -149,6 +236,15 @@ def verify_tier_profile(profile: JSON, process_id: int) -> dict[str, JSON]:
         return values
 
     checked = counter_map("checkedInstructionsByFunction", "checkedInstructions")
+    checked_attempts = execution.get("checkedAttemptsByFunction")
+    require(isinstance(checked_attempts, dict), "missing checked attempt attribution")
+    for key, value in checked_attempts.items():
+        require(isinstance(key, str) and key.isascii() and key.isdecimal() and
+                str(int(key)) == key and int(key) in identities, "foreign checked attempt counter")
+        count(value)
+    checked_attempt_total = count(execution.get("checkedAttempts"))
+    require(sum(checked_attempts.values()) == checked_attempt_total,
+            "inconsistent checked attempt total")
     checked_opcodes = execution.get("checkedInstructionOpcodes")
     require(isinstance(checked_opcodes, dict), "missing checked opcode attribution")
     for opcode, value in checked_opcodes.items():
@@ -161,7 +257,9 @@ def verify_tier_profile(profile: JSON, process_id: int) -> dict[str, JSON]:
     runs = counter_map("nativeRunsByFunction", "nativeRuns")
     # These counters describe terminal outcomes at the direct/indirect native
     # boundary.  Keep them separate from trace work: a handoff is not proof of
-    # deoptimization, and a fallback is not proof that the checked body ran.
+    # A native handoff is not itself deoptimization.  New producers expose
+    # the explicit counter recorded at the native-to-checked boundary;
+    # retain unknown only for older profiles that predate that field.
     direct_calls = count(execution.get("nativeDirectCalls", 0))
     direct_completions = count(execution.get("nativeDirectCompletions", 0))
     direct_fallbacks = count(execution.get("nativeDirectFallbacks", 0))
@@ -169,6 +267,22 @@ def verify_tier_profile(profile: JSON, process_id: int) -> dict[str, JSON]:
     native_handoffs = count(execution.get("nativeHandoffs", 0))
     require(direct_completions + direct_fallbacks <= direct_calls,
             "direct terminal outcomes exceed direct calls")
+
+    def counter_mapping(name: str) -> dict[str, int]:
+        values = execution.get(name, {})
+        require(isinstance(values, dict), "malformed execution reason map: " + name)
+        normalized: dict[str, int] = {}
+        for key, value in values.items():
+            require(isinstance(key, str) and key.isascii() and key.isdecimal() and
+                    str(int(key)) == key,
+                    "invalid execution reason key: " + name)
+            normalized[key] = count(value)
+        return normalized
+
+    handoff_reasons = counter_mapping("nativeHandoffReasons")
+    direct_eligibility_rejects = counter_mapping("nativeDirectEligibilityRejects")
+    machine_rejects = counter_mapping("nativeMachineRejects")
+    linear_rejects = counter_mapping("nativeLinearRejects")
     accounting = {
         "directCalls": direct_calls,
         "directCompletions": direct_completions,
@@ -176,42 +290,75 @@ def verify_tier_profile(profile: JSON, process_id: int) -> dict[str, JSON]:
         "indirectFallbacks": indirect_fallbacks,
         "fallbacks": direct_fallbacks + indirect_fallbacks,
         "nativeHandoffs": native_handoffs,
+        # Preserve the owning runtime's reason attribution in the compact
+        # observation.  Totals alone cannot identify a promotion/admission
+        # bottleneck and caused repeated root-cause rediscovery.
+        "nativeHandoffReasons": handoff_reasons,
+        "nativeDirectEligibilityRejects": direct_eligibility_rejects,
+        "nativeMachineRejects": machine_rejects,
+        "nativeLinearRejects": linear_rejects,
         # The current runtime records handoffs but does not classify every
-        # handoff as a deoptimization. Never infer that classification.
-        "deoptimization": "unknown",
+        "deoptimization": (execution.get("deoptimization")
+                            if isinstance(execution.get("deoptimization"), int)
+                            and execution.get("deoptimization") >= 0 else "unknown"),
     }
     rooted_attempts = execution.get("rootedNativeEntryAttempts")
     require(isinstance(rooted_attempts, dict), "missing rooted catalog attempt totals")
     catalog_names = ["baseline", "jit", "optimized"]
     tiers: dict[str, JSON] = {}
+    # Catalog counters account for consumed work budget, and checked counters
+    # are recorded before execution. Neither proves successful completion.
     for index, name in enumerate(catalog_names):
         attempts = sum(function["rootedTierAttempts"][index] for function in observed_functions)
         require(attempts == count(rooted_attempts.get(name)), "inconsistent rooted catalog attempt total")
         instructions = sum(function["rootedTierInstructions"][index] for function in observed_functions)
         tiers[name] = {"attempts": attempts, "instructions": instructions,
-                       "completedInstructions": instructions,
+                       "completedInstructions": None,
                        "status": "observed" if instructions else "not-observed"}
     tiers["borrowed"] = {"overlapsRootedBudget": True, "catalogs": {
         name: {"attempts": sum(function["borrowedTierAttempts"][index] for function in observed_functions),
                "instructions": sum(function["borrowedTierInstructions"][index] for function in observed_functions),
-               "completedInstructions": sum(function["borrowedTierInstructions"][index] for function in observed_functions)}
+               "completedInstructions": None}
         for index, name in enumerate(catalog_names)}}
     trace = sum(function["nativeTraceInstructions"] for function in observed_functions)
     trace_attempts = sum(function["nativeTraceAttempts"] for function in observed_functions)
     trace_exits = sum(function["nativeTraceExits"] for function in observed_functions)
     aggregate_trace_attempts = execution.get("nativeTraceAttempts")
     if aggregate_trace_attempts is not None:
-        require(trace_attempts == count(aggregate_trace_attempts),
-                "inconsistent trace attempt total")
-        trace_attempts = count(aggregate_trace_attempts)
-    require(trace == count(execution.get("nativeTraceCompletedInstructions")), "inconsistent trace instruction total")
+        process_trace_attempts = count(aggregate_trace_attempts)
+        require(trace_attempts <= process_trace_attempts,
+                "function trace attempts exceed process total")
+        # Process totals are authoritative. A trace can cross a deoptimization
+        # boundary before its function identity is available, so per-function
+        # rows are attribution and may be lower than the aggregate.
+        trace_attempts = process_trace_attempts
+    # Trace entries are a separate native tier. The runtime intentionally does
+    # not also count them as baseline/JIT/optimized entries, so they cannot be
+    # bounded by the non-trace rooted and borrowed catalogs.
+    aggregate_trace_exits = execution.get("nativeTraceExits")
+    if aggregate_trace_exits is not None:
+        process_trace_exits = count(aggregate_trace_exits)
+        require(trace_exits <= process_trace_exits,
+                "function trace exits exceed process total")
+        trace_exits = process_trace_exits
+    orphan_exits = count(execution.get("nativeTraceOrphanExits", 0))
+    orphan_completions = count(execution.get("nativeTraceOrphanCompletions", 0))
+    require(orphan_exits == 0 and orphan_completions == 0,
+            "trace producer emitted orphan exit/completion without an attempt")
+    process_trace_instructions = count(execution.get("nativeTraceCompletedInstructions"))
+    require(trace <= process_trace_instructions,
+            "function trace instructions exceed process total")
+    trace = process_trace_instructions
+    require(trace <= sum(native.values()),
+            "process trace instructions exceed actual native work")
     require(not trace or trace_attempts > 0, "trace work lacks an acquired entry")
     require(trace_exits <= trace_attempts, "trace exits exceed trace attempts")
     tiers["trace"] = {"attempts": trace_attempts, "exits": trace_exits,
                        "instructions": trace, "completedInstructions": trace,
                        "status": "observed" if trace else "not-observed"}
-    tiers["typedSlot"] = {"instructions": execution["checkedInstructions"],
-                           "completedInstructions": execution["checkedInstructions"],
+    tiers["typedSlot"] = {"attempts": checked_attempt_total,
+                           "instructions": execution["checkedInstructions"],
+                           "completedInstructions": None,
                            "opcodeInstructions": checked_opcodes,
                           "status": "observed" if execution["checkedInstructions"] else "not-observed"}
     tiers["accounting"] = accounting
@@ -222,14 +369,13 @@ def verify_tier_profile(profile: JSON, process_id: int) -> dict[str, JSON]:
                         nativeInstructions=native.get(identity, 0), nativeRuns=runs.get(identity, 0))
         require(not function["nativeTraceInstructions"] or function["nativeTraceAttempts"] > 0,
                 "trace instructions lack an acquired entry for the same function")
-        native_entries = sum(function["rootedTierAttempts"]) + sum(function["borrowedTierAttempts"])
-        require(function["nativeTraceAttempts"] <= native_entries,
-                "trace attempts exceed native entries for the same function")
+        # Function trace attempts are independently attributed entries, not a
+        # subset of baseline/JIT/optimized attempts. Counting them in both
+        # streams would double-count tier dispatches and distort coverage.
         require(function["nativeTraceExits"] <= function["nativeTraceAttempts"],
                 "trace exits exceed attempts for the same function")
-        require(sum(function["rootedTierInstructions"]) <= function["nativeInstructions"] and
-                function["nativeTraceInstructions"] <= function["nativeInstructions"] + sum(function["borrowedTierInstructions"]),
-                "catalog or trace instructions exceed actual native work")
+        require(sum(function["rootedTierInstructions"]) <= function["nativeInstructions"],
+                "rooted catalog instructions exceed function native work")
     return {"processId": process_id, "entryFunction": profile["entryFunction"],
             "performance": "unknown", "performanceScoresExcluded": True,
             "tiers": tiers, "functions": observed_functions}
@@ -271,42 +417,94 @@ def validate_response(response: Response, status: int, oracle: Predicate, *,
     return payload
 
 
+def redact_environment_for_evidence(environment: dict[str, str]) -> tuple[dict[str, str], list[str]]:
+    """Keep credentials available to the child while excluding them from evidence."""
+    sensitive_markers = ("SECRET", "PRIVATE", "TOKEN", "PASSWORD", "PASSWD",
+                         "_PASS", "CREDENTIAL", "AUTH", "COOKIE", "SESSION",
+                         "_KEY", "APIKEY", "_URL", "_URI", "_DSN")
+    redacted_keys = sorted(
+        key for key in environment
+        if any(marker in key.upper() for marker in sensitive_markers))
+    safe_environment = {
+        key: "<redacted>" if key in redacted_keys else value
+        for key, value in environment.items()
+    }
+    return safe_environment, redacted_keys
+
+
 class Process:
     def __init__(self, directory: Path, command: list[str], environment: dict[str, str], *,
-                 diagnostic_tiers: bool = False, coordinated_tiers: bool = False):
+                 diagnostic_tiers: bool = False, coordinated_tiers: bool = False,
+                 baseline_tier_only: bool = False, mid_tier_only: bool = False,
+                 gc_stress: bool | None = None,
+                 function_timing: bool = False,
+                 env_file: Path | None = None):
         directory.mkdir(parents=True)
         if len(command) > 1 and command[1] in {"run", "build"}:
-            command = [*command[:2], "--no-env", *command[2:]]
+            command = [*command[:2], *( ["--env-file", str(env_file)] if env_file else ["--no-env"] ), *command[2:]]
         self.directory, self.command, self.environment = directory, command, environment
-        self.stdout = (directory / "stdout").open("wb")
-        self.stderr = (directory / "stderr").open("wb")
-        env = {key: value for key, value in os.environ.items()
-               if key in {"PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "SYSTEMROOT",
-                          "VJ_DISABLE_INSTALLED_PACKAGES"}}
-        env.update(environment)
-        env["VJ_STARTUP_TRACE_FILE"] = str(directory / "trace.jsonl")
-        if diagnostic_tiers:
-            require(len(command) > 1 and command[1] == "run", "tier diagnostics require a product run")
-            env["VJ_COMPONENT_COST_PROFILE_FILE"] = str(directory / "cost.json")
-            env["VJ_COMPONENT_COST_SAMPLE_PERIOD"] = "4096"
-        if coordinated_tiers:
-            require(len(command) > 1 and command[1] == "run", "coordinated tiers require a product run")
-            env.update({"VJ_VM_BASELINE_TIER": "1", "VJ_VM_MID_TIER": "1",
-                        "VJ_VM_BASELINE_TIER_TRACE_FILE": str(directory / "component-tier.trace.jsonl"),
-                        "VJ_COMPONENT_GC_STRESS": "1"})
-        self.environment = env
-        try:
-            self.process = subprocess.Popen(command, cwd=ROOT, env=env, stdout=self.stdout,
-                                            stderr=self.stderr, start_new_session=True)
-        except OSError as error:
-            self.stdout.close()
-            self.stderr.close()
-            write_json(directory / "launch-failure.json", {"error": str(error), "command": command})
-            raise
         self.forced = False
         self.closed = False
-        write_json(directory / "command.json", {"command": command, "cwd": str(ROOT),
-                   "environment": env, "pid": self.process.pid})
+        self.process = None
+        with ExitStack() as initialization:
+            self.stdout = initialization.enter_context((directory / "stdout").open("wb"))
+            self.stderr = initialization.enter_context((directory / "stderr").open("wb"))
+            env = {key: value for key, value in os.environ.items()
+                   if key in {"PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "SYSTEMROOT",
+                              "VJ_STDLIB_PATH",
+                              "VJ_DISABLE_INSTALLED_PACKAGES", "VJ_STARTUP_TRACE_MAX_BYTES",
+                              "VJ_STARTUP_TRACE_MAX_EVENTS", "VJ_HTTP_PROFILE",
+                              "VJ_HTTP_STAGE_PROFILE"}}
+            env.update(environment)
+            env["VJ_STARTUP_TRACE_FILE"] = str(directory / "trace.jsonl")
+            if diagnostic_tiers:
+                require(len(command) > 1 and command[1] == "run", "tier diagnostics require a product run")
+                env["VJ_COMPONENT_COST_PROFILE_FILE"] = str(directory / "cost.json")
+                # The component profile attributes scheduler/native phases but
+                # deliberately stops at the host-effect boundary.  Enable the
+                # SQLite owner profile in the same diagnostic cohort so SQL
+                # prepare/bind/step/decode/reset work is measured separately
+                # without changing the ordinary product path.
+                env["VJ_CPP_SQLITE_COST_PROFILE_FILE"] = str(directory / "sqlite-cost.jsonl")
+                if function_timing:
+                    env.pop("VJ_COMPONENT_COST_SAMPLE_PERIOD", None)
+                else:
+                    env["VJ_COMPONENT_COST_SAMPLE_PERIOD"] = "4096"
+            else:
+                require(not function_timing, "function timing requires tier diagnostics")
+            baseline_tier = coordinated_tiers or baseline_tier_only
+            mid_tier = coordinated_tiers or mid_tier_only
+            if baseline_tier or mid_tier:
+                require(len(command) > 1 and command[1] == "run", "native tiers require a product run")
+                if baseline_tier:
+                    env["VJ_VM_BASELINE_TIER"] = "1"
+                    env["VJ_VM_BASELINE_TIER_TRACE_FILE"] = str(directory / "component-tier.trace.jsonl")
+                if mid_tier:
+                    env["VJ_VM_MID_TIER"] = "1"
+            if gc_stress is None:
+                gc_stress = coordinated_tiers
+            if gc_stress:
+                require(len(command) > 1 and command[1] == "run", "GC stress requires a product run")
+                env["VJ_COMPONENT_GC_STRESS"] = "1"
+            self.environment = env
+            try:
+                try:
+                    self.process = subprocess.Popen(command, cwd=PACKAGE_ROOT, env=env, stdout=self.stdout,
+                                                    stderr=self.stderr, start_new_session=True)
+                except OSError as error:
+                    write_json(directory / "launch-failure.json", {"error": str(error), "command": command})
+                    raise
+                evidence_env, redacted_keys = redact_environment_for_evidence(env)
+                write_json(directory / "command.json", {"command": command, "cwd": str(PACKAGE_ROOT),
+                           "environment": evidence_env,
+                           "redactedEnvironmentKeys": redacted_keys,
+                           "pid": self.process.pid})
+                initialization.pop_all()
+            except BaseException:
+                if self.process is not None:
+                    _group_owner.retire(self.process)
+                raise
+
 
     def finish(self, timeout: float, *, terminate: bool = False, expected_exit: int = 0) -> None:
         if self.closed:
@@ -379,6 +577,8 @@ class Client:
         self.process, self.port, self.blog = process, port, blog
         self.responses: list[Response] = []
         self.attempts = 0
+        self.readiness_responses: list[Response] = []
+        self.readiness_attempts = 0
 
     def expect(self, method: str, path: str, status: int, oracle: Predicate, *,
                data: JSON = None, token: str = "", raw: bytes | None = None,
@@ -387,6 +587,15 @@ class Client:
         require(self.process.process.poll() is None, "server exited before request")
         label = f"request-{self.attempts:04d}"
         self.attempts += 1
+        return self._expect_label(label, method, path, status, oracle, data=data, token=token,
+                                  raw=raw, content_type=content_type, media_type=media_type,
+                                  effect=effect, responses=self.responses)
+
+    def _expect_label(self, label: str, method: str, path: str, status: int, oracle: Predicate, *,
+                      data: JSON = None, token: str = "", raw: bytes | None = None,
+                      content_type: str = "application/json", media_type: str = "application/json",
+                      effect: Callable[[], bool] = lambda: True,
+                      responses: list[Response]) -> JSON:
         headers = {"Connection": "close", "X-Request-ID": label}
         body = raw if raw is not None else (json.dumps(data).encode() if data is not None else None)
         if body is not None:
@@ -394,23 +603,38 @@ class Client:
         if token:
             headers["Authorization"] = "Bearer " + token
         target = self.process.directory / (label + ".json")
-        record = {"method": method, "path": path, "requestHeaders": headers,
-                  "inputBase64": base64.b64encode(body or b"").decode(), "validated": False}
+        request_bytes = body or b""
+        record = {"method": method, "path": path,
+                  "requestHeaderNames": sorted(name.lower() for name in headers),
+                  "authorizationPresent": "Authorization" in headers,
+                  "inputBytes": len(request_bytes),
+                  "inputSha256": hashlib.sha256(request_bytes).hexdigest(),
+                  "validated": False}
         write_json(target, record)
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        request_started = time.perf_counter()
         try:
             connection.request(method, path, body=body, headers=headers)
             reply = connection.getresponse()
             response = Response(label, reply.status, reply.getheaders(), reply.read())
         except (OSError, http.client.HTTPException) as error:
-            record["transportError"] = str(error)
+            record.update({"transportError": str(error),
+                           "durationMs": (time.perf_counter() - request_started) * 1000.0})
             write_json(target, record)
             raise
         finally:
             connection.close()
-        self.responses.append(response)
-        record.update({"status": response.status, "headers": response.headers,
-                       "bodyBase64": base64.b64encode(response.body).decode()})
+        responses.append(response)
+        sensitive_headers = {"authorization", "proxy-authorization", "set-cookie", "cookie", "x-api-key"}
+        safe_headers = [(name, value) for name, value in response.headers
+                        if name.lower() not in sensitive_headers]
+        redacted_headers = sorted({name.lower() for name, _ in response.headers
+                                   if name.lower() in sensitive_headers})
+        record.update({"status": response.status, "headers": safe_headers,
+                       "redactedResponseHeaderNames": redacted_headers,
+                       "bodyBytes": len(response.body),
+                       "bodySha256": hashlib.sha256(response.body).hexdigest(),
+                       "durationMs": (time.perf_counter() - request_started) * 1000.0})
         write_json(target, record)
         required = {"x-request-id": label, "x-content-type-options": "nosniff"} if self.blog else {}
         result = validate_response(response, status, oracle, required_headers=required,
@@ -422,13 +646,21 @@ class Client:
     def ready(self, oracle: Predicate) -> None:
         deadline = time.monotonic() + 30
         while True:
+            label = f"readiness-{self.readiness_attempts:04d}"
+            self.readiness_attempts += 1
             try:
-                self.expect("GET", "/health", 200, oracle)
+                require(self.process.process.poll() is None, "server exited before request")
+                self._expect_label(label, "GET", "/health", 200, oracle,
+                                   responses=self.readiness_responses)
                 return
             except (OSError, http.client.HTTPException):
                 require(self.process.process.poll() is None, "server exited before readiness")
                 require(time.monotonic() < deadline, "listener readiness timed out")
                 time.sleep(0.02)
+
+    def validated_response_count(self) -> int:
+        """Count every validated response while keeping readiness out of business IDs."""
+        return sum(response.validated for response in self.responses + self.readiness_responses)
 
 
 def rows(database: Path, sql: str, parameters: tuple[JSON, ...] = ()) -> list[tuple[JSON, ...]]:
@@ -436,7 +668,9 @@ def rows(database: Path, sql: str, parameters: tuple[JSON, ...] = ()) -> list[tu
         return connection.execute(sql, parameters).fetchall()
 
 
-def verify_lane_trace(directory: Path, lane: str, *, diagnostic_tiers: bool = False) -> None:
+def inspect_lane_trace(directory: Path, lane: str, *, diagnostic_tiers: bool = False,
+                       allow_forced_exit: bool = False, expected_exit: int = 0) -> dict[str, JSON] | None:
+    """Verify retained lane bytes without rewriting any evidence."""
     events = [json.loads(line) for line in (directory / "trace.jsonl").read_text().splitlines()]
     phases = {event.get("phase") for event in events}
     if lane == "source":
@@ -452,8 +686,10 @@ def verify_lane_trace(directory: Path, lane: str, *, diagnostic_tiers: bool = Fa
     if diagnostic_tiers:
         command = strict_json((directory / "command.json").read_bytes())
         exit_record = strict_json((directory / "exit.json").read_bytes())
-        require(type(exit_record.get("exit")) is int and exit_record["exit"] == 0 and
-                exit_record.get("forced") is False, "tier profile process did not exit cleanly")
+        require(type(exit_record.get("exit")) is int and
+                (exit_record["exit"] == expected_exit or (allow_forced_exit and exit_record.get("forced") is True)) and
+                (exit_record.get("forced") is False or allow_forced_exit),
+                "tier profile process did not exit cleanly")
         profile_path = directory / "cost.json"
         require(command["environment"].get("VJ_COMPONENT_COST_PROFILE_FILE") == str(profile_path),
                 "cost profile path differs from the acquired command")
@@ -462,6 +698,16 @@ def verify_lane_trace(directory: Path, lane: str, *, diagnostic_tiers: bool = Fa
                     for event in events), "trace and profile belong to different processes")
         observation.update(lane=lane, evidenceSha256={name: digest(directory / name)
                            for name in ["cost.json", "trace.jsonl", "command.json", "exit.json"]})
+        return observation
+    return None
+
+
+def verify_lane_trace(directory: Path, lane: str, *, diagnostic_tiers: bool = False,
+                      allow_forced_exit: bool = False, expected_exit: int = 0) -> None:
+    """Publish the trace observation while acquiring a new lane."""
+    observation = inspect_lane_trace(directory, lane, diagnostic_tiers=diagnostic_tiers,
+                                     allow_forced_exit=allow_forced_exit, expected_exit=expected_exit)
+    if observation is not None:
         write_json(directory / "tier-observations.json", observation)
 
 
@@ -509,7 +755,13 @@ def blocked_write_contract(client: Client, database: Path, token: str) -> None:
             f"Authorization: Bearer {token}\r\nContent-Type: application/json\r\n"
             f"Content-Length: {len(body)}\r\nX-Request-ID: cancellation-probe\r\n\r\n").encode() + body
     record: dict[str, JSON] = {"status": "in-progress", "validatedResponses": 0,
-                               "requestBase64": base64.b64encode(wire).decode(), "resetAttempted": False}
+                               "method": "POST", "path": "/api/v1/admin/posts",
+                               "authorizationPresent": True,
+                               "requestBytes": len(wire),
+                               "requestSha256": hashlib.sha256(wire).hexdigest(),
+                               "bodyBytes": len(body),
+                               "bodySha256": hashlib.sha256(body).hexdigest(),
+                               "resetAttempted": False}
     target = process.directory / "cancellation.json"
     write_json(target, record)
     with closing(sqlite3.connect(database, timeout=5)) as lock:
@@ -524,7 +776,8 @@ def blocked_write_contract(client: Client, database: Path, token: str) -> None:
             ready, _, _ = select.select([connection], [], [], 0)
             if ready:
                 observed = connection.recv(4096, socket.MSG_PEEK)
-                record["earlyReplyBase64"] = base64.b64encode(observed).decode()
+                record["earlyReply"] = {"bytes": len(observed),
+                                         "sha256": hashlib.sha256(observed).hexdigest()}
                 write_json(target, record)
                 raise CheckFailure("blocked request replied or closed before cancellation")
             before_reset = trace_metrics(process)
@@ -543,7 +796,8 @@ def blocked_write_contract(client: Client, database: Path, token: str) -> None:
             if ready:
                 observed = connection.recv(4096, socket.MSG_PEEK)
                 record["preResetCheckUnixUs"] = time.time_ns() // 1000
-                record["earlyReplyBase64"] = base64.b64encode(observed).decode()
+                record["earlyReply"] = {"bytes": len(observed),
+                                         "sha256": hashlib.sha256(observed).hexdigest()}
                 witness = completion_before_reset(trace_metrics(process), admitted["value"],
                                                   record["preResetCheckUnixUs"])
                 record["probeValidity"] = "completed-before-reset" if witness is not None else "unproven"
@@ -599,23 +853,35 @@ def blocked_write_contract(client: Client, database: Path, token: str) -> None:
 
 
 def blog_contract(binary: Path, programs: dict[str, Path], directory: Path, lane: str, *,
-                  diagnostic_tiers: bool = False, coordinated_tiers: bool = False) -> int:
+                  diagnostic_tiers: bool = False, coordinated_tiers: bool = False,
+                  baseline_tier_only: bool = False, mid_tier_only: bool = False,
+                  gc_stress: bool | None = None,
+                  function_timing: bool = False) -> int:
     runtime = directory / "runtime"
     runtime.mkdir(parents=True)
     port = free_port()
     env = {"VJ_ARTIFACT_ROOT": str(binary.parent.parent), "VJ_ENV": "development",
-           "VJBLOG_ROOT": str(runtime), "VJBLOG_PACKAGE_ROOT": str(ROOT / "vjblog"),
+           "VJBLOG_ROOT": str(runtime), "VJBLOG_PACKAGE_ROOT": str(PACKAGE_ROOT / "vjblog"),
            "VJBLOG_PORT": str(port), "VJBLOG_JWT_ALLOW_EPHEMERAL": "1",
            "VJBLOG_ADMIN_USERNAME": "admin", "VJBLOG_ADMIN_PASSWORD": "admin"}
-    with Process(directory / "migration", [str(binary), "run", str(programs["migration"])], env,
-                 diagnostic_tiers=diagnostic_tiers) as migration:
+    env_file = directory / "shared.env"
+    env_file.write_text("\n".join(f"{key}={value}" for key, value in env.items() if key != "VJ_ARTIFACT_ROOT") + "\n",
+                        encoding="utf-8")
+    process_env = {"VJ_ARTIFACT_ROOT": env["VJ_ARTIFACT_ROOT"]}
+    with Process(directory / "migration", [str(binary), "run", str(programs["migration"])], process_env,
+                 diagnostic_tiers=diagnostic_tiers, function_timing=function_timing,
+                 env_file=env_file) as migration:
         migration.finish(120)
     database = runtime / "data/vjblog.db"
     require(rows(database, "PRAGMA integrity_check") == [("ok",)], "migration database corrupt")
     require(rows(database, "SELECT slug,status FROM posts ORDER BY id") ==
             [("hello-vjblog", "published"), ("scheduled-example", "scheduled")], "migration seeds differ")
-    with Process(directory / "api", [str(binary), "run", str(programs["api"])], env,
-                 diagnostic_tiers=diagnostic_tiers, coordinated_tiers=coordinated_tiers) as api:
+    with Process(directory / "api", [str(binary), "run", str(programs["api"])], process_env,
+                 diagnostic_tiers=diagnostic_tiers, coordinated_tiers=coordinated_tiers,
+                 baseline_tier_only=baseline_tier_only, mid_tier_only=mid_tier_only,
+                 gc_stress=gc_stress,
+                 function_timing=function_timing,
+                 env_file=env_file) as api:
         client = Client(api, port, blog=True)
         healthy = lambda value: value["status"] == "ok" and value["database"]["schema_ready"] is True and value["app"]["root_dir"] == str(runtime)
         client.ready(healthy)
@@ -665,6 +931,60 @@ def blog_contract(binary: Path, programs: dict[str, Path], directory: Path, lane
         token, refresh = login["access_token"], login["refresh_token"]
         family = refresh_rows(refresh)[0][0]
         client.expect("GET", "/api/auth/session", 200, lambda value: value["user"]["username"] == "admin", token=token)
+
+        # Exercise mutation ownership with a real non-admin principal.  The
+        # fixture uses the migration-created admin hash, so this remains a
+        # deterministic login path without introducing a password-hashing
+        # dependency into the correctness harness.
+        admin_hash = rows(database, "SELECT password_hash FROM users WHERE username='admin'")[0][0]
+        editor_id = 9001
+        with closing(sqlite3.connect(database, timeout=5)) as connection:
+            connection.execute(
+                "INSERT INTO users (id, username, password_hash, role, display_name, is_active, auth_version) "
+                "VALUES (?, 'fixture-editor', ?, 'editor', 'Fixture Editor', 1, 0)",
+                (editor_id, admin_hash),
+            )
+            connection.commit()
+        editor_login = client.expect("POST", "/api/auth/login", 200, valid_login,
+                                     data={"username": "fixture-editor", "password": "admin"})
+        editor_token = editor_login["access_token"]
+        client.expect("GET", "/api/auth/session", 200,
+                      lambda value: value["user"]["username"] == "fixture-editor" and
+                      value["user"]["role"] == "editor", token=editor_token)
+        editor_post = {"title": "Authenticated author", "slug": "authenticated-author",
+                       "excerpt": "principal ownership", "body_source": "# Authenticated author",
+                       "status": "draft", "category_ids": [], "tag_ids": []}
+        editor_created = client.expect(
+            "POST", "/api/v1/admin/posts", 201,
+            lambda value: str(value["post"]["id"]).isdigit(),
+            data=editor_post, token=editor_token,
+            effect=lambda: rows(database,
+                                 "SELECT author_id FROM posts WHERE slug=?",
+                                 (editor_post["slug"],)) == [(editor_id,)] and
+            rows(database,
+                 "SELECT editor_user_id,editor_username FROM post_revisions "
+                 "WHERE post_id=(SELECT id FROM posts WHERE slug=?) "
+                 "ORDER BY id DESC LIMIT 1", (editor_post["slug"],)) ==
+            [(editor_id, "fixture-editor")])
+        editor_post_id = str(editor_created["post"]["id"])
+        ownership_rows = rows(database, "SELECT author_id FROM posts WHERE id=?", (editor_post_id,))
+        revision_rows = rows(database,
+                             "SELECT editor_user_id,editor_username FROM post_revisions "
+                             "WHERE post_id=? ORDER BY id DESC LIMIT 1", (editor_post_id,))
+        write_json(directory / "authenticated-author.json", {
+            "schema": "vj.vjblog.authenticated-author-ownership.v1",
+            "status": "passed",
+            "principal": {"id": editor_id, "username": "fixture-editor", "role": "editor"},
+            "post": {"id": int(editor_post_id), "authorId": ownership_rows[0][0]},
+            "latestRevision": {"editorUserId": revision_rows[0][0], "editorUsername": revision_rows[0][1]},
+            "assertions": {
+                "postAuthorMatchesAuthenticatedPrincipal": ownership_rows == [(editor_id,)],
+                "revisionActorMatchesAuthenticatedPrincipal": revision_rows == [(editor_id, "fixture-editor")],
+            },
+        })
+        client.expect("DELETE", "/api/v1/admin/posts/" + editor_post_id, 200,
+                      lambda value: json_equal(value, {"ok": True, "id": editor_post_id}), token=token,
+                      effect=lambda: rows(database, "SELECT id FROM posts WHERE id=?", (editor_post_id,)) == [])
         parts = token.split(".")
         forged = ".".join([parts[0], parts[1], ("A" if parts[2][0] != "A" else "B") + parts[2][1:]])
         client.expect("GET", "/api/auth/session", 401, lambda value: value["error"] == "unauthorized", token=forged)
@@ -777,7 +1097,9 @@ def blog_contract(binary: Path, programs: dict[str, Path], directory: Path, lane
                 "worker feedback wait must be finite and between 0 and 900 seconds")
         with Process(directory / "worker", [str(binary), "run", str(programs["worker"])],
                      {**env, "VJBLOG_WORKER_INTERVAL_MS": "1000"},
-                     diagnostic_tiers=diagnostic_tiers, coordinated_tiers=coordinated_tiers) as worker:
+                     diagnostic_tiers=diagnostic_tiers, coordinated_tiers=coordinated_tiers,
+                     gc_stress=gc_stress,
+                     function_timing=function_timing) as worker:
             deadline = time.monotonic() + 30
             while rows(database, "SELECT status FROM posts WHERE slug=?", (due["slug"],)) != [("published",)]:
                 require(worker.process.poll() is None and time.monotonic() < deadline, "worker failed to publish due post")
@@ -789,7 +1111,9 @@ def blog_contract(binary: Path, programs: dict[str, Path], directory: Path, lane
             feedback_deadline = time.monotonic() + feedback_wait_seconds
             while time.monotonic() < feedback_deadline:
                 require(worker.process.poll() is None, "worker stopped during feedback observation")
-                time.sleep(min(0.02, feedback_deadline - time.monotonic()))
+                remaining = feedback_deadline - time.monotonic()
+                if remaining > 0:
+                    time.sleep(min(0.02, remaining))
             require(rows(database, "SELECT status FROM posts WHERE slug='scheduled-example'") == [("scheduled",)], "worker published future post")
             client.expect("GET", "/health", 200, healthy)
         blocked_write_contract(client, database, token)
@@ -823,7 +1147,7 @@ def blog_contract(binary: Path, programs: dict[str, Path], directory: Path, lane
         for _ in range(32):
             client.expect("GET", "/api/posts/hello-vjblog", 200,
                           lambda value: value["post"]["slug"] == "hello-vjblog" and value["post"]["title"] == "Hello VJ Blog")
-        count = sum(response.validated for response in client.responses)
+        count = client.validated_response_count()
     require(rows(database, "PRAGMA integrity_check") == [("ok",)], "database failed after shutdown")
     require(rows(database, "SELECT id FROM posts WHERE slug='correctness-cancelled'") == [],
             "abandoned write appeared before shutdown")
@@ -834,11 +1158,15 @@ def blog_contract(binary: Path, programs: dict[str, Path], directory: Path, lane
 
 
 def express_contract(binary: Path, program: Path, directory: Path, lane: str, *,
-                     diagnostic_tiers: bool = False) -> int:
+                     diagnostic_tiers: bool = False, coordinated_tiers: bool = False,
+                     baseline_tier_only: bool = False, mid_tier_only: bool = False,
+                     gc_stress: bool | None = None, function_timing: bool = False) -> int:
     port = free_port()
     with Process(directory, [str(binary), "run", str(program)],
                  {"VJ_ARTIFACT_ROOT": str(binary.parent.parent), "BENCHMARK_PORT": str(port)},
-                 diagnostic_tiers=diagnostic_tiers) as server:
+                 diagnostic_tiers=diagnostic_tiers, coordinated_tiers=coordinated_tiers,
+                 baseline_tier_only=baseline_tier_only, mid_tier_only=mid_tier_only,
+                 gc_stress=gc_stress, function_timing=function_timing) as server:
         client = Client(server, port, blog=False)
         client.ready(lambda value: json_equal(value, {"status": "ok"}))
         client.expect("GET", "/api/items/a%20b", 200, lambda value: json_equal(value, {"id": "a b", "status": "ok"}))
@@ -855,55 +1183,142 @@ def express_contract(binary: Path, program: Path, directory: Path, lane: str, *,
             for _ in range(32):
                 client.expect("GET", "/api/items/a%20b", 200,
                               lambda value: json_equal(value, {"id": "a b", "status": "ok"}))
-        count = sum(response.validated for response in client.responses)
+        count = client.validated_response_count()
     verify_lane_trace(directory, lane, diagnostic_tiers=diagnostic_tiers)
     return count
 
 
-def acquisition_inputs(binary: Path) -> dict[str, str]:
-    paths = {binary, Path(__file__).resolve(), GROUP_OWNER_PATH, ROOT / "tests/unit/test_service_correctness_oracle.py"}
+def program_inputs(binary: Path) -> dict[str, str]:
+    """Inputs that identify the executable product and its application graph."""
+    paths = {binary}
     suffixes = {".vj", ".json", ".cpp", ".hpp", ".h", ".zig", ".vjp", ".vjsi"}
-    for root in [ROOT / name for name in ["src", "engine", "include", "stdlib", "build", "vjblog"]] + [binary.parent.parent / "stdlib", binary.parent.parent / "cpp-runtime/stdlib"]:
+    for root in [PACKAGE_ROOT / name for name in ["src", "engine", "include", "stdlib", "build", "vjblog"]] + [binary.parent.parent / "stdlib", binary.parent.parent / "cpp-runtime/stdlib"]:
         if root.is_dir():
             paths.update(path for path in root.rglob("*") if path.is_file() and path.suffix in suffixes
                          and not set(path.relative_to(root).parts) & {"node_modules", ".git", ".cache", ".vjbuild"})
-    paths.update(path for path in [ROOT / "vj.json", ROOT / "build.zig",
-                                  ROOT / "benchmarks/http/vjExpressBenchmarkServer.vj"] if path.is_file())
+    paths.update(path for path in [PACKAGE_ROOT / "vj.json", PACKAGE_ROOT / "build.zig",
+                                  PACKAGE_ROOT / "benchmarks/http/vjExpressBenchmarkServer.vj"] if path.is_file())
     return {str(path): digest(path) for path in sorted(paths)}
 
 
-def archive_inputs(directory: Path, identities: dict[str, str]) -> None:
-    for name, expected in identities.items():
-        source = Path(name)
-        target = directory / "inputs" / name.lstrip("/")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, target)
-        require(digest(target) == expected, "source changed during evidence archive: " + name)
+def acquisition_inputs(binary: Path) -> dict[str, str]:
+    """Program inputs plus the exact acquisition and retirement owners."""
+    inputs = program_inputs(binary)
+    for path in (Path(__file__).resolve(), GROUP_OWNER_PATH,
+                 REPOSITORY_ROOT / "tests/unit/test_service_correctness_oracle.py"):
+        inputs[str(path)] = digest(path)
+    return inputs
+
+
+def archive_inputs(directory: Path, identities: dict[str, str], *, capsule: Path | None = None,
+                   decoder_library: Path | None = None) -> dict[str, JSON]:
+    """Store the reproducible source snapshot once, compressed and byte-verified.
+
+    Keep large producers inside this single authenticated archive.  In
+    particular, never recreate an ``inputs/<absolute-source-path>`` tree: that
+    legacy duplicate made the x86 GA evidence acquisition fail before runtime
+    execution when the 110 MiB producer crossed the host's per-file limit.
+    """
+    if capsule is not None:
+        from correctness_evidence import retain_capsule_archive
+        return retain_capsule_archive(directory, identities, capsule.resolve(strict=True), decoder_library=decoder_library)
+    archive = directory / "inputs.tar.gz"
+    temporary = directory / ".inputs.tar.gz.tmp"
+    require(not archive.exists() and not temporary.exists(), "input archive path already exists")
+    expanded_bytes = 0
+    try:
+        with temporary.open("wb") as raw:
+            with gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as compressed:
+                with tarfile.open(fileobj=compressed, mode="w|", format=tarfile.PAX_FORMAT) as snapshot:
+                    for name, expected in sorted(identities.items()):
+                        source = Path(name)
+                        require(digest(source) == expected, "source changed before evidence archive: " + name)
+                        status = source.stat()
+                        expanded_bytes += status.st_size
+                        info = tarfile.TarInfo(name.lstrip("/"))
+                        info.size = status.st_size
+                        info.mode = status.st_mode & 0o777
+                        info.mtime = 0
+                        info.uid = info.gid = 0
+                        info.uname = info.gname = ""
+                        with source.open("rb") as stream:
+                            snapshot.addfile(info, stream)
+        actual: set[str] = set()
+        with tarfile.open(temporary, mode="r:gz") as snapshot:
+            for member in snapshot:
+                name = "/" + member.name
+                expected = identities.get(name)
+                require(expected is not None and member.isfile(), "unexpected input archive member: " + member.name)
+                stream = snapshot.extractfile(member)
+                require(stream is not None, "input archive member is unreadable: " + member.name)
+                hasher = hashlib.sha256()
+                while chunk := stream.read(1024 * 1024):
+                    hasher.update(chunk)
+                require(hasher.hexdigest() == expected, "input archive bytes differ from identity: " + name)
+                actual.add(name)
+        require(actual == set(identities), "input archive member set differs from identity manifest")
+        temporary.replace(archive)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+    archive_bytes = archive.stat().st_size
+    result = {"path": archive.name, "sha256": digest(archive), "bytes": archive_bytes,
+              "entries": len(identities), "compression": "gzip-tar", "byteVerification": "passed",
+              "expandedBytes": expanded_bytes, "savedBytes": expanded_bytes - archive_bytes,
+              "ratio": archive_bytes / expanded_bytes if expanded_bytes else None}
+    write_json(directory / "input-archive.json", {"schema": "vj.input-archive.v1", **result})
+    return result
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--evidence", type=Path, required=True)
+    parser.add_argument("--package-root", type=Path, default=REPOSITORY_ROOT,
+                        help="application source root; defaults to this checkout")
+    parser.add_argument("--input-capsule", type=Path,
+                        help="reuse a fully verified current core byte capsule; retains acquisition source overlays")
     parser.add_argument("--lanes", nargs="+", choices=["source", "program", "aot"], default=["source", "program", "aot"])
     parser.add_argument("--diagnostic-tiers", action="store_true",
                         help="retain actual service execution counters; excluded from performance acceptance")
-    parser.add_argument("--coordinated-tiers", action="store_true",
-                        help="enable baseline and mid-tier admission for ordinary VJ-only lifecycle diagnostics")
+    tier_group = parser.add_mutually_exclusive_group()
+    tier_group.add_argument("--coordinated-tiers", action="store_true",
+                            help="enable baseline and mid-tier admission for ordinary VJ-only lifecycle diagnostics; includes GC stress by default")
+    tier_group.add_argument("--baseline-tier-only", action="store_true",
+                            help="enable baseline admission alone for tier fault isolation")
+    tier_group.add_argument("--mid-tier-only", action="store_true",
+                            help="enable mid-tier admission alone for tier fault isolation")
+    parser.add_argument("--gc-stress", dest="gc_stress", action="store_true",
+                        help="enable GC stress independently of coordinated tier admission")
+    parser.add_argument("--no-gc-stress", dest="gc_stress", action="store_false",
+                        help="disable GC stress while keeping coordinated tier admission enabled")
+    parser.set_defaults(gc_stress=None)
+    parser.add_argument("--function-timing", action="store_true",
+                        help="collect unsampled diagnostic CPU time by scheduler function; requires --diagnostic-tiers")
     args = parser.parse_args()
+    global PACKAGE_ROOT
+    PACKAGE_ROOT = validate_package_root(args.package_root)
+    require(not args.function_timing or args.diagnostic_tiers,
+            "function timing requires --diagnostic-tiers")
     directory, binary = args.evidence.resolve(), args.binary.resolve()
     directory.mkdir(parents=True, exist_ok=False)
     report: dict[str, JSON] = {"status": "in-progress", "metrics": "unknown", "nodeRatios": "unknown",
                                "nodeComparisons": "not run", "fullReplacementGate": False,
+                               "packageRoot": str(PACKAGE_ROOT),
                                "diagnosticTiers": args.diagnostic_tiers,
-                               "coordinatedTiers": args.coordinated_tiers, "lanes": {}}
+                               "functionTiming": args.function_timing,
+                               "coordinatedTiers": args.coordinated_tiers,
+                               "baselineTierOnly": args.baseline_tier_only,
+                               "midTierOnly": args.mid_tier_only,
+                               "gcStress": (args.coordinated_tiers if args.gc_stress is None else args.gc_stress),
+                               "lanes": {}}
     try:
         require(binary.is_file(), "missing product binary")
-        programs = {"express": ROOT / "benchmarks/http/vjExpressBenchmarkServer.vj",
-                    "migration": ROOT / "vjblog/migrate.vj", "api": ROOT / "vjblog/api.vj", "worker": ROOT / "vjblog/worker.vj"}
+        programs = {"express": PACKAGE_ROOT / "benchmarks/http/vjExpressBenchmarkServer.vj",
+                    "migration": PACKAGE_ROOT / "vjblog/migrate.vj", "api": PACKAGE_ROOT / "vjblog/api.vj", "worker": PACKAGE_ROOT / "vjblog/worker.vj"}
         identities = acquisition_inputs(binary)
         write_json(directory / "identities.json", identities)
-        archive_inputs(directory, identities)
+        archive_inputs(directory, identities, capsule=args.input_capsule)
         artifact_identities: dict[str, str] = {}
         for lane in args.lanes:
             selected = programs.copy()
@@ -919,10 +1334,19 @@ def main() -> int:
                     write_json(directory / "artifact-identities.json", artifact_identities)
                     selected[name] = artifact
             express = express_contract(binary, selected["express"], directory / lane / "express", lane,
-                                       diagnostic_tiers=args.diagnostic_tiers)
+                                       diagnostic_tiers=args.diagnostic_tiers,
+                                       coordinated_tiers=args.coordinated_tiers,
+                                       baseline_tier_only=args.baseline_tier_only,
+                                       mid_tier_only=args.mid_tier_only,
+                                       gc_stress=args.gc_stress,
+                                       function_timing=args.function_timing)
             blog = blog_contract(binary, selected, directory / lane / "blog", lane,
                                  diagnostic_tiers=args.diagnostic_tiers,
-                                 coordinated_tiers=args.coordinated_tiers)
+                                 coordinated_tiers=args.coordinated_tiers,
+                                 baseline_tier_only=args.baseline_tier_only,
+                                 mid_tier_only=args.mid_tier_only,
+                                 gc_stress=args.gc_stress,
+                                 function_timing=args.function_timing)
             if args.diagnostic_tiers:
                 entries = {name: directory / lane / name / "tier-observations.json"
                            for name in ["express", "blog/migration", "blog/api", "blog/worker"]}

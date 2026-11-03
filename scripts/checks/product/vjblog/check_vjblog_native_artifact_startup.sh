@@ -6,6 +6,11 @@ api_binary="${VJBLOG_API_BINARY:-$repo_root/vjblog/.vjbuild/api}"
 migrate_binary="${VJBLOG_MIGRATE_BINARY:-$repo_root/vjblog/.vjbuild/migrate}"
 vj_binary="${VJ_BIN:-${VJ_ARTIFACT_ROOT:-}/bin/vj}"
 port="${VJBLOG_NATIVE_ARTIFACT_PORT:-39427}"
+timing_file="${VJBLOG_NATIVE_ARTIFACT_TIMING_FILE:-}"
+
+now_ns() {
+    python3 -c 'import time; print(time.monotonic_ns())'
+}
 
 if [[ ! -f "$api_binary" ]]; then
     echo "VJBlog native API artifact is missing: $api_binary" >&2
@@ -36,6 +41,7 @@ trap cleanup INT TERM EXIT
 
 runtime_root="$run_root/runtime"
 mkdir -p "$runtime_root"
+started_ns="$(now_ns)"
 
 if ! VJ_ENV=development \
     VJBLOG_PACKAGE_ROOT="$repo_root/vjblog" \
@@ -46,6 +52,7 @@ if ! VJ_ENV=development \
     echo "VJBlog native migration artifact failed; rebuild it with the selected VJ runtime" >&2
     exit 1
 fi
+migration_ready_ns="$(now_ns)"
 
 VJ_ENV=development \
 VJBLOG_PACKAGE_ROOT="$repo_root/vjblog" \
@@ -75,6 +82,7 @@ if [[ "$ready" != "true" ]]; then
     echo "VJBlog native artifact did not become ready" >&2
     exit 1
 fi
+ready_ns="$(now_ns)"
 
 health="$(curl --silent --show-error --noproxy '*' "http://127.0.0.1:$port/health")"
 printf '%s\n' "$health" | rg -F '"schema_ready":true' >/dev/null
@@ -93,6 +101,24 @@ if [[ "$exit_code" -ne 0 ]]; then
     sed -n '1,200p' "$run_root/api.log"
     echo "VJBlog native artifact did not exit cleanly after SIGTERM: $exit_code" >&2
     exit 1
+fi
+
+shutdown_ns="$(now_ns)"
+if [[ -n "$timing_file" ]]; then
+    python3 - "$timing_file" "$started_ns" "$migration_ready_ns" "$ready_ns" "$shutdown_ns" <<'PY'
+import json
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1])
+path.write_text(json.dumps({
+    "schema": "vjblog-native-artifact-startup-timing/v1",
+    "startedNs": int(sys.argv[2]),
+    "migrationReadyNs": int(sys.argv[3]),
+    "healthReadyNs": int(sys.argv[4]),
+    "shutdownNs": int(sys.argv[5]),
+}) + "\n")
+PY
 fi
 
 printf 'vjblog native artifact startup: PASS (ready, compiler-free, graceful shutdown)\n'

@@ -65,6 +65,28 @@ Load command 2
             runtime.native_target("macos-aarch64")
             with self.assertRaises(ValueError):
                 runtime.native_target("linux-aarch64")
+        for machine in ("aarch64", "arm64"):
+            with self.subTest(system="Linux", machine=machine), \
+                 patch.object(runtime.platform, "system", return_value="Linux"), \
+                 patch.object(runtime.platform, "machine", return_value=machine):
+                runtime.native_target("linux-aarch64")
+                with self.assertRaises(ValueError):
+                    runtime.native_target("macos-aarch64")
+        with patch.object(runtime.platform, "system", return_value="Linux"), \
+             patch.object(runtime.platform, "machine", return_value="x86_64"):
+            runtime.native_target("linux-x86_64")
+            with self.assertRaises(ValueError):
+                runtime.native_target("linux-aarch64")
+        with patch.object(runtime.platform, "system", return_value="Linux"), \
+             patch.object(runtime.platform, "machine", return_value="unknown-isa"):
+            with self.assertRaises(ValueError):
+                runtime.native_target("linux-None")
+        with patch.object(runtime.platform, "system", return_value="FreeBSD"), \
+             patch.object(runtime.platform, "machine", return_value="x86_64"):
+            with self.assertRaises(ValueError):
+                runtime.native_target("linux-x86_64")
+        with patch.object(runtime.platform, "system", return_value="Darwin"), \
+             patch.object(runtime.platform, "machine", return_value="arm64"):
             with tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 with self.assertRaisesRegex(ValueError, "already exists"):

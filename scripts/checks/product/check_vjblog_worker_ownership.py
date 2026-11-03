@@ -13,7 +13,7 @@ import sqlite3
 import sys
 import time
 
-from check_vj_service_correctness import GROUP_OWNER_PATH, Process, ROOT, digest, json_equal, require, strict_json, write_json
+from check_vj_service_correctness import GROUP_OWNER_PATH, Process, REPOSITORY_ROOT as ROOT, digest, json_equal, require, strict_json, write_json
 
 
 class AcquisitionInterrupted(BaseException):
