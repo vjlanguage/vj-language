@@ -1,14 +1,27 @@
 # GA Release Readiness Inventory
 
-Snapshot 2026-11-03. Release decision: **not ready**. For the 26 provisional minimum gates: **1 passed, 3 failed, 22 unverified**; evidence closure **1/26 = 3.85%**.
+Snapshot 2026-11-03 (rc.1 update). Subject: **v1.0.0-rc.1**, commit `5413d15e` on
+`release/v1.0.0-rc`, producer `95c9ce25…7141`, target `aarch64-macos.27.2...27.2-none`
+(native). Release decision: **not ready**. For the 26 provisional minimum gates:
+**8 passed, 0 failed, 18 unverified**; evidence closure
+**8/26 = 30.77%**.
+
+The previous snapshot measured the historical GA1 binary (`837224c9…`):
+1 passed, 3 failed, 22 unknown. GA1 cannot become GA
+because it reports `beta.1`, its source provenance is not accepted, and it fails C08.
+The frozen rc.1 candidate replaces it as subject with the same 26 gates and
+criteria. No producer-specific result was inherited: every rc.1 pass below was
+re-established on the rc.1 binary. The GA1 snapshot is preserved unchanged in
+[its JSON record](metrics/vj-ga-release-readiness-inventory-20261103.json).
 
 This is a provisional minimum inventory derived from the existing VJ-only and
 cross-runtime correctness verifiers, release identity evidence and the user's
 required workload and measurement scope. It is not yet an exhaustive approved
 product contract: supported targets, public language/stdlib scope and performance
 thresholds still require reconciliation. Do not call this percentage complete
-GA readiness or infer calendar effort from it. The historical GA1 binary is the
-subject; candidate-producer passes are scoped supporting evidence only.
+GA readiness or infer calendar effort from it. The C passes cover the native
+ARM64 macOS target only; if the fixed target matrix (R05) adds x86, those gates
+must be re-established for each added target.
 
 Release is allowed only after the inventory is reconciled with the complete
 declared support contract and **every applicable gate passes for the same frozen
@@ -18,31 +31,31 @@ pass claims until reverified. Record each evidence identity and verifier output.
 
 | ID | Area | Pass criterion | Status | Current evidence / next action |
 |---|---|---|---|---|
-| R01 | Release | Declared GA asset and binary hash verified | passed | Recovered x86 binary matches the requested SHA-256. [Evidence](evidence/current-ga1-release-recovery-20261103-local/recovery.json) |
-| R02 | Release | GA version agrees across binary, tag and release metadata | failed | GA1 asset reports beta.1; reconcile before release. [Evidence](evidence/current-ga1-release-recovery-20261103-local/recovery.json) |
-| R03 | Release | Formal release and source provenance accepted | failed | Recovered manifest reports formalReleaseAccepted=false and sourceProvenanceAccepted=false. [Evidence](evidence/current-ga1-release-recovery-20261103-local/recovery.json) |
-| R04 | Release | Frozen source, build recipe and producer identity reproducible | unknown | Exact source provenance is not established. [Evidence](evidence/current-ga1-release-recovery-20261103-local/recovery.json) |
-| R05 | Release | Supported target matrix explicitly fixed and native target validation complete | unknown | Scope and per-target results require confirmation. |
+| R01 | Release | Declared GA asset and binary hash verified | unknown | rc.1 binary and stdlib hashes recorded; no release archive staged or verified yet. GA1 asset result does not transfer. [Evidence](evidence/rc-freeze-20261103-local/identity.json) |
+| R02 | Release | GA version agrees across binary, tag and release metadata | unknown | Binary, VERSION, CHANGELOG and VERSION-NOTES all report v1.0.0-rc.1; no tag or release metadata created yet. Version-sync check also flags two missing docs/CONTRIBUTING.md lines. [Evidence](evidence/rc-freeze-20261103-local/identity.json) |
+| R03 | Release | Formal release and source provenance accepted | unknown | Source commit 5413d15e recorded on release/v1.0.0-rc; formal release acceptance not yet decided. [Evidence](evidence/rc-freeze-20261103-local/identity.json) |
+| R04 | Release | Frozen source, build recipe and producer identity reproducible | unknown | Source commit, tree, toolchain and build configuration recorded; reproducibility not yet shown by an independent rebuild yielding the same hash. [Evidence](evidence/rc-freeze-20261103-local/identity.json) |
+| R05 | Release | Supported target matrix explicitly fixed and native target validation complete | unknown | Only aarch64-macos.27.2...27.2-none (native) is built and verified; supported target matrix not yet fixed. [Evidence](evidence/rc-freeze-20261103-local/identity.json) |
 | L01 | Language | Transitive semantic checking and no effects before admission | unknown | No complete same-release evidence authenticated. |
 | L02 | Language | Language and public API conformance for declared supported subset | unknown | Define subset and authenticate the conformance suite. |
 | L03 | Language | Declared standard library and package public contract | unknown | Full declared scope and evidence not authenticated. |
-| C01 | VJ correctness | Source/program/AOT service responses and effects | unknown | Candidate scoped checks pass; historical GA producer and full gate not authenticated. [Evidence](evidence/x86-region-suspend-service-20261103-local/result.json) |
-| C02 | VJ correctness | Blog application source/program/AOT execution | unknown | Candidate VJ-only 225/225 cases and 42/42 routes per lane pass; same-release manifest replay and paired Node equivalence remain unverified. [Evidence](evidence/x86-candidate-blog-routes-gate-20261103-local/plan.json) |
-| C03 | VJ correctness | Worker execution, results and side effects | unknown | Candidate VJ-only worker passed 18/18 cases across 3 lanes; same-release full prerequisite and producer binding remain unverified. [Evidence](evidence/x86-candidate-worker-gate-20261103-local/plan.json) |
-| C04 | VJ correctness | HTTP computation cancellation and JIT execution | unknown | Candidate nine cancellation observations plus warmed request-specific JIT replay pass 2/2 lanes; same-release full prerequisite remains unverified. [Evidence](evidence/x86-candidate-warm-jit-gate-20261103-local/plan.json) |
-| C05 | VJ correctness | Cleanup, resource release and HTTP drain | unknown | Candidate cleanup 3/3 lanes and Blog drain 9/9 scenarios pass; the complete same-release prerequisite and producer binding remain unverified. [Evidence](evidence/x86-candidate-blog-drain-20261103-local/plan.json) |
-| C06 | VJ correctness | Host effect boundaries and failure propagation | unknown | Candidate host-effect success and failure fixtures pass in 3/3 lanes; same-release complete prerequisite remains unverified. [Evidence](evidence/x86-candidate-package-host-success-20261103-local/plan.json) |
-| C07 | VJ correctness | Package mutation and cycle rejection | unknown | Candidate package mutation 12/12 observations and cycle fixture pass; same-release complete prerequisite remains unverified. [Evidence](evidence/x86-candidate-package-host-success-20261103-local/plan.json) |
-| C08 | VJ correctness | Provider invalidation and artifact immutability | failed | GA1 source/program/AOT provider application admission fails with a missing checked import edge; candidate passes the same fixture. [Evidence](evidence/ga1-original-release-boundary-checks-20261103-local/plan.json) |
-| C09 | VJ correctness | GC roots, cancellation, checked fallback and deoptimization | unknown | Full same-producer safety matrix not authenticated. |
-| X01 | Cross-runtime | Express-shaped HTTP matching response and effects | unknown | Full gate requires 53 matched cases per runtime. |
-| X02 | Cross-runtime | Blog source/program/AOT matching response and effects | unknown | Full gate requires 75 matching pairs for each lane. |
-| X03 | Cross-runtime | Worker source/program/AOT behavior and timing | unknown | Full gate requires 18 paired cases and timing contract. |
-| X04 | Cross-runtime | HTTP drain and computation cancellation equivalence | unknown | Full paired drain and computation evidence not authenticated. |
-| X05 | Cross-runtime | Blog concurrency correctness | unknown | Full gate requires separate concurrency evidence. |
-| P01 | Performance | Predeclared native-target startup, throughput, p95, CPU and memory thresholds | unknown | Thresholds and exact target scope require authenticated agreement. |
-| P02 | Performance | Equivalent repeated post-correctness measurements with CI | unknown | Original GA quantitative report missing; no current comparable Node result. |
-| D01 | Delivery | Install, upgrade, known limits, support and rollback documentation | unknown | Verify actual release package and documentation together. |
-| D02 | Delivery | Release blockers and evidence closure independently replayed | unknown | Full original report is missing and no same-producer full replay exists. |
+| C01 | VJ correctness | Source/program/AOT service responses and effects | passed | Service gate: source/program/AOT, 8 Express and 98 Blog validated responses per lane, input stability verified. Target scope: aarch64-macos.27.2...27.2-none (native). [Evidence](evidence/rc1-arm64-vj-prerequisite-20261103-local/gate.json) |
+| C02 | VJ correctness | Blog application source/program/AOT execution | passed | Blog gate: 75 cases per lane across 42 routes, 0 mismatches, source/program/AOT. Target scope: aarch64-macos.27.2...27.2-none (native). [Evidence](evidence/rc1-arm64-vj-prerequisite-20261103-local/gate.json) |
+| C03 | VJ correctness | Worker execution, results and side effects | passed | Worker gate: 18 validated cases across source/program/AOT. Target scope: aarch64-macos.27.2...27.2-none (native). [Evidence](evidence/rc1-arm64-vj-prerequisite-20261103-local/gate.json) |
+| C04 | VJ correctness | HTTP computation cancellation and JIT execution | passed | Cancellation gate: 9/9 observations; the matrix alone shows no request-bound JIT lane, closed by warmed request JIT passing in source and program. Target scope: aarch64-macos.27.2...27.2-none (native). [Evidence](evidence/rc1-arm64-vj-prerequisite-20261103-local/gate.json) |
+| C05 | VJ correctness | Cleanup, resource release and HTTP drain | passed | Cleanup 3/3 lanes and HTTP drain 9/9 cases. Target scope: aarch64-macos.27.2...27.2-none (native). [Evidence](evidence/rc1-arm64-vj-prerequisite-20261103-local/gate.json) |
+| C06 | VJ correctness | Host effect boundaries and failure propagation | passed | Host-effect success and failure fixtures pass in source/program/AOT. Target scope: aarch64-macos.27.2...27.2-none (native). [Evidence](evidence/rc1-arm64-vj-prerequisite-20261103-local/gate.json) |
+| C07 | VJ correctness | Package mutation and cycle rejection | passed | Package invalidation (2 mutations, 12 observations) and cycle rejection before user effects. Target scope: aarch64-macos.27.2...27.2-none (native). [Evidence](evidence/rc1-arm64-vj-prerequisite-20261103-local/gate.json) |
+| C08 | VJ correctness | Provider invalidation and artifact immutability | passed | Provider invalidation and artifact immutability pass; the GA1 missing-checked-import-edge failure does not reproduce on rc.1. Target scope: aarch64-macos.27.2...27.2-none (native). [Evidence](evidence/rc1-arm64-vj-prerequisite-20261103-local/gate.json) |
+| C09 | VJ correctness | GC roots, cancellation, checked fallback and deoptimization | unknown | VJ-only gate passed but does not exercise GC stress, checked fallback or the deoptimization matrix; still unauthenticated for rc.1. [Evidence](evidence/rc1-arm64-vj-prerequisite-20261103-local/gate.json) |
+| X01 | Cross-runtime | Express-shaped HTTP matching response and effects | unknown | Full gate requires 53 matched cases per runtime. Not yet run for rc.1. |
+| X02 | Cross-runtime | Blog source/program/AOT matching response and effects | unknown | Full gate requires 75 matching pairs for each lane. Not yet run for rc.1. |
+| X03 | Cross-runtime | Worker source/program/AOT behavior and timing | unknown | Full gate requires 18 paired cases and timing contract. Not yet run for rc.1. |
+| X04 | Cross-runtime | HTTP drain and computation cancellation equivalence | unknown | Full paired drain and computation evidence not authenticated. Not yet run for rc.1. |
+| X05 | Cross-runtime | Blog concurrency correctness | unknown | Full gate requires separate concurrency evidence. Not yet run for rc.1. |
+| P01 | Performance | Predeclared native-target startup, throughput, p95, CPU and memory thresholds | unknown | Thresholds and exact target scope require authenticated agreement. Not yet run for rc.1. |
+| P02 | Performance | Equivalent repeated post-correctness measurements with CI | unknown | Original GA quantitative report missing; no current comparable Node result. Not yet run for rc.1. |
+| D01 | Delivery | Install, upgrade, known limits, support and rollback documentation | unknown | Verify actual release package and documentation together. Not yet run for rc.1. |
+| D02 | Delivery | Release blockers and evidence closure independently replayed | unknown | Full original report is missing and no same-producer full replay exists. Not yet run for rc.1. |
 
-Full source of truth: [machine-readable inventory](metrics/vj-ga-release-readiness-inventory-20261103.json). Existing gate implementations: [VJ-only prerequisite](../../scripts/checks/product/check_vj_complete_correctness_gate.py) and [cross-runtime correctness](../../scripts/checks/product/check_vj_full_replacement_correctness_gate.py).
+Full source of truth: [rc.1 machine-readable inventory](metrics/vj-ga-release-readiness-inventory-20261103-rc1.json). Existing gate implementations: [VJ-only prerequisite](../../scripts/checks/product/check_vj_complete_correctness_gate.py) and [cross-runtime correctness](../../scripts/checks/product/check_vj_full_replacement_correctness_gate.py). The rc.1 VJ-only cohorts were acquired with [the parameterized assembler](../../scripts/maintenance/assemble_current_arm64_vj_prerequisite.py) and [the warmed request JIT acquirer](../../scripts/maintenance/acquire_warmed_request_jit.py).

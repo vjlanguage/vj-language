@@ -67,24 +67,28 @@ Record each update as a timestamped immutable snapshot, including:
 A gate is `passed` only after an authenticated applicable verifier meets its
 complete predicate. `failed` requires a concrete observed failure; a missing
 report is `unknown`. A partial pass is a scoped observation, not an entire
-gate. The provisional 26-gate GA1 snapshot is **1 passed, 3 failed, 22
-unknown**; it must not be presented as a work-effort percentage or as the
+gate. The provisional 26-gate GA1 snapshot was **1 passed, 3 failed, 22
+unknown**. The rc.1 snapshot (same gates, new subject) is **8 passed, 0 failed,
+18 unknown**. Neither may be presented as a work-effort percentage or as the
 readiness of a different producer.
 
 ## Immediate critical path
 
-1. Correct the release identity and recover or create trusted source/build
-   provenance; never toggle a release flag without satisfying its predicate.
-2. Use the current candidate to close the missing checked-provider edge and
-   other VJ correctness prerequisites. The historical GA1 fixture fails while
-   the candidate passes with identical fixture and the same 23-file stdlib;
-   this is scoped evidence, not a full gate or a proven individual patch.
-3. Complete cancellation, cleanup, effects, package and worker evidence on the
-   same candidate. In particular, the current HTTP cancellation acquisition has
-   **0/2** source/program lanes with request-bound JIT execution proven.
-4. Run the complete VJ-only gate, then paired HTTP, Blog, worker, drain,
-   computation and concurrency gate. If a gate fails, fix its owner and repeat
-   all evidence invalidated by the change.
+1. Done 2026-11-03: frozen `v1.0.0-rc.1` at `5413d15e` on `release/v1.0.0-rc`
+   with recorded producer identity
+   ([identity](evidence/rc-freeze-20261103-local/identity.json)). Still open:
+   release archive, tag, formal acceptance and an independent reproducible
+   rebuild (R01-R04).
+2. Done 2026-11-03: the complete VJ-only gate passed on the rc.1 producer for
+   native ARM64 macOS, including provider invalidation (C08) and warmed
+   request-bound JIT in the source and program lanes
+   ([gate](evidence/rc1-arm64-vj-prerequisite-20261103-local/gate.json)).
+   The cancellation matrix by itself still shows no request-bound JIT lane.
+3. Fix the supported target matrix (R05) and the GC stress, checked fallback
+   and deoptimization evidence for C09.
+4. Run the paired HTTP, Blog, worker, drain, computation and concurrency gate
+   on the same rc.1 producer. If a gate fails, fix its owner and repeat all
+   evidence invalidated by the change.
 5. Establish predeclared native-target performance acceptance, run equivalent
    repeated tests and then verify packaged release metadata and distribution.
 

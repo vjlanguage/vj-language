@@ -1,0 +1,245 @@
+{
+  "schema": "vj.release-readiness-inventory.v1",
+  "asOf": "2026-11-03 Asia/Singapore",
+  "scope": "provisional minimum GA release gate inventory for v1.0.0-rc.1; matrix and public scope must be fixed before treating as exhaustive",
+  "subject": {
+    "version": "v1.0.0-rc.1",
+    "branch": "release/v1.0.0-rc",
+    "sourceCommit": "5413d15e418637552e6aa00b21d709cff0e91b40",
+    "producerSha256": "95c9ce25890c8e0c343e4f2b72d7ec250455cc6f59b11659ad95679fc4657141",
+    "target": "aarch64-macos.27.2...27.2-none (native)",
+    "identity": "evidence/rc-freeze-20261103-local/identity.json"
+  },
+  "producerSha256": "95c9ce25890c8e0c343e4f2b72d7ec250455cc6f59b11659ad95679fc4657141",
+  "previousSnapshot": {
+    "path": "vj-ga-release-readiness-inventory-20261103.json",
+    "sha256": "63206eadb69626864dc137d6eabbf92b68c71ea60231d698742898114801b48d",
+    "subject": "historical GA1 binary 837224c9…",
+    "counts": {
+      "passed": 1,
+      "failed": 3,
+      "unknown": 22
+    }
+  },
+  "subjectChange": "GA1 cannot become GA (reports beta.1, source provenance not accepted, C08 failed). The frozen rc.1 candidate replaces it as subject. Same 26 gates and criteria; producer-specific results were re-established for rc.1, not inherited.",
+  "denominatorPolicy": "Version inventory before changing criteria. Unknown never counts as pass. Equal gate counts measure acceptance evidence only, not effort, defect count, elapsed time or readiness of a different producer.",
+  "releaseDecision": "not-ready",
+  "releaseRule": "Every applicable gate passed for the same frozen release candidate and declared target; complete scope and thresholds independently reconciled, actual release artifacts match, and no outstanding GA blocker.",
+  "counts": {
+    "passed": 8,
+    "failed": 0,
+    "unknown": 18
+  },
+  "total": 26,
+  "passedPercent": 30.76923076923077,
+  "items": [
+    {
+      "id": "R01",
+      "area": "Release",
+      "criterion": "Declared GA asset and binary hash verified",
+      "status": "unknown",
+      "evidence": "evidence/rc-freeze-20261103-local/identity.json",
+      "detail": "rc.1 binary and stdlib hashes recorded; no release archive staged or verified yet. GA1 asset result does not transfer."
+    },
+    {
+      "id": "R02",
+      "area": "Release",
+      "criterion": "GA version agrees across binary, tag and release metadata",
+      "status": "unknown",
+      "evidence": "evidence/rc-freeze-20261103-local/identity.json",
+      "detail": "Binary, VERSION, CHANGELOG and VERSION-NOTES all report v1.0.0-rc.1; no tag or release metadata created yet. Version-sync check also flags two missing docs/CONTRIBUTING.md lines."
+    },
+    {
+      "id": "R03",
+      "area": "Release",
+      "criterion": "Formal release and source provenance accepted",
+      "status": "unknown",
+      "evidence": "evidence/rc-freeze-20261103-local/identity.json",
+      "detail": "Source commit 5413d15e recorded on release/v1.0.0-rc; formal release acceptance not yet decided."
+    },
+    {
+      "id": "R04",
+      "area": "Release",
+      "criterion": "Frozen source, build recipe and producer identity reproducible",
+      "status": "unknown",
+      "evidence": "evidence/rc-freeze-20261103-local/identity.json",
+      "detail": "Source commit, tree, toolchain and build configuration recorded; reproducibility not yet shown by an independent rebuild yielding the same hash."
+    },
+    {
+      "id": "R05",
+      "area": "Release",
+      "criterion": "Supported target matrix explicitly fixed and native target validation complete",
+      "status": "unknown",
+      "evidence": "evidence/rc-freeze-20261103-local/identity.json",
+      "detail": "Only aarch64-macos.27.2...27.2-none (native) is built and verified; supported target matrix not yet fixed."
+    },
+    {
+      "id": "L01",
+      "area": "Language",
+      "criterion": "Transitive semantic checking and no effects before admission",
+      "status": "unknown",
+      "evidence": null,
+      "detail": "No complete same-release evidence authenticated."
+    },
+    {
+      "id": "L02",
+      "area": "Language",
+      "criterion": "Language and public API conformance for declared supported subset",
+      "status": "unknown",
+      "evidence": null,
+      "detail": "Define subset and authenticate the conformance suite."
+    },
+    {
+      "id": "L03",
+      "area": "Language",
+      "criterion": "Declared standard library and package public contract",
+      "status": "unknown",
+      "evidence": null,
+      "detail": "Full declared scope and evidence not authenticated."
+    },
+    {
+      "id": "C01",
+      "area": "VJ correctness",
+      "criterion": "Source/program/AOT service responses and effects",
+      "status": "passed",
+      "evidence": "evidence/rc1-arm64-vj-prerequisite-20261103-local/gate.json",
+      "detail": "Service gate: source/program/AOT, 8 Express and 98 Blog validated responses per lane, input stability verified. Target scope: aarch64-macos.27.2...27.2-none (native)."
+    },
+    {
+      "id": "C02",
+      "area": "VJ correctness",
+      "criterion": "Blog application source/program/AOT execution",
+      "status": "passed",
+      "evidence": "evidence/rc1-arm64-vj-prerequisite-20261103-local/gate.json",
+      "detail": "Blog gate: 75 cases per lane across 42 routes, 0 mismatches, source/program/AOT. Target scope: aarch64-macos.27.2...27.2-none (native)."
+    },
+    {
+      "id": "C03",
+      "area": "VJ correctness",
+      "criterion": "Worker execution, results and side effects",
+      "status": "passed",
+      "evidence": "evidence/rc1-arm64-vj-prerequisite-20261103-local/gate.json",
+      "detail": "Worker gate: 18 validated cases across source/program/AOT. Target scope: aarch64-macos.27.2...27.2-none (native)."
+    },
+    {
+      "id": "C04",
+      "area": "VJ correctness",
+      "criterion": "HTTP computation cancellation and JIT execution",
+      "status": "passed",
+      "evidence": "evidence/rc1-arm64-vj-prerequisite-20261103-local/gate.json",
+      "detail": "Cancellation gate: 9/9 observations; the matrix alone shows no request-bound JIT lane, closed by warmed request JIT passing in source and program. Target scope: aarch64-macos.27.2...27.2-none (native)."
+    },
+    {
+      "id": "C05",
+      "area": "VJ correctness",
+      "criterion": "Cleanup, resource release and HTTP drain",
+      "status": "passed",
+      "evidence": "evidence/rc1-arm64-vj-prerequisite-20261103-local/gate.json",
+      "detail": "Cleanup 3/3 lanes and HTTP drain 9/9 cases. Target scope: aarch64-macos.27.2...27.2-none (native)."
+    },
+    {
+      "id": "C06",
+      "area": "VJ correctness",
+      "criterion": "Host effect boundaries and failure propagation",
+      "status": "passed",
+      "evidence": "evidence/rc1-arm64-vj-prerequisite-20261103-local/gate.json",
+      "detail": "Host-effect success and failure fixtures pass in source/program/AOT. Target scope: aarch64-macos.27.2...27.2-none (native)."
+    },
+    {
+      "id": "C07",
+      "area": "VJ correctness",
+      "criterion": "Package mutation and cycle rejection",
+      "status": "passed",
+      "evidence": "evidence/rc1-arm64-vj-prerequisite-20261103-local/gate.json",
+      "detail": "Package invalidation (2 mutations, 12 observations) and cycle rejection before user effects. Target scope: aarch64-macos.27.2...27.2-none (native)."
+    },
+    {
+      "id": "C08",
+      "area": "VJ correctness",
+      "criterion": "Provider invalidation and artifact immutability",
+      "status": "passed",
+      "evidence": "evidence/rc1-arm64-vj-prerequisite-20261103-local/gate.json",
+      "detail": "Provider invalidation and artifact immutability pass; the GA1 missing-checked-import-edge failure does not reproduce on rc.1. Target scope: aarch64-macos.27.2...27.2-none (native)."
+    },
+    {
+      "id": "C09",
+      "area": "VJ correctness",
+      "criterion": "GC roots, cancellation, checked fallback and deoptimization",
+      "status": "unknown",
+      "evidence": "evidence/rc1-arm64-vj-prerequisite-20261103-local/gate.json",
+      "detail": "VJ-only gate passed but does not exercise GC stress, checked fallback or the deoptimization matrix; still unauthenticated for rc.1."
+    },
+    {
+      "id": "X01",
+      "area": "Cross-runtime",
+      "criterion": "Express-shaped HTTP matching response and effects",
+      "status": "unknown",
+      "evidence": null,
+      "detail": "Full gate requires 53 matched cases per runtime. Not yet run for rc.1."
+    },
+    {
+      "id": "X02",
+      "area": "Cross-runtime",
+      "criterion": "Blog source/program/AOT matching response and effects",
+      "status": "unknown",
+      "evidence": null,
+      "detail": "Full gate requires 75 matching pairs for each lane. Not yet run for rc.1."
+    },
+    {
+      "id": "X03",
+      "area": "Cross-runtime",
+      "criterion": "Worker source/program/AOT behavior and timing",
+      "status": "unknown",
+      "evidence": null,
+      "detail": "Full gate requires 18 paired cases and timing contract. Not yet run for rc.1."
+    },
+    {
+      "id": "X04",
+      "area": "Cross-runtime",
+      "criterion": "HTTP drain and computation cancellation equivalence",
+      "status": "unknown",
+      "evidence": null,
+      "detail": "Full paired drain and computation evidence not authenticated. Not yet run for rc.1."
+    },
+    {
+      "id": "X05",
+      "area": "Cross-runtime",
+      "criterion": "Blog concurrency correctness",
+      "status": "unknown",
+      "evidence": null,
+      "detail": "Full gate requires separate concurrency evidence. Not yet run for rc.1."
+    },
+    {
+      "id": "P01",
+      "area": "Performance",
+      "criterion": "Predeclared native-target startup, throughput, p95, CPU and memory thresholds",
+      "status": "unknown",
+      "evidence": null,
+      "detail": "Thresholds and exact target scope require authenticated agreement. Not yet run for rc.1."
+    },
+    {
+      "id": "P02",
+      "area": "Performance",
+      "criterion": "Equivalent repeated post-correctness measurements with CI",
+      "status": "unknown",
+      "evidence": null,
+      "detail": "Original GA quantitative report missing; no current comparable Node result. Not yet run for rc.1."
+    },
+    {
+      "id": "D01",
+      "area": "Delivery",
+      "criterion": "Install, upgrade, known limits, support and rollback documentation",
+      "status": "unknown",
+      "evidence": null,
+      "detail": "Verify actual release package and documentation together. Not yet run for rc.1."
+    },
+    {
+      "id": "D02",
+      "area": "Delivery",
+      "criterion": "Release blockers and evidence closure independently replayed",
+      "status": "unknown",
+      "evidence": null,
+      "detail": "Full original report is missing and no same-producer full replay exists. Not yet run for rc.1."
+    }
+  ]
+}
