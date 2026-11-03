@@ -260,7 +260,7 @@ class ArmComponentEmitter final {
         check(a_.ldr(x16,ptr(x19,offsetof(ComponentNativeFrame,publish_reference))));
         check(a_.blr(x16));check(a_.cbnz(w0,rejected_));
     }
-    void synchronous_batch(const std::vector<ComponentOperationPlan>& operations,std::uint32_t first,std::uint32_t count) {
+    void synchronous_batch(const ComponentOperationTable& operations,std::uint32_t first,std::uint32_t count) {
         // A batch is admitted only when the complete run fits the current
         // quantum.  Otherwise the cursor is handed back without consuming
         // budget and the checked C++ loop resumes at the same instruction.
