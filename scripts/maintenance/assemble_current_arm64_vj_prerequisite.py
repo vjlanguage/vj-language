@@ -168,13 +168,28 @@ def historical_tool_identity_conflicts(
             if len(set(hashes.values())) > 1}
 
 
-def main(output: Path, roles: tuple[str, ...]) -> None:
+def main(output: Path, roles: tuple[str, ...], binary: Path, target: str,
+         cohort_root: Path | None) -> None:
+    """Bind cohorts for one producer.
+
+    With ``cohort_root``, each role is the subdirectory of that name, so a
+    fresh acquisition for a new producer needs no edits to ``COHORTS``.
+    """
+    global BINARY, TARGET
+    BINARY, TARGET = binary.resolve(), target
+    prerequisite_only = roles == PREREQUISITE_ROLES
+    def cohort_dir(role: str) -> Path:
+        return cohort_root / role if cohort_root else EVIDENCE / COHORTS[role]
+    # The gate needs warmed request-bound JIT evidence only when the
+    # cancellation matrix lacks it; bind the cohort whenever it was acquired.
+    if cohort_root and (cohort_root / "computation-warmed-jit").is_dir():
+        roles = roles + ("computation-warmed-jit",)
     output = output.resolve()
     if output.exists():
         raise SystemExit(f"assembly output already exists: {output}")
     if not BINARY.is_file():
         raise SystemExit(f"current ARM64 producer is missing: {BINARY}")
-    cohort_roots = [EVIDENCE / COHORTS[role] for role in roles]
+    cohort_roots = [cohort_dir(role) for role in roles]
     missing = [str(root) for root in cohort_roots if not root.is_dir()]
     if missing:
         raise SystemExit("missing acquired cohorts before assembly: " + ", ".join(missing))
@@ -210,7 +225,7 @@ def main(output: Path, roles: tuple[str, ...]) -> None:
     # Acquisition identities include the checker bytes as they existed during
     # collection. Recover those immutable bytes from the sealed service input
     # archive instead of pretending the current worktree is historical input.
-    archive = EVIDENCE / COHORTS["service"] / "inputs.tar.gz"
+    archive = cohort_dir("service") / "inputs.tar.gz"
     with tarfile.open(archive, "r:gz") as package:
         for member in package:
             name = "/" + member.name
@@ -227,8 +242,7 @@ def main(output: Path, roles: tuple[str, ...]) -> None:
     after_ref = {"path": str(input_after), "sha256": digest(input_after)}
     cohorts = {}
     for role in roles:
-        directory = COHORTS[role]
-        root = EVIDENCE / directory
+        root = cohort_dir(role)
         members = files(root)
         snapshots = tool_snapshots(inventory, root, snapshot_root)
         # A cohort must contain process retirement evidence or an explicit
@@ -248,6 +262,16 @@ def main(output: Path, roles: tuple[str, ...]) -> None:
         receipt = output / (role + ".json")
         receipt.write_text(json.dumps(binding, indent=2) + "\n")
         cohorts[role] = {"path": str(receipt), "sha256": digest(receipt)}
+    if prerequisite_only:
+        # The prerequisite gate is the output of this assembly; it cannot be
+        # an input, and Blog concurrency belongs to the cross-runtime gate.
+        manifest = {"schema": "vj.correctness-evidence-set/v3", "producer": producer,
+                    "sourceInventory": source_ref, "cohorts": cohorts}
+        manifest_path = output / "manifest.json"
+        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+        print(json.dumps({"manifest": str(manifest_path), "producerSha256": producer["sha256"],
+                          "cohorts": sorted(cohorts)}, indent=2))
+        return
     # The full cross-runtime checker consumes these two references in addition
     # to ordinary cohorts.  Keep them byte-authenticated inside the assembly:
     # the packet remains at its acquisition root, while its inventory is sealed
@@ -303,5 +327,10 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--prerequisite-only", action="store_true",
                         help="assemble only current VJ prerequisite roles; exclude paired cross-runtime cohorts")
+    parser.add_argument("--binary", type=Path, default=BINARY)
+    parser.add_argument("--target", default=TARGET)
+    parser.add_argument("--cohort-root", type=Path,
+                        help="directory holding one subdirectory per role, named by role")
     args = parser.parse_args()
-    main(args.output, PREREQUISITE_ROLES if args.prerequisite_only else tuple(COHORTS))
+    main(args.output, PREREQUISITE_ROLES if args.prerequisite_only else tuple(COHORTS),
+         args.binary, args.target, args.cohort_root)
