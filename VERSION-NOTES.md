@@ -1,14 +1,19 @@
-# Version Notes: v1.0.0-beta.1
+# Version Notes: v1.0.0-rc.1
 
 <!-- VJ-DOC-SCOPE: component-snapshot; reviewed 2026-10-02 -->
 > **Applicability:** Component snapshot. The retained body describes this component at its recorded scope; commands, examples, versions, and feature lists have not been requalified for the current language direction. It is not a current release or language-support promise.
 > Use the [accepted product direction](docs/design/vj-agent-first-direction-2026-10-02.md) and [current source-state reference](docs/design/vj-current-state-2026-10-02.md) for current entry points.
 
-- Release tag: `v1.0.0-beta.1`
-- Release identity stem: `vj-v1.0.0-beta.1-<target>`
+- Release tag: `v1.0.0-rc.1`
+- Release identity stem: `vj-v1.0.0-rc.1-<target>`
 - Supported public bundle path: `<release-identity>/bin/vj[.exe]`
-- Current Stage 9 family: first `1.0.0` beta release line
-- Release maturity: prerelease on the Stage 9 Alpha / early Beta line - not public GA.
+- Current family: first `1.0.0` release-candidate line
+- Release maturity: release candidate for `1.0.0` GA - not public GA. GA
+  requires every applicable gate in
+  [the GA readiness inventory](docs/plan/vj-ga-release-readiness-inventory-2026-11-03.md)
+  to pass for the same frozen candidate.
+- The bundle sections below are retained from `v1.0.0-beta.1` and have not been
+  requalified for this candidate.
 - Canonical release-notes owner: `docs/project/RELEASE.md#release-identity-consistency` for release status, supported platforms, artifact layout, and prerelease/GA wording.
 
 ## Current candidate support

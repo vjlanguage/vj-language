@@ -438,8 +438,8 @@ def main() -> int:
     initialize = next(response for response in responses if response.get("id") == 1)
     server_info = initialize["result"]["serverInfo"]
     assert server_info["name"] == "vjls"
-    assert server_info["version"] == "1.0.0-beta.1"
-    assert server_info["languageVersion"] == "1.0.0-beta.1"
+    assert server_info["version"] == "1.0.0-rc.1"
+    assert server_info["languageVersion"] == "1.0.0-rc.1"
     assert server_info["parserVersion"] == "0.1.0"
     assert server_info["grammarVersion"] == "llstar-native-2026-08-07"
     assert server_info["serverSchemaVersion"] == 1

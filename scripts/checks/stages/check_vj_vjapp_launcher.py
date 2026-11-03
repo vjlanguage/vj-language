@@ -33,7 +33,7 @@ def require_success(result: subprocess.CompletedProcess[str], label: str) -> str
 
 
 def write_manifest(bundle: Path, entry: str = "app.vjbc", kind: str = "portable-bytecode",
-                   digest: str | None = None, runtime: str = "1.0.0-beta.1") -> None:
+                   digest: str | None = None, runtime: str = "1.0.0-rc.1") -> None:
     if digest is None:
         digest = hashlib.sha256((bundle / entry).read_bytes()).hexdigest()
     (bundle / "manifest").write_text(

@@ -1899,7 +1899,7 @@ static int verify_cli_semver_version(const char* temp_dir, char* stdout_path, si
     ASSERT(run_vjpm_cli_status_in_dir(temp_dir, "--version", stdout_path, stdout_path_size) == 0);
     char version_text[256];
     ASSERT(read_text_file(stdout_path, version_text, sizeof(version_text)));
-    ASSERT(strstr(version_text, "vjpm v1.0.0-beta.1") != nullptr);
+    ASSERT(strstr(version_text, "vjpm v1.0.0-rc.1") != nullptr);
     ASSERT(run_vjpm_cli_status_in_dir(temp_dir, "-v", stdout_path, stdout_path_size) == 0);
     char short_version_text[256];
     ASSERT(read_text_file(stdout_path, short_version_text, sizeof(short_version_text)));

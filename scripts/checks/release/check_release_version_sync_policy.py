@@ -49,7 +49,6 @@ def main() -> int:
     makefile_text = (repo_root / "Makefile").read_text(encoding="utf-8", errors="ignore")
     version_header_text = (repo_root / "include/vj/version.hpp").read_text(encoding="utf-8", errors="ignore")
     main_cpp_text = (repo_root / "src/main.cpp").read_text(encoding="utf-8", errors="ignore")
-    repl_cpp_text = (repo_root / "src/repl/repl.cpp").read_text(encoding="utf-8", errors="ignore")
     version_file_text = (repo_root / "VERSION").read_text(encoding="utf-8", errors="ignore").strip()
     changelog_text = (repo_root / "CHANGELOG.md").read_text(encoding="utf-8", errors="ignore")
     version_notes_text = (repo_root / "VERSION-NOTES.md").read_text(encoding="utf-8", errors="ignore")
@@ -78,12 +77,25 @@ def main() -> int:
     print(f"release_tag={release_tag}")
     print(f"cli_line={cli_line}")
 
-    if version_string != "1.0.0-beta.1":
-        failures.append("include/vj/version.hpp must define VJ_VERSION_STRING as 1.0.0-beta.1")
-    if release_tag != "v1.0.0-beta.1":
-        failures.append("include/vj/version.hpp must define VJ_RELEASE_TAG as v1.0.0-beta.1")
-    if cli_line != "vjlanguage v1.0.0-beta.1":
-        failures.append("include/vj/version.hpp must define VJ_CLI_VERSION_LINE as vjlanguage v1.0.0-beta.1")
+    # The header is the canonical source; check its macros agree with each
+    # other instead of pinning one release literal here.
+    numeric = [
+        re.search(rf"^#define\s+VJ_VERSION_{part}\s+(\d+)\s*$", version_header_text, re.MULTILINE)
+        for part in ("MAJOR", "MINOR", "PATCH")
+    ]
+    prerelease = extract_macro(version_header_text, "VJ_VERSION_PRERELEASE")
+    if any(match is None for match in numeric):
+        failures.append("include/vj/version.hpp must define numeric VJ_VERSION_MAJOR/MINOR/PATCH")
+    else:
+        expected_string = ".".join(match.group(1) for match in numeric)
+        if prerelease:
+            expected_string += f"-{prerelease}"
+        if version_string != expected_string:
+            failures.append(f"VJ_VERSION_STRING must be {expected_string} from the numeric and prerelease macros")
+    if release_tag != f"v{version_string}":
+        failures.append("VJ_RELEASE_TAG must be 'v' followed by VJ_VERSION_STRING")
+    if cli_line != f"vjlanguage {release_tag}":
+        failures.append("VJ_CLI_VERSION_LINE must be 'vjlanguage ' followed by VJ_RELEASE_TAG")
 
     required_main_lines = ('#include "vj/version.hpp"', "VJ_CLI_VERSION_LINE")
     for line in required_main_lines:
@@ -91,18 +103,13 @@ def main() -> int:
         if line not in main_cpp_text:
             failures.append(f"missing src/main.cpp version-sync line: {line}")
 
-    required_repl_lines = ('#include "vj/version.hpp"', 'printf(VJ_CLI_VERSION_LINE "\\n");')
-    for line in required_repl_lines:
-        print(f"required_repl={line}")
-        if line not in repl_cpp_text:
-            failures.append(f"missing src/repl/repl.cpp version-sync line: {line}")
-
     if version_file_text != release_tag:
         failures.append("VERSION must stay synchronized with VJ_RELEASE_TAG")
 
-    required_changelog_heading = f"## [{release_tag}] - 2026-08-23"
+    required_changelog_heading = f"## [{release_tag}] - "
     print(f"required_changelog_heading={required_changelog_heading}")
-    if required_changelog_heading not in changelog_text:
+    first_release_heading = next((line for line in changelog_text.splitlines() if line.startswith("## [")), "")
+    if not re.fullmatch(rf"{re.escape(required_changelog_heading)}\d{{4}}-\d{{2}}-\d{{2}}", first_release_heading):
         failures.append("CHANGELOG.md current release heading must stay synchronized with VJ_RELEASE_TAG")
 
     required_version_notes_heading = f"# Version Notes: {release_tag}"

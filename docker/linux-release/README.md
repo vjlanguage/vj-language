@@ -41,9 +41,9 @@ clean-PATH smoke commands only after the release-linker contract is complete:
 ```bash
 docker compose -f docker/linux-release/compose.yml exec release bash -lc '
   VJ_RELEASE_STAGE_DIR=/tmp/vj-release-stage bash scripts/build/release/stage_artifacts.sh linux-aarch64 &&
-  bash scripts/checks/release/check_release_stage_dependency_closure.sh /tmp/vj-release-stage/vj-v1.0.0-beta.1-linux-aarch64 &&
-  bash scripts/checks/release/check_release_linux_glibc_baseline.sh /tmp/vj-release-stage/vj-v1.0.0-beta.1-linux-aarch64 linux-aarch64 &&
-bash scripts/checks/release/check_release_stage_tool_smoke.sh /tmp/vj-release-stage/vj-v1.0.0-beta.1-linux-aarch64
+  bash scripts/checks/release/check_release_stage_dependency_closure.sh /tmp/vj-release-stage/vj-v1.0.0-rc.1-linux-aarch64 &&
+  bash scripts/checks/release/check_release_linux_glibc_baseline.sh /tmp/vj-release-stage/vj-v1.0.0-rc.1-linux-aarch64 linux-aarch64 &&
+bash scripts/checks/release/check_release_stage_tool_smoke.sh /tmp/vj-release-stage/vj-v1.0.0-rc.1-linux-aarch64
 '
 ```
 

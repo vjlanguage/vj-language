@@ -26,7 +26,7 @@ let client: LanguageClient;
 // These values are the native language-tooling compatibility contract. They
 // intentionally track the compiler headers, not the independently versioned
 // VS Code extension package.
-const NATIVE_LANGUAGE_VERSION = '1.0.0-beta.1';
+const NATIVE_LANGUAGE_VERSION = '1.0.0-rc.1';
 const NATIVE_PARSER_VERSION = '0.1.0';
 const NATIVE_GRAMMAR_VERSION = 'llstar-native-2026-08-07';
 const NATIVE_SERVER_SCHEMA_VERSION = 1;
