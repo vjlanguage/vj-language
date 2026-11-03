@@ -1,0 +1,142 @@
+{
+  "schema": "vj.bounded-acquisition.v1",
+  "status": "passed-scoped",
+  "owner": "Rebuilt canonical ARM64 worker trace/cancellation requalification",
+  "target": "aarch64-macos.27.0.1...15.6-none",
+  "producer": {
+    "path": "zig-out/targets/aarch64-macos.27.0.1...15.6-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+    "sha256": "99bc6a6ff59f221d768d1330ae310db247400171965194cafe7c74080448f634"
+  },
+  "workload": "Sustained ordinary VJBlog publish worker; source/program/AOT; fixed hot-loop workload; trace publication observed then 1s post-publication cancellation window.",
+  "command": [
+    "python3",
+    "scripts/checks/product/check_vjblog_hot_trace_cancellation.py",
+    "zig-out/targets/aarch64-macos.27.0.1...15.6-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+    "--evidence",
+    "docs/plan/evidence/aarch64-current-rebuilt-worker-trace-20261030T152",
+    "--post-publication-ms",
+    "1000",
+    "--lanes",
+    "source",
+    "program",
+    "aot"
+  ],
+  "storageBudgetBytes": 16777216,
+  "storageBudgetEnforcement": "external process-group monitor stops above 16 MiB",
+  "nodeComparisons": "not run",
+  "performanceCredit": "none; trace coverage/lifecycle only",
+  "canonicalProgressPercent": 83.06,
+  "invariants": [
+    "Same ARM64 target and rebuilt ReleaseFast producer.",
+    "Trace is async, cancelable and invalidated only by runtime contracts.",
+    "Cancellation and failed trace attempts fall back to checked execution.",
+    "Do not lower trigger thresholds or cross host-effect, DB, scheduler, or cancellation boundaries."
+  ],
+  "completion": "source/program/AOT sustained worker trace publication and cancellation passed",
+  "evidenceBytes": 4453914,
+  "storageBudgetExceeded": false,
+  "lanes": {
+    "source": {
+      "status": "passed",
+      "lane": "source",
+      "pid": 50825,
+      "exit": 0,
+      "forced": false,
+      "tracePublished": {
+        "schema": "vj.startup.v1",
+        "phase": "cpp.component-tier.trace-published",
+        "elapsed_ms": 21054.705,
+        "duration_ms": 0.179,
+        "trace_pid": 50825,
+        "observed_unix_us": 1793326402497209,
+        "process_entry_unix_us": 0
+      },
+      "elapsedMs": 22138.287916997797,
+      "postPublicationWindowMs": 1000,
+      "traceExecution": {
+        "attempts": 6,
+        "completedInstructions": 3,
+        "exits": 6
+      },
+      "traceSha256": "3c61ac6f3fb2ba454a3743756dddc80377cb5317d5696e79cf6f814a0d6f697e",
+      "costSha256": "4a12fd021c65adf85bdccc6a18e21e46eb6256eff9f7d766a355edb31f8daa05",
+      "databaseSha256": "4f889d67929c0676791357da7a4a3417747be9f9a05d4c462939530d0b2f535a"
+    },
+    "program": {
+      "status": "passed",
+      "lane": "program",
+      "pid": 51194,
+      "exit": 0,
+      "forced": false,
+      "tracePublished": {
+        "schema": "vj.startup.v1",
+        "phase": "cpp.component-tier.trace-published",
+        "elapsed_ms": 21039.862,
+        "duration_ms": 0.061,
+        "trace_pid": 51194,
+        "observed_unix_us": 1793326424784618,
+        "process_entry_unix_us": 0
+      },
+      "elapsedMs": 22082.053625003027,
+      "postPublicationWindowMs": 1000,
+      "traceExecution": {
+        "attempts": 6,
+        "completedInstructions": 3,
+        "exits": 6
+      },
+      "traceSha256": "bc4a9b8b1aba51d13580a2f84bd0fffe15dabac74ac59d67b5a19727ac3ac20d",
+      "costSha256": "b60ee7cd85a222c7d8c34c798aead7a6fcf521669ee1ede323feed7c37e7e59f",
+      "databaseSha256": "f1f35d17288cdfcdcef40b5ab61444d040f57bda1adb3059814611ee1b48cee7"
+    },
+    "aot": {
+      "status": "passed",
+      "lane": "aot",
+      "pid": 51535,
+      "exit": 0,
+      "forced": false,
+      "tracePublished": {
+        "schema": "vj.startup.v1",
+        "phase": "cpp.component-tier.trace-published",
+        "elapsed_ms": 21044.458,
+        "duration_ms": 0.055,
+        "trace_pid": 51535,
+        "observed_unix_us": 1793326447029628,
+        "process_entry_unix_us": 0
+      },
+      "elapsedMs": 22084.866292003426,
+      "postPublicationWindowMs": 1000,
+      "traceExecution": {
+        "attempts": 6,
+        "completedInstructions": 3,
+        "exits": 6
+      },
+      "traceSha256": "ff0912d2caee7d3118566fe9828770ac1d2984d725caebf3c9a2510a2545c6c4",
+      "costSha256": "14c69fc8165cb86e31ec081e195ec388028fae5bf3ec7349616786b4d36aaa6b",
+      "databaseSha256": "eb368682fcc4e57b599482195342f30dca88a4d926c2c731933b44c515475204"
+    }
+  },
+  "tracePublicationMs": {
+    "source": 21054.705,
+    "program": 21039.862,
+    "aot": 21044.458
+  },
+  "traceExecutionPerLane": {
+    "source": {
+      "attempts": 6,
+      "completedInstructions": 3,
+      "exits": 6
+    },
+    "program": {
+      "attempts": 6,
+      "completedInstructions": 3,
+      "exits": 6
+    },
+    "aot": {
+      "attempts": 6,
+      "completedInstructions": 3,
+      "exits": 6
+    }
+  },
+  "forcedTermination": false,
+  "observation": "The short correctness fixture reported zero worker trace attempts because it ends before publication. Sustained ordinary worker published after approximately 21.04 s in every lane; within 1 s post-publication each lane recorded 6 attempts, 3 completed instructions, and 6 exits, then clean cancellation/fallback."
+}

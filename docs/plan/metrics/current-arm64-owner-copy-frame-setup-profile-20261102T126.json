@@ -1,0 +1,53 @@
+{
+  "schema": "vj.owner-copy-phase-profile.v2",
+  "id": "T126",
+  "recordedAt": "2026-11-02",
+  "status": "profile-complete-no-code-change",
+  "overallProgress": 83.06,
+  "denominator": "fixed-seven-workstream-GA-follow-up-rubric",
+  "target": {
+    "triple": "aarch64-macos.27.2...27.2-none",
+    "producerSha256": "7343b903d29c5b6db5c2e6bf4bc7623ca59e0362e1a410b2bab64542c76a4f4b",
+    "architectureIsolation": "ARM64-only; no x86 result reused"
+  },
+  "workload": {
+    "lanes": ["source", "program", "aot"],
+    "paths": ["Express", "Blog migration", "Blog api", "Blog worker"],
+    "validatedResponsesPerLane": {"express": 40, "blog": 98},
+    "evidence": "docs/plan/evidence/aarch64-owner-copy-frame-setup-profile-20261102T126"
+  },
+  "rootCause": "The authenticated owner-copy transfer is not dominated by the storage lease alone. Across 12 current service observations, 48.848% of measured transfer CPU remains outside the separately timed admission, storage boundary, checked fallback, owner setup, reference validation, staging and publication segments; this is the transaction/call orchestration boundary to attribute next.",
+  "attribution": {
+    "nativeParameterTransferCpuNs": 41778035,
+    "nativeParameterAdmissionCpuNs": 3303585,
+    "nativeParameterStorageBoundaryCpuNs": 4364000,
+    "nativeParameterCheckedFallbackCpuNs": 1107436,
+    "nativeParameterOwnerSetupCpuNs": 3308592,
+    "nativeParameterValidationCpuNs": 3881919,
+    "nativeParameterStagingCpuNs": 3193826,
+    "nativeParameterPublicationCpuNs": 2211104,
+    "unattributedTransactionOrchestrationCpuNs": 20407573,
+    "unattributedPercent": 48.847613345146556,
+    "nativeParameterOwnerCopies": 20425,
+    "nativeParameterValidatedCopies": 3701
+  },
+  "designDecision": "Do not change storage leases, reference validation, staging, publication, GC roots, cancellation or checked fallback from this profile. Attribute the residual transaction/call orchestration before implementing a proof-preserving representation change.",
+  "invariants": [
+    "checked program and exact call-plan generation remain authoritative",
+    "source liveness, owner/generation validation and initialized bits remain mandatory",
+    "reference-bearing values remain transactionally staged before publication",
+    "all rejection, deoptimization and cancellation paths retain checked fallback"
+  ],
+  "verification": {
+    "command": "VJ_TARGET_TRIPLE='aarch64-macos.27.2...27.2-none' python3 scripts/checks/product/check_vj_service_correctness.py <binary> --evidence docs/plan/evidence/aarch64-owner-copy-frame-setup-profile-20261102T126 --lanes source program aot --diagnostic-tiers --coordinated-tiers --no-gc-stress --function-timing",
+    "result": "passed-scoped; 40 Express and 98 Blog responses per lane; input stability verified",
+    "tierCoverage": "passed; attempts/instructions/completions/exits reconciled",
+    "performance": "diagnostic only; no Node comparison or performance credit"
+  },
+  "remaining": [
+    "split the 48.848% residual into transaction orchestration and call-plan/frame boundary work",
+    "design one proof-preserving optimization at that owning boundary",
+    "rerun same-producer acceptance-sized matched cohort",
+    "independent x86_64 correctness qualification"
+  ]
+}

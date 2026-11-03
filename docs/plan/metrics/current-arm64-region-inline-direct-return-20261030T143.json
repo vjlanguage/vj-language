@@ -1,0 +1,67 @@
+{
+  "schema": "vj.arm64-region-inline-direct-return.v1",
+  "recordedAt": "2026-10-30T09:18:00+08:00",
+  "status": "retained-correctness-qualified",
+  "canonicalOverallProgressPercent": 83.06,
+  "denominator": "fixed-seven-workstream-GA-follow-up-rubric",
+  "progressDecision": "Unchanged. This closes a scoped CFG rewrite defect and preserves a measured local-parameter optimization, but it does not close a fixed GA rubric unit or a Node acceptance metric.",
+  "target": "aarch64-macos.27.2...27.2-none",
+  "configuration": "ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0",
+  "producerSha256": "fa7e4f4e22f303dae72b26ea1465e6da513642818afe52c8a0947956dc08cb21",
+  "rootCause": [
+    "A callee parameter can be represented solely by its local slot; requiring a parameter SSA value incorrectly rejected valid checked bodies.",
+    "A caller that directly returned the rewritten call result received an empty continuation block. That block was semantically valid for execution but could not satisfy the region planner's return-value producer invariant, preventing later transitive inlining.",
+    "The focused test fixtures had not been executed directly: one omitted the caller argument SSA producer and another declared one SSA value while producing two."
+  ],
+  "designDecision": [
+    "Map parameter LOAD_LOCAL operations to authenticated caller arguments by parameter index.",
+    "When the original block has no suffix and returns call.result, let the cloned region return block inherit the original RETURN instead of creating an empty continuation.",
+    "Keep the continuation and successor-PHI predecessor remap for every other split shape.",
+    "Reject transactionally when the rewritten dense SSA table would contain an undefined value."
+  ],
+  "implementation": {
+    "regionRewritesBefore": 1,
+    "regionRewritesAfterLocalParameterFix": 170,
+    "mappingRejectedAfterLocalParameterFix": 2,
+    "remainingResultMappingFailures": 1,
+    "review": "approved; no CRITICAL, HIGH, or MEDIUM blocker",
+    "structuralTest": "checked region inlining structural gates passed"
+  },
+  "correctness": {
+    "status": "passed-scoped",
+    "source": {"expressValidatedResponses": 40, "blogValidatedResponses": 98},
+    "program": {"expressValidatedResponses": 40, "blogValidatedResponses": 98},
+    "aot": {"expressValidatedResponses": 40, "blogValidatedResponses": 98},
+    "inputStability": "verified",
+    "nodeComparison": "not run"
+  },
+  "performance": {
+    "exactPriorCandidate": {
+      "producerSha256": "5306bd085c9a6c829d23b6f7a93e0bc1a689ca5e27c1e3eabed6cf4cba5875a4",
+      "pairedRounds": 50,
+      "validatedResponsesPerProducer": 409600,
+      "p95ImprovementPercent": 5.559489357392833,
+      "pairedDifferenceMsCi95": [-0.19170969600087132, -0.002343623999188249]
+    },
+    "currentProducerExploratory": {
+      "rounds": 10,
+      "validatedResponses": 81920,
+      "p95MeanMs": 2.120300200000088,
+      "p95Ci95Ms": [1.683360714929632, 2.557239685070544],
+      "decision": "descriptive only; no interleaved current-producer control, so no causal performance credit"
+    },
+    "nodeRatios": "unknown"
+  },
+  "evidence": [
+    "docs/plan/evidence/aarch64-region-inline-mapping-attribution-20261030T148",
+    "docs/plan/evidence/aarch64-region-inline-transactional-ssa-20261030T153",
+    "docs/plan/evidence/aarch64-region-inline-matched-p95-20261030T156",
+    "docs/plan/evidence/aarch64-region-inline-direct-return-correctness-20261030T157",
+    "docs/plan/evidence/aarch64-region-inline-direct-return-p95-20261030T158"
+  ],
+  "remaining": [
+    "Run an interleaved matched control for the exact fa7e4f4e producer before assigning end-to-end performance credit.",
+    "Keep the forwarded-parameter-only return on checked fallback until a general scalar identity remap is proven.",
+    "Close the remaining fixed GA rubric units and quantitative Node acceptance metrics independently."
+  ]
+}

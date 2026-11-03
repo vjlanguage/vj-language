@@ -1,0 +1,64 @@
+{
+  "schema": "vj.ga-followup-region-inline-catalog-auth.v1",
+  "id": "T142",
+  "recordedAt": "2026-10-30",
+  "status": "rejected-and-reverted",
+  "canonicalOverallProgressPercent": 83.06,
+  "denominator": "fixed-seven-workstream-GA-follow-up-rubric",
+  "target": "aarch64-macos.27.2...27.2-none",
+  "controlProducerSha256": "f016b25f7c65094d4b4a9b8695aee068bded58797b06c85e8e5cf5f8288bc995",
+  "candidateProducerSha256": "ce73b4305921c2dd3af37aef21c90eb6c59166bcd9b9e355ea66bfc586341558",
+  "restoredProducerSha256": "f016b25f7c65094d4b4a9b8695aee068bded58797b06c85e8e5cf5f8288bc995",
+  "hypothesis": "The checked region inliner was rejecting ordinary catalog-authenticated CALL_DIRECT sites solely because the erased top-level call did not materialize a same-block FUNCTION_ID value.",
+  "experiment": {
+    "control": {
+      "schema": "vj.region-inline-admission/v1",
+      "functions": 483,
+      "directCalls": 1089,
+      "targetWithoutPlan": 917,
+      "unauthenticated": 0,
+      "mappingRejected": 171,
+      "rewrites": 1,
+      "leafRewrites": 317
+    },
+    "candidate": {
+      "schema": "vj.region-inline-admission/v2",
+      "functions": 545,
+      "directCalls": 1089,
+      "targetWithoutPlan": 917,
+      "catalogAuthenticated": 171,
+      "mappingRejected": 171,
+      "rewrites": 1,
+      "leafRewrites": 317
+    }
+  },
+  "decision": "Reject and revert before broad correctness or performance acquisition. Removing the redundant top-level identity gate admitted 171 sites into cloning but produced zero additional rewrites; every site still failed the existing clone mapping boundary.",
+  "invariantsPreserved": [
+    "the ordinary checked region-inline admission and fallback boundary is restored byte-for-byte in the current producer",
+    "no Node comparison or x86 performance run was performed",
+    "the ARM64 target-specific cache and artifact root were reused without cross-target state",
+    "the control producer remains retained and byte-identical to the restored workspace producer"
+  ],
+  "verification": {
+    "focusedBuild": "passed",
+    "restoredBinaryMatchesControl": true,
+    "canonicalProgressGuard": "passed on the canonical guarded producer"
+  },
+  "performance": {
+    "before": "unknown",
+    "after": "unknown",
+    "nodeRatio": "unknown",
+    "confidenceInterval": "unknown",
+    "credit": false
+  },
+  "evidence": [
+    "docs/plan/evidence/aarch64-region-inline-catalog-auth-20261030T147"
+  ],
+  "remainingGap": "Split the 171 checked_region_inline_call mapping failures by owning invariant before selecting another product change; do not repeat the disproven top-level authentication hypothesis.",
+  "overallProgress": {
+    "canonicalOverallProgressPercent": 83.06,
+    "denominator": "fixed-seven-workstream-GA-follow-up-rubric",
+    "changed": false,
+    "reason": "A hypothesis was disproven and reverted; no retained bounded performance gain closed a fixed rubric item."
+  }
+}

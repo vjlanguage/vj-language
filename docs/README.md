@@ -19,6 +19,10 @@ Foundation contracts are next development work, not completed language features.
 
 ## Scoped and historical records
 
+- [Optional Linux musl GA output](plan/vj-optional-linux-musl-ga-output-2026-10-25.md)
+  records the accepted opt-in ARM64 OpenWrt release scope; implementation and
+  target-specific qualification are pending, and it does not block base GA.
+
 [Design records](design/README.md) retain their own status and implementation scope.
 Older [references](reference/), [API notes](api/), [architecture](design/architecture-overview.md),
 [release records](project/RELEASE.md), [stages](stages/README.md), and

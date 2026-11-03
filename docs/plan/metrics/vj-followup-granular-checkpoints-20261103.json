@@ -1,0 +1,289 @@
+{
+  "schema": "vj.followup.checkpoint-control.v1",
+  "asOf": "2026-11-03 Asia/Singapore",
+  "definition": "Equal count of fixed, heterogeneous evidence checkpoints; a planning dashboard, not effort, GA readiness, contractual completion or ETA. A completed scoped checkpoint does not imply broader correctness.",
+  "passed": 8,
+  "total": 35,
+  "checkpoints": [
+    {
+      "id": "1.1",
+      "workstream": "Native baseline",
+      "checkpoint": "Recover and hash the named GA producer",
+      "passed": true,
+      "evidence": "evidence/current-ga1-release-recovery-20261103-local/recovery.json",
+      "note": "Hash authenticated; source provenance and original reports remain unverified."
+    },
+    {
+      "id": "1.2",
+      "workstream": "Native baseline",
+      "checkpoint": "Capture candidate tier cohort across service lanes",
+      "passed": true,
+      "evidence": "evidence/x86-region-suspend-tier-cohort-20261103-local/summary.json",
+      "note": "Emulated x86 diagnostic; tier units cannot be directly combined."
+    },
+    {
+      "id": "1.3",
+      "workstream": "Native baseline",
+      "checkpoint": "Attribute checked hot operations to exact safe eligibility or rejection owner",
+      "passed": false,
+      "evidence": null,
+      "note": "Marginal opcode and function counts do not prove a joint owner."
+    },
+    {
+      "id": "1.4",
+      "workstream": "Native baseline",
+      "checkpoint": "Implement proven safe native expansion and preserve all boundaries",
+      "passed": false,
+      "evidence": null,
+      "note": "Requires exact cause and invariants; no performance claim."
+    },
+    {
+      "id": "1.5",
+      "workstream": "Native baseline",
+      "checkpoint": "Pass complete gate and matched before/after tier and Node performance evidence",
+      "passed": false,
+      "evidence": null,
+      "note": "Complete gate, comparable counters, native-target performance and CI remain missing."
+    },
+    {
+      "id": "2.1",
+      "workstream": "Source/program promotion",
+      "checkpoint": "Pass scoped source/program/AOT service response checks",
+      "passed": true,
+      "evidence": "evidence/x86-region-suspend-service-20261103-local/result.json",
+      "note": "Three lanes, scoped VJ-only service; not complete correctness."
+    },
+    {
+      "id": "2.2",
+      "workstream": "Source/program promotion",
+      "checkpoint": "Validate source dependency mutation and old/new artifact behavior",
+      "passed": true,
+      "evidence": "evidence/x86-region-suspend-promotion-invalidation-20261103-local/result.json",
+      "note": "Seven observations in one fixture; not concurrent invalidation."
+    },
+    {
+      "id": "2.3",
+      "workstream": "Source/program promotion",
+      "checkpoint": "Prove checked feedback trigger and asynchronous publication lifecycle",
+      "passed": false,
+      "evidence": null,
+      "note": "Need exact producer lifecycle evidence."
+    },
+    {
+      "id": "2.4",
+      "workstream": "Source/program promotion",
+      "checkpoint": "Validate concurrency, invalidation, cancellation, fallback and deopt",
+      "passed": false,
+      "evidence": "evidence/x86-region-suspend-http-cancellation-20261103-local/acquisition/acceptance.json",
+      "note": "Nine scoped cancellation observations but missing target-request JIT coverage."
+    },
+    {
+      "id": "2.5",
+      "workstream": "Source/program promotion",
+      "checkpoint": "Pass full cross-lane result and side-effect gate and equivalent measurements",
+      "passed": false,
+      "evidence": null,
+      "note": "Full gate and matched measurements are missing."
+    },
+    {
+      "id": "3.1",
+      "workstream": "Trace specialization",
+      "checkpoint": "Capture trace observations in candidate workload cohort",
+      "passed": true,
+      "evidence": "evidence/x86-region-suspend-tier-cohort-20261103-local/summary.json",
+      "note": "Observed trace does not prove complete requested workload coverage."
+    },
+    {
+      "id": "3.2",
+      "workstream": "Trace specialization",
+      "checkpoint": "Attribute missing worker, migration, Express and loop coverage",
+      "passed": false,
+      "evidence": null,
+      "note": "Need reproducible owners, thresholds and exits."
+    },
+    {
+      "id": "3.3",
+      "workstream": "Trace specialization",
+      "checkpoint": "Prove cancellation, invalidation and checked deopt",
+      "passed": false,
+      "evidence": "evidence/x86-region-suspend-http-cancellation-20261103-local/acquisition/acceptance.json",
+      "note": "Cancellation evidence is scoped; JIT coverage and complete trace contract remain open."
+    },
+    {
+      "id": "3.4",
+      "workstream": "Trace specialization",
+      "checkpoint": "Implement safe specialization at proven hot owners",
+      "passed": false,
+      "evidence": null,
+      "note": "No full item-level implementation acceptance established."
+    },
+    {
+      "id": "3.5",
+      "workstream": "Trace specialization",
+      "checkpoint": "Measure compile time, hits, exits and matched benefit",
+      "passed": false,
+      "evidence": null,
+      "note": "Native target comparison and CI remain missing."
+    },
+    {
+      "id": "4.1",
+      "workstream": "p95 latency and jitter",
+      "checkpoint": "Collect equivalent repeated native-target baseline",
+      "passed": false,
+      "evidence": null,
+      "note": "Not established for current exact candidate."
+    },
+    {
+      "id": "4.2",
+      "workstream": "p95 latency and jitter",
+      "checkpoint": "Separate startup, promotion and steady-state measurements",
+      "passed": false,
+      "evidence": null,
+      "note": "Comparable phase data missing."
+    },
+    {
+      "id": "4.3",
+      "workstream": "p95 latency and jitter",
+      "checkpoint": "Attribute scheduler, GC, effect or serialization bottleneck",
+      "passed": false,
+      "evidence": null,
+      "note": "Current exact-producer causal evidence missing."
+    },
+    {
+      "id": "4.4",
+      "workstream": "p95 latency and jitter",
+      "checkpoint": "Implement and correctness-check owner-specific fix",
+      "passed": false,
+      "evidence": null,
+      "note": "Depends on attribution."
+    },
+    {
+      "id": "4.5",
+      "workstream": "p95 latency and jitter",
+      "checkpoint": "Repeat measurements with percentiles, deviation, CI and Node ratio",
+      "passed": false,
+      "evidence": null,
+      "note": "Requires full correctness gate and equivalent native workload."
+    },
+    {
+      "id": "5.1",
+      "workstream": "Source-cold startup",
+      "checkpoint": "Measure actual source-cold baseline",
+      "passed": false,
+      "evidence": null,
+      "note": "Current producer and workload baseline missing."
+    },
+    {
+      "id": "5.2",
+      "workstream": "Source-cold startup",
+      "checkpoint": "Attribute parser, semantics, packages, artifact and runtime initialization",
+      "passed": false,
+      "evidence": null,
+      "note": "Current exact-producer phase profile missing."
+    },
+    {
+      "id": "5.3",
+      "workstream": "Source-cold startup",
+      "checkpoint": "Implement and correctness-check identified startup fix",
+      "passed": false,
+      "evidence": null,
+      "note": "Matched causal improvement not established."
+    },
+    {
+      "id": "5.4",
+      "workstream": "Source-cold startup",
+      "checkpoint": "Measure checked artifact, promoted and AOT startup separately",
+      "passed": false,
+      "evidence": null,
+      "note": "Current-producer observations missing."
+    },
+    {
+      "id": "5.5",
+      "workstream": "Source-cold startup",
+      "checkpoint": "Repeat cold and steady-state measurements and compare",
+      "passed": false,
+      "evidence": null,
+      "note": "No qualifying before/after and CI."
+    },
+    {
+      "id": "6.1",
+      "workstream": "Tier statistics",
+      "checkpoint": "Identify unsupported completion inference",
+      "passed": true,
+      "evidence": "evidence/x86-region-suspend-tier-cohort-20261103-local/completion-reporting-fix.json",
+      "note": "Checked dispatch and native budget do not prove successful completion."
+    },
+    {
+      "id": "6.2",
+      "workstream": "Tier statistics",
+      "checkpoint": "Report unknown and test checker aggregation",
+      "passed": true,
+      "evidence": "evidence/x86-region-suspend-tier-cohort-20261103-local/completion-reporting-fix.json",
+      "note": "36 checker tests passed; runtime completion remains unknown."
+    },
+    {
+      "id": "6.3",
+      "workstream": "Tier statistics",
+      "checkpoint": "Define runtime attempts, completions, fallback, deopt and exit semantics",
+      "passed": false,
+      "evidence": null,
+      "note": "Exact event contract still requires full verification."
+    },
+    {
+      "id": "6.4",
+      "workstream": "Tier statistics",
+      "checkpoint": "Implement and test exact runtime accounting across failure modes",
+      "passed": false,
+      "evidence": null,
+      "note": "No independently verified completed-instruction counters."
+    },
+    {
+      "id": "6.5",
+      "workstream": "Tier statistics",
+      "checkpoint": "Reconcile cross-lane aggregates with raw events",
+      "passed": false,
+      "evidence": null,
+      "note": "Complete lifecycle and cross-lane reconciliation missing."
+    },
+    {
+      "id": "7.1",
+      "workstream": "Shared environment contract",
+      "checkpoint": "Run initial Python, Node and C++ parser smoke",
+      "passed": true,
+      "evidence": "evidence/shared-env-parser-smoke-20261103-local/result.json",
+      "note": "Limited fixtures passed; VJ worker and migration had separate failures."
+    },
+    {
+      "id": "7.2",
+      "workstream": "Shared environment contract",
+      "checkpoint": "Verify common parsing, precedence and diagnostics exhaustively",
+      "passed": false,
+      "evidence": null,
+      "note": "Cross-language real-call contract not yet established."
+    },
+    {
+      "id": "7.3",
+      "workstream": "Shared environment contract",
+      "checkpoint": "Verify shell override and secret-safe diagnostics/evidence",
+      "passed": false,
+      "evidence": null,
+      "note": "Complete caller and failure coverage missing."
+    },
+    {
+      "id": "7.4",
+      "workstream": "Shared environment contract",
+      "checkpoint": "Verify real VJ Express, Blog, worker and AOT paths",
+      "passed": false,
+      "evidence": "evidence/shared-env-parser-smoke-20261103-local/result.json",
+      "note": "Initial smoke reports partial failure and paths not reached."
+    },
+    {
+      "id": "7.5",
+      "workstream": "Shared environment contract",
+      "checkpoint": "Pass cross-language and cross-lane end-to-end regression",
+      "passed": false,
+      "evidence": null,
+      "note": "No complete current-producer evidence."
+    }
+  ]
+}

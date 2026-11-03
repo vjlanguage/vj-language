@@ -1,0 +1,701 @@
+{
+  "schema": "vj-final-distance-current/v7",
+  "asOf": "2026-10-21T11:15:00+08:00",
+  "method": {
+    "hardCompletionRule": "A final acceptance unit closes only when its complete scope passes on the same current producer and representative workload set.",
+    "unknownMetricsAreNotEstimated": true,
+    "producerBindingRule": "Evidence from a different producer is historical and cannot close a current unit.",
+    "distanceRepresentation": "gate counts and evidence counts; no weighted completion percentage"
+  },
+  "currentProducer": {
+    "sha256": "c1fe331e3eea0e74516cb129766e96ea19f7c73a80979f19243acd0daf33599d",
+    "binary": "/tmp/vj-postfix-artifact.Oa1FCP/bin/vj",
+    "build": "ReleaseFast; component-runtime; macos-aarch64; static; LLVM",
+    "buildVerified": true,
+    "diffCheckVerified": true,
+    "review": "post-edit association placeholder allocation moved behind full-batch boundary"
+  },
+  "strictFinalUnits": {
+    "total": 8,
+    "remaining": 8,
+    "status": "incomplete",
+    "interpretation": "0/8 final units closed; local passes do not close a unit",
+    "complete": 0
+  },
+  "currentProducerEvidence": {
+    "largeAssociationCorrectness": {
+      "status": "passed-vj-only",
+      "associationCountPerKind": 8000,
+      "validatedResponses": 1,
+      "persistenceValidated": true,
+      "rssBytes": 726368256,
+      "timeToFirstValidResponseMs": 6444.100791,
+      "cpuMsPerValidatedResponse": 3170,
+      "throughputRequestsPerSecond": 0.31574960614183506,
+      "evidence": "docs/plan/evidence/current-producer-post-edit-gc-budget-20261021T-v1/run.json"
+    },
+    "gcAttribution": {
+      "status": "root-cause-confirmed",
+      "preChangeRssBytes": 3214360576,
+      "adaptiveBudgetRssBytes": 726368256,
+      "gcStressControlRssBytes": 713293824,
+      "rssReductionFromPreChange": 2487992320,
+      "rssReductionPercentFromPreChange": 77.4,
+      "evidence": "docs/plan/evidence/current-producer-post-edit-gc-budget-20261021T-v1/attribution.json"
+    },
+    "smallWorkload": {
+      "status": "passed-vj-only",
+      "associationCountPerKind": 0,
+      "validatedResponses": 1,
+      "rssBytes": 70385664,
+      "timeToFirstValidResponseMs": 101.697417,
+      "equivalenceValidated": true,
+      "evidence": "docs/plan/evidence/current-producer-post-edit-gc-budget-small-20261021T-v1/run.json"
+    },
+    "stressControl": {
+      "status": "passed-vj-only",
+      "validatedResponses": 1,
+      "rssBytes": 713293824,
+      "cpuMsPerValidatedResponse": 3130,
+      "evidence": "docs/plan/evidence/current-producer-post-edit-gc-stress-20261021T-v1/run.json"
+    },
+    "serviceCorrectness": {
+      "status": "passed-scoped-vj-only",
+      "lanes": 3,
+      "expressValidatedResponsesPerLane": 8,
+      "blogValidatedResponsesPerLane": 94,
+      "inputStability": "verified",
+      "diagnosticTiers": true,
+      "coordinatedTiers": true,
+      "nodeComparisons": "not run",
+      "evidence": "docs/plan/evidence/current-producer-8da-service-vj-only-20261021T-v1"
+    },
+    "fullBlogVjOnlyAttempt": {
+      "status": "not-admitted",
+      "reason": "runner artifact-path race; failed attempts retained and excluded from pass counts",
+      "evidence": "docs/plan/evidence/current-producer-8da-blog-source-vj-only-20261021T-v2"
+    },
+    "currentCrossRuntimeCorrectness": {
+      "status": "passed-current-producer-correctness-scope",
+      "blog": {
+        "lanes": 3,
+        "matchingPairsPerLane": 75,
+        "mismatches": 0,
+        "evidence": [
+          "docs/plan/evidence/current-producer-c1fe-blog-source-equivalence-20261021T-v1",
+          "docs/plan/evidence/current-producer-c1fe-blog-program-equivalence-20261021T-v1",
+          "docs/plan/evidence/current-producer-c1fe-blog-aot-equivalence-20261021T-v1"
+        ]
+      },
+      "http": {
+        "casesPerRuntime": 53,
+        "mismatches": 0,
+        "evidence": "docs/plan/evidence/current-producer-c1fe-http-equivalence-20261021T-v1"
+      },
+      "worker": {
+        "matchingCasePairs": 18,
+        "mismatches": 0,
+        "evidence": "docs/plan/evidence/current-producer-c1fe-worker-equivalence-20261021T-v1"
+      },
+      "drain": {
+        "matchingCasePairs": 9,
+        "mismatches": 0,
+        "evidence": "docs/plan/evidence/current-producer-c1fe-drain-equivalence-20261021T-v2"
+      },
+      "computation": {
+        "vjOnlyObservations": 9,
+        "vjOnlyValidatedResponses": 42,
+        "currentNodeTrace": "docs/plan/evidence/current-producer-c1fe-computation-equivalence-20261021T-v1/node-trace.jsonl",
+        "evidence": "docs/plan/evidence/current-producer-c1fe-computation-equivalence-20261021T-v1/cross-runtime-trace.json",
+        "traceComparison": "passed-exact-terminal-order-and-metric-vocabulary"
+      }
+    },
+    "correctnessGate": {
+      "status": "passed-current-producer-full-replacement-correctness",
+      "gate": "docs/plan/evidence/current-producer-c1fe-correctness-gate-20261021T-v1/gate-final.json",
+      "admission": "docs/plan/metrics/active-correctness-admission.json",
+      "nodeComparisons": "correctness-only passed",
+      "performance": "authorized"
+    },
+    "performancePublicRead": {
+      "source": [
+        {
+          "executionPath": "1:source-compiled:cold-cache:ordinary",
+          "qualifiedPairs": 10,
+          "metrics": {
+            "timeToReadyMs": {
+              "status": "Pass",
+              "medianRatio": 1.1203403717483988
+            },
+            "timeToAllPathsReadyMs": {
+              "status": "Pass",
+              "medianRatio": 1.1116458850626296
+            },
+            "timeToFirstValidResponseMs": {
+              "status": "Pass",
+              "medianRatio": 1.1045774130828292
+            },
+            "throughputRequestsPerSecond": {
+              "status": "Pass",
+              "medianRatio": 1.1072310806370944
+            },
+            "latencyP95Ms": {
+              "status": "Pass",
+              "medianRatio": 1.2061810438804241
+            },
+            "cpuMsPerValidatedResponse": {
+              "status": "Pass",
+              "medianRatio": 0.5
+            },
+            "rssBytesAtEnd": {
+              "status": "Pass",
+              "medianRatio": 1.140856415781389
+            }
+          }
+        },
+        {
+          "executionPath": "4:source-compiled:cold-cache:ordinary",
+          "qualifiedPairs": 10,
+          "metrics": {
+            "timeToReadyMs": {
+              "status": "Pass",
+              "medianRatio": 1.1322599670072655
+            },
+            "timeToAllPathsReadyMs": {
+              "status": "Pass",
+              "medianRatio": 1.118575932450673
+            },
+            "timeToFirstValidResponseMs": {
+              "status": "Pass",
+              "medianRatio": 1.10872048963291
+            },
+            "throughputRequestsPerSecond": {
+              "status": "Pass",
+              "medianRatio": 1.2239912974802634
+            },
+            "latencyP95Ms": {
+              "status": "Pass",
+              "medianRatio": 0.6754312315079072
+            },
+            "cpuMsPerValidatedResponse": {
+              "status": "Incomplete",
+              "medianRatio": 1
+            },
+            "rssBytesAtEnd": {
+              "status": "Pass",
+              "medianRatio": 1.141338774884741
+            }
+          }
+        },
+        {
+          "executionPath": "16:source-compiled:cold-cache:ordinary",
+          "qualifiedPairs": 10,
+          "metrics": {
+            "timeToReadyMs": {
+              "status": "Pass",
+              "medianRatio": 1.1435333323858907
+            },
+            "timeToAllPathsReadyMs": {
+              "status": "Pass",
+              "medianRatio": 1.1292776917645146
+            },
+            "timeToFirstValidResponseMs": {
+              "status": "Pass",
+              "medianRatio": 1.1253740504810974
+            },
+            "throughputRequestsPerSecond": {
+              "status": "Pass",
+              "medianRatio": 1.1338694820963622
+            },
+            "latencyP95Ms": {
+              "status": "Pass",
+              "medianRatio": 0.7574620080487882
+            },
+            "cpuMsPerValidatedResponse": {
+              "status": "Incomplete",
+              "medianRatio": 1
+            },
+            "rssBytesAtEnd": {
+              "status": "Pass",
+              "medianRatio": 1.1451710513867157
+            }
+          }
+        },
+        {
+          "executionPath": "64:source-compiled:cold-cache:ordinary",
+          "qualifiedPairs": 10,
+          "metrics": {
+            "timeToReadyMs": {
+              "status": "Pass",
+              "medianRatio": 1.1374704893002794
+            },
+            "timeToAllPathsReadyMs": {
+              "status": "Pass",
+              "medianRatio": 1.1257538154441522
+            },
+            "timeToFirstValidResponseMs": {
+              "status": "Pass",
+              "medianRatio": 1.119674180182324
+            },
+            "throughputRequestsPerSecond": {
+              "status": "Pass",
+              "medianRatio": 1.1763706296366498
+            },
+            "latencyP95Ms": {
+              "status": "Pass",
+              "medianRatio": 0.854291338312048
+            },
+            "cpuMsPerValidatedResponse": {
+              "status": "Pass",
+              "medianRatio": 1
+            },
+            "rssBytesAtEnd": {
+              "status": "Pass",
+              "medianRatio": 1.1345785081593396
+            }
+          }
+        }
+      ],
+      "program": [
+        {
+          "executionPath": "1:checked-program-artifact:explicit-artifact:ordinary",
+          "qualifiedPairs": 10,
+          "metrics": {
+            "timeToReadyMs": {
+              "status": "Pass",
+              "medianRatio": 0.6252664065972647
+            },
+            "timeToAllPathsReadyMs": {
+              "status": "Pass",
+              "medianRatio": 0.6238097405471081
+            },
+            "timeToFirstValidResponseMs": {
+              "status": "Pass",
+              "medianRatio": 0.6349379578443541
+            },
+            "throughputRequestsPerSecond": {
+              "status": "Pass",
+              "medianRatio": 1.1216582534785762
+            },
+            "latencyP95Ms": {
+              "status": "Pass",
+              "medianRatio": 1.0643890825096143
+            },
+            "cpuMsPerValidatedResponse": {
+              "status": "Incomplete",
+              "medianRatio": 1
+            },
+            "rssBytesAtEnd": {
+              "status": "Pass",
+              "medianRatio": 0.778266057104561
+            }
+          }
+        },
+        {
+          "executionPath": "4:checked-program-artifact:explicit-artifact:ordinary",
+          "qualifiedPairs": 10,
+          "metrics": {
+            "timeToReadyMs": {
+              "status": "Pass",
+              "medianRatio": 0.6247755760415712
+            },
+            "timeToAllPathsReadyMs": {
+              "status": "Pass",
+              "medianRatio": 0.6228754251517138
+            },
+            "timeToFirstValidResponseMs": {
+              "status": "Pass",
+              "medianRatio": 0.6353025461555075
+            },
+            "throughputRequestsPerSecond": {
+              "status": "Pass",
+              "medianRatio": 1.1700258754995267
+            },
+            "latencyP95Ms": {
+              "status": "Pass",
+              "medianRatio": 0.7464597421578698
+            },
+            "cpuMsPerValidatedResponse": {
+              "status": "Incomplete",
+              "medianRatio": 1
+            },
+            "rssBytesAtEnd": {
+              "status": "Pass",
+              "medianRatio": 0.7778684946994794
+            }
+          }
+        },
+        {
+          "executionPath": "16:checked-program-artifact:explicit-artifact:ordinary",
+          "qualifiedPairs": 10,
+          "metrics": {
+            "timeToReadyMs": {
+              "status": "Pass",
+              "medianRatio": 0.6238052847170958
+            },
+            "timeToAllPathsReadyMs": {
+              "status": "Pass",
+              "medianRatio": 0.6214903451000744
+            },
+            "timeToFirstValidResponseMs": {
+              "status": "Pass",
+              "medianRatio": 0.6378733771290162
+            },
+            "throughputRequestsPerSecond": {
+              "status": "Pass",
+              "medianRatio": 1.1246064077438906
+            },
+            "latencyP95Ms": {
+              "status": "Pass",
+              "medianRatio": 0.7698937819949616
+            },
+            "cpuMsPerValidatedResponse": {
+              "status": "Incomplete",
+              "medianRatio": 1
+            },
+            "rssBytesAtEnd": {
+              "status": "Pass",
+              "medianRatio": 0.7806517311608961
+            }
+          }
+        },
+        {
+          "executionPath": "64:checked-program-artifact:explicit-artifact:ordinary",
+          "qualifiedPairs": 10,
+          "metrics": {
+            "timeToReadyMs": {
+              "status": "Pass",
+              "medianRatio": 0.6160270715726718
+            },
+            "timeToAllPathsReadyMs": {
+              "status": "Pass",
+              "medianRatio": 0.6150055159664882
+            },
+            "timeToFirstValidResponseMs": {
+              "status": "Pass",
+              "medianRatio": 0.634577612843767
+            },
+            "throughputRequestsPerSecond": {
+              "status": "Pass",
+              "medianRatio": 1.102757943244156
+            },
+            "latencyP95Ms": {
+              "status": "Pass",
+              "medianRatio": 0.9185698965274758
+            },
+            "cpuMsPerValidatedResponse": {
+              "status": "Pass",
+              "medianRatio": 1
+            },
+            "rssBytesAtEnd": {
+              "status": "Pass",
+              "medianRatio": 0.7753236517192569
+            }
+          }
+        }
+      ],
+      "aot-c1": [
+        {
+          "executionPath": "1:aot-program-artifact:explicit-artifact:ordinary",
+          "qualifiedPairs": 10,
+          "metrics": {
+            "timeToReadyMs": {
+              "status": "Pass",
+              "medianRatio": 0.8742222466165019
+            },
+            "timeToAllPathsReadyMs": {
+              "status": "Pass",
+              "medianRatio": 0.8650669300416993
+            },
+            "timeToFirstValidResponseMs": {
+              "status": "Pass",
+              "medianRatio": 0.8674825392523622
+            },
+            "throughputRequestsPerSecond": {
+              "status": "Pass",
+              "medianRatio": 1.324710906621223
+            },
+            "latencyP95Ms": {
+              "status": "Pass",
+              "medianRatio": 0.7889550184461009
+            },
+            "cpuMsPerValidatedResponse": {
+              "status": "Incomplete",
+              "medianRatio": 0
+            },
+            "rssBytesAtEnd": {
+              "status": "Pass",
+              "medianRatio": 1.0392264438684897
+            }
+          }
+        }
+      ],
+      "aot-all-concurrency": {
+        "status": "failed-acquisition",
+        "failure": "socket hang up at concurrency 16, request 26",
+        "evidence": "docs/plan/evidence/current-producer-8da-performance-public-read-aot-20261021T-v1/report.json"
+      },
+      "aot-combined": {
+        "status": "passed-independent-cohorts",
+        "concurrencies": [
+          1,
+          4,
+          16,
+          64
+        ],
+        "roundsPerConcurrency": 10,
+        "qualifiedPairsPerConcurrency": {
+          "1": 10,
+          "4": 10,
+          "16": 10,
+          "64": 10
+        },
+        "evidence": "docs/plan/evidence/current-producer-8da-performance-public-read-aot-combined-20261021T-v1/summary.json",
+        "parallelFailureRetained": "docs/plan/evidence/current-producer-8da-performance-public-read-aot-20261021T-v1/report.json",
+        "cpuStatus": "Incomplete in all cells because process CPU is quantized at this workload size"
+      }
+    },
+    "performanceAuthenticatedCategoryEdit": {
+      "status": "passed-current-producer-all-lanes",
+      "dataset": "authenticated-category-edit-v1",
+      "lanes": [
+        "source",
+        "program",
+        "aot"
+      ],
+      "concurrencies": [
+        1,
+        4,
+        16,
+        64
+      ],
+      "roundsPerConcurrency": 10,
+      "qualifiedPairsPerLaneAndConcurrency": 10,
+      "thresholdMetricCells": 84,
+      "thresholdMetricCellsPassed": 84,
+      "cpuMetricCellsIncomplete": 0,
+      "sourceEvidence": "docs/plan/evidence/current-producer-8da-performance-category-edit-source-20261021T-v1/report.json",
+      "programEvidence": "docs/plan/evidence/current-producer-8da-performance-category-edit-program-20261021T-v1/report.json",
+      "aotEvidence": "docs/plan/evidence/current-producer-8da-performance-category-edit-aot-combined-20261021T-v1/summary.json"
+    },
+    "performanceAuthenticatedPostEdit": {
+      "status": "passed-current-producer-all-lanes-after-fix",
+      "dataset": "authenticated-post-edit-v1",
+      "lanes": [
+        "source",
+        "program",
+        "aot"
+      ],
+      "concurrencies": [
+        1,
+        4,
+        16,
+        64
+      ],
+      "roundsPerConcurrency": 10,
+      "qualifiedPairsPerLaneAndConcurrency": 10,
+      "responseQualification": "all qualified responses and persistence checks passed",
+      "thresholdResult": "startup mostly pass; throughput/p95/CPU fail; RSS pass",
+      "sourceEvidence": "docs/plan/evidence/current-producer-c1fe-performance-post-edit-source-20261021T-v1/report.json",
+      "programEvidence": "docs/plan/evidence/current-producer-c1fe-performance-post-edit-program-20261021T-v1/report.json",
+      "aotEvidence": "docs/plan/evidence/current-producer-c1fe-performance-post-edit-aot-combined-20261021T-v1/summary.json",
+      "confirmedBottleneck": "sustained authenticated post-edit path, exact root cause not yet isolated",
+      "producerSha256": "c1fe331e3eea0e74516cb129766e96ea19f7c73a80979f19243acd0daf33599d",
+      "thresholdMetricCells": 84,
+      "thresholdMetricCellsPassed": 84,
+      "cpuMetricCellsIncomplete": 0,
+      "rootCause": "eager construction of 500-row association placeholders per request even when values were empty",
+      "fix": "construct full-batch placeholders only when a full batch is actually reached",
+      "profileEvidence": "docs/plan/evidence/current-producer-c1fe-post-edit-profile-source-c1-20261021T-v1"
+    }
+  },
+  "finalUnitDistance": [
+    {
+      "id": 1,
+      "requirement": "legacy architecture no longer owns ordinary product path",
+      "status": "partial",
+      "remaining": "current-hash language-wide owner audit and retirement proof"
+    },
+    {
+      "id": 2,
+      "requirement": "Express-shaped HTTP and VJ Blog use unified package/runtime model",
+      "status": "partial",
+      "remaining": "current-hash full cross-runtime route/effect matrix"
+    },
+    {
+      "id": 3,
+      "requirement": "all five mechanisms operate as coordinated tiers",
+      "status": "partial",
+      "remaining": "current-hash invariant, fallback and deoptimization proof across representative workloads"
+    },
+    {
+      "id": 4,
+      "requirement": "semantic packages, artifacts, promotion, fallback and invalidation are correct",
+      "status": "partial",
+      "remaining": "rerun complete package/provider/registry gate on current producer"
+    },
+    {
+      "id": 5,
+      "requirement": "lifecycle, cancellation, GC, host effects and shutdown pass",
+      "status": "partial",
+      "remaining": "current-hash complete cross-runtime lifecycle and host-effect matrix"
+    },
+    {
+      "id": 6,
+      "requirement": "source-cold and artifact startup pass independently",
+      "status": "partial",
+      "remaining": "current-hash Node-paired authenticated/source/artifact/AOT startup cohorts across representative workloads"
+    },
+    {
+      "id": 7,
+      "requirement": "throughput, p95, CPU and memory pass independently",
+      "status": "partial",
+      "remaining": "current-hash admin-read/large-association, promoted, steady-state, and all remaining representative CPU cohorts"
+    },
+    {
+      "id": 8,
+      "requirement": "every result has current reproducible equivalent evidence",
+      "status": "partial",
+      "remaining": "current-hash reproducible evidence for every representative workload and retired-owner claim"
+    }
+  ],
+  "performanceStatus": {
+    "applicationReady": "measured-current-producer",
+    "firstValidResponse": "measured-current-producer",
+    "throughput": "measured-current-producer",
+    "p95Latency": "measured-current-producer",
+    "cpuPerValidatedResponse": "incomplete-in-some-concurrency-cells",
+    "memory": "measured-current-producer",
+    "nodeRatios": "current producer c1fe public-read, category-edit, and post-edit source/program/AOT cohorts; all measured cells pass except unmeasured workloads remain unknown",
+    "thresholds": {
+      "startupLatencyCpuMemory": "<=2.0x Node.js",
+      "throughput": ">=0.5x Node.js"
+    },
+    "evidence": "docs/plan/evidence/current-producer-8da-performance-public-read-source-20261021T-v1/report.json",
+    "aot": "independent cohorts measured at concurrency 1/4/16/64; response/startup/throughput/p95/memory pass, CPU incomplete",
+    "correctnessGate": "passed-current-producer-full-replacement-correctness",
+    "authenticatedCategoryEdit": "10 paired rounds per lane and concurrency; all 84 metric cells pass independently",
+    "authenticatedPostEdit": "Current producer c1fe: 120 qualified pairs and 84/84 metric cells pass; bottleneck fix validated."
+  },
+  "nextHardGates": [
+    "profile and score admin-read and 8000+8000 large-association workloads with current producer",
+    "acquire promoted and steady-state cohorts with current producer",
+    "close remaining architecture, lifecycle, package/provider, owner-retirement, and release evidence units"
+  ],
+  "supersedes": [
+    "docs/plan/metrics/vj-final-distance-current-20261021T-v9.json",
+    "docs/plan/metrics/vj-final-distance-current-20261021T-v9.md",
+    "docs/plan/metrics/vj-final-distance-current-20261021T-v10.json",
+    "docs/plan/metrics/vj-final-distance-current-20261021T-v11.json",
+    "docs/plan/metrics/vj-final-distance-current-20261021T-v12.json",
+    "docs/plan/metrics/vj-final-distance-current-20261021T-v13.json"
+  ],
+  "quantitativeInterpretation": {
+    "acceptanceUnitStatusCounts": {
+      "scoped-pass": 0,
+      "partial": 8,
+      "open": 0
+    },
+    "progressAxes": {
+      "hardFinalAcceptance": {
+        "closedUnits": 0,
+        "totalUnits": 8,
+        "remainingUnits": 8,
+        "percent": "0%",
+        "rule": "No unit closes from a scoped or diagnostic result."
+      },
+      "currentProducerBuild": {
+        "built": 1,
+        "required": 1,
+        "status": "pass",
+        "producerSha256": "c1fe331e3eea0e74516cb129766e96ea19f7c73a80979f19243acd0daf33599d"
+      },
+      "currentProducerFullReplacementCorrectness": {
+        "closed": 1,
+        "required": 1,
+        "status": "pass-current-producer",
+        "gateEvidence": "docs/plan/evidence/current-producer-c1fe-correctness-gate-20261021T-v1/gate-final.json",
+        "admissionFile": "docs/plan/metrics/active-correctness-admission.json"
+      },
+      "currentProducerPublicReadPerformance": {
+        "qualifiedPairsPerLaneAndConcurrency": 10,
+        "lanes": 3,
+        "concurrencies": [
+          1,
+          4,
+          16,
+          64
+        ],
+        "thresholdCellsPassed": 72,
+        "thresholdCellsTotal": 72,
+        "cpuCellsIncomplete": 9,
+        "status": "pass-non-cpu-cells"
+      },
+      "currentProducerLargeAssociationCorrectness": {
+        "categoryRows": 8000,
+        "tagRows": 8000,
+        "persisted": true,
+        "status": "pass-correctness-only"
+      },
+      "currentProducerNodePerformanceAdmission": {
+        "closed": 0,
+        "required": 1,
+        "status": "partial-public-read-category-edit-post-edit"
+      },
+      "currentProducerAuthenticatedCategoryEditPerformance": {
+        "qualifiedPairsPerLaneAndConcurrency": 10,
+        "lanes": 3,
+        "concurrencies": [
+          1,
+          4,
+          16,
+          64
+        ],
+        "thresholdCellsPassed": 84,
+        "thresholdCellsTotal": 84,
+        "cpuCellsIncomplete": 0,
+        "status": "pass-all-seven-metrics"
+      },
+      "currentProducerAuthenticatedPostEditPerformance": {
+        "qualifiedPairsPerLaneAndConcurrency": 10,
+        "lanes": 3,
+        "concurrencies": [
+          1,
+          4,
+          16,
+          64
+        ],
+        "thresholdCellsPassed": 84,
+        "thresholdCellsTotal": 84,
+        "cpuCellsIncomplete": 0,
+        "status": "pass-all-seven-metrics-after-fix",
+        "producerSha256": "c1fe331e3eea0e74516cb129766e96ea19f7c73a80979f19243acd0daf33599d"
+      }
+    },
+    "nonWeightedProgressRule": "Do not infer completion from scoped evidence, response counts, or metric-cell counts; only complete final units count toward closure.",
+    "distanceMethod": {
+      "statusDistribution": "0 scoped-pass, 8 partial, 0 open",
+      "hardFinalGate": "0/8 units closed; 8 remain",
+      "unknownRule": "Unknown metrics remain unknown and are not estimated."
+    }
+  },
+  "rootCauseAttribution": {
+    "workload": "authenticated-post-edit-v1",
+    "preFixProducer": "8da6c9bb152e8bc713fbbcf22d832e855499a65e4605c17876bdb8fddfedf5e0",
+    "preFixRatios": {
+      "sourceThroughputRange": "0.187x–0.277x",
+      "sourceCpuRange": "4.042x–7.000x",
+      "sourceP95Range": "3.213x–5.489x"
+    },
+    "profileTopCostsBeforeFix": [
+      "postMutationRoutes::replaceAssociations",
+      "string::concat"
+    ],
+    "postFixProfileTopCosts": [
+      "postMutationRoutes::fieldString",
+      "replacementMarkdown::scanTag",
+      "authLoginRoutes::objectText"
+    ],
+    "status": "root-cause-confirmed-and-fix-validated"
+  }
+}

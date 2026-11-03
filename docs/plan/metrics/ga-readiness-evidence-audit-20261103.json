@@ -1,0 +1,87 @@
+{
+  "schema": "vj.ga-readiness-evidence-audit.v1",
+  "date": "2026-11-03 Asia/Singapore",
+  "scope": "Seven explicitly requested GA-follow-up optimization priorities, each counted as closed only if every requested invariant, correctness, matching measurement and evidence is met. Equal count expresses gate closure only, not effort or calendar time.",
+  "followupPriorityClosure": {
+    "closed": 0,
+    "total": 7,
+    "percent": 0.0,
+    "meaning": "0 of 7 full optimization acceptance contracts established; substantial scoped implementation and checks exist. Not a percentage of code written, elapsed effort or general GA release readiness.",
+    "items": [
+      {
+        "id": 1,
+        "status": "not-closed",
+        "reason": "candidate native coverage observed, but exact comparable GA/candidate ratio, full gate and matched Node results absent",
+        "evidence": "docs/plan/evidence/x86-region-suspend-tier-cohort-20261103-local/summary.json"
+      },
+      {
+        "id": 2,
+        "status": "not-closed",
+        "reason": "three-lane scoped service and one dependency mutation fixture pass, but complete async publication/invalidation/fallback and cross-lane side-effect qualification are not established",
+        "evidence": "docs/plan/evidence/x86-region-suspend-promotion-invalidation-20261103-local/result.json"
+      },
+      {
+        "id": 3,
+        "status": "not-closed",
+        "reason": "trace observations exist, but required compilation time, exits, cancellation/deopt and matched benefit across prioritized paths are not completely qualified",
+        "evidence": "docs/plan/evidence/x86-region-suspend-tier-cohort-20261103-local/summary.json"
+      },
+      {
+        "id": 4,
+        "status": "not-closed",
+        "reason": "candidate native x86 multi-round p95/p99, variation and confidence interval against equivalent Node workload absent",
+        "evidence": "docs/plan/evidence/x86-region-suspend-tier-cohort-20261103-local/summary.json"
+      },
+      {
+        "id": 5,
+        "status": "not-closed",
+        "reason": "current matching producer lacks separately authenticated source-cold, checked artifact, promoted and AOT startup metrics",
+        "evidence": "docs/plan/metrics/CURRENT.md"
+      },
+      {
+        "id": 6,
+        "status": "not-closed",
+        "reason": "typed-slot/rooted/borrowed successful completion counters remain unknown; dispatch/budget do not establish completions",
+        "evidence": "docs/plan/evidence/x86-region-suspend-tier-cohort-20261103-local/completion-reporting-fix.json"
+      },
+      {
+        "id": 7,
+        "status": "not-closed",
+        "reason": "cross-language loader and synthetic checks are partial; Express, Blog, worker and AOT real paths are not all qualified on the current producer",
+        "evidence": "docs/plan/evidence/shared-env-parser-smoke-20261103-local/result.json"
+      }
+    ]
+  },
+  "scopedChecks": {
+    "serviceLanes": {
+      "passed": 3,
+      "total": 3,
+      "percent": 100.0,
+      "scope": "candidate x86 emulated VJ-only service: 8 Express and 98 Blog responses per source/program/AOT lane; not full correctness gate",
+      "evidence": "docs/plan/evidence/x86-region-suspend-service-20261103-local/acquisition/acceptance.json"
+    },
+    "invalidationFixture": {
+      "passed": 7,
+      "total": 7,
+      "percent": 100.0,
+      "scope": "one source-dependency mutation fixture, seven result observations; not comprehensive invalidation",
+      "evidence": "docs/plan/evidence/x86-region-suspend-promotion-invalidation-20261103-local/result.json"
+    }
+  },
+  "gaReleaseReadinessPercent": "unknown: no current fully authenticated GA acceptance denominator and coherent release producer/source/target evidence; do not substitute follow-up closure",
+  "timeToGa": "unknown; no verified per-gate work durations or native-target availability schedule",
+  "priorMetrics": {
+    "fixedEngineeringScore": 83.06,
+    "status": "83.06 is a historical fixed engineering score tied to an unavailable producer; it is not a current GA acceptance percentage. The 60.0% manifest score is a separate historical task-label count.",
+    "manifestTaskScore": 60.0,
+    "manifestAsOf": "2026-10-21T20:00:00+08:00",
+    "markedPassTasks": 24,
+    "passEvidenceFilesPresent": 1,
+    "passEvidenceFilesMissing": 23,
+    "finalUnitsClosedAsRecorded": 0,
+    "finalUnitsTotal": 8,
+    "warning": "Manifest checker verifies consistency of recorded statuses, not availability or current validity of referenced evidence."
+  },
+  "historicalGaProducer": "837224c9bb40e267913558f6919c95056f72d620306c0a5c52a22e3ea2cee272",
+  "candidateProducer": "7bc12427e222d512bb37c2f81fab1657cd107aa6d2b96814af8bcabc725bfbf7"
+}

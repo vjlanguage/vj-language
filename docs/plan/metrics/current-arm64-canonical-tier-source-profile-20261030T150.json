@@ -1,0 +1,41 @@
+{
+  "schema": "vj.bounded-acquisition.v1",
+  "status": "failed-stale-producer-correctness",
+  "owner": "Canonical ARM64 ReleaseFast source tier and hotspot attribution",
+  "target": "aarch64-macos.27.0.1...15.6-none",
+  "producer": {
+    "path": "zig-out/targets/aarch64-macos.27.0.1...15.6-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+    "sha256": "fd3f29fbc37112310661b2fe68a0c42e6d64d3300d5faae7dd6576be5cc44017",
+    "configuration": "ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0"
+  },
+  "sourceRevision": "68b6fa2d2b525f041d3ad8168b4b6b6f722b7f34",
+  "workload": "Current Express-shaped HTTP and Blog API/migration/worker source lane; 40 validated Express + 98 validated Blog responses; diagnostic tiers and function timing only.",
+  "command": [
+    "python3",
+    "scripts/checks/product/check_vj_service_correctness.py",
+    "zig-out/targets/aarch64-macos.27.0.1...15.6-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+    "--evidence",
+    "docs/plan/evidence/aarch64-current-canonical-tier-source-20261030T150",
+    "--lanes",
+    "source",
+    "--diagnostic-tiers",
+    "--function-timing"
+  ],
+  "storageBudgetBytes": 54525952,
+  "storageBudgetEnforcement": "external monitor terminates acquisition process group if evidence tree exceeds 52 MiB",
+  "nodeComparisons": "not run",
+  "performanceCredit": "none",
+  "canonicalProgressPercent": 83.06,
+  "invariants": [
+    "Exact canonical fd3 producer and ARM64 target only.",
+    "Source lane only; no x86 or Node evidence.",
+    "No application behavior or tier admission flags changed.",
+    "Stop at 52 MiB cumulative evidence size."
+  ],
+  "completion": "failed before profile; readiness 0004 returned HTTP 500",
+  "evidenceBytes": 41080003,
+  "storageBudgetExceeded": false,
+  "error": "[component-http] request scheduler failed: direct_CFG_result_root_missing_after_scalar_derivation__result_92__type_6__identities_69_",
+  "rootCause": "The fd3 artifact was stale relative to the current checked CFG call-result root fix. The source fix existed in the worktree but was not present in that producer. Rebuilt the same exact target/configuration into producer 99bc6a6f; source/program/AOT requalification is recorded in T151.",
+  "overallProgressPercent": 83.06
+}

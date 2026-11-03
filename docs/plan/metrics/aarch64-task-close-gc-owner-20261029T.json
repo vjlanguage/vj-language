@@ -1,0 +1,19 @@
+{
+  "schema": "vj.task-close-gc-owner.v1",
+  "status": "passed-scoped",
+  "owner": "engine/src/execution.rs::TaskArena",
+  "target": "aarch64-macos.27.0.1...27.0.1-none",
+  "decision": "close acknowledges terminal tasks without releasing the task slot; aliases and await results remain valid until the unified runtime collector proves the task unreachable",
+  "invariants": [
+    "pending close returns false and does not cancel",
+    "fulfilled and failed close return true",
+    "repeated close through an alias remains true and does not invalidate the result",
+    "a rooted alias prevents collection",
+    "after the last root disappears, collection reclaims the terminal task and stale handles fail"
+  ],
+  "test": "cargo test --manifest-path engine/Cargo.toml --lib safepoint_collection_reclaims_only_unreachable_terminal_tasks",
+  "result": "passed",
+  "nodeComparison": "not run",
+  "performance": "not run",
+  "remaining": "Run the full task lifecycle matrix through the current component product surface; this scoped owner test does not qualify every host cancellation or shutdown path."
+}

@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "state": "admitted",
+  "reason": "Current ARM checked-CFG full replacement correctness gate passed and independently reviewed.",
+  "recordedAt": "2026-10-27T04:54:35.232248+00:00",
+  "gate": "/Users/linkworld01/lab/vj-v2/docs/plan/evidence/aarch64-linux-checked-cfg-concurrency-20261027T1/full-gate.json",
+  "gateSha256": "00e45097e4531f803b09a29add85a779bb82adc9e1f730fd7a79a920f59ae2fa",
+  "producerSha256": "1d32aba09e9c5e5644d6e9a09a38cf09e9cfb2370fb05552672e514c3e9f50b7",
+  "targetTriple": "aarch64-linux.5.10...6.19-gnu.2.31",
+  "sourceGenerationSha256": "3a0523e1e10c8bd59a0de00995470b7d17902316260d5e9cf14ad667fa1f9ce0",
+  "nodeComparisons": "Authorized equivalent local native Linux ARM64 correctness and performance; no additional x86 execution or performance.",
+  "performanceStatus": "not acquired; no current ratios or confidence intervals",
+  "independentAudit": {
+    "path": "/Users/linkworld01/lab/vj-v2/docs/plan/evidence/aarch64-linux-checked-cfg-concurrency-20261027T1/independent-full-gate-review.json",
+    "sha256": "e958042d3ec69c8aaa1af67d72b90ddf2798788d6da593fb761806ad4fede355"
+  },
+  "nodeIdentity": {
+    "version": "24.22.1",
+    "sha256": "c8c5721679d8d1a09e9987e345d5f9a64899bb85f7a384783ba8a93e6e62348a",
+    "elfMachine": 183
+  },
+  "canonicalViewRequirement": "Qualify this exact full gate and current packet in the isolated ARM64 view before and after acquisition.",
+  "githubHostedExecution": false
+}

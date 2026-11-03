@@ -1,0 +1,37 @@
+{
+  "schema": "vj-ga-optimization-experiment/v1",
+  "timestamp": "2026-10-31T397",
+  "target": "aarch64-macos-arm64",
+  "workload": "Blog API source/program/AOT correctness and coordinated-tier diagnostic cohort",
+  "producerSha256": "5d1a998e67cdd3d4c1539910babc88da10b5324d603b96493e26f50d4dceb11e",
+  "change": "ASCII-only slugifyHeading path avoiding strings.split",
+  "invariant": "preserve Unicode fallback, slug punctuation rules, heading output, and checked execution",
+  "result": "rejected",
+  "before": {
+    "slugifyHeadingCpuNs": 294584,
+    "renderBodyHtmlCpuNs": 3663292,
+    "nativeCallCpuNs": 33436908
+  },
+  "candidate": {
+    "slugifyHeadingCpuNs": 591916,
+    "renderBodyHtmlCpuNs": 4039708,
+    "nativeCallCpuNs": 35600209,
+    "slugifyHeadingDeltaPct": 100.93,
+    "renderBodyHtmlDeltaPct": 10.27,
+    "nativeCallDeltaPct": 6.47
+  },
+  "correctness": {
+    "source": "pass",
+    "program": "pass",
+    "aot": "pass",
+    "expressValidatedResponsesPerLane": 40,
+    "blogValidatedResponsesPerLane": 98
+  },
+  "decision": "reverted; the checked/runtime cost of the hand-written ASCII loop is higher than the existing split implementation",
+  "nodeRatio": "unknown",
+  "canonicalOverallProgress": 83.06,
+  "evidence": [
+    "docs/plan/evidence/aarch64-markdown-ascii-slug-diagnostic-20261031T396",
+    "docs/plan/evidence/aarch64-markdown-ascii-slug-reverted-correctness-20261031T397"
+  ]
+}

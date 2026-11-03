@@ -1,0 +1,23 @@
+{
+  "schema": "vj-ga-optimization-experiment/v1",
+  "timestamp": "2026-10-31T405",
+  "target": "aarch64-macos-arm64",
+  "workload": "Blog API source/program/AOT coordinated-tier function-timing cohort",
+  "candidateEvidence": [
+    "docs/plan/evidence/aarch64-runtime-split-slice-diagnostic-20261031T401",
+    "docs/plan/evidence/aarch64-runtime-split-slice-diagnostic-20261031T403",
+    "docs/plan/evidence/aarch64-runtime-split-slice-diagnostic-20261031T404"
+  ],
+  "baselineEvidence": "docs/plan/evidence/aarch64-post-form-reverted-correctness-20261031T390",
+  "candidateNativeCallCpuNs": [31192739, 39866479, 34049273],
+  "candidateNativeCallMeanNs": 35036164,
+  "candidateNativeCallSampleSdNs": 4420284,
+  "candidateNativeCallApprox95CiNs": 10981479,
+  "baselineNativeCallCpuNs": 33436908,
+  "decision": "rejected",
+  "reason": "candidate interval is wide and overlaps the baseline; the single-round improvement was measurement noise, not an accepted optimization",
+  "correctness": "all candidate rounds passed source/program/AOT; Express 40 and Blog 98 per lane",
+  "restoredProducerSha256": "a64a68593db5ba93aabb2db9dd76db1760ff5d3d95552efbaacc372a367ecede",
+  "nodeRatio": "unknown",
+  "canonicalOverallProgress": 83.06
+}

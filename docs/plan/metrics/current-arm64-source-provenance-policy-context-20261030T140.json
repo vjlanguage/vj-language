@@ -1,0 +1,90 @@
+{
+  "schema": "vj.ga-followup-source-provenance-policy-context.v1",
+  "id": "T140",
+  "recordedAt": "2026-10-30",
+  "status": "provenance-retained-policy-context-rejected",
+  "canonicalOverallProgressPercent": 83.06,
+  "denominator": "fixed-seven-workstream-GA-follow-up-rubric",
+  "target": "aarch64-macos.27.2...27.2-none",
+  "producerSha256": "7ecec6e1805a05f88c592b02714d88bf2e1e6737e36667b3445edde5d0538535",
+  "rootCause": {
+    "previousGap": "Function timing identified hot anonymous closures but the checked program retained only offsets, so lambda ownership could not be authenticated to a source module after linking and artifact decode.",
+    "confirmedOwner": "Blog function 321 is the request closure in vjblog/src/api/httpPolicies.vj at source offset 9785; it consumed 34560881 ns over 99 timed segments. Express function 197 maps to std/httpRouter.vj at source offset 7580.",
+    "candidateHypothesis": "Moving the Blog policy closure from three independent configuration captures to one immutable ApiPolicyConfig record could reduce reference-bearing parameter transfer work."
+  },
+  "designDecision": {
+    "retained": "Persist each function's authenticated source module path beside its existing source offset in the unified checked-program function table and expose both only through diagnostic cost profiles.",
+    "rejected": "The ApiPolicyConfig closure-capture rewrite was reverted because the end-to-end improvement was not bounded by non-overlapping confidence intervals and the measured CPU reduction was small.",
+    "wireVersion": 7,
+    "oldArtifactPolicy": "Older checked-program artifacts are rejected and rebuilt; no compatibility adapter was added."
+  },
+  "invariants": [
+    "function source paths preserve the same linked function-table order as names and offsets",
+    "missing provenance decodes to an empty path and a null diagnostic field rather than a guessed module",
+    "provenance does not participate in tier eligibility, dispatch, fallback, deoptimization, roots, GC ownership, host effects, cancellation, or shutdown",
+    "x86 and ARM artifacts, caches, runtime environments, correctness results, and performance evidence remain isolated"
+  ],
+  "verification": {
+    "buildCommand": "scripts/maintenance/vj_build.sh -Doptimize=ReleaseFast -- test-component-cost-profile test-component-product",
+    "buildResult": "passed",
+    "canonicalProgressGuard": "passed: 83.06% / fixed-seven-workstream-GA-follow-up-rubric / fd3f29fbc37112310661b2fe68a0c42e6d64d3300d5faae7dd6576be5cc44017",
+    "serviceCorrectness": {
+      "lane": "source",
+      "expressValidatedResponses": 40,
+      "blogValidatedResponses": 98,
+      "inputStability": "passed",
+      "nodeComparison": "not run"
+    },
+    "review": "approved; no blocker and no required changes",
+    "evidence": [
+      "docs/plan/evidence/aarch64-current-source-provenance-function-timing-20261030T140",
+      "docs/plan/evidence/aarch64-policy-context-function-timing-candidate-20261030T141",
+      "docs/plan/evidence/aarch64-policy-context-perf-candidate-20261030T142/run/report.json",
+      "docs/plan/evidence/aarch64-policy-context-perf-control-20261030T143/run/report.json"
+    ]
+  },
+  "diagnosticCandidate": {
+    "controlSourceSha256": "00fef33e653d843d42c40287b0fc39ad34d71998fedf88413b5058fb53583a78",
+    "candidateSourceSha256": "023b105a919527a08b80502ae4a607b4266734c40b0fe71c3bad1471084dbcd9",
+    "policyLambdaNativeInstructions": {
+      "control": 1386,
+      "candidate": 990,
+      "deltaPercent": -28.571429
+    },
+    "policyLambdaCpuNs": {
+      "control": 34560881,
+      "candidate": 34075795,
+      "deltaPercent": -1.403575
+    },
+    "nativeParameterTransferCpuNs": {
+      "control": 16958595,
+      "candidate": 16832280,
+      "deltaPercent": -0.744852
+    }
+  },
+  "matchedSteadyState": {
+    "roundsPerCohort": 10,
+    "requestsPerRound": 8192,
+    "warmupRequestsPerRound": 2048,
+    "concurrency": 16,
+    "candidateP95Ms": 1.8996334,
+    "candidateP95Ci95Ms": [1.635637269, 2.163629531],
+    "controlP95Ms": 2.1615249,
+    "controlP95Ci95Ms": [1.651429677, 2.671620123],
+    "descriptiveP95DeltaPercent": -12.116053,
+    "candidateP99Ms": 3.8555,
+    "controlP99Ms": 4.0090582,
+    "descriptiveP99DeltaPercent": -3.830281,
+    "decision": "rejected and reverted; confidence intervals overlap and no bounded end-to-end gain was established"
+  },
+  "performance": {
+    "nodeRatio": "unknown",
+    "credit": false
+  },
+  "overallProgress": {
+    "canonicalOverallProgressPercent": 83.06,
+    "denominator": "fixed-seven-workstream-GA-follow-up-rubric",
+    "changed": false,
+    "reason": "The diagnostic owner is now authenticated and a candidate was evaluated, but no retained bounded product performance gain closed a rubric item."
+  }
+}

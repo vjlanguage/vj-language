@@ -1,0 +1,23 @@
+{
+  "schema": "vj.component-tier-promotion-trace-current.v1",
+  "recordedAt": "2026-10-29T15:33:33Z",
+  "status": "passed-trace-attribution",
+  "target": "aarch64-macos.27.0.1...15.6-none",
+  "producerSha256": "93ee3fd7cff13755e5d8b1a4f2853191a0ed81d1fbd76bb8dd50cf6efdbac53b",
+  "lane": "source",
+  "workload": {"rounds": 1, "warmupRequests": 8192, "requests": 4096, "concurrency": 16},
+  "promotionEvents": {
+    "promotionEnabledElapsedMs": 68.414,
+    "jitQueueDelayMs": 0.013,
+    "jitCompileDurationMs": 0.014,
+    "nativeOptimizedPublishedElapsedMs": 69.456,
+    "traceBackedgeThresholdElapsedMs": 71.990,
+    "tracePublishedElapsedMs": 72.041
+  },
+  "interpretation": "All observed publication events preceded the measured request phase. The longer-warmup p95 reduction therefore cannot be assigned directly to promotion pause; cache and runtime-state warmup remain possible contributors.",
+  "evidence": "docs/plan/evidence/aarch64-current-releasefast-promotion-trace-20261101T232/round-1.jsonl",
+  "validation": "all measured responses, headers, database immutability and shutdown passed",
+  "nodeComparison": "not run",
+  "performanceCredit": "none",
+  "remainingGap": "Use an interleaved cohort with promotion event timestamps and a separate cache/runtime-state control before changing promotion or cache ownership."
+}

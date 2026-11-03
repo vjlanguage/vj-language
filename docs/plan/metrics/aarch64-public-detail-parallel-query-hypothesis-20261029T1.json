@@ -1,0 +1,34 @@
+{
+  "schema": "vj-quantitative-metric/v1",
+  "metricId": "aarch64-public-detail-parallel-query-hypothesis-20261029T1",
+  "recordedAt": "2026-10-29T03:15:00+08:00",
+  "target": "aarch64-macos.27.0.1...27.0.1-none",
+  "producerSha256": "3d4e2505c701d39901abdefcab1989c4302cfdb0a6a4b6db67324676a931ee55",
+  "workload": "VJ Blog source lane; current application fixture; 40 Express and 94 Blog correctness responses",
+  "hypothesis": "Submitting independent category and tag reads before awaiting either would reduce public-detail latency.",
+  "candidate": {
+    "sourceChange": "vjblog/src/api/publicDetailRoutes.vj",
+    "correctness": "passed VJ-only 75/75 cases",
+    "nativeCallCpuNs": 32717326,
+    "sqliteQueryCpuNs": 5338996,
+    "sqliteStepCpuNs": 8948264,
+    "sqliteQueryCalls": 367
+  },
+  "control": {
+    "source": "docs/plan/evidence/aarch64-macos-owner-profile-current-source-20261029T4/source/blog/api",
+    "nativeCallCpuNs": 32207193,
+    "sqliteQueryCpuNs": 5063158,
+    "sqliteStepCpuNs": 8886630,
+    "sqliteQueryCalls": 434
+  },
+  "decision": "rejected-and-reverted",
+  "reason": "Query count fell, but query CPU rose 5.44%, step CPU rose 0.69%, and native-call CPU rose 1.58%; no performance improvement is demonstrated.",
+  "semanticBoundary": "Both reads are read-only, but pool contention and scheduling overhead outweigh query overlap for this workload. Original sequential ordering is restored.",
+  "nodeComparison": "not run",
+  "performanceAcceptance": "unknown",
+  "evidence": [
+    "docs/plan/evidence/aarch64-macos-public-detail-parallel-candidate-20261029T1",
+    "docs/plan/evidence/aarch64-macos-public-detail-parallel-service-20261029T1",
+    "docs/plan/evidence/aarch64-macos-owner-profile-current-source-20261029T4"
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "schema": "vj.coordinated-tier-coverage.v1",
+  "status": "passed-scoped-current-debug-producer",
+  "target": "aarch64-macos.27.0.1...27.0.1-none",
+  "producerSha256": "1d10eafcbfd0fb4b8d6c02f755b3697b10a6b1f44d1c54d66651cc33777b8776",
+  "evidence": "docs/plan/evidence/aarch64-macos-service-correctness-debug-20261029T",
+  "command": "python3 scripts/checks/product/check_vj_tier_coverage.py docs/plan/evidence/aarch64-macos-service-correctness-debug-20261029T",
+  "tierTotals": {
+    "typedSlot": {"attempts": 373, "instructions": 787, "completedInstructions": 787},
+    "baseline": {"attempts": 3313, "instructions": 283903, "completedInstructions": 283903},
+    "jit": {"attempts": 1512, "instructions": 183504, "completedInstructions": 183504},
+    "optimized": {"attempts": 2805, "instructions": 264723, "completedInstructions": 264723},
+    "trace": {"attempts": 10049, "instructions": 97279, "completedInstructions": 97279, "exits": 10049}
+  },
+  "derived": {"rootedInstructions": 830196, "typedSlotShare": 0.000948, "nativeShare": 0.999052},
+  "invariants": [
+    "instructions equals completedInstructions for every tier",
+    "trace attempts equals trace exits",
+    "trace instructions are nonzero only with trace attempts",
+    "source, program and AOT lane identities remain separate",
+    "borrowed overlap is reported separately from rooted totals",
+    "no fallback lane was reported"
+  ],
+  "nodeComparison": "not run",
+  "performance": "unknown",
+  "remaining": "No statistics bug was reproduced in this current service cohort; retain this checker as the gate before any future tier accounting change."
+}

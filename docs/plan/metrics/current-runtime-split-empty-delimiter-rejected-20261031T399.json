@@ -1,0 +1,41 @@
+{
+  "schema": "vj-ga-optimization-experiment/v1",
+  "timestamp": "2026-10-31T399",
+  "target": "aarch64-macos-arm64",
+  "workload": "Blog API source/program/AOT coordinated-tier diagnostic cohort",
+  "producerSha256": "702bb1a5b986dde1da5f2d7e7a00e5088490984fcb46338110a2d20e6aefaf2e",
+  "change": "use cached StringView::scalars for empty-delimiter split count",
+  "owner": "engine/cpp/include/vj/component_string.hpp",
+  "invariants": [
+    "same Unicode scalar segmentation",
+    "same allocation budget and typed-array shape",
+    "same heap ownership, root, fallback and failure boundaries"
+  ],
+  "result": "rejected",
+  "before": {
+    "slugifyHeadingCpuNs": 294584,
+    "renderBodyHtmlCpuNs": 3663292,
+    "nativeCallCpuNs": 33436908
+  },
+  "candidate": {
+    "slugifyHeadingCpuNs": 316501,
+    "renderBodyHtmlCpuNs": 3783041,
+    "nativeCallCpuNs": 35506979,
+    "slugifyHeadingDeltaPct": 7.44,
+    "renderBodyHtmlDeltaPct": 3.27,
+    "nativeCallDeltaPct": 6.19
+  },
+  "correctness": {
+    "source": "pass",
+    "program": "pass",
+    "aot": "pass",
+    "expressValidatedResponsesPerLane": 40,
+    "blogValidatedResponsesPerLane": 98
+  },
+  "decision": "reverted; count-pass elimination is not the dominant cost and did not improve the matched workload",
+  "nodeRatio": "unknown",
+  "canonicalOverallProgress": 83.06,
+  "evidence": [
+    "docs/plan/evidence/aarch64-runtime-split-empty-delimiter-diagnostic-20261031T398"
+  ]
+}

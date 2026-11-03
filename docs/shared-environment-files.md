@@ -17,8 +17,11 @@ npm start
 ```
 
 The Node package scripts and the Vite/same-origin client launchers load `.env`
-before selecting compiler, artifact, proxy, or client-server settings and pass
-the resulting environment to VJ where applicable. Direct `vj run api.vj` also loads the entry
+with the shared portable parser before selecting compiler, artifact, proxy, or
+client-server settings and pass the resulting environment to VJ where applicable.
+The Node parser decodes UTF-8 strictly and parses the full file before installing
+values, so invalid bytes or malformed assignments cannot leave partial values
+in `process.env`. Direct `vj run api.vj` also loads the entry
 package's `.env`: it uses the nearest `vj.json` directory, or the entry directory
 without a manifest. Checked artifacts under `.vjbuild` use the same package file.
 Other commands load an explicit file only; `build --run` also loads defaults.
@@ -34,6 +37,12 @@ explicit files fail. `--no-env` disables VJ file loading, while inherited proces
 variables still apply. VJ applications keep using `std.env.get`.
 
 Python tools can import `load_env` from `scripts/env/env_file.py` at startup.
+`lookup_env` / `lookupEnv` and `std.env.lookup` preserve absent versus explicitly
+empty values. `require_env`, `requireEnv`, `vj::runtime::require_environment_variable`,
+and `std.env.require` return the value when present (including an empty value) or
+the shared diagnostic `required environment variable is not set: NAME`. The VJ
+API returns this diagnostic as `Result::Err`; the host helpers use their native
+error channel.
 For any language or executable, the shared launcher avoids repeated assignments:
 
 ```sh
@@ -52,19 +61,24 @@ is specified. Python reads `os.environ`, Node reads `process.env`, and C++ reads
 `include` and `engine/cpp/include` include paths).
 
 Portable syntax uses ASCII identifier keys, optional `export`, comments, empty
-values, single/double quoted values and quoted multiline text. The last file
-assignment wins. Unquoted `#` begins a comment; quoted hash/equal signs and spaces
-are literal. Double-quoted `\\n` becomes a newline. `${NAME}` is literal data.
-Use this subset when sharing files; Node accepts additional dotenv syntax that
-the portable C++/Python loaders intentionally reject. CRLF and UTF-8 BOM work.
+values, single/double quoted values and quoted multiline text. Python, C++, Node.js
+and VJ enforce this same subset. The last file assignment wins. Unquoted `#`
+begins a comment; quoted hash/equal signs and spaces are literal. Double-quoted
+`\\n` becomes a newline. `${NAME}` is literal data. CRLF and UTF-8 BOM work;
+invalid UTF-8, NUL, lone carriage returns and malformed assignments fail before
+any parsed values are installed.
+
+Every accepted identifier is treated as a literal key, including JavaScript
+prototype names such as `__proto__` and `constructor`; these names do not alter
+object prototypes or shadow environment-file defaults through inheritance.
 
 Real `.env` files are ignored by Git. Commit templates with placeholders only.
 The production template remains `vjblog/config/env.example`; the root package
 `.env.example` is for local development. Vite client variables follow Vite's own
 public `VITE_` convention; server secret configuration is not a client env file.
 
-Portable files use LF or CRLF; lone carriage returns are outside the shared format and rejected by the C++ and Python loaders. Python reads bytes before explicit decoding/normalization so universal-newline handling cannot change quoted values silently.
+Portable files use LF or CRLF; lone carriage returns are outside the shared format and rejected by all four loaders. Python reads bytes before explicit decoding/normalization so universal-newline handling cannot change quoted values silently.
 
-For empty values use `KEY=` or `KEY=""`. Whitespace-only bare assignments such as `KEY=   ` are outside the portable format and rejected by C++/Python: Node can consume the following line for that input. Quoted empty values avoid this native-parser ambiguity.
+For empty values use `KEY=` or `KEY=""`. Whitespace-only bare assignments such as `KEY=   ` are outside the portable format and rejected by all four loaders. Quoted empty values avoid parser ambiguity.
 
 Use a literal space after the optional `export` directive; export followed by a tab is outside the portable subset. The ordinary identifier `export` can still be assigned with `export =value`. Node 20.12 or newer and Python 3.10 or newer are required for the provided tooling; current functional verification uses Node 24.14.1 and Python 3.13.13.

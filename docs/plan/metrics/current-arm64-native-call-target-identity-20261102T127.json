@@ -1,0 +1,57 @@
+{
+  "schema": "vj.ga-optimization-candidate.v1",
+  "metricId": "current-arm64-native-call-target-identity-20261102T127",
+  "recordedAt": "2026-11-02T12:40:00+08:00",
+  "target": "aarch64-macos.27.2...27.2-none",
+  "architecture": "arm64",
+  "producerSha256": "2cbecbcc8d66dab58a9af91e2357c272be44520a687addbdabd1dbd23b03d50c",
+  "change": {
+    "files": [
+      "engine/cpp/include/vj/checked_component_program.hpp",
+      "engine/cpp/include/vj/component_job_frames.hpp"
+    ],
+    "rootCause": "Authenticated managed direct-call admission repeated the package-owner table lookup after the NativeCallPlan had already retained the same generation-bound call proof.",
+    "designDecision": "Retain DirectSite.target_identity in NativeCallPlan and reuse it only for the authenticated linked-program deoptimization boundary.",
+    "invariants": [
+      "checked program remains the execution authority",
+      "target body, frame, and plan generation checks remain unchanged",
+      "linked-program membership validation remains fail-closed",
+      "GC roots, host effects, cancellation, shutdown, and checked fallback are unchanged",
+      "x86 artifacts and evidence are untouched"
+    ],
+    "fallback": "If the plan is absent, mismatched, or not linked, the existing function_owner lookup remains in use."
+  },
+  "verification": {
+    "build": "passed: scripts/maintenance/vj_build.sh -Doptimize=Debug and -Doptimize=ReleaseFast",
+    "correctness": "passed-scoped on Debug and ReleaseFast candidates; ReleaseFast SHA 2cbecbcc…b03d50c: source/program/AOT, 40 Express and 98 Blog responses per lane, coordinated tiers, input stability verified",
+    "evidence": "docs/plan/evidence/aarch64-native-call-target-identity-releasefast-correctness-20261102T128",
+    "performance": "rejected-matched-diagnostic; no bounded improvement",
+    "nodeComparison": "not run"
+  },
+  "before": {
+    "typedSlotShare": "unknown for this isolated candidate run",
+    "callOrchestrationCost": "20,407,573 ns residual in T126 profile",
+    "nodeRatio": "unknown"
+  },
+  "after": {
+    "callOrchestrationCost": "not isolated by this candidate",
+    "nodeRatio": "unknown"
+  },
+  "matchedMeasurement": {
+    "controlEvidence": "docs/plan/evidence/aarch64-storage-lease-owner-check-perf-control-20261102T125/report.json",
+    "candidateEvidence": "docs/plan/evidence/aarch64-native-call-target-identity-perf-candidate-20261102T129/report.json",
+    "controlP95MeanMs": 1.8454,
+    "controlP95Ci95Ms": [1.537639739794723, 2.153160260204767],
+    "candidateP95MeanMs": 1.7814331,
+    "candidateP95Ci95Ms": [1.4498276866684938, 2.1130385133313774],
+    "pointDeltaPercent": -3.466171,
+    "decision": "rejected: confidence intervals overlap; identity lookup is not a confirmed bottleneck"
+  },
+  "acceptance": "rejected-matched-performance",
+  "canonicalOverallProgressPercent": 83.06,
+  "remaining": [
+    "confirmed owner of residual transaction/call orchestration cost",
+    "independent x86 correctness-only validation",
+    "full replacement quantitative acceptance"
+  ]
+}

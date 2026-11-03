@@ -1,0 +1,216 @@
+{
+  "schema": "vj-final-distance-current/v2",
+  "asOf": "2026-10-21T07:46:44+08:00",
+  "method": {
+    "hardCompletionRule": "A final acceptance unit closes only when its complete scope passes on the same current producer and representative workload set.",
+    "unknownMetricsAreNotEstimated": true,
+    "producerBindingRule": "Evidence from a different producer is historical and cannot close a current unit."
+  },
+  "currentProducer": {
+    "sha256": "4f1c6516f650a92f2372a3f30f242a2311a8637e0f52faf71f209dffcb122048",
+    "binary": "/Users/linkworld01/lab/vj-v2/zig-out/targets/aarch64-macos.27.0.1...27.0.1-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+    "build": "ReleaseFast; component-runtime; macos-aarch64; static; LLVM",
+    "activeAdmission": {
+      "status": "not-admitted",
+      "admissionFile": "docs/plan/metrics/active-correctness-admission.json",
+      "admittedProducerSha256": "d30fb3fc17aeb3e8db90f725f364fa57123f98b6f4f3c1776d28e7d02efdd7ad"
+    }
+  },
+  "strictFinalUnits": {
+    "total": 8,
+    "complete": 0,
+    "remaining": 8,
+    "interpretation": "0/8 final units closed; this is a hard gate count, not a weighted completion percentage."
+  },
+  "quantitativeInterpretation": {
+    "acceptanceUnitStatusCounts": {
+      "scoped-pass": 0,
+      "partial": 8,
+      "open": 0
+    },
+    "progressAxes": {
+      "hardFinalAcceptance": {
+        "closedUnits": 0,
+        "totalUnits": 8,
+        "remainingUnits": 8,
+        "percent": "0%",
+        "rule": "No unit closes from a scoped or diagnostic result."
+      },
+      "currentProducerBuild": {
+        "built": 1,
+        "required": 1,
+        "status": "pass"
+      },
+      "currentProducerPromotionCorrectness": {
+        "validatedResponses": 120,
+        "nativePromotions": 94,
+        "jitFallbacks": 55,
+        "deopts": 0,
+        "status": "pass-scoped"
+      },
+      "currentProducerLargeAssociationCorrectness": {
+        "categoryRows": 8000,
+        "tagRows": 8000,
+        "persisted": true,
+        "rssBytes": 2666889216,
+        "status": "pass-correctness-only"
+      },
+      "currentProducerFullReplacementCorrectness": {
+        "closed": 0,
+        "required": 1,
+        "status": "not-run-for-current-hash"
+      },
+      "currentProducerNodePerformanceAdmission": {
+        "closed": 0,
+        "required": 1,
+        "status": "not-authorized-for-current-hash"
+      },
+      "currentProducerPerformanceMetricCells": {
+        "scoredCells": 0,
+        "passedCells": 0,
+        "failedCells": 0,
+        "unknownCells": 6,
+        "status": "unknown"
+      },
+      "historicalAdmittedProducerPerformance": {
+        "producerSha256": "d30fb3fc17aeb3e8db90f725f364fa57123f98b6f4f3c1776d28e7d02efdd7ad",
+        "metricCells": 504,
+        "passedCells": 501,
+        "failedCells": 3,
+        "status": "historical-only"
+      }
+    },
+    "nonWeightedProgressRule": "Do not infer completion from scoped evidence, response counts, or metric-cell counts; only complete final units count toward closure.",
+    "distanceMethod": {
+      "statusDistribution": "0 scoped-pass, 8 partial, 0 open",
+      "hardFinalGate": "0/8 units closed; 8 remain",
+      "unknownRule": "Current-producer Node ratios and six acceptance metrics remain unknown until a replacement correctness gate is admitted."
+    }
+  },
+  "progressTable": [
+    {
+      "unit": "architecture-owner-retirement",
+      "workloadOrIdentity": "current component product owner graph",
+      "currentValues": "current-hash owner closure not re-audited",
+      "nodeRatios": "unknown",
+      "evidence": "docs/plan/evidence/current-producer-d30fb-owner-audit-20261021T-v1/result.json",
+      "confidence": "historical/partial",
+      "confirmedBottleneck": "producer transition invalidates the prior owner audit as current acceptance evidence",
+      "designDecision": "bind owner closure to the exact current producer",
+      "implementationStatus": "pending re-audit",
+      "expectedImprovement": "removes stale-owner uncertainty",
+      "acceptanceResult": "partial",
+      "remainingGap": "language-wide owner closure"
+    },
+    {
+      "unit": "express-vjblog-unified-runtime",
+      "workloadOrIdentity": "VJ Blog post-edit ordinary product path",
+      "currentValues": "120 validated responses; persistence and shutdown pass",
+      "nodeRatios": "unknown",
+      "evidence": "docs/plan/evidence/current-producer-post-edit-capacity-correctness-20261021T-v1/",
+      "confidence": "current scoped",
+      "confirmedBottleneck": "large association payload materializes high RSS",
+      "designDecision": "parameterized 500-row association batches in one transaction",
+      "implementationStatus": "implemented and current-hash verified",
+      "expectedImprovement": "avoid O(n²) SQL/CSV construction and admit large ordinary requests",
+      "acceptanceResult": "partial",
+      "remainingGap": "current-hash full cross-runtime route/effect matrix"
+    },
+    {
+      "unit": "five-coordinated-tiers",
+      "workloadOrIdentity": "post-edit promotion probe",
+      "currentValues": "nativePromotions=94; jitFallbacks=55; deopts=0",
+      "nodeRatios": "unknown",
+      "evidence": "docs/plan/evidence/current-producer-post-edit-capacity-correctness-20261021T-v1/benchmark.stdout",
+      "confidence": "current scoped",
+      "confirmedBottleneck": "cross-tier invariant and fallback proof not sealed for current hash",
+      "designDecision": "one component product session with tier-local fallback",
+      "implementationStatus": "observed; full current-hash audit pending",
+      "expectedImprovement": "preserve one checked-program/value/scheduler contract",
+      "acceptanceResult": "partial",
+      "remainingGap": "all-five-tier invariant, invalidation, and deoptimization proof"
+    },
+    {
+      "unit": "package-artifact-promotion-invalidation",
+      "workloadOrIdentity": "checked package and provider mutation matrix",
+      "currentValues": "prior evidence exists; current hash not admitted",
+      "nodeRatios": "unknown",
+      "evidence": "docs/plan/metrics/active-correctness-admission.json",
+      "confidence": "historical/partial",
+      "confirmedBottleneck": "current producer admission gap",
+      "designDecision": "re-run package/provider invalidation against current hash",
+      "implementationStatus": "pending",
+      "expectedImprovement": "prove stale artifacts cannot execute after dependency mutation",
+      "acceptanceResult": "partial",
+      "remainingGap": "multi-provider current-hash invalidation and registry closure"
+    },
+    {
+      "unit": "lifecycle-cancellation-gc-root-host-shutdown",
+      "workloadOrIdentity": "Blog lifecycle and cancellation cohorts",
+      "currentValues": "current post-edit promotion probe passes; broad matrix not rerun",
+      "nodeRatios": "unknown",
+      "evidence": "docs/plan/evidence/current-producer-post-edit-capacity-correctness-20261021T-v1/",
+      "confidence": "current scoped",
+      "confirmedBottleneck": "large request RSS and unclosed current-hash host/lifetime matrix",
+      "designDecision": "retain one scheduler/GC/root/host-effect contract",
+      "implementationStatus": "partial",
+      "expectedImprovement": "bound cancellation, cleanup, and shutdown behavior",
+      "acceptanceResult": "partial",
+      "remainingGap": "cross-runtime background cancellation, GC/root lifetime, failure, and provider shutdown"
+    },
+    {
+      "unit": "source-and-artifact-startup",
+      "workloadOrIdentity": "source-cold, checked-artifact, and AOT startup",
+      "currentValues": "current hash has no complete independent startup cohort",
+      "nodeRatios": "unknown",
+      "evidence": "docs/plan/evidence/current-producer-post-edit-capacity-correctness-20261021T-v1/default-program-vj-only.json",
+      "confidence": "diagnostic only",
+      "confirmedBottleneck": "current-hash admission and workload breadth",
+      "designDecision": "separate source-cold from checked-artifact and AOT measurements",
+      "implementationStatus": "pending current-hash requalification",
+      "expectedImprovement": "prevent cache/artifact startup from masking source cost",
+      "acceptanceResult": "partial",
+      "remainingGap": "representative packages and environments"
+    },
+    {
+      "unit": "performance-thresholds",
+      "workloadOrIdentity": "VJ Blog post-edit with 8000+8000 associations",
+      "currentValues": "RSS=2666889216 bytes; first valid response=5465.427375 ms",
+      "nodeRatios": "unknown",
+      "evidence": "docs/plan/evidence/current-producer-post-edit-association-batching-20261021T-v3/summary.json",
+      "confidence": "current correctness diagnostic",
+      "confirmedBottleneck": "typed-value/JSON materialization and managed-string lifetime suspected; memory root not yet profiled",
+      "designDecision": "profile allocation/lifetime before further limit increases",
+      "implementationStatus": "batching fixed; memory redesign pending",
+      "expectedImprovement": "reduce peak RSS and first-response cost on ordinary large payloads",
+      "acceptanceResult": "unknown",
+      "remainingGap": "current-hash Node-equivalent throughput, p95, CPU, memory, and uncertainty"
+    },
+    {
+      "unit": "current-reproducible-release-evidence",
+      "workloadOrIdentity": "ReleaseFast static component-runtime artifact",
+      "currentValues": "binary hash current; release admission still points to old producer",
+      "nodeRatios": "unknown",
+      "evidence": "docs/plan/metrics/active-correctness-admission.json",
+      "confidence": "partial",
+      "confirmedBottleneck": "release evidence and correctness admission are producer-misaligned",
+      "designDecision": "rebuild and seal all release evidence by exact hash",
+      "implementationStatus": "pending",
+      "expectedImprovement": "make every published result reproducible and attributable",
+      "acceptanceResult": "partial",
+      "remainingGap": "current-hash replacement gate, ABI/export audit, relocation replay, and broader release matrix"
+    }
+  ],
+  "evidence": {
+    "currentPromotionCorrectness": "docs/plan/evidence/current-producer-post-edit-capacity-correctness-20261021T-v1/",
+    "currentLargeAssociationCorrectness": "docs/plan/evidence/current-producer-post-edit-association-batching-20261021T-v3/summary.json",
+    "oldAdmission": "docs/plan/metrics/active-correctness-admission.json",
+    "oldPerformanceSnapshot": "docs/plan/metrics/vj-progress-current-producer-d30fb-20261021T-v1.json"
+  },
+  "remainingHighestImpactGaps": [
+    "profile and redesign JSON/typed-value materialization and managed-string lifetime; current 2.67 GiB RSS is correctness evidence only",
+    "run and seal the complete replacement correctness gate for producer 4f1c6516f650a92f2372a3f30f242a2311a8637e0f52faf71f209dffcb122048",
+    "only after that gate, acquire current-hash Node-equivalent startup, throughput, p95, CPU, memory, uncertainty, provider, and steady-state cohorts",
+    "re-audit architecture-wide owner retirement, package/provider invalidation, lifecycle/GC/root/host effects, release ABI, and relocation"
+  ]
+}

@@ -1,0 +1,129 @@
+{
+  "schema": "vj.ga-followup-arm64-frame-storage-admitted-fastpath-abba.v1",
+  "id": "T160-frame-storage",
+  "recordedAt": "2026-10-30",
+  "status": "candidate-rejected-after-matched-measurement",
+  "canonicalOverallProgressPercent": 83.06,
+  "denominator": "fixed-seven-workstream-GA-follow-up-rubric",
+  "overallProgressChanged": false,
+  "changeFiles": [
+    "engine/cpp/include/vj/component_job_storage.hpp",
+    "engine/cpp/include/vj/component_job_frames.hpp"
+  ],
+  "rootCause": "The private ComponentJobFrames call path had already authenticated the storage owner thread via enter(), but storage push repeated a std::this_thread::get_id() affinity check. The hypothesis was that this duplicate query materially contributed to frame storage push cost.",
+  "designDecision": "Candidate introduced private admitted storage push helpers while leaving public push APIs checked and all capacity, borrow, generation, allocation, transactional publication, and checked fallback behavior unchanged. Matched evidence failed to prove a steady-state improvement; the candidate was rejected and source restored byte-for-byte to the control source.",
+  "invariants": [
+    "ComponentJobFrames::enter() owner-thread check",
+    "public ComponentJobStorage push and overflow thread-affinity checks",
+    "storage capacity and frame limits",
+    "borrow-depth behavior",
+    "generation freshness",
+    "transactional allocation before record publication",
+    "checked fallback and cancellation behavior"
+  ],
+  "fallbackDeoptimization": "No boundaries changed; checked fallback and deoptimization remain as before.",
+  "failureModes": "Build and source/program/AOT correctness passed. No semantic or side-effect failure observed. Performance candidate rejected because no p50/p95 gain was established and p99 point estimate regressed.",
+  "producer": {
+    "controlSha256": "adf954ee89bb6335dfd55e435519343c6f4595a9107521216d1e87729c32449c",
+    "candidateSha256": "5da95be457646617f2230ba1dfa2238bd8d0ac424e4045dfb8bc1d62e3fabb25",
+    "finalCanonicalSha256": "adf954ee89bb6335dfd55e435519343c6f4595a9107521216d1e87729c32449c",
+    "target": "aarch64-macos.27.2...27.2-none",
+    "configuration": "ReleaseFast LLVM static",
+    "controlSourceSha256": "fec60837043ab4d525f27272410cc6f1383a3b8934ae19be192e14847a3b812d",
+    "candidateSourceSha256": "5861588139887eac002eed6d91b19358c83190212c391fec3d8d2719a183e64d",
+    "controlFrameSourceSha256": "506431b766b33865a69b155fb87eec96692c325cf9783eb19741090c09106542",
+    "candidateFrameSourceSha256": "0f6212c0dd16e5fab89a059899c4e978814f173b9300b9d15e78d2c7023c3f5e"
+  },
+  "workload": {
+    "package": "VJ Blog public-read",
+    "lane": "ordinary source",
+    "fixtureSha256": "d063ca731af03bd68e40f32944ef8e26fe69d9d61b3d9fad14654fcf051996af",
+    "roundsPerVariant": 10,
+    "order": "ABBA repeated five times",
+    "requestsPerRound": 8192,
+    "warmupRequestsPerRound": 2048,
+    "concurrency": 16,
+    "validatedResponsesPerVariant": 81920,
+    "sideEffects": "database unchanged in every round",
+    "shutdown": "clean in every round"
+  },
+  "correctnessCommand": "python3 scripts/lib/maintenance/with_vj_build_lock.py -- python3 scripts/checks/product/check_vj_service_correctness.py <candidate bin/vj> --evidence <T160>/correctness --lanes source program aot --diagnostic-tiers --coordinated-tiers --no-gc-stress",
+  "correctnessResult": "passed-scoped: source/program/AOT each validated 40 Express and 98 Blog responses across Express, migration, API, and worker. Full replacement gate status remains unchanged.",
+  "buildCommand": "scripts/maintenance/vj_build.sh --release=fast -Dllvm=true",
+  "buildResult": "succeeded",
+  "performanceCommand": "python3 scripts/lib/maintenance/with_vj_build_lock.py -- python3 docs/plan/evidence/aarch64-frame-storage-admitted-fastpath-20261030T160/run_abba.py",
+  "results": {
+    "applicationReadyMs": {
+      "controlMean": 141.9904083,
+      "controlSd": 113.3685298,
+      "candidateMean": 106.1434459,
+      "candidateSd": 0.5050736,
+      "candidateOverControl": 0.74753955,
+      "welchCi95DifferenceMs": [
+        -116.94623725,
+        45.25231245
+      ]
+    },
+    "p50Ms": {
+      "controlMean": 1.3851832,
+      "controlSd": 0.01299,
+      "candidateMean": 1.3887041,
+      "candidateSd": 0.0109782,
+      "candidateOverControl": 1.00254183,
+      "welchCi95DifferenceMs": [
+        -0.00780105,
+        0.01484285
+      ],
+      "pairedCi95DifferenceMs": [
+        -0.00455921,
+        0.01160101
+      ]
+    },
+    "p95Ms": {
+      "controlMean": 2.3440958,
+      "controlSd": 0.2554553,
+      "candidateMean": 2.2829165,
+      "candidateSd": 0.3597922,
+      "candidateOverControl": 0.97390068,
+      "welchCi95DifferenceMs": [
+        -0.35663809,
+        0.23427949
+      ],
+      "pairedCi95DifferenceMs": [
+        -0.27978535,
+        0.15742675
+      ]
+    },
+    "p99Ms": {
+      "controlMean": 3.9376165,
+      "controlSd": 0.119627,
+      "candidateMean": 4.255125,
+      "candidateSd": 1.1666333,
+      "candidateOverControl": 1.08063469,
+      "welchCi95DifferenceMs": [
+        -0.51880052,
+        1.15381752
+      ],
+      "pairedCi95DifferenceMs": [
+        -0.55984158,
+        1.19485858
+      ]
+    }
+  },
+  "improved": false,
+  "regression": "No correctness regression observed; p99 point estimate rose 8.06%, but uncertainty is too wide to establish a statistical regression. p50 point estimate rose 0.25%; p95 fell 2.61%; all paired intervals cross zero.",
+  "throughput": "unknown",
+  "cpuPerValidatedResponse": "unknown",
+  "memory": "unknown",
+  "nodeRatio": "unknown; Node product comparison not run",
+  "evidence": "docs/plan/evidence/aarch64-frame-storage-admitted-fastpath-20261030T160",
+  "evidenceBytes": 83030749,
+  "evidenceHardCeilingBytes": 134217728,
+  "budgetNote": "Original 64 MiB cap was exceeded by the correctness checker; actual retained evidence and the separately bounded ABBA addition are recorded in acquisition.json. No evidence was deleted.",
+  "remaining": [
+    "No code change accepted from this candidate. Continue with another measured root cause.",
+    "GA1 producer artifacts and comparative Node performance acceptance remain separate outstanding evidence."
+  ],
+  "sourceRestoredToControl": true,
+  "candidateArtifactRetainedAt": "zig-out/targets/aarch64-macos.27.2...27.2-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0-storage-admitted-control-T160"
+}

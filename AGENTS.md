@@ -4,9 +4,15 @@ This file provides guidance to Codex (Codex.ai/code) when working with code in t
 
 ## Code navigation
 
-For cross-symbol relationships, prefer CodeGraph when `.codegraph/` exists.
-Read known files directly. If CodeGraph is unavailable or insufficient, use
-ordinary file reads and text search; do not create an index automatically.
+Use `rg` for text and symbol searches and `ast-grep` for structural searches.
+Read known files directly. Scope implementation searches to `src/`, `include/`,
+`engine/cpp/`, and `build/`; inspect tests separately when needed. Exclude
+`docs/plan/evidence/`, generated output, caches, and vendored sources unless
+explicitly relevant. Verify cross-symbol relationships in definitions and callers;
+these tools do not provide a complete call graph.
+
+Do not initialize CodeGraph or another persistent index automatically. The local
+CodeGraph index was retired on 2026-10-18 because of its storage cost.
 
 ## Task scope and completion
 
@@ -345,6 +351,42 @@ decisions before implementation.
 Fix defects in their owning design or implementation. Do not add compatibility
 shims, alternate selectors, benchmark-only paths, or workaround code to make a
 legacy design appear to satisfy the replacement contract.
+
+## Target architecture isolation
+
+x86 and ARM are independent instruction-set targets. Keep their toolchains,
+build and global caches, artifact roots, runtime environments, test results, and
+performance evidence isolated by target triple and OS/ABI. Never reuse one
+architecture's generated products or environment for the other, and never use
+one target's correctness or performance results to qualify another. Share a
+cache only among builds with the same complete target and configuration identity.
+Record the target identity in each acquisition plan and evidence report before
+building or measuring.
+
+## Build and experiment storage discipline
+
+Use the guarded build entrypoint and stable target/configuration-specific Zig
+cache roots for ordinary builds. The local cache lives below
+`.zig-cache/targets/`; the global cache lives below the user's Zig cache target
+namespace. Never share either cache across x86 and ARM or across incompatible
+target/configuration identities. Artifact roots remain below `zig-out/targets/`.
+Reuse each stable cache across matching builds; do not create a new cache for
+each verification run. Isolated experiment roots still require a test contract
+that needs cold state or concurrent isolation, with an explicit storage budget,
+owner, completion state, and retirement plan recorded before acquisition.
+
+Retain minimal reproducible inputs and exact producer identities. Reuse verified
+immutable snapshots through copy-on-write storage instead of copying the entire
+source tree and binaries for every command. Immutable source snapshots are
+experiment inputs, not rebuildable cache: keep them beside the owning evidence
+under `docs/plan/evidence/` (or its verified archive), never under `.zig-cache/`,
+the global Zig cache, or an artifact root that cache cleanup may remove. Record
+their manifest and hash in the acquisition plan. Keep reports and logs outside
+build caches. A free-space watermark is not a per-experiment storage quota.
+Record before/after sizes, stop an acquisition at its declared budget, archive
+and byte-verify required evidence, then release disposable generated products
+under the repository build lock. Do not delete active or unarchived experiments.
+Do not run a new full build merely to validate documentation or cache cleanup.
 
 ## Performance evidence lifecycle
 

@@ -1,0 +1,11 @@
+# Acquisition deadlines and explicit environments
+
+The drain checker completed all 18 runtime observations, then the acquisition owner interrupted final prerequisite authentication at its fixed 240-second whole-command deadline. Raw product observations and collector completion are different facts. The failed attempt remains failed and retained; do not rewrite its acceptance or retirement record.
+
+The shared `bounded_acquisition.run_owned` boundary requires an exact command, exact child environment, unique role namespace, evidence quota, and finite whole-acquisition deadline. Its Linux subreaper and pidfds retain the established process-identity and cleanup protocol. Runtime request, cancellation and shutdown deadlines remain the workload checker's responsibility. A larger collector deadline is never a relaxed runtime latency or cancellation acceptance threshold. Quota monitoring and a 32 MiB retirement reserve remain independent of the deadline.
+
+The drain retry retains the five successful cohorts and repeats only drain. Its 600-second collector budget covers acquisition plus full pre/post authentication. The earlier 240-second attempt remains diagnostic evidence. No product, verifier, Node dependency, workload, or application deadline changes are included.
+
+The same owner accepts an explicit environment without merging the caller's environment. Ordinary performance acquisition uses a public allowlist and an explicit `VJ_ENV_FILE` naming a pinned, regular zero-byte file. Workspace .env contents, inherited application overrides, native injection and diagnostic settings cannot silently alter measured applications. Record the exact public environment and its input bytes. Full correctness admission is mandatory before Node performance acquisition; a candidate correctness lease cannot admit performance.
+
+This is development infrastructure. It supports reproducible backend acceptance and gives agents one verifiable process/quota/deadline owner. It changes no runtime, GC, scheduler, host effect or value contract. The storage cost is a small shared helper and bounded per-acquisition records. Tests cover invalid contracts before launch, actual Linux clean retirement, environment non-inheritance and a timed-out child that cannot receive a success retirement record.

@@ -1,0 +1,93 @@
+{
+  "schema": "vj.ga-followup-exclusive-function-owner.v1",
+  "id": "T141",
+  "recordedAt": "2026-10-30",
+  "status": "passed-diagnostic-attribution",
+  "canonicalOverallProgressPercent": 83.06,
+  "denominator": "fixed-seven-workstream-GA-follow-up-rubric",
+  "target": "aarch64-macos.27.2...27.2-none",
+  "evidenceProducerSha256": "747c9c4e39c22eda6edaba4f91e132122ad49c61d4e9b27984a00607a5c8bb0d",
+  "currentWorkspaceProducerSha256": "f016b25f7c65094d4b4a9b8695aee068bded58797b06c85e8e5cf5f8288bc995",
+  "rootCause": "The prior per-function cpuNs charged a whole scheduler turn to the function active at turn admission. Calls and frame changes inside that turn therefore made an anonymous middleware closure look like the CPU owner even when work executed in child functions.",
+  "designReference": {
+    "principle": "Follow mature CPU profilers that report self/flat time separately from cumulative/total time.",
+    "v8": "https://github.com/v8/v8/blob/main/agents/skills/v8-profile/SKILL.md",
+    "chrome": "https://developer.chrome.com/docs/devtools/performance/reference/"
+  },
+  "designDecision": {
+    "schema": "vj-component-cost/v18",
+    "retainedField": "cpuNs remains the scheduler-turn cumulative owner signal for historical evidence",
+    "newField": "attributedExclusiveCpuNs sums only phase-scope elapsed time after subtracting nested scopes and assigns it to the innermost authenticated function owner",
+    "sampling": "sampled profiles publish attributedExclusiveCpuNs as null and functionExclusiveTimingMode as disabled-by-sampling",
+    "executionImpact": "diagnostic only; no tier, dispatch, fallback, deoptimization, GC, root, host-effect, cancellation, or shutdown decision reads the field"
+  },
+  "invariants": [
+    "nested timed scopes cannot double-count elapsed CPU because every parent subtracts child elapsed time",
+    "an explicit function identity overrides the inherited parent identity; an unlabelled child scope inherits its timed parent's authenticated identity",
+    "the sum of per-function attributed exclusive CPU cannot exceed the sum of measured exclusive phase CPU",
+    "sampled profiles never present sampled intervals as exact per-function CPU",
+    "v18 consumers retain v9, v15, v16, and v17 read compatibility without changing runtime compatibility"
+  ],
+  "verification": {
+    "buildCommand": "scripts/maintenance/vj_build.sh -Doptimize=ReleaseFast -- test-component-cost-profile test-component-product",
+    "buildResult": "passed",
+    "pythonCompile": "passed",
+    "promotionOracleTests": "11 passed",
+    "v18RetainedProfileValidation": "passed",
+    "independentReview": "approved after sampling native-child CPU was changed to null; no remaining critical, high, or medium blocker",
+    "sourceCorrectness": {
+      "expressValidatedResponses": 40,
+      "blogValidatedResponses": 98,
+      "inputStability": "verified",
+      "nodeComparison": "not run"
+    }
+  },
+  "steadyStateOwnerProfile": {
+    "workload": "ordinary source-lane VJ Blog /health, /api/posts, and /api/metadata cycle",
+    "warmupRequests": 2048,
+    "measuredRequests": 2048,
+    "concurrency": 16,
+    "validatedResponses": true,
+    "databaseUnchanged": true,
+    "cleanShutdown": true,
+    "functionExclusiveTotalNs": 1305208089,
+    "phaseExclusiveTotalNs": 1359766411,
+    "functionAttributionPercent": 95.98767,
+    "nativeCallPhaseNs": 925695577,
+    "nativeCallPhasePercent": 68.077544,
+    "owners": [
+      {"function": "publicPostListRoutes::handlePosts", "segments": 1366, "exclusiveCpuNs": 412583726, "exclusiveCpuNsPerSegment": 302037.867},
+      {"function": "publicHealthRoutes::healthResponse", "segments": 1367, "exclusiveCpuNs": 254432618, "exclusiveCpuNsPerSegment": 186124.812},
+      {"function": "httpPolicies::applyApiPolicies", "segments": 4097, "exclusiveCpuNs": 243236210, "exclusiveCpuNsPerSegment": 59369.346},
+      {"function": "publicFeedRoutes::handleMetadata", "segments": 1364, "exclusiveCpuNs": 96092920, "exclusiveCpuNsPerSegment": 70449.355},
+      {"function": "httpRouter::dispatch", "segments": 4097, "exclusiveCpuNs": 45082849, "exclusiveCpuNsPerSegment": 11003.868},
+      {"function": "httpPolicies request lambda", "segments": 4097, "cumulativeCpuNs": 402003827, "exclusiveCpuNs": 16551879, "exclusiveCpuNsPerSegment": 4040.0, "sourceOffset": 9785}
+    ],
+    "conclusion": "The anonymous policy closure is not the primary flat owner. Native child calls inside post construction, health response construction, and policy application are the confirmed next cost center."
+  },
+  "targetEvidenceCorrection": {
+    "fault": "The T145 benchmark report used a historical hard-coded target label even though its command and producer hash identify the current ARM64 artifact.",
+    "fix": "The benchmark now derives the target from the target-isolated artifact root and rejects an explicit VJ_TARGET_TRIPLE that disagrees.",
+    "verification": "T146 reports aarch64-macos.27.2...27.2-none from the same producer path.",
+    "performanceEffect": "none"
+  },
+  "performance": {
+    "before": "unknown",
+    "after": "unknown",
+    "nodeRatio": "unknown",
+    "confidenceInterval": "unknown",
+    "credit": false
+  },
+  "evidence": [
+    "docs/plan/evidence/aarch64-current-exclusive-function-timing-20261030T144",
+    "docs/plan/evidence/aarch64-steady-exclusive-owner-20261030T145",
+    "docs/plan/evidence/aarch64-benchmark-target-identity-20261030T146/run/report.json"
+  ],
+  "remainingGap": "Implement and match-test a general reduction in authenticated native child-call or response-construction cost; do not optimize the wrapper lambda or weaken policy validation.",
+  "overallProgress": {
+    "canonicalOverallProgressPercent": 83.06,
+    "denominator": "fixed-seven-workstream-GA-follow-up-rubric",
+    "changed": false,
+    "reason": "Owner attribution and target evidence integrity improved, but no bounded retained end-to-end performance gain closed a rubric item."
+  }
+}

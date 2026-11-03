@@ -1,0 +1,18 @@
+{
+  "schema": "vj.trace-coverage.v1",
+  "status": "observed-counts-root-cause-retracted",
+  "target": "aarch64-macos.27.0.1...27.0.1-none",
+  "producerSha256": "727a15fec724bbe90a684c05bb0ba65ff67692362627afd161523da602a296d5",
+  "evidence": "docs/plan/evidence/aarch64-native-call-phase-20261029T2",
+  "coverage": {
+    "source": {"express": [17, 850, 17], "blog/api": [4132, 34106, 4132], "blog/migration": [0, 0, 0], "blog/worker": [0, 0, 0]},
+    "program": {"express": [17, 850, 17], "blog/api": [4129, 34101, 4129], "blog/migration": [0, 0, 0], "blog/worker": [0, 0, 0]},
+    "aot": {"express": [17, 850, 17], "blog/api": [2198, 31285, 2198], "blog/migration": [0, 0, 0], "blog/worker": [0, 0, 0]}
+  },
+  "tupleDefinition": ["traceAttempts", "traceCompletedInstructions", "traceExits"],
+  "finding": "Trace specialization is active for Express and Blog API, with attempts equal to exits in this diagnostic. Migration and worker have no trace attempts in this acquisition. The previous causal claim about absent safe synchronous regions is retracted: ComponentTracePlan permits safe regions inside async functions and does not require a synchronous backedge. The worker observation lasted 20.2 seconds at a 1000 ms polling interval, below the 64-backedge threshold; a longer ordinary acquisition is required.",
+  "designDecision": "Keep trace boundaries at checked host-effect and cancellation points. Do not fuse across await/database/scheduler effects; add coverage only for separately proven pure synchronous regions.",
+  "nodeComparison": "not-run",
+  "performanceCredit": "none",
+  "remaining": "Verify ordinary worker threshold crossing before changing trace admission; separately attribute migration feedback and region eligibility."
+}

@@ -1,0 +1,47 @@
+{
+  "schema": "vj.ga-followup-source-cold-optimization.v1",
+  "id": "T105",
+  "recordedAt": "2026-11-02",
+  "status": "passed-correctness-no-performance-credit",
+  "canonicalOverallProgressPercent": 83.06,
+  "denominator": "fixed-seven-workstream-GA-follow-up-rubric",
+  "producer": {
+    "target": "aarch64-macos.27.2...27.2-none",
+    "sha256": "63dc18d6efff21e7745d111e2024be31da44f90d7e5df35c7dc290da9610faf3"
+  },
+  "change": {
+    "file": "src/module/module_semantic_pack.cpp",
+    "design": "reuse a generation-marked type-root scratch table across module records instead of allocating and clearing vector<bool> per record",
+    "invariants": [
+      "authenticated bytes and bounds checks unchanged",
+      "per-module type-root de-duplication unchanged",
+      "selection, hydration, publication, fallback, and invalidation boundaries unchanged"
+    ]
+  },
+  "correctness": {
+    "command": "check_vj_service_correctness.py --lanes source program aot --diagnostic-tiers --coordinated-tiers --no-gc-stress",
+    "result": "passed-scoped",
+    "expressValidatedResponsesPerLane": 8,
+    "blogValidatedResponsesPerLane": 98,
+    "evidence": "docs/plan/evidence/aarch64-owner-copy-mark-free-root-reuse-correctness-20261102T106"
+  },
+  "sourceCold": {
+    "rounds": 3,
+    "startupEndMeanMs": 35.2383333,
+    "startupEndMedianMs": 35.213,
+    "startupEndP95Ms": 35.554,
+    "elapsedMeanMs": 40.6748333,
+    "semanticPackIndexMeanMs": 2.218,
+    "evidence": "docs/plan/evidence/aarch64-owner-copy-mark-free-source-cold-root-reuse-20261102T107"
+  },
+  "comparison": {
+    "matchedBefore": "T092 trace cohort is a different producer and not a causal A/B baseline",
+    "nodeRatio": "unknown",
+    "performanceCredit": false
+  },
+  "remaining": [
+    "retain a same-producer before binary for causal A/B",
+    "isolate remaining source-cold startup wall time",
+    "run ARM64 Node comparison only after the matched VJ optimization gate"
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "schema": "vj.tier-statistics-consistency.v1",
+  "status": "passed-scoped",
+  "target": "aarch64-macos.27.0.1...27.0.1-none",
+  "platform": "macOS-arm64",
+  "gitRevision": "68b6fa2d2b525f041d3ad8168b4b6b6f722b7f34",
+  "producerSha256": "727a15fec724bbe90a684c05bb0ba65ff67692362627afd161523da602a296d5",
+  "testCommand": "scripts/maintenance/vj_build.sh test-component-product",
+  "testResult": "passed",
+  "invariants": [
+    "trace attempts are entry events and are never synthesized from instructions or exits",
+    "trace completed instructions are charged separately from attempts",
+    "trace exits retain explicit exit reasons and cannot repair a missing attempt",
+    "orphan exits and orphan completions are reported as malformed producer signals",
+    "process aggregates are reconciled from per-function attribution when available",
+    "rooted tier attempts/instructions remain separate from borrowed diagnostic views",
+    "deoptimization remains distinct from ordinary handoff and eligibility rejection"
+  ],
+  "evidence": "engine/cpp/tests/component_cost_profile_test.cpp and component_product_session_test.cpp",
+  "nodeComparison": "not-run",
+  "remaining": "Re-run the corrected schema on the designated GA Linux producer before publishing cross-runtime tier ratios."
+}

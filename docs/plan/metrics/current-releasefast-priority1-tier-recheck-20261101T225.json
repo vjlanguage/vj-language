@@ -1,0 +1,61 @@
+{
+  "schema": "vj.priority1-tier-recheck.v1",
+  "recordedAt": "2026-11-01T22:25:00+08:00",
+  "status": "passed-scoped-current-producer",
+  "target": "aarch64-macos.27.0.1...15.6-none",
+  "producerSha256": "93ee3fd7cff13755e5d8b1a4f2853191a0ed81d1fbd76bb8dd50cf6efdbac53b",
+  "workload": "Express-shaped and VJ Blog source/program/AOT service correctness lanes",
+  "validation": {
+    "expressResponsesPerLane": 40,
+    "blogResponsesPerLane": 98,
+    "lanes": ["source", "program", "aot"],
+    "status": "passed",
+    "inputStability": "verified",
+    "nodeComparison": "not run"
+  },
+  "directTierInstructions": {
+    "source": {
+      "typedSlot": 592,
+      "baseline": 137018,
+      "jit": 93426,
+      "optimized": 23914,
+      "trace": 33425,
+      "typedSlotSharePercent": 0.2053,
+      "traceAttempts": 3961,
+      "traceExits": 3961
+    },
+    "program": {
+      "typedSlot": 695,
+      "baseline": 136872,
+      "jit": 93407,
+      "optimized": 23952,
+      "trace": 33418,
+      "typedSlotSharePercent": 0.2410,
+      "traceAttempts": 3961,
+      "traceExits": 3961
+    },
+    "aot": {
+      "typedSlot": 52,
+      "baseline": 0,
+      "jit": 45873,
+      "optimized": 189163,
+      "trace": 30896,
+      "typedSlotSharePercent": 0.0196,
+      "traceAttempts": 1920,
+      "traceExits": 1920
+    }
+  },
+  "rootCause": "Current ordinary service lanes already execute source/program optimized tier and have negligible typed-slot share; remaining baseline work is not evidence of a missing scalar eligibility case.",
+  "decision": "Do not widen native baseline from aggregate counts. Preserve checked fallback, root management, host-effect and cancellation boundaries. Source/program promotion is observed under the same coordinated runtime.",
+  "invariants": [
+    "one checked program and value/root model",
+    "promotion remains feedback-driven and asynchronous",
+    "trace exits equal trace attempts in every lane",
+    "completed instructions equal admitted instructions",
+    "no direct or indirect fallback was recorded"
+  ],
+  "evidence": "docs/plan/evidence/aarch64-current-releasefast-priority1-tier-recheck-20261101T225/",
+  "nodeRatio": "unknown",
+  "performanceCredit": "none; correctness/tier recheck only",
+  "remainingGap": "A matched before/after producer cohort is still required for causal performance credit; x86 remains correctness-only."
+}

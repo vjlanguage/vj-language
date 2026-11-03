@@ -1,0 +1,505 @@
+{
+  "schema": "vj.bounded-acquisition.v1",
+  "status": "passed-scoped",
+  "owner": "ARM64 VJBlog Markdown string length cache candidate profile",
+  "acquisitionRole": "candidate diagnostic control pair",
+  "target": "aarch64-macos.15.6...15.6-none",
+  "producer": {
+    "path": "zig-out/targets/aarch64-macos.15.6...15.6-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+    "sha256": "d6a27afb875a986fc342fbe5ca62a9e8d699da41e687bc93f316c2b6d46edfef",
+    "version": "v1.0.0-beta.1"
+  },
+  "source": {
+    "path": "vjblog/src/services/replacementMarkdown.vj",
+    "sha256": "fe92e7025e1b1a19de6ceb55a6f86601171b13ff34281ef440c973fa6c70b87b"
+  },
+  "controlEvidence": "docs/plan/evidence/aarch64-current-markdown-length-cache-ab-control-20261030T171/source",
+  "workload": "Source lane only; VJ-only Express and Blog service correctness with diagnostic function timing; same producer/workload as control, differing only in replacementMarkdown.vj.",
+  "command": [
+    "python3",
+    "scripts/checks/product/check_vj_service_correctness.py",
+    "<same d6 producer>",
+    "--evidence",
+    "docs/plan/evidence/aarch64-current-markdown-length-cache-ab-candidate-20261030T172",
+    "--lanes",
+    "source",
+    "--diagnostic-tiers",
+    "--function-timing"
+  ],
+  "storageBudgetBytes": 54525952,
+  "nodeComparisons": "not run",
+  "performanceAcceptance": "not claimed; diagnostic instrumentation only",
+  "invariants": [
+    "No Node execution or ratio.",
+    "Retain checked fallback and all host-effect, cancellation, and lifecycle behavior.",
+    "Only length locals are cached; source strings remain immutable.",
+    "If evidence exceeds 52 MiB, stop and do not start another acquisition."
+  ],
+  "retirementPlan": "Preserve authenticated correctness/profile evidence; release only rebuildable outputs after integrity verification.",
+  "completion": "candidate source-lane correctness and one-round diagnostic function timing completed",
+  "evidenceBytes": 42907593,
+  "storageBudgetExceeded": false,
+  "storageBudgetOverageBytes": 0,
+  "correctnessResult": {
+    "lanes": {
+      "source": {
+        "expressValidatedResponses": 40,
+        "blogValidatedResponses": 98,
+        "status": "passed"
+      }
+    },
+    "inputStability": "verified",
+    "metrics": "unknown",
+    "nodeRatios": "unknown",
+    "nodeComparisons": "not run",
+    "fullReplacementGate": false
+  },
+  "profileComparison": {
+    "control": "docs/plan/evidence/aarch64-current-markdown-length-cache-ab-control-20261030T171/source/blog/api/cost.json",
+    "candidate": "docs/plan/evidence/aarch64-current-markdown-length-cache-ab-candidate-20261030T172/source/blog/api/cost.json",
+    "functions": {
+      "replacementMarkdown::attributeValue": {
+        "control": {
+          "attributedExclusiveCpuNs": 0,
+          "borrowedTierInstructions": [
+            0,
+            0,
+            0
+          ],
+          "scopes": 0
+        },
+        "candidate": {
+          "attributedExclusiveCpuNs": 0,
+          "borrowedTierInstructions": [
+            0,
+            0,
+            0
+          ],
+          "scopes": 0
+        },
+        "cpuDeltaPercent": null,
+        "borrowedInstructionDelta": 0
+      },
+      "replacementMarkdown::collapseTagWhitespace": {
+        "control": {
+          "attributedExclusiveCpuNs": 10000,
+          "borrowedTierInstructions": [
+            644,
+            0,
+            0
+          ],
+          "scopes": 35
+        },
+        "candidate": {
+          "attributedExclusiveCpuNs": 10375,
+          "borrowedTierInstructions": [
+            609,
+            0,
+            0
+          ],
+          "scopes": 35
+        },
+        "cpuDeltaPercent": 3.75,
+        "borrowedInstructionDelta": -35
+      },
+      "replacementMarkdown::countSubstring": {
+        "control": {
+          "attributedExclusiveCpuNs": 3084,
+          "borrowedTierInstructions": [
+            158,
+            0,
+            0
+          ],
+          "scopes": 4
+        },
+        "candidate": {
+          "attributedExclusiveCpuNs": 4250,
+          "borrowedTierInstructions": [
+            148,
+            0,
+            0
+          ],
+          "scopes": 4
+        },
+        "cpuDeltaPercent": 37.80804150453956,
+        "borrowedInstructionDelta": -10
+      },
+      "replacementMarkdown::escapeHtml": {
+        "control": {
+          "attributedExclusiveCpuNs": 0,
+          "borrowedTierInstructions": [
+            0,
+            0,
+            0
+          ],
+          "scopes": 0
+        },
+        "candidate": {
+          "attributedExclusiveCpuNs": 0,
+          "borrowedTierInstructions": [
+            0,
+            0,
+            0
+          ],
+          "scopes": 0
+        },
+        "cpuDeltaPercent": null,
+        "borrowedInstructionDelta": 0
+      },
+      "replacementMarkdown::isQuoteLine": {
+        "control": {
+          "attributedExclusiveCpuNs": 0,
+          "borrowedTierInstructions": [
+            0,
+            0,
+            0
+          ],
+          "scopes": 0
+        },
+        "candidate": {
+          "attributedExclusiveCpuNs": 0,
+          "borrowedTierInstructions": [
+            0,
+            0,
+            0
+          ],
+          "scopes": 0
+        },
+        "cpuDeltaPercent": null,
+        "borrowedInstructionDelta": 0
+      },
+      "replacementMarkdown::mediaKind": {
+        "control": {
+          "attributedExclusiveCpuNs": 0,
+          "borrowedTierInstructions": [
+            0,
+            0,
+            0
+          ],
+          "scopes": 0
+        },
+        "candidate": {
+          "attributedExclusiveCpuNs": 0,
+          "borrowedTierInstructions": [
+            0,
+            0,
+            0
+          ],
+          "scopes": 0
+        },
+        "cpuDeltaPercent": null,
+        "borrowedInstructionDelta": 0
+      },
+      "replacementMarkdown::normalizeSource": {
+        "control": {
+          "attributedExclusiveCpuNs": 7333,
+          "borrowedTierInstructions": [
+            273,
+            0,
+            0
+          ],
+          "scopes": 28
+        },
+        "candidate": {
+          "attributedExclusiveCpuNs": 7831,
+          "borrowedTierInstructions": [
+            273,
+            0,
+            0
+          ],
+          "scopes": 28
+        },
+        "cpuDeltaPercent": 6.791217782626483,
+        "borrowedInstructionDelta": 0
+      },
+      "replacementMarkdown::normalizeTaskLists": {
+        "control": {
+          "attributedExclusiveCpuNs": 5666,
+          "borrowedTierInstructions": [
+            140,
+            0,
+            0
+          ],
+          "scopes": 14
+        },
+        "candidate": {
+          "attributedExclusiveCpuNs": 3585,
+          "borrowedTierInstructions": [
+            140,
+            0,
+            0
+          ],
+          "scopes": 14
+        },
+        "cpuDeltaPercent": -36.72785033533357,
+        "borrowedInstructionDelta": 0
+      },
+      "replacementMarkdown::prepareBlockquoteBreaks": {
+        "control": {
+          "attributedExclusiveCpuNs": 2001,
+          "borrowedTierInstructions": [
+            70,
+            0,
+            0
+          ],
+          "scopes": 7
+        },
+        "candidate": {
+          "attributedExclusiveCpuNs": 1834,
+          "borrowedTierInstructions": [
+            70,
+            0,
+            0
+          ],
+          "scopes": 7
+        },
+        "cpuDeltaPercent": -8.345827086456772,
+        "borrowedInstructionDelta": 0
+      },
+      "replacementMarkdown::renderBodyHtml": {
+        "control": {
+          "attributedExclusiveCpuNs": 82086,
+          "borrowedTierInstructions": [
+            14385,
+            0,
+            0
+          ],
+          "scopes": 49
+        },
+        "candidate": {
+          "attributedExclusiveCpuNs": 89294,
+          "borrowedTierInstructions": [
+            13674,
+            0,
+            0
+          ],
+          "scopes": 49
+        },
+        "cpuDeltaPercent": 8.781034524766708,
+        "borrowedInstructionDelta": -711
+      },
+      "replacementMarkdown::replaceFlatParagraphBreaks": {
+        "control": {
+          "attributedExclusiveCpuNs": 10291,
+          "borrowedTierInstructions": [
+            162,
+            0,
+            0
+          ],
+          "scopes": 10
+        },
+        "candidate": {
+          "attributedExclusiveCpuNs": 12417,
+          "borrowedTierInstructions": [
+            150,
+            0,
+            0
+          ],
+          "scopes": 10
+        },
+        "cpuDeltaPercent": 20.658828102225247,
+        "borrowedInstructionDelta": -12
+      },
+      "replacementMarkdown::replaceParagraphBreaks": {
+        "control": {
+          "attributedExclusiveCpuNs": 41039,
+          "borrowedTierInstructions": [
+            5754,
+            0,
+            0
+          ],
+          "scopes": 186
+        },
+        "candidate": {
+          "attributedExclusiveCpuNs": 41042,
+          "borrowedTierInstructions": [
+            5306,
+            0,
+            0
+          ],
+          "scopes": 186
+        },
+        "cpuDeltaPercent": 0.007310119642291479,
+        "borrowedInstructionDelta": -448
+      },
+      "replacementMarkdown::rewriteAnchors": {
+        "control": {
+          "attributedExclusiveCpuNs": 2167,
+          "borrowedTierInstructions": [
+            70,
+            0,
+            0
+          ],
+          "scopes": 7
+        },
+        "candidate": {
+          "attributedExclusiveCpuNs": 2418,
+          "borrowedTierInstructions": [
+            70,
+            0,
+            0
+          ],
+          "scopes": 7
+        },
+        "cpuDeltaPercent": 11.582833410244577,
+        "borrowedInstructionDelta": 0
+      },
+      "replacementMarkdown::rewriteHeadings": {
+        "control": {
+          "attributedExclusiveCpuNs": 30126,
+          "borrowedTierInstructions": [
+            6118,
+            0,
+            0
+          ],
+          "scopes": 127
+        },
+        "candidate": {
+          "attributedExclusiveCpuNs": 31584,
+          "borrowedTierInstructions": [
+            5890,
+            0,
+            0
+          ],
+          "scopes": 127
+        },
+        "cpuDeltaPercent": 4.83967337183828,
+        "borrowedInstructionDelta": -228
+      },
+      "replacementMarkdown::rewriteImages": {
+        "control": {
+          "attributedExclusiveCpuNs": 2084,
+          "borrowedTierInstructions": [
+            70,
+            0,
+            0
+          ],
+          "scopes": 7
+        },
+        "candidate": {
+          "attributedExclusiveCpuNs": 1793,
+          "borrowedTierInstructions": [
+            70,
+            0,
+            0
+          ],
+          "scopes": 7
+        },
+        "cpuDeltaPercent": -13.963531669865644,
+        "borrowedInstructionDelta": 0
+      },
+      "replacementMarkdown::scanTag": {
+        "control": {
+          "attributedExclusiveCpuNs": 28532,
+          "borrowedTierInstructions": [
+            1804,
+            1548,
+            1292
+          ],
+          "scopes": 162
+        },
+        "candidate": {
+          "attributedExclusiveCpuNs": 28596,
+          "borrowedTierInstructions": [
+            1622,
+            1392,
+            1162
+          ],
+          "scopes": 162
+        },
+        "cpuDeltaPercent": 0.22430954717510165,
+        "borrowedInstructionDelta": -468
+      },
+      "replacementMarkdown::slugifyHeading": {
+        "control": {
+          "attributedExclusiveCpuNs": 65535,
+          "borrowedTierInstructions": [
+            1302,
+            771,
+            771
+          ],
+          "scopes": 362
+        },
+        "candidate": {
+          "attributedExclusiveCpuNs": 68493,
+          "borrowedTierInstructions": [
+            1302,
+            771,
+            771
+          ],
+          "scopes": 362
+        },
+        "cpuDeltaPercent": 4.5136186770428015,
+        "borrowedInstructionDelta": 0
+      },
+      "replacementMarkdown::trimTrailingNewlines": {
+        "control": {
+          "attributedExclusiveCpuNs": 9540,
+          "borrowedTierInstructions": [
+            616,
+            0,
+            0
+          ],
+          "scopes": 42
+        },
+        "candidate": {
+          "attributedExclusiveCpuNs": 8208,
+          "borrowedTierInstructions": [
+            616,
+            0,
+            0
+          ],
+          "scopes": 42
+        },
+        "cpuDeltaPercent": -13.962264150943396,
+        "borrowedInstructionDelta": 0
+      },
+      "string::len": {
+        "control": {
+          "attributedExclusiveCpuNs": 0,
+          "borrowedTierInstructions": [
+            2755,
+            0,
+            0
+          ],
+          "scopes": 0
+        },
+        "candidate": {
+          "attributedExclusiveCpuNs": 0,
+          "borrowedTierInstructions": [
+            2190,
+            0,
+            0
+          ],
+          "scopes": 0
+        },
+        "cpuDeltaPercent": null,
+        "borrowedInstructionDelta": -565
+      },
+      "string::substring": {
+        "control": {
+          "attributedExclusiveCpuNs": 0,
+          "borrowedTierInstructions": [
+            3771,
+            0,
+            0
+          ],
+          "scopes": 0
+        },
+        "candidate": {
+          "attributedExclusiveCpuNs": 0,
+          "borrowedTierInstructions": [
+            3771,
+            0,
+            0
+          ],
+          "scopes": 0
+        },
+        "cpuDeltaPercent": null,
+        "borrowedInstructionDelta": 0
+      }
+    },
+    "interpretation": "One diagnostic pass only; functions are separately timing-instrumented, single-run values have no uncertainty interval and are not product performance acceptance. Do not claim overall improvement from these values."
+  },
+  "performanceConclusion": "inconclusive; no performance credit; needs matched non-diagnostic multi-round acquisition before deciding retention."
+}

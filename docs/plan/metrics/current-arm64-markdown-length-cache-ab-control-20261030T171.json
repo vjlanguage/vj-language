@@ -1,0 +1,76 @@
+{
+  "schema": "vj.bounded-acquisition.v1",
+  "status": "passed-scoped",
+  "owner": "ARM64 VJBlog Markdown scan optimization A/B",
+  "acquisitionRole": "control",
+  "target": "aarch64-macos.15.6...15.6-none",
+  "producer": {
+    "path": "zig-out/targets/aarch64-macos.15.6...15.6-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+    "sha256": "d6a27afb875a986fc342fbe5ca62a9e8d699da41e687bc93f316c2b6d46edfef",
+    "version": "v1.0.0-beta.1"
+  },
+  "sourceOverride": {
+    "path": "vjblog/src/services/replacementMarkdown.vj",
+    "sha256": "cb1970c3d355ba7bedacd57142a97391a40fb14c455e7e33f54675f7bf2e26ff",
+    "source": "docs/plan/evidence/aarch64-current-handler-exclusive-profile-20261030T161/inputs.tar.gz"
+  },
+  "candidateSourceSha256": "fe92e7025e1b1a19de6ceb55a6f86601171b13ff34281ef440c973fa6c70b87b",
+  "baselineProfile": "docs/plan/evidence/aarch64-current-handler-exclusive-profile-20261030T161",
+  "workload": "VJ-only ordinary Blog API and Express; source/program/AOT; 40 Express + 98 Blog validated responses per lane; diagnostic function timing excluded from performance acceptance.",
+  "command": [
+    "python3",
+    "scripts/checks/product/check_vj_service_correctness.py",
+    "<same d6 producer>",
+    "--evidence",
+    "docs/plan/evidence/aarch64-current-markdown-length-cache-ab-control-20261030T171",
+    "--lanes",
+    "source",
+    "program",
+    "aot",
+    "--diagnostic-tiers",
+    "--function-timing"
+  ],
+  "nodeComparisons": "not run",
+  "storageBudgetBytes": 67108864,
+  "completion": "completed; correctness/profile acquisition passed, storage budget exceeded",
+  "invariants": [
+    "Restore the candidate source in a finally block even if acquisition fails.",
+    "This control differs from candidate only in replacementMarkdown.vj; same producer and test command.",
+    "No Node comparison; no performance credit without matched non-diagnostic rounds."
+  ],
+  "retirementPlan": "Keep authenticated compact profile and source hash; archive/byte-verify before releasing generated artifacts under build lock.",
+  "evidenceBytes": 79334811,
+  "storageBudgetExceeded": true,
+  "storageBudgetOverageBytes": 12225947,
+  "correctnessResult": {
+    "lanes": {
+      "source": {
+        "status": "passed",
+        "expressValidatedResponses": 40,
+        "blogValidatedResponses": 98
+      },
+      "program": {
+        "status": "passed",
+        "expressValidatedResponses": 40,
+        "blogValidatedResponses": 98
+      },
+      "aot": {
+        "status": "passed",
+        "expressValidatedResponses": 40,
+        "blogValidatedResponses": 98
+      }
+    },
+    "inputStability": "verified",
+    "functionTiming": true,
+    "metrics": "unknown",
+    "nodeRatios": "unknown",
+    "nodeComparisons": "not run",
+    "fullReplacementGate": false,
+    "performanceCredit": "none; diagnostic timing is not an equivalent multi-round performance result"
+  },
+  "storageRootCause": {
+    "confirmed": true,
+    "details": "The 64 MiB limit was recorded in the plan but not enforced by the acquisition command. Captured artifacts total 79,334,811 bytes; inputs.tar.gz is 39,661,917 bytes and generated lane packages total 32,263,911 bytes.",
+    "action": "Do not repeat this acquisition shape. Preflight expected outputs and enforce a byte ceiling before the next candidate run; reuse an authenticated input capsule and retain package hashes rather than duplicate generated packages where the checker contract permits."
+  }
+}

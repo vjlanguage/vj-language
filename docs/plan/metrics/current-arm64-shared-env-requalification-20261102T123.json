@@ -1,0 +1,24 @@
+{
+  "schema": "vj.shared-env-current-producer.v1",
+  "id": "T123",
+  "status": "passed-scoped",
+  "recordedAt": "2026-11-02",
+  "overallProgress": 83.06,
+  "denominator": "fixed-seven-workstream-GA-follow-up-rubric",
+  "producer": {
+    "target": "aarch64-macos.27.2...27.2-none",
+    "sha256": "0eaed8b0fba05c8f1df87e664b4fc9db68757ce83f3b1d3f75044f3b6f485043"
+  },
+  "command": "python3 scripts/checks/product/check_shared_env_file.py zig-out/targets/aarch64-macos.27.2...27.2-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+  "coverage": ["Python", "Node.js", "C++/VJ source", "checked program", "AOT", "Express-shaped HTTP", "VJ Blog worker"],
+  "contract": {
+    "precedence": "explicit process environment, including empty values, overrides .env defaults",
+    "syntax": ["quotes", "empty values", "comments", "escapes", "unicode", "duplicate last assignment", "literal interpolation"],
+    "failureDiagnostics": "malformed and missing env files rejected consistently",
+    "secrets": "not emitted to output, evidence or release artifact"
+  },
+  "nodeComparison": "not run",
+  "performanceCredit": "none",
+  "result": "shared env: Python, Node, C++/VJ source and artifact values, overrides and failure boundaries PASS",
+  "evidence": "scripts/checks/product/check_shared_env_file.py output"
+}

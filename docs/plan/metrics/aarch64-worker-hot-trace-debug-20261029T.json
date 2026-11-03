@@ -1,0 +1,23 @@
+{
+  "schema": "vj.worker-hot-trace-acceptance.v1",
+  "status": "passed-scoped-current-debug-producer",
+  "target": "aarch64-macos.27.0.1...27.0.1-none",
+  "producerSha256": "1d10eafcbfd0fb4b8d6c02f755b3697b10a6b1f44d1c54d66651cc33777b8776",
+  "workload": "vjblog worker hot trace cancellation",
+  "lanes": {
+    "source": {"status": "passed", "exit": 0, "forced": false, "traceAttempts": 8, "completedInstructions": 4, "traceExits": 8, "traceSha256": "4ac14eda2a5c8e40be3605079d1d2e7ad8b645387fc31e0307a7b353231fc96e", "costSha256": "ac268c153e07da9a03f1cce59c0dcc62edeae24b8e01a7173fe69470880d527d", "databaseSha256": "99bf31bd2c6ecc65bc197bb01e94bed7eca4a9e41ff5052d9f20c357389542fe"},
+    "program": {"status": "passed", "exit": 0, "forced": false, "traceAttempts": 8, "completedInstructions": 4, "traceExits": 8, "traceSha256": "25a4437c23424507d69a363bb4606a41d81e86f9d5e0a62943baaf2a6c15f903", "costSha256": "bb99a81bc3be81c48a2570fa7db421341cb317b96ae979f496d6d0c7b305d814", "databaseSha256": "e1617d0a45bdb237f95ba06e03e04c8136bf801c5a5318378403da4877fe2f58"},
+    "aot": {"status": "passed", "exit": 0, "forced": false, "traceAttempts": 8, "completedInstructions": 4, "traceExits": 8, "traceSha256": "5511f4f6ec83500b3cee4ae97d26dc9802edcb2d0cf10ecaaca6467a404650ec", "costSha256": "5574965a5fd8165c5f68ac7af3f25209ada29642fa6ef35f596d927dc429ca82", "databaseSha256": "d0c4d98b21ba25f944606884805f087d50adf4c502082c45a1a7a7828f476425"}
+  },
+  "invariants": [
+    "trace publication precedes observed execution",
+    "trace attempts equal exits in every lane",
+    "all lanes exit cleanly without forced termination",
+    "checked fallback and cancellation contract remain enabled"
+  ],
+  "command": "python3 scripts/checks/product/check_vjblog_hot_trace_cancellation.py <debug-artifact>/bin/vj --evidence <evidence> --post-publication-ms 2000 --lanes source program aot",
+  "evidence": "docs/plan/evidence/aarch64-macos-worker-hot-trace-debug-20261029T",
+  "nodeComparison": "not run",
+  "performance": "not run",
+  "remaining": "Migration-specific trace coverage and multi-round performance benefit remain unmeasured."
+}

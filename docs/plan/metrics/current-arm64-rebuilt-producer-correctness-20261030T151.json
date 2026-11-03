@@ -1,0 +1,107 @@
+{
+  "schema": "vj.bounded-acquisition.v1",
+  "status": "passed-scoped-correctness-requalified",
+  "owner": "Canonical ARM64 ReleaseFast rebuilt producer semantic requalification",
+  "target": "aarch64-macos.27.0.1...15.6-none",
+  "producer": {
+    "path": "zig-out/targets/aarch64-macos.27.0.1...15.6-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+    "sha256": "99bc6a6ff59f221d768d1330ae310db247400171965194cafe7c74080448f634",
+    "configuration": "ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0",
+    "sourceRevision": "68b6fa2d2b525f041d3ad8168b4b6b6f722b7f34"
+  },
+  "workload": "Express-shaped HTTP plus VJ Blog migration/API/worker source/program/AOT; 40 Express + 98 Blog validated responses per lane; diagnostic tier/function timing only.",
+  "command": [
+    "python3",
+    "scripts/checks/product/check_vj_service_correctness.py",
+    "zig-out/targets/aarch64-macos.27.0.1...15.6-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+    "--evidence",
+    "docs/plan/evidence/aarch64-current-rebuilt-producer-correctness-20261030T151",
+    "--lanes",
+    "source",
+    "program",
+    "aot",
+    "--diagnostic-tiers",
+    "--function-timing"
+  ],
+  "storageBudgetBytes": 100663296,
+  "storageBudgetEnforcement": "external monitor terminates process group above 96 MiB",
+  "nodeComparisons": "not run",
+  "canonicalProgressPercent": 83.06,
+  "invariants": [
+    "ARM64 target only; no x86 artifacts or environment.",
+    "Rebuild uses target/configuration-specific guarded cache.",
+    "Run all product lanes with checked fallback and existing host/lifecycle contract.",
+    "No Node execution until replacement correctness gate passes."
+  ],
+  "completion": "same-target ReleaseFast producer rebuilt with the existing checked-call-root source fix; source/program/AOT service correctness passed",
+  "evidenceBytes": 79349039,
+  "storageBudgetExceeded": false,
+  "storageBudgetOverageBytes": 0,
+  "correctness": {
+    "lanes": {
+      "source": {
+        "expressValidatedResponses": 40,
+        "blogValidatedResponses": 98,
+        "status": "passed"
+      },
+      "program": {
+        "expressValidatedResponses": 40,
+        "blogValidatedResponses": 98,
+        "status": "passed"
+      },
+      "aot": {
+        "expressValidatedResponses": 40,
+        "blogValidatedResponses": 98,
+        "status": "passed"
+      }
+    },
+    "inputStability": "verified",
+    "nodeComparisons": "not run",
+    "nodeRatios": "unknown",
+    "fullReplacementGate": false,
+    "remaining": [
+      "complete workload/error/input equivalence",
+      "active-query cancellation and shutdown races",
+      "full five-tier workload coverage and invalidation",
+      "quantitative acceptance"
+    ]
+  },
+  "typedSlotTierObservation": {
+    "source": {
+      "instructions": {
+        "typedSlot": 137,
+        "baseline": 129397,
+        "jit": 92657,
+        "optimized": 20234,
+        "trace": 33263
+      },
+      "typedSlotPercent": 0.04969385682365573,
+      "typedSlotDenominator": 275688
+    },
+    "program": {
+      "instructions": {
+        "typedSlot": 209,
+        "baseline": 129311,
+        "jit": 92657,
+        "optimized": 20234,
+        "trace": 33264
+      },
+      "typedSlotPercent": 0.07581391130860615,
+      "typedSlotDenominator": 275675
+    },
+    "aot": {
+      "instructions": {
+        "typedSlot": 49,
+        "baseline": 47470,
+        "jit": 0,
+        "optimized": 176402,
+        "trace": 30639
+      },
+      "typedSlotPercent": 0.01924890006285355,
+      "typedSlotDenominator": 254560
+    }
+  },
+  "confirmedRootCause": "The previous fd3 producer predated the checked CFG direct/indirect call result-type-root fix. Blog /health reached a call-produced HANDLE with no canonical frame root and failed before returning 200. Rebuilding the exact target/configuration with current checked source resolves source/program/AOT readiness.",
+  "nextPriority": "Use current producer evidence for p95 and call-boundary attribution; do not widen native eligibility based on historical 89.1% x86 emulated data.",
+  "overallProgressPercent": 83.06
+}

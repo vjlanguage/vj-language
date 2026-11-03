@@ -1,0 +1,79 @@
+{
+  "schema": "vj.arm64.http-span-correlated-p95.v1",
+  "id": "HTTP-SPAN-CORRELATION-20261030-01",
+  "recordedAt": "2026-10-30T13:35:44.595Z",
+  "status": "passed-scoped-diagnostic-root-unresolved",
+  "canonicalOverallProgressPercent": 83.06,
+  "denominator": "fixed-seven-workstream-GA-follow-up-rubric",
+  "producer": {
+    "target": "aarch64-macos.27.0.1...15.6-none",
+    "sha256": "a66edcf3e82e93da37cc10c0ca0b34a51a868dcf3dec34ac904b4bae15871660",
+    "configuration": "ReleaseFast LLVM static"
+  },
+  "sourceRevision": {
+    "gitHead": "68b6fa2d2b525f041d3ad8168b4b6b6f722b7f34",
+    "vjBlogVjSourceCount": 80,
+    "vjBlogVjSourceTreeSha256": "56057ba9294e0c169692d985a21b954a70b681a689d66446c658d581a8b62dfa",
+    "worktree": "dirty; runtime source and package inputs retained by producer/evidence identities"
+  },
+  "workload": {
+    "package": "VJ Blog public-read",
+    "lane": "ordinary source vj run",
+    "paths": ["/health", "/api/posts", "/api/metadata"],
+    "fixtureSha256": "d063ca731af03bd68e40f32944ef8e26fe69d9d61b3d9fad14654fcf051996af",
+    "rounds": 10,
+    "validatedRequestsPerRound": 4096,
+    "validatedWarmupsPerRound": 4096,
+    "concurrency": 16,
+    "serverTransportWindowRequests": 4096,
+    "responseValidation": "all status, body and required headers",
+    "databaseEffects": "unchanged in every round",
+    "shutdown": "clean in every round"
+  },
+  "measurement": {
+    "command": "node scripts/benchmarks/bench_vjblog_vj_only_steady_state.mjs --binary <pinned-a66> --seed <fixed-fixture> --output docs/plan/evidence/aarch64-current-http-span-correlated-p95-20261030T171 --rounds 10 --requests 4096 --warmup 4096 --concurrency 16 --port-base 44500",
+    "diagnosticEnvironment": [
+      "VJ_HTTP_PROFILE=1",
+      "VJ_HTTP_PROFILE_WINDOW_REQUESTS=4096",
+      "VJ_CLIENT_EVENT_LOOP_PROFILE=1"
+    ],
+    "phase": "post-warmup steady state",
+    "evidence": "docs/plan/evidence/aarch64-current-http-span-correlated-p95-20261030T171",
+    "evidenceBytes": 2174976,
+    "nodeComparison": "not run"
+  },
+  "latencyMs": {
+    "applicationReady": {"mean": 91.9004, "sd": 4.3164, "ci95Mean": [88.8126, 94.9881]},
+    "client": {
+      "p50": {"mean": 1.3390, "sd": 0.0208, "ci95Mean": [1.3241, 1.3538]},
+      "p95": {"mean": 2.0044, "sd": 0.2471, "ci95Mean": [1.8276, 2.1811]},
+      "p99": {"mean": 3.9398, "sd": 0.2093, "ci95Mean": [3.7901, 4.0896]}
+    },
+    "serverTransportWindow": {
+      "p95": {"mean": 1.2946, "sd": 0.0296, "ci95Mean": [1.2735, 1.3157]},
+      "p99": {"mean": 2.5019, "sd": 0.0358, "ci95Mean": [2.4763, 2.5275]}
+    },
+    "clientEventLoopDelay": {
+      "p99": {"mean": 2.6528, "sd": 0.3983, "ci95Mean": [2.3678, 2.9377]}
+    }
+  },
+  "roundCorrelation": {
+    "sampleCount": 10,
+    "clientP95VsClientEventLoopP99": {"pearsonR": 0.1069, "pValue": 0.7689, "spearmanRho": 0.0424},
+    "clientP95VsServerTransportP95": {"pearsonR": 0.5275, "pValue": 0.1171, "spearmanRho": 0.5879},
+    "clientP99VsServerTransportP99": {"pearsonR": 0.0282, "pValue": 0.9383, "spearmanRho": 0.3333},
+    "clientEventLoopP99VsServerTransportP99": {"pearsonR": 0.1055, "pValue": 0.7718, "spearmanRho": 0.0545},
+    "interpretation": "Exploratory round-level correlations only; n=10 is insufficient to establish causality. Client p95 did not track client event-loop p99 in this cohort. Server transport p95 was stable across rounds, while client p99 and server p99 were not correlated."
+  },
+  "rootCause": "Not established. Body read and validation are small, and per-round client event-loop delay does not explain client p95 variation. The transport span is stable at p95 but is a different timing boundary from client fetch latency; the remaining client/server interval cannot be assigned to runtime, transport, or OS scheduling from these aggregate samples.",
+  "decision": "Do not change scheduler, GC, promotion, host-effect, or response serialization from this cohort. If pursuing the p95 gap, correlate request identity across transport dispatch, scheduler completion, and response completion; preserve ordinary request validation and lifecycle.",
+  "otherMetrics": {
+    "throughput": "unknown; not acquired",
+    "cpuPerValidatedResponse": "unknown; not acquired",
+    "memory": "unknown; not acquired",
+    "nodeRatios": "unknown; Node comparison not run"
+  },
+  "performanceCredit": "none; diagnostic profile only",
+  "fullReplacementGate": false,
+  "overallProgressChanged": false
+}

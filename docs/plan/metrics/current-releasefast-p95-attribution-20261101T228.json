@@ -1,0 +1,40 @@
+{
+  "schema": "vj.p95-attribution-diagnostic.v1",
+  "recordedAt": "2026-11-01T22:28:00+08:00",
+  "status": "profiled-current-producer-no-p95-credit",
+  "target": "aarch64-macos.27.0.1...15.6-none",
+  "producerSha256": "93ee3fd7cff13755e5d8b1a4f2853191a0ed81d1fbd76bb8dd50cf6efdbac53b",
+  "workload": "current priority-1 service diagnostic profiles; sampled inclusive phase attribution",
+  "evidence": "docs/plan/evidence/aarch64-current-releasefast-priority1-tier-recheck-20261101T225/",
+  "observations": {
+    "sourceBlogApi": {
+      "nativeParameterTransferCpuNs": 1920443,
+      "sampledNativeFrameExecutionCpuNs": 922291,
+      "sampledBoundaryCpuNs": 13042,
+      "sampledSchedulerCpuNs": 63916,
+      "sampledAwaitCpuNs": 417,
+      "nativeParameterTransferRejectReason16": 9234,
+      "nativeParameterReferenceValidations": 13337
+    },
+    "programBlogApi": {
+      "nativeParameterTransferCpuNs": 1928442,
+      "sampledBoundaryCpuNs": 300250,
+      "sampledSchedulerCpuNs": 8542,
+      "nativeParameterTransferRejectReason16": 9234
+    },
+    "worker": {
+      "sourceSampledCollectionCpuNs": 76999,
+      "programSampledCollectionCpuNs": 52084,
+      "aotSampledCollectionCpuNs": 55042,
+      "sourceTraceAttempts": 0,
+      "programTraceAttempts": 0,
+      "aotTraceAttempts": 0
+    }
+  },
+  "rootCause": "The current diagnostic identifies authenticated reference-parameter transfer and native frame execution as the dominant measured CPU owners for Blog API; worker samples are dominated by collection around its host-effect/await loop. Scheduler and boundary samples are smaller. This is attribution evidence, not a steady-state p95 measurement.",
+  "decision": "Do not bypass reference validation, cache across generations, fuse host effects, or change GC/scheduler policy from this profile. Any candidate must retain transactional publication, roots, cancellation, checked fallback and deoptimization.",
+  "nodeRatio": "unknown",
+  "confidenceInterval": "unknown",
+  "performanceCredit": "none",
+  "remainingGap": "Acquire a current-producer multi-round steady-state cohort with p50/p95/p99 and 95% CI before changing transfer, frame, scheduler or collection code."
+}

@@ -1,0 +1,11 @@
+# Correctness request-input retention
+
+Status: implementation and native ARM verifier regression in progress.
+
+Three complete Blog lanes retained identical 64 MiB + 1 byte rejection inputs separately and exceeded the parent acquisition budget. Preserve the complete workload, raw input bytes, per-case file paths, hashes, output validation and errors. A storage change must never cache a response or skip transport.
+
+The acquisition may explicitly own one request-input store on the same filesystem as its lane payloads. Publish complete bytes through a temporary file and atomic hard-link insertion under the SHA256 name, verify size/hash, and seal read-only before creating lane links. Per-lane references stay ordinary files inside their existing payloads. Never share the store between target architectures or unrelated acquisitions. A mismatched object, symlink, cross-filesystem link, or I/O failure aborts acquisition rather than copying silently or reporting a validated response. Temporary files are retired after publication/failure; canonical blobs live until all referencing cohorts are archived and released under the repository lock. Concurrent identical writers converge through no-overwrite publication and full byte authentication.
+
+Existing fixture launch contracts require explicit --no-env and complete fixture environment values. The shared Process owner already inserts that option; Flow must pass the original command without duplicating it. The regression exercises the real Process constructor and blocks only the OS launch boundary. No compiler/runtime path or product configuration is changed.
+
+Acceptance checks preserve all three transports and original bytes/paths, prove one read-only inode backs identical lane witnesses, and reject corrupt input before any request. Then rerun the same 75-case source/program/AOT flows plus worker/drain with a pinned read-only ARM verifier SDK. Keep the previous over-budget acquisition failed and archive/verify its raw evidence before retiring disposable files. This is verification infrastructure for reproducible backend/automation testing and agent repair; it reduces retained duplicate data and adds no runtime tier or compatibility path.

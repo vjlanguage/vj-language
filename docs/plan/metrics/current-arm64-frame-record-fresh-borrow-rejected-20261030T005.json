@@ -1,0 +1,26 @@
+{
+  "schema": "vj.ga-followup-frame-record-fresh-borrow-rejected.v1",
+  "id": "T135",
+  "recordedAt": "2026-10-30",
+  "status": "rejected-and-reverted",
+  "canonicalOverallProgressPercent": 83.06,
+  "denominator": "fixed-seven-workstream-GA-follow-up-rubric",
+  "target": "aarch64-macos.27.2...27.2-none",
+  "candidate": {
+    "change": "Use a fresh-record borrow after push instead of the general generation lookup.",
+    "correctness": "passed-scoped",
+    "evidence": "docs/plan/evidence/aarch64-frame-record-fresh-borrow-candidate-20261030T004/",
+    "producerSha256": "46c6e4691b62ebf53b1de07211714bb4993f9ea2d6ce3a258c43a50ff031ee52"
+  },
+  "sameProducerDiagnostic": {
+    "controlEvidence": "docs/plan/evidence/aarch64-frame-setup-subphase-20261030T003/",
+    "candidateEvidence": "docs/plan/evidence/aarch64-frame-record-fresh-borrow-candidate-20261030T004/",
+    "controlNs": {"setup": 64160062, "traversal": 6330854, "storagePush": 16412083, "frameRecord": 26541199, "publication": 36179978},
+    "candidateNs": {"setup": 64507711, "traversal": 6391968, "storagePush": 16590300, "frameRecord": 26230023, "publication": 36622817},
+    "deltaPercent": {"setup": 0.542, "traversal": 0.966, "storagePush": 1.086, "frameRecord": -1.173, "publication": 1.224}
+  },
+  "decision": "The narrower frame-record segment improved, but total frame setup regressed 0.542%; revert the candidate and retain only the diagnostic instrumentation.",
+  "performanceCredit": "none",
+  "nodeRatio": "unknown",
+  "remaining": ["matched Node lane and CPU/memory acceptance", "full replacement gate and x86 correctness qualification"]
+}

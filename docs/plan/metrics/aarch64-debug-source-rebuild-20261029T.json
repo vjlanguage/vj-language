@@ -1,0 +1,26 @@
+{
+  "schema": "vj.source-rebuild-verification.v1",
+  "status": "built-and-env-verified",
+  "target": "aarch64-macos.27.0.1...27.0.1-none",
+  "buildConfiguration": "Debug-llvm-static-none-macos-compiler-9ed78112344009d0",
+  "producerSha256": "1d10eafcbfd0fb4b8d6c02f755b3697b10a6b1f44d1c54d66651cc33777b8776",
+  "command": "scripts/maintenance/vj_build.sh",
+  "buildInfo": {
+    "executionSolution": "component-runtime",
+    "startupPolicy": "component",
+    "target": "macos-aarch64",
+    "llvmAvailable": true
+  },
+  "verification": {
+    "command": "python3 scripts/checks/product/check_shared_env_file.py <debug-artifact>/bin/vj",
+    "result": "passed",
+    "scope": "Python, Node, C++/VJ source and artifact values, overrides and failure boundaries"
+  },
+  "taskCloseMatrix": {
+    "status": "not-applicable-to-component-runtime",
+    "reason": "The legacy std.task fixture imports a root standard-library TaskState surface; this component-runtime build intentionally authenticates engine/stdlib and does not qualify that legacy fixture. ComponentTaskStore close semantics remain covered by engine/cpp source tests."
+  },
+  "performance": "not run",
+  "nodeComparison": "not run",
+  "x86": "not run"
+}

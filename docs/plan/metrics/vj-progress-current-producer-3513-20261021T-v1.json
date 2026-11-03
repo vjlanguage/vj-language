@@ -1,0 +1,184 @@
+{
+  "schema": "vj-current-producer-progress/v1",
+  "asOf": "2026-10-21T09:30:00+08:00",
+  "producerSha256": "351317cfc3f6d15d5b4ad360808d3c3e4271997fad9787d4df5b107b42f1e7d5",
+  "producerBinary": "/Users/linkworld01/lab/vj-v2/zig-out/targets/aarch64-macos.11.0...15.6-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/macos-aarch64/bin/vj",
+  "signal": "GRAY",
+  "strictFinalUnits": {
+    "target": 8,
+    "complete": 0,
+    "remaining": 8
+  },
+  "build": {
+    "status": "passed-guarded-releasefast"
+  },
+  "sharedEnvContract": {
+    "status": "passed",
+    "evidence": "docs/plan/evidence/current-producer-candidate-3513-shared-env-20261021T-v1/result.json"
+  },
+  "prior13b77Evidence": "historical; producer identity changed",
+  "crossRuntimeGate": "pending",
+  "performance": {
+    "applicationReady": {
+      "status": "unknown",
+      "value": null,
+      "nodeRatio": null
+    },
+    "firstValidResponse": {
+      "status": "unknown",
+      "value": null,
+      "nodeRatio": null
+    },
+    "throughput": {
+      "status": "unknown",
+      "value": null,
+      "nodeRatio": null
+    },
+    "p95": {
+      "status": "unknown",
+      "value": null,
+      "nodeRatio": null
+    },
+    "cpuPerValidatedResponse": {
+      "status": "unknown",
+      "value": null,
+      "nodeRatio": null
+    },
+    "memory": {
+      "status": "unknown",
+      "value": null,
+      "nodeRatio": null
+    }
+  },
+  "remaining": [
+    "repair and reacquire current-producer provider-source invalidation",
+    "reacquire current-producer full replacement correctness for 3513",
+    "complete cross-runtime gate",
+    "current performance cohorts",
+    "architecture and release closure"
+  ],
+  "correctnessService": {
+    "status": "passed-scoped",
+    "lanes": 3,
+    "expressResponsesPerLane": 8,
+    "blogResponsesPerLane": 94,
+    "evidence": "docs/plan/evidence/current-producer-candidate-3513-service-vj-only-20261021T-v1/acceptance.json"
+  },
+  "categoryEditVjOnly": {
+    "status": "passed-vj-only",
+    "rounds": 5,
+    "requestsPerRound": 400,
+    "concurrency": 16,
+    "evidence": "docs/plan/evidence/current-producer-candidate-3513-category-edit-vj-only-20261021T-v1/report.json"
+  },
+  "tierDiagnostic": {
+    "status": "passed-scoped",
+    "observationFiles": 12,
+    "evidence": "docs/plan/evidence/current-producer-candidate-3513-tier-diagnostic-20261021T-v1",
+    "performanceScoring": "excluded"
+  },
+  "multiProcessTier": {
+    "status": "passed",
+    "evidence": "docs/plan/evidence/current-producer-candidate-3513-multiprocess-tier-20261021T-v1"
+  },
+  "computationCancellation": {
+    "status": "passed-scoped",
+    "observations": 9,
+    "validatedResponses": 42,
+    "evidence": "docs/plan/evidence/current-producer-candidate-3513-computation-vj-only-20261021T-v1/acceptance.json"
+  },
+  "workerLifecycle": {
+    "status": "passed-vj-only-worker-equivalence",
+    "cases": 18,
+    "evidence": "docs/plan/evidence/current-producer-candidate-3513-worker-vj-only-20261021T-v1/acceptance.json"
+  },
+  "httpDrain": {
+    "status": "passed-vj-only-http-drain",
+    "evidence": "docs/plan/evidence/current-producer-candidate-3513-drain-vj-only-20261021T-v1/acceptance.json"
+  },
+  "tierCoverageAudit": {
+    "status": "passed",
+    "evidence": "docs/plan/evidence/current-producer-candidate-3513-tier-coverage-20261021T-v1/result.json",
+    "tierTotals": {
+      "baseline": {
+        "attempts": 38806,
+        "instructions": 445527
+      },
+      "jit": {
+        "attempts": 3018,
+        "instructions": 55149
+      },
+      "optimized": {
+        "attempts": 9982,
+        "instructions": 242756
+      },
+      "trace": {
+        "attempts": 0,
+        "instructions": 11126
+      },
+      "typedSlot": {
+        "attempts": 0,
+        "instructions": 135542
+      }
+    }
+  },
+  "promotionInvalidation": {
+    "status": "passed-current-producer",
+    "checks": 4,
+    "evidence": "docs/plan/evidence/current-producer-candidate-3513-promotion-invalidation-20261021T-v1/result.json",
+    "producerSha256": "351317cfc3f6d15d5b4ad360808d3c3e4271997fad9787d4df5b107b42f1e7d5"
+  },
+  "providerSourceInvalidation": {
+    "status": "failed-current-producer",
+    "evidence": "docs/plan/evidence/current-producer-candidate-3513-provider-invalidation-20261021T-v1/result.json",
+    "producerSha256": "351317cfc3f6d15d5b4ad360808d3c3e4271997fad9787d4df5b107b42f1e7d5",
+    "failedSteps": [
+      "app-program",
+      "app-aot",
+      "source-before",
+      "source-promotion-before-mutation",
+      "program-artifact-immutable",
+      "aot-artifact-immutable",
+      "source-restores"
+    ],
+    "passedSteps": [
+      "provider-program",
+      "provider-interface",
+      "source-rejects-stale-provider"
+    ],
+    "nodeComparisons": "not run",
+    "performance": "unknown"
+  },
+  "cleanupTiered": {
+    "status": "passed-vj-only",
+    "lanes": 3,
+    "promoted": true,
+    "gcStress": true,
+    "evidence": "docs/plan/evidence/current-producer-candidate-3513-cleanup-tiered-20261021T-v1/acceptance.json",
+    "nodeComparisons": "not run",
+    "performance": "unknown"
+  },
+  "singleInvocationPromotion": {
+    "status": "passed-scoped",
+    "cases": 6,
+    "lanes": 3,
+    "evidence": "docs/plan/evidence/current-producer-candidate-3513-single-invocation-20261021T-v1/acceptance.json",
+    "nodeComparisons": "not run",
+    "performance": "unknown"
+  },
+  "nativeCompileDependencies": {
+    "status": "passed-scoped",
+    "cases": 18,
+    "evidence": "docs/plan/evidence/current-producer-candidate-3513-native-compile-deps-20261021T-v1/acceptance.json",
+    "nodeComparisons": "not run",
+    "performance": "unknown"
+  },
+  "providerInvalidationIsolation": {
+    "status": "historical-control-passed",
+    "controlProducerSha256": "ab0118cbdcc29333c78f01856e64f9b675efe8a0c49154013987fd6bf13a73ec",
+    "checks": 10,
+    "evidence": "docs/plan/evidence/historical-producer-ab0118-provider-invalidation-replay-20261021T-v1/result.json",
+    "rootCauseStatus": "current 3513 target-bound provider graph failure isolated; fix pending"
+  },
+  "snapshotSha256": "7009c597b7ec42986ef736eca364943a98ab52c3364c21808e813d747f1e59c2"
+}

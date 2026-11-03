@@ -1,0 +1,24 @@
+{
+  "schema": "vj.service-correctness-diagnostic.v1",
+  "status": "passed-scoped-current-debug-producer",
+  "target": "aarch64-macos.27.0.1...27.0.1-none",
+  "producerSha256": "1d10eafcbfd0fb4b8d6c02f755b3697b10a6b1f44d1c54d66651cc33777b8776",
+  "workload": "Express-shaped HTTP, VJ Blog migration/API/worker",
+  "lanes": {
+    "source": {"expressValidatedResponses": 40, "blogValidatedResponses": 94},
+    "program": {"expressValidatedResponses": 40, "blogValidatedResponses": 94},
+    "aot": {"expressValidatedResponses": 40, "blogValidatedResponses": 94}
+  },
+  "execution": {
+    "source": {"expressTrace": {"attempts": 17, "instructions": 850, "exits": 17}, "migration": {"typedSlot": 54, "baseline": 912, "jit": 761, "optimized": 321, "trace": 0}, "workerTrace": 0},
+    "program": {"expressTrace": {"attempts": 17, "instructions": 850, "exits": 17}, "migration": {"typedSlot": 54, "baseline": 912, "jit": 761, "optimized": 321, "trace": 0}, "workerTrace": 0},
+    "aot": {"expressTrace": {"attempts": 17, "instructions": 850, "exits": 17}, "migration": {"typedSlot": 0, "baseline": 0, "jit": 0, "optimized": 1973, "trace": 0}, "workerTrace": 0}
+  },
+  "rootCause": "Migration is a finite one-shot database admission path; it reaches baseline/JIT/optimized execution but does not cross the trace hotness/backedge threshold in the ordinary service workload. The dedicated worker hot-loop workload separately proves trace publication and cancellation. No threshold or selector change is justified by this service sample.",
+  "invariants": ["all validated responses and migration side effects passed", "instructions equal completedInstructions", "Express trace attempts equal exits", "checked fallback remains available", "Node comparison and performance scoring excluded"],
+  "command": "python3 scripts/checks/product/check_vj_service_correctness.py <debug-artifact>/bin/vj --evidence <evidence> --lanes source program aot --diagnostic-tiers --coordinated-tiers --no-gc-stress",
+  "evidence": "docs/plan/evidence/aarch64-macos-service-correctness-debug-20261029T",
+  "nodeComparison": "not run",
+  "performance": "not run",
+  "remaining": "A deliberately long-lived ordinary migration workload is not available; do not invent a benchmark-only loop."
+}

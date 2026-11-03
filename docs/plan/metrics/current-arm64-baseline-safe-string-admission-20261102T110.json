@@ -1,0 +1,276 @@
+{
+  "schema": "vj.ga-followup-native-baseline-optimization.v1",
+  "id": "T110",
+  "recordedAt": "2026-11-02",
+  "status": "passed-scoped-correctness-diagnostic-no-performance-credit",
+  "canonicalOverallProgressPercent": 83.06,
+  "denominator": "fixed-seven-workstream-GA-follow-up-rubric",
+  "target": {
+    "triple": "aarch64-macos.27.2...27.2-none",
+    "architectureIsolation": "ARM64-only; no x86 result reused",
+    "producerSha256": "7343b903d29c5b6db5c2e6bf4bc7623ca59e0362e1a410b2bab64542c76a4f4b"
+  },
+  "rootCause": "bounded baseline-safe string kernels were routed through the generic bounded-allocation owner; the dedicated checked capacity path existed but was not selected by the shared native synchronous helper",
+  "designDecision": "dispatch only ComponentStringContract::baseline_safe operations to execute_baseline_safe; all other allocating operations retain execute_bounded_allocation, and capacity exhaustion returns Handoff at the same checked cursor",
+  "invariants": [
+    "checked operation plan and immutable function identity remain authoritative",
+    "capacity is checked before publication",
+    "managed inputs and outputs remain rooted by the borrowed checked frame",
+    "host effects, cancellation, shutdown and deoptimization boundaries are unchanged",
+    "unsupported or rejected helper results return to checked fallback"
+  ],
+  "implementation": {
+    "file": "engine/cpp/include/vj/component_job_frames.hpp",
+    "path": "NativeContext::synchronous",
+    "fallback": "execute_bounded_allocation or checked cursor handoff"
+  },
+  "correctness": {
+    "command": [
+      "scripts/maintenance/vj_build.sh --release=fast -Dllvm=true -- test-component-product",
+      "scripts/maintenance/vj_build.sh --release=fast -Dllvm=true -- test-component-scheduler",
+      "check_vj_service_correctness.py --lanes source program aot --diagnostic-tiers --coordinated-tiers --no-gc-stress"
+    ],
+    "result": "passed-scoped",
+    "expressValidatedResponsesPerLane": 40,
+    "blogValidatedResponsesPerLane": 98,
+    "evidence": "docs/plan/evidence/aarch64-baseline-safe-string-admission-tier-20261102T109"
+  },
+  "tierTotals": {
+    "typedSlot": {
+      "attempts": 494,
+      "instructions": 1395,
+      "completedInstructions": 1395
+    },
+    "baseline": {
+      "attempts": 3781,
+      "instructions": 321863,
+      "completedInstructions": 321863
+    },
+    "jit": {
+      "attempts": 1418,
+      "instructions": 195049,
+      "completedInstructions": 195049
+    },
+    "optimized": {
+      "attempts": 2748,
+      "instructions": 240340,
+      "completedInstructions": 240340
+    },
+    "trace": {
+      "attempts": 9884,
+      "instructions": 99545,
+      "completedInstructions": 99545,
+      "exits": 9884
+    }
+  },
+  "descriptiveComparison": {
+    "priorEvidence": "current-arm64-owner-copy-mark-free-tier-20261102T100",
+    "priorProducerSha256": "1651da6e9d2bf7c3a0b7eb38e809e6b793e98b43fd71016a4eab9e218bdf7513",
+    "typedSlotInstructions": {
+      "before": 1421,
+      "after": 1395,
+      "deltaPercent": -1.8296974
+    },
+    "baselineInstructions": {
+      "before": 321832,
+      "after": 321863,
+      "deltaPercent": 0.0096326
+    },
+    "comparability": "not causal: producer identities differ"
+  },
+  "steadyState": {
+    "evidence": "docs/plan/evidence/aarch64-baseline-safe-string-admission-steady-20261102T111",
+    "rounds": 5,
+    "requestsPerRound": 2048,
+    "concurrency": 16,
+    "p95MeanMs": 2.5776084,
+    "p95Ci95Ms": [
+      2.1835187,
+      2.9716981
+    ],
+    "p99MeanMs": 4.287875,
+    "validation": "all bodies, headers and status validated; database unchanged; clean shutdown"
+  },
+  "nodeRatio": "unknown",
+  "performanceCredit": false,
+  "remaining": [
+    "attribute and remove a high-cost operation at the native call/frame boundary with a same-producer controlled experiment",
+    "ARM64 Node ratios remain unknown for this isolated candidate; no new Node comparison was run",
+    "native x86_64 remains correctness-only and isolated"
+  ],
+  "sameProducerAbba": {
+    "evidence": "docs/plan/evidence/aarch64-baseline-safe-string-abba-20261031T163/comparison.json",
+    "controlSha256": "53355ef30749d06144122f2a982511209023b518929267b5f079f4ae5f59fc64",
+    "candidateSha256": "001f087adf9491dca87059fdaab96053b01f80cad1c7180d29ee08c1cacc57a1",
+    "candidateSourceSha256": "dd9a5420d29d70ec488139e2ea0d0d9254648e58dfb05b2f2a800605f93ffb5b",
+    "packageSourceFingerprint": "5bae415f9fb82817a9c2f23227c130f6145044dda0a142f3dfbcaea097d9adff",
+    "seedSha256": "d063ca731af03bd68e40f32944ef8e26fe69d9d61b3d9fad14654fcf051996af",
+    "schedule": "5 ABBA blocks, control/candidate/candidate/control; 10 rounds per binary",
+    "roundsPerBinary": 10,
+    "validatedResponsesPerBinary": 20480,
+    "correctness": "both variants passed source/program/aot diagnostic correctness: each lane 40 Express + 98 Blog validated responses",
+    "metrics": {
+      "readinessMs": {
+        "controlMean": 86.7173666,
+        "controlSd": 3.438508362994731,
+        "controlCi95": [
+          84.2577767875482,
+          89.17695641245182
+        ],
+        "candidateMean": 85.0063,
+        "candidateSd": 4.339553995236635,
+        "candidateCi95": [
+          81.90218575321289,
+          88.1104142467871
+        ],
+        "candidateOverControl": 0.9802684667779106,
+        "pairedCandidateMinusControl": -1.7110666000000037,
+        "pairedCi95": [
+          -7.183542679426051,
+          3.7614094794260438
+        ]
+      },
+      "throughputPerSecond": {
+        "controlMean": 11939.95170385946,
+        "controlSd": 79.85332136996935,
+        "controlCi95": [
+          11882.832047602187,
+          11997.071360116734
+        ],
+        "candidateMean": 11956.210577135476,
+        "candidateSd": 47.382301796594504,
+        "candidateCi95": [
+          11922.317675188913,
+          11990.10347908204
+        ],
+        "candidateOverControl": 1.0013617201877592,
+        "pairedCandidateMinusControl": 16.258873276015585,
+        "pairedCi95": [
+          -63.43733597180164,
+          95.9550825238328
+        ]
+      },
+      "p50Ms": {
+        "controlMean": 1.2926625,
+        "controlSd": 0.011036827706969657,
+        "controlCi95": [
+          1.2847677776017663,
+          1.3005572223982338
+        ],
+        "candidateMean": 1.2977708,
+        "candidateSd": 0.0035098999289311654,
+        "candidateCi95": [
+          1.295260143285934,
+          1.3002814567140657
+        ],
+        "candidateOverControl": 1.0039517662189472,
+        "pairedCandidateMinusControl": 0.0051083000000000656,
+        "pairedCi95": [
+          -0.006202733369270625,
+          0.016419333369270754
+        ]
+      },
+      "p95Ms": {
+        "controlMean": 1.4370376,
+        "controlSd": 0.11817381507686983,
+        "controlCi95": [
+          1.3525070184287264,
+          1.5215681815712736
+        ],
+        "candidateMean": 1.3931331,
+        "candidateSd": 0.009247765068743214,
+        "candidateCi95": [
+          1.3865181070001813,
+          1.3997480929998187
+        ],
+        "candidateOverControl": 0.9694479114533955,
+        "pairedCandidateMinusControl": -0.04390450000000001,
+        "pairedCi95": [
+          -0.15142325710161236,
+          0.06361425710161232
+        ]
+      },
+      "p99Ms": {
+        "controlMean": 2.6571415000000003,
+        "controlSd": 0.0628218232415208,
+        "controlCi95": [
+          2.612204597095417,
+          2.7020784029045837
+        ],
+        "candidateMean": 2.6076999,
+        "candidateSd": 0.042348189630595647,
+        "candidateCi95": [
+          2.5774079347652625,
+          2.6379918652347376
+        ],
+        "candidateOverControl": 0.9813929367329515,
+        "pairedCandidateMinusControl": -0.04944159999999993,
+        "pairedCi95": [
+          -0.10983072015908955,
+          0.010947520159089688
+        ]
+      },
+      "cpuMsPerValidatedResponse": {
+        "controlMean": 0.0978536609375,
+        "controlSd": 0.0005490234144276638,
+        "controlCi95": [
+          0.09746094053249633,
+          0.09824638134250367
+        ],
+        "candidateMean": 0.09804724746093749,
+        "candidateSd": 0.0004257138754203214,
+        "candidateCi95": [
+          0.09774273125784434,
+          0.09835176366403063
+        ],
+        "candidateOverControl": 1.0019783268360407,
+        "pairedCandidateMinusControl": 0.00019358652343749171,
+        "pairedCi95": [
+          -0.0003901223094258452,
+          0.0007772953563008287
+        ]
+      },
+      "peakRssBytes": {
+        "controlMean": 111322726.4,
+        "controlSd": 105955.49675762723,
+        "controlCi95": [
+          111246935.66957662,
+          111398517.1304234
+        ],
+        "candidateMean": 111391539.2,
+        "candidateSd": 118851.46283473147,
+        "candidateCi95": [
+          111306523.89210391,
+          111476554.5078961
+        ],
+        "candidateOverControl": 1.0006181379330645,
+        "pairedCandidateMinusControl": 68812.8,
+        "pairedCi95": [
+          9250.499510443027,
+          128375.10048955698
+        ]
+      },
+      "firstResponseLatencyMs": {
+        "controlMean": 1.7787959,
+        "controlSd": 0.11251875181344466,
+        "controlCi95": [
+          1.698310425935569,
+          1.859281374064431
+        ],
+        "candidateMean": 1.7580418999999998,
+        "candidateSd": 0.10858105338660355,
+        "candidateCi95": [
+          1.6803730899982179,
+          1.8357107100017818
+        ],
+        "candidateOverControl": 0.9883325568717579,
+        "pairedCandidateMinusControl": -0.02075400000000007,
+        "pairedCi95": [
+          -0.19578859473041535,
+          0.1542805947304152
+        ]
+      }
+    },
+    "interpretation": "No reliable throughput, application-ready, first-response, p50, p95, p99, or CPU improvement. Peak RSS rose by about 68.8 kB on average (paired 95% CI +9.3 to +128.4 kB), a 0.062% ratio change. Assign no performance credit; Node ratios remain unknown."
+  }
+}

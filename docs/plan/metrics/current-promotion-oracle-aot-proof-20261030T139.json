@@ -1,0 +1,43 @@
+{
+  "schema": "vj.ga-followup-promotion-oracle.v1",
+  "id": "T139",
+  "recordedAt": "2026-10-30",
+  "status": "passed-oracle-correction",
+  "canonicalOverallProgressPercent": 83.06,
+  "denominator": "fixed-seven-workstream-GA-follow-up-rubric",
+  "rootCause": "The promotion oracle represented JIT publication and native AOT optimized publication with one combined boolean. An AOT observation containing jit-published but lacking native-optimized-published could therefore satisfy the trace-dominated acceptance path.",
+  "designDecision": "Keep the shared optimizedPublished observation for source and checked-program reporting, but require the AOT lane to prove nativeOptimizedPublished independently. Replay records both fields and recomputes executionValid with the current oracle.",
+  "invariants": [
+    "source and checked-program trace-dominated execution may remain valid without JIT or optimized publication when checked baseline work, the backedge threshold, trace publication, and trace execution are all observed",
+    "AOT admission requires artifact decode, AOT runtime admission, and native optimized publication",
+    "a runtime JIT publication cannot substitute for AOT native optimized publication",
+    "the checker does not alter tier dispatch, compilation, fallback, deoptimization, roots, cancellation, or host effects"
+  ],
+  "verification": {
+    "unitCommand": "python3 -m unittest tests/unit/test_single_invocation_promotion_oracle.py",
+    "unitResult": "11 passed",
+    "negativeCase": "AOT with jit-published and without native-optimized-published is rejected",
+    "currentEvidenceRecheck": "6 of 6 helper/root-loop source/program/AOT cases passed the corrected oracle",
+    "evidence": "docs/plan/evidence/aarch64-current-single-invocation-promotion-20261102T094",
+    "review": "approved; no critical, high, medium, or low findings"
+  },
+  "producer": {
+    "target": "aarch64-macos.27.2...27.2-none",
+    "evidenceProducerSha256": "d4b697fa5815751776fc72565b2e7a11d632c057a8013b4aeca53ddbcbef7bda",
+    "currentWorkspaceProducerSha256": "ce84c20bba8c9981f9875366702e19a07b3299edde583f067c08ad1e1e9f935a",
+    "currentWorkspaceProducerAcquisition": "not run; the correction is a checker-only change and the six-case recheck uses the retained authenticated evidence producer"
+  },
+  "performance": {
+    "before": "unknown",
+    "after": "unknown",
+    "nodeRatio": "unknown",
+    "confidenceInterval": "unknown",
+    "credit": false
+  },
+  "overallProgress": {
+    "canonicalOverallProgressPercent": 83.06,
+    "denominator": "fixed-seven-workstream-GA-follow-up-rubric",
+    "changed": false,
+    "reason": "Acceptance integrity improved, but no runtime performance workstream gained bounded product evidence."
+  }
+}

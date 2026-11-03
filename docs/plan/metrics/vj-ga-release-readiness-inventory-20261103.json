@@ -1,0 +1,226 @@
+{
+  "schema": "vj.release-readiness-inventory.v1",
+  "asOf": "2026-11-03 Asia/Singapore",
+  "scope": "provisional minimum GA release gate inventory for historical GA1 binary; matrix and public scope must be fixed before treating as exhaustive",
+  "producerSha256": "837224c9bb40e267913558f6919c95056f72d620306c0a5c52a22e3ea2cee272",
+  "denominatorPolicy": "Version inventory before changing criteria. Unknown never counts as pass. Equal gate counts measure acceptance evidence only, not effort, defect count, elapsed time or readiness of a different producer.",
+  "releaseDecision": "not-ready",
+  "releaseRule": "Every applicable gate passed for the same frozen release candidate and declared target; complete scope and thresholds independently reconciled, actual release artifacts match, and no outstanding GA blocker.",
+  "counts": {
+    "passed": 1,
+    "failed": 3,
+    "unknown": 22
+  },
+  "total": 26,
+  "passedPercent": 3.8461538461538463,
+  "items": [
+    {
+      "id": "R01",
+      "area": "Release",
+      "criterion": "Declared GA asset and binary hash verified",
+      "status": "passed",
+      "evidence": "evidence/current-ga1-release-recovery-20261103-local/recovery.json",
+      "detail": "Recovered x86 binary matches the requested SHA-256."
+    },
+    {
+      "id": "R02",
+      "area": "Release",
+      "criterion": "GA version agrees across binary, tag and release metadata",
+      "status": "failed",
+      "evidence": "evidence/current-ga1-release-recovery-20261103-local/recovery.json",
+      "detail": "GA1 asset reports beta.1; reconcile before release."
+    },
+    {
+      "id": "R03",
+      "area": "Release",
+      "criterion": "Formal release and source provenance accepted",
+      "status": "failed",
+      "evidence": "evidence/current-ga1-release-recovery-20261103-local/recovery.json",
+      "detail": "Recovered manifest reports formalReleaseAccepted=false and sourceProvenanceAccepted=false."
+    },
+    {
+      "id": "R04",
+      "area": "Release",
+      "criterion": "Frozen source, build recipe and producer identity reproducible",
+      "status": "unknown",
+      "evidence": "evidence/current-ga1-release-recovery-20261103-local/recovery.json",
+      "detail": "Exact source provenance is not established."
+    },
+    {
+      "id": "R05",
+      "area": "Release",
+      "criterion": "Supported target matrix explicitly fixed and native target validation complete",
+      "status": "unknown",
+      "evidence": null,
+      "detail": "Scope and per-target results require confirmation."
+    },
+    {
+      "id": "L01",
+      "area": "Language",
+      "criterion": "Transitive semantic checking and no effects before admission",
+      "status": "unknown",
+      "evidence": null,
+      "detail": "No complete same-release evidence authenticated."
+    },
+    {
+      "id": "L02",
+      "area": "Language",
+      "criterion": "Language and public API conformance for declared supported subset",
+      "status": "unknown",
+      "evidence": null,
+      "detail": "Define subset and authenticate the conformance suite."
+    },
+    {
+      "id": "L03",
+      "area": "Language",
+      "criterion": "Declared standard library and package public contract",
+      "status": "unknown",
+      "evidence": null,
+      "detail": "Full declared scope and evidence not authenticated."
+    },
+    {
+      "id": "C01",
+      "area": "VJ correctness",
+      "criterion": "Source/program/AOT service responses and effects",
+      "status": "unknown",
+      "evidence": "evidence/x86-region-suspend-service-20261103-local/result.json",
+      "detail": "Candidate scoped checks pass; historical GA producer and full gate not authenticated."
+    },
+    {
+      "id": "C02",
+      "area": "VJ correctness",
+      "criterion": "Blog application source/program/AOT execution",
+      "status": "unknown",
+      "evidence": "evidence/x86-candidate-blog-routes-gate-20261103-local/plan.json",
+      "detail": "Candidate VJ-only 225/225 cases and 42/42 routes per lane pass; same-release manifest replay and paired Node equivalence remain unverified."
+    },
+    {
+      "id": "C03",
+      "area": "VJ correctness",
+      "criterion": "Worker execution, results and side effects",
+      "status": "unknown",
+      "evidence": "evidence/x86-candidate-worker-gate-20261103-local/plan.json",
+      "detail": "Candidate VJ-only worker passed 18/18 cases across 3 lanes; same-release full prerequisite and producer binding remain unverified."
+    },
+    {
+      "id": "C04",
+      "area": "VJ correctness",
+      "criterion": "HTTP computation cancellation and JIT execution",
+      "status": "unknown",
+      "evidence": "evidence/x86-candidate-warm-jit-gate-20261103-local/plan.json",
+      "detail": "Candidate nine cancellation observations plus warmed request-specific JIT replay pass 2/2 lanes; same-release full prerequisite remains unverified."
+    },
+    {
+      "id": "C05",
+      "area": "VJ correctness",
+      "criterion": "Cleanup, resource release and HTTP drain",
+      "status": "unknown",
+      "evidence": "evidence/x86-candidate-blog-drain-20261103-local/plan.json",
+      "detail": "Candidate VJ-only cleanup 3/3 lanes and Blog drain 9/9 scenarios pass; full same-release prerequisite and producer binding remain unverified."
+    },
+    {
+      "id": "C06",
+      "area": "VJ correctness",
+      "criterion": "Host effect boundaries and failure propagation",
+      "status": "unknown",
+      "evidence": "evidence/x86-candidate-package-host-success-20261103-local/plan.json",
+      "detail": "Candidate host-effect success and failure fixtures pass in 3/3 lanes; same-release complete prerequisite remains unverified."
+    },
+    {
+      "id": "C07",
+      "area": "VJ correctness",
+      "criterion": "Package mutation and cycle rejection",
+      "status": "unknown",
+      "evidence": "evidence/x86-candidate-package-host-success-20261103-local/plan.json",
+      "detail": "Candidate package mutation 12/12 observations and cycle fixture pass; same-release complete prerequisite remains unverified."
+    },
+    {
+      "id": "C08",
+      "area": "VJ correctness",
+      "criterion": "Provider invalidation and artifact immutability",
+      "status": "failed",
+      "evidence": "evidence/ga1-original-release-boundary-checks-20261103-local/plan.json",
+      "detail": "GA1 source/program/AOT provider application admission fails: compilation graph import has no checked edge. Candidate passes the same fixture; full release gate remains open."
+    },
+    {
+      "id": "C09",
+      "area": "VJ correctness",
+      "criterion": "GC roots, cancellation, checked fallback and deoptimization",
+      "status": "unknown",
+      "evidence": null,
+      "detail": "Full same-producer safety matrix not authenticated."
+    },
+    {
+      "id": "X01",
+      "area": "Cross-runtime",
+      "criterion": "Express-shaped HTTP matching response and effects",
+      "status": "unknown",
+      "evidence": null,
+      "detail": "Full gate requires 53 matched cases per runtime."
+    },
+    {
+      "id": "X02",
+      "area": "Cross-runtime",
+      "criterion": "Blog source/program/AOT matching response and effects",
+      "status": "unknown",
+      "evidence": null,
+      "detail": "Full gate requires 75 matching pairs for each lane."
+    },
+    {
+      "id": "X03",
+      "area": "Cross-runtime",
+      "criterion": "Worker source/program/AOT behavior and timing",
+      "status": "unknown",
+      "evidence": null,
+      "detail": "Full gate requires 18 paired cases and timing contract."
+    },
+    {
+      "id": "X04",
+      "area": "Cross-runtime",
+      "criterion": "HTTP drain and computation cancellation equivalence",
+      "status": "unknown",
+      "evidence": null,
+      "detail": "Full paired drain and computation evidence not authenticated."
+    },
+    {
+      "id": "X05",
+      "area": "Cross-runtime",
+      "criterion": "Blog concurrency correctness",
+      "status": "unknown",
+      "evidence": null,
+      "detail": "Full gate requires separate concurrency evidence."
+    },
+    {
+      "id": "P01",
+      "area": "Performance",
+      "criterion": "Predeclared native-target startup, throughput, p95, CPU and memory thresholds",
+      "status": "unknown",
+      "evidence": null,
+      "detail": "Thresholds and exact target scope require authenticated agreement."
+    },
+    {
+      "id": "P02",
+      "area": "Performance",
+      "criterion": "Equivalent repeated post-correctness measurements with CI",
+      "status": "unknown",
+      "evidence": null,
+      "detail": "Original GA quantitative report missing; no current comparable Node result."
+    },
+    {
+      "id": "D01",
+      "area": "Delivery",
+      "criterion": "Install, upgrade, known limits, support and rollback documentation",
+      "status": "unknown",
+      "evidence": null,
+      "detail": "Verify actual release package and documentation together."
+    },
+    {
+      "id": "D02",
+      "area": "Delivery",
+      "criterion": "Release blockers and evidence closure independently replayed",
+      "status": "unknown",
+      "evidence": null,
+      "detail": "Full original report is missing and no same-producer full replay exists."
+    }
+  ]
+}

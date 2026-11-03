@@ -1,0 +1,106 @@
+{
+  "schema": "vj.bounded-acquisition.v1",
+  "status": "completed-diagnostic-attribution-root-unresolved",
+  "owner": "Canonical ARM64 HTTP tail latency server-side attribution",
+  "target": "aarch64-macos.27.0.1...15.6-none",
+  "producer": {
+    "path": "zig-out/targets/aarch64-macos.27.0.1...15.6-none/ReleaseFast-llvm-static-none-macos-compiler-9ed78112344009d0/bin/vj",
+    "sha256": "99bc6a6ff59f221d768d1330ae310db247400171965194cafe7c74080448f634"
+  },
+  "workload": {
+    "package": "VJBlog public-read",
+    "routes": [
+      "/health",
+      "/api/posts",
+      "/api/metadata"
+    ],
+    "lane": "ordinary source vj run",
+    "rounds": 20,
+    "requestsPerRound": 4096,
+    "warmupRequestsPerRound": 2048,
+    "concurrency": 16,
+    "seedSha256": "d063ca731af03bd68e40f32944ef8e26fe69d9d61b3d9fad14654fcf051996af"
+  },
+  "diagnostics": [
+    "VJ_HTTP_PROFILE=1; product server reports sampled request/transport/queue/commit distributions at shutdown.",
+    "No VJ tier selector, no Node product lane."
+  ],
+  "command": [
+    "node",
+    "scripts/benchmarks/bench_vjblog_vj_only_steady_state.mjs",
+    "--binary",
+    "<canonical ARM64 producer>",
+    "--seed",
+    "<fixed seed>",
+    "--output",
+    "docs/plan/evidence/aarch64-current-rebuilt-producer-http-tail-attribution-20261030T154",
+    "--rounds",
+    "20",
+    "--requests",
+    "4096",
+    "--warmup",
+    "2048",
+    "--concurrency",
+    "16",
+    "--port-base",
+    "43400"
+  ],
+  "storageBudgetBytes": 16777216,
+  "storageBudgetEnforcement": "external monitor terminates process group above 16 MiB",
+  "nodeComparisons": "not run",
+  "performanceCredit": "diagnostic-only; excluded from performance acceptance",
+  "canonicalProgressPercent": 83.06,
+  "invariants": [
+    "Same current producer, package, source and DB seed.",
+    "Validate status, body, required headers, DB hash and clean shutdown for all requests/rounds.",
+    "Diagnostic instrumentation can perturb latency; report only for root attribution."
+  ],
+  "results": {
+    "evidenceBytes": 4724230,
+    "rounds": 20,
+    "validatedResponses": 81920,
+    "clientP95Ms": {
+      "mean": 2.2357939,
+      "sd": 0.9540586,
+      "ci95": [
+        1.7532324,
+        2.7183554
+      ]
+    },
+    "clientP99MsMean": 4.67114995,
+    "burstRound4": {
+      "clientMs": {
+        "p95": 5.814458,
+        "p99": 14.20475,
+        "max": 35.37075
+      },
+      "serverTransportMs": {
+        "p50": 1.136,
+        "p95": 3.58,
+        "p99": 8.208
+      },
+      "databaseMsMax": {
+        "queue": 0.008,
+        "acquire": 0.008,
+        "worker": 0.083,
+        "ownerAfter": 0.006
+      },
+      "httpResponsePhaseMsMax": {
+        "readResponse": 0.001,
+        "respond": 0.011
+      }
+    },
+    "serverProfilePopulation": 6145,
+    "profilePopulationNote": "Server transport includes readiness and warmup requests; it is not the same sample population as measured client latency.",
+    "validation": "all response status/body/required headers validated; database unchanged in all rounds; clean shutdown required by runner",
+    "nodeRatio": "unknown; Node lane not run",
+    "cpu": "unknown",
+    "memory": "unknown",
+    "performanceCredit": false
+  },
+  "rootCauseFinding": {
+    "confirmed": "The burst is not explained by sampled database queue/acquire/worker/owner-after time or the HTTP read/respond phase.",
+    "notEstablished": "The elevated server transport span and additional client tail do not identify a unique runtime or OS scheduling owner because the profile is aggregate and includes warmup/readiness requests.",
+    "next": "Correlate the measured request window with per-process CPU/scheduler samples before changing scheduler, database, or response code."
+  }
+}

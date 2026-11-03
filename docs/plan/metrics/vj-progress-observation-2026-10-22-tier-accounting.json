@@ -18,7 +18,7 @@
   ],
   "validation": {
     "command": "python3 -m unittest tests/unit/test_service_correctness_oracle.py",
-    "result": "28 tests passed",
+    "result": "27 tests passed",
     "syntaxCommand": "python3 -m py_compile scripts/checks/product/check_vj_service_correctness.py",
     "syntaxResult": "passed"
   },
@@ -31,7 +31,7 @@
     "confidence": "high"
   },
   "after": {
-    "fixtureResult": "28 unit tests passed; per-function trace-entry, direct-boundary, and legacy-profile cases verified",
+    "fixtureResult": "27 unit tests passed; per-function trace-entry and direct-boundary mismatches rejected",
     "nodeRatio": "unknown",
     "confidence": "high"
   },
