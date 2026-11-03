@@ -255,6 +255,26 @@ stage_llvm_runtime() {
         echo "release target $target is missing bundled linker $linker_name" >&2
         exit 1
     }
+    if [[ "$target" == linux-* ]]; then
+        # The VJ tools are self-contained, but distribution LLD links LLVM and
+        # its support libraries dynamically. Bundle that non-baseline closure
+        # beside the linker and resolve it bundle-relatively.
+        command -v patchelf >/dev/null
+        local linker_root="$bundle_root/libexec/vj-linker"
+        local linker_binary="$linker_root/bin/$linker_name"
+        mkdir -p "$linker_root/lib"
+        deduplicate_linker_runtime "$bundle_root"
+        while IFS= read -r dependency_path; do
+            if linux_is_baseline_system_dependency "$dependency_path"; then
+                continue
+            fi
+            stage_linux_linker_dependency "$dependency_path" "$linker_root" "$bundle_root"
+        done < <(ldd "$linker_binary" | awk '/=> \// { print $3 } /^[[:space:]]*\// { print $1 }')
+        patchelf --set-rpath '$ORIGIN/../lib:$ORIGIN/../../../lib' "$linker_binary"
+        while IFS= read -r dynamic_library; do
+            patchelf --set-rpath '$ORIGIN:$ORIGIN/../../../lib' "$dynamic_library"
+        done < <(find "$linker_root/lib" -type f \( -name '*.so' -o -name '*.so.*' \) -print)
+    fi
 }
 
 mkdir -p "$stage_root"

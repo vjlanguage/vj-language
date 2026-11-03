@@ -19,8 +19,9 @@
 ## Current candidate support
 
 This candidate publishes download/extract/run bundles for `linux-x86_64`,
-`linux-aarch64`, and `macos-aarch64`. Each bundle includes `vj`, `vjc`,
-`vjbuild`, `vjfmt`, and `vjdoc` under `bin/`.
+`linux-aarch64`, and `macos-aarch64`. Each bundle carries only the `vj`
+product entrypoint under `bin/`; `vjc`, `vjbuild`, `vjfmt`, `vjdoc`, and
+`vjpm` remain source/developer tools outside the public bundle.
 
 ## Native build delivery model
 

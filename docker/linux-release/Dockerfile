@@ -34,13 +34,31 @@ RUN case "$(dpkg --print-architecture)" in \
     && mv "/opt/zig-${zig_arch}-linux-${ZIG_VERSION}" /opt/zig \
     && rm -f /tmp/zig.tar.xz
 
+# engine/cpp/direct-code requires CMake >= 3.25; Ubuntu 22.04 ships 3.22.
+# Pin the upstream release by checksum, matching the newer CMake on the
+# GitHub ubuntu-22.04 runners.
+ARG CMAKE_VERSION=3.31.6
+RUN case "$(dpkg --print-architecture)" in \
+        amd64) cmake_arch=x86_64; cmake_sha256=5a1133ff103c71eb5120e2cc3de922733e7d8a26a98ae716397e8676adb367bf ;; \
+        arm64) cmake_arch=aarch64; cmake_sha256=b4cc788d63112b2749b40627e719eb5d3b8ed8f00c36d77189f4019cfe64bc9e ;; \
+        *) echo "unsupported Linux architecture: $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac \
+    && curl --fail --location --retry 3 --output /tmp/cmake.tar.gz \
+        "https://github.com/Kitware/CMake/releases/download/v${CMAKE_VERSION}/cmake-${CMAKE_VERSION}-linux-${cmake_arch}.tar.gz" \
+    && echo "${cmake_sha256}  /tmp/cmake.tar.gz" | sha256sum -c - \
+    && tar -C /opt -xzf /tmp/cmake.tar.gz \
+    && mv "/opt/cmake-${CMAKE_VERSION}-linux-${cmake_arch}" /opt/cmake \
+    && rm -f /tmp/cmake.tar.gz
+
 # Repository acceptance scripts use ripgrep for exact contract assertions.
 # Keep it explicit in the clean-machine image instead of relying on host tools.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ripgrep \
     && rm -rf /var/lib/apt/lists/*
 
-ENV PATH=/opt/zig:${PATH}
+# Unversioned clang/clang++ must be LLVM 18: Ubuntu's default clang 14 cannot
+# parse the LLVM 18 libc++ headers that /usr/include/c++/v1 resolves to.
+ENV PATH=/usr/lib/llvm-18/bin:/opt/cmake/bin:/opt/zig:${PATH}
 ENV LLVM_CONFIG=/usr/lib/llvm-18/bin/llvm-config
 ENV VJ_ZIG=/opt/zig/zig
 
