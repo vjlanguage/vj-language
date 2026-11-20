@@ -1,0 +1,147 @@
+import db from "std.db"
+import { Database, SqlValue } from "std.db"
+import { Header, Request, Response } from "std.http"
+import { JsonField, JsonValue } from "std.jsonValue"
+import json from "std.json"
+import { PathParameter, Route, parameter } from "std.httpRouter"
+import strings from "std.string"
+import url from "std.url"
+import { LoginConfig } from "vjblog/src/api/authLoginRoutes"
+import auth from "vjblog/src/api/authLoginRoutes"
+import admin from "vjblog/src/api/adminReadRoutes"
+
+const REVISION_COLUMNS: string = "SELECT r.id, r.title, r.slug, r.status, r.created_at, r.editor_display_name, r.editor_username, r.excerpt"
+
+func field(key: string, value: string) -> JsonField {
+    return JsonField { key: key, value: JsonValue::String(value) }
+}
+
+func response(status: int, fields: [JsonField]) -> Response {
+    return Response {
+        status: status,
+        headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
+        body: json.stringifyValue(JsonValue::Object(fields)),
+    }
+}
+
+func readFailed() -> Response {
+    return response(500, [field("error", "internal_error"), field("message", "Revisions could not be loaded.")])
+}
+
+func text(value: SqlValue) -> string {
+    match value {
+        SqlValue::String(item) => { return item; }
+        SqlValue::Integer(item) => { return strings.fromInt(item); }
+        _ => { return ""; }
+    }
+}
+
+func revisionSource(kind: string) -> string {
+    if kind == "pages" {
+        return " FROM pages LEFT JOIN page_revisions r ON r.page_id = pages.id WHERE pages.id = ?"
+    }
+    return " FROM posts LEFT JOIN post_revisions r ON r.post_id = posts.id WHERE posts.id = ?"
+}
+
+func revisionValue(row: [SqlValue]) -> JsonValue {
+    return JsonValue::Object([
+        field("id", text(row[0])), field("title", text(row[1])), field("slug", text(row[2])),
+        field("status", text(row[3])), field("created_at", text(row[4])),
+        field("editor_display_name", text(row[5])), field("editor_username", text(row[6])),
+        field("excerpt", text(row[7])), field("body_source", text(row[8])),
+    ])
+}
+
+async func revisions(database: Database, config: LoginConfig, request: Request, id: string, kind: string) -> Response {
+    let access = await auth.postReadScope(database, config, request)
+    if access.status != 200 { return access; }
+    mut parameters = [SqlValue::String(id)]
+    mut source = revisionSource(kind)
+    if access.body != "" {
+        if kind != "posts" { return response(403, [field("error", "forbidden")]); }
+        source = source + " AND posts.author_id = ? AND posts.status = 'draft'"
+        parameters.append(SqlValue::String(access.body))
+    }
+    if request.query != "" {
+        let parent = await db.queryOrNull(database, "SELECT 1" + source + " LIMIT 1", parameters)
+        if parent == null { return readFailed(); }
+        if (parent ?? []).length == 0 {
+            return response(404, [field("error", "not_found"), field("message", "Content not found.")])
+        }
+        return await admin.adminListPage(database, admin.adminListQuery(request.query),
+            REVISION_COLUMNS + source + " AND r.id IS NOT NULL", "id DESC", parameters,
+            ["id", "title", "slug", "status", "created_at", "editor_display_name", "editor_username", "excerpt"])
+    }
+    let queried = await db.queryOrNull(database, REVISION_COLUMNS + ", r.body_source" + source + " ORDER BY r.id DESC LIMIT 30", parameters)
+    if queried == null { return readFailed(); }
+    let rows = queried ?? []
+    if rows.length == 0 {
+        return response(404, [field("error", "not_found"), field("message", "Content not found.")])
+    }
+    mut items: [JsonValue] = []
+    for row in rows {
+        if text(row[0]) != "" { items.append(revisionValue(row)); }
+    }
+    return response(200, [JsonField { key: "items", value: JsonValue::Array(items) }])
+}
+
+async func revision(database: Database, config: LoginConfig, request: Request, id: string, revisionId: string, kind: string) -> Response {
+    let access = await auth.postReadScope(database, config, request)
+    if access.status != 200 { return access; }
+    mut source = revisionSource(kind)
+    mut parameters = [SqlValue::String(id)]
+    if access.body != "" {
+        if kind != "posts" { return response(403, [field("error", "forbidden")]); }
+        source = source + " AND posts.author_id = ? AND posts.status = 'draft'"
+        parameters.append(SqlValue::String(access.body))
+    }
+    parameters.append(SqlValue::String(revisionId))
+    let queried = await db.queryOrNull(database,
+        REVISION_COLUMNS + ", r.body_source" + source + " AND r.id = ? LIMIT 1", parameters)
+    if queried == null { return readFailed(); }
+    let rows = queried ?? []
+    if rows.length == 0 {
+        return response(404, [field("error", "not_found"), field("message", "Revision not found.")])
+    }
+    return response(200, [JsonField { key: "item", value: revisionValue(rows[0]) }])
+}
+
+async func publicationActivity(database: Database, config: LoginConfig, request: Request) -> Response {
+    let access = await auth.authorize(database, config, request)
+    if access.status != 200 { return access; }
+    let query = admin.adminListQuery(request.query)
+    let filters = url.parseQuery(request.query)
+    let kind = SqlValue::String(url.first(filters, "kind"))
+    let fromDay = url.first(filters, "recorded_from")
+    let throughDay = url.first(filters, "recorded_through")
+    let dates = await admin.dateRangeStatus(database, fromDay, throughDay)
+    if dates != 200 { return admin.dateRangeError(dates); }
+    let lowerBound = SqlValue::String(fromDay)
+    let upperBound = SqlValue::String(throughDay)
+    let state = SqlValue::String(query.status)
+    let search = SqlValue::String(query.search)
+    return await admin.adminListPage(database, query,
+        "SELECT kind, revision_id, content_id, title, status, previous_status, actor, created_at FROM (" +
+        "SELECT 'post' AS kind, id AS revision_id, post_id AS content_id, title, status, " +
+        "CASE WHEN editor_user_id = 0 AND editor_display_name = 'Scheduled publisher' THEN editor_display_name ELSE editor_username END AS actor, created_at, " +
+        "CASE WHEN editor_user_id = 0 AND editor_display_name = 'Scheduled publisher' THEN 'scheduled' ELSE previous_status END AS previous_status FROM post_revisions " +
+        "UNION ALL SELECT 'page', id, page_id, title, status, editor_username, created_at, " +
+        "previous_status FROM page_revisions" +
+        ") WHERE status != previous_status AND (previous_status != '' OR status != 'draft') AND actor != '' " +
+        "AND (? = '' OR kind = ?) AND (? = '' OR status = ?) " +
+        "AND (? = '' OR instr(lower(title), lower(?)) > 0 OR instr(lower(actor), lower(?)) > 0) " +
+        "AND (? = '' OR date(created_at) >= ?) AND (? = '' OR date(created_at) <= ?)",
+        "created_at DESC, kind ASC, revision_id DESC", [kind, kind, state, state, search, search, search,
+            lowerBound, lowerBound, upperBound, upperBound],
+        ["kind", "revision_id", "content_id", "title", "status", "previous_status", "actor", "created_at"])
+}
+
+export func revisionReadRoutes(database: Database, config: LoginConfig) -> [Route] {
+    return [
+        Route { method: "GET", pattern: "/api/v1/admin/activity", handler: (request: Request, _parameters: [PathParameter]) => publicationActivity(database, config, request) },
+        Route { method: "GET", pattern: "/api/v1/admin/posts/:id/revisions", handler: (request: Request, parameters: [PathParameter]) => revisions(database, config, request, parameter(parameters, "id"), "posts") },
+        Route { method: "GET", pattern: "/api/v1/admin/pages/:id/revisions", handler: (request: Request, parameters: [PathParameter]) => revisions(database, config, request, parameter(parameters, "id"), "pages") },
+        Route { method: "GET", pattern: "/api/v1/admin/posts/:id/revisions/:revisionId", handler: (request: Request, parameters: [PathParameter]) => revision(database, config, request, parameter(parameters, "id"), parameter(parameters, "revisionId"), "posts") },
+        Route { method: "GET", pattern: "/api/v1/admin/pages/:id/revisions/:revisionId", handler: (request: Request, parameters: [PathParameter]) => revision(database, config, request, parameter(parameters, "id"), parameter(parameters, "revisionId"), "pages") },
+    ]
+}

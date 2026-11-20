@@ -1,0 +1,254 @@
+import url from "std.url"
+import strings from "std.string"
+import db from "std.db"
+import { Database, SqlValue, Transaction } from "std.db"
+import { Header, Response } from "std.http"
+import json from "std.json"
+import { JsonField, JsonValue } from "std.jsonValue"
+
+func field(key: string, value: string) -> JsonField {
+    return JsonField { key: key, value: JsonValue::String(value) }
+}
+
+func response(status: int, fields: [JsonField]) -> Response {
+    return Response {
+        status: status,
+        headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
+        body: json.stringifyValue(JsonValue::Object(fields)),
+    }
+}
+
+func failure(status: int, code: string, message: string) -> Response {
+    return response(status, [field("error", code), field("message", message)])
+}
+
+export struct QuickEdit {
+    title: string,
+    slug: string,
+    status: string,
+    version: string,
+    statusOnly: bool,
+    requiresApproval: bool,
+}
+
+export async func save(database: Database, id: int, editor: string, edit: QuickEdit, isPost: bool, revisionSql: string) -> Response {
+    if id <= 0 { return failure(404, "not_found", "Content not found."); }
+    if edit.version == "" || (!edit.statusOnly && (edit.title == "" || edit.slug == "")) {
+        return failure(400, "validation_error", "Title, slug and current version are required.")
+    }
+    if edit.status != "draft" && edit.status != "published" &&
+        (!isPost || (edit.status != "archived" && edit.status != "scheduled")) {
+        return failure(400, "validation_error", "Choose a supported status.")
+    }
+    mut table = "pages"
+    mut trash = "EXISTS (SELECT 1 FROM page_trash WHERE page_id = pages.id)"
+    mut publication = ""
+    if isPost {
+        table = "posts"
+        trash = "EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id)"
+        publication = ", published_at = CASE WHEN status = ? THEN published_at WHEN ? = 'published' THEN CURRENT_TIMESTAMP ELSE NULL END"
+    }
+
+    let idValue = SqlValue::Integer(id)
+    let transaction: Transaction = await db.begin(database)
+    mut importKind = "'page'"
+    if isPost { importKind = "'post'"; }
+    let inspected = await db.queryTransactionOrNull(transaction,
+        "SELECT updated_at = ?, status, " + trash + ", EXISTS (SELECT 1 FROM " + table + " AS other WHERE other.slug = ? AND other.id != " + table + ".id), " +
+        "(length(trim(body_source)) > 0 AND length(trim(body_html)) = 0 AND EXISTS (SELECT 1 FROM wxr_imports WHERE kind = " + importKind + " AND content_id = " + table + ".id)) FROM " + table + " WHERE id = ?",
+        [SqlValue::String(edit.version), SqlValue::String(edit.slug), idValue])
+    if inspected == null {
+        await db.rollback(transaction)
+        return failure(500, "internal_error", "Content could not be loaded.")
+    }
+    let rows = inspected ?? []
+    if rows.length == 0 {
+        await db.rollback(transaction)
+        return failure(404, "not_found", "Content not found.")
+    }
+    let row = rows[0]
+    if !flag(row[0]) || flag(row[2]) {
+        await db.rollback(transaction)
+        return failure(409, "content_conflict", "Content changed or moved to Trash. Reload the list before trying again.")
+    }
+    if edit.requiresApproval {
+        let approval = await db.queryTransactionOrNull(transaction,
+            "SELECT 1 FROM post_reviews JOIN posts ON posts.id = post_reviews.post_id " +
+            "WHERE posts.id = ? AND posts.status = 'draft' AND post_reviews.state = 'approved' AND post_reviews.post_version = posts.updated_at",
+            [idValue])
+        if approval == null {
+            await db.rollback(transaction)
+            return failure(500, "internal_error", "Approval could not be verified.")
+        }
+        if (approval ?? []).length != 1 {
+            await db.rollback(transaction)
+            return failure(409, "review_conflict", "The current draft must be approved before publishing from the review queue.")
+        }
+    }
+    if (edit.status == "published" || edit.status == "scheduled") && flag(row[4]) {
+        await db.rollback(transaction)
+        return failure(409, "body_requires_editor", "Open the full editor and save the body before publishing.")
+    }
+    if edit.status == "scheduled" && !scheduled(row[1]) {
+        await db.rollback(transaction)
+        return failure(400, "validation_error", "Use the full editor to schedule publication.")
+    }
+    if !edit.statusOnly && flag(row[3]) {
+        await db.rollback(transaction)
+        return failure(409, "slug_conflict", "Slug is already in use.")
+    }
+    let state = SqlValue::String(edit.status)
+    mut assignments = "status = ?"
+    mut parameters: [SqlValue] = []
+    if !edit.statusOnly {
+        assignments = "title = ?, slug = ?, " + assignments
+        parameters.append(SqlValue::String(edit.title))
+        parameters.append(SqlValue::String(edit.slug))
+    }
+    parameters.append(state)
+    if isPost {
+        parameters.append(state)
+        parameters.append(state)
+    }
+    parameters.append(idValue)
+    parameters.append(SqlValue::String(edit.version))
+    let updated = await db.executeTransactionOrNull(transaction, "UPDATE " + table +
+        " SET " + assignments + publication +
+        ", updated_at = MAX(strftime('%Y-%m-%d %H:%M:%f', 'now'), strftime('%Y-%m-%d %H:%M:%f', updated_at, '+0.001 seconds')) WHERE id = ? AND updated_at = ?", parameters)
+    if (updated ?? 0) != 1 {
+        await db.rollback(transaction)
+        if updated == null { return failure(500, "internal_error", "Content could not be updated."); }
+        return failure(409, "content_conflict", "Content changed. Reload the list before trying again.")
+    }
+    let revision = await db.executeTransactionOrNull(transaction, revisionSql, [row[1], SqlValue::String(editor), idValue])
+    if (revision ?? 0) != 1 {
+        await db.rollback(transaction)
+        return failure(500, "internal_error", "The revision could not be saved.")
+    }
+    if edit.requiresApproval {
+        let recorded = await db.executeTransactionOrNull(transaction,
+            "INSERT INTO post_review_history(post_id,post_version,state,actor,changed_at,return_note) " +
+            "SELECT ?,?,'published',username,CURRENT_TIMESTAMP,'' FROM users WHERE id = ?",
+            [idValue, SqlValue::String(edit.version), SqlValue::String(editor)])
+        if (recorded ?? 0) != 1 {
+            await db.rollback(transaction)
+            return failure(500, "internal_error", "Publication review history could not be saved.")
+        }
+    }
+    await db.commit(transaction)
+    return response(200, [field("id", strings.fromInt(id))])
+}
+
+
+
+func scheduled(value: SqlValue) -> bool {
+    match value {
+        SqlValue::String(status) => { return status == "scheduled"; }
+        _ => { return false; }
+    }
+}
+
+func flag(value: SqlValue) -> bool {
+    match value {
+        SqlValue::Integer(number) => { return number == 1; }
+        _ => { return false; }
+    }
+}
+
+func jsonText(value: JsonValue, key: string) -> string {
+    match value {
+        JsonValue::Object(fields) => {
+            for item in fields {
+                if item.key == key {
+                    match item.value {
+                        JsonValue::String(text) => { return text; }
+                        _ => { return ""; }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    return ""
+}
+
+func batchRows(value: JsonValue) -> [JsonValue] {
+    match value {
+        JsonValue::Object(fields) => {
+            for item in fields {
+                if item.key == "items" {
+                    match item.value {
+                        JsonValue::Array(rows) => { return rows; }
+                        _ => { return []; }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    return []
+}
+
+export async func saveStatuses(database: Database, editor: string, body: string, isPost: bool, revisionSql: string) -> Response {
+    let parsed = json.parseValue(body)
+    let status = jsonText(parsed, "status")
+    if status != "draft" && status != "published" && !(isPost && status == "archived") {
+        return failure(400, "validation_error", "Choose a supported batch status.")
+    }
+    let targets = batchTargets(parsed)
+    if targets.length == 0 { return invalidBatch(); }
+    mut results: [JsonValue] = []
+    for target in targets {
+        let result = await save(database, target.id, editor,
+            QuickEdit { title: "", slug: "", status: status, version: target.version, statusOnly: true, requiresApproval: false }, isPost, revisionSql)
+        results.append(batchResult(target.id, result))
+    }
+    return batchResponse(results)
+}
+
+
+export struct BatchTarget {
+    id: int,
+    version: string,
+}
+
+export func batchTargets(parsed: JsonValue) -> [BatchTarget] {
+    return batchTargetsWithVersionKey(parsed, "expected_updated_at")
+}
+
+export func batchTargetsWithVersionKey(parsed: JsonValue, versionKey: string) -> [BatchTarget] {
+    let items = batchRows(parsed)
+    if items.length == 0 || items.length > 100 {
+        return [];
+    }
+    mut ids: [int] = []
+    mut targets: [BatchTarget] = []
+    for item in items {
+        let rawId = jsonText(item, "id")
+        let id = url.positiveQueryInteger(rawId, 0)
+        let version = jsonText(item, versionKey)
+        if id <= 0 || strings.fromInt(id) != rawId || version == "" {
+            return [];
+        }
+        for previous in ids {
+            if previous == id { return []; }
+        }
+        ids.append(id)
+        targets.append(BatchTarget { id: id, version: version })
+    }
+    return targets
+}
+
+export func invalidBatch() -> Response {
+    return failure(400, "validation_error", "Provide 1 to 100 distinct content IDs with versions.")
+}
+
+export func batchResult(id: int, result: Response) -> JsonValue {
+    mut message = ""
+    if result.status != 200 { message = jsonText(json.parseValue(result.body), "message"); }
+    return JsonValue::Object([field("id", strings.fromInt(id)), field("outcome", message)])
+}
+
+export func batchResponse(results: [JsonValue]) -> Response {
+    return response(200, [JsonField { key: "results", value: JsonValue::Array(results) }])
+}

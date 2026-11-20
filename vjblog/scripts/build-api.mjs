@@ -6,7 +6,7 @@ import { loadPackageEnv } from "./env-file.mjs";
 
 const packageRoot = resolve(import.meta.dirname, "..");
 loadPackageEnv(packageRoot);
-const repositoryRoot = resolve(packageRoot, "..");
+const repositoryRoot = resolve(process.env.VJ_WORKSPACE_ROOT?.trim() || resolve(packageRoot, ".."));
 const configuredArtifactRoot = process.env.VJ_ARTIFACT_ROOT?.trim();
 function resolveConfiguredPath(value) {
   if (!value) return "";

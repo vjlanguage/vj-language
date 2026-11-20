@@ -7,7 +7,7 @@ import { PathParameter, Route } from "std.httpRouter"
 import httpRouter from "std.httpRouter"
 import strings from "std.string"
 
-const PUBLIC_POST: string = "(posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP))"
+const PUBLIC_POST: string = "(posts.is_private = 0 AND (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)))"
 
 func text(value: SqlValue) -> string {
     match value {
@@ -43,7 +43,7 @@ async func handlePost(database: Database, parameters: [PathParameter]) -> Respon
         return errorResponse(400, "invalid_slug", "Post slug is required.")
     }
     let rows = await db.query(database,
-        "SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(posts.updated_at, ''), COALESCE(posts.body_html, ''), COALESCE(media.original_name, ''), COALESCE(media.size_bytes, 0), COALESCE(posts.created_at, ''), (SELECT json_group_array(json_object('id', COALESCE(CAST(categories.id AS TEXT), ''), 'name', COALESCE(categories.name, ''), 'slug', COALESCE(categories.slug, ''), 'description', COALESCE(categories.description, '')) ORDER BY categories.name COLLATE NOCASE) FROM categories JOIN post_categories ON post_categories.category_id = categories.id WHERE post_categories.post_id = posts.id), (SELECT json_group_array(json_object('id', COALESCE(CAST(tags.id AS TEXT), ''), 'name', COALESCE(tags.name, ''), 'slug', COALESCE(tags.slug, ''), 'description', '') ORDER BY tags.name COLLATE NOCASE) FROM tags JOIN post_tags ON post_tags.tag_id = tags.id WHERE post_tags.post_id = posts.id) FROM posts LEFT JOIN users ON users.id = posts.author_id LEFT JOIN media ON media.id = posts.cover_media_id WHERE posts.slug = ? AND " + PUBLIC_POST + " LIMIT 1",
+        "SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(posts.updated_at, ''), COALESCE(posts.body_html, ''), COALESCE(media.original_name, ''), COALESCE(media.size_bytes, 0), COALESCE(posts.created_at, ''), (SELECT json_group_array(json_object('id', COALESCE(CAST(categories.id AS TEXT), ''), 'name', COALESCE(categories.name, ''), 'slug', COALESCE(categories.slug, ''), 'description', COALESCE(categories.description, '')) ORDER BY categories.name COLLATE NOCASE) FROM categories JOIN post_categories ON post_categories.category_id = categories.id WHERE post_categories.post_id = posts.id), (SELECT json_group_array(json_object('id', COALESCE(CAST(tags.id AS TEXT), ''), 'name', COALESCE(tags.name, ''), 'slug', COALESCE(tags.slug, ''), 'description', '') ORDER BY tags.name COLLATE NOCASE) FROM tags JOIN post_tags ON post_tags.tag_id = tags.id WHERE post_tags.post_id = posts.id), COALESCE(posts.seo_title, ''), COALESCE(posts.seo_description, ''), COALESCE(media.caption, '') FROM posts LEFT JOIN users ON users.id = posts.author_id LEFT JOIN media ON media.id = posts.cover_media_id WHERE posts.slug = ? AND " + PUBLIC_POST + " LIMIT 1",
         [SqlValue::String(slug)])
     if rows.length == 0 {
         return errorResponse(404, "not_found", "Post not found.")
@@ -66,6 +66,9 @@ async func handlePost(database: Database, parameters: [PathParameter]) -> Respon
         field("created_at", text(row[15])),
         field("cover_original_name", text(row[13])),
         field("cover_size_bytes", text(row[14])),
+        field("seo_title", text(row[18])),
+        field("seo_description", text(row[19])),
+        field("cover_caption", text(row[20])),
         JsonField { key: "categories", value: json.parseValue(text(row[16])) },
         JsonField { key: "tags", value: json.parseValue(text(row[17])) },
     ])
@@ -82,7 +85,7 @@ async func handlePage(database: Database, parameters: [PathParameter]) -> Respon
         return errorResponse(400, "invalid_slug", "Page slug is required.")
     }
     let rows = await db.query(database,
-        "SELECT pages.id, pages.title, pages.slug, pages.excerpt, COALESCE(pages.body_html, ''), COALESCE(pages.show_in_nav, 0), COALESCE(pages.nav_order, 0), COALESCE(pages.nav_label, ''), COALESCE(pages.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(pages.seo_title, ''), COALESCE(pages.seo_description, ''), COALESCE(pages.created_at, ''), COALESCE(pages.updated_at, '') FROM pages LEFT JOIN media ON media.id = pages.cover_media_id WHERE pages.slug = ? AND pages.status = 'published' LIMIT 1",
+        "SELECT pages.id, pages.title, pages.slug, pages.excerpt, COALESCE(pages.body_html, ''), COALESCE(pages.show_in_nav, 0), COALESCE(pages.nav_order, 0), COALESCE(pages.nav_label, ''), COALESCE(pages.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(pages.seo_title, ''), COALESCE(pages.seo_description, ''), COALESCE(pages.created_at, ''), COALESCE(pages.updated_at, ''), COALESCE(media.caption, '') FROM pages LEFT JOIN media ON media.id = pages.cover_media_id WHERE pages.slug = ? AND pages.status = 'published' AND pages.is_private = 0 LIMIT 1",
         [SqlValue::String(slug)])
     if rows.length == 0 {
         return errorResponse(404, "not_found", "Page not found.")
@@ -105,6 +108,7 @@ async func handlePage(database: Database, parameters: [PathParameter]) -> Respon
         field("seo_description", text(row[13])),
         field("created_at", text(row[14])),
         field("updated_at", text(row[15])),
+        field("cover_caption", text(row[16])),
     ])
     return Response {
         status: 200,

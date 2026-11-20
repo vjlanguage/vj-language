@@ -7,8 +7,9 @@ import { PathParameter, Route } from "std.httpRouter"
 import httpRouter from "std.httpRouter"
 import url from "std.url"
 import strings from "std.string"
+import paging from "vjblog/src/api/publicDirectoryPaging"
 
-const PUBLIC_POST: string = "(posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP))"
+const PUBLIC_POST: string = "(posts.is_private = 0 AND (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)))"
 
 func text(value: SqlValue) -> string {
     match value {
@@ -80,7 +81,7 @@ func requestedPage(request: Request) -> int {
     return url.positiveQueryInteger(values[0], 1)
 }
 
-func archivePost(row: [SqlValue]) -> JsonValue {
+export func archivePost(row: [SqlValue]) -> JsonValue {
     return JsonValue::Object([
         field("id", text(row[0])),
         field("title", text(row[1])),
@@ -92,8 +93,8 @@ func archivePost(row: [SqlValue]) -> JsonValue {
     ])
 }
 
-func archivePage(rows: [[SqlValue]], page: int, total: int, year: string, month: string) -> Response {
-    let totalPages = (total + 9) / 10
+func archivePage(rows: [[SqlValue]], page: int, pageSize: int, total: int, year: string, month: string) -> Response {
+    let totalPages = (total + pageSize - 1) / pageSize
     mut items: [JsonValue] = []
     for row in rows {
         items.append(archivePost(row))
@@ -101,7 +102,7 @@ func archivePage(rows: [[SqlValue]], page: int, total: int, year: string, month:
     let payload = JsonValue::Object([
         JsonField { key: "items", value: JsonValue::Array(items) },
         field("page", strings.fromInt(page)),
-        field("page_size", "10"),
+        field("page_size", strings.fromInt(pageSize)),
         field("total_items", strings.fromInt(total)),
         field("total_pages", strings.fromInt(totalPages)),
         field("year", year),
@@ -114,10 +115,19 @@ func archivePage(rows: [[SqlValue]], page: int, total: int, year: string, month:
     }
 }
 
-async func handleArchiveIndex(database: Database, _request: Request) -> Response {
-    let rows = await db.query(database,
-        "SELECT strftime('%Y', COALESCE(posts.published_at, posts.created_at)) AS year, strftime('%m', COALESCE(posts.published_at, posts.created_at)) AS month, COUNT(*) AS post_count FROM posts WHERE " + PUBLIC_POST + " GROUP BY strftime('%Y', COALESCE(posts.published_at, posts.created_at)), strftime('%m', COALESCE(posts.published_at, posts.created_at)) ORDER BY year DESC, month DESC",
-        [])
+async func handleArchiveIndex(database: Database, request: Request) -> Response {
+    let periods = "SELECT strftime('%Y', COALESCE(posts.published_at, posts.created_at)) AS year, strftime('%m', COALESCE(posts.published_at, posts.created_at)) AS month, COUNT(*) AS post_count FROM posts WHERE " + PUBLIC_POST + " GROUP BY year, month"
+    let options = paging.directoryPaging(request)
+    mut listSql = periods + " ORDER BY year DESC, month DESC"
+    mut parameters: [SqlValue] = []
+    mut total = 0
+    if options.enabled {
+        let countRows = await db.query(database, "SELECT COUNT(*) FROM (" + periods + ")", [])
+        total = paging.countValue(countRows)
+        listSql = listSql + " LIMIT ? OFFSET ?"
+        parameters = paging.directoryParameters(options, total)
+    }
+    let rows = await db.query(database, listSql, parameters)
     mut items: [JsonValue] = []
     for row in rows {
         let year = text(row[0])
@@ -129,12 +139,14 @@ async func handleArchiveIndex(database: Database, _request: Request) -> Response
             field("label", strings.concat(year, strings.concat("-", month))),
         ]))
     }
+    mut fields: [JsonField] = [JsonField { key: "items", value: JsonValue::Array(items) }]
+    if options.enabled {
+        for field in paging.directoryFields(options, total) { fields.append(field); }
+    }
     return Response {
         status: 200,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
-        body: json.stringifyValue(JsonValue::Object([
-            JsonField { key: "items", value: JsonValue::Array(items) },
-        ])),
+        body: json.stringifyValue(JsonValue::Object(fields)),
     }
 }
 
@@ -166,24 +178,26 @@ async func handleArchivePeriod(database: Database, request: Request, year: strin
         return errorResponse(404, "not_found", "Archive year not found.")
     }
 
-    let totalPages = (total + 9) / 10
+    let pageSize = await paging.publicArticlePageSize(database)
+    let totalPages = (total + pageSize - 1) / pageSize
     let requested = requestedPage(request)
     mut page = requested
     if page > totalPages { page = totalPages; }
-    let offset = (page - 1) * 10
+    let offset = (page - 1) * pageSize
     mut listSql = ""
     if hasMonth {
-        listSql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, '') FROM posts LEFT JOIN users ON users.id = posts.author_id WHERE " + PUBLIC_POST + " AND strftime('%Y', COALESCE(posts.published_at, posts.created_at)) = ? AND strftime('%m', COALESCE(posts.published_at, posts.created_at)) = ? ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC LIMIT 10 OFFSET ?"
+        listSql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, '') FROM posts LEFT JOIN users ON users.id = posts.author_id WHERE " + PUBLIC_POST + " AND strftime('%Y', COALESCE(posts.published_at, posts.created_at)) = ? AND strftime('%m', COALESCE(posts.published_at, posts.created_at)) = ? ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC LIMIT ? OFFSET ?"
     } else {
-        listSql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, '') FROM posts LEFT JOIN users ON users.id = posts.author_id WHERE " + PUBLIC_POST + " AND strftime('%Y', COALESCE(posts.published_at, posts.created_at)) = ? ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC LIMIT 10 OFFSET ?"
+        listSql = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, '') FROM posts LEFT JOIN users ON users.id = posts.author_id WHERE " + PUBLIC_POST + " AND strftime('%Y', COALESCE(posts.published_at, posts.created_at)) = ? ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC LIMIT ? OFFSET ?"
     }
     mut listParameters: [SqlValue] = [SqlValue::String(normalizedYear)]
     if hasMonth { listParameters.append(SqlValue::String(normalized)); }
+    listParameters.append(SqlValue::Integer(pageSize))
     listParameters.append(SqlValue::Integer(offset))
     let rows = await db.query(database, listSql, listParameters)
     mut responseMonth = ""
     if hasMonth { responseMonth = normalized; }
-    return archivePage(rows, page, total, normalizedYear, responseMonth)
+    return archivePage(rows, page, pageSize, total, normalizedYear, responseMonth)
 }
 
 async func handleArchiveYear(database: Database, request: Request, parameters: [PathParameter]) -> Response {

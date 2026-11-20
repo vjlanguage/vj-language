@@ -1,0 +1,192 @@
+import db from "std.db"
+import { Database, SqlValue, Transaction } from "std.db"
+import { Header, Request, Response } from "std.http"
+import strings from "std.string"
+import json from "std.json"
+import { JsonValue } from "std.jsonValue"
+import { PathParameter, Route, parameter } from "std.httpRouter"
+import url from "std.url"
+import auth from "vjblog/src/api/authLoginRoutes"
+import { LoginConfig } from "vjblog/src/api/authLoginRoutes"
+import lists from "vjblog/src/api/adminReadRoutes"
+
+func response(status: int, body: string) -> Response {
+    return Response {
+        status: status,
+        headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }, Header { name: "cache-control", value: "no-store" }],
+        body: body,
+    }
+}
+
+func field(value: JsonValue, key: string) -> string {
+    match value {
+        JsonValue::Object(fields) => {
+            for item in fields {
+                if item.key == key {
+                    match item.value {
+                        JsonValue::String(value) => { return value; }
+                        _ => { return ""; }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    return ""
+}
+
+async func adminId(database: Database, config: LoginConfig, request: Request) -> Response {
+    let checked = await auth.authenticate(database, config, request)
+    if checked.status != 200 { return checked; }
+    match json.parseValue(checked.body) {
+        JsonValue::Object(fields) => {
+            for entry in fields {
+                if entry.key == "user" && field(entry.value, "role") == "admin" {
+                    return response(200, field(entry.value, "id"))
+                }
+            }
+        }
+        _ => {}
+    }
+    return response(403, "{\"error\":\"forbidden\",\"message\":\"Only administrators can manage users.\"}")
+}
+
+async func users(database: Database, config: LoginConfig, request: Request) -> Response {
+    let checked = await adminId(database, config, request)
+    if checked.status != 200 { return checked; }
+    let query = lists.adminListQuery(request.query)
+    let status = SqlValue::String(query.status)
+    let search = SqlValue::String(query.search)
+    let role = SqlValue::String(url.first(url.parseQuery(request.query), "role"))
+    mut order = "username COLLATE NOCASE ASC, id ASC"
+    if query.sort == "newest" { order = "created_at DESC, id DESC"; }
+    if query.sort == "oldest" { order = "created_at ASC, id ASC"; }
+    return await lists.adminListPage(database, query,
+        "SELECT id, username, display_name, role, is_active, created_at FROM users " +
+        "WHERE (? = '' OR (? = 'active' AND is_active = 1) OR (? = 'inactive' AND is_active = 0)) " +
+        "AND (? = '' OR instr(lower(username),lower(?)) > 0 OR instr(lower(display_name),lower(?)) > 0) " +
+        "AND (? = '' OR role = ?)",
+        order, [status, status, status, search, search, search, role, role],
+        ["id", "username", "display_name", "role", "is_active", "created_at"])
+}
+
+async func authors(database: Database, config: LoginConfig, request: Request) -> Response {
+    let checked = await auth.authorize(database, config, request)
+    if checked.status != 200 { return checked; }
+    let query = lists.adminListQuery(request.query)
+    let search = SqlValue::String(query.search)
+    let parameters = url.parseQuery(request.query)
+    let id = SqlValue::String(url.first(parameters, "id"))
+    mut scope = "EXISTS (SELECT 1 FROM posts WHERE author_id = users.id)"
+    if url.first(parameters, "assignable") == "1" { scope = "is_active = 1"; }
+    return await lists.adminListPage(database, query,
+        "SELECT id, username, display_name FROM users WHERE " + scope + " " +
+        "AND (? = '' OR users.id = ?) AND (? = '' OR instr(lower(username),lower(?)) > 0 OR instr(lower(display_name),lower(?)) > 0)",
+        "display_name COLLATE NOCASE ASC, username COLLATE NOCASE ASC, id ASC", [id, id, search, search, search],
+        ["id", "username", "display_name"])
+}
+
+async func createUser(database: Database, config: LoginConfig, request: Request) -> Response {
+    let checked = await adminId(database, config, request)
+    if checked.status != 200 { return checked; }
+    let body = json.parseValue(request.body)
+    let username = strings.trim(field(body, "username"))
+    let displayName = strings.trim(field(body, "display_name"))
+    let passwordHash = field(body, "password_hash")
+    let role = field(body, "role")
+    if username == "" || strings.len(username) > 40 || !strings.allAsciiIn(username, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") ||
+        strings.len(displayName) > 80 || strings.len(passwordHash) != 60 || !strings.startsWith(passwordHash, "$2b$12$") ||
+        !strings.allAsciiIn(strings.substring(passwordHash, 7, 60), "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789./") ||
+        (role != "admin" && role != "editor" && role != "author") {
+        return response(400, "{\"error\":\"validation_error\",\"message\":\"Use a valid username, role and bcrypt password hash.\"}")
+    }
+    let created = await db.executeOrNull(database,
+        "INSERT INTO users(username,display_name,password_hash,role) SELECT ?,?,?,? FROM users AS actor WHERE actor.id = ? AND actor.is_active = 1 AND actor.role = 'admin' ON CONFLICT(username) DO NOTHING",
+        [SqlValue::String(username), SqlValue::String(displayName), SqlValue::String(passwordHash), SqlValue::String(role), SqlValue::String(checked.body)])
+    if created == null { return response(500, "{\"error\":\"internal_error\",\"message\":\"The account could not be created.\"}"); }
+    if (created ?? 0) != 1 {
+        return response(409, "{\"error\":\"account_conflict\",\"message\":\"That username is already in use or your access changed.\"}")
+    }
+    return response(201, "{}")
+}
+
+async func setActive(database: Database, config: LoginConfig, request: Request, rawId: string) -> Response {
+    let checked = await adminId(database, config, request)
+    if checked.status != 200 { return checked; }
+    let id = url.positiveQueryInteger(rawId, 0)
+    let active = field(json.parseValue(request.body), "is_active")
+    if id <= 0 || (active != "1" && active != "0") {
+        return response(400, "{\"error\":\"validation_error\",\"message\":\"Provide a user ID and set is_active to 0 or 1.\"}")
+    }
+    if id == url.positiveQueryInteger(checked.body, 0) && active == "0" {
+        return response(409, "{\"error\":\"self_deactivation\",\"message\":\"You cannot deactivate your own account.\"}")
+    }
+    let target = SqlValue::Integer(id)
+    let requested = SqlValue::String(active)
+    let transaction: Transaction = await db.begin(database)
+    let updated = await db.executeTransactionOrNull(transaction,
+        "UPDATE users SET is_active = ?, auth_version = auth_version + CASE WHEN is_active <> CAST(? AS INTEGER) THEN 1 ELSE 0 END " +
+        "WHERE id = ? AND EXISTS (SELECT 1 FROM users AS actor WHERE actor.id = ? AND actor.role = 'admin' AND actor.is_active = 1)",
+        [requested, requested, target, SqlValue::String(checked.body)])
+    if (updated ?? 0) != 1 {
+        await db.rollback(transaction)
+        if updated == null { return response(500, "{\"error\":\"internal_error\",\"message\":\"Account status could not be saved.\"}"); }
+        return response(409, "{\"error\":\"user_unavailable\",\"message\":\"The account or your access changed. Reload the list.\"}")
+    }
+    if active == "0" {
+        let revoked = await db.executeTransactionOrNull(transaction,
+            "UPDATE refresh_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE user_id = ? AND revoked_at = ''", [target])
+        if revoked == null {
+            await db.rollback(transaction)
+            return response(500, "{\"error\":\"internal_error\",\"message\":\"Account sessions could not be revoked.\"}")
+        }
+    }
+    await db.commit(transaction)
+    return response(200, "{}")
+}
+
+async func setRole(database: Database, config: LoginConfig, request: Request, rawId: string) -> Response {
+    let checked = await adminId(database, config, request)
+    if checked.status != 200 { return checked; }
+    let id = url.positiveQueryInteger(rawId, 0)
+    let body = json.parseValue(request.body)
+    let role = field(body, "role")
+    let expected = field(body, "expected_role")
+    if id <= 0 || expected == "" || (role != "admin" && role != "editor" && role != "author") {
+        return response(400, "{\"error\":\"validation_error\",\"message\":\"Provide a user ID, role and current role.\"}")
+    }
+    if id == url.positiveQueryInteger(checked.body, 0) && role != "admin" {
+        return response(409, "{\"error\":\"self_role_change\",\"message\":\"You cannot remove your own administrator access.\"}")
+    }
+    let target = SqlValue::Integer(id)
+    let transaction = await db.begin(database)
+    let changed = await db.executeTransactionOrNull(transaction,
+        "UPDATE users SET role = ?, auth_version = auth_version + CASE WHEN role != ? THEN 1 ELSE 0 END " +
+        "WHERE id = ? AND role = ? AND EXISTS (SELECT 1 FROM users AS actor WHERE actor.id = ? AND actor.role = 'admin' AND actor.is_active = 1)",
+        [SqlValue::String(role), SqlValue::String(role), target, SqlValue::String(expected), SqlValue::String(checked.body)])
+    if (changed ?? 0) != 1 {
+        await db.rollback(transaction)
+        if changed == null { return response(500, "{\"error\":\"internal_error\",\"message\":\"Account role could not be saved.\"}"); }
+        return response(409, "{\"error\":\"user_unavailable\",\"message\":\"The role or your access changed. Reload the list.\"}")
+    }
+    if role != expected {
+        let revoked = await db.executeTransactionOrNull(transaction,
+            "UPDATE refresh_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE user_id = ? AND revoked_at = ''", [target])
+        if revoked == null {
+            await db.rollback(transaction)
+            return response(500, "{\"error\":\"internal_error\",\"message\":\"Account sessions could not be revoked.\"}")
+        }
+    }
+    await db.commit(transaction)
+    return response(200, "{}")
+}
+
+export func adminUserRoutes(database: Database, config: LoginConfig) -> [Route] {
+    return [
+        Route { method: "GET", pattern: "/api/v1/admin/authors", handler: (request: Request, _parameters: [PathParameter]) => authors(database, config, request) },
+        Route { method: "GET", pattern: "/api/v1/admin/users", handler: (request: Request, _params: [PathParameter]) => users(database, config, request) },
+        Route { method: "POST", pattern: "/api/v1/admin/users", handler: (request: Request, _parameters: [PathParameter]) => createUser(database, config, request) },
+        Route { method: "PATCH", pattern: "/api/v1/admin/users/:id/active", handler: (request: Request, params: [PathParameter]) => setActive(database, config, request, parameter(params, "id")) },
+        Route { method: "PATCH", pattern: "/api/v1/admin/users/:id/role", handler: (request: Request, params: [PathParameter]) => setRole(database, config, request, parameter(params, "id")) },
+    ]
+}

@@ -5,8 +5,13 @@ import { JsonField, JsonValue } from "std.jsonValue"
 import json from "std.json"
 import { PathParameter, Route } from "std.httpRouter"
 import strings from "std.string"
+import url from "std.url"
 
-const PUBLIC_POST: string = "(posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP))"
+const PUBLIC_POST: string = "(posts.is_private = 0 AND (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)))"
+
+export func publicFeedPostCondition() -> string {
+    return PUBLIC_POST
+}
 
 func text(value: SqlValue) -> string {
     match value {
@@ -73,27 +78,102 @@ async func handleFeed(database: Database, _request: Request) -> Response {
 }
 
 async func handleMetadata(database: Database, _request: Request) -> Response {
-    let rows = await db.query(database,
-        "SELECT COALESCE((SELECT value FROM site_settings WHERE key = 'site_title'), '') AS site_title, COALESCE((SELECT value FROM site_settings WHERE key = 'site_tagline'), '') AS site_tagline, COALESCE((SELECT value FROM site_settings WHERE key = 'site_description'), '') AS site_description, COALESCE((SELECT value FROM site_settings WHERE key = 'site_about_url'), '') AS site_about_url, COALESCE((SELECT value FROM site_settings WHERE key = 'site_github_url'), '') AS site_github_url, COALESCE((SELECT value FROM site_settings WHERE key = 'site_x_url'), '') AS site_x_url",
+    let queried = await db.queryOrNull(database,
+        "SELECT json_object(" +
+        "'site_title', COALESCE((SELECT value FROM site_settings WHERE key = 'site_title'), ''), " +
+        "'site_tagline', COALESCE((SELECT value FROM site_settings WHERE key = 'site_tagline'), ''), " +
+        "'site_description', COALESCE((SELECT value FROM site_settings WHERE key = 'site_description'), ''), " +
+        "'site_about_url', COALESCE((SELECT value FROM site_settings WHERE key = 'site_about_url'), ''), " +
+        "'site_github_url', COALESCE((SELECT value FROM site_settings WHERE key = 'site_github_url'), ''), " +
+        "'site_x_url', COALESCE((SELECT value FROM site_settings WHERE key = 'site_x_url'), ''), " +
+        "'site_footer_text', COALESCE((SELECT value FROM site_settings WHERE key = 'site_footer_text'), ''), " +
+        "'site_logo_storage_path', COALESCE(logo.storage_path, ''), " +
+        "'site_logo_alt_text', COALESCE(logo.alt_text, ''), " +
+        "'site_favicon_storage_path', COALESCE(favicon.storage_path, ''), " +
+        "'home_page_slug', COALESCE(home.slug, ''), 'public_theme', COALESCE((SELECT value FROM site_settings WHERE key = 'public_theme'), 'default')) " +
+        "FROM (SELECT 1) " +
+        "LEFT JOIN media AS logo ON logo.id = (SELECT value FROM site_settings WHERE key = 'site_logo_media_id') " +
+        "LEFT JOIN media AS favicon ON favicon.id = (SELECT value FROM site_settings WHERE key = 'site_favicon_media_id') " +
+        "LEFT JOIN pages AS home ON home.id = (SELECT value FROM site_settings WHERE key = 'home_page_id') AND home.status = 'published' AND home.is_private = 0",
         [])
-    let values = rows[0]
-    let payload = JsonValue::Object([
-        field("site_title", text(values[0])),
-        field("site_tagline", text(values[1])),
-        field("site_description", text(values[2])),
-        field("site_about_url", text(values[3])),
-        field("site_github_url", text(values[4])),
-        field("site_x_url", text(values[5])),
-    ])
+    if queried == null { return siteReadUnavailable(); }
+    let rows = queried ?? []
+    if rows.length == 0 { return siteReadUnavailable(); }
     return Response {
         status: 200,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
-        body: json.stringifyValue(payload),
+        body: text(rows[0][0]),
     }
 }
 
+func siteReadUnavailable() -> Response {
+    return Response {
+        status: 503,
+        headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
+        body: "{\"error\":\"database_unavailable\",\"message\":\"Site settings or navigation could not be read.\"}",
+    }
+}
+
+async func handleNavigation(database: Database, _request: Request) -> Response {
+    let rows = await db.queryOrNull(database,
+        "SELECT slug, COALESCE(NULLIF(trim(nav_label), ''), title), nav_order, COALESCE((SELECT slug FROM pages parent WHERE parent.id = pages.nav_parent_id), '') FROM pages " +
+        "WHERE status = 'published' AND is_private = 0 AND show_in_nav <> 0 " +
+        "AND (nav_parent_id IS NULL OR EXISTS (SELECT 1 FROM pages parent WHERE parent.id = pages.nav_parent_id AND parent.status = 'published' AND parent.is_private = 0 AND parent.show_in_nav <> 0 AND parent.nav_parent_id IS NULL)) ORDER BY nav_order ASC, id ASC",
+        [])
+    if rows == null { return siteReadUnavailable(); }
+    mut items: [JsonValue] = []
+    for row in rows ?? [] {
+        mut item = [field("slug", text(row[0])), field("label", text(row[1])), field("order", text(row[2]))]
+        if text(row[3]) != "" { item.append(field("parent_slug", text(row[3]))); }
+        items.append(JsonValue::Object(item))
+    }
+    mut values = [JsonField { key: "items", value: JsonValue::Array(items) }]
+    let links = await db.queryOrNull(database, "SELECT value FROM site_settings WHERE key = 'navigation_links'", [])
+    if links == null { return siteReadUnavailable(); }
+    let linkRows = links ?? []
+    if linkRows.length > 0 {
+        match json.parseValue(text(linkRows[0][0])) {
+            JsonValue::Array(entries) => {
+                mut visible: [JsonValue] = []
+                for entry in entries {
+                    let parent = json.objectGetString(entry, "parent_slug")
+                    mut show = parent == ""
+                    for row in rows ?? [] {
+                        if text(row[0]) == parent && text(row[3]) == "" { show = true; }
+                    }
+                    if show && json.objectGetString(entry, "disabled") != "1" { visible.append(entry); }
+                }
+                if visible.length > 0 { values.append(JsonField { key: "links", value: JsonValue::Array(visible) }); }
+            }
+            _ => {}
+        }
+    }
+    return Response {
+        status: 200,
+        headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
+        body: json.stringifyValue(JsonValue::Object(values)),
+    }
+}
+
+async func legacyRedirect(database: Database, request: Request) -> Response {
+    let path = url.first(url.parseQuery(request.query), "path")
+    let rows = await db.queryOrNull(database,
+        "SELECT json_object('kind', redirects.kind, 'slug', COALESCE(posts.slug, pages.slug)) FROM wxr_redirects AS redirects " +
+        "LEFT JOIN posts ON redirects.kind = 'post' AND posts.id = redirects.content_id AND " + PUBLIC_POST +
+        " AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id) " +
+        "LEFT JOIN pages ON redirects.kind = 'page' AND pages.id = redirects.content_id AND pages.status = 'published' AND pages.is_private = 0 " +
+        "WHERE redirects.path = ? AND (posts.id IS NOT NULL OR pages.id IS NOT NULL)", [SqlValue::String(path)])
+    if rows == null { return siteReadUnavailable(); }
+    let matches = rows ?? []
+    if matches.length == 0 {
+        return Response { status: 404, headers: [], body: "" }
+    }
+    return Response { status: 200, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: text(matches[0][0]) }
+}
+
 export func publicFeedRoutes(database: Database) -> [Route] {
-    return [Route {
+    return [
+        Route { method: "GET", pattern: "/api/legacy-redirect", handler: (request: Request, _parameters: [PathParameter]) => legacyRedirect(database, request) },Route {
         method: "GET",
         pattern: "/api/feed",
         handler: (request: Request, _parameters: [PathParameter]) => handleFeed(database, request),
@@ -101,5 +181,9 @@ export func publicFeedRoutes(database: Database) -> [Route] {
         method: "GET",
         pattern: "/api/metadata",
         handler: (request: Request, _parameters: [PathParameter]) => handleMetadata(database, request),
+    }, Route {
+        method: "GET",
+        pattern: "/api/navigation",
+        handler: (request: Request, _parameters: [PathParameter]) => handleNavigation(database, request),
     }]
 }

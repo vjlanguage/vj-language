@@ -329,7 +329,7 @@ func escapeHtml(value: string) -> string {
 }
 
 func mediaKind(url: string) -> string {
-    if !strings.startsWith(url, "/media/uploads/") { return ""; }
+    if !strings.startsWith(url, "/media/uploads/") && !strings.startsWith(url, "/media/oss/") { return ""; }
     let pathWithoutQuery = strings.split(url, "?")[0]
     let path = strings.toLower(strings.split(pathWithoutQuery, "#")[0])
     if strings.endsWith(path, ".mp3") || strings.endsWith(path, ".wav") || strings.endsWith(path, ".ogg") { return "audio"; }

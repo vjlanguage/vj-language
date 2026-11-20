@@ -6,6 +6,11 @@ repo_root="$(cd "$script_dir/../../.." && pwd)"
 cd "$repo_root"
 
 mode="${1:-jwt}"
+module="${2:-}"
+if [[ "$mode" == "ga" && -z "$module" ]]; then
+    echo "GA mode requires one module ID; list them with make check-vjblog-ga-list" >&2
+    exit 2
+fi
 if [[ -z "${VJ_ARTIFACT_ROOT:-}" ]]; then
     if [[ "$mode" == "ga" ]]; then
         ./scripts/maintenance/vj_build.sh -Doptimize=ReleaseFast
@@ -26,10 +31,10 @@ case "$mode" in
         bash scripts/checks/product/vjblog/check_vjblog_jwt_security.sh
         ;;
     ga)
-        bash scripts/checks/product/vjblog/check_vjblog_ga.sh
+        bash scripts/checks/product/vjblog/check_vjblog_ga.sh --module "$module"
         ;;
     *)
-        echo "Usage: $0 [jwt|ga]" >&2
+        echo "Usage: $0 [jwt|ga MODULE]" >&2
         exit 2
         ;;
 esac

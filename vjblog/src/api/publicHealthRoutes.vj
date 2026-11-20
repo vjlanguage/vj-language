@@ -7,21 +7,13 @@ import json from "std.json"
 import { PathParameter, Route } from "std.httpRouter"
 import strings from "std.string"
 
-const HEALTH_COUNTS_SQL: string = "SELECT (SELECT COUNT(*) FROM users WHERE username = 'admin' AND role = 'admin'), (SELECT COUNT(*) FROM posts WHERE status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)), (SELECT COUNT(*) FROM site_settings WHERE key = 'site_title' AND value <> ''), (SELECT COUNT(*) FROM vjblog_schema_migrations WHERE id = 1 AND version = 1)"
+const HEALTH_COUNTS_SQL: string = "SELECT (SELECT COUNT(*) FROM users WHERE role = 'admin'), (SELECT COUNT(*) FROM posts WHERE status = 'published' OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)), (SELECT COUNT(*) FROM site_settings WHERE key = 'site_title' AND value <> ''), (SELECT COUNT(*) FROM vjblog_schema_migrations WHERE id = 1 AND version = 1)"
 
 func integer(value: SqlValue) -> int {
     match value {
         SqlValue::Integer(number) => { return number; }
         _ => { return 0; }
     }
-}
-
-func jsonField(key: string, value: JsonValue) -> JsonField {
-    return JsonField { key: key, value: value }
-}
-
-func stringField(key: string, value: string) -> JsonField {
-    return JsonField { key: key, value: JsonValue::String(value) }
 }
 
 struct HealthPaths {
@@ -77,34 +69,34 @@ async func healthResponse(database: Database, paths: HealthPaths, environment: s
         httpStatus = 200
     }
     let appValue = JsonValue::Object([
-        stringField("name", "vjblog"),
-        stringField("env", environment),
-        stringField("root_dir", paths.appRoot),
-        jsonField("content_dir_ready", JsonValue::Bool(contentReady)),
-        jsonField("media_dir_ready", JsonValue::Bool(mediaReady)),
-        jsonField("uploads_dir_ready", JsonValue::Bool(uploadsReady)),
-        jsonField("derived_dir_ready", JsonValue::Bool(derivedReady)),
-        stringField("status", appStatus),
+        JsonField { key: "name", value: JsonValue::String("vjblog") },
+        JsonField { key: "env", value: JsonValue::String(environment) },
+        JsonField { key: "root_dir", value: JsonValue::String(paths.appRoot) },
+        JsonField { key: "content_dir_ready", value: JsonValue::Bool(contentReady) },
+        JsonField { key: "media_dir_ready", value: JsonValue::Bool(mediaReady) },
+        JsonField { key: "uploads_dir_ready", value: JsonValue::Bool(uploadsReady) },
+        JsonField { key: "derived_dir_ready", value: JsonValue::Bool(derivedReady) },
+        JsonField { key: "status", value: JsonValue::String(appStatus) },
     ])
     let databaseValue = JsonValue::Object([
-        stringField("engine", "sqlite"),
-        stringField("url", dbUrl),
-        jsonField("connected", JsonValue::Bool(true)),
-        jsonField("schema_ready", JsonValue::Bool(schemaReady)),
-        stringField("status", databaseStatus),
-        jsonField("required_tables_present", JsonValue::Bool(requiredTables)),
-        jsonField("schema_version", JsonValue::Integer(schemaVersion)),
-        jsonField("admin_user_count", JsonValue::Integer(adminUserCount)),
-        jsonField("published_post_count", JsonValue::Integer(publishedPostCount)),
-        jsonField("site_title_present", JsonValue::Bool(siteTitleCount > 0)),
+        JsonField { key: "engine", value: JsonValue::String("sqlite") },
+        JsonField { key: "url", value: JsonValue::String(dbUrl) },
+        JsonField { key: "connected", value: JsonValue::Bool(true) },
+        JsonField { key: "schema_ready", value: JsonValue::Bool(schemaReady) },
+        JsonField { key: "status", value: JsonValue::String(databaseStatus) },
+        JsonField { key: "required_tables_present", value: JsonValue::Bool(requiredTables) },
+        JsonField { key: "schema_version", value: JsonValue::Integer(schemaVersion) },
+        JsonField { key: "admin_user_count", value: JsonValue::Integer(adminUserCount) },
+        JsonField { key: "published_post_count", value: JsonValue::Integer(publishedPostCount) },
+        JsonField { key: "site_title_present", value: JsonValue::Bool(siteTitleCount > 0) },
     ])
     return Response {
         status: httpStatus,
         headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
         body: json.stringifyValue(JsonValue::Object([
-            stringField("status", overallStatus),
-            jsonField("app", appValue),
-            jsonField("database", databaseValue),
+            JsonField { key: "status", value: JsonValue::String(overallStatus) },
+            JsonField { key: "app", value: appValue },
+            JsonField { key: "database", value: databaseValue },
         ])),
     }
 }

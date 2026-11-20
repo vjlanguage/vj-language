@@ -1,5 +1,5 @@
 import db from "std.db"
-import { Database, SqlValue } from "std.db"
+import { Database, SqlValue, Transaction } from "std.db"
 import { Header, MultipartPart, Request, Response } from "std.http"
 import { JsonField, JsonValue } from "std.jsonValue"
 import json from "std.json"
@@ -8,7 +8,8 @@ import auth from "vjblog/src/api/authLoginRoutes"
 import { LoginConfig } from "vjblog/src/api/authLoginRoutes"
 import bytes from "std.bytes"
 import crypto from "std.crypto"
-import fs from "std.fs"
+import storage from "vjblog/src/services/mediaStorage"
+import plugins from "vjblog/src/api/settingsMutationRoutes"
 import strings from "std.string"
 
 const MAX_FILE_BYTES: int = 10485760
@@ -73,14 +74,16 @@ func mediaValue(row: [SqlValue]) -> JsonValue {
         stringField("size_bytes", sqlString(row[4])),
         stringField("alt_text", sqlString(row[5])),
         stringField("created_at", sqlString(row[6])),
+        stringField("storage_provider", sqlString(row[7])),
+        stringField("caption", sqlString(row[9])),
     ])
 }
 
 async func findMedia(database: Database, id: int) -> MediaRead {
-    // A zero-column row cannot be produced by this seven-column SELECT and
+    // A zero-column row cannot be produced by this SELECT and
     // preserves database failure through VJ's current nullable-array boundary.
     let rows = await db.queryOrNull(database,
-        "SELECT id, storage_path, original_name, mime_type, size_bytes, alt_text, created_at FROM media WHERE id = ? LIMIT 1",
+        "SELECT media.id, storage_path, original_name, mime_type, size_bytes, alt_text, created_at, COALESCE(media_storage.provider, 'local'), COALESCE(media_storage.object_key, ''), media.caption FROM media LEFT JOIN media_storage ON media_storage.media_id = media.id WHERE media.id = ? LIMIT 1",
         [SqlValue::Integer(id)]) ?? [[]]
     if rows.length == 1 && rows[0].length == 0 { return MediaRead { failed: true, row: [] }; }
     if rows.length == 0 { return MediaRead { failed: false, row: [] }; }
@@ -251,15 +254,6 @@ func storageFileName(originalName: string) -> string {
     return strings.concat(strings.concat(slug, "-"), strings.concat(crypto.uuid(), extension))
 }
 
-func trustedStoragePath(rootDir: string, storedPath: string) -> string {
-    let prefix = "/media/uploads/"
-    if !strings.startsWith(storedPath, prefix) { return ""; }
-    let name = strings.substring(storedPath, strings.len(prefix), strings.len(storedPath))
-    if name == "" || strings.contains(name, "/") || strings.contains(name, "\\") ||
-        strings.contains(name, "..") || strings.startsWith(name, ".") { return ""; }
-    return strings.concat(rootDir, storedPath)
-}
-
 func mediaField(request: Request, fieldName: string) -> string {
     mut value = ""
     for part in request.multipartParts {
@@ -281,36 +275,87 @@ func mediaObject(row: [SqlValue]) -> JsonValue {
     return mediaValue(row)
 }
 
-async func storeUpload(database: Database, rootDir: string, originalName: string, mime: string, altText: string, payload: Bytes) -> StoreResult {
-    let mediaDirectory = strings.concat(rootDir, "/media")
-    let uploadDirectory = strings.concat(mediaDirectory, "/uploads")
-    if !await fs.createDirectoryAsync(mediaDirectory) || !await fs.createDirectoryAsync(uploadDirectory) { return StoreResult { outcome: 1, row: [] }; }
-    let storageName = storageFileName(originalName)
-    let absolutePath = strings.concat(uploadDirectory, strings.concat("/", storageName))
-    if !await fs.writeBytesNewAsync(absolutePath, payload) { return StoreResult { outcome: 1, row: [] }; }
-    let storagePath = strings.concat("/media/uploads/", storageName)
-    // INSERT ... RETURNING id always produces one non-empty row on success.
-    let inserted = await db.queryOrNull(database,
-        "INSERT INTO media (storage_path, original_name, mime_type, size_bytes, alt_text) VALUES (?, ?, ?, ?, ?) RETURNING id",
-        [SqlValue::String(storagePath), SqlValue::String(originalName), SqlValue::String(mime), SqlValue::Integer(bytes.len(payload)), SqlValue::String(altText)]) ?? [[]]
-    if inserted.length == 0 || inserted[0].length == 0 { let _ = await fs.removeFileAsync(absolutePath); return StoreResult { outcome: 2, row: [] }; }
-    // The database row is now durable; remove this path from the cancellation
-    // scope's provisional file ledger before any later read or response work.
-    if !await fs.commitFileAsync(absolutePath) { return StoreResult { outcome: 3, row: [] }; }
+async func insertMedia(database: Database, provider: string, key: string, path: string, name: string, mime: string, size: int, altText: string, caption: string, attachmentPrefix: string) -> int {
+    let transaction: Transaction = await db.begin(database)
+    if provider == "oss" {
+        let claimed = await db.executeTransactionOrNull(transaction,
+            "DELETE FROM media_upload_reservations WHERE object_key = ? AND expires_at > unixepoch()",
+            [SqlValue::String(key)])
+        if (claimed ?? 0) != 1 {
+            await db.rollback(transaction)
+            return 0
+        }
+    }
+    let inserted = await db.queryTransactionOrNull(transaction,
+        "INSERT INTO media (storage_path, original_name, mime_type, size_bytes, alt_text, caption) SELECT ?, ?, ?, ?, ?, ? WHERE ? = '' OR NOT EXISTS (SELECT 1 FROM media WHERE substr(original_name, 1, length(?)) = ?) RETURNING id",
+        [SqlValue::String(path), SqlValue::String(name), SqlValue::String(mime), SqlValue::Integer(size), SqlValue::String(altText), SqlValue::String(caption), SqlValue::String(attachmentPrefix), SqlValue::String(attachmentPrefix), SqlValue::String(attachmentPrefix)]) ?? []
+    if inserted.length == 0 || inserted[0].length == 0 {
+        await db.rollback(transaction)
+        return 0
+    }
     let id = sqlInteger(inserted[0][0])
+    let saved = await db.executeTransactionOrNull(transaction,
+        "INSERT INTO media_storage (media_id, provider, object_key) VALUES (?, ?, ?)",
+        [SqlValue::Integer(id), SqlValue::String(provider), SqlValue::String(key)])
+    if saved == null {
+        await db.rollback(transaction)
+        return 0
+    }
+    await db.commit(transaction)
+    return id
+}
+
+async func storeUpload(database: Database, rootDir: string, provider: string, key: string, originalName: string, mime: string, altText: string, caption: string, payload: Bytes, attachmentPrefix: string) -> StoreResult {
+    let storagePath = storage.publicPath(provider, key)
+    if provider == "oss" {
+        let reserved = await db.executeOrNull(database,
+            "INSERT INTO media_upload_reservations (object_key, expires_at) VALUES (?, unixepoch() + 120)",
+            [SqlValue::String(key)])
+        if (reserved ?? 0) != 1 { return StoreResult { outcome: 2, row: [] }; }
+    }
+    if !await storage.store(rootDir, provider, key, storagePath, mime, payload) {
+        return StoreResult { outcome: 1, row: [] }
+    }
+    let id = await insertMedia(database, provider, key, storagePath, originalName, mime, bytes.len(payload), altText, caption, attachmentPrefix)
+    if id == 0 {
+        let removed = await storage.remove(rootDir, provider, key, storagePath)
+        if removed && provider == "oss" {
+            let _ = await db.executeOrNull(database,
+                "DELETE FROM media_upload_reservations WHERE object_key = ?", [SqlValue::String(key)])
+        }
+        return StoreResult { outcome: 2, row: [] }
+    }
+    // A durable media row owns the local provisional file from this point.
+    if !await storage.commit(rootDir, provider, storagePath) { return StoreResult { outcome: 3, row: [] }; }
     let read = await findMedia(database, id)
     if read.failed || read.row.length == 0 { return StoreResult { outcome: 3, row: [] }; }
     return StoreResult { outcome: 0, row: read.row }
 }
 
 async func createMedia(database: Database, rootDir: string, config: LoginConfig, request: Request) -> Response {
-    let checked = await auth.authenticate(database, config, request)
-    if checked.status != 200 { return checked; }
+    let checked = await auth.authorizePostWriter(database, config, request)
+    if checked.access.status != 200 { return checked.access; }
     if !isMultipart(request) { return errorResponse(400, "invalid_request", "Multipart form data is required."); }
     if request.multipartError != null { return multipartFailure(request, false); }
     let files = partFiles(request, "file")
     if files.length == 0 { return errorResponse(400, "validation_error", "A browser-selected file is required."); }
+    if checked.author && files.length != 1 {
+        return errorResponse(403, "forbidden", "Authors can upload one image at a time.")
+    }
     let altText = strings.trim(mediaField(request, "alt_text"))
+    let caption = strings.trim(mediaField(request, "caption"))
+    if strings.len(caption) > 500 { return errorResponse(400, "validation_error", "Caption must be at most 500 characters."); }
+    let isWordPressTransfer = mediaField(request, "wordpress_transfer") == "1"
+    if isWordPressTransfer && (checked.author || files.length != 1) {
+        return errorResponse(400, "invalid_request", "WordPress transfers require one file and staff access.")
+    }
+    if isWordPressTransfer && !await plugins.wordpressImporterEnabled(database) {
+        return errorResponse(409, "plugin_disabled", "Enable the WordPress importer before transferring attachments.")
+    }
+    let destination = await plugins.mediaStorageDestination(database)
+    if destination.provider == "" {
+        return errorResponse(500, "internal_error", "Could not read the selected storage provider.")
+    }
     mut created: [JsonValue] = []
     for file in files {
         let originalName = strings.trim(file.fileName ?? "")
@@ -320,9 +365,52 @@ async func createMedia(database: Database, rootDir: string, config: LoginConfig,
         if bytes.len(payload) > MAX_FILE_BYTES { return errorResponse(413, "payload_too_large", "Uploaded file exceeds the 10 MB limit."); }
         let validation = validateUpload(originalName, file.contentType ?? "", payload)
         if !validation.ok { return errorResponse(415, "unsupported_media_type", "Unsupported upload type. Allowed types: PNG, JPEG, WEBP, GIF, PDF, ZIP, TXT, JSON, CSV, MP3, WAV, OGG, MP4, WEBM, MOV up to 10 MB"); }
+        if checked.author && !strings.startsWith(validation.mime, "image/") {
+            return errorResponse(403, "forbidden", "Authors can only upload images.")
+        }
         let storedName = safeOriginalName(originalName)
-        let stored = await storeUpload(database, rootDir, storedName, validation.mime, altText, payload)
-        if stored.outcome == 1 { return errorResponse(500, "internal_error", "Could not write the uploaded file to disk."); }
+        mut attachmentPrefix = ""
+        if isWordPressTransfer {
+            let dot = strings.indexOf(storedName, ".")
+            if !strings.startsWith(storedName, "wxr-") || dot <= 4 || fileExtension(storedName) != strings.substring(storedName, dot, strings.len(storedName)) {
+                return errorResponse(400, "invalid_request", "Provide a WordPress attachment filename.")
+            }
+            attachmentPrefix = strings.substring(storedName, 0, dot + 1)
+        }
+        mut key = storageFileName(storedName)
+        if destination.provider == "oss" && destination.uploadFolder != "" {
+            key = destination.uploadFolder + "/" + key
+        }
+        if isWordPressTransfer {
+            let claimed = await db.executeOrNull(database,
+                "INSERT INTO wxr_attachment_upload_claims (prefix, owner, expires_at) " +
+                "SELECT ?, ?, unixepoch() + 120 WHERE NOT EXISTS (SELECT 1 FROM media WHERE substr(original_name, 1, length(?)) = ?) " +
+                "ON CONFLICT(prefix) DO UPDATE SET owner = excluded.owner, expires_at = excluded.expires_at WHERE wxr_attachment_upload_claims.expires_at <= unixepoch()",
+                [SqlValue::String(attachmentPrefix), SqlValue::String(key), SqlValue::String(attachmentPrefix), SqlValue::String(attachmentPrefix)])
+            if claimed == null { return errorResponse(500, "internal_error", "Could not claim the attachment upload."); }
+            if (claimed ?? 0) == 0 {
+                let matches = await db.queryOrNull(database,
+                    "SELECT id FROM media WHERE substr(original_name, 1, length(?)) = ? LIMIT 2",
+                    [SqlValue::String(attachmentPrefix), SqlValue::String(attachmentPrefix)]) ?? []
+                if matches.length > 1 { return errorResponse(409, "conflict", "Multiple media files match this attachment."); }
+                if matches.length == 1 {
+                    let existing = await findMedia(database, sqlInteger(matches[0][0]))
+                    if existing.row.length > 0 {
+                        return response(200, JsonValue::Object([
+                            JsonField { key: "media", value: JsonValue::Array([mediaValue(existing.row)]) },
+                            boolField("reused", true),
+                        ]))
+                    }
+                }
+                return errorResponse(409, "attachment_upload_in_progress", "This attachment upload is in progress. Retry after it finishes.")
+            }
+        }
+        let stored = await storeUpload(database, rootDir, destination.provider, key, storedName, validation.mime, altText, caption, payload, attachmentPrefix)
+        if isWordPressTransfer {
+            let _ = await db.executeOrNull(database, "DELETE FROM wxr_attachment_upload_claims WHERE prefix = ? AND owner = ?",
+                [SqlValue::String(attachmentPrefix), SqlValue::String(key)])
+        }
+        if stored.outcome == 1 { return errorResponse(503, "storage_unavailable", "Could not write the uploaded file to the selected storage provider."); }
         if stored.outcome == 2 { return errorResponse(500, "internal_error", "Could not persist media metadata."); }
         if stored.outcome == 3 { return errorResponse(500, "internal_error", "Could not read the uploaded media metadata."); }
         if stored.row.length > 0 { created.append(mediaValue(stored.row)); }
@@ -340,6 +428,9 @@ async func updateMedia(database: Database, rootDir: string, config: LoginConfig,
     let current = existing.row
     let multipart = isMultipart(request)
     mut altText = ""
+    mut newAltText = SqlValue::Null
+    mut caption = SqlValue::Null
+    mut hasMetadata = false
     mut replacementFiles: [MultipartPart] = []
     if multipart {
         if request.multipartError != null { return multipartFailure(request, true); }
@@ -350,9 +441,38 @@ async func updateMedia(database: Database, rootDir: string, config: LoginConfig,
         if !json.isValid(request.body) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
         let body = json.parseValue(request.body)
         if !isObject(body) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
-        altText = strings.trim(bodyString(body, "alt_text"))
+        match body {
+            JsonValue::Object(fields) => {
+                for field in fields {
+                    if field.key == "alt_text" {
+                        match field.value {
+                            JsonValue::String(value) => {
+                                newAltText = SqlValue::String(strings.trim(value))
+                                hasMetadata = true
+                            }
+                            _ => { return errorResponse(400, "validation_error", "Alt text must be text."); }
+                        }
+                    }
+                    if field.key == "caption" {
+                        match field.value {
+                            JsonValue::String(value) => {
+                                let text = strings.trim(value)
+                                if strings.len(text) > 500 { return errorResponse(400, "validation_error", "Caption must be at most 500 characters."); }
+                                caption = SqlValue::String(text)
+                                hasMetadata = true
+                            }
+                            _ => { return errorResponse(400, "validation_error", "Caption must be text."); }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
     }
-    if altText == "" { return errorResponse(400, "validation_error", "Alt text is required."); }
+    if multipart && altText == "" { return errorResponse(400, "validation_error", "Alt text is required."); }
+    if !multipart && !hasMetadata {
+        return errorResponse(400, "validation_error", "Provide alt text or a caption.")
+    }
     if replacementFiles.length > 0 {
         let replacement = replacementFiles[0]
         let name = strings.trim(replacement.fileName ?? "")
@@ -363,14 +483,19 @@ async func updateMedia(database: Database, rootDir: string, config: LoginConfig,
         let validation = validateUpload(name, replacement.contentType ?? "", payload)
         if !validation.ok { return errorResponse(415, "unsupported_media_type", "Unsupported upload type. Allowed types: PNG, JPEG, WEBP, GIF, PDF, ZIP, TXT, JSON, CSV, MP3, WAV, OGG, MP4, WEBM, MOV up to 10 MB"); }
         if validation.mime != sqlString(current[3]) { return errorResponse(400, "validation_error", "Replacement file must keep the same MIME type as the current asset."); }
-        let path = trustedStoragePath(rootDir, sqlString(current[1]))
-        if path == "" || !await fs.writeBytesAsync(path, payload) { return errorResponse(500, "internal_error", "Could not write the replacement file."); }
+        if !await storage.replace(rootDir, sqlString(current[7]), sqlString(current[8]), sqlString(current[1]), validation.mime, payload) { return errorResponse(500, "internal_error", "Could not write the replacement file."); }
         let saved = await db.executeOrNull(database,
             "UPDATE media SET alt_text = ?, size_bytes = ? WHERE id = ?",
             [SqlValue::String(altText), SqlValue::Integer(bytes.len(payload)), SqlValue::Integer(id)])
         if saved == null { return errorResponse(500, "internal_error", "Could not update media metadata after replacing the file."); }
+        if (saved ?? 0) == 0 {
+            let removed = await storage.remove(rootDir, sqlString(current[7]), sqlString(current[8]), sqlString(current[1]))
+            if !removed { return errorResponse(500, "internal_error", "Could not remove the replacement of a deleted media item."); }
+            return errorResponse(404, "not_found", "Media not found.")
+        }
     } else {
-        let saved = await db.executeOrNull(database, "UPDATE media SET alt_text = ? WHERE id = ?", [SqlValue::String(altText), SqlValue::Integer(id)])
+        if multipart { newAltText = SqlValue::String(altText); }
+        let saved = await db.executeOrNull(database, "UPDATE media SET alt_text = COALESCE(?, alt_text), caption = COALESCE(?, caption) WHERE id = ?", [newAltText, caption, SqlValue::Integer(id)])
         if saved == null { return errorResponse(500, "internal_error", "Could not update media metadata."); }
     }
     let updated = await findMedia(database, id)
@@ -408,9 +533,7 @@ async func deleteMedia(database: Database, rootDir: string, config: LoginConfig,
     if existing.failed { return errorResponse(500, "internal_error", "Could not read media metadata."); }
     if id <= 0 || existing.row.length == 0 { return errorResponse(404, "not_found", "Media not found."); }
     let row = existing.row
-    let path = trustedStoragePath(rootDir, sqlString(row[1]))
-    if path == "" { return errorResponse(500, "internal_error", "Could not remove the stored media file."); }
-    if await fs.existsAsync(path) && await fs.isFileAsync(path) && !await fs.removeFileAsync(path) { return errorResponse(500, "internal_error", "Could not remove the stored media file."); }
+    if !await storage.remove(rootDir, sqlString(row[7]), sqlString(row[8]), sqlString(row[1])) { return errorResponse(500, "internal_error", "Could not remove the stored media file."); }
     if !await deleteReferencesAndRow(database, id) { return errorResponse(500, "internal_error", "Could not remove the media metadata row."); }
     return response(200, JsonValue::Object([boolField("ok", true), stringField("id", strings.fromInt(id))]))
 }
@@ -431,7 +554,15 @@ func jsonIds(value: JsonValue) -> [int] {
             for field in fields {
                 if field.key == "ids" {
                     match field.value {
-                        JsonValue::Array(items) => { for item in items { let id = positiveJsonId(item); if id > 0 { ids.append(id); } } }
+                        JsonValue::Array(items) => {
+                            if items.length > 100 || ids.length != 0 { return []; }
+                            for item in items {
+                                let id = positiveJsonId(item)
+                                if id <= 0 { return []; }
+                                for existing in ids { if existing == id { return []; } }
+                                ids.append(id)
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -450,38 +581,44 @@ async func bulkMedia(database: Database, rootDir: string, config: LoginConfig, r
     if !isObject(body) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
     let operation = strings.trim(bodyString(body, "operation"))
     let ids = jsonIds(body)
-    if ids.length == 0 { return errorResponse(400, "validation_error", "At least one media id is required."); }
+    if ids.length == 0 { return errorResponse(400, "validation_error", "Provide 1 to 100 distinct media IDs."); }
+    if operation != "update_alt_text" && operation != "delete" {
+        return errorResponse(400, "validation_error", "Unsupported media bulk operation.")
+    }
+    let altText = strings.trim(bodyString(body, "alt_text"))
+    if operation == "update_alt_text" && altText == "" {
+        return errorResponse(400, "validation_error", "Alt text is required.")
+    }
+    mut completed = 0
+    mut results: [JsonValue] = []
+    for id in ids {
+        let outcome = await bulkMediaItem(database, rootDir, id, operation, altText)
+        if outcome == "updated" || outcome == "deleted" { completed = completed + 1; }
+        results.append(JsonValue::Object([stringField("id", strings.fromInt(id)), stringField("status", outcome)]))
+    }
+    mut countKey = "updated"
+    if operation == "delete" { countKey = "deleted"; }
+    return response(200, JsonValue::Object([
+        boolField("ok", completed == ids.length),
+        stringField("operation", operation),
+        stringField(countKey, strings.fromInt(completed)),
+        JsonField { key: "results", value: JsonValue::Array(results) },
+    ]))
+}
+
+async func bulkMediaItem(database: Database, rootDir: string, id: int, operation: string, altText: string) -> string {
+    let existing = await findMedia(database, id)
+    if existing.failed { return "failed"; }
+    if existing.row.length == 0 { return "not_found"; }
     if operation == "update_alt_text" {
-        let altText = strings.trim(bodyString(body, "alt_text"))
-        if altText == "" { return errorResponse(400, "validation_error", "Alt text is required."); }
-        mut updated = 0
-        for id in ids {
-            let existing = await findMedia(database, id)
-            if existing.failed { return errorResponse(500, "internal_error", "Could not read media metadata."); }
-            if existing.row.length > 0 {
-                let saved = await db.executeOrNull(database, "UPDATE media SET alt_text = ? WHERE id = ?", [SqlValue::String(altText), SqlValue::Integer(id)])
-                if saved == null { return errorResponse(500, "internal_error", "Could not update media metadata."); }
-                updated = updated + 1
-            }
-        }
-        return response(200, JsonValue::Object([boolField("ok", true), stringField("operation", operation), stringField("updated", strings.fromInt(updated))]))
+        let saved = await db.executeOrNull(database, "UPDATE media SET alt_text = ? WHERE id = ?", [SqlValue::String(altText), SqlValue::Integer(id)])
+        if saved == null { return "failed"; }
+        if (saved ?? 0) == 0 { return "not_found"; }
+        return "updated"
     }
-    if operation == "delete" {
-        mut deleted = 0
-        for id in ids {
-            let row = await findMedia(database, id)
-            if row.failed { return errorResponse(500, "internal_error", "Could not read media metadata."); }
-            if row.row.length > 0 {
-                let path = trustedStoragePath(rootDir, sqlString(row.row[1]))
-                if path == "" { return errorResponse(500, "internal_error", "Could not remove the stored media file."); }
-                if await fs.existsAsync(path) && await fs.isFileAsync(path) && !await fs.removeFileAsync(path) { return errorResponse(500, "internal_error", "Could not remove the stored media file."); }
-                if !await deleteReferencesAndRow(database, id) { return errorResponse(500, "internal_error", "Could not remove the media metadata row."); }
-                deleted = deleted + 1
-            }
-        }
-        return response(200, JsonValue::Object([boolField("ok", true), stringField("operation", operation), stringField("deleted", strings.fromInt(deleted))]))
-    }
-    return errorResponse(400, "validation_error", "Unsupported media bulk operation.")
+    if !await storage.remove(rootDir, sqlString(existing.row[7]), sqlString(existing.row[8]), sqlString(existing.row[1])) { return "failed"; }
+    if !await deleteReferencesAndRow(database, id) { return "failed"; }
+    return "deleted"
 }
 
 export func mediaMutationRoutes(database: Database, rootDir: string, config: LoginConfig) -> [Route] {

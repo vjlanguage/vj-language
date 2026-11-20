@@ -7,15 +7,23 @@ cd "$repo_root"
 
 package_root="${VJBLOG_PACKAGE_ROOT:-$repo_root/vjblog}"
 api_binary="${VJBLOG_API_BINARY:-$package_root/.vjbuild/api}"
-migration_binary="${VJBLOG_MIGRATE_BINARY:-$package_root/.vjbuild/migrate}"
+migration_binary="${VJBLOG_MIGRATE_BINARY:-$(dirname "$api_binary")/migrate}"
 vj_binary="${VJ_BIN:-${VJ_ARTIFACT_ROOT:-}/bin/vj}"
 if [[ -z "${VJ_BIN:-}" && -z "${VJ_ARTIFACT_ROOT:-}" ]]; then
-    vj_binary="$package_root/runtime/bin/vj"
+    if [[ -x "$package_root/runtime/bin/vj" ]]; then
+        vj_binary="$package_root/runtime/bin/vj"
+    else
+        export VJ_ARTIFACT_ROOT="$(bash "$repo_root/scripts/lib/artifacts/resolve_root.sh")"
+        vj_binary="$VJ_ARTIFACT_ROOT/bin/vj"
+    fi
+fi
+if [[ "${1:-}" == "--build" ]]; then
+    VJ_BIN="$vj_binary" VJBLOG_API_BINARY="$api_binary" VJBLOG_MIGRATE_BINARY="$migration_binary" \
+        npm --prefix "$package_root" run build:api
 fi
 if [[ ! -f "$api_binary" || ! -f "$migration_binary" ]]; then
     echo "VJBlog native artifacts are missing." >&2
     echo "Build them once with: npm --prefix vjblog run build:api" >&2
-    echo "This launcher never invokes the VJ compiler implicitly." >&2
     exit 2
 fi
 if [[ ! -x "$vj_binary" ]]; then
@@ -23,11 +31,16 @@ if [[ ! -x "$vj_binary" ]]; then
     exit 2
 fi
 
-node "$package_root/scripts/artifact-manifest.mjs"
+VJBLOG_API_BINARY="$api_binary" VJBLOG_MIGRATE_BINARY="$migration_binary" \
+    VJBLOG_ARTIFACT_MANIFEST="${VJBLOG_ARTIFACT_MANIFEST:-$(dirname "$api_binary")/artifact-manifest.json}" \
+    node "$package_root/scripts/artifact-manifest.mjs"
 
 export VJ_ENV="${VJ_ENV:-development}"
 export VJBLOG_ROOT="${VJBLOG_ROOT:-$repo_root/.tmp/vjblog-dev}"
+mkdir -p "$VJBLOG_ROOT"
+VJBLOG_ROOT="$(cd "$VJBLOG_ROOT" && pwd)"
 export VJBLOG_PACKAGE_ROOT="$package_root"
+export VJBLOG_HOST="${VJBLOG_HOST:-127.0.0.1}"
 export VJBLOG_PORT="${VJBLOG_PORT:-3101}"
 client_port="${VJBLOG_CLIENT_PORT:-5173}"
 api_url="${VJBLOG_API_URL:-http://127.0.0.1:${VJBLOG_PORT}}"
@@ -36,6 +49,8 @@ health_poll_seconds="${VJBLOG_HEALTH_POLL_SECONDS:-0.05}"
 
 api_pid=""
 frontend_pid=""
+worker_pid=""
+oss_pid=""
 cleanup() {
     trap - INT TERM EXIT
     if [[ -n "$frontend_pid" ]] && kill -0 "$frontend_pid" 2>/dev/null; then
@@ -43,6 +58,14 @@ cleanup() {
     fi
     if [[ -n "$api_pid" ]] && kill -0 "$api_pid" 2>/dev/null; then
         kill "$api_pid" 2>/dev/null || true
+    fi
+    if [[ -n "$worker_pid" ]]; then
+        kill "$worker_pid" 2>/dev/null || true
+        wait "$worker_pid" 2>/dev/null || true
+    fi
+    if [[ -n "$oss_pid" ]]; then
+        kill "$oss_pid" 2>/dev/null || true
+        wait "$oss_pid" 2>/dev/null || true
     fi
     wait "$frontend_pid" 2>/dev/null || true
     wait "$api_pid" 2>/dev/null || true
@@ -58,9 +81,16 @@ echo "VJBlog native API: $api_url"
 echo "VJBlog React client: http://localhost:$client_port"
 echo "VJBlog API artifact: $api_binary"
 
-if [[ ! -f "$VJBLOG_ROOT/data/vjblog.db" ]]; then
-    echo "VJBlog schema is unprovisioned; running the native migration artifact"
+if [[ "${1:-}" == "--build" || ! -f "$VJBLOG_ROOT/data/vjblog.db" ]]; then
+    echo "Preparing the VJBlog schema"
     "$vj_binary" run "$migration_binary"
+fi
+
+if node "$package_root/scripts/oss-media-worker.mjs" --configured; then
+    node "$package_root/scripts/oss-media-worker.mjs" &
+    oss_pid=$!
+elif [[ "$?" != "1" ]]; then
+    exit 1
 fi
 
 start_api() {
@@ -95,12 +125,21 @@ fi
 echo "VJBlog native API is ready; starting React Vite."
 (
     cd "$VJBLOG_PACKAGE_ROOT/client"
-    VJBLOG_API_URL="$api_url" exec npm run dev -- --host 127.0.0.1 --port "$client_port"
+    VJBLOG_API_URL="$api_url" exec node node_modules/vite/bin/vite.js --host 127.0.0.1 --port "$client_port" --strictPort
 ) &
 frontend_pid=$!
 
-while kill -0 "$api_pid" 2>/dev/null && kill -0 "$frontend_pid" 2>/dev/null; do
+if [[ "${1:-}" == "--build" ]]; then
+    VJBLOG_WORKER_INTERVAL_MS="${VJBLOG_WORKER_INTERVAL_MS:-5000}" \
+        "$vj_binary" run "$package_root/worker.vj" &
+    worker_pid=$!
+fi
+
+while kill -0 "$api_pid" 2>/dev/null && kill -0 "$frontend_pid" 2>/dev/null &&
+    { [[ -z "$oss_pid" ]] || kill -0 "$oss_pid" 2>/dev/null; } &&
+    { [[ -z "$worker_pid" ]] || kill -0 "$worker_pid" 2>/dev/null; }; do
     sleep 1
 done
 
-echo "VJBlog native API or frontend exited; stopping the remaining process."
+echo "A VJBlog development process exited; stopping the remaining processes."
+exit 1

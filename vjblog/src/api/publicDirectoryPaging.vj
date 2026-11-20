@@ -1,0 +1,82 @@
+import { Database, SqlValue } from "std.db"
+import db from "std.db"
+import { Request } from "std.http"
+import { JsonField, JsonValue } from "std.jsonValue"
+import strings from "std.string"
+import url from "std.url"
+
+export struct DirectoryPaging {
+    enabled: bool,
+    requested: int,
+    limit: int,
+}
+
+export async func publicArticlePageSize(database: Database) -> int {
+    let rows = await db.query(database, "SELECT value FROM site_settings WHERE key = 'public_article_page_size'", [])
+    if rows.length > 0 {
+        match rows[0][0] {
+            SqlValue::String(raw) => {
+                let size = url.positiveQueryInteger(raw, 10)
+                if size <= 50 { return size; }
+            }
+            _ => {}
+        }
+    }
+    return 10
+}
+
+export func directoryPaging(request: Request) -> DirectoryPaging {
+    return parsePaging(request, 10, 100)
+}
+
+export async func articlePaging(database: Database, request: Request) -> DirectoryPaging {
+    return parsePaging(request, await publicArticlePageSize(database), 50)
+}
+
+func parsePaging(request: Request, defaultLimit: int, maxLimit: int) -> DirectoryPaging {
+    let query = url.parseQuery(request.query)
+    let pages = url.getAll(query, "page")
+    let limits = url.getAll(query, "limit")
+    mut page = 1
+    mut limit = defaultLimit
+    if pages.length == 1 { page = url.positiveQueryInteger(pages[0], 1); }
+    if limits.length == 1 { limit = url.positiveQueryInteger(limits[0], defaultLimit); }
+    if limit > maxLimit { limit = maxLimit; }
+    return DirectoryPaging { enabled: pages.length > 0 || limits.length > 0, requested: page, limit: limit }
+}
+
+export func countValue(rows: [[SqlValue]]) -> int {
+    if rows.length == 0 { return 0; }
+    match rows[0][0] {
+        SqlValue::Integer(value) => { return value; }
+        _ => { return 0; }
+    }
+}
+
+func pages(total: int, limit: int) -> int {
+    return (total + limit - 1) / limit
+}
+
+func currentPage(paging: DirectoryPaging, total: int) -> int {
+    let totalPages = pages(total, paging.limit)
+    if totalPages == 0 { return 1; }
+    if paging.requested > totalPages { return totalPages; }
+    return paging.requested
+}
+
+export func directoryParameters(paging: DirectoryPaging, total: int) -> [SqlValue] {
+    return [SqlValue::Integer(paging.limit), SqlValue::Integer((currentPage(paging, total) - 1) * paging.limit)]
+}
+
+func numberField(key: string, value: int) -> JsonField {
+    return JsonField { key: key, value: JsonValue::String(strings.fromInt(value)) }
+}
+
+export func directoryFields(paging: DirectoryPaging, total: int) -> [JsonField] {
+    return [
+        numberField("page", currentPage(paging, total)),
+        numberField("page_size", paging.limit),
+        numberField("total_items", total),
+        numberField("total_pages", pages(total, paging.limit)),
+    ]
+}

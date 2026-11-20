@@ -49,5 +49,6 @@ async func main() -> int {
 
     let result = await publishWorker.runOnce(dbUrl);
     io.print(string.concat("[publish-worker] ", json.stringifyValue(result)));
+    if json.objectGetString(result, "status") != "ok" { return 1; }
     return 0;
 }

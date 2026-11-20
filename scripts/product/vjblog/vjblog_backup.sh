@@ -29,7 +29,13 @@ if [[ "$(sqlite3 "$backup_dir/vjblog.db" 'PRAGMA integrity_check;')" != "ok" ]];
     exit 1
 fi
 
-tar -C "$runtime_root" -cf "$backup_dir/runtime-files.tar" content media
+set --
+for directory in content media; do
+    if [[ -e "$runtime_root/$directory" ]]; then
+        set -- "$@" "$directory"
+    fi
+done
+tar -C "$runtime_root" -cf "$backup_dir/runtime-files.tar" -T /dev/null "$@"
 {
     echo "runtime_root=$runtime_root"
     echo "created_at_utc=$timestamp"

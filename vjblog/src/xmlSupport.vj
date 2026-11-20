@@ -1,8 +1,37 @@
 import string from "std.string";
 import datetime from "std.datetime";
+import bytes from "std.bytes";
+
+func xmlScalarAllowed(value: Bytes, index: int) -> bool {
+    let octet = bytes.at(value, index) ?? 0;
+    if octet < 32 { return octet == 9 || octet == 10 || octet == 13; }
+    if octet == 239 && (bytes.at(value, index + 1) ?? 0) == 191 {
+        let last = bytes.at(value, index + 2) ?? 0;
+        return last != 190 && last != 191;
+    }
+    return true;
+}
+
+func xmlText(value: string) -> string {
+    let raw = bytes.fromString(value);
+    let size = bytes.len(raw);
+    mut offset = 0;
+    while offset < size && xmlScalarAllowed(raw, offset) { offset = offset + 1; }
+    if offset == size { return value; }
+    // Preserve valid Unicode around disallowed XML 1.0 characters in user content.
+    mut parts: [string] = [];
+    mut index = 0;
+    let length = string.len(value);
+    while index < length {
+        let scalar = string.substring(value, index, index + 1);
+        if xmlScalarAllowed(bytes.fromString(scalar), 0) { parts.append(scalar); }
+        index = index + 1;
+    }
+    return string.concatParts(parts);
+}
 
 export func xmlEscape(value: string) -> string {
-    let escapedAmp = string.replace(value, "&", "&amp;");
+    let escapedAmp = string.replace(xmlText(value), "&", "&amp;");
     let escapedLt = string.replace(escapedAmp, "<", "&lt;");
     let escapedGt = string.replace(escapedLt, ">", "&gt;");
     let escapedQuote = string.replace(escapedGt, "\"", "&quot;");
@@ -16,7 +45,7 @@ export func cdataSafe(value: string) -> string {
 export func toRfc822(datetimeText: string) -> string {
     let parsed = datetime.parseUtc(datetimeText, "%Y-%m-%d %H:%M:%S");
     if parsed == null {
-        return string.concat(datetimeText, " GMT");
+        return "";
     }
     return datetime.formatUtc(parsed ?? 0, "%a, %d %b %Y %H:%M:%S GMT");
 }

@@ -1,8 +1,10 @@
 import { Database } from "std.db"
 import { Route } from "std.httpRouter"
 import archive from "vjblog/src/api/publicArchiveRoutes"
+import comments from "vjblog/src/api/publicCommentRoutes"
 import details from "vjblog/src/api/publicDetailRoutes"
 import feed from "vjblog/src/api/publicFeedRoutes"
+import discovery from "vjblog/src/api/publicDiscoveryRoutes"
 import health from "vjblog/src/api/publicHealthRoutes"
 import postList from "vjblog/src/api/publicPostListRoutes"
 import search from "vjblog/src/api/publicSearchRoutes"
@@ -25,12 +27,16 @@ export func publicApplicationRoutes(database: Database, rootDir: string, environ
     for route in feed.publicFeedRoutes(database) {
         routes.append(route)
     }
+    for route in discovery.publicDiscoveryRoutes(database, environment) {
+        routes.append(route)
+    }
     for route in postList.publicPostListRoutes(database) {
         routes.append(route)
     }
     for route in details.publicDetailRoutes(database) {
         routes.append(route)
     }
+    for route in comments.publicCommentRoutes(database) { routes.append(route); }
     for route in search.publicSearchRoutes(database) {
         routes.append(route)
     }

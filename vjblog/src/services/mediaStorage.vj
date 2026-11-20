@@ -1,0 +1,31 @@
+import local from "vjblog/src/services/localMediaStorage"
+import oss from "vjblog/src/services/ossMediaStorage"
+
+export func publicPath(provider: string, key: string) -> string {
+    if provider == "local" { return local.publicPath(key); }
+    if provider == "oss" { return oss.publicPath(key); }
+    return ""
+}
+
+export async func store(root: string, provider: string, key: string, path: string, mime: string, payload: Bytes) -> bool {
+    if provider == "local" { return await local.store(root, path, payload); }
+    if provider == "oss" { return await oss.store(root, key, mime, payload); }
+    return false
+}
+
+export async func commit(root: string, provider: string, path: string) -> bool {
+    if provider == "local" { return await local.commit(root, path); }
+    return provider == "oss"
+}
+
+export async func replace(root: string, provider: string, key: string, path: string, mime: string, payload: Bytes) -> bool {
+    if provider == "local" { return await local.replace(root, path, payload); }
+    if provider == "oss" { return await oss.replace(root, key, mime, payload); }
+    return false
+}
+
+export async func remove(root: string, provider: string, key: string, path: string) -> bool {
+    if provider == "local" { return await local.remove(root, path); }
+    if provider == "oss" { return await oss.remove(root, key); }
+    return false
+}

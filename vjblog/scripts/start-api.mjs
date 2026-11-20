@@ -40,26 +40,44 @@ try {
   process.exit(2);
 }
 
-const child = spawn(vjBinary, ["run", apiBinary, "--", ...process.argv.slice(2)], {
-    cwd: packageRoot,
-    env: {
-        ...process.env,
-        VJBLOG_PACKAGE_ROOT: process.env.VJBLOG_PACKAGE_ROOT?.trim() || packageRoot,
-        VJ_ARTIFACT_ROOT: configuredArtifactRoot ||
-          (existsSync(bundledVj) ? bundledArtifactRoot : process.env.VJ_ARTIFACT_ROOT),
-    },
+const childOptions = {
+  cwd: packageRoot,
+  env: {
+    ...process.env,
+    VJBLOG_PACKAGE_ROOT: process.env.VJBLOG_PACKAGE_ROOT?.trim() || packageRoot,
+    VJ_ARTIFACT_ROOT: configuredArtifactRoot ||
+      (existsSync(bundledVj) ? bundledArtifactRoot : process.env.VJ_ARTIFACT_ROOT),
+  },
   stdio: "inherit",
-});
-
-for (const signal of ["SIGINT", "SIGTERM"]) {
-  process.on(signal, () => child.kill(signal));
+};
+const children = new Map([
+  [spawn(vjBinary, ["run", apiBinary, "--", ...process.argv.slice(2)], childOptions), "VJBlog API"],
+]);
+if (process.env.VJBLOG_OSS_BUCKET?.trim()) {
+  const worker = spawn(process.execPath, [resolve(packageRoot, "scripts/oss-media-worker.mjs")], childOptions);
+  children.set(worker, "VJBlog OSS worker");
 }
 
-child.on("error", (error) => {
-  console.error(`Failed to start VJBlog API: ${error.message}`);
-  process.exit(1);
-});
-child.on("exit", (code, signal) => {
-  if (signal) process.exit(1);
-  process.exit(code ?? 1);
-});
+function stopChildren(signal) {
+  for (const child of children.keys()) child.kill(signal);
+}
+
+let stopping = false;
+for (const [child, name] of children) {
+  child.on("error", (error) => console.error(`Failed to start ${name}: ${error.message}`));
+  child.once("close", (code, signal) => {
+    children.delete(child);
+    if (!stopping) {
+      stopping = true;
+      process.exitCode = signal ? 1 : code ?? 1;
+      stopChildren("SIGTERM");
+    }
+  });
+}
+
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  process.once(signal, () => {
+    stopping = true;
+    stopChildren(signal);
+  });
+}

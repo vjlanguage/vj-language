@@ -7,6 +7,7 @@
     "build:api": "node scripts/build-api.mjs",
     "migrate": "node scripts/migrate-api.mjs",
     "start": "node scripts/start-api.mjs",
+    "start:oss-worker": "node scripts/oss-media-worker.mjs",
     "verify:artifacts": "node scripts/artifact-manifest.mjs"
   },
   "license": "Apache-2.0",
@@ -25,5 +26,8 @@
     "README.md",
     "API_CONTRACT.md",
     "OPERATIONS.md"
-  ]
+  ],
+  "dependencies": {
+    "ali-oss": "6.23.0"
+  }
 }

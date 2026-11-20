@@ -9,6 +9,13 @@ import publicRoutes from "vjblog/src/api/publicApplicationRoutes"
 import pageMutations from "vjblog/src/api/pageMutationRoutes"
 import postMutations from "vjblog/src/api/postMutationRoutes"
 import mediaMutations from "vjblog/src/api/mediaMutationRoutes"
+import drafts from "vjblog/src/api/workingCopyRoutes"
+import comments from "vjblog/src/api/adminCommentRoutes"
+import users from "vjblog/src/api/adminUserRoutes"
+import preferences from "vjblog/src/api/adminPreferenceRoutes"
+import revisions from "vjblog/src/api/revisionReadRoutes"
+import templates from "vjblog/src/api/templateRoutes"
+import reviews from "vjblog/src/api/reviewRoutes"
 
 /// Immutable dependencies owned by the application process for its full lifetime.
 export struct ApplicationServices {
@@ -28,10 +35,23 @@ export func applicationRoutes(services: ApplicationServices, schemaReadyAtStartu
     for route in admin.adminReadRoutes(services.database, services.loginConfig) {
         routes.append(route)
     }
+    for route in comments.adminCommentRoutes(services.database, services.loginConfig) { routes.append(route); }
+    for route in users.adminUserRoutes(services.database, services.loginConfig) { routes.append(route); }
+    for route in preferences.adminPreferenceRoutes(services.database, services.loginConfig) {
+        routes.append(route)
+    }
+    for route in drafts.workingCopyRoutes(services.database, services.loginConfig) {
+        routes.append(route)
+    }
+    for route in revisions.revisionReadRoutes(services.database, services.loginConfig) {
+        routes.append(route)
+    }
+    for route in templates.templateRoutes(services.database, services.loginConfig) { routes.append(route); }
+    for route in reviews.reviewRoutes(services.database, services.loginConfig) { routes.append(route); }
     for route in taxonomyMutations.taxonomyMutationRoutes(services.database, services.loginConfig) {
         routes.append(route)
     }
-    for route in settingsMutations.settingsMutationRoutes(services.database, services.loginConfig) {
+    for route in settingsMutations.settingsMutationRoutes(services.database, services.rootDir, services.loginConfig) {
         routes.append(route)
     }
     for route in pageMutations.pageMutationRoutes(services.database, services.loginConfig) {

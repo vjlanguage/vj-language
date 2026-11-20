@@ -1,5 +1,7 @@
+import quick from "vjblog/src/api/quickEdit"
+import { QuickEdit } from "vjblog/src/api/quickEdit"
 import db from "std.db"
-import { Database, SqlValue } from "std.db"
+import { Database, SqlValue, Transaction } from "std.db"
 import { Header, Request, Response } from "std.http"
 import { JsonField, JsonValue } from "std.jsonValue"
 import json from "std.json"
@@ -11,6 +13,8 @@ import strings from "std.string"
 
 const DATABASE_FAILURE_MARKER: string = "__VJ_PAGE_MUTATION_DATABASE_FAILURE__"
 const MAX_SAFE_INTEGER: int = 9007199254740991
+
+const PAGE_REVISION_SQL: string = "INSERT INTO page_revisions (page_id, title, slug, excerpt, body_source, body_html, status, show_in_nav, nav_order, nav_label, cover_media_id, seo_title, seo_description, editor_user_id, editor_username, editor_display_name, previous_status) SELECT p.id, p.title, p.slug, p.excerpt, p.body_source, p.body_html, p.status, p.show_in_nav, p.nav_order, p.nav_label, COALESCE(p.cover_media_id, 0), p.seo_title, p.seo_description, u.id, u.username, u.display_name, COALESCE(?, p.status) FROM pages p JOIN users u ON u.id = ? WHERE p.id = ?"
 
 struct PageForm {
     title: string,
@@ -24,6 +28,7 @@ struct PageForm {
     coverMediaId: int,
     seoTitle: string,
     seoDescription: string,
+    privacy: string,
 }
 
 func jsonString(key: string, value: string) -> JsonField {
@@ -116,6 +121,7 @@ func pageForm(body: JsonValue) -> PageForm {
         coverMediaId: coverId,
         seoTitle: bodyString(body, "seo_title"),
         seoDescription: bodyString(body, "seo_description"),
+        privacy: bodyString(body, "is_private"),
     }
 }
 
@@ -136,6 +142,7 @@ func pagePayload(row: [SqlValue]) -> JsonValue {
         jsonString("id", sqlText(row[0])),
         jsonString("slug", sqlText(row[1])),
         jsonString("status", sqlText(row[2])),
+        jsonString("updated_at", sqlText(row[3])),
     ])
 }
 
@@ -144,80 +151,265 @@ func invalidBody(request: Request) -> bool {
 }
 
 async func createPage(database: Database, config: LoginConfig, request: Request) -> Response {
-    let checked = await auth.authenticate(database, config, request)
+    let checked = await auth.authorizeUserId(database, config, request)
     if checked.status != 200 { return checked; }
     if invalidBody(request) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
     let form = pageForm(json.parseValue(request.body))
     if form.title == "" { return errorResponse(400, "validation_error", "Title is required."); }
     if form.slug == "" { return errorResponse(400, "validation_error", "Slug is required."); }
+    if form.privacy != "" && form.privacy != "0" && form.privacy != "1" {
+        return errorResponse(400, "validation_error", "Set is_private to 0 or 1.")
+    }
     let duplicates = await db.queryOrNull(database, "SELECT id FROM pages WHERE slug = ? LIMIT 1", [SqlValue::String(form.slug)])
     let checkedDuplicates = duplicates ?? [[SqlValue::String(DATABASE_FAILURE_MARKER)]]
     if failed(checkedDuplicates) { return errorResponse(500, "internal_error", "The page could not be created."); }
     if checkedDuplicates.length > 0 { return errorResponse(400, "validation_error", "Slug already in use."); }
-    let created = await db.queryOrNull(database,
-        "INSERT INTO pages (title, slug, excerpt, body_source, body_html, status, show_in_nav, nav_order, nav_label, cover_media_id, seo_title, seo_description, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id, slug, status",
+    let transaction: Transaction = await db.begin(database)
+    let created = await db.queryTransactionOrNull(transaction,
+        "INSERT INTO pages (title, slug, excerpt, body_source, body_html, status, show_in_nav, nav_order, nav_label, cover_media_id, seo_title, seo_description, is_private, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(NULLIF(?, ''), 0), CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id, slug, status, updated_at",
         [SqlValue::String(form.title), SqlValue::String(form.slug), SqlValue::String(form.excerpt),
          SqlValue::String(form.bodySource), SqlValue::String(blogMarkdown.renderBodyHtml(form.bodySource)),
          SqlValue::String(form.status), SqlValue::Integer(form.showInNav), SqlValue::Integer(form.navOrder),
          SqlValue::String(form.navLabel), SqlValue::Integer(form.coverMediaId), SqlValue::String(form.seoTitle),
-         SqlValue::String(form.seoDescription)])
+         SqlValue::String(form.seoDescription), SqlValue::String(form.privacy)])
     let checkedCreated = created ?? []
-    if checkedCreated.length == 0 || checkedCreated[0].length < 3 {
+    if checkedCreated.length == 0 || checkedCreated[0].length < 4 {
+        await db.rollback(transaction)
         return errorResponse(500, "internal_error", "The page could not be created.")
     }
+    let revisionRows = await db.executeTransactionOrNull(transaction, PAGE_REVISION_SQL,
+        [SqlValue::String(""), SqlValue::String(checked.body), checkedCreated[0][0]])
+    if (revisionRows ?? 0) != 1 {
+        await db.rollback(transaction)
+        return errorResponse(500, "internal_error", "The page revision could not be saved.")
+    }
+    await db.commit(transaction)
     return response(201, JsonValue::Object([JsonField { key: "page", value: pagePayload(checkedCreated[0]) }]))
 }
 
-async func updatePage(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
-    let checked = await auth.authenticate(database, config, request)
+async func batchPageStatus(database: Database, config: LoginConfig, request: Request) -> Response {
+    let checked = await auth.authorizeUserId(database, config, request)
+    if checked.status != 200 { return checked; }
+    if !json.isValid(request.body) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
+    return await quick.saveStatuses(database, checked.body, request.body, false, PAGE_REVISION_SQL)
+}
+
+async func quickEditPage(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
+    let checked = await auth.authorizeUserId(database, config, request)
+    if checked.status != 200 { return checked; }
+    if !json.isValid(request.body) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
+    let body = json.parseValue(request.body)
+    let rawSlug = strings.trim(bodyString(body, "slug"))
+    return await quick.save(database, routeId(parameter(parameters, "id")), checked.body, QuickEdit {
+        title: strings.trim(bodyString(body, "title")),
+        slug: rawSlug,
+        status: bodyString(body, "status"),
+        version: bodyString(body, "expected_updated_at"),
+        statusOnly: bodyString(body, "mode") == "status",
+        requiresApproval: false,
+    }, false, PAGE_REVISION_SQL)
+}
+
+async func updateNavigation(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
+    let checked = await auth.authorizeUserId(database, config, request)
     if checked.status != 200 { return checked; }
     let id = routeId(parameter(parameters, "id"))
-    mut existing: [[SqlValue]] = []
-    if id > 0 {
-        existing = await db.queryOrNull(database, "SELECT id FROM pages WHERE id = ? LIMIT 1", [SqlValue::Integer(id)]) ?? [[SqlValue::String(DATABASE_FAILURE_MARKER)]]
-    }
-    if failed(existing) { return errorResponse(500, "internal_error", "The page could not be updated."); }
-    if existing.length == 0 { return errorResponse(404, "not_found", "Page not found."); }
+    if id <= 0 { return errorResponse(404, "not_found", "Page not found."); }
     if invalidBody(request) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
-    let form = pageForm(json.parseValue(request.body))
+    let body = json.parseValue(request.body)
+    let version = bodyString(body, "expected_updated_at")
+    let display = bodyString(body, "show_in_nav")
+    let position = safeInteger(bodyString(body, "nav_order"))
+    let label = strings.trim(bodyString(body, "nav_label"))
+    if version == "" || (display != "0" && display != "1") || position < 0 {
+        return errorResponse(400, "validation_error", "Provide a navigation visibility, nonnegative order and current page version.")
+    }
+    let pageId = SqlValue::Integer(id)
+    let visible = SqlValue::String(display)
+    let parent = bodyString(body, "nav_parent_slug")
+    let parentSlug = SqlValue::String(parent)
+    let transaction: Transaction = await db.begin(database)
+    let changed = await db.executeTransactionOrNull(transaction,
+        "UPDATE pages SET show_in_nav = ?, nav_order = ?, nav_label = ?, nav_parent_id = (SELECT id FROM pages WHERE slug = NULLIF(?, '')), updated_at = MAX(strftime('%Y-%m-%d %H:%M:%f','now'), strftime('%Y-%m-%d %H:%M:%f',updated_at,'+0.001 seconds')) WHERE id = ? AND updated_at = ? AND (? = '0' OR status = 'published') AND NOT EXISTS (SELECT 1 FROM page_trash WHERE page_id = pages.id) " +
+        "AND (? = '' OR (EXISTS (SELECT 1 FROM pages parent WHERE parent.slug = ? AND parent.id != pages.id AND parent.status = 'published' AND parent.is_private = 0 AND parent.show_in_nav != 0 AND parent.nav_parent_id IS NULL) " +
+        "AND NOT EXISTS (SELECT 1 FROM pages child WHERE child.nav_parent_id = pages.id)))",
+        [visible, SqlValue::Integer(position), SqlValue::String(label), parentSlug, pageId, SqlValue::String(version), visible, parentSlug, parentSlug])
+    if (changed ?? 0) != 1 {
+        await db.rollback(transaction)
+        if changed == null { return errorResponse(500, "internal_error", "Navigation could not be saved."); }
+        return errorResponse(409, "content_conflict", "The page changed or is unpublished. Reload the list before trying again.")
+    }
+    let revision = await db.executeTransactionOrNull(transaction, PAGE_REVISION_SQL, [SqlValue::Null, SqlValue::String(checked.body), pageId])
+    if (revision ?? 0) != 1 {
+        await db.rollback(transaction)
+        return errorResponse(500, "internal_error", "The navigation revision could not be saved.")
+    }
+    await db.commit(transaction)
+    return response(200, JsonValue::Object([jsonString("id", strings.fromInt(id))]))
+}
+
+async func updatePage(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
+    let checked = await auth.authorizeUserId(database, config, request)
+    if checked.status != 200 { return checked; }
+    let id = routeId(parameter(parameters, "id"))
+    if invalidBody(request) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
+    let payload = json.parseValue(request.body)
+    return await savePageEdit(database, id, pageForm(payload), bodyString(payload, "expected_updated_at"), checked.body)
+}
+
+async func savePageEdit(database: Database, id: int, form: PageForm, expectedUpdatedAt: string, editorId: string) -> Response {
+    if id <= 0 { return errorResponse(404, "not_found", "Page not found."); }
+    let existing = await db.queryOrNull(database, "SELECT id FROM pages WHERE id = ? LIMIT 1", [SqlValue::Integer(id)])
+    if existing == null { return errorResponse(500, "internal_error", "The page could not be loaded."); }
+    if (existing ?? []).length == 0 { return errorResponse(404, "not_found", "Page not found."); }
     if form.title == "" { return errorResponse(400, "validation_error", "Title is required."); }
     if form.slug == "" { return errorResponse(400, "validation_error", "Slug is required."); }
+    if form.privacy != "" && form.privacy != "0" && form.privacy != "1" {
+        return errorResponse(400, "validation_error", "Set is_private to 0 or 1.")
+    }
     let duplicates = await db.queryOrNull(database,
         "SELECT id FROM pages WHERE slug = ? AND id != ? LIMIT 1",
         [SqlValue::String(form.slug), SqlValue::Integer(id)])
     let checkedDuplicates = duplicates ?? [[SqlValue::String(DATABASE_FAILURE_MARKER)]]
     if failed(checkedDuplicates) { return errorResponse(500, "internal_error", "The page could not be updated."); }
     if checkedDuplicates.length > 0 { return errorResponse(400, "validation_error", "Slug already in use."); }
-    let saved = await db.executeOrNull(database,
-        "UPDATE pages SET title = ?, slug = ?, excerpt = ?, body_source = ?, body_html = ?, status = ?, show_in_nav = ?, nav_order = ?, nav_label = ?, cover_media_id = ?, seo_title = ?, seo_description = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-        [SqlValue::String(form.title), SqlValue::String(form.slug), SqlValue::String(form.excerpt),
+    mut updateSql = "UPDATE pages SET title = ?, slug = ?, excerpt = ?, body_source = ?, body_html = ?, status = ?, show_in_nav = ?, nav_order = ?, nav_label = ?, cover_media_id = ?, seo_title = ?, seo_description = ?, is_private = COALESCE(NULLIF(?, ''), is_private), updated_at = MAX(strftime('%Y-%m-%d %H:%M:%f', 'now'), strftime('%Y-%m-%d %H:%M:%f', updated_at, '+0.001 seconds')) WHERE id = ?"
+    mut updateParameters: [SqlValue] = [SqlValue::String(form.title), SqlValue::String(form.slug), SqlValue::String(form.excerpt),
          SqlValue::String(form.bodySource), SqlValue::String(blogMarkdown.renderBodyHtml(form.bodySource)),
          SqlValue::String(form.status), SqlValue::Integer(form.showInNav), SqlValue::Integer(form.navOrder),
          SqlValue::String(form.navLabel), SqlValue::Integer(form.coverMediaId), SqlValue::String(form.seoTitle),
-         SqlValue::String(form.seoDescription), SqlValue::Integer(id)])
-    let checkedSaved = saved ?? -1
-    if checkedSaved < 0 { return errorResponse(500, "internal_error", "The page could not be updated."); }
-    let page = await db.queryOrNull(database, "SELECT id, slug, status FROM pages WHERE id = ?", [SqlValue::Integer(id)])
-    let checkedPage = page ?? []
-    if checkedPage.length == 0 || checkedPage[0].length < 3 {
-        return errorResponse(500, "internal_error", "The updated page could not be loaded.")
+         SqlValue::String(form.seoDescription), SqlValue::String(form.privacy), SqlValue::Integer(id)]
+    if expectedUpdatedAt != "" {
+        updateSql = updateSql + " AND updated_at = ?"
+        updateParameters.append(SqlValue::String(expectedUpdatedAt))
     }
-    return response(200, JsonValue::Object([JsonField { key: "page", value: pagePayload(checkedPage[0]) }]))
+    let transaction: Transaction = await db.begin(database)
+    let prior = await db.queryTransactionOrNull(transaction, "SELECT status FROM pages WHERE id = ?", [SqlValue::Integer(id)])
+    if (prior ?? []).length != 1 {
+        await db.rollback(transaction)
+        if prior == null { return errorResponse(500, "internal_error", "The page could not be loaded for editing."); }
+        if expectedUpdatedAt == "" { return errorResponse(404, "not_found", "Page not found."); }
+        return errorResponse(409, "content_conflict", "The saved page changed in another session. Reopen the page before saving.")
+    }
+    let changed = await db.queryTransactionOrNull(transaction, updateSql + " AND NOT EXISTS (SELECT 1 FROM page_trash WHERE page_id = pages.id) RETURNING id, slug, status, updated_at", updateParameters)
+    let rows = changed ?? [[SqlValue::String(DATABASE_FAILURE_MARKER)]]
+    if failed(rows) {
+        await db.rollback(transaction)
+        return errorResponse(500, "internal_error", "The page could not be updated.")
+    }
+    if rows.length == 0 {
+        await db.rollback(transaction)
+        if expectedUpdatedAt == "" { return errorResponse(404, "not_found", "Page not found."); }
+        return errorResponse(409, "content_conflict", "The saved page changed in another session. Reopen the page before saving.")
+    }
+    let revisionRows = await db.executeTransactionOrNull(transaction, PAGE_REVISION_SQL,
+        [(prior ?? [])[0][0], SqlValue::String(editorId), SqlValue::Integer(id)])
+    if (revisionRows ?? 0) != 1 {
+        await db.rollback(transaction)
+        return errorResponse(500, "internal_error", "The page revision could not be saved.")
+    }
+    await db.commit(transaction)
+    return response(200, JsonValue::Object([JsonField { key: "page", value: pagePayload(rows[0]) }]))
+}
+
+async func restorePageRevision(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
+    let checked = await auth.authorizeUserId(database, config, request)
+    if checked.status != 200 { return checked; }
+    let id = routeId(parameter(parameters, "id"))
+    let revisionId = routeId(parameter(parameters, "revisionId"))
+    let expected = bodyString(json.parseValue(request.body), "expected_updated_at")
+    if expected == "" { return errorResponse(400, "invalid_request", "Provide the current page version."); }
+    let result = await db.queryOrNull(database,
+        "SELECT title, slug, excerpt, body_source, status, show_in_nav, nav_order, nav_label, cover_media_id, seo_title, seo_description FROM page_revisions WHERE id = ? AND page_id = ?",
+        [SqlValue::Integer(revisionId), SqlValue::Integer(id)])
+    if result == null { return errorResponse(500, "internal_error", "The page revision could not be loaded."); }
+    let rows = result ?? []
+    if rows.length == 0 { return errorResponse(404, "not_found", "Revision not found."); }
+    let row = rows[0]
+    let body = JsonValue::Object([
+        jsonString("title", sqlText(row[0])), jsonString("slug", sqlText(row[1])), jsonString("excerpt", sqlText(row[2])),
+        jsonString("body_source", sqlText(row[3])), jsonString("status", sqlText(row[4])), jsonString("show_in_nav", sqlText(row[5])),
+        jsonString("nav_order", sqlText(row[6])), jsonString("nav_label", sqlText(row[7])), jsonString("cover_media_id", sqlText(row[8])),
+        jsonString("seo_title", sqlText(row[9])), jsonString("seo_description", sqlText(row[10])),
+    ])
+    return await savePageEdit(database, id, pageForm(body), expected, checked.body)
+}
+
+async func changePageTrash(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter], recover: bool) -> Response {
+    let checked = await auth.authorize(database, config, request)
+    if checked.status != 200 { return checked; }
+    let id = routeId(parameter(parameters, "id"))
+    let expected = bodyString(json.parseValue(request.body), "expected_updated_at")
+    if id <= 0 || expected == "" { return errorResponse(400, "validation_error", "Provide the page ID and current version."); }
+    return await updatePageTrash(database, id, expected, recover)
+}
+
+async func batchPageTrash(database: Database, config: LoginConfig, request: Request) -> Response {
+    let checked = await auth.authorize(database, config, request)
+    if checked.status != 200 { return checked; }
+    if invalidBody(request) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
+    let parsed = json.parseValue(request.body)
+    let operation = bodyString(parsed, "operation")
+    if operation != "trash" && operation != "recover" {
+        return errorResponse(400, "validation_error", "Choose trash or recover.")
+    }
+    let targets = quick.batchTargets(parsed)
+    if targets.length == 0 { return quick.invalidBatch(); }
+    mut results: [JsonValue] = []
+    for target in targets {
+        let result = await updatePageTrash(database, target.id, target.version, operation == "recover")
+        results.append(quick.batchResult(target.id, result))
+    }
+    return quick.batchResponse(results)
+}
+
+async func updatePageTrash(database: Database, id: int, expected: string, recover: bool) -> Response {
+    let key = SqlValue::Integer(id)
+    let version = SqlValue::String(expected)
+    let transaction = await db.begin(database)
+    if !recover {
+        let marked = await db.executeTransactionOrNull(transaction,
+            "INSERT INTO page_trash(page_id,previous_status) SELECT id,status FROM pages WHERE id = ? AND updated_at = ? ON CONFLICT DO NOTHING",
+            [key, version])
+        if (marked ?? 0) != 1 {
+            await db.rollback(transaction)
+            if marked == null { return errorResponse(500, "internal_error", "Page could not be moved to Trash."); }
+            return errorResponse(409, "content_conflict", "The page or its Trash state changed.")
+        }
+    }
+    mut status = "'draft'"
+    if recover { status = "(SELECT previous_status FROM page_trash WHERE page_id = pages.id)"; }
+    let changed = await db.executeTransactionOrNull(transaction,
+        "UPDATE pages SET status = " + status + ", updated_at = MAX(strftime('%Y-%m-%d %H:%M:%f','now'), strftime('%Y-%m-%d %H:%M:%f',updated_at,'+0.001 seconds')) " +
+        "WHERE id = ? AND updated_at = ? AND EXISTS (SELECT 1 FROM page_trash WHERE page_id = pages.id)", [key, version])
+    if (changed ?? 0) != 1 {
+        await db.rollback(transaction)
+        if changed == null { return errorResponse(500, "internal_error", "Page Trash state could not be saved."); }
+        return errorResponse(409, "content_conflict", "The page or its Trash state changed.")
+    }
+    if recover {
+        let cleared = await db.executeTransactionOrNull(transaction, "DELETE FROM page_trash WHERE page_id = ?", [key])
+        if (cleared ?? 0) != 1 {
+            await db.rollback(transaction)
+            return errorResponse(500, "internal_error", "Page could not be recovered.")
+        }
+    }
+    await db.commit(transaction)
+    return response(200, JsonValue::Object([jsonString("id", strings.fromInt(id))]))
 }
 
 async func deletePage(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
     let checked = await auth.authenticate(database, config, request)
     if checked.status != 200 { return checked; }
     let id = routeId(parameter(parameters, "id"))
-    mut existing: [[SqlValue]] = []
-    if id > 0 {
-        existing = await db.queryOrNull(database, "SELECT id FROM pages WHERE id = ? LIMIT 1", [SqlValue::Integer(id)]) ?? [[SqlValue::String(DATABASE_FAILURE_MARKER)]]
-    }
-    if failed(existing) { return errorResponse(500, "internal_error", "The page could not be deleted."); }
-    if existing.length == 0 { return errorResponse(404, "not_found", "Page not found."); }
-    let deleted = await db.executeOrNull(database, "DELETE FROM pages WHERE id = ?", [SqlValue::Integer(id)])
-    let checkedDeleted = deleted ?? -1
-    if checkedDeleted < 0 { return errorResponse(500, "internal_error", "The page could not be deleted."); }
+    if id <= 0 { return errorResponse(404, "not_found", "Page not found."); }
+    let expected = bodyString(json.parseValue(request.body), "expected_updated_at")
+    if expected == "" { return errorResponse(400, "validation_error", "Provide the current page version."); }
+    let deleted = await db.executeOrNull(database,
+        "DELETE FROM pages WHERE id = ? AND updated_at = ? AND EXISTS (SELECT 1 FROM page_trash WHERE page_id = pages.id)",
+        [SqlValue::Integer(id), SqlValue::String(expected)])
+    if deleted == null { return errorResponse(500, "internal_error", "The page could not be deleted."); }
+    if (deleted ?? 0) != 1 { return errorResponse(409, "content_conflict", "The page changed or is no longer in Trash."); }
     return response(200, JsonValue::Object([
         JsonField { key: "ok", value: JsonValue::Bool(true) }, jsonString("id", strings.fromInt(id)),
     ]))
@@ -227,7 +419,14 @@ async func deletePage(database: Database, config: LoginConfig, request: Request,
 export func pageMutationRoutes(database: Database, config: LoginConfig) -> [Route] {
     return [
         Route { method: "POST", pattern: "/api/v1/admin/pages", handler: (request: Request, _parameters: [PathParameter]) => createPage(database, config, request) },
+        Route { method: "POST", pattern: "/api/v1/admin/pages/batch-trash", handler: (request: Request, _parameters: [PathParameter]) => batchPageTrash(database, config, request) },
+        Route { method: "POST", pattern: "/api/v1/admin/pages/:id/trash", handler: (request: Request, parameters: [PathParameter]) => changePageTrash(database, config, request, parameters, false) },
+        Route { method: "POST", pattern: "/api/v1/admin/pages/:id/recover", handler: (request: Request, parameters: [PathParameter]) => changePageTrash(database, config, request, parameters, true) },
+        Route { method: "PATCH", pattern: "/api/v1/admin/pages/batch-status", handler: (request: Request, _parameters: [PathParameter]) => batchPageStatus(database, config, request) },
+        Route { method: "PATCH", pattern: "/api/v1/admin/pages/:id/navigation", handler: (request: Request, parameters: [PathParameter]) => updateNavigation(database, config, request, parameters) },
+        Route { method: "PATCH", pattern: "/api/v1/admin/pages/:id/quick-edit", handler: (request: Request, parameters: [PathParameter]) => quickEditPage(database, config, request, parameters) },
         Route { method: "PATCH", pattern: "/api/v1/admin/pages/:id", handler: (request: Request, parameters: [PathParameter]) => updatePage(database, config, request, parameters) },
+        Route { method: "POST", pattern: "/api/v1/admin/pages/:id/revisions/:revisionId/restore", handler: (request: Request, parameters: [PathParameter]) => restorePageRevision(database, config, request, parameters) },
         Route { method: "DELETE", pattern: "/api/v1/admin/pages/:id", handler: (request: Request, parameters: [PathParameter]) => deletePage(database, config, request, parameters) },
     ]
 }

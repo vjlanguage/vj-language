@@ -107,6 +107,10 @@ elif mode == "tampered-claims":
 elif mode == "tampered-signature":
     signature = parts[2]
     parts[2] = (signature[:-1] + ("A" if signature[-1:] != "A" else "B"))
+elif mode == "malformed-header-json":
+    parts[0] = base64.urlsafe_b64encode(b'{"alg":,').decode().rstrip("=")
+    print(".".join(parts))
+    raise SystemExit(0)
 else:
     raise SystemExit(f"unknown token mutation: {mode}")
 
@@ -228,7 +232,7 @@ refresh_token="$(json_field refresh_token)"
 [[ -n "$access_token" && -n "$refresh_token" ]] || fail "login token manager fields are empty"
 pass "login token manager fields are non-empty"
 
-for mutation in unknown-kid none-algorithm tampered-claims tampered-signature; do
+for mutation in unknown-kid none-algorithm tampered-claims tampered-signature malformed-header-json; do
     forged_token="$(forge_access_token "$mutation")"
     code="$(request -H "Authorization: Bearer $forged_token" "$BASE/api/auth/session")"
     assert_code "$code" 401 "JWT $mutation is rejected by the real listener"
@@ -294,8 +298,15 @@ code="$(request -H "Authorization: Bearer $access_token" -H 'Content-Type: appli
 assert_code "$code" 200 "admin post update over the real listener"
 assert_body '"published"' "admin post update persists the published state"
 
-code="$(request -H "Authorization: Bearer $access_token" -X DELETE \
-    "$BASE/api/v1/admin/posts/$post_id")"
+post_version="$(json_nested_field post updated_at)"
+[[ -n "$post_version" ]] || fail "admin post did not return a version"
+code="$(request -H "Authorization: Bearer $access_token" -H 'Content-Type: application/json' \
+    -X POST --data "{\"expected_updated_at\":\"$post_version\"}" "$BASE/api/v1/admin/posts/$post_id/trash")"
+assert_code "$code" 200 "admin post moves to Trash over the real listener"
+post_version="$(json_nested_field post updated_at)"
+[[ -n "$post_version" ]] || fail "trashed post did not return a version"
+code="$(request -H "Authorization: Bearer $access_token" -H 'Content-Type: application/json' \
+    -X DELETE --data "{\"expected_updated_at\":\"$post_version\"}" "$BASE/api/v1/admin/posts/$post_id")"
 assert_code "$code" 200 "admin post delete over the real listener"
 
 page_body='{"title":"Live route page","slug":"live-route-page","excerpt":"listener page","body_source":"# Live page","status":"draft","show_in_nav":"1","nav_order":"1","nav_label":"Live page","cover_media_id":"0","seo_title":"","seo_description":""}'
@@ -306,8 +317,15 @@ page_id="$(json_nested_field page id)"
 [[ -n "$page_id" ]] || fail "admin page create did not return an id"
 pass "admin page create returns a persisted id"
 
-code="$(request -H "Authorization: Bearer $access_token" -X DELETE \
-    "$BASE/api/v1/admin/pages/$page_id")"
+page_version="$(json_nested_field page updated_at)"
+[[ -n "$page_version" ]] || fail "admin page did not return a version"
+code="$(request -H "Authorization: Bearer $access_token" -H 'Content-Type: application/json' \
+    -X POST --data "{\"expected_updated_at\":\"$page_version\"}" "$BASE/api/v1/admin/pages/$page_id/trash")"
+assert_code "$code" 200 "admin page moves to Trash over the real listener"
+page_version="$(json_nested_field page updated_at)"
+[[ -n "$page_version" ]] || fail "trashed page did not return a version"
+code="$(request -H "Authorization: Bearer $access_token" -H 'Content-Type: application/json' \
+    -X DELETE --data "{\"expected_updated_at\":\"$page_version\"}" "$BASE/api/v1/admin/pages/$page_id")"
 assert_code "$code" 200 "admin page delete over the real listener"
 
 taxonomy_body='{"name":"Live route category","slug":"live-route-category","description":"listener taxonomy"}'

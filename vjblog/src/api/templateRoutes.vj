@@ -1,0 +1,106 @@
+import db from "std.db"
+import { Database, SqlValue } from "std.db"
+import { Header, Request, Response } from "std.http"
+import { JsonField, JsonValue } from "std.jsonValue"
+import json from "std.json"
+import strings from "std.string"
+import { PathParameter, Route, parameter } from "std.httpRouter"
+import { LoginConfig } from "vjblog/src/api/authLoginRoutes"
+import auth from "vjblog/src/api/authLoginRoutes"
+import admin from "vjblog/src/api/adminReadRoutes"
+
+func response(status: int, body: string) -> Response {
+    return Response {
+        status: status,
+        headers: [Header { name: "content-type", value: "application/json; charset=utf-8" },
+            Header { name: "cache-control", value: "no-store" }],
+        body: body,
+    }
+}
+
+func text(value: SqlValue) -> string {
+    match value {
+        SqlValue::String(item) => { return item; }
+        _ => { return ""; }
+    }
+}
+
+async func listTemplates(database: Database, config: LoginConfig, request: Request) -> Response {
+    let checked = await auth.authorize(database, config, request)
+    if checked.status != 200 { return checked; }
+    let query = admin.adminListQuery(request.query)
+    let search = SqlValue::String(query.search)
+    return await admin.adminListPage(database, query,
+        "SELECT id, name FROM markdown_templates WHERE (? = '' OR instr(lower(name), lower(?)) > 0)",
+        "name COLLATE NOCASE ASC, id ASC", [search, search], ["id", "name"])
+}
+
+async func saveTemplate(database: Database, config: LoginConfig, request: Request, id: string) -> Response {
+    let checked = await auth.authorize(database, config, request)
+    if checked.status != 200 { return checked; }
+    let body = json.parseValue(request.body)
+    let name = strings.trim(json.objectGetString(body, "name"))
+    let markdown = json.objectGetString(body, "body_source")
+    if name == "" || strings.len(name) > 100 || strings.trim(markdown) == "" || strings.len(markdown) > 100000 {
+        return response(400, "{\"error\":\"validation_error\",\"message\":\"Provide a name up to 100 characters and a Markdown body up to 100,000 characters.\"}")
+    }
+    mut parameters = [SqlValue::String(name), SqlValue::String(markdown)]
+    mut statement = "INSERT INTO markdown_templates(name,body_source) VALUES(?,?) ON CONFLICT(name) DO NOTHING"
+    if id != "" {
+        statement = "UPDATE markdown_templates SET name = ?, body_source = ? WHERE id = ? AND name = ? COLLATE BINARY AND body_source = ? AND NOT EXISTS (SELECT 1 FROM markdown_templates AS other WHERE other.name = ? AND other.id != markdown_templates.id)"
+        parameters.append(SqlValue::String(id))
+        parameters.append(SqlValue::String(json.objectGetString(body, "expected_name")))
+        parameters.append(SqlValue::String(json.objectGetString(body, "expected_body_source")))
+        parameters.append(SqlValue::String(name))
+    }
+    let saved = await db.queryOrNull(database, statement + " RETURNING CAST(id AS TEXT)", parameters)
+    if saved == null { return response(500, "{\"error\":\"internal_error\",\"message\":\"Template could not be saved.\"}"); }
+    let rows = saved ?? []
+    if rows.length == 0 && id != "" { return response(409, "{\"error\":\"template_conflict\",\"message\":\"The template changed or the name is already in use. Reload the template before saving.\"}"); }
+    if rows.length == 0 { return response(409, "{\"error\":\"template_exists\",\"message\":\"A template with that name already exists.\"}"); }
+    mut status = 201
+    if id != "" { status = 200; }
+    return response(status, json.stringifyValue(JsonValue::Object([
+        JsonField { key: "id", value: JsonValue::String(text(rows[0][0])) },
+    ])))
+}
+
+async func templateDetail(database: Database, config: LoginConfig, request: Request, id: string) -> Response {
+    let checked = await auth.authorize(database, config, request)
+    if checked.status != 200 { return checked; }
+    let queried = await db.queryOrNull(database,
+        "SELECT json_object('id',CAST(id AS TEXT),'name',name,'body_source',body_source) FROM markdown_templates WHERE id = ?", [SqlValue::String(id)])
+    if queried == null { return response(500, "{\"error\":\"internal_error\",\"message\":\"Template could not be loaded.\"}"); }
+    let rows = queried ?? []
+    if rows.length == 0 { return response(404, "{\"error\":\"not_found\",\"message\":\"Template not found.\"}"); }
+    return response(200, text(rows[0][0]))
+}
+
+async func deleteTemplate(database: Database, config: LoginConfig, request: Request, id: string) -> Response {
+    let checked = await auth.authorize(database, config, request)
+    if checked.status != 200 { return checked; }
+    let body = json.parseValue(request.body)
+    let expectedName = json.objectGetString(body, "expected_name")
+    let expectedMarkdown = json.objectGetString(body, "expected_body_source")
+    if expectedName == "" || expectedMarkdown == "" {
+        return response(400, "{\"error\":\"validation_error\",\"message\":\"Provide the saved template before deleting it.\"}")
+    }
+    let removed = await db.executeOrNull(database,
+        "DELETE FROM markdown_templates WHERE id = ? AND name = ? COLLATE BINARY AND body_source = ?",
+        [SqlValue::String(id), SqlValue::String(expectedName), SqlValue::String(expectedMarkdown)])
+    if removed == null { return response(500, "{\"error\":\"internal_error\",\"message\":\"Template could not be deleted.\"}"); }
+    if (removed ?? 0) != 1 {
+        return response(409, "{\"error\":\"template_conflict\",\"message\":\"The template changed or was removed. Reload the template list.\"}")
+    }
+    return response(200, "{\"ok\":true}")
+}
+
+export func templateRoutes(database: Database, config: LoginConfig) -> [Route] {
+    return [
+        Route { method: "GET", pattern: "/api/v1/admin/templates", handler: (request: Request, _parameters: [PathParameter]) => listTemplates(database, config, request) },
+        Route { method: "POST", pattern: "/api/v1/admin/templates", handler: (request: Request, _parameters: [PathParameter]) => saveTemplate(database, config, request, "") },
+        Route { method: "GET", pattern: "/api/v1/admin/templates/:id", handler: (request: Request, parameters: [PathParameter]) => templateDetail(database, config, request, parameter(parameters, "id")) },
+        Route { method: "PATCH", pattern: "/api/v1/admin/templates/:id", handler: (request: Request, parameters: [PathParameter]) => saveTemplate(database, config, request, parameter(parameters, "id")) },
+        Route { method: "DELETE", pattern: "/api/v1/admin/templates/:id", handler: (request: Request, parameters: [PathParameter]) => deleteTemplate(database, config, request, parameter(parameters, "id")) },
+    ]
+}

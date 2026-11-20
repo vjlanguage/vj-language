@@ -4,6 +4,10 @@ import { JsonField, JsonValue } from "std.jsonValue";
 import env from "std.env";
 import stringLib from "std.string";
 
+const usersSql: string = "CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('admin','editor','author')), display_name TEXT NOT NULL DEFAULT '', bio TEXT NOT NULL DEFAULT '', website_url TEXT NOT NULL DEFAULT '', github_url TEXT NOT NULL DEFAULT '', x_url TEXT NOT NULL DEFAULT '', avatar_media_id INTEGER NOT NULL DEFAULT 0, is_active INTEGER NOT NULL DEFAULT 1, auth_version INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"
+const listPreferencesSql: string = "CREATE TABLE IF NOT EXISTS admin_list_preferences (user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, collection TEXT NOT NULL, page_size INTEGER NOT NULL CHECK (page_size IN (20, 50, 100)), PRIMARY KEY (user_id, collection))";
+const markdownTemplatesSql: string = "CREATE TABLE IF NOT EXISTS markdown_templates (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL COLLATE NOCASE UNIQUE, body_source TEXT NOT NULL)";
+
 // The product migration owns one typed database capability. It never exposes
 // connection integers, mutable result handles, or dynamic SQL values.
 async func execute(database: Database, sql: string, parameters: [SqlValue]) -> bool {
@@ -32,12 +36,16 @@ func adminPassword(environment: string) -> string {
 
 func schemaStatements() -> [string] {
     return [
-        "CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('admin','editor')), display_name TEXT NOT NULL DEFAULT '', bio TEXT NOT NULL DEFAULT '', website_url TEXT NOT NULL DEFAULT '', github_url TEXT NOT NULL DEFAULT '', x_url TEXT NOT NULL DEFAULT '', avatar_media_id INTEGER NOT NULL DEFAULT 0, is_active INTEGER NOT NULL DEFAULT 1, auth_version INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
-        "CREATE TABLE IF NOT EXISTS posts (id INTEGER PRIMARY KEY, title TEXT NOT NULL, slug TEXT NOT NULL UNIQUE, excerpt TEXT NOT NULL DEFAULT '', body_source TEXT NOT NULL DEFAULT '', body_html TEXT NOT NULL DEFAULT '', status TEXT NOT NULL CHECK(status IN ('draft','scheduled','published','archived')) DEFAULT 'draft', cover_media_id INTEGER, seo_title TEXT NOT NULL DEFAULT '', seo_description TEXT NOT NULL DEFAULT '', author_id INTEGER, published_at TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
-        "CREATE TABLE IF NOT EXISTS pages (id INTEGER PRIMARY KEY, title TEXT NOT NULL, slug TEXT NOT NULL UNIQUE, excerpt TEXT NOT NULL DEFAULT '', body_source TEXT NOT NULL DEFAULT '', body_html TEXT NOT NULL DEFAULT '', status TEXT NOT NULL CHECK(status IN ('draft','published')) DEFAULT 'draft', show_in_nav INTEGER NOT NULL DEFAULT 0, nav_order INTEGER NOT NULL DEFAULT 0, nav_label TEXT NOT NULL DEFAULT '', cover_media_id INTEGER NOT NULL DEFAULT 0, seo_title TEXT NOT NULL DEFAULT '', seo_description TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+        usersSql,
+        "CREATE TABLE IF NOT EXISTS posts (id INTEGER PRIMARY KEY, title TEXT NOT NULL, slug TEXT NOT NULL UNIQUE, excerpt TEXT NOT NULL DEFAULT '', body_source TEXT NOT NULL DEFAULT '', body_html TEXT NOT NULL DEFAULT '', status TEXT NOT NULL CHECK(status IN ('draft','scheduled','published','archived')) DEFAULT 'draft', cover_media_id INTEGER, seo_title TEXT NOT NULL DEFAULT '', seo_description TEXT NOT NULL DEFAULT '', author_id INTEGER, published_at TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, is_private INTEGER NOT NULL DEFAULT 0 CHECK(is_private IN (0,1)))",
+        "CREATE TABLE IF NOT EXISTS pages (id INTEGER PRIMARY KEY, title TEXT NOT NULL, slug TEXT NOT NULL UNIQUE, excerpt TEXT NOT NULL DEFAULT '', body_source TEXT NOT NULL DEFAULT '', body_html TEXT NOT NULL DEFAULT '', status TEXT NOT NULL CHECK(status IN ('draft','published')) DEFAULT 'draft', show_in_nav INTEGER NOT NULL DEFAULT 0, nav_order INTEGER NOT NULL DEFAULT 0, nav_label TEXT NOT NULL DEFAULT '', cover_media_id INTEGER NOT NULL DEFAULT 0, seo_title TEXT NOT NULL DEFAULT '', seo_description TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, is_private INTEGER NOT NULL DEFAULT 0 CHECK(is_private IN (0,1)))",
         "CREATE TABLE IF NOT EXISTS categories (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, slug TEXT NOT NULL UNIQUE, description TEXT NOT NULL DEFAULT '')",
         "CREATE TABLE IF NOT EXISTS tags (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, slug TEXT NOT NULL UNIQUE)",
         "CREATE TABLE IF NOT EXISTS media (id INTEGER PRIMARY KEY, storage_path TEXT NOT NULL, original_name TEXT NOT NULL, mime_type TEXT NOT NULL, size_bytes INTEGER NOT NULL DEFAULT 0, alt_text TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+        "CREATE TABLE IF NOT EXISTS media_storage (media_id INTEGER PRIMARY KEY, provider TEXT NOT NULL, object_key TEXT NOT NULL, UNIQUE(provider, object_key))",
+        "CREATE TABLE IF NOT EXISTS media_upload_reservations (object_key TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)",
+        "CREATE TRIGGER IF NOT EXISTS delete_media_storage AFTER DELETE ON media BEGIN DELETE FROM media_storage WHERE media_id = OLD.id; END",
+        "CREATE TABLE IF NOT EXISTS media_plugin_settings (id INTEGER PRIMARY KEY CHECK(id = 1), local_enabled INTEGER NOT NULL CHECK(local_enabled IN (0,1)), oss_enabled INTEGER NOT NULL CHECK(oss_enabled IN (0,1)), default_provider TEXT NOT NULL CHECK((default_provider = 'local' AND local_enabled = 1) OR (default_provider = 'oss' AND oss_enabled = 1)), oss_upload_prefix TEXT NOT NULL DEFAULT '' CHECK(length(oss_upload_prefix) <= 64 AND oss_upload_prefix NOT GLOB '*[^a-zA-Z0-9_-]*'))",
         "CREATE TABLE IF NOT EXISTS post_categories (post_id INTEGER NOT NULL, category_id INTEGER NOT NULL, PRIMARY KEY(post_id, category_id))",
         "CREATE TABLE IF NOT EXISTS post_tags (post_id INTEGER NOT NULL, tag_id INTEGER NOT NULL, PRIMARY KEY(post_id, tag_id))",
         "CREATE INDEX IF NOT EXISTS idx_post_categories_category_id ON post_categories(category_id)",
@@ -46,13 +54,49 @@ func schemaStatements() -> [string] {
         "CREATE TABLE IF NOT EXISTS vjblog_schema_migrations (id INTEGER PRIMARY KEY CHECK(id = 1), version INTEGER NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
         "CREATE TABLE IF NOT EXISTS refresh_tokens (id INTEGER PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, family_id TEXT NOT NULL, user_id INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, expires_at TEXT NOT NULL, used_at TEXT NOT NULL DEFAULT '', revoked_at TEXT NOT NULL DEFAULT '', replaced_by_hash TEXT NOT NULL DEFAULT '', created_ip TEXT NOT NULL DEFAULT '', user_agent TEXT NOT NULL DEFAULT '')",
         "CREATE TABLE IF NOT EXISTS contact_messages (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL, subject TEXT NOT NULL DEFAULT '', message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'new' CHECK(status IN ('new','handled')), created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+        "CREATE TABLE IF NOT EXISTS wxr_attachment_upload_claims (prefix TEXT PRIMARY KEY, owner TEXT NOT NULL, expires_at INTEGER NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS wxr_attachment_transfers (source TEXT NOT NULL, source_id TEXT NOT NULL, status TEXT NOT NULL, failure_stage TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(source,source_id))",
+        "CREATE TABLE IF NOT EXISTS wxr_imports (source TEXT NOT NULL, source_id TEXT NOT NULL, kind TEXT NOT NULL, content_id INTEGER NOT NULL, source_status TEXT NOT NULL, source_published_at TEXT NOT NULL, PRIMARY KEY(source, source_id))",
+        "CREATE INDEX IF NOT EXISTS idx_wxr_import_content ON wxr_imports(kind, content_id)",
+        "CREATE TABLE IF NOT EXISTS wxr_redirects (path TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('post','page')), content_id INTEGER NOT NULL)",
+        "CREATE INDEX IF NOT EXISTS idx_wxr_redirect_content ON wxr_redirects(kind, content_id)",
+        "CREATE TRIGGER IF NOT EXISTS clear_deleted_post_redirect AFTER DELETE ON posts BEGIN DELETE FROM wxr_redirects WHERE kind = 'post' AND content_id = OLD.id; UPDATE wxr_imports SET content_id = 0 WHERE kind = 'post' AND content_id = OLD.id; END",
+        "CREATE TRIGGER IF NOT EXISTS clear_deleted_page_redirect AFTER DELETE ON pages BEGIN DELETE FROM wxr_redirects WHERE kind = 'page' AND content_id = OLD.id; UPDATE wxr_imports SET content_id = 0 WHERE kind = 'page' AND content_id = OLD.id; END",
+        "CREATE TABLE IF NOT EXISTS post_discussion (post_id INTEGER PRIMARY KEY)",
         "CREATE TABLE IF NOT EXISTS comments (id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL, parent_comment_id INTEGER NOT NULL DEFAULT 0, author_name TEXT NOT NULL, author_email TEXT NOT NULL, author_url TEXT NOT NULL DEFAULT '', author_ip TEXT NOT NULL DEFAULT '', body TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved')), created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+        "CREATE TABLE IF NOT EXISTS comment_moderation (comment_id INTEGER PRIMARY KEY, status TEXT NOT NULL CHECK(status IN ('spam','trash')))",
+        "CREATE TABLE IF NOT EXISTS comment_moderation_versions (comment_id INTEGER PRIMARY KEY, version INTEGER NOT NULL)",
+        "CREATE TRIGGER IF NOT EXISTS clear_comment_moderation_version AFTER DELETE ON comments BEGIN DELETE FROM comment_moderation_versions WHERE comment_id = OLD.id; END",
+        "CREATE TRIGGER IF NOT EXISTS clear_comment_moderation AFTER DELETE ON comments BEGIN DELETE FROM comment_moderation WHERE comment_id = OLD.id; END",
+        "CREATE TRIGGER IF NOT EXISTS clear_deleted_discussion AFTER DELETE ON posts BEGIN DELETE FROM post_discussion WHERE post_id = OLD.id; DELETE FROM comments WHERE post_id = OLD.id; END",
+        "DELETE FROM comments WHERE NOT EXISTS (SELECT 1 FROM posts WHERE id = comments.post_id)",
+        listPreferencesSql,
+        markdownTemplatesSql,
+        "CREATE TABLE IF NOT EXISTS post_reviews (post_id INTEGER PRIMARY KEY, post_version TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('submitted','returned','approved')), actor TEXT NOT NULL, changed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+        "CREATE TABLE IF NOT EXISTS publication_runs (id INTEGER PRIMARY KEY, status TEXT NOT NULL CHECK(status IN ('ok','error')), published_count INTEGER NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+        "CREATE TRIGGER IF NOT EXISTS delete_post_review AFTER DELETE ON posts BEGIN DELETE FROM post_reviews WHERE post_id = OLD.id; END",
+        "CREATE TABLE IF NOT EXISTS post_review_history (id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL, post_version TEXT NOT NULL, state TEXT NOT NULL, actor TEXT NOT NULL, changed_at TEXT NOT NULL, return_note TEXT NOT NULL)",
+        "CREATE INDEX IF NOT EXISTS idx_post_review_history ON post_review_history(post_id, id DESC)",
+        "CREATE TRIGGER IF NOT EXISTS delete_post_review_history AFTER DELETE ON posts BEGIN DELETE FROM post_review_history WHERE post_id = OLD.id; END",
         "CREATE TABLE IF NOT EXISTS post_revisions (id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL, title TEXT NOT NULL DEFAULT '', slug TEXT NOT NULL DEFAULT '', excerpt TEXT NOT NULL DEFAULT '', body_source TEXT NOT NULL DEFAULT '', body_html TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'draft', cover_media_id INTEGER NOT NULL DEFAULT 0, seo_title TEXT NOT NULL DEFAULT '', seo_description TEXT NOT NULL DEFAULT '', published_at TEXT NOT NULL DEFAULT '', category_ids_csv TEXT NOT NULL DEFAULT '', tag_ids_csv TEXT NOT NULL DEFAULT '', editor_user_id INTEGER NOT NULL DEFAULT 0, editor_username TEXT NOT NULL DEFAULT '', editor_display_name TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
         "CREATE TABLE IF NOT EXISTS page_revisions (id INTEGER PRIMARY KEY, page_id INTEGER NOT NULL, title TEXT NOT NULL DEFAULT '', slug TEXT NOT NULL DEFAULT '', excerpt TEXT NOT NULL DEFAULT '', body_source TEXT NOT NULL DEFAULT '', body_html TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'draft', show_in_nav INTEGER NOT NULL DEFAULT 0, nav_order INTEGER NOT NULL DEFAULT 0, nav_label TEXT NOT NULL DEFAULT '', cover_media_id INTEGER NOT NULL DEFAULT 0, seo_title TEXT NOT NULL DEFAULT '', seo_description TEXT NOT NULL DEFAULT '', editor_user_id INTEGER NOT NULL DEFAULT 0, editor_username TEXT NOT NULL DEFAULT '', editor_display_name TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
         "CREATE TABLE IF NOT EXISTS post_preview_tokens (id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL, token TEXT NOT NULL UNIQUE, expires_at TEXT NOT NULL, created_by_user_id INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+        "CREATE TABLE IF NOT EXISTS working_copies (user_id INTEGER NOT NULL, document_kind TEXT NOT NULL CHECK(document_kind IN ('posts','pages')), document_key TEXT NOT NULL, content TEXT NOT NULL, version TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(user_id, document_kind, document_key))",
+        "CREATE TRIGGER IF NOT EXISTS delete_post_working_copies AFTER DELETE ON posts BEGIN DELETE FROM working_copies WHERE document_kind = 'posts' AND document_key = CAST(OLD.id AS TEXT); END",
+        "CREATE TRIGGER IF NOT EXISTS delete_page_working_copies AFTER DELETE ON pages BEGIN DELETE FROM working_copies WHERE document_kind = 'pages' AND document_key = CAST(OLD.id AS TEXT); END",
+        "CREATE TABLE IF NOT EXISTS post_trash (post_id INTEGER PRIMARY KEY, previous_status TEXT NOT NULL CHECK(previous_status IN ('draft','scheduled','published','archived')))",
+        "CREATE TABLE IF NOT EXISTS page_trash (page_id INTEGER PRIMARY KEY, previous_status TEXT NOT NULL CHECK(previous_status IN ('draft','published')))",
+        "CREATE TRIGGER IF NOT EXISTS delete_page_trash AFTER DELETE ON pages BEGIN DELETE FROM page_trash WHERE page_id = OLD.id; END",
+        "CREATE TRIGGER IF NOT EXISTS delete_post_history AFTER DELETE ON posts BEGIN DELETE FROM post_trash WHERE post_id = OLD.id; DELETE FROM post_revisions WHERE post_id = OLD.id; END",
+        "CREATE TRIGGER IF NOT EXISTS delete_page_history AFTER DELETE ON pages BEGIN DELETE FROM page_revisions WHERE page_id = OLD.id; END",
+        "DELETE FROM site_settings WHERE key = 'home_page_id' AND value != '0' AND NOT EXISTS (SELECT 1 FROM pages WHERE id = site_settings.value AND status = 'published')",
+        "CREATE TRIGGER IF NOT EXISTS clear_deleted_home_page AFTER DELETE ON pages BEGIN DELETE FROM site_settings WHERE key = 'home_page_id' AND value = CAST(OLD.id AS TEXT); END",
+        "CREATE TRIGGER IF NOT EXISTS clear_unpublished_home_page AFTER UPDATE OF status ON pages WHEN NEW.status != 'published' BEGIN DELETE FROM site_settings WHERE key = 'home_page_id' AND value = CAST(NEW.id AS TEXT); END",
         "CREATE INDEX IF NOT EXISTS idx_refresh_tokens_family_id ON refresh_tokens(family_id)",
         "CREATE INDEX IF NOT EXISTS idx_refresh_tokens_expires_at ON refresh_tokens(expires_at)",
         "CREATE INDEX IF NOT EXISTS idx_posts_status_published_at ON posts(status, published_at)",
+        "CREATE INDEX IF NOT EXISTS idx_posts_author_id ON posts(author_id)",
+        "CREATE INDEX IF NOT EXISTS idx_comments_public_threads ON comments(post_id, parent_comment_id, status, id)",
         "CREATE INDEX IF NOT EXISTS idx_pages_status ON pages(status)",
         "CREATE INDEX IF NOT EXISTS idx_post_revisions_post_id_created_at ON post_revisions(post_id, created_at DESC)",
         "CREATE INDEX IF NOT EXISTS idx_page_revisions_page_id_created_at ON page_revisions(page_id, created_at DESC)",
@@ -78,26 +122,172 @@ export async func schemaReady(database: Database) -> bool {
         "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'posts'), " +
         "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'pages'), " +
         "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'site_settings'), " +
-        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'vjblog_schema_migrations')", []) ?? [];
-    if rows.length == 0 || rows[0].length < 5 { return false; }
+        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'vjblog_schema_migrations'), " +
+        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'working_copies'), " +
+        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'post_trash'), " +
+        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'media_storage'), " +
+        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'media_plugin_settings'), " +
+        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'media_upload_reservations'), " +
+        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'admin_list_preferences'), " +
+        "(SELECT COUNT(*) = 2 FROM sqlite_master WHERE name IN ('post_revisions', 'page_revisions') AND instr(sql, 'previous_status') > 0), " +
+        "(SELECT COUNT(*) FROM sqlite_master WHERE name = 'media' AND instr(sql, 'caption') > 0), " +
+        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'markdown_templates' AND instr(sql, 'AUTOINCREMENT') > 0), " +
+        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'post_reviews' AND instr(sql, 'return_note') > 0), " +
+        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'post_review_history'), " +
+        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'page_trash'), " +
+        "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'wxr_attachment_upload_claims')", []) ?? [];
+    if rows.length == 0 || rows[0].length < 18 { return false; }
     let row = rows[0];
     let tablesReady = positiveSqlInteger(row[0]) && positiveSqlInteger(row[1]) &&
         positiveSqlInteger(row[2]) && positiveSqlInteger(row[3]) &&
-        positiveSqlInteger(row[4]);
+        positiveSqlInteger(row[4]) && positiveSqlInteger(row[5]) && positiveSqlInteger(row[6]) &&
+        positiveSqlInteger(row[7]) && positiveSqlInteger(row[8]) && positiveSqlInteger(row[9]) &&
+        positiveSqlInteger(row[10]) && positiveSqlInteger(row[11]) && positiveSqlInteger(row[12]) &&
+        positiveSqlInteger(row[13]) && positiveSqlInteger(row[14]) && positiveSqlInteger(row[15]) &&
+        positiveSqlInteger(row[16]) && positiveSqlInteger(row[17]);
     if !tablesReady { return false; }
     let migration = await db.queryOrNull(database,
         "SELECT COUNT(*) FROM vjblog_schema_migrations WHERE id = 1 AND version = 1", []) ?? [];
     return migration.length > 0 && migration[0].length > 0 && positiveSqlInteger(migration[0][0]);
 }
 
-/// Create the complete product schema and deterministic control-plane seeds.
-/// A fresh product database is the only supported migration input for this
-/// replacement owner; legacy integer-handle APIs are intentionally absent.
+/// Apply product schema additions and seed a database on first provisioning.
 export async func schemaBootstrap(dbUrl: string) -> bool {
     let database = await db.open(dbUrl);
     let statements = schemaStatements();
     for statement in statements {
         if !(await execute(database, statement, [])) { await db.close(database); return false; }
+    }
+    let templateSchema = await db.queryOrNull(database,
+        "SELECT instr(sql, 'AUTOINCREMENT') FROM sqlite_master WHERE name = 'markdown_templates'", []) ?? [];
+    if templateSchema.length != 1 { await db.close(database); return false; }
+    if !positiveSqlInteger(templateSchema[0][0]) {
+        let transaction = await db.begin(database);
+        for step in [
+            "ALTER TABLE markdown_templates RENAME TO old_markdown_templates",
+            markdownTemplatesSql,
+            "INSERT INTO markdown_templates SELECT id, name, body_source FROM old_markdown_templates",
+            "DROP TABLE old_markdown_templates",
+        ] {
+            if await db.executeTransactionOrNull(transaction, step, []) == null {
+                await db.rollback(transaction);
+                await db.close(database);
+                return false;
+            }
+        }
+        await db.commit(transaction);
+    }
+    for table in ["posts", "pages"] {
+        let columns = await db.queryOrNull(database,
+            "SELECT instr(sql, 'is_private') FROM sqlite_master WHERE name = ?", [SqlValue::String(table)]) ?? [];
+        if columns.length != 1 { await db.close(database); return false; }
+        if !positiveSqlInteger(columns[0][0]) {
+            if !(await execute(database, "ALTER TABLE " + table + " ADD COLUMN is_private INTEGER NOT NULL DEFAULT 0 CHECK(is_private IN (0,1))", [])) {
+                await db.close(database); return false;
+            }
+        }
+    }
+    let navigationColumns = await db.queryOrNull(database,
+        "SELECT instr(sql, 'nav_parent_id') FROM sqlite_master WHERE name = 'pages'", []) ?? [];
+    if navigationColumns.length != 1 { await db.close(database); return false; }
+    if !positiveSqlInteger(navigationColumns[0][0]) {
+        if !(await execute(database, "ALTER TABLE pages ADD COLUMN nav_parent_id INTEGER", [])) {
+            await db.close(database); return false;
+        }
+    }
+    if !(await execute(database,
+        "CREATE TRIGGER IF NOT EXISTS delete_page_navigation_children AFTER DELETE ON pages BEGIN " +
+        "UPDATE pages SET nav_parent_id = NULL, show_in_nav = 0, " +
+        "updated_at = MAX(strftime('%Y-%m-%d %H:%M:%f','now'), strftime('%Y-%m-%d %H:%M:%f',updated_at,'+0.001 seconds')) " +
+        "WHERE nav_parent_id = OLD.id; END",
+        [])) { await db.close(database); return false; }
+    for table in ["post_revisions", "page_revisions"] {
+        let columns = await db.queryOrNull(database,
+            "SELECT instr(sql, 'previous_status') FROM sqlite_master WHERE name = ?", [SqlValue::String(table)]);
+        let columnRows = columns ?? [];
+        if columnRows.length != 1 { await db.close(database); return false; }
+        if !positiveSqlInteger(columnRows[0][0]) {
+            if !(await execute(database, "ALTER TABLE " + table + " ADD COLUMN previous_status TEXT", [])) {
+                await db.close(database); return false;
+            }
+        }
+    }
+    let mediaColumns = await db.queryOrNull(database,
+        "SELECT instr(sql, 'caption') FROM sqlite_master WHERE name = 'media'", []) ?? [];
+    if mediaColumns.length != 1 { await db.close(database); return false; }
+    if !positiveSqlInteger(mediaColumns[0][0]) {
+        if !(await execute(database, "ALTER TABLE media ADD COLUMN caption TEXT NOT NULL DEFAULT ''", [])) {
+            await db.close(database); return false;
+        }
+    }
+    let reviewColumns = await db.queryOrNull(database,
+        "SELECT instr(sql, 'return_note') FROM sqlite_master WHERE name = 'post_reviews'", []) ?? [];
+    if reviewColumns.length != 1 { await db.close(database); return false; }
+    if !positiveSqlInteger(reviewColumns[0][0]) {
+        if !(await execute(database, "ALTER TABLE post_reviews ADD COLUMN return_note TEXT NOT NULL DEFAULT ''", [])) {
+            await db.close(database); return false;
+        }
+    }
+    if !(await execute(database,
+        "INSERT INTO post_review_history(post_id,post_version,state,actor,changed_at,return_note) " +
+        "SELECT r.post_id,r.post_version,r.state,r.actor,r.changed_at,r.return_note FROM post_reviews r " +
+        "JOIN posts p ON p.id = r.post_id WHERE NOT EXISTS (SELECT 1 FROM post_review_history h WHERE h.post_id = r.post_id)",
+        [])) { await db.close(database); return false; }
+    let preferences = await db.queryOrNull(database,
+        "SELECT instr(sql, 'CHECK (collection IN') FROM sqlite_master WHERE name = 'admin_list_preferences'", []);
+    let preferenceRows = preferences ?? [];
+    if preferenceRows.length != 1 { await db.close(database); return false; }
+    if positiveSqlInteger(preferenceRows[0][0]) {
+        let transaction = await db.begin(database);
+        let steps = [
+            "ALTER TABLE admin_list_preferences RENAME TO old_admin_list_preferences",
+            listPreferencesSql,
+            "INSERT INTO admin_list_preferences SELECT user_id, collection, page_size FROM old_admin_list_preferences",
+            "DROP TABLE old_admin_list_preferences",
+        ];
+        for step in steps {
+            if await db.executeTransactionOrNull(transaction, step, []) == null {
+                await db.rollback(transaction);
+                await db.close(database);
+                return false;
+            }
+        }
+        await db.commit(transaction);
+    }
+
+    let roles = await db.queryOrNull(database,
+        "SELECT instr(sql, ?) FROM sqlite_master WHERE name = 'users'", [SqlValue::String("'author'")]) ?? [];
+    if roles.length != 1 { await db.close(database); return false; }
+    if !positiveSqlInteger(roles[0][0]) {
+        let transaction = await db.begin(database);
+        let steps = [
+            "CREATE TABLE saved_admin_list_preferences AS SELECT user_id, collection, page_size FROM admin_list_preferences",
+            "DROP TABLE admin_list_preferences",
+            "ALTER TABLE users RENAME TO old_users",
+            usersSql,
+            "INSERT INTO users (id, username, password_hash, role, display_name, bio, website_url, github_url, x_url, avatar_media_id, is_active, auth_version, created_at) " +
+                "SELECT id, username, password_hash, role, display_name, bio, website_url, github_url, x_url, avatar_media_id, is_active, auth_version, created_at FROM old_users",
+            "DROP TABLE old_users",
+            listPreferencesSql,
+            "INSERT INTO admin_list_preferences SELECT user_id, collection, page_size FROM saved_admin_list_preferences",
+            "DROP TABLE saved_admin_list_preferences",
+        ];
+        for step in steps {
+            if await db.executeTransactionOrNull(transaction, step, []) == null {
+                await db.rollback(transaction);
+                await db.close(database);
+                return false;
+            }
+        }
+        await db.commit(transaction);
+    }
+
+    let migrated = await db.queryOrNull(database,
+        "SELECT version FROM vjblog_schema_migrations WHERE id = 1", [])
+    if migrated == null { await db.close(database); return false; }
+    if (migrated ?? []).length > 0 {
+        await db.close(database);
+        return true;
     }
 
     let environment = env.get("VJ_ENV");

@@ -237,7 +237,7 @@ func verifyAccessToken(config: LoginConfig, token: string, now: int) -> Principa
     }
     let headerText = crypto.base64UrlDecode(parts[0]) ?? ""
     let payloadText = crypto.base64UrlDecode(parts[1]) ?? ""
-    if headerText == "" || payloadText == "" || !json.isValid(headerText) || !json.isValid(payloadText) {
+    if headerText == "" || payloadText == "" {
         return invalidPrincipal(false)
     }
     let header = json.parseValue(headerText)
@@ -345,7 +345,7 @@ func verifyAccessToken(config: LoginConfig, token: string, now: int) -> Principa
     let validSubject = userId != "" && userId != "0"
     if issuer != config.issuer || audience != config.audience ||
         payloadType != "access" || tokenId == "" ||
-        !validSubject || authVersion < 0 || (role != "admin" && role != "editor") ||
+        !validSubject || authVersion < 0 || (role != "admin" && role != "editor" && role != "author") ||
         issuedAt < 0 || notBefore < 0 || expiresAt < 0 || issuedAt > now + config.clockSkewSeconds ||
         now + config.clockSkewSeconds < notBefore {
         return invalidPrincipal(false)
@@ -410,10 +410,43 @@ async func lookupAuthorizedUser(database: Database, config: LoginConfig, request
     return AuthLookup { status: 200, code: "", message: "", row: rows[0] }
 }
 
-export async func authenticate(database: Database, config: LoginConfig, request: Request) -> Response {
-    let checked = await lookupAuthenticatedUser(database, config, request)
+func publishingStaff(role: string) -> bool {
+    return role == "admin" || role == "editor"
+}
+
+export struct PostWriter {
+    access: Response,
+    userId: int,
+    author: bool,
+}
+
+export async func authorizePostWriter(database: Database, config: LoginConfig, request: Request) -> PostWriter {
+    let checked = await lookupAuthorizedUser(database, config, request)
+    if checked.status != 200 {
+        return PostWriter { access: errorResponse(checked.status, checked.code, checked.message), userId: 0, author: false }
+    }
+    let role = sqlText(checked.row[1])
+    if role != "author" && !publishingStaff(role) {
+        return PostWriter { access: errorResponse(403, "forbidden", "The account is not authorized."), userId: 0, author: false }
+    }
+    return PostWriter { access: Response { status: 200, headers: [], body: "" }, userId: sqlInteger(checked.row[0]), author: role == "author" }
+}
+
+export async func postReadScope(database: Database, config: LoginConfig, request: Request) -> Response {
+    let checked = await lookupAuthorizedUser(database, config, request)
+    if checked.status != 200 { return errorResponse(checked.status, checked.code, checked.message); }
+    let role = sqlText(checked.row[1])
+    if publishingStaff(role) { return Response { status: 200, headers: [], body: "" }; }
+    if role == "author" { return Response { status: 200, headers: [], body: sqlText(checked.row[0]) }; }
+    return errorResponse(403, "forbidden", "The account is not authorized.")
+}
+
+func authenticatedResponse(checked: AuthLookup, staffOnly: bool) -> Response {
     if checked.status != 200 {
         return errorResponse(checked.status, checked.code, checked.message)
+    }
+    if staffOnly && !publishingStaff(sqlText(checked.row[2])) {
+        return errorResponse(403, "forbidden", "Publishing staff access is required.")
     }
     return Response {
         status: 200,
@@ -424,12 +457,19 @@ export async func authenticate(database: Database, config: LoginConfig, request:
     }
 }
 
+export async func authenticate(database: Database, config: LoginConfig, request: Request) -> Response {
+    return authenticatedResponse(await lookupAuthenticatedUser(database, config, request), true)
+}
+
 /// Internal authorization boundary for routes that do not need session data.
 /// It preserves the same failure contract while avoiding discarded user JSON.
 export async func authorize(database: Database, config: LoginConfig, request: Request) -> Response {
     let checked = await lookupAuthorizedUser(database, config, request)
     if checked.status != 200 {
         return errorResponse(checked.status, checked.code, checked.message)
+    }
+    if !publishingStaff(sqlText(checked.row[1])) {
+        return errorResponse(403, "forbidden", "Publishing staff access is required.")
     }
     return Response { status: 200, headers: [], body: "" }
 }
@@ -442,6 +482,9 @@ export async func authorizeUserId(database: Database, config: LoginConfig, reque
     if checked.status != 200 {
         return errorResponse(checked.status, checked.code, checked.message)
     }
+    if !publishingStaff(sqlText(checked.row[1])) {
+        return errorResponse(403, "forbidden", "Publishing staff access is required.")
+    }
     return Response { status: 200, headers: [], body: strings.fromInt(sqlInteger(checked.row[0])) }
 }
 
@@ -450,21 +493,91 @@ export async func authorizeUserId(database: Database, config: LoginConfig, reque
 /// user id for an audit revision.
 
 async func session(database: Database, config: LoginConfig, request: Request) -> Response {
-    return await authenticate(database, config, request)
+    return authenticatedResponse(await lookupAuthenticatedUser(database, config, request), false)
+}
+
+func requestHeader(request: Request, name: string) -> string {
+    for header in request.headers {
+        if strings.toLower(header.name) == name {
+            return strings.trim(header.value)
+        }
+    }
+    return ""
+}
+
+func browserAuth(request: Request) -> bool {
+    return requestHeader(request, "x-vjblog-auth") == "browser"
+}
+
+func allowBrowserAuth(request: Request) -> bool {
+    let host = requestHeader(request, "host")
+    let origin = requestHeader(request, "origin")
+    if host == "" || (origin != "https://" + host && origin != "http://" + host) {
+        return false
+    }
+    let site = requestHeader(request, "sec-fetch-site")
+    return site == "" || site == "same-origin"
+}
+
+func refreshCookie(token: string, lifetime: int) -> Header {
+    return Header { name: "set-cookie", value: "vjblog_refresh=" + token +
+        "; Path=/api/auth; HttpOnly; Secure; SameSite=Strict; Max-Age=" + strings.fromInt(lifetime) }
+}
+
+func tokenResponse(config: LoginConfig, request: Request, row: [SqlValue], token: string) -> Response {
+    mut fields = [
+        JsonField { key: "user", value: publicUser(row) },
+        jsonStringField("access_token", accessToken(config, sqlInteger(row[0]), sqlText(row[3]), sqlInteger(row[11]))),
+    ]
+    mut headers = [Header { name: "content-type", value: "application/json; charset=utf-8" },
+        Header { name: "cache-control", value: "no-store" }]
+    if browserAuth(request) {
+        if token != "" { headers.append(refreshCookie(token, config.refreshTtlSeconds)); }
+    } else {
+        fields.append(jsonStringField("refresh_token", token))
+    }
+    return Response { status: 200, headers: headers, body: json.stringifyValue(JsonValue::Object(fields)) }
 }
 
 func refreshTokenFromRequest(request: Request) -> string {
+    if browserAuth(request) {
+        let prefix = "vjblog_refresh="
+        for field in strings.split(requestHeader(request, "cookie"), ";") {
+            let cookie = strings.trim(field)
+            if strings.startsWith(cookie, prefix) {
+                return strings.substring(cookie, strings.len(prefix), strings.len(cookie))
+            }
+        }
+        return ""
+    }
     if !hasJsonContentType(request) || !json.isValid(request.body) {
         return ""
     }
     return strings.trim(objectText(json.parseValue(request.body), "refresh_token"))
 }
 
-async func refresh(database: Database, config: LoginConfig, request: Request) -> Response {
+func expectedUser(request: Request) -> string {
+    if !browserAuth(request) || !hasJsonContentType(request) || !json.isValid(request.body) {
+        return ""
+    }
+    return objectText(json.parseValue(request.body), "expected_user_id")
+}
+
+func browserSessionChanged() -> Response {
+    return errorResponse(401, "session_changed", "The browser session changed. Sign in again.")
+}
+
+async func refresh(database: Database, config: LoginConfig, request: Request, restoreBrowser: bool) -> Response {
+    if (restoreBrowser && !browserAuth(request)) || (browserAuth(request) && !allowBrowserAuth(request)) {
+        return errorResponse(403, "invalid_origin", "Browser authentication requires a same-origin request.")
+    }
     if !loginConfigIsReady(config) {
         return errorResponse(503, "service_unavailable", "Authentication is temporarily unavailable.")
     }
     let presented = refreshTokenFromRequest(request)
+    if presented == "" {
+        return errorResponse(401, "refresh_invalid", "The refresh token is invalid.")
+    }
     let presentedHash = crypto.sha256Hex(presented)
     let transaction = await db.begin(database)
     let active = await db.queryTransaction(transaction,
@@ -486,6 +599,11 @@ async func refresh(database: Database, config: LoginConfig, request: Request) ->
         return errorResponse(401, "refresh_invalid", "The refresh token is invalid.")
     }
     let userId = sqlInteger(active[0][2])
+    let expected = expectedUser(request)
+    if expected != "" && expected != strings.fromInt(userId) {
+        await db.rollback(transaction)
+        return browserSessionChanged()
+    }
     let users = await db.queryTransaction(transaction,
         "SELECT id, username, password_hash, role, COALESCE(display_name, ''), COALESCE(bio, ''), COALESCE(website_url, ''), COALESCE(github_url, ''), COALESCE(x_url, ''), COALESCE(avatar_media_id, 0), COALESCE(is_active, 1), COALESCE(auth_version, 0) FROM users WHERE id = ? LIMIT 1",
         [SqlValue::Integer(userId)])
@@ -497,6 +615,10 @@ async func refresh(database: Database, config: LoginConfig, request: Request) ->
         return errorResponse(401, "refresh_invalid", "The refresh token is invalid.")
     }
     let user = users[0]
+    if restoreBrowser {
+        await db.rollback(transaction)
+        return tokenResponse(config, request, user, "")
+    }
     let replacement = strings.substring(crypto.randomToken(48), 0, 63)
     let replacementHash = crypto.sha256Hex(replacement)
     let updated = await db.executeTransaction(transaction,
@@ -515,38 +637,40 @@ async func refresh(database: Database, config: LoginConfig, request: Request) ->
         return errorResponse(503, "service_unavailable", "Authentication is temporarily unavailable.")
     }
     await db.commit(transaction)
-    return Response {
-        status: 200,
-        headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
-        body: json.stringifyValue(JsonValue::Object([
-            JsonField { key: "user", value: publicUser(user) },
-            jsonStringField("access_token", accessToken(config, userId, sqlText(user[3]), sqlInteger(user[11]))),
-            jsonStringField("refresh_token", replacement),
-        ])),
-    }
+    return tokenResponse(config, request, user, replacement)
 }
 
 async func logout(database: Database, request: Request) -> Response {
+    if browserAuth(request) && !allowBrowserAuth(request) {
+        return errorResponse(403, "invalid_origin", "Browser authentication requires a same-origin request.")
+    }
     let presented = refreshTokenFromRequest(request)
     if presented != "" {
         let tokenHash = crypto.sha256Hex(presented)
         let rows = await db.query(database,
-            "SELECT family_id FROM refresh_tokens WHERE token_hash = ? AND used_at = '' AND revoked_at = '' AND expires_at > CURRENT_TIMESTAMP LIMIT 1",
+            "SELECT family_id, user_id FROM refresh_tokens WHERE token_hash = ? AND used_at = '' AND revoked_at = '' AND expires_at > CURRENT_TIMESTAMP LIMIT 1",
             [SqlValue::String(tokenHash)])
         if rows.length > 0 {
+            let expected = expectedUser(request)
+            if expected != "" && expected != strings.fromInt(sqlInteger(rows[0][1])) {
+                return browserSessionChanged()
+            }
             let _ = await db.execute(database,
                 "UPDATE refresh_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE family_id = ? AND revoked_at = ''",
                 [SqlValue::String(sqlText(rows[0][0]))])
         }
     }
-    return Response {
-        status: 200,
-        headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
-        body: "{\"ok\":true}",
+    mut headers = [Header { name: "content-type", value: "application/json; charset=utf-8" }]
+    if browserAuth(request) {
+        headers.append(refreshCookie("", 0))
     }
+    return Response { status: 200, headers: headers, body: "{\"ok\":true}" }
 }
 
 async func login(database: Database, config: LoginConfig, request: Request) -> Response {
+    if browserAuth(request) && !allowBrowserAuth(request) {
+        return errorResponse(403, "invalid_origin", "Browser authentication requires a same-origin request.")
+    }
     if !loginConfigIsReady(config) {
         return errorResponse(503, "service_unavailable", "Authentication is temporarily unavailable.")
     }
@@ -574,27 +698,21 @@ async func login(database: Database, config: LoginConfig, request: Request) -> R
     }
 
     let userId = sqlInteger(row[0])
-    let role = sqlText(row[3])
     let token = strings.substring(crypto.randomToken(48), 0, 63)
     let familyId = crypto.uuid()
     let tokenHash = crypto.sha256Hex(token)
     let expiresAt = datetime.formatUtc(clock.now() + config.refreshTtlSeconds, "%Y-%m-%d %H:%M:%S")
     let inserted = await db.execute(database,
-        "INSERT INTO refresh_tokens (token_hash, family_id, user_id, expires_at, created_ip, user_agent) VALUES (?, ?, ?, ?, '', '')",
-        [SqlValue::String(tokenHash), SqlValue::String(familyId), SqlValue::Integer(userId), SqlValue::String(expiresAt)])
+        "INSERT INTO refresh_tokens (token_hash, family_id, user_id, expires_at, created_ip, user_agent) SELECT ?, ?, id, ?, '', '' FROM users WHERE id = ? AND is_active = 1 AND auth_version = ?",
+        [SqlValue::String(tokenHash), SqlValue::String(familyId), SqlValue::String(expiresAt), SqlValue::Integer(userId), SqlValue::Integer(sqlInteger(row[11]))])
     if inserted < 0 {
         return errorResponse(503, "service_unavailable", "Authentication is temporarily unavailable.")
     }
-
-    return Response {
-        status: 200,
-        headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }],
-        body: json.stringifyValue(JsonValue::Object([
-            JsonField { key: "user", value: publicUser(row) },
-            jsonStringField("access_token", accessToken(config, userId, role, sqlInteger(row[11]))),
-            jsonStringField("refresh_token", token),
-        ])),
+    if inserted != 1 {
+        return errorResponse(401, "invalid_credentials", "Invalid username or password.")
     }
+
+    return tokenResponse(config, request, row, token)
 }
 
 /// Build the VJ-owned login endpoint around one database pool and validated key.
@@ -613,7 +731,12 @@ export func authLoginRoutes(database: Database, config: LoginConfig) -> [Route] 
         Route {
             method: "POST",
             pattern: "/api/auth/refresh",
-            handler: (request: Request, _parameters: [PathParameter]) => refresh(database, config, request),
+            handler: (request: Request, _parameters: [PathParameter]) => refresh(database, config, request, false),
+        },
+        Route {
+            method: "POST",
+            pattern: "/api/auth/restore",
+            handler: (request: Request, _parameters: [PathParameter]) => refresh(database, config, request, true),
         },
         Route {
             method: "POST",

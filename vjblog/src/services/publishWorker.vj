@@ -13,12 +13,57 @@ func runResult(status: string, publishedCount: int, message: string) -> JsonValu
     ]);
 }
 
+async func publicationFailure(database: Database, message: string) -> JsonValue {
+    let recorded = await db.executeOrNull(database,
+        "INSERT INTO publication_runs(status,published_count,message) VALUES ('error',0,?)", [SqlValue::String(message)]);
+    if recorded == null {
+        io.print("[publish-worker] Failed to record publication history.");
+    }
+    return runResult("error", 0, message);
+}
+
 /// Publish every scheduled post whose publish time is now or in the past.
-async func runOnceOnDatabase(database: Database) -> JsonValue {
-    let changed = await db.executeOrNull(database,
-        "UPDATE posts SET status = 'published', updated_at = CURRENT_TIMESTAMP WHERE status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP",
-        []);
-    if changed == null { return runResult("error", 0, "Failed to publish due scheduled posts."); }
+export async func runOnceOnDatabase(database: Database) -> JsonValue {
+    let due = await db.queryOrNull(database,
+        "SELECT 1 FROM posts p WHERE p.status = 'scheduled' AND p.published_at IS NOT NULL AND p.published_at <= CURRENT_TIMESTAMP AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = p.id) LIMIT 1", []);
+    if due != null && (due ?? []).length == 0 {
+        return runResult("ok", 0, "");
+    }
+    let transaction = await db.begin(database);
+    let publishable = " FROM posts p WHERE p.status = 'scheduled' AND p.published_at IS NOT NULL AND p.published_at <= ? AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = p.id)";
+    let observed = await db.queryTransactionOrNull(transaction, "SELECT CURRENT_TIMESTAMP", []);
+    let rows = observed ?? [];
+    if rows.length != 1 {
+        await db.rollback(transaction);
+        return await publicationFailure(database, "Failed to read the publication cutoff.");
+    }
+    let cutoff = [rows[0][0]];
+    let recorded = await db.executeTransactionOrNull(transaction,
+        "INSERT INTO post_revisions (post_id, title, slug, excerpt, body_source, body_html, status, cover_media_id, seo_title, seo_description, published_at, category_ids_csv, tag_ids_csv, editor_display_name, created_at) " +
+        "SELECT p.id, p.title, p.slug, p.excerpt, p.body_source, p.body_html, 'published', COALESCE(p.cover_media_id, 0), p.seo_title, p.seo_description, p.published_at, " +
+        "COALESCE((SELECT group_concat(category_id) FROM post_categories WHERE post_id = p.id), ''), COALESCE((SELECT group_concat(tag_id) FROM post_tags WHERE post_id = p.id), ''), 'Scheduled publisher', ?" + publishable,
+        [cutoff[0], cutoff[0]]);
+    if recorded == null {
+        await db.rollback(transaction);
+        return await publicationFailure(database, "Failed to record due scheduled posts.");
+    }
+    let changed = await db.executeTransactionOrNull(transaction,
+        "UPDATE posts SET status = 'published', updated_at = MAX(strftime('%Y-%m-%d %H:%M:%f', 'now'), strftime('%Y-%m-%d %H:%M:%f', updated_at, '+0.001 seconds')) WHERE id IN (SELECT p.id" + publishable + ")",
+        cutoff);
+    if changed == null || (recorded ?? -1) != (changed ?? 0) {
+        await db.rollback(transaction);
+        return await publicationFailure(database, "Failed to publish due scheduled posts.");
+    }
+    if (changed ?? 0) > 0 {
+        let saved = await db.executeTransactionOrNull(transaction,
+            "INSERT INTO publication_runs(status,published_count,message) VALUES ('ok',?,'')",
+            [SqlValue::Integer(changed ?? 0)]);
+        if (saved ?? 0) != 1 {
+            await db.rollback(transaction);
+            return await publicationFailure(database, "Failed to record the publication run.");
+        }
+    }
+    await db.commit(transaction);
     return runResult("ok", changed ?? 0, "");
 }
 

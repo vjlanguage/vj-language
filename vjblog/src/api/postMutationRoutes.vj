@@ -1,3 +1,5 @@
+import quick from "vjblog/src/api/quickEdit"
+import { QuickEdit } from "vjblog/src/api/quickEdit"
 import db from "std.db"
 import { Database, SqlValue, Transaction } from "std.db"
 import { Header, Request, Response } from "std.http"
@@ -23,6 +25,9 @@ struct PostForm {
     seoTitle: string,
     seoDescription: string,
     publishedAt: string,
+    expectedUpdatedAt: string,
+    acceptingComments: string,
+    privacy: string,
     stateError: string,
     categoryIds: [string],
     tagIds: [string],
@@ -58,6 +63,24 @@ func fieldString(value: JsonValue, key: string) -> string {
                         JsonValue::String(text) => { return text; }
                         _ => { return ""; }
                     }
+                }
+            }
+        }
+        _ => {}
+    }
+    return ""
+}
+
+func discussionOverride(value: JsonValue) -> string {
+    match value {
+        JsonValue::Object(fields) => {
+            for field in fields {
+                if field.key == "accepting_comments" {
+                    match field.value {
+                        JsonValue::String(text) => { if text == "0" || text == "1" { return text; } }
+                        _ => {}
+                    }
+                    return "invalid"
                 }
             }
         }
@@ -180,15 +203,6 @@ func associationIds(value: JsonValue, key: string) -> [string] {
     return output
 }
 
-func associationCsv(values: [string]) -> string {
-    mut parts: [string] = []
-    for value in values {
-        if parts.length > 0 { parts.append(","); }
-        parts.append(value)
-    }
-    return strings.concatParts(parts)
-}
-
 func form(value: JsonValue) -> PostForm {
     let title = strings.trim(fieldString(value, "title"))
     mut rawSlug = strings.trim(fieldString(value, "slug"))
@@ -217,6 +231,9 @@ func form(value: JsonValue) -> PostForm {
         seoTitle: fieldString(value, "seo_title"),
         seoDescription: fieldString(value, "seo_description"),
         publishedAt: publishedAt,
+        expectedUpdatedAt: fieldString(value, "expected_updated_at"),
+        acceptingComments: discussionOverride(value),
+        privacy: fieldString(value, "is_private"),
         stateError: stateError,
         categoryIds: categoryIds,
         tagIds: tagIds,
@@ -230,8 +247,8 @@ func parsePostForm(body: string) -> PostForm {
         _ => {
             return PostForm {
                 title: "", slug: "", excerpt: "", bodySource: "", status: "draft",
-                coverMediaId: 0, seoTitle: "", seoDescription: "", publishedAt: "",
-                stateError: INVALID_POST_BODY, categoryIds: [], tagIds: [],
+                coverMediaId: 0, seoTitle: "", seoDescription: "", publishedAt: "", expectedUpdatedAt: "",
+                stateError: INVALID_POST_BODY, acceptingComments: "", privacy: "", categoryIds: [], tagIds: [],
             }
         }
     }
@@ -256,10 +273,16 @@ func object(value: JsonValue) -> bool {
     }
 }
 
-async func replaceAssociations(transaction: Transaction, table: string, column: string, postId: int, values: [string]) -> bool {
-    let removed = await db.executeTransactionOrNull(transaction,
-        "DELETE FROM " + table + " WHERE post_id = ?", [SqlValue::Integer(postId)])
-    if removed == null { return false; }
+struct PostWriteStep {
+    sql: string,
+    parameters: [SqlValue],
+}
+
+func associationSteps(table: string, column: string, postId: int, values: [string]) -> [PostWriteStep] {
+    mut steps: [PostWriteStep] = [PostWriteStep {
+        sql: "DELETE FROM " + table + " WHERE post_id = ?",
+        parameters: [SqlValue::Integer(postId)],
+    }]
     mut parameters: [SqlValue] = []
     mut pending = 0
     for rawId in values {
@@ -268,10 +291,10 @@ async func replaceAssociations(transaction: Transaction, table: string, column: 
         parameters.append(SqlValue::String(rawId))
         pending = pending + 1
         if pending == 499 {
-            let inserted = await db.executeTransactionOrNull(transaction,
-                "INSERT OR IGNORE INTO " + table + " (post_id, " + column + ") VALUES " + FULL_ASSOCIATION_PLACEHOLDERS,
-                parameters)
-            if inserted == null { return false; }
+            steps.append(PostWriteStep {
+                sql: "INSERT OR IGNORE INTO " + table + " (post_id, " + column + ") VALUES " + FULL_ASSOCIATION_PLACEHOLDERS,
+                parameters: parameters,
+            })
             parameters = []
             pending = 0
         }
@@ -284,36 +307,38 @@ async func replaceAssociations(transaction: Transaction, table: string, column: 
             placeholders = strings.concat(placeholders, "(?, ?)")
             placeholderIndex = placeholderIndex + 1
         }
-        let inserted = await db.executeTransactionOrNull(transaction,
-            "INSERT OR IGNORE INTO " + table + " (post_id, " + column + ") VALUES " + placeholders,
-            parameters)
-        if inserted == null { return false; }
+        steps.append(PostWriteStep {
+            sql: "INSERT OR IGNORE INTO " + table + " (post_id, " + column + ") VALUES " + placeholders,
+            parameters: parameters,
+        })
+    }
+    return steps
+}
+
+async func replaceAssociations(transaction: Transaction, table: string, column: string, postId: int, values: [string]) -> bool {
+    for step in associationSteps(table, column, postId, values) {
+        if await db.executeTransactionOrNull(transaction, step.sql, step.parameters) == null { return false; }
     }
     return true
 }
 
-async func writeRevision(database: Database, postId: int, value: PostForm, userId: int, bodyHtml: string) -> void {
-    let user = await db.queryOrNull(database, "SELECT username, display_name FROM users WHERE id = ?", [SqlValue::Integer(userId)]) ?? []
-    mut username = ""
-    mut displayName = ""
-    if user.length > 0 && user[0].length >= 2 {
-        username = text(user[0][0])
-        displayName = text(user[0][1])
-    }
-    let _ = await db.executeOrNull(database,
-        "INSERT INTO post_revisions (post_id, title, slug, excerpt, body_source, body_html, status, cover_media_id, seo_title, seo_description, published_at, category_ids_csv, tag_ids_csv, editor_user_id, editor_username, editor_display_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        [SqlValue::Integer(postId), SqlValue::String(value.title), SqlValue::String(value.slug),
-         SqlValue::String(value.excerpt), SqlValue::String(value.bodySource),
-         SqlValue::String(bodyHtml), SqlValue::String(value.status),
-         SqlValue::Integer(nonnegative(value.coverMediaId)), SqlValue::String(value.seoTitle),
-         SqlValue::String(value.seoDescription), SqlValue::String(value.publishedAt),
-         SqlValue::String(associationCsv(value.categoryIds)), SqlValue::String(associationCsv(value.tagIds)), SqlValue::Integer(userId),
-         SqlValue::String(username), SqlValue::String(displayName)])
-}
+const POST_REVISION_SQL: string = "INSERT INTO post_revisions (post_id, title, slug, excerpt, body_source, body_html, status, cover_media_id, seo_title, seo_description, published_at, category_ids_csv, tag_ids_csv, editor_user_id, editor_username, editor_display_name, previous_status) SELECT p.id, p.title, p.slug, p.excerpt, p.body_source, p.body_html, p.status, COALESCE(p.cover_media_id, 0), p.seo_title, p.seo_description, COALESCE(p.published_at, ''), COALESCE((SELECT group_concat(category_id) FROM post_categories WHERE post_id = p.id), ''), COALESCE((SELECT group_concat(tag_id) FROM post_tags WHERE post_id = p.id), ''), u.id, u.username, u.display_name, COALESCE(?, p.status) FROM posts p JOIN users u ON u.id = ? WHERE p.id = ?"
 
 async func validate(database: Database, value: PostForm, excludeId: int) -> Response {
     if value.title == "" || value.slug == "" { return errorResponse(400, "validation_error", "Title and slug are required."); }
     if value.coverMediaId < 0 { return errorResponse(400, "validation_error", "Cover media id must be a positive integer."); }
+    if value.coverMediaId > 0 && value.stateError == "" {
+        let validation = await db.queryOrNull(database,
+            "SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM media WHERE id = ?) THEN 0 WHEN EXISTS (SELECT 1 FROM posts WHERE slug = ? AND id != ?) THEN 1 ELSE 2 END",
+            [SqlValue::Integer(value.coverMediaId), SqlValue::String(value.slug), SqlValue::Integer(excludeId)]) ?? []
+        if validation.length == 0 || validation[0].length == 0 {
+            return errorResponse(500, "internal_error", "The post could not be validated.")
+        }
+        let outcome = text(validation[0][0])
+        if outcome == "0" { return errorResponse(404, "validation_error", "Cover media id does not exist in the media library."); }
+        if outcome == "1" { return errorResponse(409, "validation_error", "Slug is already in use. Choose another."); }
+        return response(200, JsonValue::Null)
+    }
     if value.coverMediaId > 0 {
         let media = await db.queryOrNull(database, "SELECT id FROM media WHERE id = ?", [SqlValue::Integer(value.coverMediaId)]) ?? [[SqlValue::String(DATABASE_FAILURE_MARKER)]]
         if rowsFailed(media) { return errorResponse(500, "internal_error", "The post could not be validated."); }
@@ -333,45 +358,46 @@ func authenticatedUserId(authResponse: Response) -> int {
 }
 
 func payload(row: [SqlValue]) -> JsonValue {
-    return JsonValue::Object([jsonString("id", text(row[0])), jsonString("slug", text(row[1])), jsonString("status", text(row[2]))])
+    return JsonValue::Object([jsonString("id", text(row[0])), jsonString("slug", text(row[1])), jsonString("status", text(row[2])), jsonString("updated_at", text(row[3]))])
 }
 
-async func pagePayload(database: Database, postId: int, status: int) -> Response {
-    let rows = await db.queryOrNull(database, "SELECT id, slug, status FROM posts WHERE id = ?", [SqlValue::Integer(postId)]) ?? []
-    if rows.length == 0 || rows[0].length < 3 {
-        return errorResponse(500, "internal_error", "The post could not be loaded.")
+async func writeDiscussion(transaction: Transaction, id: SqlValue, enabled: string) -> int? {
+    if enabled == "1" {
+        return await db.executeTransactionOrNull(transaction, "INSERT INTO post_discussion(post_id) VALUES (?) ON CONFLICT DO NOTHING", [id])
     }
-    return response(status, JsonValue::Object([JsonField { key: "post", value: payload(rows[0]) }]))
+    return await db.executeTransactionOrNull(transaction, "DELETE FROM post_discussion WHERE post_id = ?", [id])
 }
 
 async func createPost(database: Database, config: LoginConfig, request: Request) -> Response {
-    let checked = await auth.authorizeUserId(database, config, request)
-    if checked.status != 200 { return checked; }
-    if !json.isValid(request.body) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
+    let checked = await auth.authorizePostWriter(database, config, request)
+    if checked.access.status != 200 { return checked.access; }
     let value = parsePostForm(request.body)
     if value.stateError == INVALID_POST_BODY { return errorResponse(400, "invalid_request", "A JSON object is required."); }
+    if value.privacy != "" && value.privacy != "0" && value.privacy != "1" {
+        return errorResponse(400, "validation_error", "Set is_private to 0 or 1.")
+    }
+    if value.acceptingComments == "invalid" {
+        return errorResponse(400, "validation_error", "Comments setting must be 0 or 1.")
+    }
+    if checked.author && (value.status != "draft" || value.publishedAt != "" || value.privacy != "") {
+        return errorResponse(403, "forbidden", "Authors can only create unscheduled drafts.")
+    }
     let invalid = await validate(database, value, 0)
     if invalid.status != 200 { return invalid; }
-    // Decode the authenticated principal once, only after request validation.
-    // Reusing this checked identity avoids reparsing the same response body
-    // while preserving the auth, ownership, root and cancellation boundaries.
-    let authenticatedId = authenticatedUserId(checked)
-    // authorizeUserId already authenticated and returned the exact principal
-    // used for this mutation. Reuse it instead of looking up the global admin
-    // account; this removes a redundant query and preserves editor ownership.
+    let authenticatedId = checked.userId
     let authorId = SqlValue::Integer(authenticatedId)
     mut publishedValue = SqlValue::Null
     if value.publishedAt != "" { publishedValue = SqlValue::String(value.publishedAt); }
     let bodyHtml = blogMarkdown.renderBodyHtml(value.bodySource)
     let transaction: Transaction = await db.begin(database)
     let inserted = await db.queryTransactionOrNull(transaction,
-        "INSERT INTO posts (title, slug, excerpt, body_source, body_html, status, cover_media_id, seo_title, seo_description, published_at, author_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP) RETURNING id",
+        "INSERT INTO posts (title, slug, excerpt, body_source, body_html, status, cover_media_id, seo_title, seo_description, published_at, author_id, is_private, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(NULLIF(?, ''), 0), CURRENT_TIMESTAMP) RETURNING id, slug, status, updated_at",
         [SqlValue::String(value.title), SqlValue::String(value.slug), SqlValue::String(value.excerpt),
          SqlValue::String(value.bodySource), SqlValue::String(bodyHtml),
          SqlValue::String(value.status), SqlValue::Integer(nonnegative(value.coverMediaId)),
          SqlValue::String(value.seoTitle), SqlValue::String(value.seoDescription),
-         publishedValue, authorId]) ?? []
-    if inserted.length == 0 || inserted[0].length == 0 {
+         publishedValue, authorId, SqlValue::String(value.privacy)]) ?? []
+    if inserted.length == 0 || inserted[0].length < 4 {
         await db.rollback(transaction)
         return errorResponse(500, "internal_error", "The post could not be created.")
     }
@@ -380,53 +406,392 @@ async func createPost(database: Database, config: LoginConfig, request: Request)
         SqlValue::Integer(id) => { postId = id; }
         _ => { await db.rollback(transaction); return errorResponse(500, "internal_error", "The post could not be created."); }
     }
+    let discussion = await db.executeTransactionOrNull(transaction,
+        "INSERT INTO post_discussion(post_id) SELECT ? WHERE ? = '1' OR (? = '' AND EXISTS (SELECT 1 FROM site_settings WHERE key = 'default_accepting_comments' AND value = '1'))",
+        [SqlValue::Integer(postId), SqlValue::String(value.acceptingComments), SqlValue::String(value.acceptingComments)])
+    if discussion == null {
+        await db.rollback(transaction)
+        return errorResponse(500, "internal_error", "The post discussion could not be initialized.")
+    }
     let categoryOk = await replaceAssociations(transaction, "post_categories", "category_id", postId, value.categoryIds)
     let tagOk = await replaceAssociations(transaction, "post_tags", "tag_id", postId, value.tagIds)
     if !categoryOk || !tagOk {
         await db.rollback(transaction)
         return errorResponse(500, "internal_error", "The post could not be created.")
     }
+    let revisionRows = await db.executeTransactionOrNull(transaction, POST_REVISION_SQL,
+        [SqlValue::String(""), SqlValue::Integer(authenticatedId), SqlValue::Integer(postId)])
+    if (revisionRows ?? 0) != 1 {
+        await db.rollback(transaction)
+        return errorResponse(500, "internal_error", "The post revision could not be saved.")
+    }
     await db.commit(transaction)
-    await writeRevision(database, postId, value, authenticatedId, bodyHtml)
-    return await pagePayload(database, postId, 201)
+    return response(201, JsonValue::Object([JsonField { key: "post", value: payload(inserted[0]) }]))
+}
+
+async func batchPostStatus(database: Database, config: LoginConfig, request: Request) -> Response {
+    let checked = await auth.authorizeUserId(database, config, request)
+    if checked.status != 200 { return checked; }
+    if !json.isValid(request.body) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
+    return await quick.saveStatuses(database, checked.body, request.body, true, POST_REVISION_SQL)
+}
+
+async func quickEditPost(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter], publishReview: bool) -> Response {
+    let checked = await auth.authorizeUserId(database, config, request)
+    if checked.status != 200 { return checked; }
+    if !json.isValid(request.body) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
+    let body = json.parseValue(request.body)
+    let rawSlug = strings.trim(fieldString(body, "slug"))
+    mut status = fieldString(body, "status")
+    if publishReview { status = "published"; }
+    return await quick.save(database, safeInteger(strings.trim(parameter(parameters, "id"))), checked.body, QuickEdit {
+        title: strings.trim(fieldString(body, "title")),
+        slug: slugify(rawSlug),
+        status: status,
+        version: fieldString(body, "expected_updated_at"),
+        statusOnly: publishReview || fieldString(body, "mode") == "status",
+        requiresApproval: publishReview,
+    }, true, POST_REVISION_SQL)
 }
 
 async func updatePost(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
-    let checked = await auth.authorizeUserId(database, config, request)
-    if checked.status != 200 { return checked; }
+    let checked = await auth.authorizePostWriter(database, config, request)
+    if checked.access.status != 200 { return checked.access; }
     let rawId = strings.trim(parameter(parameters, "id"))
     let postId = safeInteger(rawId)
-    mut existing: [[SqlValue]] = []
-    if postId > 0 {
-        existing = await db.queryOrNull(database, "SELECT id FROM posts WHERE id = ?", [SqlValue::Integer(postId)]) ?? []
-    }
-    if existing.length == 0 { return errorResponse(404, "not_found", "Post not found."); }
-    if !json.isValid(request.body) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
     let value = parsePostForm(request.body)
+    return await savePostEdit(database, postId, value, checked.userId, checked.author)
+}
+
+async func savePostEdit(database: Database, postId: int, value: PostForm, editorId: int, author: bool) -> Response {
+    if postId <= 0 { return errorResponse(404, "not_found", "Post not found."); }
+    if author && (value.status != "draft" || value.publishedAt != "" || value.privacy != "" || value.expectedUpdatedAt == "") {
+        return errorResponse(403, "forbidden", "Authors can only edit a draft using its current version.")
+    }
+    let owner = SqlValue::Integer(editorId)
+    mut restricted = SqlValue::Integer(0)
+    if author { restricted = SqlValue::Integer(1); }
+    let existing = await db.queryOrNull(database,
+        "SELECT EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id), CASE WHEN ? > 0 THEN EXISTS (SELECT 1 FROM media WHERE id = ?) ELSE 1 END, EXISTS (SELECT 1 FROM posts AS other WHERE other.slug = ? AND other.id != posts.id) FROM posts WHERE posts.id = ? AND (? = 0 OR (posts.author_id = ? AND posts.status = 'draft'))",
+        [SqlValue::Integer(value.coverMediaId), SqlValue::Integer(value.coverMediaId),
+         SqlValue::String(value.slug), SqlValue::Integer(postId), restricted, owner])
+    if existing == null { return errorResponse(500, "internal_error", "The post could not be loaded."); }
+    let current = existing ?? []
+    if current.length == 0 { return errorResponse(404, "not_found", "Post not found."); }
+    let validation = current[0]
+    if text(validation[0]) == "1" { return errorResponse(409, "post_trashed", "Recover this post before editing it."); }
     if value.stateError == INVALID_POST_BODY { return errorResponse(400, "invalid_request", "A JSON object is required."); }
-    let invalid = await validate(database, value, postId)
-    if invalid.status != 200 { return invalid; }
+    if value.privacy != "" && value.privacy != "0" && value.privacy != "1" {
+        return errorResponse(400, "validation_error", "Set is_private to 0 or 1.")
+    }
+    if value.acceptingComments == "invalid" {
+        return errorResponse(400, "validation_error", "Comments setting must be 0 or 1.")
+    }
+    if value.title == "" || value.slug == "" { return errorResponse(400, "validation_error", "Title and slug are required."); }
+    if value.coverMediaId < 0 { return errorResponse(400, "validation_error", "Cover media id must be a positive integer."); }
+    if text(validation[1]) == "0" { return errorResponse(404, "validation_error", "Cover media id does not exist in the media library."); }
+    if value.stateError != "" { return errorResponse(400, "validation_error", value.stateError); }
+    if text(validation[2]) == "1" { return errorResponse(409, "validation_error", "Slug is already in use. Choose another."); }
     mut publishedValue = SqlValue::Null
     if value.publishedAt != "" { publishedValue = SqlValue::String(value.publishedAt); }
     let bodyHtml = blogMarkdown.renderBodyHtml(value.bodySource)
-    let transaction: Transaction = await db.begin(database)
-    let updated = await db.executeTransactionOrNull(transaction,
-        "UPDATE posts SET title = ?, slug = ?, excerpt = ?, body_source = ?, body_html = ?, status = ?, cover_media_id = ?, seo_title = ?, seo_description = ?, published_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-        [SqlValue::String(value.title), SqlValue::String(value.slug), SqlValue::String(value.excerpt),
+    let updateSql = "UPDATE posts SET title = ?, slug = ?, excerpt = ?, body_source = ?, body_html = ?, status = ?, cover_media_id = ?, seo_title = ?, seo_description = ?, published_at = ?, is_private = COALESCE(NULLIF(?, ''), is_private), updated_at = MAX(strftime('%Y-%m-%d %H:%M:%f', 'now'), strftime('%Y-%m-%d %H:%M:%f', updated_at, '+0.001 seconds')) WHERE id = ? AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id)"
+    mut updateParameters: [SqlValue] = [SqlValue::String(value.title), SqlValue::String(value.slug), SqlValue::String(value.excerpt),
          SqlValue::String(value.bodySource), SqlValue::String(bodyHtml),
          SqlValue::String(value.status), SqlValue::Integer(nonnegative(value.coverMediaId)),
          SqlValue::String(value.seoTitle), SqlValue::String(value.seoDescription),
-         publishedValue,
-         SqlValue::Integer(postId)]) ?? -1
-    let categoryOk = await replaceAssociations(transaction, "post_categories", "category_id", postId, value.categoryIds)
-    let tagOk = await replaceAssociations(transaction, "post_tags", "tag_id", postId, value.tagIds)
-    if updated < 0 || !categoryOk || !tagOk {
+         publishedValue, SqlValue::String(value.privacy),
+         SqlValue::Integer(postId)]
+    mut statement = updateSql
+    if value.expectedUpdatedAt != "" {
+        statement = statement + " AND updated_at = ?"
+        updateParameters.append(SqlValue::String(value.expectedUpdatedAt))
+    }
+    if author {
+        statement = statement + " AND author_id = ? AND status = 'draft' AND NOT EXISTS (SELECT 1 FROM post_reviews WHERE post_id = posts.id AND post_version = posts.updated_at AND state IN ('submitted', 'approved'))"
+        updateParameters.append(owner)
+    }
+    let transaction: Transaction = await db.begin(database)
+    let prior = await db.queryTransactionOrNull(transaction, "SELECT status FROM posts WHERE id = ?", [SqlValue::Integer(postId)])
+    if (prior ?? []).length != 1 {
+        await db.rollback(transaction)
+        if prior == null { return errorResponse(500, "internal_error", "The post could not be loaded for editing."); }
+        return errorResponse(409, "content_conflict", "The post could not be loaded for editing.")
+    }
+    let updated = await db.queryTransactionOrNull(transaction,
+        statement + " RETURNING id, slug, status, updated_at", updateParameters)
+    let rows = updated ?? [[SqlValue::String(DATABASE_FAILURE_MARKER)]]
+    if rowsFailed(rows) {
         await db.rollback(transaction)
         return errorResponse(500, "internal_error", "The post could not be updated.")
     }
+    if rows.length == 0 {
+        await db.rollback(transaction)
+        return errorResponse(409, "content_conflict", "The saved post changed in another session. Reopen the post before saving.")
+    }
+    if value.acceptingComments != "" {
+        let discussion = await writeDiscussion(transaction, SqlValue::Integer(postId), value.acceptingComments)
+        if discussion == null {
+            await db.rollback(transaction)
+            return errorResponse(500, "internal_error", "Discussion settings could not be saved.")
+        }
+    }
+    let categoryOk = await replaceAssociations(transaction, "post_categories", "category_id", postId, value.categoryIds)
+    let tagOk = await replaceAssociations(transaction, "post_tags", "tag_id", postId, value.tagIds)
+    if !categoryOk || !tagOk {
+        await db.rollback(transaction)
+        return errorResponse(500, "internal_error", "The post could not be updated.")
+    }
+    let revisionRows = await db.executeTransactionOrNull(transaction, POST_REVISION_SQL,
+        [(prior ?? [])[0][0], SqlValue::Integer(editorId), SqlValue::Integer(postId)])
+    if (revisionRows ?? 0) != 1 {
+        await db.rollback(transaction)
+        return errorResponse(500, "internal_error", "The post revision could not be saved.")
+    }
     await db.commit(transaction)
-    await writeRevision(database, postId, value, authenticatedUserId(checked), bodyHtml)
-    return await pagePayload(database, postId, 200)
+    return response(200, JsonValue::Object([JsonField { key: "post", value: payload(rows[0]) }]))
+}
+
+func revisionAssociation(key: string, values: string) -> JsonField {
+    mut items: [JsonValue] = []
+    for value in strings.split(values, ",") {
+        if value != "" { items.append(JsonValue::String(value)); }
+    }
+    return JsonField { key: key, value: JsonValue::Array(items) }
+}
+
+func revisionAssociationCount(values: string) -> string {
+    if values == "" { return "0"; }
+    return strings.fromInt(strings.split(values, ",").length)
+}
+
+async func restorePostRevision(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
+    let checked = await auth.authorizePostWriter(database, config, request)
+    if checked.access.status != 200 { return checked.access; }
+    let postId = safeInteger(parameter(parameters, "id"))
+    let revisionId = safeInteger(parameter(parameters, "revisionId"))
+    let expected = fieldString(json.parseValue(request.body), "expected_updated_at")
+    if expected == "" { return errorResponse(400, "invalid_request", "Provide the current post version."); }
+    mut owner = SqlValue::Integer(0)
+    if checked.author { owner = SqlValue::Integer(checked.userId); }
+    let result = await db.queryOrNull(database,
+        "SELECT title, slug, excerpt, body_source, status, cover_media_id, seo_title, seo_description, published_at, category_ids_csv, tag_ids_csv FROM post_revisions WHERE id = ? AND post_id = ? AND (? = 0 OR EXISTS (SELECT 1 FROM posts WHERE id = post_revisions.post_id AND author_id = ? AND status = 'draft'))",
+        [SqlValue::Integer(revisionId), SqlValue::Integer(postId), owner, owner])
+    if result == null { return errorResponse(500, "internal_error", "The post revision could not be loaded."); }
+    let rows = result ?? []
+    if rows.length == 0 { return errorResponse(404, "not_found", "Revision not found."); }
+    let row = rows[0]
+    let categoryCsv = text(row[9])
+    let tagCsv = text(row[10])
+    let associations = await db.queryOrNull(database,
+        "SELECT (SELECT COUNT(*) FROM categories WHERE instr(',' || ? || ',', ',' || id || ',') > 0), (SELECT COUNT(*) FROM tags WHERE instr(',' || ? || ',', ',' || id || ',') > 0)",
+        [SqlValue::String(categoryCsv), SqlValue::String(tagCsv)])
+    if associations == null { return errorResponse(500, "internal_error", "The revision taxonomy could not be loaded."); }
+    let available = (associations ?? [])[0]
+    if text(available[0]) != revisionAssociationCount(categoryCsv) || text(available[1]) != revisionAssociationCount(tagCsv) {
+        return errorResponse(409, "revision_dependencies_missing", "This revision uses categories or tags that have since been deleted.")
+    }
+    mut status = text(row[4])
+    mut publishedAt = text(row[8])
+    if checked.author { status = "draft"; publishedAt = ""; }
+    let body = JsonValue::Object([
+        jsonString("title", text(row[0])), jsonString("slug", text(row[1])), jsonString("excerpt", text(row[2])),
+        jsonString("body_source", text(row[3])), jsonString("status", status), jsonString("cover_media_id", text(row[5])),
+        jsonString("seo_title", text(row[6])), jsonString("seo_description", text(row[7])), jsonString("published_at", publishedAt),
+        revisionAssociation("category_ids", categoryCsv), revisionAssociation("tag_ids", tagCsv), jsonString("expected_updated_at", expected),
+    ])
+    return await savePostEdit(database, postId, form(body), checked.userId, checked.author)
+}
+
+async func changePostTrash(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter], recover: bool) -> Response {
+    let checked = await auth.authorizePostWriter(database, config, request)
+    if checked.access.status != 200 { return checked.access; }
+    let id = safeInteger(parameter(parameters, "id"))
+    if id <= 0 { return errorResponse(404, "not_found", "Post not found."); }
+    let expected = fieldString(json.parseValue(request.body), "expected_updated_at")
+    if expected == "" { return errorResponse(400, "invalid_request", "Provide the current post version."); }
+    mut owner = 0
+    if checked.author { owner = checked.userId; }
+    return await updateTrash(database, id, expected, recover, owner)
+}
+
+async func setDiscussion(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
+    let checked = await auth.authorize(database, config, request)
+    if checked.status != 200 { return checked; }
+    let id = safeInteger(parameter(parameters, "id"))
+    let body = json.parseValue(request.body)
+    let enabled = fieldString(body, "accepting_comments")
+    let expected = fieldString(body, "expected_updated_at")
+    if id <= 0 || (enabled != "0" && enabled != "1") {
+        return errorResponse(400, "validation_error", "Provide a post ID and set accepting_comments to 0 or 1.")
+    }
+    let key = SqlValue::Integer(id)
+    let transaction: Transaction = await db.begin(database)
+    let matches = await db.queryTransactionOrNull(transaction, "SELECT updated_at FROM posts WHERE id = ? AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id)", [key])
+    if matches == null {
+        await db.rollback(transaction)
+        return errorResponse(500, "internal_error", "The post could not be loaded.")
+    }
+    let rows = matches ?? []
+    if rows.length == 0 {
+        await db.rollback(transaction)
+        return errorResponse(404, "not_found", "Post not found.")
+    }
+    if expected != "" && text(rows[0][0]) != expected {
+        await db.rollback(transaction)
+        return errorResponse(409, "content_conflict", "The post changed. Reload it before changing discussion settings.")
+    }
+    let changed = await writeDiscussion(transaction, key, enabled)
+    if changed == null {
+        await db.rollback(transaction)
+        return errorResponse(500, "internal_error", "Discussion settings could not be saved.")
+    }
+    if (changed ?? 0) > 0 {
+        let version = await db.executeTransactionOrNull(transaction,
+            "UPDATE posts SET updated_at = MAX(strftime('%Y-%m-%d %H:%M:%f', 'now'), strftime('%Y-%m-%d %H:%M:%f', updated_at, '+0.001 seconds')) WHERE id = ?", [key])
+        if (version ?? 0) != 1 {
+            await db.rollback(transaction)
+            return errorResponse(500, "internal_error", "The post version could not be updated.")
+        }
+    }
+    await db.commit(transaction)
+    return response(200, JsonValue::Object([jsonString("accepting_comments", enabled)]))
+}
+
+async func batchPostTaxonomy(database: Database, config: LoginConfig, request: Request) -> Response {
+    let checked = await auth.authorizeUserId(database, config, request)
+    if checked.status != 200 { return checked; }
+    if !json.isValid(request.body) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
+    let body = json.parseValue(request.body)
+    let targets = quick.batchTargets(body)
+    if targets.length == 0 { return quick.invalidBatch(); }
+    let kind = fieldString(body, "kind")
+    let operation = fieldString(body, "operation")
+    let termId = safeInteger(fieldString(body, "term_id"))
+    if (kind != "category" && kind != "tag") || (operation != "add" && operation != "remove") || termId <= 0 {
+        return errorResponse(400, "validation_error", "Provide a category or tag, its ID, and an add or remove operation.")
+    }
+    mut terms = "categories"
+    mut links = "post_categories"
+    mut termColumn = "category_id"
+    if kind == "tag" {
+        terms = "tags"
+        links = "post_tags"
+        termColumn = "tag_id"
+    }
+    mut statement = "INSERT INTO " + links + " (post_id, " + termColumn + ") VALUES (?, ?) ON CONFLICT DO NOTHING"
+    if operation == "remove" { statement = "DELETE FROM " + links + " WHERE post_id = ? AND " + termColumn + " = ?"; }
+    let editor = SqlValue::Integer(authenticatedUserId(checked))
+    let term = SqlValue::Integer(termId)
+    mut results: [JsonValue] = []
+    for target in targets {
+        let result = await changePostTerm(database, target.id, target.version, editor, terms, term, statement)
+        results.append(quick.batchResult(target.id, result))
+    }
+    return quick.batchResponse(results)
+}
+
+async func changePostTerm(database: Database, targetId: int, version: string, editor: SqlValue, terms: string, term: SqlValue, statement: string) -> Response {
+    let id = SqlValue::Integer(targetId)
+    let transaction: Transaction = await db.begin(database)
+    let available = await db.queryTransactionOrNull(transaction, "SELECT 1 FROM " + terms + " WHERE id = ?", [term])
+    if available == null {
+        await db.rollback(transaction)
+        return errorResponse(500, "internal_error", "The selected term could not be loaded.")
+    }
+    if (available ?? []).length == 0 {
+        await db.rollback(transaction)
+        return errorResponse(404, "not_found", "The selected term no longer exists.")
+    }
+    let updated = await db.executeTransactionOrNull(transaction,
+        "UPDATE posts SET updated_at = MAX(strftime('%Y-%m-%d %H:%M:%f', 'now'), strftime('%Y-%m-%d %H:%M:%f', updated_at, '+0.001 seconds')) WHERE id = ? AND updated_at = ? AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id)",
+        [id, SqlValue::String(version)])
+    if (updated ?? 0) != 1 {
+        await db.rollback(transaction)
+        if updated == null { return errorResponse(500, "internal_error", "The post version could not be updated."); }
+        return errorResponse(409, "content_conflict", "The post changed or moved to Trash. Reload the list before trying again.")
+    }
+    let associations = await db.executeTransactionOrNull(transaction, statement, [id, term])
+    if associations == null {
+        await db.rollback(transaction)
+        return errorResponse(500, "internal_error", "The taxonomy update could not be saved.")
+    }
+    if (associations ?? 0) == 0 {
+        await db.rollback(transaction)
+        return response(200, JsonValue::Object([jsonString("id", strings.fromInt(targetId))]))
+    }
+    let revision = await db.executeTransactionOrNull(transaction, POST_REVISION_SQL, [SqlValue::Null, editor, id])
+    if (revision ?? 0) != 1 {
+        await db.rollback(transaction)
+        return errorResponse(500, "internal_error", "The revision could not be saved.")
+    }
+    await db.commit(transaction)
+    return response(200, JsonValue::Object([jsonString("id", strings.fromInt(targetId))]))
+}
+
+async func batchPostTrash(database: Database, config: LoginConfig, request: Request) -> Response {
+    let checked = await auth.authorize(database, config, request)
+    if checked.status != 200 { return checked; }
+    if !json.isValid(request.body) { return errorResponse(400, "invalid_request", "A JSON object is required."); }
+    let parsed = json.parseValue(request.body)
+    let operation = fieldString(parsed, "operation")
+    if operation != "trash" && operation != "recover" {
+        return errorResponse(400, "validation_error", "Choose trash or recover.")
+    }
+    let targets = quick.batchTargets(parsed)
+    if targets.length == 0 { return quick.invalidBatch(); }
+    mut results: [JsonValue] = []
+    for target in targets {
+        let result = await updateTrash(database, target.id, target.version, operation == "recover", 0)
+        results.append(quick.batchResult(target.id, result))
+    }
+    return quick.batchResponse(results)
+}
+
+async func updateTrash(database: Database, id: int, expected: string, recover: bool, owner: int) -> Response {
+    let idParam = SqlValue::Integer(id)
+    let transaction: Transaction = await db.begin(database)
+    if owner > 0 {
+        let allowed = await db.queryTransactionOrNull(transaction,
+            "SELECT 1 FROM posts WHERE id = ? AND author_id = ? AND " +
+            "(status = 'draft' OR EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id AND previous_status = 'draft')) " +
+            "AND NOT EXISTS (SELECT 1 FROM post_reviews WHERE post_id = posts.id AND post_version = posts.updated_at AND state IN ('submitted','approved'))",
+            [idParam, SqlValue::Integer(owner)])
+        if (allowed ?? []).length == 0 {
+            await db.rollback(transaction)
+            if allowed == null { return errorResponse(500, "internal_error", "Post access could not be checked."); }
+            return errorResponse(404, "not_found", "Editable draft not found.")
+        }
+    }
+    if !recover {
+        let marked = await db.executeTransactionOrNull(transaction,
+            "INSERT INTO post_trash (post_id, previous_status) SELECT id, status FROM posts WHERE id = ? AND updated_at = ? ON CONFLICT DO NOTHING",
+            [idParam, SqlValue::String(expected)])
+        if (marked ?? 0) != 1 {
+            await db.rollback(transaction)
+            if marked == null { return errorResponse(500, "internal_error", "The post could not be moved to Trash."); }
+            return errorResponse(409, "content_conflict", "The post or its Trash state changed. Reload before trying again.")
+        }
+    }
+    mut statusExpr = "'archived'"
+    if recover { statusExpr = "(SELECT previous_status FROM post_trash WHERE post_id = posts.id)"; }
+    let changed = await db.queryTransactionOrNull(transaction,
+        "UPDATE posts SET status = " + statusExpr + ", updated_at = MAX(strftime('%Y-%m-%d %H:%M:%f', 'now'), strftime('%Y-%m-%d %H:%M:%f', updated_at, '+0.001 seconds')) WHERE id = ? AND updated_at = ? AND EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id) RETURNING id, slug, status, updated_at",
+        [idParam, SqlValue::String(expected)])
+    let rows = changed ?? []
+    if rows.length == 0 {
+        await db.rollback(transaction)
+        if changed == null { return errorResponse(500, "internal_error", "The post Trash state could not be updated."); }
+        return errorResponse(409, "content_conflict", "The post or its Trash state changed. Reload before trying again.")
+    }
+    if recover && (await db.executeTransactionOrNull(transaction, "DELETE FROM post_trash WHERE post_id = ?", [idParam]) ?? 0) != 1 {
+        await db.rollback(transaction)
+        return errorResponse(500, "internal_error", "The post could not be recovered.")
+    }
+    await db.commit(transaction)
+    mut row = rows[0]
+    if !recover { row[2] = SqlValue::String("trash"); }
+    return response(200, JsonValue::Object([JsonField { key: "post", value: payload(row) }]))
 }
 
 async func deletePost(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
@@ -434,13 +799,21 @@ async func deletePost(database: Database, config: LoginConfig, request: Request,
     if checked.status != 200 { return checked; }
     let postId = safeInteger(strings.trim(parameter(parameters, "id")))
     if postId <= 0 { return errorResponse(404, "not_found", "Post not found."); }
-    let existing = await db.queryOrNull(database, "SELECT id FROM posts WHERE id = ?", [SqlValue::Integer(postId)]) ?? []
-    if existing.length == 0 { return errorResponse(404, "not_found", "Post not found."); }
+    let expected = fieldString(json.parseValue(request.body), "expected_updated_at")
+    if expected == "" { return errorResponse(400, "validation_error", "Provide the current post version."); }
+    let key = SqlValue::Integer(postId)
     let transaction: Transaction = await db.begin(database)
-    let categories = await db.executeTransactionOrNull(transaction, "DELETE FROM post_categories WHERE post_id = ?", [SqlValue::Integer(postId)]) ?? -1
-    let tags = await db.executeTransactionOrNull(transaction, "DELETE FROM post_tags WHERE post_id = ?", [SqlValue::Integer(postId)]) ?? -1
-    let deleted = await db.executeTransactionOrNull(transaction, "DELETE FROM posts WHERE id = ?", [SqlValue::Integer(postId)]) ?? -1
-    if categories < 0 || tags < 0 || deleted < 0 {
+    let deleted = await db.executeTransactionOrNull(transaction,
+        "DELETE FROM posts WHERE id = ? AND updated_at = ? AND EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id)",
+        [key, SqlValue::String(expected)])
+    if (deleted ?? 0) != 1 {
+        await db.rollback(transaction)
+        if deleted == null { return errorResponse(500, "internal_error", "The post could not be deleted."); }
+        return errorResponse(409, "content_conflict", "The post changed or is no longer in Trash.")
+    }
+    let categories = await db.executeTransactionOrNull(transaction, "DELETE FROM post_categories WHERE post_id = ?", [key])
+    let tags = await db.executeTransactionOrNull(transaction, "DELETE FROM post_tags WHERE post_id = ?", [key])
+    if categories == null || tags == null {
         await db.rollback(transaction)
         return errorResponse(500, "internal_error", "The post could not be deleted.")
     }
@@ -448,11 +821,47 @@ async func deletePost(database: Database, config: LoginConfig, request: Request,
     return response(200, JsonValue::Object([JsonField { key: "ok", value: JsonValue::Bool(true) }, jsonString("id", strings.fromInt(postId))]))
 }
 
-/// Register post mutations with atomic post/taxonomy writes and best-effort revisions.
+/// Register post mutations with atomic content, taxonomy and revision writes.
+async func setPostAuthor(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
+    let checked = await auth.authorizeUserId(database, config, request)
+    if checked.status != 200 { return checked; }
+    let id = safeInteger(parameter(parameters, "id"))
+    let body = json.parseValue(request.body)
+    let rawAuthor = fieldString(body, "author_id")
+    mut authorId = safeInteger(rawAuthor)
+    if rawAuthor == "unassigned" { authorId = 0; }
+    let version = fieldString(body, "expected_updated_at")
+    if id <= 0 || version == "" || (authorId <= 0 && rawAuthor != "unassigned") {
+        return errorResponse(400, "validation_error", "Provide a post ID, author ID or unassigned, and the current post version.")
+    }
+    let author = SqlValue::Integer(authorId)
+    let rows = await db.queryOrNull(database,
+        "UPDATE posts SET author_id = NULLIF(?, 0), updated_at = CASE WHEN author_id IS NULLIF(?, 0) THEN updated_at " +
+        "ELSE MAX(strftime('%Y-%m-%d %H:%M:%f', 'now'), strftime('%Y-%m-%d %H:%M:%f', updated_at, '+0.001 seconds')) END " +
+        "WHERE id = ? AND updated_at = ? AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id) " +
+        "AND EXISTS (SELECT 1 FROM users WHERE id = ? AND is_active = 1 AND role IN ('admin', 'editor')) " +
+        "AND (? = 0 OR EXISTS (SELECT 1 FROM users WHERE id = ? AND is_active = 1)) RETURNING updated_at",
+        [author, author, SqlValue::Integer(id), SqlValue::String(version), SqlValue::Integer(authenticatedUserId(checked)), author, author])
+    if rows == null { return errorResponse(500, "internal_error", "The post author could not be updated."); }
+    let changed = rows ?? []
+    if changed.length == 0 { return errorResponse(409, "content_conflict", "The post or author is unavailable. Reload before trying again."); }
+    return response(200, JsonValue::Object([JsonField { key: "updated_at", value: JsonValue::String(text(changed[0][0])) }]))
+}
+
 export func postMutationRoutes(database: Database, config: LoginConfig) -> [Route] {
     return [
         Route { method: "POST", pattern: "/api/v1/admin/posts", handler: (request: Request, _parameters: [PathParameter]) => createPost(database, config, request) },
+        Route { method: "PATCH", pattern: "/api/v1/admin/posts/batch-status", handler: (request: Request, _parameters: [PathParameter]) => batchPostStatus(database, config, request) },
+        Route { method: "PATCH", pattern: "/api/v1/admin/posts/:id/discussion", handler: (request: Request, parameters: [PathParameter]) => setDiscussion(database, config, request, parameters) },
+        Route { method: "PATCH", pattern: "/api/v1/admin/posts/:id/author", handler: (request: Request, parameters: [PathParameter]) => setPostAuthor(database, config, request, parameters) },
+        Route { method: "PATCH", pattern: "/api/v1/admin/posts/:id/quick-edit", handler: (request: Request, parameters: [PathParameter]) => quickEditPost(database, config, request, parameters, false) },
+        Route { method: "POST", pattern: "/api/v1/admin/posts/:id/review/publish", handler: (request: Request, parameters: [PathParameter]) => quickEditPost(database, config, request, parameters, true) },
         Route { method: "PATCH", pattern: "/api/v1/admin/posts/:id", handler: (request: Request, parameters: [PathParameter]) => updatePost(database, config, request, parameters) },
+        Route { method: "POST", pattern: "/api/v1/admin/posts/:id/revisions/:revisionId/restore", handler: (request: Request, parameters: [PathParameter]) => restorePostRevision(database, config, request, parameters) },
+        Route { method: "PATCH", pattern: "/api/v1/admin/posts/batch-taxonomy", handler: (request: Request, _parameters: [PathParameter]) => batchPostTaxonomy(database, config, request) },
+        Route { method: "POST", pattern: "/api/v1/admin/posts/batch-trash", handler: (request: Request, _parameters: [PathParameter]) => batchPostTrash(database, config, request) },
+        Route { method: "POST", pattern: "/api/v1/admin/posts/:id/trash", handler: (request: Request, parameters: [PathParameter]) => changePostTrash(database, config, request, parameters, false) },
+        Route { method: "POST", pattern: "/api/v1/admin/posts/:id/recover", handler: (request: Request, parameters: [PathParameter]) => changePostTrash(database, config, request, parameters, true) },
         Route { method: "DELETE", pattern: "/api/v1/admin/posts/:id", handler: (request: Request, parameters: [PathParameter]) => deletePost(database, config, request, parameters) },
     ]
 }

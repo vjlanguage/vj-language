@@ -49,16 +49,25 @@ clean-machine application release package.
 
 ## Local development
 
-Build the native API artifacts, then start both processes with the supported launcher:
+Install the frontend dependencies, then build the API and start both development processes:
 
 ```bash
-npm --prefix vjblog run build:api
-make vjblog-native-full
+npm --prefix vjblog/client ci
+make vjblog-dev
 ```
 
-This starts the API on `http://127.0.0.1:3101` and the Vite client on
-`http://127.0.0.1:5173`. Override `VJBLOG_PORT`, `VJBLOG_CLIENT_PORT`,
+This starts the API on `http://127.0.0.1:3101`, a scheduled publish worker, and the Vite client on
+`http://127.0.0.1:5173`. Open `/admin/login` on the Vite origin. Vite reloads
+frontend changes and serves uploads from the development data root, which
+defaults to `.tmp/vjblog-dev`. The launcher provisions a new development
+database on first run. A fresh local database uses the development login
+`admin` / `admin`. Restart `make vjblog-dev` after changing VJ API source.
+Override `VJBLOG_PORT`, `VJBLOG_CLIENT_PORT`,
 `VJBLOG_ROOT`, or `VJBLOG_API_URL` when needed.
+
+Open `/admin/plugins` to manage the local and Alibaba Cloud OSS storage
+providers. With [OSS configured](OPERATIONS.md#media-storage-plugins),
+the development launcher starts the storage adapter alongside the VJ API.
 
 `vjblog-native-full` starts the checked `.vjbuild/api` package through the
 runtime's ordinary `vj run` product path and starts the React Vite client beside
@@ -107,10 +116,11 @@ package-local VJ modules even when started from another working directory. Set
 `VJBLOG_API_BINARY` to use a different durable artifact location. Keep
 `.vjbuild/` and all mutable runtime state outside the published source package.
 
-The React client uses `credentials: "omit"` and sends access JWTs in an
-`Authorization: Bearer` header. Refresh tokens remain inside the client Web
-Worker; they are never stored in cookies, localStorage, sessionStorage, URLs,
-or ordinary React state.
+The React client sends access JWTs in an `Authorization: Bearer` header. In
+the same-origin deployment, a Secure, HttpOnly refresh cookie restores the
+session after reload. The reverse proxy must preserve the public Host. A
+separate-origin frontend uses the bearer JSON contract with page-lifetime
+tokens in its Worker. See the [authentication contract](API_CONTRACT.md#authentication-contract-apiauth).
 
 ## Production configuration
 
@@ -148,10 +158,10 @@ state-changing admin requests require the matching HTTPS `Origin` header.
 
 ## Verification
 
-Run the full API-only gate before publishing:
+Run each required API acceptance module before publishing:
 
 ```bash
-make check-vjblog-ga
+make check-vjblog-ga MODULE=<id>
 ```
 
 Focused checks include:

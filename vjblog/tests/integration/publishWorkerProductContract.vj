@@ -28,13 +28,29 @@ async func main() -> int {
     if !(await schema.schemaBootstrap(dbUrl)) { return 1; }
     let database = await db.open(dbUrl);
     let due = await db.executeOrNull(database,
-        "UPDATE posts SET status = 'scheduled', published_at = '2000-01-01 00:00:00' WHERE slug = 'hello-vjblog'", []);
+        "UPDATE posts SET status = 'scheduled', published_at = '2000-01-01 00:00:00', updated_at = '2090-01-01 00:00:00.901' WHERE slug = 'hello-vjblog'", []);
     let future = await db.executeOrNull(database,
         "UPDATE posts SET status = 'scheduled', published_at = '2999-01-01 00:00:00' WHERE slug = 'scheduled-example'", []);
     if (due ?? -1) != 1 || (future ?? -1) != 1 {
         await db.close(database); return 2;
     }
+    let blocked = await db.executeOrNull(database,
+        "CREATE TRIGGER test_block_publish BEFORE UPDATE OF status ON posts " +
+        "WHEN NEW.status = 'published' BEGIN SELECT RAISE(ABORT, 'fixture publication failure'); END", []);
+    if blocked == null { await db.close(database); return 7; }
     await db.close(database);
+
+    let failed = await publishWorker.runOnce(dbUrl);
+    if json.objectGetString(failed, "status") != "error" ||
+        json.objectGetInteger(failed, "published_count") != 0 { return 8; }
+    let retryDatabase = await db.open(dbUrl);
+    let preserved = await db.queryOrNull(retryDatabase,
+        "SELECT status FROM posts WHERE slug = 'hello-vjblog' AND NOT EXISTS " +
+        "(SELECT 1 FROM post_revisions WHERE post_id = posts.id AND editor_display_name = 'Scheduled publisher')", []);
+    if rowString(preserved ?? [], 0, 0) != "scheduled" { await db.close(retryDatabase); return 9; }
+    let unblocked = await db.executeOrNull(retryDatabase, "DROP TRIGGER test_block_publish", []);
+    await db.close(retryDatabase);
+    if unblocked == null { return 10; }
 
     let first = await publishWorker.runOnce(dbUrl);
     if json.objectGetString(first, "status") != "ok" ||
@@ -42,16 +58,29 @@ async func main() -> int {
 
     let reopened = await db.open(dbUrl);
     let states = await db.queryOrNull(reopened,
-        "SELECT slug, status FROM posts WHERE slug IN ('hello-vjblog', 'scheduled-example') ORDER BY slug", []);
+        "SELECT slug, status, updated_at, published_at FROM posts WHERE slug IN ('hello-vjblog', 'scheduled-example') ORDER BY slug", []);
     if (states ?? []).length != 2 || rowString(states ?? [], 0, 0) != "hello-vjblog" ||
-        rowString(states ?? [], 0, 1) != "published" { await db.close(reopened); return 4; }
+        rowString(states ?? [], 0, 1) != "published" ||
+        rowString(states ?? [], 0, 2) != "2090-01-01 00:00:00.902" ||
+        rowString(states ?? [], 0, 3) != "2000-01-01 00:00:00" { await db.close(reopened); return 4; }
     if rowString(states ?? [], 1, 0) != "scheduled-example" ||
         rowString(states ?? [], 1, 1) != "scheduled" { await db.close(reopened); return 5; }
+    let revisions = await db.queryOrNull(reopened,
+        "SELECT slug, status FROM post_revisions WHERE editor_display_name = 'Scheduled publisher'", []);
+    if (revisions ?? []).length != 1 || rowString(revisions ?? [], 0, 0) != "hello-vjblog" ||
+        rowString(revisions ?? [], 0, 1) != "published" { await db.close(reopened); return 11; }
     await db.close(reopened);
 
     let second = await publishWorker.runOnce(dbUrl);
     if json.objectGetString(second, "status") != "ok" ||
         json.objectGetInteger(second, "published_count") != 0 { return 6; }
+    let historyDb = await db.open(dbUrl);
+    let history = await db.queryOrNull(historyDb,
+        "SELECT status, CAST(published_count AS TEXT), message FROM publication_runs ORDER BY id", []) ?? [];
+    await db.close(historyDb);
+    if history.length != 2 || rowString(history, 0, 0) != "error" ||
+        rowString(history, 0, 1) != "0" || rowString(history, 0, 2) == "" ||
+        rowString(history, 1, 0) != "ok" || rowString(history, 1, 1) != "1" { return 12; }
 
     io.print("VJBLOG_PUBLISH_WORKER_PASS");
     return 0;

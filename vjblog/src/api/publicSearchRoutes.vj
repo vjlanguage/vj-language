@@ -1,3 +1,4 @@
+import paging from "vjblog/src/api/publicDirectoryPaging"
 import db from "std.db"
 import { Database, SqlValue } from "std.db"
 import { Header, Request, Response } from "std.http"
@@ -7,7 +8,7 @@ import { PathParameter, Route } from "std.httpRouter"
 import url from "std.url"
 import strings from "std.string"
 
-const PUBLIC_POST: string = "(posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP))"
+const PUBLIC_POST: string = "(posts.is_private = 0 AND (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)))"
 
 func text(value: SqlValue) -> string {
     match value {
@@ -81,7 +82,7 @@ func summary(row: [SqlValue]) -> JsonValue {
 }
 
 func searchSql() -> string {
-    return "WITH params AS (SELECT CAST(? AS INTEGER) AS requested, CAST(? AS INTEGER) AS size), matched AS MATERIALIZED ( SELECT posts.id, COALESCE(posts.published_at, posts.created_at) AS sort_key FROM posts WHERE (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) AND (posts.title LIKE ? OR posts.excerpt LIKE ? OR posts.body_source LIKE ? OR posts.body_html LIKE ?) ), totals AS (SELECT COUNT(*) AS total FROM matched), stats AS (SELECT total, MAX(1, CASE WHEN total > 0 THEN 1 + (total - 1) / size ELSE 1 END) AS pages, MIN(requested, MAX(1, CASE WHEN total > 0 THEN 1 + (total - 1) / size ELSE 1 END)) AS page FROM totals CROSS JOIN params), selected AS MATERIALIZED (SELECT id, sort_key FROM matched ORDER BY sort_key DESC, id ASC LIMIT (SELECT size FROM params) OFFSET (SELECT (page - 1) * size FROM stats CROSS JOIN params)) SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(posts.updated_at, ''), stats.total, stats.page, stats.pages FROM stats LEFT JOIN selected ON 1 LEFT JOIN posts ON posts.id = selected.id LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id ORDER BY selected.sort_key DESC, selected.id ASC"
+    return "WITH params AS (SELECT CAST(? AS INTEGER) AS requested, CAST(? AS INTEGER) AS size), matched AS MATERIALIZED ( SELECT posts.id, COALESCE(posts.published_at, posts.created_at) AS sort_key FROM posts WHERE (posts.is_private = 0 AND (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP))) AND (posts.title LIKE ? OR posts.excerpt LIKE ? OR posts.body_source LIKE ? OR posts.body_html LIKE ?) ), totals AS (SELECT COUNT(*) AS total FROM matched), stats AS (SELECT total, MAX(1, CASE WHEN total > 0 THEN 1 + (total - 1) / size ELSE 1 END) AS pages, MIN(requested, MAX(1, CASE WHEN total > 0 THEN 1 + (total - 1) / size ELSE 1 END)) AS page FROM totals CROSS JOIN params), selected AS MATERIALIZED (SELECT id, sort_key FROM matched ORDER BY sort_key DESC, id ASC LIMIT (SELECT size FROM params) OFFSET (SELECT (page - 1) * size FROM stats CROSS JOIN params)) SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(posts.updated_at, ''), stats.total, stats.page, stats.pages FROM stats LEFT JOIN selected ON 1 LEFT JOIN posts ON posts.id = selected.id LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id ORDER BY selected.sort_key DESC, selected.id ASC"
 }
 
 func searchParameters(pattern: string, pageSize: int, page: int) -> [SqlValue] {
@@ -119,7 +120,7 @@ async func handleSearch(database: Database, request: Request) -> Response {
         return errorResponse(400, "invalid_query", "Search query is required.")
     }
     let pattern = strings.concat("%", strings.concat(query, "%"))
-    mut pageSize = queryInteger(request, "limit", 10)
+    mut pageSize = queryInteger(request, "limit", await paging.publicArticlePageSize(database))
     if pageSize > 50 { pageSize = 50; }
     let requestedPage = queryInteger(request, "page", 1)
     let rows = await db.query(database, searchSql(), searchParameters(pattern, pageSize, requestedPage))

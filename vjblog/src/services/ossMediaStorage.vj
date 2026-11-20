@@ -1,0 +1,73 @@
+import bytes from "std.bytes"
+import clock from "std.clock"
+import crypto from "std.crypto"
+import env from "std.env"
+import fs from "std.fs"
+import json from "std.json"
+import { JsonField, JsonValue } from "std.jsonValue"
+import strings from "std.string"
+
+export func configured() -> bool {
+    return strings.trim(env.get("VJBLOG_OSS_REGION")) != "" &&
+        strings.trim(env.get("VJBLOG_OSS_ENDPOINT")) != "" &&
+        strings.trim(env.get("VJBLOG_OSS_BUCKET")) != "" &&
+        strings.trim(env.get("VJBLOG_OSS_PREFIX")) != "" &&
+        strings.trim(env.get("VJBLOG_OSS_ACCESS_KEY_ID")) != "" &&
+        strings.trim(env.get("VJBLOG_OSS_ACCESS_KEY_SECRET")) != ""
+}
+
+export func publicPath(key: string) -> string {
+    return "/media/oss/" + key
+}
+
+func field(key: string, value: string) -> JsonField {
+    return JsonField { key: key, value: JsonValue::String(value) }
+}
+
+async func submit(root: string, operation: string, key: string, mime: string, payload: Bytes) -> bool {
+    if !configured() { return false; }
+    let directory = root + "/.oss-media-requests"
+    // The worker owns the private directory and its stale-request cleanup.
+    if !await fs.isDirectoryAsync(directory) { return false; }
+    let base = directory + "/" + crypto.uuid()
+    if operation == "put" || operation == "create" {
+        if !await fs.writeBytesNewAsync(base + ".bin", payload) { return false; }
+        if !await fs.commitFileAsync(base + ".bin") { return false; }
+    }
+    let request = json.stringifyValue(JsonValue::Object([
+        field("operation", operation), field("key", key), field("mime_type", mime),
+    ]))
+    if !await fs.writeBytesNewAsync(base + ".json", bytes.fromString(request)) { return false; }
+    if !await fs.commitFileAsync(base + ".json") { return false; }
+    // Inputs are complete before the worker can observe the ready marker.
+    if !await fs.writeBytesAsync(base + ".ready", bytes.fromString("")) { return false; }
+    let deadline = clock.monotonicTimeMilliseconds() + 30000
+    while clock.monotonicTimeMilliseconds() < deadline {
+        if await fs.isFileAsync(base + ".ok") {
+            let _ = await fs.removeFileAsync(base + ".ok")
+            return true
+        }
+        if await fs.isFileAsync(base + ".error") {
+            let _ = await fs.removeFileAsync(base + ".error")
+            return false
+        }
+        await clock.sleep(40)
+    }
+    return false
+}
+
+export async func ready(root: string) -> bool {
+    return await submit(root, "probe", "", "", bytes.fromString(""))
+}
+
+export async func store(root: string, key: string, mime: string, payload: Bytes) -> bool {
+    return await submit(root, "create", key, mime, payload)
+}
+
+export async func replace(root: string, key: string, mime: string, payload: Bytes) -> bool {
+    return await submit(root, "put", key, mime, payload)
+}
+
+export async func remove(root: string, key: string) -> bool {
+    return await submit(root, "delete", key, "", bytes.fromString(""))
+}

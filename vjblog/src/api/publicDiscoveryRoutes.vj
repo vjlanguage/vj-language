@@ -1,0 +1,244 @@
+import bytes from "std.bytes"
+import db from "std.db"
+import { Database, SqlValue } from "std.db"
+import env from "std.env"
+import { Header, Request, Response } from "std.http"
+import { PathParameter, Route } from "std.httpRouter"
+import { JsonField, JsonValue } from "std.jsonValue"
+import json from "std.json"
+import strings from "std.string"
+import url from "std.url"
+import feed from "vjblog/src/api/publicFeedRoutes"
+import xml from "vjblog/src/xmlSupport"
+
+const XML_HEADER: string = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+const SITEMAP_NS: string = "http://www.sitemaps.org/schemas/sitemap/0.9"
+const SITEMAP_SIZE: int = 5000
+const SITE_PATHS: [string] = ["/", "/archive", "/categories", "/tags"]
+const ALPHABET: string = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+const UNRESERVED: string = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+const HEX: string = "0123456789ABCDEF"
+
+func publicOrigin(environment: string) -> string {
+    mut value = strings.trim(env.get("VJBLOG_PUBLIC_ORIGIN"))
+    if value == "" {
+        if environment == "production" || environment == "prod" { return ""; }
+        return "http://127.0.0.1:5173"
+    }
+    if strings.endsWith(value, "/") {
+        value = strings.substring(value, 0, strings.len(value) - 1)
+    }
+    let normalized = strings.toLower(value)
+    mut schemeLength = 0
+    mut defaultPort = 0
+    if strings.startsWith(normalized, "https://") { schemeLength = 8; defaultPort = 443; }
+    if strings.startsWith(normalized, "http://") { schemeLength = 7; defaultPort = 80; }
+    if schemeLength == 0 { return ""; }
+    let authority = strings.substring(value, schemeLength, strings.len(value))
+    let hostAndPort = strings.split(authority, ":")
+    if hostAndPort.length == 0 || hostAndPort.length > 2 { return ""; }
+    let host = hostAndPort[0]
+    if host == "" || !strings.allAsciiIn(host, ALPHABET + ".-") { return ""; }
+    for label in strings.split(host, ".") {
+        if label == "" || strings.startsWith(label, "-") || strings.endsWith(label, "-") {
+            return ""
+        }
+    }
+    let origin = strings.substring(normalized, 0, schemeLength) + strings.toLower(host)
+    if hostAndPort.length == 2 {
+        let port = url.positiveQueryInteger(hostAndPort[1], 0)
+        if port == 0 || port > 65535 || !strings.allAsciiIn(hostAndPort[1], "0123456789") {
+            return ""
+        }
+        if port != defaultPort { return origin + ":" + strings.fromInt(port); }
+    }
+    return origin
+}
+
+func pathSegment(value: string) -> string {
+    if strings.allAsciiIn(value, UNRESERVED) { return value; }
+    let raw = bytes.fromString(value)
+    mut parts: [string] = []
+    mut index = 0
+    let length = bytes.len(raw)
+    while index < length {
+        let octet = bytes.at(raw, index) ?? 0
+        mut position = -1
+        if octet >= 65 && octet <= 90 { position = octet - 65; }
+        else if octet >= 97 && octet <= 122 { position = octet - 97 + 26; }
+        else if octet >= 48 && octet <= 57 { position = octet - 48 + 52; }
+        else if octet == 45 { position = 62; }
+        else if octet == 46 { position = 63; }
+        else if octet == 95 { position = 64; }
+        else if octet == 126 { position = 65; }
+        if position >= 0 {
+            parts.append(strings.substring(UNRESERVED, position, position + 1))
+        } else {
+            let high = octet / 16
+            let low = octet % 16
+            parts.append("%" + strings.substring(HEX, high, high + 1) + strings.substring(HEX, low, low + 1))
+        }
+        index = index + 1
+    }
+    return strings.concatParts(parts)
+}
+
+func text(value: SqlValue) -> string {
+    match value {
+        SqlValue::String(value) => { return value; }
+        _ => { return ""; }
+    }
+}
+
+func integer(value: SqlValue) -> int {
+    match value {
+        SqlValue::Integer(value) => { return value; }
+        _ => { return 0; }
+    }
+}
+
+func content(status: int, mime: string, body: string) -> Response {
+    return Response {
+        status: status,
+        headers: [Header { name: "content-type", value: mime }],
+        body: body,
+    }
+}
+
+func discoveryError(status: int, code: string, message: string) -> Response {
+    return content(status, "application/json; charset=utf-8", json.stringifyValue(JsonValue::Object([
+        JsonField { key: "error", value: JsonValue::String(code) },
+        JsonField { key: "message", value: JsonValue::String(message) },
+    ])))
+}
+
+func originUnavailable() -> Response {
+    return discoveryError(503, "public_origin_unavailable", "Set VJBLOG_PUBLIC_ORIGIN to the public site origin.")
+}
+
+func databaseUnavailable() -> Response {
+    return discoveryError(503, "database_unavailable", "The discovery document could not be read.")
+}
+
+func xmlTag(name: string, value: string) -> string {
+    return "<" + name + ">" + xml.xmlEscape(value) + "</" + name + ">\n"
+}
+
+func rssItem(row: [SqlValue], origin: string) -> string {
+    let link = origin + "/posts/" + pathSegment(text(row[1]))
+    let date = xml.toRfc822(text(row[3]))
+    let cover = text(row[4])
+    let mime = text(row[5])
+    mut parts = ["<item>\n", xmlTag("title", text(row[0])), xmlTag("link", link), xmlTag("guid", link),
+        xmlTag("description", text(row[2]))]
+    if date != "" { parts.append(xmlTag("pubDate", date)); }
+    if strings.startsWith(mime, "image/") &&
+        (strings.startsWith(cover, "/media/oss/") || strings.startsWith(cover, "/media/uploads/")) {
+        parts.append("<media:content url=\"" + xml.xmlEscape(origin + cover) +
+            "\" type=\"" + xml.xmlEscape(mime) + "\" medium=\"image\" />\n")
+    }
+    parts.append("</item>\n")
+    return strings.concatParts(parts)
+}
+
+async func handleRss(database: Database, origin: string) -> Response {
+    if origin == "" { return originUnavailable(); }
+    let settings = await db.queryOrNull(database,
+        "SELECT COALESCE((SELECT value FROM site_settings WHERE key = 'site_title'), ''), COALESCE((SELECT value FROM site_settings WHERE key = 'site_description'), (SELECT value FROM site_settings WHERE key = 'site_tagline'), '')",
+        [])
+    if settings == null { return databaseUnavailable(); }
+    let site = settings ?? []
+    if site.length == 0 { return databaseUnavailable(); }
+    let rows = await db.queryOrNull(database,
+        "SELECT posts.title, posts.slug, posts.excerpt, datetime(COALESCE(posts.published_at, posts.created_at)), COALESCE(media.storage_path, ''), COALESCE(media.mime_type, '') FROM posts LEFT JOIN media ON media.id = posts.cover_media_id WHERE " +
+        feed.publicFeedPostCondition() + " ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC LIMIT 20", [])
+    if rows == null { return databaseUnavailable(); }
+    mut title = text(site[0][0])
+    if title == "" { title = "VJ Blog"; }
+    mut parts = [XML_HEADER, "<rss version=\"2.0\" xmlns:atom=\"http://www.w3.org/2005/Atom\" xmlns:media=\"http://search.yahoo.com/mrss/\"><channel>\n",
+        xmlTag("title", title), xmlTag("link", origin + "/"), xmlTag("description", text(site[0][1])),
+        "<atom:link href=\"" + xml.xmlEscape(origin + "/rss.xml") + "\" rel=\"self\" type=\"application/rss+xml\" />\n"]
+    for row in rows ?? [] { parts.append(rssItem(row, origin)); }
+    parts.append("</channel></rss>\n")
+    return content(200, "application/rss+xml; charset=utf-8", strings.concatParts(parts))
+}
+
+func sitemapEntry(location: string, updatedAt: string) -> string {
+    if updatedAt == "" { return "<url>\n" + xmlTag("loc", location) + "</url>\n"; }
+    return "<url>\n" + xmlTag("loc", location) + xmlTag("lastmod", updatedAt) + "</url>\n"
+}
+
+func sitemapIndex(origin: string, totalPages: int) -> Response {
+    mut parts = [XML_HEADER, "<sitemapindex xmlns=\"" + SITEMAP_NS + "\">\n"]
+    mut page = 1
+    while page <= totalPages {
+        parts.append("<sitemap>\n" + xmlTag("loc", origin + "/sitemap.xml?page=" + strings.fromInt(page)) + "</sitemap>\n")
+        page = page + 1
+    }
+    parts.append("</sitemapindex>\n")
+    return content(200, "application/xml; charset=utf-8", strings.concatParts(parts))
+}
+
+async func handleSitemap(database: Database, origin: string, request: Request) -> Response {
+    if origin == "" { return originUnavailable(); }
+    let pageValues = url.getAll(url.parseQuery(request.query), "page")
+    mut page = 1
+    if pageValues.length > 0 {
+        page = url.positiveQueryInteger(pageValues[0], 0)
+        if page == 0 || pageValues.length != 1 {
+            return discoveryError(400, "invalid_page", "Sitemap page must be a positive integer.")
+        }
+    }
+    let counts = await db.queryOrNull(database,
+        "SELECT (SELECT COUNT(*) FROM posts WHERE " + feed.publicFeedPostCondition() +
+        ") + (SELECT COUNT(*) FROM pages WHERE pages.status = 'published' AND pages.is_private = 0)", [])
+    if counts == null { return databaseUnavailable(); }
+    let countRows = counts ?? []
+    if countRows.length == 0 { return databaseUnavailable(); }
+    let totalEntries = integer(countRows[0][0]) + SITE_PATHS.length
+    let totalPages = (totalEntries + SITEMAP_SIZE - 1) / SITEMAP_SIZE
+    if pageValues.length == 0 && totalPages > 1 { return sitemapIndex(origin, totalPages); }
+    if page > totalPages { return discoveryError(404, "not_found", "Sitemap page not found."); }
+    mut limit = SITEMAP_SIZE
+    mut offset = (page - 1) * SITEMAP_SIZE - SITE_PATHS.length
+    if page == 1 {
+        offset = 0
+        limit = limit - SITE_PATHS.length
+    }
+    let rows = await db.queryOrNull(database,
+        "SELECT kind, slug, lastmod FROM (SELECT 0 AS kind, posts.id AS id, posts.slug AS slug, COALESCE(strftime('%Y-%m-%dT%H:%M:%SZ', posts.updated_at), '') AS lastmod FROM posts WHERE " +
+        feed.publicFeedPostCondition() + " UNION ALL SELECT 1, pages.id, pages.slug, COALESCE(strftime('%Y-%m-%dT%H:%M:%SZ', pages.updated_at), '') FROM pages WHERE pages.status = 'published' AND pages.is_private = 0) ORDER BY kind, id LIMIT ? OFFSET ?",
+        [SqlValue::Integer(limit), SqlValue::Integer(offset)])
+    if rows == null { return databaseUnavailable(); }
+    mut parts = [XML_HEADER, "<urlset xmlns=\"" + SITEMAP_NS + "\">\n"]
+    if page == 1 {
+        for path in SITE_PATHS { parts.append(sitemapEntry(origin + path, "")); }
+    }
+    for row in rows ?? [] {
+        let slug = text(row[1])
+        if slug != "" && slug != "." && slug != ".." {
+            mut section = "/posts/"
+            if integer(row[0]) == 1 { section = "/pages/"; }
+            let location = origin + section + pathSegment(slug)
+            if strings.byteLen(location) < 2048 { parts.append(sitemapEntry(location, text(row[2]))); }
+        }
+    }
+    parts.append("</urlset>\n")
+    return content(200, "application/xml; charset=utf-8", strings.concatParts(parts))
+}
+
+async func handleRobots(origin: string) -> Response {
+    if origin == "" { return originUnavailable(); }
+    return content(200, "text/plain; charset=utf-8",
+        "User-agent: *\nDisallow: /admin\nDisallow: /api/\nSitemap: " + origin + "/sitemap.xml\n")
+}
+
+export func publicDiscoveryRoutes(database: Database, environment: string) -> [Route] {
+    let origin = publicOrigin(environment)
+    return [
+        Route { method: "GET", pattern: "/rss.xml", handler: (_request: Request, _parameters: [PathParameter]) => handleRss(database, origin) },
+        Route { method: "GET", pattern: "/feed.xml", handler: (_request: Request, _parameters: [PathParameter]) => handleRss(database, origin) },
+        Route { method: "GET", pattern: "/sitemap.xml", handler: (request: Request, _parameters: [PathParameter]) => handleSitemap(database, origin, request) },
+        Route { method: "GET", pattern: "/robots.txt", handler: (_request: Request, _parameters: [PathParameter]) => handleRobots(origin) },
+    ]
+}

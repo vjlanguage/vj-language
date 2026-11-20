@@ -14,7 +14,9 @@ struct ApiRequestMetadata {
 
 func safeRequestId(value: string) -> bool {
     if value == "" { return false; }
-    let valueLength = strings.len(value)
+    // Valid request IDs are ASCII, so their byte and scalar lengths are equal.
+    // Reject by the stored byte length before the full allowlist scan.
+    let valueLength = strings.byteLen(value)
     if valueLength > 128 { return false; }
     return strings.allAsciiIn(value, SAFE_REQUEST_ID_CHARS)
 }
@@ -170,7 +172,9 @@ async func applyApiPolicies(next: Handler, request: Request, environment: string
     let id = metadata.requestId
     let origin = metadata.origin
     let isProduction = environment == "production" || environment == "prod"
-    let originAllowed = origin == "" || (corsOrigin != "" && origin == corsOrigin) ||
+    let sameOrigin = metadata.host != "" &&
+        (origin == "https://" + metadata.host || (!isProduction && origin == "http://" + metadata.host))
+    let originAllowed = origin == "" || sameOrigin || (corsOrigin != "" && origin == corsOrigin) ||
         (corsOrigin == "" && !isProduction && isLocalDevelopmentOrigin(origin))
     mut response: Response
     if !originAllowed {

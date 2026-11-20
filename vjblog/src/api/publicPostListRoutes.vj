@@ -1,3 +1,4 @@
+import paging from "vjblog/src/api/publicDirectoryPaging"
 import db from "std.db"
 import { Database, SqlValue } from "std.db"
 import { Header, Request, Response } from "std.http"
@@ -7,32 +8,9 @@ import { PathParameter, Route } from "std.httpRouter"
 import url from "std.url"
 import strings from "std.string"
 
-const PUBLIC_POST_LIST_SQL_PREFIX: string = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(posts.updated_at, ''), COUNT(*) OVER() AS total FROM posts LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id WHERE (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)) ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC LIMIT "
-const PUBLIC_POST_COUNT_SQL: string = "SELECT COUNT(*) FROM posts WHERE (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP))"
-
-func sqlField(key: string, value: SqlValue) -> JsonField {
-    match value {
-        SqlValue::String(value) => {
-            return JsonField { key: key, value: JsonValue::String(value) }
-        }
-        SqlValue::Integer(value) => {
-            return JsonField { key: key, value: JsonValue::String(strings.fromInt(value)) }
-        }
-        SqlValue::Bool(value) => {
-            if value {
-                return JsonField { key: key, value: JsonValue::String("true") }
-            }
-            return JsonField { key: key, value: JsonValue::String("false") }
-        }
-        SqlValue::Float(value) => {
-            return JsonField { key: key, value: JsonValue::String(json.stringifyValue(JsonValue::Float(value))) }
-        }
-        SqlValue::Null => {
-            return JsonField { key: key, value: JsonValue::String("") }
-        }
-    }
-}
-
+const PUBLIC_POST_LIST_SQL_PREFIX: string = "SELECT posts.id, posts.title, posts.slug, posts.excerpt, COALESCE(posts.published_at, posts.created_at), COALESCE(users.username, ''), COALESCE(users.display_name, ''), COALESCE(posts.cover_media_id, 0), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.mime_type, ''), COALESCE(posts.updated_at, ''), COUNT(*) OVER() AS total FROM posts LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id WHERE (posts.is_private = 0 AND (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP))) ORDER BY COALESCE(posts.published_at, posts.created_at) DESC, posts.id ASC LIMIT "
+const PUBLIC_POST_COUNT_SQL: string = "SELECT COUNT(*) FROM posts WHERE (posts.is_private = 0 AND (posts.status = 'published' OR (posts.status = 'scheduled' AND posts.published_at IS NOT NULL AND posts.published_at <= CURRENT_TIMESTAMP)))"
+const PUBLIC_POST_SUMMARY_KEYS: [string] = ["id", "title", "slug", "excerpt", "published_at", "author_username", "author_display_name", "cover_media_id", "cover_storage_path", "cover_alt_text", "cover_mime_type", "updated_at"]
 func integer(value: SqlValue) -> int {
     match value {
         SqlValue::Integer(value) => { return value; }
@@ -45,26 +23,49 @@ func field(key: string, value: string) -> JsonField {
 }
 
 func summary(row: [SqlValue]) -> JsonValue {
-    return JsonValue::Object([
-        sqlField("id", row[0]),
-        sqlField("title", row[1]),
-        sqlField("slug", row[2]),
-        sqlField("excerpt", row[3]),
-        sqlField("published_at", row[4]),
-        sqlField("author_username", row[5]),
-        sqlField("author_display_name", row[6]),
-        sqlField("cover_media_id", row[7]),
-        sqlField("cover_storage_path", row[8]),
-        sqlField("cover_alt_text", row[9]),
-        sqlField("cover_mime_type", row[10]),
-        sqlField("updated_at", row[11]),
-    ])
+    mut fields: [JsonField] = []
+    mut index = 0
+    while index < PUBLIC_POST_SUMMARY_KEYS.length {
+        mut text = ""
+        match row[index] {
+            SqlValue::String(value) => { text = value; }
+            SqlValue::Integer(value) => { text = strings.fromInt(value); }
+            SqlValue::Bool(value) => {
+                if value { text = "true"; } else { text = "false"; }
+            }
+            SqlValue::Float(value) => { text = json.stringifyValue(JsonValue::Float(value)); }
+            SqlValue::Null => {}
+        }
+        fields.append(JsonField { key: PUBLIC_POST_SUMMARY_KEYS[index], value: JsonValue::String(text) })
+        index = index + 1
+    }
+    return JsonValue::Object(fields)
 }
 
-func queryInteger(request: Request, name: string, fallback: int) -> int {
-    let values = url.getAll(url.parseQuery(request.query), name)
-    if values.length != 1 { return fallback; }
-    return url.positiveQueryInteger(values[0], fallback)
+struct PostPagination {
+    pageSize: int,
+    page: int,
+}
+
+func postPagination(parameters: [url.QueryParameter], defaultPageSize: int) -> PostPagination {
+    mut limitCount = 0
+    mut limitValue = ""
+    mut pageCount = 0
+    mut pageValue = ""
+    for parameter in parameters {
+        if parameter.name == "limit" {
+            limitCount = limitCount + 1
+            if limitCount == 1 { limitValue = parameter.value }
+        } else if parameter.name == "page" {
+            pageCount = pageCount + 1
+            if pageCount == 1 { pageValue = parameter.value }
+        }
+    }
+    mut pageSize = defaultPageSize
+    if limitCount == 1 { pageSize = url.positiveQueryInteger(limitValue, defaultPageSize) }
+    mut page = 1
+    if pageCount == 1 { page = url.positiveQueryInteger(pageValue, 1) }
+    return PostPagination { pageSize: pageSize, page: page }
 }
 
 func listSql(pageSize: int) -> string {
@@ -110,9 +111,10 @@ func response(rows: [[SqlValue]], page: int, pageSize: int, total: int) -> Respo
 }
 
 async func handlePosts(database: Database, request: Request) -> Response {
-    mut pageSize = queryInteger(request, "limit", 10)
+    let pagination = postPagination(url.parseQuery(request.query), await paging.publicArticlePageSize(database))
+    mut pageSize = pagination.pageSize
     if pageSize > 50 { pageSize = 50; }
-    let requestedPage = queryInteger(request, "page", 1)
+    let requestedPage = pagination.page
     mut page = requestedPage
     mut rows = await queryPage(database, pageSize, requestedPage)
     mut total = 0

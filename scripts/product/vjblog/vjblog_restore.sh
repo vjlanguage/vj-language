@@ -21,11 +21,22 @@ if [[ "$(sqlite3 "$backup_db" 'PRAGMA integrity_check;')" != "ok" ]]; then
 fi
 
 mkdir -p "$runtime_root/data"
-timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
+timestamp="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 database="$runtime_root/data/vjblog.db"
+previous_database="$database.pre-restore-$timestamp"
+replacement_database="$database.restore-$timestamp"
+cp "$backup_db" "$replacement_database"
+
 if [[ -e "$database" ]]; then
-    mv "$database" "$database.pre-restore-$timestamp"
+    mv "$database" "$previous_database"
 fi
+# SQLite discovers sidecars by the database path. Preserve them with the
+# previous database so they can only be replayed against that generation.
+for suffix in -wal -shm -journal; do
+    if [[ -e "$database$suffix" ]]; then
+        mv "$database$suffix" "$previous_database$suffix"
+    fi
+done
 if [[ -e "$runtime_root/content" ]]; then
     mv "$runtime_root/content" "$runtime_root/content.pre-restore-$timestamp"
 fi
@@ -33,8 +44,7 @@ if [[ -e "$runtime_root/media" ]]; then
     mv "$runtime_root/media" "$runtime_root/media.pre-restore-$timestamp"
 fi
 
-cp "$backup_db" "$database.restore-$timestamp"
-mv "$database.restore-$timestamp" "$database"
+mv "$replacement_database" "$database"
 tar -C "$runtime_root" -xf "$backup_files"
 
 printf 'vjblog_restore_runtime_root=%s\n' "$(cd "$runtime_root" && pwd -P)"

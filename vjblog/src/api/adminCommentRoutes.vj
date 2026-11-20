@@ -1,0 +1,212 @@
+import db from "std.db"
+import { Database, SqlValue, Transaction } from "std.db"
+import { Header, Request, Response } from "std.http"
+import { PathParameter, Route, parameter } from "std.httpRouter"
+import json from "std.json"
+import { JsonValue } from "std.jsonValue"
+import strings from "std.string"
+import feed from "vjblog/src/api/publicFeedRoutes"
+import url from "std.url"
+import auth from "vjblog/src/api/authLoginRoutes"
+import { LoginConfig } from "vjblog/src/api/authLoginRoutes"
+import lists from "vjblog/src/api/adminReadRoutes"
+import batch from "vjblog/src/api/quickEdit"
+
+const COMMENT_VERSION: string = "json_array(posts.slug, comments.post_id, comments.created_at, COALESCE(comment_moderation.status, comments.status), COALESCE((SELECT version FROM comment_moderation_versions WHERE comment_id = comments.id), 0))"
+
+func failure(status: int, body: string) -> Response {
+    return Response { status: status, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: body }
+}
+
+async func queue(database: Database, config: LoginConfig, request: Request) -> Response {
+    let checked = await auth.authorize(database, config, request)
+    if checked.status != 200 { return checked; }
+    let query = lists.adminListQuery(request.query)
+    let parameters = url.parseQuery(request.query)
+    let status = SqlValue::String(query.status)
+    let search = SqlValue::String(query.search)
+    let post = SqlValue::String(url.first(parameters, "post_id"))
+    let selection = "SELECT comments.id, posts.id AS post_id, posts.title AS post_title, posts.slug AS post_slug, comments.parent_comment_id, comments.author_name, comments.body, " +
+        "COALESCE(comment_moderation.status, comments.status) AS status, comments.created_at, CASE WHEN " + feed.publicFeedPostCondition() +
+        " AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id) THEN '1' ELSE '0' END AS post_is_public, " + COMMENT_VERSION + " AS version FROM comments JOIN posts ON posts.id = comments.post_id " +
+        "LEFT JOIN comment_moderation ON comment_moderation.comment_id = comments.id " +
+        "WHERE (? = '' OR posts.id = ?) AND (? = '' OR COALESCE(comment_moderation.status, comments.status) = ?) " +
+        "AND (? = '' OR instr(lower(comments.body), lower(?)) > 0 OR instr(lower(comments.author_name), lower(?)) > 0 OR instr(lower(posts.title), lower(?)) > 0)"
+    return await lists.adminListPage(database, query, selection, "id DESC", [post, post, status, status, search, search, search, search],
+        ["id", "post_id", "post_title", "post_slug", "parent_comment_id", "author_name", "body", "status", "created_at", "post_is_public", "version"])
+}
+
+func field(value: JsonValue, key: string) -> string {
+    match value {
+        JsonValue::Object(fields) => {
+            for item in fields {
+                if item.key == key {
+                    match item.value {
+                        JsonValue::String(value) => { return value; }
+                        _ => { return ""; }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    return ""
+}
+
+async func change(database: Database, id: int, expected: string, status: string) -> Response {
+    let current = SqlValue::String(expected)
+    let key = SqlValue::Integer(id)
+    let transaction: Transaction = await db.begin(database)
+    mut assignments = "status = CASE WHEN ? = 'approved' THEN 'approved' ELSE 'pending' END"
+    mut arguments: [SqlValue] = [SqlValue::String(status), key, current]
+    if status == "erase" {
+        assignments = "author_name = 'Removed', author_email = '', author_url = '', author_ip = '', body = '[Comment removed]'"
+        arguments = [key, current]
+    }
+    let updated = await db.executeTransactionOrNull(transaction,
+        "UPDATE comments SET " + assignments +
+        " WHERE id = ? AND (SELECT " + COMMENT_VERSION + " FROM posts LEFT JOIN comment_moderation ON comment_moderation.comment_id = comments.id WHERE posts.id = comments.post_id) = ?",
+        arguments)
+    if (updated ?? 0) != 1 {
+        await db.rollback(transaction)
+        if updated == null { return failure(500, "{\"error\":\"internal_error\",\"message\":\"Comment could not be updated.\"}"); }
+        return failure(409, "{\"error\":\"comment_conflict\",\"message\":\"Comment changed or was removed. Reload the queue.\"}")
+    }
+    mut saved: int? = 0
+    if status == "spam" || status == "trash" {
+        saved = await db.executeTransactionOrNull(transaction,
+            "INSERT INTO comment_moderation(comment_id,status) VALUES (?,?) ON CONFLICT(comment_id) DO UPDATE SET status = excluded.status",
+            [key, SqlValue::String(status)])
+    } else if status != "erase" {
+        saved = await db.executeTransactionOrNull(transaction, "DELETE FROM comment_moderation WHERE comment_id = ?", [key])
+    }
+    if saved == null {
+        await db.rollback(transaction)
+        return failure(500, "{\"error\":\"internal_error\",\"message\":\"Comment status could not be saved.\"}")
+    }
+    let version = await db.executeTransactionOrNull(transaction,
+        "INSERT INTO comment_moderation_versions(comment_id,version) VALUES (?,1) ON CONFLICT(comment_id) DO UPDATE SET version = version + 1",
+        [key])
+    if version == null {
+        await db.rollback(transaction)
+        return failure(500, "{\"error\":\"internal_error\",\"message\":\"Comment version could not be saved.\"}")
+    }
+    await db.commit(transaction)
+    return failure(200, "{}")
+}
+
+async func moderate(database: Database, config: LoginConfig, request: Request) -> Response {
+    let checked = await auth.authorize(database, config, request)
+    if checked.status != 200 { return checked; }
+    let body = json.parseValue(request.body)
+    let targets = batch.batchTargetsWithVersionKey(body, "expected_version")
+    if targets.length == 0 {
+        return failure(400, "{\"error\":\"validation_error\",\"message\":\"Provide 1 to 100 distinct comment IDs with versions.\"}")
+    }
+    let status = field(body, "status")
+    if status != "pending" && status != "approved" && status != "spam" && status != "trash" {
+        return failure(400, "{\"error\":\"validation_error\",\"message\":\"Choose a moderation status.\"}")
+    }
+    mut results: [JsonValue] = []
+    for target in targets {
+        results.append(batch.batchResult(target.id, await change(database, target.id, target.version, status)))
+    }
+    return batch.batchResponse(results)
+}
+
+async func reply(database: Database, config: LoginConfig, request: Request, rawId: string) -> Response {
+    let checked = await auth.authorizeUserId(database, config, request)
+    if checked.status != 200 { return checked; }
+    let id = url.positiveQueryInteger(rawId, 0)
+    let payload = json.parseValue(request.body)
+    let body = strings.trim(field(payload, "body"))
+    let version = field(payload, "expected_version")
+    if id <= 0 || strings.fromInt(id) != rawId || version == "" || body == "" || strings.len(body) > 4000 {
+        return failure(400, "{\"error\":\"validation_error\",\"message\":\"Provide a reply of up to 4000 characters.\"}")
+    }
+    let inserted = await db.executeOrNull(database,
+        "INSERT INTO comments(post_id, parent_comment_id, author_name, author_email, body, status) " +
+        "SELECT posts.id, comments.id, COALESCE(NULLIF(users.display_name, ''), users.username), '', ?, 'approved' " +
+        "FROM comments JOIN posts ON posts.id = comments.post_id JOIN users ON users.id = ? " +
+        "LEFT JOIN comment_moderation ON comment_moderation.comment_id = comments.id " +
+        "WHERE comments.id = ? AND comments.parent_comment_id = 0 AND comments.status = 'approved' AND " + feed.publicFeedPostCondition() +
+        " AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id) AND " + COMMENT_VERSION + " = ?",
+        [SqlValue::String(body), SqlValue::String(checked.body), SqlValue::Integer(id), SqlValue::String(version)])
+    if inserted == null { return failure(500, "{\"error\":\"internal_error\",\"message\":\"Reply could not be published.\"}"); }
+    if (inserted ?? 0) != 1 {
+        return failure(409, "{\"error\":\"thread_unavailable\",\"message\":\"Reply to an approved top-level comment on a public article.\"}")
+    }
+    return failure(201, "{\"status\":\"approved\"}")
+}
+
+async func requireAdministrator(database: Database, config: LoginConfig, request: Request) -> Response {
+    let checked = await auth.authenticate(database, config, request)
+    if checked.status != 200 { return checked; }
+    match json.parseValue(checked.body) {
+        JsonValue::Object(fields) => {
+            mut role = ""
+            for entry in fields {
+                if entry.key == "user" { role = field(entry.value, "role"); }
+            }
+            if role != "admin" {
+                return failure(403, "{\"error\":\"forbidden\",\"message\":\"Only administrators can export or erase comment data.\"}")
+            }
+        }
+        _ => { return failure(500, "{\"error\":\"internal_error\",\"message\":\"Administrator identity could not be read.\"}"); }
+    }
+    return checked
+}
+
+async func erase(database: Database, config: LoginConfig, request: Request) -> Response {
+    let checked = await requireAdministrator(database, config, request)
+    if checked.status != 200 { return checked; }
+    let targets = batch.batchTargetsWithVersionKey(json.parseValue(request.body), "expected_version")
+    if targets.length == 0 {
+        return failure(400, "{\"error\":\"validation_error\",\"message\":\"Provide 1 to 100 distinct comment IDs with versions.\"}")
+    }
+    mut results: [JsonValue] = []
+    for target in targets {
+        results.append(batch.batchResult(target.id, await change(database, target.id, target.version, "erase")))
+    }
+    return batch.batchResponse(results)
+}
+
+async func exportComments(database: Database, config: LoginConfig, request: Request, rawPost: string) -> Response {
+    let checked = await requireAdministrator(database, config, request)
+    if checked.status != 200 { return checked; }
+    let postId = url.positiveQueryInteger(rawPost, 0)
+    if postId <= 0 || strings.fromInt(postId) != rawPost {
+        return failure(400, "{\"error\":\"validation_error\",\"message\":\"Provide a positive post ID.\"}")
+    }
+    let rows = await db.queryOrNull(database,
+        "SELECT json_object('post_id', CAST(posts.id AS TEXT), 'post_title', posts.title, 'post_slug', posts.slug, " +
+        "'items', json((SELECT json_group_array(json_object('id', CAST(comments.id AS TEXT), 'parent_id', CAST(comments.parent_comment_id AS TEXT), " +
+        "'author_name', comments.author_name, 'author_email', comments.author_email, 'author_url', comments.author_url, 'author_ip', comments.author_ip, " +
+        "'body', comments.body, 'status', COALESCE(comment_moderation.status, comments.status), 'created_at', comments.created_at) ORDER BY comments.id) " +
+        "FROM comments LEFT JOIN comment_moderation ON comment_moderation.comment_id = comments.id WHERE comments.post_id = posts.id))) " +
+        "FROM posts WHERE posts.id = ?", [SqlValue::Integer(postId)])
+    if rows == null { return failure(500, "{\"error\":\"internal_error\",\"message\":\"Comments could not be exported.\"}"); }
+    let result = rows ?? []
+    if result.length == 0 { return failure(404, "{\"error\":\"not_found\",\"message\":\"Post not found.\"}"); }
+    match result[0][0] {
+        SqlValue::String(body) => {
+            return Response {
+                status: 200,
+                headers: [Header { name: "content-type", value: "application/json; charset=utf-8" },
+                          Header { name: "cache-control", value: "private, no-store" }],
+                body: body,
+            }
+        }
+        _ => { return failure(500, "{\"error\":\"internal_error\",\"message\":\"Comments could not be exported.\"}"); }
+    }
+}
+
+export func adminCommentRoutes(database: Database, config: LoginConfig) -> [Route] {
+    return [
+        Route { method: "GET", pattern: "/api/v1/admin/comments", handler: (request: Request, _parameters: [PathParameter]) => queue(database, config, request) },
+        Route { method: "GET", pattern: "/api/v1/admin/comments/export/:postId", handler: (request: Request, parameters: [PathParameter]) => exportComments(database, config, request, parameter(parameters, "postId")) },
+        Route { method: "POST", pattern: "/api/v1/admin/comments/:id/reply", handler: (request: Request, parameters: [PathParameter]) => reply(database, config, request, parameter(parameters, "id")) },
+        Route { method: "PATCH", pattern: "/api/v1/admin/comments/erase", handler: (request: Request, _parameters: [PathParameter]) => erase(database, config, request) },
+        Route { method: "PATCH", pattern: "/api/v1/admin/comments/moderate", handler: (request: Request, _parameters: [PathParameter]) => moderate(database, config, request) },
+    ]
+}

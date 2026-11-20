@@ -66,7 +66,16 @@ export function parseEnvFile(input) {
 
 // Defaults are installed before configuration is read; process values win.
 export function loadEnvFile(file) {
-  const text = new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(file));
+  const bytes = readFileSync(file);
+  let text;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch (error) {
+    if (error instanceof TypeError) {
+      throw new Error("environment file is not valid UTF-8", { cause: error });
+    }
+    throw error;
+  }
   const values = parseEnvFile(text);
   for (const [key, value] of Object.entries(values)) {
     if (!Object.hasOwn(process.env, key)) process.env[key] = value;

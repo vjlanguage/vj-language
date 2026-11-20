@@ -7,6 +7,9 @@ import { PathParameter, Route, parameter } from "std.httpRouter"
 import { LoginConfig } from "vjblog/src/api/authLoginRoutes"
 import auth from "vjblog/src/api/authLoginRoutes"
 import strings from "std.string"
+import url from "std.url"
+import publisher from "vjblog/src/services/publishWorker"
+import markdown from "vjblog/src/services/replacementMarkdown"
 
 func text(value: SqlValue) -> string {
     match value {
@@ -48,11 +51,13 @@ func mediaValue(row: [SqlValue]) -> JsonValue {
         stringField("size_bytes", text(row[4])),
         stringField("alt_text", text(row[5])),
         stringField("created_at", text(row[6])),
+        stringField("storage_provider", text(row[7])),
+        stringField("caption", text(row[8])),
     ])
 }
 
-func postValue(row: [SqlValue]) -> JsonValue {
-    return JsonValue::Object([
+func postFields(row: [SqlValue]) -> [JsonField] {
+    return [
         stringField("id", text(row[0])), stringField("title", text(row[1])),
         stringField("slug", text(row[2])), stringField("excerpt", text(row[3])),
         stringField("status", text(row[4])), stringField("published_at", text(row[5])),
@@ -62,7 +67,8 @@ func postValue(row: [SqlValue]) -> JsonValue {
         stringField("cover_alt_text", text(row[12])), stringField("cover_original_name", text(row[13])),
         stringField("seo_title", text(row[14])), stringField("seo_description", text(row[15])),
         stringField("author_username", text(row[16])), stringField("author_display_name", text(row[17])),
-    ])
+        stringField("is_private", text(row[18])), stringField("cover_mime_type", text(row[19])),
+    ]
 }
 
 func pageValue(row: [SqlValue]) -> JsonValue {
@@ -76,16 +82,16 @@ func pageValue(row: [SqlValue]) -> JsonValue {
         stringField("cover_alt_text", text(row[12])), stringField("cover_original_name", text(row[13])),
         stringField("cover_mime_type", text(row[14])), stringField("seo_title", text(row[15])),
         stringField("seo_description", text(row[16])), stringField("created_at", text(row[17])),
-        stringField("updated_at", text(row[18])),
+        stringField("updated_at", text(row[18])), stringField("is_private", text(row[19])),
     ])
 }
 
 func postSelect() -> string {
-    return "SELECT CAST(posts.id AS TEXT), posts.title, posts.slug, posts.excerpt, posts.status, COALESCE(posts.published_at, ''), posts.created_at, posts.updated_at, posts.body_source, posts.body_html, CAST(COALESCE(posts.cover_media_id, 0) AS TEXT), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), posts.seo_title, posts.seo_description, COALESCE(users.username, ''), COALESCE(users.display_name, '') FROM posts LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id"
+    return "SELECT CAST(posts.id AS TEXT), posts.title, posts.slug, posts.excerpt, posts.status, COALESCE(posts.published_at, ''), posts.created_at, posts.updated_at, posts.body_source, posts.body_html, CAST(COALESCE(posts.cover_media_id, 0) AS TEXT), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), posts.seo_title, posts.seo_description, COALESCE(users.username, ''), COALESCE(users.display_name, ''), posts.is_private, COALESCE(media.mime_type, '') FROM posts LEFT JOIN media ON media.id = posts.cover_media_id LEFT JOIN users ON users.id = posts.author_id"
 }
 
 func pageSelect() -> string {
-    return "SELECT CAST(pages.id AS TEXT), pages.title, pages.slug, pages.excerpt, pages.body_source, pages.body_html, pages.status, CAST(pages.show_in_nav AS TEXT), CAST(pages.nav_order AS TEXT), pages.nav_label, CAST(COALESCE(pages.cover_media_id, 0) AS TEXT), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), COALESCE(media.mime_type, ''), pages.seo_title, pages.seo_description, pages.created_at, pages.updated_at FROM pages LEFT JOIN media ON media.id = pages.cover_media_id"
+    return "SELECT CAST(pages.id AS TEXT), pages.title, pages.slug, pages.excerpt, pages.body_source, pages.body_html, pages.status, CAST(pages.show_in_nav AS TEXT), CAST(pages.nav_order AS TEXT), pages.nav_label, CAST(COALESCE(pages.cover_media_id, 0) AS TEXT), COALESCE(media.storage_path, ''), COALESCE(media.alt_text, ''), COALESCE(media.original_name, ''), COALESCE(media.mime_type, ''), pages.seo_title, pages.seo_description, pages.created_at, pages.updated_at, pages.is_private FROM pages LEFT JOIN media ON media.id = pages.cover_media_id"
 }
 
 func positiveRouteId(raw: string) -> int {
@@ -126,143 +132,449 @@ func categoryRows(rows: [[SqlValue]]) -> [JsonValue] {
     return items
 }
 
-func setField(fields: [JsonField], key: string, value: string) -> [JsonField] {
-    mut result = fields
-    mut index = 0
-    while index < result.length {
-        if result[index].key == key {
-            result[index] = stringField(key, value)
-            return result
-        }
-        index = index + 1
+func settingText(row: [SqlValue], index: int, fallback: string) -> string {
+    if row.length == 0 { return fallback; }
+    let value = row[index]
+    match value {
+        SqlValue::Null => { return fallback; }
+        _ => { return text(value); }
     }
-    return result
 }
 
-export async func settingsValue(database: Database) -> JsonValue {
-    mut fields: [JsonField] = [
-        stringField("site_title", "VJ Blog"),
-        stringField("site_tagline", "A real blog and CMS built on the VJ Language."),
-        stringField("site_description", "VJ Blog is the reference blog and CMS product for the VJ Language."),
-        stringField("site_footer_text", "Built with the VJ Language for a real publishing workflow."),
-        stringField("site_about_url", "/about"), stringField("site_github_url", ""),
-        stringField("site_x_url", ""), stringField("site_logo_media_id", "0"),
-        stringField("site_favicon_media_id", "0"), stringField("site_logo_storage_path", ""),
-        stringField("site_favicon_storage_path", ""), stringField("public_theme", "default"),
-    ]
+export async func settingsValue(database: Database, userId: string) -> JsonValue {
     let rows = await queryRows(database,
-        "SELECT key, value FROM site_settings WHERE key IN ('site_title','site_tagline','site_description','site_footer_text','site_about_url','site_github_url','site_x_url','site_logo_media_id','site_favicon_media_id','public_theme') ORDER BY key", [])
-    for row in rows { fields = setField(fields, text(row[0]), text(row[1])); }
-    let logoId = positiveRouteId(rowsValue(fields, "site_logo_media_id"))
-    let faviconId = positiveRouteId(rowsValue(fields, "site_favicon_media_id"))
-    if logoId > 0 {
-        let media = await queryRows(database, "SELECT storage_path FROM media WHERE id = ? LIMIT 1", [SqlValue::Integer(logoId)])
-        if media.length > 0 { fields = setField(fields, "site_logo_storage_path", text(media[0][0])); }
-    }
-    if faviconId > 0 {
-        let media = await queryRows(database, "SELECT storage_path FROM media WHERE id = ? LIMIT 1", [SqlValue::Integer(faviconId)])
-        if media.length > 0 { fields = setField(fields, "site_favicon_storage_path", text(media[0][0])); }
-    }
-    return JsonValue::Object(fields)
-}
-
-func rowsValue(fields: [JsonField], key: string) -> string {
-    for item in fields {
-        if item.key == key {
-            match item.value {
-                JsonValue::String(value) => { return value; }
-                _ => { return ""; }
-            }
+        "SELECT MAX(CASE key WHEN 'site_title' THEN value END), " +
+        "MAX(CASE key WHEN 'site_tagline' THEN value END), " +
+        "MAX(CASE key WHEN 'site_description' THEN value END), " +
+        "MAX(CASE key WHEN 'site_footer_text' THEN value END), " +
+        "MAX(CASE key WHEN 'site_about_url' THEN value END), " +
+        "MAX(CASE key WHEN 'site_github_url' THEN value END), " +
+        "MAX(CASE key WHEN 'site_x_url' THEN value END), " +
+        "MAX(CASE key WHEN 'site_logo_media_id' THEN value END), " +
+        "MAX(CASE key WHEN 'site_favicon_media_id' THEN value END), " +
+        "MAX(CASE key WHEN 'public_theme' THEN value END), MAX(CASE key WHEN 'public_article_page_size' THEN value END), MAX(CASE WHEN key = 'home_page_id' AND EXISTS (SELECT 1 FROM pages WHERE id = site_settings.value AND status = 'published') THEN value END) " +
+        ", MAX(CASE key WHEN 'public_comment_page_size' THEN value END), MAX(CASE key WHEN 'default_accepting_comments' THEN value END), MAX(CASE key WHEN 'navigation_links' THEN value END) " +
+        "FROM site_settings WHERE key IN ('site_title','site_tagline','site_description','site_footer_text','site_about_url','site_github_url','site_x_url','site_logo_media_id','site_favicon_media_id','public_theme','public_article_page_size','home_page_id','public_comment_page_size','default_accepting_comments','navigation_links')", [])
+    mut row: [SqlValue] = []
+    if rows.length > 0 { row = rows[0]; }
+    let logoMediaId = settingText(row, 7, "0")
+    let faviconMediaId = settingText(row, 8, "0")
+    let logoId = positiveRouteId(logoMediaId)
+    let faviconId = positiveRouteId(faviconMediaId)
+    mut logoPath = ""
+    mut faviconPath = ""
+    if logoId > 0 || faviconId > 0 {
+        mut mediaSql = "SELECT CAST(id AS TEXT), storage_path FROM media WHERE id = ?"
+        mut mediaParameters: [SqlValue] = [SqlValue::Integer(logoId)]
+        if logoId > 0 && faviconId > 0 && logoId != faviconId {
+            mediaSql = "SELECT CAST(id AS TEXT), storage_path FROM media WHERE id IN (?, ?)"
+            mediaParameters = [SqlValue::Integer(logoId), SqlValue::Integer(faviconId)]
+        } else if logoId == 0 {
+            mediaParameters = [SqlValue::Integer(faviconId)]
+        }
+        let media = await queryRows(database, mediaSql, mediaParameters)
+        for item in media {
+            let id = text(item[0])
+            if logoId > 0 && id == strings.fromInt(logoId) { logoPath = text(item[1]); }
+            if faviconId > 0 && id == strings.fromInt(faviconId) { faviconPath = text(item[1]); }
         }
     }
-    return ""
+    let profileRows = await queryRows(database,
+        "SELECT display_name, bio, website_url, github_url, x_url, CAST(avatar_media_id AS TEXT) FROM users WHERE id = ?",
+        [SqlValue::String(userId)])
+    mut profile: [SqlValue] = []
+    if profileRows.length > 0 { profile = profileRows[0]; }
+    return JsonValue::Object([
+        stringField("site_title", settingText(row, 0, "VJ Blog")),
+        stringField("site_tagline", settingText(row, 1, "A real blog and CMS built on the VJ Language.")),
+        stringField("site_description", settingText(row, 2, "VJ Blog is the reference blog and CMS product for the VJ Language.")),
+        stringField("site_footer_text", settingText(row, 3, "Built with the VJ Language for a real publishing workflow.")),
+        stringField("site_about_url", settingText(row, 4, "/about")),
+        stringField("site_github_url", settingText(row, 5, "")),
+        stringField("site_x_url", settingText(row, 6, "")),
+        stringField("site_logo_media_id", logoMediaId),
+        stringField("site_favicon_media_id", faviconMediaId),
+        stringField("site_logo_storage_path", logoPath),
+        stringField("site_favicon_storage_path", faviconPath),
+        stringField("public_theme", settingText(row, 9, "default")),
+        stringField("public_article_page_size", settingText(row, 10, "10")),
+        stringField("home_page_id", settingText(row, 11, "0")),
+        stringField("public_comment_page_size", settingText(row, 12, "20")),
+        stringField("default_accepting_comments", settingText(row, 13, "0")),
+        stringField("navigation_links", settingText(row, 14, "[]")),
+        stringField("author_display_name", settingText(profile, 0, "")),
+        stringField("author_bio", settingText(profile, 1, "")),
+        stringField("author_website_url", settingText(profile, 2, "")),
+        stringField("author_github_url", settingText(profile, 3, "")),
+        stringField("author_x_url", settingText(profile, 4, "")),
+        stringField("author_avatar_media_id", settingText(profile, 5, "0")),
+    ])
 }
 
-struct AccessCheck {
-    authorized: bool,
-    response: Response,
+export struct AdminListQuery {
+    requestedPage: int,
+    pageSize: int,
+    search: string,
+    sort: string,
+    status: string,
+    provider: string,
+    mime: string,
+    statusCounts: bool,
 }
 
-async func checkAccess(database: Database, config: LoginConfig, request: Request) -> AccessCheck {
-    let checked = await auth.authorize(database, config, request)
-    if checked.status != 200 { return AccessCheck { authorized: false, response: checked }; }
-    return AccessCheck { authorized: true, response: checked }
+export func adminListQuery(raw: string) -> AdminListQuery {
+    let query = url.parseQuery(raw)
+    let requestedPage = url.positiveQueryInteger(url.first(query, "page"), 1)
+    mut pageSize = url.positiveQueryInteger(url.first(query, "page_size"), 20)
+    if pageSize > 100 { pageSize = 100; }
+    return AdminListQuery {
+        requestedPage: requestedPage,
+        pageSize: pageSize,
+        search: strings.trim(url.first(query, "q")),
+        sort: url.first(query, "sort"),
+        status: url.first(query, "status"),
+        provider: url.first(query, "provider"),
+        mime: url.first(query, "mime"),
+        statusCounts: url.first(query, "status_counts") == "1",
+    }
+}
+
+export async func adminListPage(database: Database, query: AdminListQuery, selection: string, order: string, filters: [SqlValue], keys: [string]) -> Response {
+    return await listPage(database, query, selection, order, filters, keys, "plain")
+}
+
+async func listPage(database: Database, query: AdminListQuery, selection: string, order: string, filters: [SqlValue], keys: [string], mode: string) -> Response {
+    mut matched = "matched AS MATERIALIZED (" + selection + "), "
+    mut countsColumn = ""
+    mut referenceColumn = ""
+    if mode == "media_references" {
+        let samePath = "EXISTS (SELECT 1 FROM (SELECT ' src=' AS attr UNION ALL SELECT ' href=') CROSS JOIN " +
+            "(SELECT char(34) AS delimiter UNION ALL SELECT '?' UNION ALL SELECT '#') " +
+            "WHERE instr(body_html, attr || char(34) || selected.storage_path || delimiter) > 0)"
+        referenceColumn = ", CASE WHEN EXISTS (SELECT 1 FROM posts WHERE cover_media_id = selected.id OR " + samePath +
+            ") OR EXISTS (SELECT 1 FROM pages WHERE cover_media_id = selected.id OR " + samePath +
+            ") THEN 'referenced' ELSE 'no_current_reference' END"
+    }
+    mut parameters = filters
+    if mode == "status" {
+        matched = "eligible AS MATERIALIZED (" + selection + "), " +
+            "matched AS MATERIALIZED (SELECT * FROM eligible WHERE CASE WHEN ? = '' THEN status != 'trash' ELSE status = ? END), "
+        let status = SqlValue::String(query.status)
+        parameters.append(status)
+        parameters.append(status)
+        if query.statusCounts {
+            countsColumn = ", (SELECT json_group_object(status, CAST(n AS TEXT)) FROM (SELECT status, COUNT(*) AS n FROM eligible GROUP BY status))"
+        }
+    }
+
+    // Matching rows, totals and the clamped page share a single SQLite snapshot.
+    let sql = "WITH " + matched +
+        "parameters AS (SELECT CAST(? AS INTEGER) AS requested, CAST(? AS INTEGER) AS size), " +
+        "counts AS (SELECT COUNT(*) AS total FROM matched), " +
+        "bounds AS (SELECT total, requested, size, 1 + (MAX(total, 1) - 1) / size AS pages FROM counts CROSS JOIN parameters), " +
+        "stats AS (SELECT total, size, pages, MIN(requested, pages) AS page FROM bounds), " +
+        "selected AS (SELECT * FROM matched ORDER BY " + order +
+        " LIMIT (SELECT size FROM stats) OFFSET (SELECT (page - 1) * size FROM stats)) " +
+        "SELECT selected.*" + referenceColumn + ", stats.page, stats.total, stats.pages" + countsColumn + " FROM stats LEFT JOIN selected ON 1 ORDER BY " + order
+    parameters.append(SqlValue::Integer(query.requestedPage))
+    parameters.append(SqlValue::Integer(query.pageSize))
+    let result = await db.queryOrNull(database, sql, parameters)
+    let rows = result ?? []
+    if rows.length == 0 { return errorResponse(500, "internal_error", "List could not be loaded."); }
+    let fieldCount = keys.length
+    mut items: [JsonValue] = []
+    for row in rows {
+        if text(row[0]) != "" {
+            mut fields: [JsonField] = []
+            mut index = 0
+            while index < fieldCount {
+                fields.append(stringField(keys[index], text(row[index])))
+                index = index + 1
+            }
+            items.append(JsonValue::Object(fields))
+        }
+    }
+    mut responseFields = [
+        JsonField { key: "items", value: JsonValue::Array(items) },
+        stringField("page", text(rows[0][fieldCount])),
+        stringField("page_size", strings.fromInt(query.pageSize)),
+        stringField("total_items", text(rows[0][fieldCount + 1])),
+        stringField("total_pages", text(rows[0][fieldCount + 2])),
+    ]
+    if countsColumn != "" {
+        responseFields.append(JsonField { key: "status_counts", value: json.parseValue(text(rows[0][fieldCount + 3])) })
+    }
+    return object(responseFields, 200)
 }
 
 async func posts(database: Database, config: LoginConfig, request: Request) -> Response {
-    let access = await checkAccess(database, config, request)
-    if !access.authorized { return access.response; }
-    let rows = await queryRows(database, postSelect() + " ORDER BY datetime(posts.created_at) DESC, posts.id DESC LIMIT 1000000 OFFSET 0", [])
-    mut items: [JsonValue] = []
-    for row in rows { items.append(postValue(row)); }
-    return object([JsonField { key: "items", value: JsonValue::Array(items) }], 200)
+    let access = await auth.postReadScope(database, config, request)
+    if access.status != 200 { return access; }
+    return await postSummaries(database, request.query, access.body)
+}
+
+async func postSummaries(database: Database, raw: string, ownerId: string) -> Response {
+    let query = adminListQuery(raw)
+    let parameters = url.parseQuery(raw)
+    let visibility = SqlValue::String(url.first(parameters, "visibility"))
+    let categoryId = url.first(parameters, "category_id")
+    let tagId = url.first(parameters, "tag_id")
+    let authorId = url.first(parameters, "author_id")
+    for id in [categoryId, tagId] {
+        if id != "" && positiveRouteId(id) == 0 {
+            return errorResponse(400, "invalid_filter_id", "Use positive IDs for article filters.")
+        }
+    }
+    if authorId != "" && authorId != "unassigned" && positiveRouteId(authorId) == 0 {
+        return errorResponse(400, "invalid_filter_id", "Use a positive author ID or unassigned.")
+    }
+    let fromDay = url.first(parameters, "published_from")
+    let throughDay = url.first(parameters, "published_through")
+    let dates = await dateRangeStatus(database, fromDay, throughDay)
+    if dates != 200 { return dateRangeError(dates); }
+    let selection = "SELECT posts.id, title, slug, CASE WHEN post_trash.post_id IS NULL THEN posts.status ELSE 'trash' END AS status, updated_at, EXISTS (SELECT 1 FROM post_discussion WHERE post_id = posts.id) AS accepting_comments, " +
+        "COALESCE((SELECT state FROM post_reviews WHERE post_id = posts.id AND post_version = posts.updated_at), '') AS review_state, " +
+        "COALESCE(CAST(posts.author_id AS TEXT), '') AS author_id, " +
+        "COALESCE((SELECT COALESCE(NULLIF(display_name, ''), username) FROM users WHERE id = posts.author_id), '') AS author_name, posts.is_private " +
+        "FROM posts LEFT JOIN post_trash ON post_trash.post_id = posts.id " +
+        "WHERE (? = '' OR (posts.author_id = ? AND (posts.status = 'draft' OR post_trash.previous_status = 'draft'))) " +
+        "AND (? = '' OR instr(lower(title), lower(?)) > 0 OR instr(lower(slug), lower(?)) > 0) " +
+        "AND (? = '' OR EXISTS (SELECT 1 FROM post_categories WHERE post_id = posts.id AND category_id = ?)) " +
+        "AND (? = '' OR EXISTS (SELECT 1 FROM post_tags WHERE post_id = posts.id AND tag_id = ?)) " +
+        "AND (? = '' OR ? = CASE posts.is_private WHEN 1 THEN 'private' ELSE 'public' END) " +
+        "AND (? = '' OR posts.author_id = ? OR (? = 'unassigned' AND posts.author_id IS NULL)) " +
+        "AND (? = '' OR datetime(posts.published_at) >= datetime(?)) AND (? = '' OR date(posts.published_at) <= date(?))"
+    let search = SqlValue::String(query.search)
+    let category = SqlValue::String(categoryId)
+    let tag = SqlValue::String(tagId)
+    let author = SqlValue::String(authorId)
+    let lowerBound = SqlValue::String(fromDay)
+    let upperBound = SqlValue::String(throughDay)
+    mut order = "updated_at DESC, id DESC"
+    if query.sort == "oldest" { order = "updated_at ASC, id ASC"; }
+    if query.sort == "title" { order = "title COLLATE NOCASE ASC, id ASC"; }
+    let owner = SqlValue::String(ownerId)
+    return await listPage(database, query, selection, order, [owner, owner, search, search, search, category, category, tag, tag, visibility, visibility, author, author, author, lowerBound, lowerBound, upperBound, upperBound],
+        ["id", "title", "slug", "status", "updated_at", "accepting_comments", "review_state", "author_id", "author_name", "is_private"], "status")
 }
 
 async func post(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
-    let access = await checkAccess(database, config, request)
-    if !access.authorized { return access.response; }
+    let access = await auth.postReadScope(database, config, request)
+    if access.status != 200 { return access; }
     let id = positiveRouteId(parameter(parameters, "id"))
     mut rows: [[SqlValue]] = []
-    if id > 0 { rows = await queryRows(database, postSelect() + " WHERE posts.id = ? LIMIT 1", [SqlValue::Integer(id)]); }
+    if id > 0 {
+        let owner = SqlValue::String(access.body)
+        rows = await queryRows(database, postSelect() +
+            " WHERE posts.id = ? AND (? = '' OR (posts.author_id = ? AND posts.status = 'draft')) LIMIT 1",
+            [SqlValue::Integer(id), owner, owner])
+    }
     if rows.length == 0 { return errorResponse(404, "not_found", "Post not found."); }
-    return object([JsonField { key: "post", value: postValue(rows[0]) }], 200)
+    let trash = await db.queryOrNull(database, "SELECT 1 FROM post_trash WHERE post_id = ?", [SqlValue::Integer(id)])
+    if trash == null { return errorResponse(500, "internal_error", "Post status could not be loaded."); }
+    if (trash ?? []).length > 0 { return errorResponse(409, "post_trashed", "Recover this post from Trash before editing."); }
+    let associations = await db.queryOrNull(database,
+        "SELECT kind, CAST(term_id AS TEXT) FROM (SELECT 'category_ids' AS kind, category_id AS term_id FROM post_categories WHERE post_id = ? UNION ALL SELECT 'tag_ids', tag_id FROM post_tags WHERE post_id = ?) AS associations ORDER BY kind, associations.term_id",
+        [SqlValue::Integer(id), SqlValue::Integer(id)])
+    if associations == null { return errorResponse(500, "internal_error", "Post associations could not be loaded."); }
+    mut categories: [JsonValue] = []
+    mut tags: [JsonValue] = []
+    for row in associations ?? [] {
+        let value = JsonValue::String(text(row[1]))
+        if text(row[0]) == "category_ids" { categories.append(value); }
+        else { tags.append(value); }
+    }
+    mut fields = postFields(rows[0])
+    let discussion = await db.queryOrNull(database,
+        "SELECT EXISTS (SELECT 1 FROM post_discussion WHERE post_id = ?)", [SqlValue::Integer(id)])
+    let discussionRows = discussion ?? []
+    if discussionRows.length != 1 { return errorResponse(500, "internal_error", "Discussion settings could not be loaded."); }
+    fields.append(stringField("accepting_comments", text(discussionRows[0][0])))
+    fields.append(JsonField { key: "category_ids", value: JsonValue::Array(categories) })
+    fields.append(JsonField { key: "tag_ids", value: JsonValue::Array(tags) })
+    return object([JsonField { key: "post", value: JsonValue::Object(fields) }], 200)
+}
+
+async func previewContent(database: Database, config: LoginConfig, request: Request) -> Response {
+    let access = await auth.postReadScope(database, config, request)
+    if access.status != 200 { return access; }
+    match json.parseValue(request.body) {
+        JsonValue::Object(fields) => {
+            for field in fields {
+                if field.key == "body_source" {
+                    match field.value {
+                        JsonValue::String(source) => {
+                            return object([stringField("body_html", markdown.renderBodyHtml(source))], 200)
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    return errorResponse(400, "invalid_request", "Provide body_source as a Markdown string.")
 }
 
 async func pages(database: Database, config: LoginConfig, request: Request) -> Response {
-    let access = await checkAccess(database, config, request)
-    if !access.authorized { return access.response; }
-    let rows = await queryRows(database, pageSelect() + " ORDER BY pages.nav_order ASC, pages.updated_at DESC, pages.id DESC", [])
+    let access = await auth.authorize(database, config, request)
+    if access.status != 200 { return access; }
+    if request.query != "" {
+        let query = adminListQuery(request.query)
+        let params = url.parseQuery(request.query)
+        let navigation = url.first(params, "navigation")
+        let visibility = SqlValue::String(url.first(params, "visibility"))
+        let navVisibility = SqlValue::String(navigation)
+        let selection = "SELECT id, title, slug, CASE WHEN page_trash.page_id IS NULL THEN pages.status ELSE 'trash' END AS status, updated_at, show_in_nav, nav_order, nav_label, pages.is_private, COALESCE((SELECT slug FROM pages parent WHERE parent.id = pages.nav_parent_id), '') AS nav_parent_slug FROM pages LEFT JOIN page_trash ON page_trash.page_id = pages.id " +
+            "WHERE (? = '' OR instr(lower(title), lower(?)) > 0 OR instr(lower(slug), lower(?)) > 0) " +
+        "AND (? = '' OR ? = CASE pages.is_private WHEN 1 THEN 'private' ELSE 'public' END) " +
+        "AND (? != 'visible' OR (pages.status = 'published' AND pages.is_private = 0 AND show_in_nav != 0))"
+        let search = SqlValue::String(query.search)
+        mut order = "nav_order ASC, updated_at DESC, id DESC"
+        if query.sort == "navigation" { order = "nav_order ASC, id ASC"; }
+        if query.sort == "oldest" { order = "updated_at ASC, id ASC"; }
+        if query.sort == "title" { order = "title COLLATE NOCASE ASC, id ASC"; }
+        if query.sort == "recent" { order = "updated_at DESC, id DESC"; }
+        return await listPage(database, query, selection, order, [search, search, search, visibility, visibility, navVisibility],
+            ["id", "title", "slug", "status", "updated_at", "show_in_nav", "nav_order", "nav_label", "is_private", "nav_parent_slug"], "status")
+    }
+    let rows = await queryRows(database, pageSelect() + " WHERE NOT EXISTS (SELECT 1 FROM page_trash WHERE page_id = pages.id) ORDER BY pages.nav_order ASC, pages.updated_at DESC, pages.id DESC", [])
     mut items: [JsonValue] = []
     for row in rows { items.append(pageValue(row)); }
     return object([JsonField { key: "items", value: JsonValue::Array(items) }], 200)
 }
 
 async func page(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
-    let access = await checkAccess(database, config, request)
-    if !access.authorized { return access.response; }
+    let access = await auth.authorize(database, config, request)
+    if access.status != 200 { return access; }
     let id = positiveRouteId(parameter(parameters, "id"))
     mut rows: [[SqlValue]] = []
     if id > 0 { rows = await queryRows(database, pageSelect() + " WHERE pages.id = ? LIMIT 1", [SqlValue::Integer(id)]); }
     if rows.length == 0 { return errorResponse(404, "not_found", "Page not found."); }
+    let trash = await db.queryOrNull(database, "SELECT 1 FROM page_trash WHERE page_id = ?", [SqlValue::Integer(id)])
+    if trash == null { return errorResponse(500, "internal_error", "Page status could not be loaded."); }
+    if (trash ?? []).length > 0 { return errorResponse(409, "page_trashed", "Recover this page from Trash before editing."); }
     return object([JsonField { key: "page", value: pageValue(rows[0]) }], 200)
 }
 
+async func taxonomyList(database: Database, raw: string, selection: string) -> Response {
+    let query = adminListQuery(raw)
+    let search = SqlValue::String(query.search)
+    mut order = "name COLLATE NOCASE ASC, id ASC"
+    if query.sort == "name_desc" { order = "name COLLATE NOCASE DESC, id DESC"; }
+    mut whereSql = " WHERE (? = '' OR instr(lower(name), lower(?)) > 0 OR instr(lower(slug), lower(?)) > 0)"
+    mut filters = [search, search, search]
+    let idQueries = url.getAll(url.parseQuery(raw), "ids")
+    if idQueries.length > 0 {
+        if idQueries.length != 1 {
+            return errorResponse(400, "invalid_ids", "Provide one comma-separated list of term IDs.")
+        }
+        let values = strings.split(idQueries[0], ",")
+        if values.length == 0 || values.length > 100 {
+            return errorResponse(400, "invalid_ids", "Provide between 1 and 100 term IDs.")
+        }
+        mut ids: [JsonValue] = []
+        for value in values {
+            let id = positiveRouteId(value)
+            if id == 0 {
+                return errorResponse(400, "invalid_ids", "Term IDs must be positive integers.")
+            }
+            ids.append(JsonValue::Integer(id))
+        }
+        whereSql = whereSql + " AND id IN (SELECT value FROM json_each(?))"
+        filters.append(SqlValue::String(json.stringifyValue(JsonValue::Array(ids))))
+    }
+    return await adminListPage(database, query, selection + whereSql, order, filters,
+        ["id", "name", "slug", "description"])
+}
+
 async func categories(database: Database, config: LoginConfig, request: Request) -> Response {
-    let access = await checkAccess(database, config, request)
-    if !access.authorized { return access.response; }
+    let access = await auth.postReadScope(database, config, request)
+    if access.status != 200 { return access; }
+    if request.query != "" || access.body != "" { return await taxonomyList(database, request.query, "SELECT id, name, slug, description FROM categories"); }
     let rows = await queryRows(database, "SELECT CAST(id AS TEXT), name, slug, description FROM categories ORDER BY name COLLATE NOCASE LIMIT 1000000 OFFSET 0", [])
     return object([JsonField { key: "items", value: JsonValue::Array(categoryRows(rows)) }], 200)
 }
 
 async func tags(database: Database, config: LoginConfig, request: Request) -> Response {
-    let access = await checkAccess(database, config, request)
-    if !access.authorized { return access.response; }
+    let access = await auth.postReadScope(database, config, request)
+    if access.status != 200 { return access; }
+    if request.query != "" || access.body != "" { return await taxonomyList(database, request.query, "SELECT id, name, slug, '' AS description FROM tags"); }
     let rows = await queryRows(database, "SELECT CAST(id AS TEXT), name, slug, '' FROM tags ORDER BY name COLLATE NOCASE LIMIT 1000000 OFFSET 0", [])
     return object([JsonField { key: "items", value: JsonValue::Array(categoryRows(rows)) }], 200)
 }
 
+export async func dateRangeStatus(database: Database, fromDay: string, throughDay: string) -> int {
+    if fromDay != "" || throughDay != "" {
+        let validated = await db.queryOrNull(database,
+            "SELECT 1 WHERE (? = '' OR (length(?) = 10 AND date(?, '+0 days') = ?)) AND (? = '' OR (length(?) = 10 AND date(?, '+0 days') = ?)) AND (? = '' OR ? = '' OR ? <= ?)",
+            [SqlValue::String(fromDay), SqlValue::String(fromDay), SqlValue::String(fromDay), SqlValue::String(fromDay),
+             SqlValue::String(throughDay), SqlValue::String(throughDay), SqlValue::String(throughDay), SqlValue::String(throughDay),
+             SqlValue::String(fromDay), SqlValue::String(throughDay), SqlValue::String(fromDay), SqlValue::String(throughDay)])
+        if validated == null { return 500; }
+        if (validated ?? []).length == 0 { return 400; }
+    }
+    return 200
+}
+
+export func dateRangeError(status: int) -> Response {
+    if status == 500 { return errorResponse(500, "internal_error", "Dates could not be validated."); }
+    return errorResponse(400, "invalid_date_range", "Use an ordered UTC date range in YYYY-MM-DD format.")
+}
+
 async func media(database: Database, config: LoginConfig, request: Request) -> Response {
-    let access = await checkAccess(database, config, request)
-    if !access.authorized { return access.response; }
-    let rows = await queryRows(database, "SELECT CAST(id AS TEXT), storage_path, original_name, mime_type, CAST(size_bytes AS TEXT), alt_text, created_at FROM media ORDER BY datetime(created_at) DESC, id DESC LIMIT 1000000 OFFSET 0", [])
+    let access = await auth.postReadScope(database, config, request)
+    if access.status != 200 { return access; }
+    let author = access.body != ""
+    if request.query != "" || author {
+        let query = adminListQuery(request.query)
+        let rawQuery = url.parseQuery(request.query)
+        let fromDay = url.first(rawQuery, "uploaded_from")
+        let throughDay = url.first(rawQuery, "uploaded_through")
+        let dates = await dateRangeStatus(database, fromDay, throughDay)
+        if dates != 200 { return dateRangeError(dates); }
+        mut selection = "SELECT media.id, storage_path, original_name, mime_type, size_bytes, alt_text, created_at, COALESCE(media_storage.provider, 'local') AS storage_provider, media.caption " +
+            "FROM media LEFT JOIN media_storage ON media_storage.media_id = media.id " +
+            "WHERE (? = '' OR COALESCE(media_storage.provider, 'local') = ?) " +
+            "AND (? = '' OR mime_type = ? OR instr(mime_type, ? || '/') = 1) " +
+            "AND (? = '' OR instr(lower(original_name), lower(?)) > 0 OR instr(lower(alt_text), lower(?)) > 0 OR instr(lower(media.caption), lower(?)) > 0) " +
+            "AND (? = '' OR datetime(created_at) >= datetime(?)) AND (? = '' OR date(created_at) <= date(?))"
+        if author { selection = selection + " AND instr(mime_type, 'image/') = 1"; }
+        let provider = SqlValue::String(query.provider)
+        let mime = SqlValue::String(query.mime)
+        let search = SqlValue::String(query.search)
+        mut order = "datetime(created_at) DESC, id DESC"
+        if query.sort == "oldest" { order = "datetime(created_at) ASC, id ASC"; }
+        if query.sort == "name" { order = "original_name COLLATE NOCASE ASC, id ASC"; }
+        let lowerBound = SqlValue::String(fromDay)
+        let upperBound = SqlValue::String(throughDay)
+        let filters = [provider, provider, mime, mime, mime, search, search, search, search, lowerBound, lowerBound, upperBound, upperBound]
+        mut keys = ["id", "storage_path", "original_name", "mime_type", "size_bytes", "alt_text", "created_at", "storage_provider", "caption"]
+        if !author && url.first(rawQuery, "references") == "1" {
+            keys.append("reference_status")
+            return await listPage(database, query, selection, order, filters, keys, "media_references")
+        }
+        return await adminListPage(database, query, selection, order, filters, keys)
+    }
+    let rows = await queryRows(database, "SELECT CAST(media.id AS TEXT), storage_path, original_name, mime_type, CAST(size_bytes AS TEXT), alt_text, created_at, COALESCE(media_storage.provider, 'local'), media.caption FROM media LEFT JOIN media_storage ON media_storage.media_id = media.id ORDER BY datetime(created_at) DESC, id DESC LIMIT 1000000 OFFSET 0", [])
     mut items: [JsonValue] = []
     for row in rows { items.append(mediaValue(row)); }
     return object([JsonField { key: "items", value: JsonValue::Array(items) }], 200)
 }
 
 async func settings(database: Database, config: LoginConfig, request: Request) -> Response {
-    let access = await checkAccess(database, config, request)
-    if !access.authorized { return access.response; }
-    return object([JsonField { key: "settings", value: await settingsValue(database) }], 200)
+    let access = await auth.authorizeUserId(database, config, request)
+    if access.status != 200 { return access; }
+    return object([JsonField { key: "settings", value: await settingsValue(database, access.body) }], 200)
 }
 
 async func mediaPreview(database: Database, config: LoginConfig, request: Request, parameters: [PathParameter]) -> Response {
-    let access = await checkAccess(database, config, request)
-    if !access.authorized { return access.response; }
+    let access = await auth.postReadScope(database, config, request)
+    if access.status != 200 { return access; }
     let id = positiveRouteId(parameter(parameters, "id"))
     mut rows: [[SqlValue]] = []
-    if id > 0 { rows = await queryRows(database, "SELECT CAST(id AS TEXT), storage_path, original_name, mime_type, CAST(size_bytes AS TEXT), alt_text, created_at FROM media WHERE id = ? LIMIT 1", [SqlValue::Integer(id)]); }
-    if rows.length == 0 { return errorResponse(404, "not_found", "Media not found."); }
+    if id > 0 { rows = await queryRows(database, "SELECT CAST(media.id AS TEXT), storage_path, original_name, mime_type, CAST(size_bytes AS TEXT), alt_text, created_at, COALESCE(media_storage.provider, 'local'), media.caption FROM media LEFT JOIN media_storage ON media_storage.media_id = media.id WHERE id = ? LIMIT 1", [SqlValue::Integer(id)]); }
+    if rows.length == 0 || (access.body != "" && !strings.startsWith(text(rows[0][3]), "image/")) { return errorResponse(404, "not_found", "Media not found."); }
     let value = mediaValue(rows[0])
     return object([
         JsonField { key: "media", value: value },
@@ -271,10 +583,102 @@ async func mediaPreview(database: Database, config: LoginConfig, request: Reques
     ], 200)
 }
 
+async func wordpressAttachmentTransfers(database: Database, config: LoginConfig, request: Request) -> Response {
+    let access = await auth.authorize(database, config, request)
+    if access.status != 200 { return access; }
+    if request.method == "POST" {
+        match json.parseValue(request.body) {
+            JsonValue::Array(entries) => {
+                if entries.length == 0 || entries.length > 50 { return errorResponse(400, "invalid_request", "Provide up to 50 attachment results."); }
+                let transaction = await db.begin(database)
+                for entry in entries {
+                    let source = json.objectGetString(entry, "source")
+                    let sourceId = json.objectGetString(entry, "source_id")
+                    let status = json.objectGetString(entry, "status")
+                    let stage = json.objectGetString(entry, "failure_stage")
+                    if source == "" || strings.len(source) > 32 || !strings.allAsciiIn(source, "abcdefghijklmnopqrstuvwxyz0123456789-") ||
+                        positiveRouteId(sourceId) <= 0 || (status != "uploaded" && status != "already_imported" && status != "failed") ||
+                        (status == "failed" && stage != "preflight" && stage != "lookup" && stage != "local_file" && stage != "upload") ||
+                        (status != "failed" && stage != "") {
+                        await db.rollback(transaction)
+                        return errorResponse(400, "invalid_request", "Invalid attachment transfer result.")
+                    }
+                    let saved = await db.executeTransactionOrNull(transaction,
+                        "INSERT INTO wxr_attachment_transfers(source,source_id,status,failure_stage) VALUES(?,?,?,?) " +
+                        "ON CONFLICT(source,source_id) DO UPDATE SET status=excluded.status, failure_stage=excluded.failure_stage, updated_at=CURRENT_TIMESTAMP " +
+                        "WHERE excluded.status <> 'failed' OR wxr_attachment_transfers.status = 'failed' OR NOT EXISTS (" +
+                        "SELECT 1 FROM media WHERE substr(original_name, 1, length(excluded.source) + length(excluded.source_id) + 6) " +
+                        "= 'wxr-' || excluded.source || '-' || excluded.source_id || '.')",
+                        [SqlValue::String(source), SqlValue::String(sourceId), SqlValue::String(status), SqlValue::String(stage)])
+                    if saved == null {
+                        await db.rollback(transaction)
+                        return errorResponse(500, "internal_error", "Attachment results could not be saved.")
+                    }
+                }
+                await db.commit(transaction)
+                return object([], 200)
+            }
+            _ => { return errorResponse(400, "invalid_request", "Provide attachment results."); }
+        }
+    }
+    let query = adminListQuery(request.query)
+    let status = SqlValue::String(query.status)
+    let search = SqlValue::String(query.search)
+    return await adminListPage(database, query,
+        "SELECT source,source_id,status,failure_stage,updated_at FROM wxr_attachment_transfers " +
+        "WHERE (? = '' OR status = ?) AND (? = '' OR instr(source, lower(?)) > 0 OR source_id = ?)",
+        "updated_at DESC, source ASC, source_id ASC", [status, status, search, search, search],
+        ["source", "source_id", "status", "failure_stage", "updated_at"])
+}
+
+async func wordpressImports(database: Database, config: LoginConfig, request: Request) -> Response {
+    let access = await auth.authorize(database, config, request)
+    if access.status != 200 { return access; }
+    let query = adminListQuery(request.query)
+    let parameters = url.parseQuery(request.query)
+    let kind = SqlValue::String(url.first(parameters, "kind"))
+    let status = SqlValue::String(query.status)
+    let search = SqlValue::String(query.search)
+    return await adminListPage(database, query,
+        "SELECT source, source_id, kind, content_id, source_status, source_published_at, " +
+        "COALESCE(posts.title,pages.title,'') AS title, " +
+        "CASE WHEN post_trash.post_id IS NOT NULL OR page_trash.page_id IS NOT NULL THEN 'trash' ELSE COALESCE(posts.status,pages.status,'removed') END AS current_status " +
+        "FROM wxr_imports i LEFT JOIN posts ON i.kind = 'post' AND posts.id = i.content_id " +
+        "LEFT JOIN pages ON i.kind = 'page' AND pages.id = i.content_id " +
+        "LEFT JOIN post_trash ON post_trash.post_id = posts.id LEFT JOIN page_trash ON page_trash.page_id = pages.id " +
+        "WHERE (? = '' OR kind = ?) AND (? = '' OR source_status = ?) " +
+        "AND (? = '' OR instr(lower(source), lower(?)) > 0 OR source_id = ? OR instr(lower(COALESCE(posts.title,pages.title,'')), lower(?)) > 0)",
+        "source COLLATE NOCASE ASC, source ASC, source_id ASC", [kind, kind, status, status, search, search, search, search],
+        ["source", "source_id", "kind", "content_id", "source_status", "source_published_at", "title", "current_status"])
+}
+
+async func publicationRuns(database: Database, config: LoginConfig, request: Request) -> Response {
+    let access = await auth.authorize(database, config, request)
+    if access.status != 200 { return access; }
+    let query = adminListQuery(request.query)
+    let status = SqlValue::String(query.status)
+    return await adminListPage(database, query,
+        "SELECT id, status, published_count, message, created_at FROM publication_runs WHERE (? = '' OR status = ?)",
+        "id DESC", [status, status], ["id", "status", "published_count", "message", "created_at"])
+}
+
+async func retryPublication(database: Database, config: LoginConfig, request: Request) -> Response {
+    let access = await auth.authorize(database, config, request)
+    if access.status != 200 { return access; }
+    let result = await publisher.runOnceOnDatabase(database)
+    return Response { status: 200, headers: [Header { name: "content-type", value: "application/json; charset=utf-8" }], body: json.stringifyValue(result) }
+}
+
 export func adminReadRoutes(database: Database, config: LoginConfig) -> [Route] {
     return [
+        Route { method: "GET", pattern: "/api/v1/admin/wordpress-attachment-transfers", handler: (request: Request, _parameters: [PathParameter]) => wordpressAttachmentTransfers(database, config, request) },
+        Route { method: "POST", pattern: "/api/v1/admin/wordpress-attachment-transfers", handler: (request: Request, _parameters: [PathParameter]) => wordpressAttachmentTransfers(database, config, request) },
+        Route { method: "GET", pattern: "/api/v1/admin/wordpress-imports", handler: (request: Request, _parameters: [PathParameter]) => wordpressImports(database, config, request) },
+        Route { method: "GET", pattern: "/api/v1/admin/publication-runs", handler: (request: Request, _parameters: [PathParameter]) => publicationRuns(database, config, request) },
+        Route { method: "POST", pattern: "/api/v1/admin/publication-runs/retry", handler: (request: Request, _parameters: [PathParameter]) => retryPublication(database, config, request) },
         Route { method: "GET", pattern: "/api/v1/admin/posts", handler: (request: Request, _parameters: [PathParameter]) => posts(database, config, request) },
         Route { method: "GET", pattern: "/api/v1/admin/posts/:id", handler: (request: Request, parameters: [PathParameter]) => post(database, config, request, parameters) },
+        Route { method: "POST", pattern: "/api/v1/admin/content/preview", handler: (request: Request, _parameters: [PathParameter]) => previewContent(database, config, request) },
         Route { method: "GET", pattern: "/api/v1/admin/pages", handler: (request: Request, _parameters: [PathParameter]) => pages(database, config, request) },
         Route { method: "GET", pattern: "/api/v1/admin/pages/:id", handler: (request: Request, parameters: [PathParameter]) => page(database, config, request, parameters) },
         Route { method: "GET", pattern: "/api/v1/admin/categories", handler: (request: Request, _parameters: [PathParameter]) => categories(database, config, request) },

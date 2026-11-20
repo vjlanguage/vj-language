@@ -18,6 +18,7 @@ import clock from "std.clock"
 struct RuntimeConfig {
     rootDir: string,
     environment: string,
+    host: string,
     port: int,
     databaseUrl: string,
 }
@@ -53,6 +54,7 @@ func runtimeConfig() -> RuntimeConfig {
     return RuntimeConfig {
         rootDir: root,
         environment: environment,
+        host: configuredValue("VJBLOG_HOST", "0.0.0.0"),
         port: port,
         databaseUrl: "sqlite:" + root + "/data/vjblog.db",
     }
@@ -195,7 +197,7 @@ async func main() -> int {
         startupMark(traceStartup, "route_table", startupStartedAtMs)
         startupMark(traceStartup, "http_serve_submit", startupStartedAtMs)
         await httpRouter.serveWithMiddleware(
-            ServerConfig { host: "0.0.0.0", port: config.port, maxRequestBodyBytes: 67108864 },
+            ServerConfig { host: config.host, port: config.port, maxRequestBodyBytes: 67108864 },
             application,
             [apiPolicies.apiPolicies(
                 config.environment,
