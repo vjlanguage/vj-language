@@ -113,6 +113,15 @@ class JitAllocator {
 public:
   ASMJIT_NONCOPYABLE(JitAllocator)
 
+  //! Optional accounting hooks for executable blocks. A rejected reservation
+  //! prevents the operating-system mapping from being created.
+  using MappingReserveFunc = bool (*)(void* context, size_t size) noexcept;
+  using MappingReleaseFunc = void (*)(void* context, size_t size) noexcept;
+  //! Optional accounting hooks for allocator bookkeeping allocated outside
+  //! executable mappings (the allocator implementation and per-block bitsets).
+  using AuxiliaryReserveFunc = bool (*)(void* context, size_t size) noexcept;
+  using AuxiliaryReleaseFunc = void (*)(void* context, size_t size) noexcept;
+
   //! Visible \ref JitAllocator implementation data.
   struct Impl {
     //! Allocator options.
@@ -123,6 +132,13 @@ public:
     uint32_t granularity;
     //! A pattern that is used to fill unused memory if secure mode is enabled.
     uint32_t fill_pattern;
+    //! Optional mapping-accounting callbacks and their context.
+    void* mapping_context;
+    MappingReserveFunc reserve_mapping;
+    MappingReleaseFunc release_mapping;
+    void* auxiliary_context;
+    AuxiliaryReserveFunc reserve_auxiliary;
+    AuxiliaryReleaseFunc release_auxiliary;
   };
 
   //! \name Members
@@ -153,6 +169,20 @@ public:
     //!
     //! No options are used by default.
     JitAllocatorOptions options = JitAllocatorOptions::kNone;
+
+    //! Optional accounting hooks called before mapping and after unmapping each block.
+    //! When configured, the reservation callback must approve the requested mapping
+    //! size before any OS mapping is created. Large-page fallback is charged at its
+    //! actual mapping size.
+    void* mapping_context = nullptr;
+    MappingReserveFunc reserve_mapping = nullptr;
+    MappingReleaseFunc release_mapping = nullptr;
+
+    //! Optional callbacks for non-mapping allocator bookkeeping allocations.
+    //! The reservation is made before malloc and released after free.
+    void* auxiliary_context = nullptr;
+    AuxiliaryReserveFunc reserve_auxiliary = nullptr;
+    AuxiliaryReleaseFunc release_auxiliary = nullptr;
 
     //! Base size of a single block in bytes (default 64kB).
     //!

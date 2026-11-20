@@ -25,8 +25,17 @@ static ASMJIT_INLINE Arena::ManagedBlock* Arena_get_zero_block() noexcept {
   return const_cast<Arena::ManagedBlock*>(&_arena_zero_block);
 }
 
-static ASMJIT_INLINE void* Arena_malloc(size_t size) noexcept { return ::malloc(size); }
-static ASMJIT_INLINE void Arena_free(void* ptr) noexcept { ::free(ptr); }
+static ASMJIT_INLINE void* Arena_default_malloc(void*, size_t size) noexcept { return ::malloc(size); }
+static ASMJIT_INLINE void* Arena_default_realloc(void*, void* ptr, size_t, size_t size) noexcept {
+  return ::realloc(ptr, size);
+}
+static ASMJIT_INLINE void Arena_default_free(void*, void* ptr) noexcept { ::free(ptr); }
+static ASMJIT_INLINE void* Arena_malloc(Arena& arena, size_t size) noexcept {
+  return arena._allocate_function(arena._allocator_context, size);
+}
+static ASMJIT_INLINE void Arena_free(Arena& arena, void* ptr) noexcept {
+  arena._release_function(arena._allocator_context, ptr);
+}
 
 static ASMJIT_INLINE void Arena_assign_block(Arena& arena, Arena::ManagedBlock* block) noexcept {
   arena._ptr = axl::align_up(block->data(), Arena::kAlignment);
@@ -63,6 +72,10 @@ void Arena::_init(size_t min_block_size, Span<uint8_t> static_arena_memory) noex
   _max_block_size_shift = uint8_t(26); // (1 << 26) Equals 64 MiB blocks.
   _has_static_block = uint8_t(static_arena_memory.size() != 0u);
   _unused_byte_count = 0u;
+  _allocator_context = nullptr;
+  _allocate_function = Arena_default_malloc;
+  _reallocate_function = Arena_default_realloc;
+  _release_function = Arena_default_free;
 
   // Setup the first [temporary] block, if necessary.
   if (static_arena_memory.size()) {
@@ -99,7 +112,7 @@ void Arena::_reset(bool release_memory) noexcept {
     if (current) {
       do {
         ManagedBlock* next = current->next;
-        Arena_free(current);
+        Arena_free(*this, current);
         current = next;
       } while (current);
     }
@@ -112,7 +125,7 @@ void Arena::_reset(bool release_memory) noexcept {
     DynamicBlock* current = _dynamic_blocks;
     while (current) {
       DynamicBlock* next = current->next;
-      Arena_free(current);
+      Arena_free(*this, current);
       current = next;
     }
 
@@ -188,7 +201,7 @@ void* Arena::_alloc_oneshot(size_t size) noexcept {
     cur_block->next = next;
 
     next = next->next;
-    Arena_free(block_to_free);
+    Arena_free(*this, block_to_free);
   }
 
   // Calculates the initial size of a next block - in most cases this would be enough for the allocation. In
@@ -217,7 +230,7 @@ void* Arena::_alloc_oneshot(size_t size) noexcept {
   }
 
   // Allocate new block.
-  ManagedBlock* new_block = static_cast<ManagedBlock*>(Arena_malloc(block_size));
+  ManagedBlock* new_block = static_cast<ManagedBlock*>(Arena_malloc(*this, block_size));
   if (ASMJIT_UNLIKELY(!new_block)) {
     return nullptr;
   }
@@ -345,7 +358,7 @@ void* Arena::_alloc_reusable(size_t size, Out<size_t> allocated_size) noexcept {
       return nullptr;
     }
 
-    void* p = Arena_malloc(size + dynamic_block_overhead);
+    void* p = Arena_malloc(*this, size + dynamic_block_overhead);
     if (ASMJIT_UNLIKELY(!p)) {
       allocated_size = 0;
       return nullptr;
@@ -406,7 +419,7 @@ void Arena::_release_dynamic(void* p, size_t size) noexcept {
     next->prev = prev;
   }
 
-  Arena_free(dynamic_block);
+  Arena_free(*this, dynamic_block);
 }
 
 // Arena - Usage

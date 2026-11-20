@@ -151,6 +151,8 @@ public:
   VirtMem::DualMapping _mapping {};
   //! Virtual memory size (block size) [bytes].
   size_t _block_size = 0;
+  //! Allocated size of this block's bookkeeping record and bit-vectors.
+  size_t _auxiliary_size = 0;
 
   //! Block flags.
   uint32_t _flags = 0;
@@ -177,12 +179,14 @@ public:
     uint32_t block_flags,
     axl::BitWord* used_bit_vector,
     axl::BitWord* stop_bit_vector,
-    uint32_t area_size
+    uint32_t area_size,
+    size_t auxiliary_size
   ) noexcept
     : ArenaTreeNodeT(),
       _pool(pool),
       _mapping(mapping),
       _block_size(block_size),
+      _auxiliary_size(auxiliary_size),
       _flags(block_flags),
       _area_size(area_size),
       _used_bit_vector(used_bit_vector),
@@ -311,6 +315,8 @@ public:
       ASMJIT_ASSERT(_search_start >= released_area_size);
       _search_start -= released_area_size;
       _largest_unused_area += released_area_size;
+      if (area_used() == initial_area_start())
+        add_flags(kFlagEmpty);
     }
     else {
       _search_start = axl::min(_search_start, released_area_start);
@@ -437,9 +443,13 @@ static inline JitAllocatorPrivateImpl* JitAllocator_new_impl(const JitAllocator:
   }
 
   size_t size = sizeof(JitAllocatorPrivateImpl) + sizeof(JitAllocatorPool) * pool_count;
+  if (params->reserve_auxiliary && !params->reserve_auxiliary(params->auxiliary_context, size))
+    return nullptr;
   void* p = ::malloc(size);
 
   if (ASMJIT_UNLIKELY(!p)) {
+    if (params->release_auxiliary)
+      params->release_auxiliary(params->auxiliary_context, size);
     return nullptr;
   }
 
@@ -460,6 +470,12 @@ static inline JitAllocatorPrivateImpl* JitAllocator_new_impl(const JitAllocator:
   impl->block_size = block_size;
   impl->granularity = granularity;
   impl->fill_pattern = fill_pattern;
+  impl->mapping_context = params->mapping_context;
+  impl->reserve_mapping = params->reserve_mapping;
+  impl->release_mapping = params->release_mapping;
+  impl->auxiliary_context = params->auxiliary_context;
+  impl->reserve_auxiliary = params->reserve_auxiliary;
+  impl->release_auxiliary = params->release_auxiliary;
   impl->page_size = vm_info.page_size;
 
   for (size_t pool_id = 0; pool_id < pool_count; pool_id++) {
@@ -470,6 +486,9 @@ static inline JitAllocatorPrivateImpl* JitAllocator_new_impl(const JitAllocator:
 }
 
 static ASMJIT_INLINE void JitAllocator_destroy_impl(JitAllocatorPrivateImpl* impl) noexcept {
+  const size_t auxiliary_size = sizeof(JitAllocatorPrivateImpl) + sizeof(JitAllocatorPool) * impl->pool_count;
+  if (impl->release_auxiliary)
+    impl->release_auxiliary(impl->auxiliary_context, auxiliary_size);
   impl->~JitAllocatorPrivateImpl();
   ::free(impl);
 }
@@ -575,9 +594,27 @@ static Error JitAllocator_new_block(JitAllocatorPrivateImpl* impl, JitAllocatorB
 
   VirtMem::DualMapping virt_mem {};
   VirtMem::MemoryFlags mem_flags = VirtMem::MemoryFlags::kAccessRWX;
+  size_t charged_size = 0;
+  auto reserve_mapping = [&](size_t size) noexcept {
+    if (impl->reserve_mapping && !impl->reserve_mapping(impl->mapping_context, size))
+      return false;
+    charged_size = size;
+    return true;
+  };
+  auto release_mapping_charge = [&]() noexcept {
+    if (impl->release_mapping && charged_size)
+      impl->release_mapping(impl->mapping_context, charged_size);
+    charged_size = 0;
+  };
 
   if (axl::test(impl->options, JitAllocatorOptions::kUseDualMapping)) {
-    ASMJIT_PROPAGATE(VirtMem::alloc_dual_mapping(Out(virt_mem), block_size, mem_flags));
+    if (!reserve_mapping(block_size))
+      return make_error(Error::kOutOfMemory);
+    Error err = VirtMem::alloc_dual_mapping(Out(virt_mem), block_size, mem_flags);
+    if (err != Error::kOk) {
+      release_mapping_charge();
+      return err;
+    }
     block_flags |= JitAllocatorBlock::kFlagDualMapped;
   }
   else {
@@ -589,7 +626,9 @@ static Error JitAllocator_new_block(JitAllocatorPrivateImpl* impl, JitAllocatorB
       // Only proceed if we can actually allocate large pages.
       if (large_page_size && try_large_page) {
         size_t large_block_size = axl::align_up(block_size, large_page_size);
-        Error err = VirtMem::alloc(&virt_mem.rx, large_block_size, mem_flags | VirtMem::MemoryFlags::kMMapLargePages);
+        Error err = Error::kOutOfMemory;
+        if (reserve_mapping(large_block_size))
+          err = VirtMem::alloc(&virt_mem.rx, large_block_size, mem_flags | VirtMem::MemoryFlags::kMMapLargePages);
 
         if (err == Error::kOk) {
           // Large page(s) allocated.
@@ -598,6 +637,7 @@ static Error JitAllocator_new_block(JitAllocatorPrivateImpl* impl, JitAllocatorB
           block_flags |= JitAllocatorBlock::kFlagLargePages;
         }
         else {
+          release_mapping_charge();
           // Fallback to regular pages if failed to allocate large page(s).
           mem_flags |= VirtMem::MemoryFlags::kMAdviseLargePages;
         }
@@ -606,7 +646,13 @@ static Error JitAllocator_new_block(JitAllocatorPrivateImpl* impl, JitAllocatorB
 
     // Called either if large pages were not requested or large page(s) allocation failed.
     if (allocate_regular_pages) {
-      ASMJIT_PROPAGATE(VirtMem::alloc(&virt_mem.rx, block_size, mem_flags));
+      if (!reserve_mapping(block_size))
+        return make_error(Error::kOutOfMemory);
+      Error err = VirtMem::alloc(&virt_mem.rx, block_size, mem_flags);
+      if (err != Error::kOk) {
+        release_mapping_charge();
+        return err;
+      }
     }
 
     virt_mem.rw = virt_mem.rx;
@@ -614,16 +660,28 @@ static Error JitAllocator_new_block(JitAllocatorPrivateImpl* impl, JitAllocatorB
 
   uint32_t area_size = uint32_t(block_size >> pool->granularity_log2);
   uint32_t bit_word_count = (area_size + kBitWordSizeInBits - 1u) / kBitWordSizeInBits;
-  uint8_t* block_ptr = static_cast<uint8_t*>(::malloc(sizeof(JitAllocatorBlock) + size_t(bit_word_count) * 2u * sizeof(BitWord)));
+  const size_t auxiliary_size = sizeof(JitAllocatorBlock) + size_t(bit_word_count) * 2u * sizeof(BitWord);
+  if (impl->reserve_auxiliary && !impl->reserve_auxiliary(impl->auxiliary_context, auxiliary_size)) {
+    if (axl::test(impl->options, JitAllocatorOptions::kUseDualMapping))
+      (void)VirtMem::release_dual_mapping(virt_mem, block_size);
+    else
+      (void)VirtMem::release(virt_mem.rx, block_size);
+    release_mapping_charge();
+    return make_error(Error::kOutOfMemory);
+  }
+  uint8_t* block_ptr = static_cast<uint8_t*>(::malloc(auxiliary_size));
 
   // Out of memory...
   if (ASMJIT_UNLIKELY(block_ptr == nullptr)) {
+    if (impl->release_auxiliary)
+      impl->release_auxiliary(impl->auxiliary_context, auxiliary_size);
     if (axl::test(impl->options, JitAllocatorOptions::kUseDualMapping)) {
       (void)VirtMem::release_dual_mapping(virt_mem, block_size);
     }
     else {
       (void)VirtMem::release(virt_mem.rx, block_size);
     }
+    release_mapping_charge();
     return make_error(Error::kOutOfMemory);
   }
 
@@ -634,20 +692,23 @@ static Error JitAllocator_new_block(JitAllocatorPrivateImpl* impl, JitAllocatorB
   }
 
   BitWord* bit_words = reinterpret_cast<BitWord*>(block_ptr + sizeof(JitAllocatorBlock));
-  *dst = new(axl::PlacementNew{block_ptr}) JitAllocatorBlock(pool, virt_mem, block_size, block_flags, bit_words, bit_words + bit_word_count, area_size);
+  *dst = new(axl::PlacementNew{block_ptr}) JitAllocatorBlock(pool, virt_mem, block_size, block_flags, bit_words, bit_words + bit_word_count, area_size, auxiliary_size);
   return Error::kOk;
 }
 
 static void JitAllocatorImpl_delete_block(JitAllocatorPrivateImpl* impl, JitAllocatorBlock* block) noexcept {
-  axl::maybe_unused(impl);
-
+  Error err = Error::kOk;
   if (block->has_flag(JitAllocatorBlock::kFlagDualMapped)) {
-    (void)VirtMem::release_dual_mapping(block->_mapping, block->block_size());
+    err = VirtMem::release_dual_mapping(block->_mapping, block->block_size());
   }
   else {
-    (void)VirtMem::release(block->rx_ptr(), block->block_size());
+    err = VirtMem::release(block->rx_ptr(), block->block_size());
   }
+  if (err == Error::kOk && impl->release_mapping)
+    impl->release_mapping(impl->mapping_context, block->block_size());
 
+  if (impl->release_auxiliary)
+    impl->release_auxiliary(impl->auxiliary_context, block->_auxiliary_size);
   ::free(block);
 }
 

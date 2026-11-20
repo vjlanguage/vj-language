@@ -86,6 +86,10 @@ class Arena {
 public:
   ASMJIT_NONCOPYABLE(Arena)
 
+  using AllocateFunction = void* (*)(void*, size_t) noexcept;
+  using ReallocateFunction = void* (*)(void*, void*, size_t, size_t) noexcept;
+  using ReleaseFunction = void (*)(void*, void*) noexcept;
+
   //! Default alignment of allocation requests to use when using Arena.
   static inline constexpr size_t kAlignment = 8u;
 
@@ -184,6 +188,11 @@ public:
   ReusableSlot* _reusable_slots[kReusableSlotCount] {};
   //! Large blocks for allocations that either couldn't use slots or one-shot allocation.
   DynamicBlock* _dynamic_blocks {};
+  //! Optional owner-provided allocator for dynamic blocks.
+  void* _allocator_context {};
+  AllocateFunction _allocate_function {};
+  ReallocateFunction _reallocate_function {};
+  ReleaseFunction _release_function {};
 
   //! \}
 
@@ -212,6 +221,18 @@ public:
   //! This will destroy the `Arena` instance and release all blocks of memory allocated by it. All pointers returned
   //! by `alloc_xxx()` functions will get invalidated.
   ASMJIT_INLINE_NODEBUG ~Arena() noexcept { _reset(true); }
+
+  //! Replaces the allocator used for dynamic blocks. Must be set before the first allocation.
+  ASMJIT_INLINE void set_allocator(void* context, AllocateFunction allocate,
+                                   ReallocateFunction reallocate,
+                                   ReleaseFunction release) noexcept {
+    ASMJIT_ASSERT(_dynamic_blocks == nullptr);
+    ASMJIT_ASSERT(allocate != nullptr && reallocate != nullptr && release != nullptr);
+    _allocator_context = context;
+    _allocate_function = allocate;
+    _reallocate_function = reallocate;
+    _release_function = release;
+  }
 
   ASMJIT_API void _init(size_t min_block_size, Span<uint8_t> static_arena_memory) noexcept;
 

@@ -80,9 +80,9 @@ static ASMJIT_INLINE Section CodeHolder_make_text_section() noexcept {
     0u, axl::min_value<int>());
 }
 
-static ASMJIT_INLINE void CodeHolder_release_section_buffer(Section* section) noexcept {
+static ASMJIT_INLINE void CodeHolder_release_section_buffer(CodeHolder* self, Section* section) noexcept {
   if (axl::bool_and(section->_buffer.data() != nullptr, !section->_buffer.is_external())) {
-    ::free(section->_buffer._data);
+    self->_arena._release_function(self->_arena._allocator_context, section->_buffer._data);
   }
 }
 
@@ -143,7 +143,7 @@ static ASMJIT_INLINE void CodeHolder_reset_sections(CodeHolder* self, ResetPolic
   for (uint32_t i = from_section; i < section_count; i++) {
     Section* section = self->_sections[i];
 
-    CodeHolder_release_section_buffer(section);
+    CodeHolder_release_section_buffer(self, section);
     section->_buffer._data = nullptr;
     section->_buffer._size = 0;
     section->_buffer._capacity = 0;
@@ -208,7 +208,7 @@ CodeHolder::~CodeHolder() noexcept {
     CodeHolder_reset_sections(this, ResetPolicy::kHard);
   }
   else {
-    CodeHolder_release_section_buffer(&_text_section);
+    CodeHolder_release_section_buffer(this, &_text_section);
   }
 }
 
@@ -385,10 +385,12 @@ static Error CodeHolder_reserve_internal(CodeHolder* self, CodeBuffer* cb, size_
   uint8_t* new_data;
 
   if (old_data && !cb->is_external()) {
-    new_data = static_cast<uint8_t*>(::realloc(old_data, n));
+    new_data = static_cast<uint8_t*>(self->_arena._reallocate_function(
+      self->_arena._allocator_context, old_data, cb->_capacity, n));
   }
   else {
-    new_data = static_cast<uint8_t*>(::malloc(n));
+    new_data = static_cast<uint8_t*>(self->_arena._allocate_function(
+      self->_arena._allocator_context, n));
   }
 
   if (ASMJIT_UNLIKELY(!new_data)) {
