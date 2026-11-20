@@ -363,6 +363,17 @@ cache only among builds with the same complete target and configuration identity
 Record the target identity in each acquisition plan and evidence report before
 building or measuring.
 
+All tests, including GA acceptance and future tests, are atomic modules. Run
+each module in its own process with fresh mutable state, environment, temporary
+and output paths, and module-owned evidence. Tests may share immutable inputs;
+they must not read or write another module's mutable state, artifacts, caches,
+or evidence. Lease unavoidable fixed host resources so concurrent modules cannot
+interfere, and never let one module's failure suppress another module's result.
+One passing module proves only its own acceptance and contributes only its own
+GA point. Run performance measurements on native ARM64. On Intel hosts, limit
+validation to basic correctness checks inside Docker; do not collect or compare
+performance results there.
+
 ## Build and experiment storage discipline
 
 Use the guarded build entrypoint and stable target/configuration-specific Zig
