@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+selected_lane="${VJBLOG_GA_LANE:-}"
+case "$selected_lane" in source|program) ;; *) echo "VJBLOG_GA_LANE must select source or program" >&2; exit 2 ;; esac
+
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
 artifact_root="${VJ_ARTIFACT_ROOT:-$(cd "$repo_root" && scripts/lib/artifacts/resolve_root.sh)}"
 candidate_vj="${VJ_CANDIDATE_BIN:-$artifact_root/bin/vj}"
@@ -23,8 +26,12 @@ run_lane() {
     cat "$work_root/$lane.log"
 }
 
-run_lane source "$fixture"
-VJ_ENV=test VJBLOG_ROOT="$work_root/program" "$candidate_vj" build "$fixture" --emit program -o "$program"
-run_lane program "$program"
+if [[ "$selected_lane" == source ]]; then
+    run_lane source "$fixture"
+fi
+if [[ "$selected_lane" == program ]]; then
+    VJ_ENV=test VJBLOG_ROOT="$work_root/program-build" "$candidate_vj" build "$fixture" --emit program -o "$program"
+    run_lane program "$program"
+fi
 
-printf '%s\n' 'VJBlog schema lifecycle: source/program bootstrap, idempotence, transaction recovery and reconnect PASS'
+printf '%s\n' "VJBlog schema lifecycle ($selected_lane): bootstrap, idempotence, transaction recovery and reconnect PASS"

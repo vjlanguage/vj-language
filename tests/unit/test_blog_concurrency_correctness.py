@@ -40,9 +40,21 @@ class ConcurrencyAdmissionTests(unittest.TestCase):
         self.reference = {'root': str(self.root), 'inventory': {'path': 'inventory', 'sha256': 'fixture'},
                           'contract': {'path': 'contract', 'sha256': 'fixture'}}
 
-    def test_full_gate_requires_stress_before_reading_other_cohorts(self):
-        with self.assertRaisesRegex(ValueError, 'required Blog concurrency'):
-            full.check(self.owner)
+    def test_full_gate_requires_stress_before_replaying_paired_modules(self):
+        prior = {'schema': 'vj-current-correctness-gate/v3',
+            'status': 'passed-vj-complete-prerequisite', 'fullReplacementGate': False,
+            'nodeComparisons': 'not run', 'producerSha256': 'current', 'targetTriple': 'native',
+            'evidenceManifestSha256': 'pinned-manifest', 'checks': {}}
+        self.owner.producer_sha256 = 'current'
+        self.owner.target = 'native'
+        self.owner.binary = self.root / 'vj'
+        self.owner.cohort = lambda name: SimpleNamespace(root=self.root, read=lambda name: prior)
+        authenticated = SimpleNamespace(source_root=None, manifest_sha256='pinned-manifest')
+        with patch.object(full.prerequisite_checks, 'authenticate_prerequisite', return_value=authenticated), \
+             patch.object(full, 'bind_prerequisite_inputs'), patch.object(full.http_replay, 'check') as http:
+            with self.assertRaisesRegex(ValueError, 'required Blog concurrency'):
+                full.check(self.owner)
+            http.assert_not_called()
 
     def test_full_gate_cannot_reuse_prerequisite_from_old_verifiers(self):
         prior = {'schema': 'vj-current-correctness-gate/v3',
@@ -88,10 +100,23 @@ class ConcurrencyAdmissionTests(unittest.TestCase):
         item = {'root': str(self.root), 'inventory': 'shared'}
         reference = {'profilePayloads': {name: item for name in checker.PROFILES},
                      'contract': self.reference['contract']}
-        with self.assertRaisesRegex(ValueError, 'roots overlap'):
+        with self.assertRaisesRegex(ValueError, 'roots must be independent'):
             checker.authenticate_profile_payloads(self.owner, reference, self.root)
         reference['profilePayloads'].pop('post-edit')
         with self.assertRaisesRegex(ValueError, 'population differs'):
+            checker.authenticate_profile_payloads(self.owner, reference, self.root)
+
+    def test_profiles_cannot_share_one_separately_sealed_payload(self):
+        shared = self.root.parent / 'shared'
+        shared.mkdir()
+        payload = shared / 'result.json'
+        payload.write_text('acquired')
+        inventory = {'result.json': {'sha256': digest(payload), 'bytes': payload.stat().st_size}}
+        self.owner.reference = lambda key: inventory
+        item = {'root': str(shared), 'inventory': 'shared-inventory'}
+        reference = {'profilePayloads': {name: dict(item) for name in checker.PROFILES},
+                     'contract': self.reference['contract']}
+        with self.assertRaisesRegex(ValueError, 'roots must be independent'):
             checker.authenticate_profile_payloads(self.owner, reference, self.root)
 
     def test_retired_source_control_binding_is_rejected(self):

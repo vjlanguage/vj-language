@@ -35,6 +35,7 @@ queues are historical and do not define current work.
 - [Documentation index](docs/README.md)
 - [Design records and scope notes](docs/design/README.md)
 - [Current source-state reference](docs/design/vj-current-state-2026-10-02.md)
+- [macOS ARM64 candidate installation](docs/guides/macos-candidate-install.md)
 - [Documentation audit](docs/completed/vj-documentation-reconciliation-audit-2026-10-02.md)
 
 ## Repository development

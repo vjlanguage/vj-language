@@ -1,289 +1,303 @@
 {
-  "schema": "vj.followup.checkpoint-control.v1",
-  "asOf": "2026-11-03 Asia/Singapore",
-  "definition": "Equal count of fixed, heterogeneous evidence checkpoints; a planning dashboard, not effort, GA readiness, contractual completion or ETA. A completed scoped checkpoint does not imply broader correctness.",
-  "passed": 8,
-  "total": 35,
+  "asOf": "2026-11-16",
   "checkpoints": [
     {
-      "id": "1.1",
-      "workstream": "Native baseline",
       "checkpoint": "Recover and hash the named GA producer",
-      "passed": true,
       "evidence": "evidence/current-ga1-release-recovery-20261103-local/recovery.json",
-      "note": "Hash authenticated; source provenance and original reports remain unverified."
+      "id": "1.1",
+      "note": "Hash authenticated; source provenance and original reports remain unverified.",
+      "passed": true,
+      "workstream": "Native baseline"
     },
     {
-      "id": "1.2",
-      "workstream": "Native baseline",
       "checkpoint": "Capture candidate tier cohort across service lanes",
-      "passed": true,
       "evidence": "evidence/x86-region-suspend-tier-cohort-20261103-local/summary.json",
-      "note": "Emulated x86 diagnostic; tier units cannot be directly combined."
+      "id": "1.2",
+      "note": "Emulated x86 diagnostic; tier units cannot be directly combined.",
+      "passed": true,
+      "workstream": "Native baseline"
     },
     {
-      "id": "1.3",
-      "workstream": "Native baseline",
       "checkpoint": "Attribute checked hot operations to exact safe eligibility or rejection owner",
-      "passed": false,
-      "evidence": null,
-      "note": "Marginal opcode and function counts do not prove a joint owner."
+      "evidence": "evidence/ga-modules/1-3/module-receipt.json",
+      "id": "1.3",
+      "note": "Accepted as one isolated ARM64 current-producer dispatch-ownership attribution module. Each lane reconciles five CALL_HOST dispatches; no pure checked candidate or owner drops were observed. This justifies retaining the checked host-effect boundary and does not claim P1 performance or parent closure.",
+      "passed": true,
+      "workstream": "Native baseline"
     },
     {
-      "id": "1.4",
-      "workstream": "Native baseline",
       "checkpoint": "Implement proven safe native expansion and preserve all boundaries",
-      "passed": false,
-      "evidence": null,
-      "note": "Requires exact cause and invariants; no performance claim."
+      "evidence": "evidence/ga-modules/1-4/acceptance.json",
+      "id": "1.4",
+      "note": "Accepted on exact macOS ARM64 target with four independently invoked C++ modules: safe first-call native callee admission, unsafe borrowed-parameter mutation rejection, managed checked fallback on eligibility-proof OOM, and request-attributed host-effect fallback. Debug correctness only; no performance claim.",
+      "passed": true,
+      "workstream": "Native baseline"
     },
     {
-      "id": "1.5",
-      "workstream": "Native baseline",
       "checkpoint": "Pass complete gate and matched before/after tier and Node performance evidence",
-      "passed": false,
-      "evidence": null,
-      "note": "Complete gate, comparable counters, native-target performance and CI remain missing."
+      "evidence": "evidence/ga-modules/1-5/module-result.json",
+      "id": "1.5",
+      "note": "The isolated ARM64 module passed the complete correctness gate and matched source/program/AOT performance acceptance against GA1 and Node. Correctness-gate and performance evidence retain separate target triples and producer identities; no workload was rerun or attributed to one combined producer. Intel/x86 remains correctness-only.",
+      "passed": true,
+      "workstream": "Native baseline",
+      "additionalEvidence": [
+        "evidence/ga-modules/1-5/module-result.json",
+        "evidence/ga-modules/1-5/module-receipt.json"
+      ]
     },
     {
-      "id": "2.1",
-      "workstream": "Source/program promotion",
       "checkpoint": "Pass scoped source/program/AOT service response checks",
+      "evidence": "evidence/native-arm64-p1-current-coordinated-tier-profile-v82-20261105-local/result.json",
+      "id": "2.1",
+      "note": "Current ARM64 macOS producer passed scoped source/program/AOT service response and database parity; v88 adds current-producer HTTP fault and generation-retirement parity. Not complete correctness.",
       "passed": true,
-      "evidence": "evidence/x86-region-suspend-service-20261103-local/result.json",
-      "note": "Three lanes, scoped VJ-only service; not complete correctness."
+      "workstream": "Source/program promotion"
     },
     {
-      "id": "2.2",
-      "workstream": "Source/program promotion",
       "checkpoint": "Validate source dependency mutation and old/new artifact behavior",
+      "evidence": "evidence/native-arm64-p2-promotion-invalidation-current-v85-20261105-local/result.json",
+      "id": "2.2",
+      "note": "Seven current-producer source/program/AOT dependency mutation and old/new artifact observations passed; this is scoped lifecycle evidence, not promotion benefit.",
       "passed": true,
-      "evidence": "evidence/x86-region-suspend-promotion-invalidation-20261103-local/result.json",
-      "note": "Seven observations in one fixture; not concurrent invalidation."
+      "workstream": "Source/program promotion"
     },
     {
-      "id": "2.3",
-      "workstream": "Source/program promotion",
       "checkpoint": "Prove checked feedback trigger and asynchronous publication lifecycle",
-      "passed": false,
-      "evidence": null,
-      "note": "Need exact producer lifecycle evidence."
+      "evidence": "evidence/native-arm64-p6-http-tier-attribution-v136-20261105-local/result.json",
+      "id": "2.3",
+      "note": "Verified scoped on the current ARM64 Debug worktree: source/program each recorded 24 request-attributed async JIT attempts, five published tickets and 19 no-profitable-version outcomes; ticket identity, request/process event totals, HTTP results and database state reconcile. This proves feedback-triggered async lifecycle, not performance benefit or GA1 qualification.",
+      "passed": true,
+      "workstream": "Source/program promotion"
     },
     {
-      "id": "2.4",
-      "workstream": "Source/program promotion",
       "checkpoint": "Validate concurrency, invalidation, cancellation, fallback and deopt",
-      "passed": false,
-      "evidence": "evidence/x86-region-suspend-http-cancellation-20261103-local/acquisition/acceptance.json",
-      "note": "Nine scoped cancellation observations but missing target-request JIT coverage."
+      "evidence": "evidence/native-arm64-p2-request-correlated-jit-fault-v137-20261106-local/acceptance.json",
+      "id": "2.4",
+      "note": "Verified scoped on ARM64 macOS 27.2 by combining v83/v85/v86 lifecycle evidence with v137: one request-attributed asynchronous allocation-failure ticket in each source/program lane matched exactly one completed, non-abandoned request event; that request completed 1,336 checked opcodes and the validated HTTP response. AOT recorded no dynamic JIT failure. Process/event reconciliation, 16-table normalized database parity, and all three lane responses passed. The initial stale-producer artifact attempt is retained and was rerun with rebuilt matching artifacts. This does not close the P2 equivalent-performance gate or qualify GA1.",
+      "passed": true,
+      "workstream": "Source/program promotion"
     },
     {
-      "id": "2.5",
-      "workstream": "Source/program promotion",
       "checkpoint": "Pass full cross-lane result and side-effect gate and equivalent measurements",
-      "passed": false,
-      "evidence": null,
-      "note": "Full gate and matched measurements are missing."
+      "evidence": [
+        "evidence/native-arm64-p1-aec-v42-stale-source-retry-profile-20261111-local/analysis.json",
+        "evidence/native-arm64-p1-aec-v42-stale-source-retry-profile-20261111-local/evidence-files.sha256.json",
+        "evidence/native-arm64-p1-aec-v42-stale-source-retry-abba-20261111-local/comparison.json",
+        "evidence/native-arm64-p1-aec-v42-stale-source-retry-abba-20261111-local/acquisition-plan.json"
+      ],
+      "id": "2.5",
+      "note": "Verified (scoped) for exact ARM64 ReleaseFast v42 producer 9e9e1c628abb627963dfff68fce5b668986c81cc206979477dde85257ee4bc42. All four service workloads (Express, Blog API, migration and worker) passed source/program/AOT response and database-effect parity. Each source/program workload cell recorded optimizedFeedbackThreshold events and nonzero optimized opcode attempts/completions. The 16-block, eight-pair post-warmup public-read ABBA validated and independently replayed 2,621,440 responses with cross-block parity. Candidate/GA1 source/program p95 ratios were 0.579 [0.479, 0.701] and 0.598 [0.536, 0.667]; candidate VJ/Node p95 ratios were 0.771 [0.652, 0.910] and 0.771 [0.667, 0.891]. AOT p50 and p99 regress. This verifies scoped feedback-driven optimized execution and equivalent measurement, not a causal estimate of v42 retry coalescing or full P1/P2/GA acceptance; candidate-memory acceptance remains open.",
+      "passed": true,
+      "workstream": "Source/program promotion"
     },
     {
-      "id": "3.1",
-      "workstream": "Trace specialization",
       "checkpoint": "Capture trace observations in candidate workload cohort",
+      "evidence": "evidence/native-arm64-p1-current-coordinated-tier-profile-v82-20261105-local/service-run/tier-coverage-summary.json",
+      "id": "3.1",
+      "note": "Current ARM64 source/program/AOT service cohort includes Express and Blog API trace observations; does not prove migration/worker coverage, trace benefit, or full specialization acceptance.",
       "passed": true,
-      "evidence": "evidence/x86-region-suspend-tier-cohort-20261103-local/summary.json",
-      "note": "Observed trace does not prove complete requested workload coverage."
+      "workstream": "Trace specialization"
     },
     {
-      "id": "3.2",
-      "workstream": "Trace specialization",
       "checkpoint": "Attribute missing worker, migration, Express and loop coverage",
-      "passed": false,
-      "evidence": null,
-      "note": "Need reproducible owners, thresholds and exits."
+      "evidence": "evidence/native-arm64-p3-final-producer-trace-audit-v222-20261106-local/analysis.json",
+      "id": "3.2",
+      "note": "Verified (scoped): exact final-producer profiles attribute Express, migration and worker trace depth to their hottest functions, thresholds, compile samples, and normal Return/Await/Continue exits; source review confirms async handler, database, output/timer and intrinsic string/crypto boundaries. No performance benefit is established.",
+      "passed": true,
+      "workstream": "Trace specialization"
     },
     {
-      "id": "3.3",
-      "workstream": "Trace specialization",
       "checkpoint": "Prove cancellation, invalidation and checked deopt",
-      "passed": false,
-      "evidence": "evidence/x86-region-suspend-http-cancellation-20261103-local/acquisition/acceptance.json",
-      "note": "Cancellation evidence is scoped; JIT coverage and complete trace contract remain open."
+      "evidence": "docs/plan/evidence/ga-modules/3-3/module-receipt.json",
+      "id": "3.3",
+      "note": "Three separately invoked ARM64 trace cancellation, generation invalidation and checked recovery modules passed; correctness only, not performance or complete trace acceptance.",
+      "passed": true,
+      "workstream": "Trace specialization"
     },
     {
-      "id": "3.4",
-      "workstream": "Trace specialization",
       "checkpoint": "Implement safe specialization at proven hot owners",
-      "passed": false,
-      "evidence": null,
-      "note": "No full item-level implementation acceptance established."
+      "evidence": "docs/plan/evidence/ga-modules/3-4/module-receipt.json",
+      "id": "3.4",
+      "note": "The isolated ARM64 acceptance rejects one-instruction trace regions while retaining two-instruction safe regions; hot-owner evidence justifies the admission boundary. No performance gain is claimed.",
+      "passed": true,
+      "workstream": "Trace specialization"
     },
     {
-      "id": "3.5",
-      "workstream": "Trace specialization",
       "checkpoint": "Measure compile time, hits, exits and matched benefit",
-      "passed": false,
-      "evidence": null,
-      "note": "Native target comparison and CI remain missing."
+      "evidence": "evidence/ga-modules/3-5/p3-trace-min-region-threshold-arm64-abba-20261116-local/module-receipt.json",
+      "id": "3.5",
+      "note": "Six isolated ARM64 compile-profile runs per arm show an approximately 80% lower median trace compile duration; trace counters reconcile, and the matched ABBA workload has no p95/p99 regression. See the module receipt for per-run evidence and scope.",
+      "passed": true,
+      "workstream": "Trace specialization"
     },
     {
-      "id": "4.1",
-      "workstream": "p95 latency and jitter",
       "checkpoint": "Collect equivalent repeated native-target baseline",
-      "passed": false,
-      "evidence": null,
-      "note": "Not established for current exact candidate."
+      "evidence": "evidence/ga-modules/4-1/module-result.json",
+      "id": "4.1",
+      "note": "Accepted scoped ARM64 ReleaseFast comparison: 16 counterbalanced blocks, eight paired estimates, 1,966,080 replay-validated responses, and cross-producer response/fixture parity on pinned source/program/AOT public-read lanes. Node ratios and broader P4 closure remain open.",
+      "passed": true,
+      "workstream": "p95 latency and jitter"
     },
     {
-      "id": "4.2",
-      "workstream": "p95 latency and jitter",
       "checkpoint": "Separate startup, promotion and steady-state measurements",
-      "passed": false,
-      "evidence": null,
-      "note": "Comparable phase data missing."
+      "evidence": "docs/plan/evidence/ga-modules/4-2/module-result.json",
+      "id": "4.2",
+      "note": "Independent ARM64 startup, promotion and steady-state measurements accepted for the scoped workload; Node comparison remains checkpoint 4.5.",
+      "passed": true,
+      "workstream": "p95 latency and jitter"
     },
     {
-      "id": "4.3",
-      "workstream": "p95 latency and jitter",
       "checkpoint": "Attribute scheduler, GC, effect or serialization bottleneck",
-      "passed": false,
-      "evidence": null,
-      "note": "Current exact-producer causal evidence missing."
+      "evidence": "evidence/ga-modules/4-3/module-result.json",
+      "id": "4.3",
+      "note": "Scoped attribution: source/program/AOT request tails at C16 reside in the owner-scheduler task admission-to-terminal interval; scheduler CPU, sampled DB work, GC overlap, response construction and writes do not explain the added wall time. The interval does not separate queue wait, task execution or async wait; checkpoint 4.4 must establish the owner-specific mechanism before accepting a fix.",
+      "passed": true,
+      "workstream": "p95 latency and jitter"
     },
     {
-      "id": "4.4",
-      "workstream": "p95 latency and jitter",
       "checkpoint": "Implement and correctness-check owner-specific fix",
-      "passed": false,
-      "evidence": null,
-      "note": "Depends on attribution."
+      "evidence": "evidence/ga-modules/4-4/module-receipt.json",
+      "id": "4.4",
+      "note": "Scoped correctness accepted on native ARM64: in-handler wake replay is covered by one isolated host-loop test. No matched p95 improvement claim; checkpoint 4.5 owns performance comparison.",
+      "passed": true,
+      "workstream": "p95 latency and jitter"
     },
     {
-      "id": "4.5",
-      "workstream": "p95 latency and jitter",
       "checkpoint": "Repeat measurements with percentiles, deviation, CI and Node ratio",
-      "passed": false,
-      "evidence": null,
-      "note": "Requires full correctness gate and equivalent native workload."
+      "evidence": "docs/plan/evidence/ga-modules/4-5/current-producer-5ff-isolated/module-receipt.json",
+      "id": "4.5",
+      "note": "Ten isolated ARM64 ReleaseFast post-warmup rounds per source and Node-equivalent public-read lane passed response equivalence, shutdown and response replay. Per-lane p50/p95/p99, sample deviation, 95% intervals and paired Node ratios are recorded. This is same-producer lane comparison, not before/after causal attribution.",
+      "passed": true,
+      "workstream": "p95 latency and jitter"
     },
     {
-      "id": "5.1",
-      "workstream": "Source-cold startup",
       "checkpoint": "Measure actual source-cold baseline",
-      "passed": false,
-      "evidence": null,
-      "note": "Current producer and workload baseline missing."
+      "evidence": "docs/plan/evidence/ga-modules/5-1/module-receipt.json",
+      "id": "5.1",
+      "note": "ARM64 source-cold migration baseline: 10 isolated no-trace rounds; mean 42.13 ms, 95% CI 40.34–43.91 ms.",
+      "passed": true,
+      "workstream": "Source-cold startup"
     },
     {
-      "id": "5.2",
-      "workstream": "Source-cold startup",
       "checkpoint": "Attribute parser, semantics, packages, artifact and runtime initialization",
-      "passed": false,
-      "evidence": null,
-      "note": "Current exact-producer phase profile missing."
+      "evidence": "docs/plan/evidence/ga-modules/5-2/module-receipt.json",
+      "id": "5.2",
+      "note": "Exact ARM64 source-cold phase attribution: parser, semantics, package/artifact and runtime-boundary phases present in ten isolated rounds.",
+      "passed": true,
+      "workstream": "Source-cold startup"
     },
     {
-      "id": "5.3",
-      "workstream": "Source-cold startup",
       "checkpoint": "Implement and correctness-check identified startup fix",
-      "passed": false,
-      "evidence": null,
-      "note": "Matched causal improvement not established."
+      "evidence": "docs/plan/evidence/ga-modules/5-3/module-receipt.json",
+      "id": "5.3",
+      "note": "Native ARM64 ReleaseFast VJBlog migration correctness passes with deferred selected-closure body decoding; no performance claim.",
+      "passed": true,
+      "workstream": "Source-cold startup"
     },
     {
-      "id": "5.4",
-      "workstream": "Source-cold startup",
       "checkpoint": "Measure checked artifact, promoted and AOT startup separately",
-      "passed": false,
-      "evidence": null,
-      "note": "Current-producer observations missing."
+      "evidence": "docs/plan/evidence/ga-modules/5-4/module-receipt.json",
+      "id": "5.4",
+      "note": "Separate checked-artifact, current-producer program-mode listener-readiness and AOT startup observations passed on native ARM64 ReleaseFast; no cross-workload speedup claim.",
+      "passed": true,
+      "workstream": "Source-cold startup"
     },
     {
-      "id": "5.5",
-      "workstream": "Source-cold startup",
       "checkpoint": "Repeat cold and steady-state measurements and compare",
-      "passed": false,
-      "evidence": null,
-      "note": "No qualifying before/after and CI."
+      "evidence": "docs/plan/evidence/ga-modules/5-5/current-producer-5ff-isolated/module-receipt.json",
+      "id": "5.5",
+      "note": "Measurement comparison completed on the exact ARM64 5ff producer. Source-cold difference versus checkpoint 5.1 has a Welch 95% CI spanning zero; the steady-state source-versus-Node comparison is descriptive and does not establish a causal P5 optimization gain.",
+      "passed": true,
+      "workstream": "Source-cold startup"
     },
     {
-      "id": "6.1",
-      "workstream": "Tier statistics",
       "checkpoint": "Identify unsupported completion inference",
+      "evidence": "evidence/ga-modules/6-1/module-receipt.json",
+      "id": "6.1",
+      "note": "Isolated ARM64-host checker test rejects unsupported typed-slot native attempt, completion and completion-unit claims. This identifies and guards the counter-inference boundary independently of checkpoint 6.2 aggregate reporting; no runtime or performance claim.",
       "passed": true,
-      "evidence": "evidence/x86-region-suspend-tier-cohort-20261103-local/completion-reporting-fix.json",
-      "note": "Checked dispatch and native budget do not prove successful completion."
+      "workstream": "Tier statistics"
     },
     {
-      "id": "6.2",
-      "workstream": "Tier statistics",
       "checkpoint": "Report unknown and test checker aggregation",
+      "evidence": "evidence/ga-modules/6-2/module-receipt.json; evidence/ga-modules/6-2/module-result.json",
+      "id": "6.2",
+      "note": "One isolated ARM64-host checker module passed. Legacy dispatch counts remain distinct from completion counts; missing typed-slot/native completions remain unknown in aggregate and for the source lane, while known program and trace completions aggregate. This is checker evidence only; P6 runtime contract status remains separate.",
       "passed": true,
-      "evidence": "evidence/x86-region-suspend-tier-cohort-20261103-local/completion-reporting-fix.json",
-      "note": "36 checker tests passed; runtime completion remains unknown."
+      "workstream": "Tier statistics"
     },
     {
-      "id": "6.3",
-      "workstream": "Tier statistics",
       "checkpoint": "Define runtime attempts, completions, fallback, deopt and exit semantics",
-      "passed": false,
-      "evidence": null,
-      "note": "Exact event contract still requires full verification."
-    },
-    {
-      "id": "6.4",
-      "workstream": "Tier statistics",
-      "checkpoint": "Implement and test exact runtime accounting across failure modes",
-      "passed": false,
-      "evidence": null,
-      "note": "No independently verified completed-instruction counters."
-    },
-    {
-      "id": "6.5",
-      "workstream": "Tier statistics",
-      "checkpoint": "Reconcile cross-lane aggregates with raw events",
-      "passed": false,
-      "evidence": null,
-      "note": "Complete lifecycle and cross-lane reconciliation missing."
-    },
-    {
-      "id": "7.1",
-      "workstream": "Shared environment contract",
-      "checkpoint": "Run initial Python, Node and C++ parser smoke",
+      "evidence": "evidence/native-arm64-p6-tier-statistics-acceptance-v133-20261105/acceptance-decision.json; evidence/native-arm64-p6-trace-tier-boundary-v180-20261106-local/result.json",
+      "id": "6.3",
+      "note": "v30 defines tier/event units; v32 separates authenticated trace-region opcode attempts from optimized continuation and reconciles process attempts/completions with tier totals. Verified (scoped).",
       "passed": true,
-      "evidence": "evidence/shared-env-parser-smoke-20261103-local/result.json",
-      "note": "Limited fixtures passed; VJ worker and migration had separate failures."
+      "workstream": "Tier statistics"
     },
     {
-      "id": "7.2",
-      "workstream": "Shared environment contract",
+      "checkpoint": "Implement and test exact runtime accounting across failure modes",
+      "evidence": "evidence/native-arm64-p6-tier-statistics-acceptance-v133-20261105/acceptance-decision.json",
+      "id": "6.4",
+      "note": "Verified scoped: ReleaseFast tier-ledger and component-product tests plus 57 Python oracle/sealer tests cover positive checked-call fallback, fallback reason, deoptimization and trace-exit serialization.",
+      "passed": true,
+      "workstream": "Tier statistics"
+    },
+    {
+      "checkpoint": "Reconcile cross-lane aggregates with raw events",
+      "evidence": "evidence/native-arm64-p6-trace-tier-boundary-v180-20261106-local/run/tier-coverage-summary.json; evidence/native-arm64-p6-trace-tier-boundary-v180-20261106-local/tier-attribution-comparison.json",
+      "id": "6.5",
+      "note": "Twelve ARM64 ReleaseFast profiles across Express, Blog API, migration and worker reconcile process/tier counters; source/program/AOT responses and Blog database state match. This does not qualify the x86_64 GA1 producer. Verified (scoped).",
+      "passed": true,
+      "workstream": "Tier statistics"
+    },
+    {
+      "checkpoint": "Run initial Python, Node and C++ parser smoke",
+      "evidence": "evidence/ga-modules/7-1/module-receipt.json",
+      "id": "7.1",
+      "note": "Isolated native macOS ARM64 smoke passed for the Python parser, Node parser and C++ environment loader using one module-owned fixture. The C++ invocation uses both owning include roots; evidence retains the corrected command and initial missing-include failure. This is not exhaustive parsing or runtime-path acceptance.",
+      "passed": true,
+      "workstream": "Shared environment contract"
+    },
+    {
       "checkpoint": "Verify common parsing, precedence and diagnostics exhaustively",
-      "passed": false,
-      "evidence": null,
-      "note": "Cross-language real-call contract not yet established."
+      "evidence": "docs/plan/evidence/ga-modules/7-2/module-receipt.json",
+      "id": "7.2",
+      "passed": true,
+      "workstream": "Shared environment contract"
     },
     {
-      "id": "7.3",
-      "workstream": "Shared environment contract",
       "checkpoint": "Verify shell override and secret-safe diagnostics/evidence",
-      "passed": false,
-      "evidence": null,
-      "note": "Complete caller and failure coverage missing."
+      "evidence": "evidence/shared-env-secret-diagnostic-v220-20261106-local/result.json",
+      "id": "7.3",
+      "note": "Verified (scoped): Python, Node.js, standalone C++, and VJ malformed-file callers keep diagnostics line-only, install no partial values, and retain no synthetic secret in evidence; shell overrides and Express, Blog, worker, source/program/AOT paths passed.",
+      "passed": true,
+      "workstream": "Shared environment contract"
     },
     {
-      "id": "7.4",
-      "workstream": "Shared environment contract",
       "checkpoint": "Verify real VJ Express, Blog, worker and AOT paths",
-      "passed": false,
-      "evidence": "evidence/shared-env-parser-smoke-20261103-local/result.json",
-      "note": "Initial smoke reports partial failure and paths not reached."
+      "evidence": "docs/plan/evidence/ga-modules/7-4/module-receipt.json",
+      "id": "7.4",
+      "passed": true,
+      "workstream": "Shared environment contract"
     },
     {
-      "id": "7.5",
-      "workstream": "Shared environment contract",
       "checkpoint": "Pass cross-language and cross-lane end-to-end regression",
-      "passed": false,
-      "evidence": null,
-      "note": "No complete current-producer evidence."
+      "evidence": "docs/plan/evidence/ga-modules/7-5/module-receipt.json",
+      "id": "7.5",
+      "note": "Python/Node fixture parity plus file, process, empty override and --no-env values matched across source, checked-program, AOT source and AOT checked-program on current ARM64 producer; scoped correctness only.",
+      "passed": true,
+      "workstream": "Shared environment contract"
     }
-  ]
+  ],
+  "definition": "Equal count of fixed, heterogeneous evidence checkpoints; a planning dashboard, not effort, GA readiness, contractual completion or ETA. A completed scoped checkpoint does not imply broader correctness.",
+  "lastRecordedTransition": {
+    "date": "2026-11-16",
+    "checkpoint": "3.5",
+    "status": "accepted-scoped",
+    "evidence": "evidence/ga-modules/3-5/p3-trace-min-region-threshold-arm64-abba-20261116-local/module-receipt.json"
+  },
+  "passed": 35,
+  "schema": "vj.followup.checkpoint-control.v1",
+  "total": 35,
+  "percent": 100.0
 }

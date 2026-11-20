@@ -64,16 +64,23 @@ def main() -> None:
     parser.add_argument("--stage", type=Path, required=True)
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--node", type=Path, required=True)
+    parser.add_argument("--profile", choices=PROFILES, required=True)
+    parser.add_argument("--package-root", type=Path, default=ROOT / "vjblog")
     args = parser.parse_args()
     stage = args.stage.resolve()
     stage.mkdir(parents=True, exist_ok=True)
     os.environ["VJ_BINARY"] = str(args.binary.resolve())
-    seed = (ROOT / "vjblog/data/vjblog.db").resolve()
+    package_root = args.package_root.resolve(strict=True)
+    if not (package_root / "api.vj").is_file() or not (package_root / "vj.json").is_file():
+        raise RuntimeError("Blog package inputs are missing")
+    seed = (package_root / "data/vjblog.db").resolve()
     if not seed.is_file() or seed.is_symlink():
         raise RuntimeError("canonical Blog seed is unavailable")
-    for profile in PROFILES:
+    for profile in (args.profile,):
         output = stage / profile / "results.json"
         parent = stage / "products" / profile
+        if output.exists() or parent.exists() or (stage / "fixtures" / (profile + "-seed.db")).exists():
+            raise RuntimeError("profile acquisition already exists")
         env = os.environ.copy()
         env.update({
             "PATH": str(args.node.resolve().parent) + ":/usr/sbin:/usr/bin:/bin",
@@ -87,11 +94,12 @@ def main() -> None:
             "BENCHMARK_CONCURRENCIES": "1,16",
             "BENCHMARK_PROMOTION_PRELOAD_MS": "0",
             "BENCHMARK_FIXTURE_MANIFEST": str(fixture(stage, profile, seed, args.node.resolve())),
+            "BENCHMARK_BLOG_PACKAGE_ROOT": str(package_root),
             "VJ_ENV": "development",
         })
         collector = ROOT / "scripts/benchmarks/run_vjblog_api_baseline.mjs"
         subprocess.run([str(args.node.resolve()), str(collector)], cwd=ROOT, env=env, check=True, timeout=1800)
-    print(json.dumps({"stage": str(stage), "profiles": list(PROFILES), "performance": "not acquired"}))
+    print(json.dumps({"stage": str(stage), "profile": args.profile, "performance": "not acquired"}))
 
 
 if __name__ == "__main__":

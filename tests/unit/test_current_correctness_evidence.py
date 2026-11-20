@@ -4,8 +4,10 @@ from __future__ import annotations
 import hashlib
 import gzip
 import io
+import importlib.util
 import json
 import platform
+import shutil
 import subprocess
 from pathlib import Path
 import sys
@@ -29,6 +31,136 @@ TARGET = ARCH + ("-linux.5.10...6.19-gnu.2.31" if SYSTEM == "linux" else "-macos
 
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+class VerifierOwnershipTests(unittest.TestCase):
+    def test_verifier_identity_resolves_repository_qualified_imports(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            product = root / "scripts/checks/product"
+            product.mkdir(parents=True)
+            owner = product / "owner.py"
+            helper = product / "nested/helper.py"
+            helper.parent.mkdir()
+            owner.write_text("from scripts.checks.product.nested import helper\n")
+            helper.write_text("value = 1\n")
+            self.assertEqual(evidence.verifier_input_paths(owner, repository_root=root), {owner, helper})
+
+    def test_verifier_identity_follows_local_imports_without_sibling_checkers(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            product = root / "scripts/checks/product"
+            product.mkdir(parents=True)
+            (product / "owner.py").write_text("from helper_a import run\n", encoding="utf-8")
+            (product / "helper_a.py").write_text("from helper_b import value\n", encoding="utf-8")
+            (product / "helper_b.py").write_text("value = 1\n", encoding="utf-8")
+            library = root / "scripts/lib/dynamic_helper.py"
+            library.parent.mkdir(parents=True)
+            library.write_text("value = 5\n", encoding="utf-8")
+            owner = product / "owner.py"
+            owner.write_text(
+                "from helper_a import run\n"
+                "import importlib.util\n"
+                "from pathlib import Path\n"
+                "spec = importlib.util.spec_from_file_location('dynamic_helper', "
+                "Path(__file__).resolve().parents[3] / 'scripts/lib/dynamic_helper.py')\n",
+                encoding="utf-8",
+            )
+            unrelated = product / "unrelated_checker.py"
+            unrelated.write_text("value = 2\n", encoding="utf-8")
+
+            paths = evidence.verifier_input_paths(owner, repository_root=root)
+
+            self.assertEqual(paths, {owner, product / "helper_a.py", product / "helper_b.py", library})
+            identities = evidence.verifier_input_identities(owner, repository_root=root)
+            unrelated.write_text("value = 3\n", encoding="utf-8")
+            self.assertEqual(identities,
+                             evidence.verifier_input_identities(owner, repository_root=root))
+            (product / "helper_b.py").write_text("value = 4\n", encoding="utf-8")
+            self.assertNotEqual(identities,
+                                evidence.verifier_input_identities(owner, repository_root=root))
+
+    def test_prerequisite_verifier_does_not_inherit_cross_runtime_acquisition_owner(self) -> None:
+        owner = ROOT / "scripts/checks/product/check_vj_complete_correctness_gate.py"
+        paths = evidence.verifier_input_paths(owner)
+        self.assertIn(ROOT / "scripts/checks/product/host_effect_failure_oracle.py", paths)
+        self.assertNotIn(ROOT / "scripts/checks/product/check_vj_full_replacement_correctness_gate.py", paths)
+        self.assertNotIn(ROOT / "scripts/checks/product/correctness_admission.py", paths)
+
+    def test_full_replacement_verifier_uses_contract_owners_not_acquisition_entrypoints(self) -> None:
+        owner = ROOT / "scripts/checks/product/check_vj_full_replacement_correctness_gate.py"
+        paths = evidence.verifier_input_paths(owner)
+        names = {path.name for path in paths}
+        self.assertIn("vjblog_route_catalog.py", names)
+        self.assertIn("vjblog_worker_result_contract.py", names)
+        self.assertNotIn("check_vjblog_application_equivalence.py", names)
+        self.assertNotIn("check_vjblog_worker_equivalence.py", names)
+        self.assertNotIn("correctness_admission.py", names)
+
+
+class AssemblyToolSnapshotTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        spec = importlib.util.spec_from_file_location(
+            "arm64_prerequisite_assembly", ROOT / "scripts/maintenance/assemble_current_arm64_vj_prerequisite.py")
+        self.assembly = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.assembly)
+        self.snapshots = self.root / "retained"
+        self.snapshots.mkdir()
+        self.tool = ROOT / "scripts/checks/product/correctness_evidence.py"
+
+    def make_cohort(self, name, data):
+        root = self.root / name
+        root.mkdir()
+        source = self.root / (name + "-tool.py")
+        source.write_bytes(data)
+        expected = digest(source)
+        (root / "inputs.json").write_text(json.dumps({str(self.tool): expected}))
+        return root, expected, {"path": str(source), "sha256": expected}
+
+    def test_cohorts_preserve_different_tool_versions_from_snapshot_index(self) -> None:
+        first, first_hash, first_ref = self.make_cohort("first", b"# old acquisition helper\n")
+        second, second_hash, second_ref = self.make_cohort("second", b"# new acquisition helper\n")
+        index = {first_hash: first_ref, second_hash: second_ref}
+        for root, expected in ((first, first_hash), (second, second_hash)):
+            snapshots = self.assembly.tool_snapshots({}, root, self.snapshots,
+                                                      retained_tool_snapshots=index)
+            self.assertEqual(snapshots[str(self.tool)]["snapshot"]["sha256"], expected)
+            self.assertEqual(digest(Path(snapshots[str(self.tool)]["snapshot"]["path"])), expected)
+        self.assertEqual(self.assembly.historical_tool_identity_conflicts([first, second], {}), {})
+
+    def test_program_identity_conflicts_remain_rejected(self) -> None:
+        first, _, _ = self.make_cohort("first", b"# first helper\n")
+        second, _, _ = self.make_cohort("second", b"# second helper\n")
+        application = str(self.root / "app.vj")
+        for root, expected in ((first, "a" * 64), (second, "b" * 64)):
+            path = root / "inputs.json"
+            identities = json.loads(path.read_text())
+            identities[application] = expected
+            path.write_text(json.dumps(identities))
+        self.assertEqual(set(self.assembly.historical_tool_identity_conflicts([first, second], {})),
+                         {application})
+
+    def test_owner_command_tools_join_payload_tools_without_broad_extras(self) -> None:
+        root = self.root / "cohort"
+        root.mkdir()
+        snapshot = self.root / "owner-tool.py"
+        snapshot.write_text("# retained command-only helper\n")
+        expected = digest(snapshot)
+        retained = self.assembly.tool_snapshots({str(self.tool): expected}, None, self.snapshots,
+            retained_tool_snapshots={expected: {"path": str(snapshot), "sha256": expected}})
+        self.assertEqual(set(retained), {str(self.tool)})
+
+    def test_historical_tool_requires_matching_retained_bytes(self) -> None:
+        root, expected, reference = self.make_cohort("cohort", b"# original helper\n")
+        with self.assertRaisesRegex(ValueError, "snapshot is missing"):
+            self.assembly.tool_snapshots({}, root, self.snapshots)
+        Path(reference["path"]).write_text("# changed retained bytes\n")
+        with self.assertRaisesRegex(ValueError, "snapshot differs"):
+            self.assembly.tool_snapshots({}, root, self.snapshots,
+                                          retained_tool_snapshots={expected: reference})
 
 
 class EvidenceTests(unittest.TestCase):
@@ -77,11 +209,17 @@ class EvidenceTests(unittest.TestCase):
             "childReaped": True, "processGroupExited": True,
             "interrupted": None, "retirementError": None,
         })
+        self.owned = self.root / "owned"
+        (self.owned / "process").mkdir(parents=True)
+        for name in ("inputs-before.json", "inputs-after.json", "source-before.json", "source-after.json"):
+            self.write(self.owned / name, self.inventory())
+        self.write(self.owned / "process/exit.json", json.loads((self.cohort / "exit.json").read_text()))
         self.binding_path = self.root / "binding.json"
         self.binding = {
             "schema": "vj.correctness-acquisition/v3", "producerSha256": digest(self.binary),
             "targetTriple": TARGET, "sourceInventory": self.ref(self.sources),
-            "inputsBefore": self.ref(self.sources), "inputsAfter": self.ref(self.sources),
+            "inputsBefore": self.ref(self.owned / "source-before.json"),
+            "inputsAfter": self.ref(self.owned / "source-after.json"),
             "evidenceRoot": str(self.cohort), "command": [str(self.binary), "run", str(self.source)],
             "exitCode": 0, "mode": "acquired", "acquisitionInputSnapshots": {},
             "files": {str(p.relative_to(self.cohort)): digest(p) for p in self.cohort.iterdir()},
@@ -98,6 +236,8 @@ class EvidenceTests(unittest.TestCase):
         self.save()
         self.addCleanup(patch.stopall)
         patch.object(evidence, "program_inputs", side_effect=lambda binary: self.inventory()).start()
+        patch.object(evidence, "acquisition_command_inputs",
+                     side_effect=lambda binary, command: self.inventory()).start()
 
     def test_sdk_input_tree_keeps_explicit_links_but_rejects_extra_members(self):
         sdk = self.root / 'sdk'
@@ -144,12 +284,25 @@ class EvidenceTests(unittest.TestCase):
         return {"path": str(path), "sha256": digest(path)}
 
     def save(self) -> None:
+        self.write(self.owned / "process/command.json", {"command": self.binding["command"]})
+        self.write(self.owned / "payload-inventory.json", self.binding["files"])
+        owned = {"schema": "vj.acquisition-owner-receipt/v1", "status": "passed",
+                 "producerSha256": digest(self.binary), "payloadRoot": str(self.cohort),
+                 "inputsBefore": self.ref(self.owned / "inputs-before.json"),
+                 "inputsAfter": self.ref(self.owned / "inputs-after.json"),
+                 "sourceBefore": self.ref(self.owned / "source-before.json"),
+                 "sourceAfter": self.ref(self.owned / "source-after.json"),
+                 "command": self.ref(self.owned / "process/command.json"),
+                 "retirement": self.ref(self.owned / "process/exit.json"),
+                 "payloadInventory": self.ref(self.owned / "payload-inventory.json")}
+        self.write(self.owned / "receipt.json", owned)
+        self.binding["ownerReceipt"] = self.ref(self.owned / "receipt.json")
         self.write(self.binding_path, self.binding)
         self.manifest["cohorts"]["service"] = self.ref(self.binding_path)
         self.write(self.manifest_path, self.manifest)
 
-    def authenticate(self) -> evidence.EvidenceSet:
-        return evidence.EvidenceSet(self.manifest_path, self.binary, TARGET)
+    def authenticate(self, *, verifier_owner: Path | None = None) -> evidence.EvidenceSet:
+        return evidence.EvidenceSet(self.manifest_path, self.binary, TARGET, verifier_owner=verifier_owner)
 
     def test_current_payload_is_authenticated_without_running_evidence_commands(self) -> None:
         self.binding["command"] = ["/must/not/be/executed"]
@@ -347,11 +500,163 @@ class EvidenceTests(unittest.TestCase):
         snapshot.write_text('# changed acquisition input\n')
         with self.assertRaises(ValueError):self.authenticate().cohort('service')
 
+    def test_owner_command_tool_uses_pinned_historical_bytes(self) -> None:
+        tool = ROOT / "scripts/checks/product/correctness_evidence.py"
+        snapshot = self.root / "historical-owner.py"
+        snapshot.write_text("# exact historical command helper\n")
+        inputs = {**self.inventory(), str(tool): digest(snapshot)}
+        for name in ("inputs-before.json", "inputs-after.json"):
+            self.write(self.owned / name, inputs)
+        self.binding["ownerInputSnapshots"] = {
+            str(tool): {"snapshot": self.ref(snapshot), "symlinkTarget": None}}
+        self.save()
+        with patch.object(evidence, "acquisition_command_inputs", return_value={
+                **self.inventory(), str(tool): digest(tool)}):
+            current = self.authenticate()
+            current.cohort("service")
+            current.verify_unchanged()
+            snapshot.write_text("# altered retained helper\n")
+            with self.assertRaisesRegex(ValueError, "dependency changed"):
+                current.verify_unchanged()
+
+    def test_unused_broad_owner_tools_do_not_require_live_bytes_or_snapshots(self) -> None:
+        unused = ROOT / "scripts/checks/product/check_vj_host_effect_failure_equivalence.py"
+        inputs = {**self.inventory(), str(unused): "a" * 64}
+        for name in ("inputs-before.json", "inputs-after.json"):
+            self.write(self.owned / name, inputs)
+        self.save()
+        current = self.authenticate()
+        current.cohort("service")
+        current.verify_unchanged()
+
+    def test_payload_and_owner_pin_distinct_versions_of_the_same_tool(self) -> None:
+        tool = ROOT / "scripts/checks/product/correctness_evidence.py"
+        payload_tool = self.root / "payload-helper.py"
+        owner_tool = self.root / "owner-helper.py"
+        payload_tool.write_text("# helper used by original runtime acquisition\n")
+        owner_tool.write_text("# helper used by immutable module assembly\n")
+        self.write(self.cohort / "inputs.json", {str(tool): digest(payload_tool)})
+        self.binding["files"]["inputs.json"] = digest(self.cohort / "inputs.json")
+        self.binding["acquisitionInputSnapshots"] = {
+            str(tool): {"snapshot": self.ref(payload_tool), "symlinkTarget": None}}
+        self.binding["ownerInputSnapshots"] = {
+            str(tool): {"snapshot": self.ref(owner_tool), "symlinkTarget": None}}
+        for name in ("inputs-before.json", "inputs-after.json"):
+            self.write(self.owned / name, {**self.inventory(), str(tool): digest(owner_tool)})
+        self.save()
+        with patch.object(evidence, "acquisition_command_inputs", return_value={
+                **self.inventory(), str(tool): digest(tool)}):
+            current = self.authenticate()
+            current.cohort("service")
+            current.verify_unchanged()
+            self.assertEqual(current.dependencies[payload_tool], digest(payload_tool))
+            self.assertEqual(current.dependencies[owner_tool], digest(owner_tool))
+        self.binding["ownerInputSnapshots"] = self.binding["acquisitionInputSnapshots"]
+        self.save()
+        with patch.object(evidence, "acquisition_command_inputs", return_value={
+                **self.inventory(), str(tool): digest(tool)}):
+            with self.assertRaisesRegex(ValueError, "snapshot differs"):
+                self.authenticate().cohort("service")
+
+    def test_command_tool_without_matching_historical_snapshot_is_rejected(self) -> None:
+        tool = ROOT / "scripts/checks/product/correctness_evidence.py"
+        inputs = {**self.inventory(), str(tool): "a" * 64}
+        for name in ("inputs-before.json", "inputs-after.json"):
+            self.write(self.owned / name, inputs)
+        self.save()
+        with patch.object(evidence, "acquisition_command_inputs", return_value={
+                **self.inventory(), str(tool): digest(tool)}):
+            with self.assertRaisesRegex(ValueError, "historical acquisition tool snapshot differs"):
+                self.authenticate().cohort("service")
+
+    def test_new_command_tool_must_exist_in_original_owner_inventory(self) -> None:
+        tool = ROOT / "scripts/checks/product/correctness_evidence.py"
+        with patch.object(evidence, "acquisition_command_inputs", return_value={
+                **self.inventory(), str(tool): digest(tool)}):
+            with self.assertRaisesRegex(ValueError, "command tool identity is missing"):
+                self.authenticate().cohort("service")
+
+    def test_snapshot_index_is_pinned_through_publication(self) -> None:
+        index = self.root / "snapshots.json"
+        self.write(index, {})
+        self.manifest["acquisitionToolSnapshots"] = self.ref(index)
+        self.save()
+        current = self.authenticate()
+        current.cohort("service")
+        index.write_text('{"changed": {}}')
+        with self.assertRaisesRegex(ValueError, "dependency changed"):
+            current.verify_unchanged()
+
     def test_wrong_producer_is_rejected(self) -> None:
         self.manifest["producer"]["sha256"] = "0" * 64
         self.save()
         with self.assertRaisesRegex(ValueError, "producer"):
             self.authenticate()
+
+    def use_release_archive(self) -> None:
+        self.receipt.unlink()
+        (self.prefix / "VERSION").write_text("v1.0.0-rc.1\n")
+        bundle = "vj-v1.0.0-rc.1-" + self.identity["buildConfiguration"]["target"]
+        archive = self.root / (bundle + ".tar.gz")
+        with tarfile.open(archive, "w:gz") as package:
+            package.add(self.prefix, arcname=bundle)
+        producer = self.manifest["producer"]
+        del producer["buildReceipt"]
+        producer["releaseArchive"] = self.ref(archive)
+        self.save()
+
+    def test_release_archive_binds_installed_payload_and_later_membership(self) -> None:
+        self.use_release_archive()
+        current = self.authenticate()
+        current.verify_unchanged()
+        (self.prefix / "stdlib/extra.vj").write_text("unexpected file")
+        with self.assertRaisesRegex(ValueError, "member set changed"):
+            current.verify_unchanged()
+
+    def test_release_archive_rejects_changed_installed_file(self) -> None:
+        self.use_release_archive()
+        (self.prefix / "stdlib/stdlib.vjp").write_text("different installed package")
+        with self.assertRaisesRegex(ValueError, "installed release member bytes differ"):
+            self.authenticate()
+
+    def test_release_archive_rejects_wrong_archive_digest(self) -> None:
+        self.use_release_archive()
+        self.manifest["producer"]["releaseArchive"]["sha256"] = "0" * 64
+        self.save()
+        with self.assertRaisesRegex(ValueError, "release archive digest differs"):
+            self.authenticate()
+
+    def test_release_archive_rejects_alternate_producer(self) -> None:
+        alternate = self.prefix / "bin/other"
+        shutil.copy2(self.binary, alternate)
+        self.use_release_archive()
+        self.binary = alternate
+        self.manifest["producer"]["binary"] = str(alternate)
+        self.save()
+        with self.assertRaisesRegex(ValueError, "producer must be the archived bin/vj"):
+            self.authenticate()
+
+    def test_release_archive_verifies_the_selected_frozen_source_root(self) -> None:
+        from check_vj_service_correctness import program_inputs
+
+        self.use_release_archive()
+        frozen = self.root / "frozen-source"
+        names = ("vj.json", "vjblog/vj.json", "benchmarks/http/vjExpressBenchmarkServer.vj",
+                 "vjblog/api.vj", "vjblog/migrate.vj", "vjblog/worker.vj")
+        for name in names:
+            path = frozen / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("frozen source")
+        self.manifest["sourceRoot"] = str(frozen)
+        self.write(self.sources, program_inputs(self.binary, source_root=frozen))
+        self.manifest["sourceInventory"] = self.ref(self.sources)
+        self.save()
+        with patch.object(evidence, "program_inputs", wraps=program_inputs):
+            current = self.authenticate()
+            current.verify_unchanged()
+            (frozen / "vjblog/api.vj").write_text("changed source")
+            with self.assertRaisesRegex(ValueError, "current source inventory changed"):
+                current.verify_unchanged()
 
     def test_receipt_configuration_drift_is_rejected(self) -> None:
         receipt = json.loads(self.receipt.read_text())
@@ -360,6 +665,33 @@ class EvidenceTests(unittest.TestCase):
         self.manifest["producer"]["buildReceipt"] = self.ref(self.receipt)
         self.save()
         with self.assertRaisesRegex(ValueError, "identity"):
+            self.authenticate()
+
+    def test_relocated_producer_requires_and_tracks_original_build(self) -> None:
+        original = self.prefix
+        relocated = self.root / "relocated"
+        shutil.copytree(original, relocated)
+        self.binary = relocated / "bin/vj"
+        self.write(self.sources, self.inventory())
+        self.manifest["sourceInventory"] = self.ref(self.sources)
+        self.manifest["producer"] = {
+            "binary": str(self.binary), "sha256": digest(self.binary), "identity": self.identity,
+            "buildReceipt": self.ref(relocated / "CPP-BUILD.json"),
+            "buildOrigin": {"root": str(original), "buildReceipt": self.ref(self.receipt)},
+        }
+        self.save()
+        current = self.authenticate()
+        current.verify_unchanged()
+        contract = content_contract("component-runtime", SYSTEM + "-" + ARCH, "release")
+        source = original / next(row["source"] for row in contract["files"] if row["role"] != "executable")
+        source.write_text("changed original")
+        with self.assertRaisesRegex(ValueError, "dependency changed"):
+            current.verify_unchanged()
+        with self.assertRaisesRegex(ValueError, "contents differ"):
+            self.authenticate()
+        del self.manifest["producer"]["buildOrigin"]
+        self.save()
+        with self.assertRaisesRegex(ValueError, "original build origin"):
             self.authenticate()
 
     def test_current_source_drift_is_rejected(self) -> None:
@@ -378,6 +710,45 @@ class EvidenceTests(unittest.TestCase):
                     self.authenticate().cohort("service")
                 self.binding[key] = original
         self.save()
+
+    def test_synthetic_assembly_command_is_rejected(self) -> None:
+        self.binding["command"] = ["current-producer-vj-only", "service"]
+        self.save()
+        with self.assertRaisesRegex(ValueError, "synthetic assembly command"):
+            self.authenticate().cohort("service")
+
+    def test_acquisition_owner_receipt_is_required_and_pinned(self) -> None:
+        del self.binding["ownerReceipt"]
+        self.write(self.binding_path, self.binding)
+        self.manifest["cohorts"]["service"] = self.ref(self.binding_path)
+        self.write(self.manifest_path, self.manifest)
+        with self.assertRaisesRegex(ValueError, "acquisition-owned receipt is required"):
+            self.authenticate().cohort("service")
+        self.save()
+        (self.owned / "process/exit.json").write_text('{}')
+        with self.assertRaisesRegex(ValueError, "pinned evidence bytes changed"):
+            self.authenticate().cohort("service")
+
+    def test_incomplete_computation_exit_requires_explicit_witness(self) -> None:
+        self.write(self.cohort / "acceptance.json", {"status": "incomplete-jit-coverage"})
+        self.binding["files"]["acceptance.json"] = digest(self.cohort / "acceptance.json")
+        self.binding["exitCode"] = 1
+        self.save()
+        retirement = json.loads((self.owned / "process/exit.json").read_text())
+        retirement.update(exit=1, expectedExit=1)
+        self.write(self.owned / "process/exit.json", retirement)
+        owned = json.loads((self.owned / "receipt.json").read_text())
+        owned.update(status="completed-expected-nonzero", retirement=self.ref(self.owned / "process/exit.json"))
+        self.write(self.owned / "receipt.json", owned)
+        self.binding["ownerReceipt"] = self.ref(self.owned / "receipt.json")
+        self.write(self.binding_path, self.binding)
+        self.manifest["cohorts"] = {"computation": self.ref(self.binding_path)}
+        self.write(self.manifest_path, self.manifest)
+        current = self.authenticate()
+        self.assertEqual(current.cohort("computation").read("acceptance.json")["status"],
+                         "incomplete-jit-coverage")
+        with self.assertRaises((ValueError, KeyError)):
+            prerequisite.check_cancellation(current)
 
     def test_payload_tamper_and_undeclared_file_are_rejected(self) -> None:
         current = self.authenticate()
@@ -496,7 +867,7 @@ class EvidenceTests(unittest.TestCase):
         gate = self.root / 'current-prerequisite.json'
         def checks(owner):
             return {'unitFixture': owner.cohort('service').read('acceptance.json')}
-        owner = self.authenticate()
+        owner = self.authenticate(verifier_owner=Path(prerequisite.__file__))
         owner.publish(gate, {'status':'passed-vj-complete-prerequisite', 'fullReplacementGate':False,
                              'nodeComparisons':'not run', 'performance':'unknown', 'checks':checks(owner)})
         with patch.dict(os.environ, {'VJ_ALLOW_CANDIDATE_CORRECTNESS':'1'}), patch.object(admission,'_candidate_lease',None), patch.object(prerequisite,'check_all',side_effect=checks):
@@ -556,8 +927,12 @@ class PayloadFixture:
     def __init__(self, values: dict[str, object]) -> None:
         self.values = values
         self.files = dict.fromkeys(values)
+        self.root = Path("/synthetic-evidence")
 
     def read(self, name: str) -> object:
+        return self.values[name]
+
+    def bytes(self, name: str) -> bytes:
         return self.values[name]
 
 
@@ -615,15 +990,15 @@ class SemanticTests(unittest.TestCase):
     def test_current_service_mode_requires_all_raw_validated_responses(self, archive_reference) -> None:
         # This synthetic domain fixture isolates response coverage. Real archive
         # ownership and corruption are checked by EvidenceTests.
-        for diagnostic, express_count in ((False, 8), (True, 40)):
+        for diagnostic, express_count, blog_count in ((False, 8, 101), (True, 40, 133)):
             with self.subTest(diagnostic=diagnostic):
                 values = {"acceptance.json": {
                     "status": "passed-scoped", "inputStability": "verified", "diagnosticTiers": diagnostic,
                     "lanes": {lane: {"status": "passed", "expressValidatedResponses": express_count,
-                                     "blogValidatedResponses": 98} for lane in ("source", "program", "aot")},
+                                     "blogValidatedResponses": blog_count} for lane in ("source", "program", "aot")},
                 }}
                 for lane in ("source", "program", "aot"):
-                    for work, count in (("express", express_count), ("blog/api", 98)):
+                    for work, count in (("express", express_count), ("blog/api", blog_count)):
                         values[f"{lane}/{work}/readiness-0000.json"] = {"validated": True}
                         for n in range(count - 1):
                             values[f"{lane}/{work}/request-{n:04d}.json"] = {"validated": True}
@@ -631,11 +1006,11 @@ class SemanticTests(unittest.TestCase):
                 owner = unittest.mock.Mock()
                 owner.cohort.return_value = payload
                 self.assertEqual(prerequisite.check_service(owner)["expressResponsesPerLane"], express_count)
-                self.assertEqual(prerequisite.check_service(owner)["blogResponsesPerLane"], 98)
-                values["acceptance.json"]["lanes"]["source"]["blogValidatedResponses"] = 94
+                self.assertEqual(prerequisite.check_service(owner)["blogResponsesPerLane"], blog_count)
+                values["acceptance.json"]["lanes"]["source"]["blogValidatedResponses"] = blog_count - 8
                 with self.assertRaisesRegex(ValueError, "response population"):
                     prerequisite.check_service(owner)
-                values["acceptance.json"]["lanes"]["source"]["blogValidatedResponses"] = 98
+                values["acceptance.json"]["lanes"]["source"]["blogValidatedResponses"] = blog_count
                 values["source/express/request-0000.json"] = {"validated": False}
                 with self.assertRaisesRegex(ValueError, "raw service"):
                     prerequisite.check_service(owner)
@@ -644,6 +1019,64 @@ class SemanticTests(unittest.TestCase):
                 owner.cohort.return_value = PayloadFixture(readiness_only)
                 with self.assertRaisesRegex(ValueError, "raw service"):
                     prerequisite.check_service(owner)
+
+    @patch.object(evidence, "core_archive_reference")
+    @patch.object(prerequisite, "inspect_lane_trace")
+    def test_independent_blog_cancellation_cohorts_are_required(self, inspect_trace, archive_reference) -> None:
+        payloads = {}
+        for lane in ("source", "program", "aot"):
+            prefix = lane + "/blog-cancellation/api/"
+            events = {
+                "admitted": {"metric": "cpp.http.request.admitted", "value": 7, "observed_unix_us": 10},
+                "parked": {"metric": "cpp.database.operation.parked", "value": 9, "observed_unix_us": 11},
+                "aborted": {"metric": "cpp.http.request.aborted", "value": 7, "observed_unix_us": 21},
+                "cancelled": {"metric": "cpp.database.operation.cancelled", "value": 9, "observed_unix_us": 22},
+            }
+            values = {
+                "acceptance.json": {
+                    "status": "passed-scoped", "inputStability": "verified",
+                    "workloads": ["blog-cancellation"],
+                    "lanes": {lane: {"status": "passed", "blogCancellationValidatedResponses": 4}},
+                },
+                prefix + "cancellation.json": {
+                    "status": "passed", "resetAttempted": True,
+                    "resetStartedUnixUs": 20, "resetCompletedUnixUs": 23,
+                    "independentRequest": {"label": "request-0001", "validated": True,
+                                           "beforeLockRelease": True},
+                    **events,
+                },
+                prefix + "trace.jsonl": b"\n".join(json.dumps(row).encode() for row in events.values()),
+                prefix + "readiness-0000.json": {"validated": True},
+                prefix + "exit.json": {"exit": 0, "expectedExit": 0, "childReaped": True,
+                                       "processGroupExited": True, "forced": False, "retirementError": None},
+            }
+            for index in range(4):
+                values[prefix + f"request-{index:04d}.json"] = {
+                    "label": f"request-{index:04d}", "validated": True,
+                }
+            payloads["blog-cancellation-" + lane] = PayloadFixture(values)
+        owner = unittest.mock.Mock()
+        owner.cohort.side_effect = payloads.__getitem__
+        accepted = prerequisite.check_blog_cancellation(owner)
+        self.assertEqual(set(accepted), {"source", "program", "aot"})
+        self.assertEqual(inspect_trace.call_count, 3)
+        values = payloads["blog-cancellation-source"].values
+        probe = values["source/blog-cancellation/api/cancellation.json"]
+        probe["resetAttempted"] = False
+        with self.assertRaisesRegex(ValueError, "reset probe"):
+            prerequisite.check_blog_cancellation(owner)
+        probe["resetAttempted"] = True
+        probe["cancelled"]["value"] = 10
+        with self.assertRaisesRegex(ValueError, "witness differs"):
+            prerequisite.check_blog_cancellation(owner)
+        probe["cancelled"]["value"] = 9
+        values["source/blog-cancellation/api/request-0001.json"]["validated"] = False
+        with self.assertRaisesRegex(ValueError, "response population"):
+            prerequisite.check_blog_cancellation(owner)
+        values["source/blog-cancellation/api/request-0001.json"]["validated"] = True
+        del payloads["blog-cancellation-program"]
+        with self.assertRaises(KeyError):
+            prerequisite.check_blog_cancellation(owner)
 
     def test_empty_blog_coverage_and_invalid_raw_cases_are_rejected(self) -> None:
         values = {
@@ -695,6 +1128,8 @@ class SemanticTests(unittest.TestCase):
         values = {"acceptance.json": {"status": "incomplete-jit-coverage",
                   "nodeComparisons": "not run", "observations": rows},
                   "identities.json": {"/fixture": "a" * 64}, "artifacts.json": {"/fixture": "a" * 64}}
+        fixture = ROOT / "tests/integration/http/computeCancellation.vj"
+        values["identities.json"][str(fixture)] = digest(fixture)
         for row in rows:
             values[f"{row['lane']}/{row['scenario']}/observation.json"] = row
         payload = PayloadFixture(values)

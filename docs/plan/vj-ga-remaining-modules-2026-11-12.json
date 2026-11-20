@@ -1,0 +1,15 @@
+{
+  "schema": "vj.ga.remaining-modules.v1",
+  "asOf": "2026-11-16",
+  "sourceLedger": "vj-followup-granular-checkpoints-20261103.json",
+  "definition": "Each open follow-up checkpoint uses its canonical checkpoint:<id> module ID from the master ledger, owns a distinct evidence root, and contributes one shared score point when independently accepted. This catalog is an isolation view of the checkpoint family, not a second score.",
+  "targetPolicy": {
+    "performance": "Native ARM64 only",
+    "intelHost": "Basic correctness checks inside Docker only; no performance measurement",
+    "x86": "Correctness only; no x86 performance credit"
+  },
+  "passedAtCatalogCreation": 21,
+  "totalAtCatalogCreation": 35,
+  "modules": [],
+  "masterProgressLedger": "vj-ga-module-progress-2026-11-12.json"
+}

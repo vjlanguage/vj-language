@@ -1,0 +1,7 @@
+{
+  "schema": "vj.vjblog.application-contract/v1",
+  "sourceCommit": "6f79383684d9beb5ce64958e8bbc6f55d2b4533c",
+  "sourceFile": "vjblog/src/api/postMutationRoutes.vj",
+  "sourceSha256": "306ca5b06c2110af59fa694dba017c33344c785dca58613ee7f93bdf00b91f56",
+  "postAuthorId": 1
+}

@@ -10,9 +10,9 @@ ROOT = Path(__file__).resolve().parents[3]
 ADMISSION = ROOT / "docs/plan/metrics/active-correctness-admission.json"
 
 
-def require_current_admission(gate: Path) -> None:
+def require_current_admission(gate: Path, *, admission: Path | None = None) -> None:
     try:
-        record = json.loads(ADMISSION.read_text())
+        record = json.loads((admission or ADMISSION).read_text())
     except (OSError, ValueError) as error:
         raise ValueError("Current correctness admission is unavailable") from error
     if record.get("schema") != 1 or record.get("state") != "admitted":
@@ -25,8 +25,10 @@ def require_current_admission(gate: Path) -> None:
 class _CandidateLease:
     """One authenticated current gate, bounded to this checker process."""
 
-    def __init__(self, path: Path, expected: str) -> None:
-        self.path, self.sha256 = path, expected
+    def __init__(self, path: Path, expected: str, owner=None, receipt: Path | None = None,
+                 snapshots: Path | None = None, snapshots_sha256: str | None = None) -> None:
+        self.path, self.sha256, self.owner, self.receipt = path, expected, owner, receipt
+        self.snapshots, self.snapshots_sha256 = snapshots, snapshots_sha256
 
 
 _candidate_lease: _CandidateLease | None = None
@@ -55,7 +57,9 @@ def require_candidate_correctness(gate: Path) -> None:
         raise ValueError("Current VJ prerequisite has no authenticated acquisition lease")
 
 
-def qualify_gate(path: Path, binary: Path, *, candidate_mode: bool = False) -> dict:
+def qualify_gate(path: Path, binary: Path, *, candidate_mode: bool = False,
+                 lease_receipt: Path | None = None, lease_snapshots: Path | None = None,
+                 admission: Path | None = None) -> dict:
     """Replay current predicates before permitting correctness acquisition."""
     global _candidate_lease
     _candidate_lease = None
@@ -63,7 +67,7 @@ def qualify_gate(path: Path, binary: Path, *, candidate_mode: bool = False) -> d
     from check_vj_complete_correctness_gate import authenticate_prerequisite
 
     if not candidate_mode:
-        require_current_admission(path)
+        require_current_admission(path, admission=admission)
     elif os.environ.get("VJ_ALLOW_CANDIDATE_CORRECTNESS") != "1":
         raise ValueError("Explicit correctness-only candidate mode is required")
     path = path.resolve(strict=True)
@@ -72,20 +76,37 @@ def qualify_gate(path: Path, binary: Path, *, candidate_mode: bool = False) -> d
     if gate.get("status") == "passed-vj-complete-prerequisite":
         require(candidate_mode, "VJ prerequisite permits correctness acquisition only")
         _candidate_lease = None
-        owner = authenticate_prerequisite(path, binary, gate["targetTriple"])
-        owner.verify_unchanged()
+        if lease_receipt is not None:
+            from prerequisite_lease import verify
+            from correctness_evidence import verifier_input_identities
+            prerequisite_owner = ROOT / "scripts/checks/product/check_vj_complete_correctness_gate.py"
+            require(gate.get("verifierInputs") == verifier_input_identities(prerequisite_owner),
+                    "current prerequisite verifier changed")
+            lease_receipt = lease_receipt.resolve(strict=True)
+            lease_snapshots = lease_snapshots.resolve(strict=True) if lease_snapshots is not None else None
+            snapshots = _read_gate(lease_snapshots) if lease_snapshots is not None else None
+            lease = verify(lease_receipt, binary, path, snapshots=snapshots)
+            require(lease.get("targetTriple") == gate["targetTriple"], "prerequisite lease target differs")
+            owner = None
+        else:
+            owner = authenticate_prerequisite(path, binary, gate["targetTriple"])
+            owner.verify_unchanged()
         require(digest(path) == expected, "VJ prerequisite changed during admission")
-        _candidate_lease = _CandidateLease(path, expected)
+        _candidate_lease = _CandidateLease(path, expected, owner, lease_receipt, lease_snapshots,
+                                           digest(lease_snapshots) if lease_snapshots else None)
         return gate
-    require_current_admission(path)
-    active = _read_gate(ADMISSION)
+    require_current_admission(path, admission=admission)
+    active = _read_gate(admission or ADMISSION)
     require(active.get("producerSha256") == digest(binary),
             "admitted producer does not match VJ binary")
     require(gate.get("schema") == "vj-current-correctness-gate/v3" and
             gate.get("status") == "passed-full-replacement-correctness" and
             gate.get("fullReplacementGate") is True,
             "Current complete correctness gate is required; historical formats are retired")
-    owner = EvidenceSet(Path(gate["evidenceManifest"]), binary, gate["targetTriple"])
+    owner = EvidenceSet(
+        Path(gate["evidenceManifest"]), binary, gate["targetTriple"],
+        verifier_owner=ROOT / "scripts/checks/product/check_vj_full_replacement_correctness_gate.py",
+    )
     from check_vj_full_replacement_correctness_gate import check
     require(gate.get("evidenceManifestSha256") == owner.manifest_sha256 and
             gate.get("producerSha256") == owner.producer_sha256 and
@@ -93,5 +114,25 @@ def qualify_gate(path: Path, binary: Path, *, candidate_mode: bool = False) -> d
             gate.get("checks") == check(owner), "Current correctness predicates changed")
     owner.verify_unchanged()
     require(digest(path) == expected, "Current correctness gate changed during admission")
-    require_current_admission(path)
+    require_current_admission(path, admission=admission)
     return gate
+
+
+def finish_candidate_correctness(gate: Path, binary: Path) -> None:
+    """Recheck pinned evidence before admitting one candidate result."""
+    require_candidate_correctness(gate)
+    if _candidate_lease is None:
+        return
+    if _candidate_lease.receipt is not None:
+        from prerequisite_lease import verify
+        from correctness_evidence import verifier_input_identities
+        prerequisite_owner = ROOT / "scripts/checks/product/check_vj_complete_correctness_gate.py"
+        if _read_gate(gate).get("verifierInputs") != verifier_input_identities(prerequisite_owner):
+            raise ValueError("current prerequisite verifier changed")
+        snapshots_path = _candidate_lease.snapshots
+        if snapshots_path is not None and hashlib.sha256(snapshots_path.read_bytes()).hexdigest() != _candidate_lease.snapshots_sha256:
+            raise ValueError("prerequisite tool snapshot index changed")
+        snapshots = _read_gate(snapshots_path) if snapshots_path is not None else None
+        verify(_candidate_lease.receipt, binary, gate, snapshots=snapshots)
+    else:
+        _candidate_lease.owner.verify_unchanged()

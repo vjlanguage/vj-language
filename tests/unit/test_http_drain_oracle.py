@@ -73,7 +73,9 @@ class DrainOracleTests(unittest.TestCase):
     def test_unqualified_gate_never_launches_or_creates_evidence(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary);gate=root/'gate.json';gate.write_text('{}');out=root/'output'
-            with patch.object(sys,'argv',['checker',str(root/'binary'),'--gate',str(gate),'--seed',str(root/'seed'),'--evidence',str(out)]),patch.object(drain,'Flow') as flow,patch.object(drain,'Process') as process:
+            argv = ['checker', str(root/'binary'), '--gate', str(gate), '--seed', str(root/'seed'),
+                    '--evidence', str(out), '--lane', 'source', '--case', 'clientCancel']
+            with patch.object(sys, 'argv', argv), patch.object(drain, 'Flow') as flow, patch.object(drain, 'Process') as process:
                 with self.assertRaises(ValueError):drain.main()
                 flow.assert_not_called();process.assert_not_called()
             self.assertFalse(out.exists())

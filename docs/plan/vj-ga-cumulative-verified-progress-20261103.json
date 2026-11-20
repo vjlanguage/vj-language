@@ -1,0 +1,2225 @@
+{
+  "asOf": "2026-11-11",
+  "canonicalProgressRule": "Overall GA module progress comes only from docs/plan/vj-ga-module-progress-2026-11-12.json. This file's cumulative.passed / cumulative.total is the release-gate family subtotal, not the overall module denominator.",
+  "catalog": {
+    "denominator": 25,
+    "id": "provisional-ga-release-gate-inventory-v1",
+    "note": "Active gate catalog for GitHub Release. Historical candidate results retain their original scope."
+  },
+  "cumulative": {
+    "passed": 25,
+    "passedGateIds": [
+      "C01",
+      "C02",
+      "C03",
+      "C04",
+      "C05",
+      "C06",
+      "C07",
+      "C08",
+      "C09",
+      "D01",
+      "D02",
+      "L01",
+      "L02",
+      "L03",
+      "P01",
+      "P02",
+      "R01",
+      "R02",
+      "R04",
+      "R05",
+      "X01",
+      "X02",
+      "X03",
+      "X04",
+      "X05"
+    ],
+    "percent": 100.0,
+    "total": 25
+  },
+  "cumulativeGateEvidence": {
+    "X05": {
+      "candidateQualification": "does not qualify the frozen 4b64 candidate; that candidate remains X05 unresolved and release not ready",
+      "criterion": "Blog concurrency correctness",
+      "databaseArchivesValidated": 32,
+      "evidence": "evidence/current-admission-fix-macos11-blog-concurrency-20261104-local/validation-result.json",
+      "evidenceManifest": "evidence/current-admission-fix-macos11-blog-concurrency-20261104-local/evidence-files.sha256.json",
+      "laneRuns": 32,
+      "performance": "not acquired; Node.js performance ratio and confidence interval remain unknown",
+      "producerSha256": "585d8f542f6257f69151a67d3074967bbca65db11fa55638042d35dc5d002f93",
+      "status": "passed-scoped-cumulative-evidence",
+      "target": "aarch64-macos.11.0...15.6-none (native ARM64)",
+      "validatedResponses": 262144
+    },
+    "R04": {
+      "criterion": "Frozen source, build recipe and producer identity reproducible",
+      "status": "passed-scoped-cumulative-evidence",
+      "target": "aarch64-macos.11.0...15.6-none",
+      "producerSha256": "4b64d97464018d556b271308d922a77390c60530f9b947626f0283dce2cdb487",
+      "evidence": "docs/plan/evidence/candidate-4b-independent-rebuild-20261106-local/result.json",
+      "limitation": "Formal source provenance and original test-source recovery remain open under R03."
+    },
+    "X01": {
+      "criterion": "Express-shaped HTTP matching response and effects",
+      "status": "passed-scoped-cumulative-evidence",
+      "target": "aarch64-macos.11.0...15.6-none",
+      "producerSha256": "ce376ecac0fde2f93d10c496812b289f619758fa959e1ce67c78406b7e77e4b0",
+      "evidence": "docs/plan/evidence/candidate-iflet-paired-http-v2-20261106-local/independent-replay.json",
+      "validatedPairs": 53,
+      "mismatches": 0,
+      "candidateQualification": "Applies to the if-let-fixed producer; does not qualify frozen 4b64 candidate.",
+      "limitation": "Correctness only; no Node performance claim."
+    },
+    "R01": {
+      "criterion": "Declared GA asset and binary hash verified",
+      "status": "passed-scoped-cumulative-evidence",
+      "target": "x86_64-linux-gnu",
+      "releaseTag": "v1.0.0-ga1",
+      "producerSha256": "837224c9bb40e267913558f6919c95056f72d620306c0a5c52a22e3ea2cee272",
+      "assetSha256": "85c30af1a8fe9cae96544c879d9099cca48b4bb1af19062648c1b0801cdb7bc1",
+      "evidence": "docs/plan/evidence/ga1-release-asset-recovery-20261106-local/result.json",
+      "limitation": "Published Linux GA1 identity only; does not qualify the newer macOS candidate or provide the missing original performance reports."
+    },
+    "D01": {
+      "criterion": "Install, upgrade, known limits, support and rollback documentation",
+      "status": "passed-scoped-cumulative-evidence",
+      "evidence": "docs/plan/evidence/candidate-current-macos-d01-20261108-local/d01-disposition.json",
+      "archiveSha256": "6671d7e6e110959d85623781e3d03c2e44b7342575c681992eeba0be79f7d81b",
+      "producerSha256": "2c0f75dbc1539c7ae9fb995fe15e44dffa4e79c82ad012ec08a11105dc9ed3a6",
+      "target": "aarch64-macos.11.0...15.6-none native ARM64",
+      "verifiedPackagedInputs": 705,
+      "limitation": "Local macOS RC1 candidate only; this gate does not qualify GA assets, the target matrix, signing or notarization."
+    },
+    "L01": {
+      "criterion": "Transitive semantic checking and no effects before admission",
+      "status": "passed-scoped-cumulative-evidence",
+      "target": "aarch64-macos.11.0...15.6-none native ARM64",
+      "producerSha256": "2c0f75dbc1539c7ae9fb995fe15e44dffa4e79c82ad012ec08a11105dc9ed3a",
+      "executableSha256": "4e58c95a2bd7d738fdb2767dd39b975501bddc474607077b3ccf8cc40c6fe09b",
+      "evidence": "docs/plan/evidence/candidate-current-macos-l01-20261108-local/result.json",
+      "verifiedPaths": [
+        "source run",
+        "checked VJCP build",
+        "native executable build"
+      ],
+      "limitation": "Local macOS RC1 candidate only; does not establish other targets or full language/API completeness."
+    },
+    "R05": {
+      "criterion": "Supported target matrix explicitly fixed and native target validation complete",
+      "status": "passed-scoped-cumulative-evidence",
+      "evidence": "docs/plan/evidence/ga-modules/release-gates/R05/same-frozen-source-three-target-module-receipt-20261119.json",
+      "sourceManifestSha256": "10feae2c3a21238a4859184daa46b7c30b1ef3d487ca492411025af926fff6fb",
+      "limitation": "Local frozen-source acquisition. Formal release provenance and qualification of the updated candidate remain in the release inventory."
+    },
+    "L03": {
+      "criterion": "Declared standard library and package public contract",
+      "status": "passed-scoped-cumulative-evidence",
+      "target": "aarch64-macos.11.0.0",
+      "producerSha256": "cadcb608a89e734771a8c592d5a8e23009a7914d55597dc818aab2146e79c782",
+      "stagedProducerSha256": "8699482fdc6db2dd26c96faf1bbac01fee899c48abc5d1c0574abaa7137c716e",
+      "evidence": "docs/plan/evidence/ga-modules/release-gates/L03/macos-arm64-installed-public-contract-module-receipt-20261119.json",
+      "limitation": "The declared public standard-library files and installed package behavior on the local macOS ARM64 ReleaseFast RC1 stage. This evidence is scoped to its recorded producer and target."
+    },
+    "P02": {
+      "criterion": "Equivalent repeated post-correctness measurements with CI",
+      "status": "passed-scoped-cumulative-evidence",
+      "evidence": "docs/plan/evidence/ga-modules/release-gates/P02/arm64-5760670-c16-evidence-reconciliation/module-receipt.json",
+      "producerSha256": "5760670a86b24065a32824f1522f35918607b3561309e8360c6584263c7f86c9",
+      "target": "aarch64-macos.27.2.1...27.2.1-none",
+      "validatedResponses": 2949120,
+      "limitation": "The scoped P02 acceptance is cumulative. Different producer identities, unsupported targets and formal release qualification require their own evidence."
+    },
+    "P01": {
+      "criterion": "Predeclared native-target startup, throughput, p95, CPU and memory thresholds",
+      "status": "passed-scoped-cumulative-evidence",
+      "evidence": "docs/plan/evidence/ga-modules/release-gates/P01/arm64-5760670-native-threshold-replay/module-receipt.json",
+      "producerSha256": "5760670a86b24065a32824f1522f35918607b3561309e8360c6584263c7f86c9",
+      "target": "aarch64-macos.27.2.1...27.2.1-none",
+      "passedCells": 108,
+      "limitation": "The scoped P01 acceptance is cumulative. Final frozen-release qualification and other supported targets require their own evidence."
+    },
+    "D02": {
+      "criterion": "Release blockers and evidence closure independently replayed",
+      "status": "passed-scoped-cumulative-evidence",
+      "target": "aarch64-macos.11.0...15.6-none",
+      "producerSha256": "60e12944f47bbb16184345ddc5c2c0d2a037bfb052f722f4c4aaec354ffb6b6e",
+      "releaseArchiveSha256": "4dd72ddac6989af6bc6412c2f99beae71a0bc019aa072f0d71ddc3b1242c4276",
+      "evidence": "docs/plan/evidence/ga-modules/release-gates/D02/macos-arm64-combined-rc1-final-assembly-20261119/verified-tool-snapshots-retry/full-correctness-gate.json",
+      "evidenceSha256": "d18a0870f9db54d02c9b755d2c4a26d0b9df0bc770c653b47ed92637c9eef45c",
+      "candidateQualification": "The native ARM64 macOS release archive passed the full same-producer correctness replay.",
+      "performance": "Correctness replay only. Quantitative performance remains open."
+    },
+    "L02": {
+      "criterion": "Language and public API conformance for declared supported subset",
+      "status": "passed-scoped-cumulative-evidence",
+      "target": "aarch64-macos.11.0...15.6-none",
+      "producerSha256": "60e12944f47bbb16184345ddc5c2c0d2a037bfb052f722f4c4aaec354ffb6b6e",
+      "releaseArchiveSha256": "4dd72ddac6989af6bc6412c2f99beae71a0bc019aa072f0d71ddc3b1242c4276",
+      "evidence": "docs/plan/evidence/ga-modules/release-gates/L02/macos-arm64-rc1-clean-conformance-20261119/conformance-index.json",
+      "evidenceSha256": "111574d2915ab4018152c7352a7d753cee024081f14ee1d59855ab4257175f2c",
+      "candidateQualification": "The installed v1.0.0-rc.1 macOS ARM64 candidate passed the declared language and public API conformance suite.",
+      "scopeDeclaration": "docs/project/vj-rc1-macos-arm64-support.md",
+      "languageCells": 33,
+      "packageControls": 7,
+      "publicApiChecks": 42
+    },
+    "R02": {
+      "criterion": "GA version agrees across binary, tag and release metadata",
+      "evidence": "docs/plan/evidence/ga-modules/release-gates/R02/github-v1.0.0/result.json",
+      "scope": "Published v1.0.0 GitHub Release and its three target archives"
+    }
+  },
+  "currentWorkingTreeProducerAfterRollback": {
+    "identity": "guarded native ARM64 ReleaseFast rebuild after rollback; exact SHA match to pre-change baseline",
+    "producerSha256": "fd06b4354d8155ad9151598ebb35f9db3abb388e496b0ddeb60188c8e099b50f"
+  },
+  "historicalEngineeringScore": {
+    "percent": 83.06,
+    "status": "historical fixed score; separate rubric and producer identity; not added to the 26-gate measure"
+  },
+  "history": [
+    "2026-11-05 P4 request-correlated async database phase telemetry: request identity now reaches the async database service; queue, lease-acquire, worker and owner-take spans serialize into the bounded request ledger. Guarded ARM64 Debug database and component-product tests passed with exact test binary hashes. No ReleaseFast Blog acquisition or performance/Node comparison was run; no GA gate or optimization acceptance credit. Canonical progress stays 13/26 = 50.00%, frozen macOS candidate stays 11/26 with 15 unresolved, follow-up acceptance remains 1/7, P4 remains 0/1.",
+    "2026-11-05 P4 current producer request-correlated database queue profile and uninstrumented baseline: v67 instrumented source/program/AOT public-read completed 30 rounds and 245760 validated/replayed responses; 7680/7680 latest retained request ledger entries joined to HTTP/client identity with zero incomplete rounds. Queue/client-latency mean per-round correlation 0.931-0.939; request queue p95 2.734-3.963 ms while worker execution p95 0.025-0.029 ms. v68 same-producer uninstrumented 30-round source/program/AOT baseline replayed 245760 responses; p95 means 2.149/2.164/2.627 ms with 95% mean CI [2.127,2.170]/[2.108,2.220]/[2.603,2.651]. Instrumented p95 is perturbed 2.02-2.97x and excluded from scoring. Root cause narrowed to pre-worker DB delay; no code optimization accepted yet. No Node.js comparison, no cumulative gate credit. Canonical progress remains 13/26=50.00%, candidate 11/26 with 15 unresolved, follow-up 1/7, P4 0/1, release not ready. The v66 request identity sampling omission is retained as a failed acquisition and not credited.",
+    {
+      "date": "2026-11-05",
+      "stage": "P4 database pool width 4 to 8 counterbalanced optimization",
+      "evidence": "docs/plan/evidence/native-arm64-p4-db-workers-4-vs-8-abba-v69-20261105-local/result.json",
+      "postchangeDiagnostics": "docs/plan/evidence/native-arm64-p4-db-workers-8-postchange-request-correlation-v70-20261105-local/analysis.json",
+      "producerSha256": "02fc1a9257fa790134e3ea7d3e10d0f1b27eebd7564e9c5fac6e31f768621d88",
+      "finding": "30-round instrumented request correlation narrowed delay before worker start; 8 workers/connections reduced sampled queue p95 to about 0.009ms. Uninstrumented ABBA (10 paired rounds/lane/producer; 245760 independently replayed responses per producer) reduced source/program/AOT p95 by 38.73% [95% CI 38.33-39.12%], 39.23% [37.49-40.97%], and 55.44% [53.77-57.10%]. P50 increased 29.94% [29.34-30.53%], 30.78% [29.86-31.71%], 31.42% [30.57-32.27%]. Throughput ratios 1.0143 [1.0095,1.0191], 1.0131 [0.9989,1.0273], 1.0246 [1.0205,1.0287]; CPU/response ratios 0.9774 [0.9711,0.9838], 0.9750 [0.9632,0.9869], 0.9790 [0.9715,0.9864]. End RSS +0.82% source and +1.18% program; AOT CI includes zero change. Debug database and full component product suites passed; ReleaseFast build passed. P4 scoped p95 accepted with p50 tradeoff disclosed. Overall remains 13/26 = 50.00%, candidate 11/26 with 15 unresolved, release not ready, Node ratio unknown."
+    },
+    {
+      "date": "2026-11-05",
+      "stage": "P1 current 8-worker producer native eligibility refresh v71",
+      "evidence": "docs/plan/evidence/native-arm64-p1-current-8worker-tier-profile-v71-20261105-local/summary.json",
+      "analysis": "docs/plan/evidence/native-arm64-p1-current-8worker-tier-profile-v71-20261105-local/comparison.json",
+      "producerSha256": "02fc1a9257fa790134e3ea7d3e10d0f1b27eebd7564e9c5fac6e31f768621d88",
+      "finding": "12 service/workload/lane observations passed scoped source/program/AOT response and 16-table semantic state comparison under GC stress. All 36 typed-slot dispatch steps were CallHost; all handoffs were HostDeferred. Typed-slot opcode attempts/completions remain unknown. Native completed opcode count 393397; diagnostic count proxy 0.009151% (not time share). Native direct eligibility declines, fallbacks and deoptimization were zero. Pure scalar baseline operations are already emitted natively; no safe widening candidate found, so P1 remains open at 0/1. No Node performance comparison. Overall GA remains 50.00% (13/26), follow-up optimization acceptance 2/7, release candidate 11/26 with 15 unresolved."
+    },
+    {
+      "date": "2026-11-05",
+      "stage": "P2 candidate Function snapshot accounting v105",
+      "evidence": "docs/plan/evidence/native-arm64-p2-function-snapshot-accounting-v105-20261105-local/result.json",
+      "producerSha256": null,
+      "finding": "Optimized-to-baseline Function snapshots and candidate CFG admission rows now allocate through the destination ComponentCandidateMemory owner. Guarded ARM64 macOS Debug component-product suite passed (exit 0), including zero-budget rejection/unwind. Snapshot fixture measured 4001 B peak/retained and released to zero; candidate derivation remains 45746 B peak / 42798 B retained. The prior outer-row byte count was not measured, so this is an owner-accounting result, not a reduction claim. Other scratch/platform allocations remain unbounded. No ReleaseFast or Node comparison.",
+      "overallProgressCredit": 0,
+      "overallCumulativeProgress": "13/26 = 50.00%",
+      "followupOptimizationAcceptance": "2/7",
+      "p2Acceptance": "0/1",
+      "latestCandidate": "11/26; 15 unresolved; not ready",
+      "releaseReady": false
+    },
+    {
+      "date": "2026-11-05",
+      "stage": "P2 checked-admission scratch accounting v106",
+      "evidence": "docs/plan/evidence/native-arm64-p2-checked-admission-scratch-v106-20261105-local/result.json",
+      "producerSha256": null,
+      "testBinarySha256": "f6f84ac53c2cac6adea920d950e5df1dce415cb73424d67b90f7b0cfa0cf4a26",
+      "finding": "Candidate memory now covers selected CFG topology, dominance, aggregate-borrow, capture, program-body, and local-initialization scratch owners. Full ARM64 macOS Debug component-product suite passed, exit 0. Direct admission fixture measured 5353 B peak / 4001 B retained and peak-minus-one rejection unwound to zero; snapshot measured 4001 B peak; candidate derivation stayed 45746 B peak / 42798 B retained. Prior default-allocator bytes were not measured; this is added accounting coverage, not a reduction or performance result. Other allocation owners remain open; no ReleaseFast or Node comparison.",
+      "overallProgressCredit": 0,
+      "overallCumulativeProgress": "13/26 = 50.00%",
+      "followupOptimizationAcceptance": "2/7",
+      "p2Acceptance": "0/1",
+      "latestCandidate": "11/26; 15 unresolved; not ready",
+      "releaseReady": false
+    },
+    {
+      "date": "2026-11-05",
+      "stage": "P2 metadata uniqueness scratch accounting v107",
+      "evidence": "docs/plan/evidence/native-arm64-p2-metadata-owner-v107-20261105-local/result.json",
+      "producerSha256": null,
+      "testBinarySha256": "d38654d18ea1cdc83d370133d52673a609f6363ff84c3a2784523ac25553134f",
+      "finding": "Metadata validation uniqueness sets for global binding identities and initializer indices now allocate through the checked-admission candidate scratch owner. Full guarded ARM64 macOS Debug component-product suite passed. Direct populated-metadata fixture measured 168 B peak; a 167 B budget rejected and unwound to zero. Broader checked-admission and derivation measurements stayed 5353/4001 B peak/retained and 45746/42798 B. This proves selected quota coverage only; no memory reduction or performance improvement is claimed. ReleaseFast, Node ratio and 95% CI remain unknown.",
+      "overallProgressCredit": 0,
+      "overallCumulativeProgress": "13/26 = 50.00%",
+      "followupOptimizationAcceptance": "2/7",
+      "p2Acceptance": "0/1",
+      "latestCandidate": "11/26; 15 unresolved; not ready",
+      "releaseReady": false
+    },
+    {
+      "date": "2026-11-05",
+      "stage": "P2 signature and capture metadata scratch accounting v108",
+      "evidence": "docs/plan/evidence/native-arm64-p2-signature-capture-scratch-v108-20261105-local/result.json",
+      "producerSha256": null,
+      "testBinarySha256": "031b207e4b5efdc5037f3091557e1b892e555ac5344082367057923f8556bf8e",
+      "finding": "Capture relationship environment/field vectors and function signature canonical identity reverse index now allocate through checked-admission candidate scratch. Full guarded ARM64 macOS Debug component-product suite passed. Direct metadata fixture measured 368 B peak; 367 B limit rejected and unwound to zero. Broader admission and derivation remained 5353/4001 B and 45746/42798 B. This proves quota coverage only; no reduction or performance improvement is claimed. ReleaseFast, Node ratio and 95% CI remain unknown.",
+      "overallProgressCredit": 0,
+      "overallCumulativeProgress": "13/26 = 50.00%",
+      "followupOptimizationAcceptance": "2/7",
+      "p2Acceptance": "0/1",
+      "latestCandidate": "11/26; 15 unresolved; not ready",
+      "releaseReady": false
+    },
+    {
+      "date": "2026-11-05",
+      "stage": "P2 CFG layout/host candidate scratch accounting v109",
+      "evidence": "docs/plan/evidence/native-arm64-p2-cfg-layout-host-scratch-v109-20261105-local/result.json",
+      "producerSha256": null,
+      "finding": "Aggregate-layout and host-call validator scratch vectors use the candidate admission resource. Direct probes measured 48 B and 84 B and peak-minus-one budget rejection/unwind; the full guarded ARM64 Debug component-product command returned exit code 0. No performance comparison and no GA gate credit.",
+      "overallGaProgress": "50.00% (13/26)",
+      "macosCandidate": "11/26; 15 unresolved",
+      "followupOptimizationAcceptance": "2/7",
+      "releaseReady": false,
+      "formalAcceptance": "scoped correctness evidence passed; P2 acceptance remains 0/1"
+    },
+    {
+      "date": "2026-11-05",
+      "stage": "P2 canonical aggregate-layout scratch accounting v110",
+      "evidence": "docs/plan/evidence/native-arm64-p2-canonical-layout-candidate-scratch-v110-20261105-local/result.json",
+      "producerSha256": null,
+      "finding": "Canonical array partition-refinement scratch is charged to candidate memory. Array-bearing complete layout capture measured 4648 B; peak-minus-one returned null and unwound to zero. Full guarded ARM64 Debug component-product suite passed (exit 0). No performance comparison and no GA credit.",
+      "overallGaProgress": "50.00% (13/26)",
+      "macosCandidate": "11/26; 15 unresolved",
+      "followupOptimizationAcceptance": "2/7",
+      "releaseReady": false
+    },
+    {
+      "date": "2026-11-06",
+      "stage": "P2 ARM64 candidate equivalent Node promotion cohort v139",
+      "evidence": "docs/plan/evidence/native-arm64-p2-promotion-equivalent-node-cohort-v139-20261106-local/result.json",
+      "producerSha256": "2e1978bf35badad701443506bfac9f127e0f041df51a33dc18e3090a7bbb2a04",
+      "finding": "ARM64 macOS 27.2 ReleaseFast; four lanes, four phases, 80 rounds, and 655360 replayed responses. Responses and per-round database states reconcile. Initial and post-warmup Node/VJ p95 comparisons favor VJ, but the matched post-warmup/initial p95 confidence intervals include 1 in source, checked-program and AOT; initial-phase block drift and absent in-run host telemetry prevent attributing a promotion benefit. No standalone promotion-startup latency was measured. The declared GA1 producer SHA 837224c9bb40e267913558f6919c95056f72d620306c0a5c52a22e3ea2cee272 is x86_64-linux-gnu; its binary and referenced reports are absent from this worktree. No ARM64 comparison qualifies the declared GA1 artifact.",
+      "overallGaProgress": "50.00% (13/26)",
+      "macosCandidate": "11/26; 15 unresolved",
+      "followupOptimizationAcceptance": "2/7",
+      "p2Acceptance": "0/1",
+      "releaseReady": false
+    },
+    {
+      "date": "2026-11-06",
+      "stage": "P2 current-producer VJ-only ABBA phase diagnostic v146",
+      "evidence": "docs/plan/evidence/native-arm64-p2-current-producer-vj-only-abba-v146-20261106-local/analysis-summary.md",
+      "producerSha256": "52fe97025c9e8e1aba4f7359114fa6b3aa8eeac30b8470cf7b17a240c478032d",
+      "finding": "ARM64 macOS 27.2 ReleaseFast; 20 rounds per lane/concurrency/cohort, 240 server rounds and 1,966,080 independently replayed responses. Source/program post-warmup p95 and throughput paired intervals include no improvement at both concurrency levels. AOT c16 improves modestly but host load rises 2.52 to 3.37 and timing lacks promotion instrumentation. No code-level cause or promotion benefit is established; no runtime change. Candidate-only diagnostic; no Node ratio or GA credit.",
+      "overallGaProgress": "50.00% (13/26)",
+      "macosCandidate": "11/26; 15 unresolved",
+      "followupOptimizationAcceptance": "2/7",
+      "p2Acceptance": "0/1",
+      "p6Acceptance": "1/1 scoped",
+      "releaseReady": false
+    },
+    {
+      "date": "2026-11-06",
+      "stage": "P3 exact-current-producer trace workload attribution v147",
+      "evidence": "docs/plan/evidence/native-arm64-p3-current-producer-trace-distribution-v147-20261106-local/trace-analysis-summary.md",
+      "producerSha256": "52fe97025c9e8e1aba4f7359114fa6b3aa8eeac30b8470cf7b17a240c478032d",
+      "finding": "Current v144 ReleaseFast producer has trace activity in all 12 source/program/AOT x Express/Blog API/migration/worker profiles; lane attempts/completions/exits reconcile. Blog API dominates; migration/worker are shallow. Trace compile duration and thresholds are partly retained, but pure function time and net benefit are unknown. No code change; no GA credit.",
+      "overallGaProgress": "50.00% (13/26)",
+      "macosCandidate": "11/26; 15 unresolved",
+      "followupOptimizationAcceptance": "2/7",
+      "p3Acceptance": "0/1",
+      "releaseReady": false
+    },
+    {
+      "date": "2026-11-06",
+      "stage": "P3 current-producer function-level cost attribution v148",
+      "evidence": "docs/plan/evidence/native-arm64-p3-current-producer-function-timing-v148-20261106-local/analysis-summary.md",
+      "producerSha256": "52fe97025c9e8e1aba4f7359114fa6b3aa8eeac30b8470cf7b17a240c478032d",
+      "finding": "Twelve unsampled source/program/AOT function profiles passed scoped Express/Blog response parity, 16-table database parity, and trace attempt/completion/exit/reason plus request/process attribution reconciliation. Blog API JSON parse/validation identity CPU is 382.455/347.250/345.661 us per 98 responses; the traced JWT verifier combines JSON/base64url with Ed25519 host effects, and no pure hot path or measured gain is established. No runtime code changed; no before/after or Node lane.",
+      "overallGaProgress": "50.00% (13/26)",
+      "macosCandidate": "11/26; 15 unresolved",
+      "followupOptimizationAcceptance": "2/7",
+      "p1Acceptance": "0/1",
+      "p2Acceptance": "0/1",
+      "p3Acceptance": "0/1",
+      "p6Acceptance": "1/1 scoped",
+      "releaseReady": false
+    },
+    {
+      "date": "2026-11-08",
+      "stage": "P1 BytesSlice service root-cause verification",
+      "evidence": "docs/plan/evidence/native-arm64-p1-mp4-signature-service-20261108-local/result.json",
+      "producerSha256": "e78adbb5d0d4c62987effec33d3eb75f105b44c882b1659d3e767402d05807a8",
+      "finding": "ARM64 macOS 27.2 ReleaseFast scoped service profile: the authenticated MP4 upload/delete route exercised mediaMutationRoutes::signatureMatches and recorded one inline BytesSlice identity-28 completion in each source/program/AOT lane, with zero checked-native-call fallbacks; 40 Express and 104 Blog API responses per lane passed, and canonical responses/database state matched. This fixes and verifies the local BytesSlice deferral root cause. It does not demonstrate a safe pure-op native-baseline expansion, a matched before/after performance gain, or Linux x86_64 GA1 qualification. P1 remains 0/1; no GA gate credit.",
+      "overallGaProgress": "69.23% (18/26)",
+      "macosCandidate": "11/26; 15 unresolved",
+      "followupOptimizationAcceptance": "2/7",
+      "p1Acceptance": "0/1",
+      "gaProgressCredit": 0,
+      "releaseReady": false
+    },
+    {
+      "date": "2026-11-08",
+      "stage": "P1 BytesSlice same-workload baseline/candidate root confirmation",
+      "evidence": "docs/plan/evidence/native-arm64-p1-mp4-signature-baseline-20261108-local/result.json",
+      "producerSha256": "e78adbb5d0d4c62987effec33d3eb75f105b44c882b1659d3e767402d05807a8",
+      "baselineProducerSha256": "cd9b9cf10ee882c2b5d1c2311853818fe6a840b27276e2cae3afd09c628b0691",
+      "finding": "The only source-code difference was BytesSlice inline allowlist membership; same authenticated MP4 service inputs passed source/program/AOT in both runs with matching lane responses and database states. Per lane, typed-slot checked dispatches and HostDeferred reason-10 events fell 5 to 4; BytesSlice identity 28 inline completions changed 0 to 1; signatureMatches checkedExecutionCounter changed 1 to 0. No performance measurement or GA gate credit.",
+      "overallGaProgress": "69.23% (18/26)",
+      "followupOptimizationAcceptance": "2/7",
+      "p1Acceptance": "0/1",
+      "gaProgressCredit": 0,
+      "releaseReady": false
+    },
+    {
+      "date": "2026-11-10",
+      "stage": "P1 native x86 LLVM vs no-LLVM JIT failure root-cause replay",
+      "evidence": "docs/plan/evidence/native-x86-p1-jit-failure-root-cause-20261110-local/root-cause-summary.json",
+      "producerSha256": "225abc6ea910c4e76601c743a48b02f98c1ac388eeea5f7ad60bcc8d7c0cf03b",
+      "finding": "The exact GA1 180-request Express fixture returned identical route response hashes on GA1 and the native x86_64 GNU 2.31 ReleaseFast LLVM diagnostic producer. The candidate published 19 async JIT entries with no failures; the prior no-LLVM candidate profile recorded 18 failed/unknown entries and zero native runs. This isolates the observed failure to the producer/build variant but does not recover the underlying exception. A same-source no-LLVM diagnostic control is pending; counters are not comparable and there is no performance, P1 or GA credit.",
+      "overallGaProgress": "69.23% (18/26)",
+      "followupOptimizationAcceptance": "3/7",
+      "p1Acceptance": "0/1",
+      "gaProgressCredit": 0,
+      "releaseReady": false
+    },
+    {
+      "date": "2026-11-10",
+      "stage": "P1 native x86 JIT failure root cause: cross-build selected unavailable emitter",
+      "evidence": "docs/plan/evidence/native-x86-p1-jit-failure-root-cause-20261110-local/root-cause-summary.json",
+      "producerSha256": "225abc6ea910c4e76601c743a48b02f98c1ac388eeea5f7ad60bcc8d7c0cf03b",
+      "finding": "Root cause: the no-LLVM x86_64 GNU 2.31 candidate was cross-built on ARM64 macOS without a target C++ compiler, so build/runtime.zig selected component_baseline_unavailable.cpp. The retained binary contains that exact fallback owner’s baseline/optimized-unavailable strings. The native Linux/amd64 producer selected the direct x86 emitter; its 180-request replay matched all GA1 route response hashes and published 19 async JIT entries with no failures.",
+      "overallGaProgress": "69.23% (18/26)",
+      "followupOptimizationAcceptance": "3/7",
+      "p1Acceptance": "0/1",
+      "gaProgressCredit": 0,
+      "releaseReady": false
+    },
+    {
+      "date": "2026-11-10",
+      "stage": "ARM64 bounded source/program optimized-tier attribution",
+      "evidence": "docs/plan/evidence/native-arm64-source-program-promotion-tier-profile-bounded-20261110-local/tier_profile_summary.json",
+      "producerSha256": "ce66318662801d5f4a44418f6c85ac608367b7179c2e51bf19869b2711e39e7a",
+      "finding": "The exact ARM64 ReleaseFast candidate and same-source control each executed optimized-tier instructions on source/program lanes. The bounded 120-request acquisition retained 244/244 request events per lane, reconciled async JIT attribution with no dropped or pending tickets, replayed 960 responses total, and produced identical final DB archives. This is instrumented correctness/tier evidence only; no performance benefit or P2 acceptance is established. x86 remains correctness/resource only. P2 0/1, follow-up 4/7, cumulative GA 18/26 (69.23%), zero credit.",
+      "overallGaProgress": "69.23% (18/26)",
+      "followupOptimizationAcceptance": "4/7",
+      "p2Acceptance": "0/1",
+      "gaProgressCredit": 0,
+      "releaseReady": false
+    },
+    {
+      "date": "2026-11-10",
+      "stage": "ARM64 P1 typed-slot disposition from bounded current-producer profile",
+      "evidence": "docs/plan/evidence/native-arm64-source-program-promotion-tier-profile-bounded-20261110-local/tier_profile_summary.json",
+      "producerSha256": "ce66318662801d5f4a44418f6c85ac608367b7179c2e51bf19869b2711e39e7a",
+      "finding": "On the instrumented ARM64 ReleaseFast public-read profile, source/program/AOT each recorded three checked dispatches; all were CALL_HOST and HostDeferred. Identities map to HttpServe, CryptoLoadSigningKey, and CryptoLoadVerificationKey. Candidate source and program checked/native-completed-op event ratios were 0.0014691% and 0.0014812%; these are not time shares. All observed dispatches preserve required host effects; no safe pure-op baseline expansion or P1 before/after improvement was demonstrated. No GA credit. P1 0/1; GA 18/26 (69.23%).",
+      "overallGaProgress": "69.23% (18/26)",
+      "p1Acceptance": "0/1",
+      "gaProgressCredit": 0,
+      "releaseReady": false
+    },
+    {
+      "date": "2026-11-11",
+      "stage": "P1 ARM64 exact-target GA1 ABBA and Node screen",
+      "evidence": "docs/plan/evidence/native-arm64-p1-ga1-target271-abba-20261111-local/result.json",
+      "analysis": "docs/plan/evidence/native-arm64-p1-ga1-target271-abba-20261111-local/comparison.json",
+      "baselineProducerSha256": "cb35a6e7076372c74008e8e1f41355e23f27bb04587a6a8ba51908a97b091bd8",
+      "candidateProducerSha256": "fbbb4e04af92ce5c20f7d05ffae846b9cac5c5a00adfc7da63022ea349f3b445",
+      "finding": "A native Apple M4 ReleaseFast ABBA compared the exact v1.0.0-ga1 ARM64 macOS 27.2.1 producer with the current candidate in 8 paired blocks, 16 total blocks, four lanes and 2,621,440 independently replay-validated responses. Candidate/GA1 p95 ratios were 0.607 [0.476,0.774] source, 0.582 [0.545,0.622] program, and 0.635 [0.536,0.753] AOT; throughput and CPU per response also improved with paired 95% intervals excluding parity in all three lanes. Candidate/Node p95, p99, throughput and CPU intervals favor VJ; p50 is inconclusive. Candidate RSS-at-load-end increased relative to GA1 in each VJ lane; peak RSS was not captured. This is an end-to-end producer comparison and does not isolate typed-slot causality or close the total candidate memory-bound requirement. P1 remains 0/1; overall GA remains 18/26 (69.23%), no gate credit."
+    },
+    {
+      "date": "2026-11-11",
+      "stage": "P1 ARM64 exact-target GA1 process peak RSS ABBA",
+      "evidence": "docs/plan/evidence/native-arm64-p1-ga1-target271-rss-abba-20261111-local/result.json",
+      "analysis": "docs/plan/evidence/native-arm64-p1-ga1-target271-rss-abba-20261111-local/comparison.json",
+      "finding": "The exact ARM64 GA1/candidate 16-block ABBA independently replay-verified 2,621,440 responses and captured identity-validated process RSS high-water. Candidate/GA1 peak RSS ratios were 1.684 [1.676, 1.693] source, 1.872 [1.862, 1.882] checked program and 1.281 [1.276, 1.286] AOT; peak maxima were 160,169,984 / 122,454,016 / 118,865,920 bytes. Most of the excess was already present at load-start (mean +60.3 / +53.2 / +24.2 MiB). This is workload RSS, not an allocator/configured total-memory bound, and does not establish typed-slot causality. P1 remains 0/1; overall GA remains 18/26 (69.23%), zero credit."
+    },
+    "2026-11-11 P1 exact-target ARM64 GA1/candidate counter reconciliation: across source/program/AOT, checked-slot work fell from 79,635/79,634/661 GA1 checked instructions to 14/5/5 candidate checked-loop budget quanta (99.9824%/99.9937%/99.2436%). Counter units were source-audited; candidate checked-dispatch counts remain separate, trace opcodes excluded, borrowed remains null. This is work-count attribution, not timing or speedup; exact-target ABBA and candidate total-memory bound remain open. P1 0/1; overall remains 18/26 = 69.23%; no gate credit. Evidence: docs/plan/evidence/native-arm64-p1-ga1-target271-matched-tier-counters-20261111-local/",
+    "2026-11-11 P2 current-producer promotion invalidation: exact ARM64 ReleaseFast candidate fbbb4e04 passed the 7-case feedback-promotion/dependency-mutation oracle. Source and checked-program lanes published optimized code after feedback; source reloaded a changed dependency while retained program/AOT outputs stayed immutable and rebuilt AOT observed the update. Correctness only: P2 remains 0/1 pending performance and total-memory acceptance; cumulative GA remains 18/26 (69.23%), no gate credit. Evidence: docs/plan/evidence/native-arm64-p2-promotion-invalidation-currentproducer-target271-20261111-local/.",
+    "2026-11-11 P3 exact-producer trace attribution: ARM64 ReleaseFast fbbb4e04 traced Express httpRouter::dispatch across source/program/AOT (18 attempts, 108 completed instructions, 18 expected Return/Await/Continue exits per lane; compile/publish 0.082/0.120/0.120ms). Quiet-host 8-pair ABBA p95 and throughput CIs versus the pre-fix producer cross parity for all lanes; candidate p95 remains below Node-equivalent in this workload. The dispatcher is async and crosses route-handler awaits; no trace-attributable product gain is established. P3 remains 0/1, overall GA 18/26 (69.23%), no gate credit. Evidence: docs/plan/evidence/native-arm64-p1-async-resume-feedback-inheritance-20261111-local and docs/plan/evidence/native-arm64-p1-async-resume-feedback-abba-quiet-host-20261111-local/comparison.json."
+  ],
+  "latestAttributionEvidence": {
+    "evidence": "docs/plan/evidence/native-arm64-p4-native-global-owner-borrow-20261104-local/result.json",
+    "nodePerformanceComparison": "not run",
+    "overallProgressCredit": 0,
+    "producerSha256": "67aeaf40d40735a747b041f77f0e7b9ad3aca2de49adef004efb511d593a3128",
+    "status": "profile-informed candidate rejected: source p95 paired ratio 1.01384 with 95% CI [1.00210, 1.02559]; source throughput ratio 0.98782 [0.97896, 0.99667]. Source rolled back; exact baseline SHA restored."
+  },
+  "latestCandidateQualification": {
+    "passed": 12,
+    "passedGateIds": [
+      "C01",
+      "C02",
+      "C03",
+      "C04",
+      "C05",
+      "C06",
+      "C07",
+      "C08",
+      "X02",
+      "X03",
+      "X04",
+      "R04"
+    ],
+    "path": "vj-ga-release-readiness-inventory-20261103-macos-native-string-paired-lifecycle.json",
+    "producerSha256": "4b64d97464018d556b271308d922a77390c60530f9b947626f0283dce2cdb487",
+    "progressDisplay": "release-gate family subtotal only; overall GA progress comes from the master module ledger",
+    "releaseDecision": "not-ready; remaining gates unresolved",
+    "sha256": "4fdf1e890012d303da5ac168b5dd806e73e1f1aed98ce742465b751145712ed4",
+    "target": "aarch64-macos.11.0...15.6-none (native ARM64)",
+    "total": 26,
+    "unresolved": 14
+  },
+  "latestDiagnosticStage": {
+    "evidence": "docs/plan/evidence/native-arm64-p3-current-producer-function-timing-v148-20261106-local/service/acceptance.json",
+    "analysis": "docs/plan/evidence/native-arm64-p3-current-producer-function-timing-v148-20261106-local/analysis.json",
+    "summary": "docs/plan/evidence/native-arm64-p3-current-producer-function-timing-v148-20261106-local/analysis-summary.md",
+    "followupOptimizationAcceptance": "2/7",
+    "p1Acceptance": "0/1; no safe baseline expansion demonstrated",
+    "p2Acceptance": "0/1; no promotion benefit demonstrated",
+    "p3Acceptance": "0/1; no pure hot path with measured gain",
+    "p4Acceptance": "1/1 scoped p95 target accepted with p50 tradeoff disclosed",
+    "p6Acceptance": "1/1 tier-statistics correctness scoped to the current ARM64 producer",
+    "priority": "P3 current ARM64 producer function-level trace cost attribution",
+    "producerSha256": "52fe97025c9e8e1aba4f7359114fa6b3aa8eeac30b8470cf7b17a240c478032d",
+    "overallCumulativeProgress": "13/26 = 50.00%",
+    "latestCandidate": "11/26; 15 unresolved; not ready",
+    "nodePerformanceComparison": "not run; Node ratio unknown",
+    "overallProgressCredit": 0,
+    "status": "Current producer scoped service and database correctness pass. Trace attempts/completions/exits/reasons and request/process attribution reconcile. No safe, independently measured trace target emerged. Full replacement correctness gate remains false; release not ready."
+  },
+  "latestEvidenceSnapshot": {
+    "passed": 11,
+    "passedGateIds": [
+      "C01",
+      "C02",
+      "C03",
+      "C04",
+      "C05",
+      "C06",
+      "C07",
+      "C08",
+      "X02",
+      "X03",
+      "X04"
+    ],
+    "path": "vj-ga-release-readiness-inventory-20261103-macos-native-string-paired-lifecycle.json",
+    "producerSha256": "4b64d97464018d556b271308d922a77390c60530f9b947626f0283dce2cdb487",
+    "progressDisplay": "release-gate family subtotal only; overall GA progress comes from the master module ledger",
+    "sha256": "ec1fef38244b4b5b8ea94920db6423bf6acc44c1d46b9666da5c1e55ca1c6913",
+    "total": 26,
+    "unresolved": 15
+  },
+  "latestOptimizationEvidence": {
+    "priority": "P7 unified environment-file contract across Python, C++, Node.js and VJ",
+    "evidence": "docs/plan/evidence/native-arm64-shared-env-current-20261109-local/result.json",
+    "producerSha256": "e78adbb5d0d4c62987effec33d3eb75f105b44c882b1659d3e767402d05807a8",
+    "target": "aarch64-macos.27.2...27.2-none / ARM64 / ReleaseFast",
+    "status": "accepted for the scoped current ARM64 producer: real Python/Node/C++/VJ loader paths, Express-shaped HTTP, VJ Blog migration/API, worker source/program/AOT, override precedence, malformed-input diagnostics and secret redaction passed after regenerating the stale installed stdlib package with the exact executable",
+    "overallProgressCredit": 0,
+    "overallCumulativeProgress": "18/26 = 69.23%",
+    "followupOptimizationAcceptance": "3/7",
+    "performanceComparison": "not applicable to environment-file compatibility; no latency claim"
+  },
+  "latestScopedCorrectnessFinding": {
+    "path": "evidence/current-admission-fix-macos11-blog-concurrency-20261104-local/root-cause-and-acceptance.json",
+    "producerSha256": "585d8f542f6257f69151a67d3074967bbca65db11fa55638042d35dc5d002f93",
+    "status": "SQLite bounded-admission race fixed and independently passed the scoped Blog concurrency packet; cumulative X05 credited, frozen candidate X05 remains unresolved",
+    "target": "aarch64-macos.11.0...15.6-none (native ARM64)"
+  },
+  "latestScopedProducer": {
+    "producerSha256": "02fc1a9257fa790134e3ea7d3e10d0f1b27eebd7564e9c5fac6e31f768621d88",
+    "qualification": "scoped P4 performance producer only; not the frozen release candidate and not release qualified",
+    "scope": "native ARM64 ReleaseFast VJ-only counterbalanced ABBA source/program/AOT public-read, 10 paired rounds per lane, 245760 validated responses and independent replay per producer; Node performance not run",
+    "target": "aarch64-macos.27.2...27.2-none / Apple M4"
+  },
+  "latestScopedProducerBeforeP4Correlation": {
+    "producerSha256": "585d8f542f6257f69151a67d3074967bbca65db11fa55638042d35dc5d002f93",
+    "qualification": "diagnostic only; producer source overlay differs from frozen candidate and formal release/source provenance is unaccepted",
+    "scope": "native macOS ARM64 ReleaseFast bounded SQLite admission fix; independent 262,144-response Blog concurrency correctness packet; no performance acquisition",
+    "target": "aarch64-macos.11.0...15.6-none (native ARM64)"
+  },
+  "limits": [
+    "The active release-gate inventory is provisional; cumulative percentage is valid only while the catalog denominator and criteria remain fixed.",
+    "Evidence from different producers contributes to cumulative verified-work coverage but cannot be combined to qualify a release candidate.",
+    "Linux correctness validation is a separate target qualification; Linux performance is not inferred from macOS ARM64 results."
+  ],
+  "linuxArm64CorrectnessEvidence": {
+    "gateId": "C09",
+    "passedDimensions": [
+      "GC roots",
+      "cancellation",
+      "checked fallback",
+      "deoptimization"
+    ],
+    "path": "evidence/aarch64-linux-arm64-deoptimization-matrix-20261103-local/result.json",
+    "producerSha256": "945a564124ea90b812420bad27615806d6496e53913391afab1d992ec2cea241",
+    "resultSha256": "59551d27df378f4fec2077ab51c0982c46347601d9b8e411c3609f660bbb4645",
+    "scope": "Linux ARM64 correctness only; does not qualify the latest macOS candidate.",
+    "status": "passed",
+    "target": "aarch64-linux.5.10...6.19-gnu.2.35"
+  },
+  "partialEvidence": [
+    {
+      "additionalEvidence": [
+        "evidence/native-opcode-completion-cursor-failures-20261104-local/result.json",
+        "evidence/native-arm64-v24-failure-boundaries-20261104-local/result.json"
+      ],
+      "id": "P6-v24-native-opcode-completions",
+      "path": "evidence/native-arm64-v24-tier-completion-diagnostic-20261104-local/p6-v24-summary.json",
+      "producerSha256": "1c06656923eea19bcf7e7374ef65fe6a2b3da217406a1dcc84f0f980679be53f",
+      "reason": "Local macOS ARM64 Debug producer emitted v24 profiles for 12 source/program/AOT service cases and passed scoped cross-lane checks. Oracle and tier-coverage semantics distinguish entry attempts, opcode attempts, rooted budget steps and committed opcodes; all 12 profiles replay. ARM64 cursor tests assert failure/guard boundaries. VJ-only host-effect failure emitted v24 profiles on all lanes and preserved filesystem state; cancel/drain retained nine v24 observations, but acceptance is incomplete because source/program optimized coverage is absent. Debug producer is not release-qualified; service cancellation/deoptimization attribution and x86 runtime execution remain open.",
+      "status": "partial; not gate credit"
+    },
+    {
+      "id": "P4-v26-request-transfer-attribution",
+      "path": "evidence/native-arm64-p4-request-transfer-v26-profile-20261104-local/result.json",
+      "producerSha256": "3c7692dc98fc9a099a56d7e11cdfe0044a41188ab680948d912ff0fb750719b2",
+      "reason": "360/360 VJ Blog source-lane requests joined request-level parameter-transfer CPU to trace identities. Profiled-only diagnostic; no optimization or unprofiled before/after result.",
+      "status": "diagnostic completed; no GA gate credit; optimization acceptance open"
+    },
+    {
+      "id": "P2-v26-source-program-optimized-promotion",
+      "path": "evidence/native-arm64-p2-v26-source-program-promotion-20261104-local/promotion-summary.json",
+      "producerSha256": "3c7692dc98fc9a099a56d7e11cdfe0044a41188ab680948d912ff0fb750719b2",
+      "reason": "Source and checked-program feedback promotion observed in all four service workload profiles; source/program/AOT responses and 16 Blog table projections matched; dependency invalidation and old artifact immutability passed; ReleaseFast product suite exited 0. Full replacement correctness and equivalent benefit/CI are absent, test executable hash was not retained; no gate credit.",
+      "status": "partial; no gate credit"
+    },
+    {
+      "additionalEvidence": [
+        "evidence/native-arm64-p3-v26-trace-array-fallback-test-20261104-local/result.json",
+        "evidence/native-arm64-p3-v26-trace-cancel-20261104-local/longer-window-summary.json",
+        "evidence/native-arm64-p3-v26-trace-cancel-20261104-local/side-effect-parity.json"
+      ],
+      "id": "P3-v26-blog-worker-trace-cancellation",
+      "path": "evidence/native-arm64-p3-v26-trace-cancel-20261104-local/result.json",
+      "producerSha256": "3c7692dc98fc9a099a56d7e11cdfe0044a41188ab680948d912ff0fb750719b2",
+      "reason": "Source/program/AOT each published and executed traces; attempt/exit/reason counts reconciled with no orphan counters, and all lanes shut down gracefully after SIGTERM. Does not induce failure/deopt or establish side-effect parity/benefit. A separate ARM64 trace-array ABI regression passed cursor/helper/budget handoff cases, but does not prove full product-owner resumption or runtime invalidation. A 5-second window reached 20 attempts/10 completed instructions per lane; redacted side-effect projections for all 16 Blog tables matched with SQLite integrity ok.",
+      "status": "partial; no gate credit"
+    },
+    {
+      "additionalEvidence": [
+        "evidence/native-arm64-p4-v26-vjblog-unprofiled-baseline-20261104-local/route-latency-summary.json"
+      ],
+      "id": "P4-v26-unprofiled-vjblog-baseline",
+      "path": "evidence/native-arm64-p4-v26-vjblog-unprofiled-baseline-20261104-local/result.json",
+      "producerSha256": "3c7692dc98fc9a099a56d7e11cdfe0044a41188ab680948d912ff0fb750719b2",
+      "reason": "10-round native macOS ARM64 source-lane VJ-only baseline; 20,480 validated responses. p95 mean 2.574 ms (SD 0.085 ms; 95% CI 2.513–2.635 ms), p99 3.403 ms (SD 0.179; CI 3.276–3.531), throughput 10,753/s (SD 336; CI 10,513–10,993). Listener/startup-phase timings are unknown. No post-change cohort or Node.js comparison; no performance improvement established. Route-stratified p95 is highest on /health (2.866 ms); client body-read and validation are small, but the underlying server owner is still not isolated.",
+      "resultSha256": "b5313aa53ba9d5c0ccf5c57242b54bd14f3ae515c3eb912033cc7fa0b9c5a211",
+      "status": "baseline completed; no GA gate credit; P4 optimization acceptance open"
+    },
+    {
+      "additionalEvidence": [
+        "evidence/native-arm64-p4-v26-blog-sample-cpu-profile-20261104-local/function-and-sample-analysis.json",
+        "evidence/native-arm64-p4-v26-blog-sample-cpu-profile-20261104-local/sample.txt"
+      ],
+      "id": "P4-v26-blog-sample-cpu-owner-diagnostic",
+      "path": "evidence/native-arm64-p4-v26-blog-sample-cpu-profile-20261104-local/result.json",
+      "producerSha256": "3c7692dc98fc9a099a56d7e11cdfe0044a41188ab680948d912ff0fb750719b2",
+      "reason": "macOS sample captured a 4-second native ARM64 VJ-only source HTTP window during 65,536 validated responses. Main-thread stacks frequently include HostLoop::run, uWS postCb, the shared native entry dispatcher in ComponentBaselineCode::run, and native direct helper callbacks. The dispatcher may select baseline, optimized, or trace entries, so the sample does not identify the active tier. Same-producer serial request-transfer correlation explains under 8% of the slow-decile lifecycle increment. Generated native stack frames are not fully symbolized; ordinary-concurrency p95 root cause remains unconfirmed.",
+      "resultSha256": "f5ec2e364e0654162c5fdbe6571e8e21f46895e40f1688d8d09c1169ca44134d",
+      "status": "diagnostic complete; no product change; no GA gate credit; P4 acceptance open"
+    },
+    {
+      "id": "P2-v26-promotion-lane-initial-vs-post-warmup",
+      "path": "evidence/native-arm64-p2-v26-promotion-lane-20261104-local/summary.json",
+      "producerSha256": "3c7692dc98fc9a099a56d7e11cdfe0044a41188ab680948d912ff0fb750719b2",
+      "reason": "Native macOS ARM64 ReleaseFast; source/program/AOT, 10 rounds × 8192 requests per lane per phase at concurrency 16; separate initial-load and 8192-request natural post-warmup phases. Independent replay, 245760 validated responses per phase, cross-lane body and side-effect projection parity. No before/after product change, no tier attribution, no Node.js lane; source post-warmup p95 was not lower than initial-load. P2 remains open.",
+      "status": "diagnostic completed; no gate credit"
+    },
+    {
+      "id": "P2-v26-promotion-hot-handler-cost-attribution",
+      "path": "evidence/native-arm64-p2-v26-promotion-cost-attribution-20261104-local/summary.json",
+      "producerSha256": "3c7692dc98fc9a099a56d7e11cdfe0044a41188ab680948d912ff0fb750719b2",
+      "reason": "20480 source-lane request IDs paired client to server; 4096-request window confirmed admission/write are small and p95 is inside handler/runtime. Three cost-profile rounds in each source/program/AOT lane passed replay and semantic projection checks. Hot VJ route functions were identified but host/async boundaries mean safe native expansion or a p95 fix is not yet proven. Component and startup tracing is diagnostic, not performance evidence. P2 remains 0/1.",
+      "status": "diagnostic completed; no gate credit",
+      "summarySha256": "4b229f9dd782f4be0d8581b88bb9b3e714a49c2baaf9e4b180230700f27aee38"
+    },
+    {
+      "id": "P2-v26-cross-lane-tier-counter-reconciliation",
+      "path": "evidence/native-arm64-p2-v26-promotion-cost-attribution-20261104-local/cross-lane-component-profile/tier-counter-reconciliation.json",
+      "producerSha256": "3c7692dc98fc9a099a56d7e11cdfe0044a41188ab680948d912ff0fb750719b2",
+      "reason": "9/9 source/program/AOT profile runs reconcile tier attempts/completions, trace attempts/exits/reasons and orphan counters. Source/program mean optimized completions are 6061 and 6021.7 per 4096-request round; AOT is 510738. Completed request tier rows are retired at response commit, so no request-level tier-to-p95 join exists. Diagnostic coverage gap confirmed; causal root and benefit unproven. No gate credit.",
+      "status": "diagnostic completed; no GA gate credit; optimization acceptance open"
+    },
+    {
+      "id": "P2-v26-extended-source-program-promotion-window",
+      "path": "evidence/native-arm64-p2-v26-promotion-extended-20261104-local/tier-extension-summary.json",
+      "producerSha256": "3c7692dc98fc9a099a56d7e11cdfe0044a41188ab680948d912ff0fb750719b2",
+      "reason": "Equivalent VJ-only public-read acquisition expanded measured requests 4x across source/program/AOT (3 rounds x 16384 requests per lane). All 147456 response bodies/headers validated and independently replayed; 9 clean shutdowns; tier counters reconcile. Source/program optimized completed opcodes stayed near 6069/6110 per round while trace completed about 7.373m/round; AOT optimized completed 1.895m/round. Runtime code selects trace entry whenever use_trace is set, ahead of generic optimized entry, but per-invocation joint selection state is not retained, so this is a confirmed selection mechanism and a candidate root cause, not a complete causal attribution. No Node.js performance ratio or GA gate credit.",
+      "status": "diagnostic completed; no GA gate credit; P2 implementation acceptance open"
+    },
+    "2026-11-04 P2 trace publication ownership fix: trace publication no longer marks generic JIT/optimized as published; synchronous trace publication advances publication epoch. Debug component-product suite and ARM64 ReleaseFast build passed; source/program/AOT 3-round cohorts and 36864-response replay passed. Tier counter means are effectively unchanged, so this is a correctness/accounting repair rather than a demonstrated tier-share or latency gain. No GA gate credited; canonical cumulative progress remains 12/26 (46.15%), follow-up optimization acceptance 0/7, Node.js performance ratio unknown, release not ready. Producer 6d7511ee3105b1babfc12daafd048891f41b9e0057e3f72fc2223a9f5fcd27f4; evidence: evidence/native-arm64-p2-trace-publication-fix-20261104-local/.",
+    "2026-11-04 P2/P4 unprofiled after-check: matched 10-round baseline producer 3c7692... against 20 rounds on current producer 6d7511... on the same macOS ARM64 Blog source workload (2048 requests/round, 2048 warmup, concurrency 16, same package/fixture). All 61440 response bodies/headers, database invariants, and clean shutdowns passed. Mean p95 2.574 ms before vs 2.639 ms after (+2.52%); Welch 95% difference CI [-0.001, 0.131] ms includes zero. Throughput difference CI spans zero; measured CPU/response decreased 1.73%, but time-separated cohorts do not establish causality. VJ-only, no Node ratio or GA gate credit; release remains not ready and cumulative progress remains 12/26 (46.15%). Evidence: evidence/native-arm64-p2-trace-publication-fix-20261104-local/unprofiled-before-after.json.",
+    "2026-11-04 P2/P4 request-stage comparison: 3x40 serial source-lane Blog requests per route were paired to exact scheduler, transfer-ledger, and HTTP events on 3c7692... and 6d7511... (360 each; all validated/paired). Transfer calls and transfer CPU stayed effectively constant; request lifecycle changes varied by route and were primarily in scheduler-terminal-after-admission time, while lifecycle remainder stayed stable. Only three process rounds, no CI; this does not causally explain the small unprofiled p95 shift. No optimization or GA credit; cumulative progress remains 12/26 (46.15%). Evidence: evidence/native-arm64-p2-trace-publication-fix-20261104-local/request-transfer-before-after.json.",
+    "2026-11-04 P2 promotion timing: matched 9-process serial Blog source profiles on producers 3c7692.../6d7511... show JIT queue delay 0.0151/0.0154 ms, async compile 0.0244/0.0248 ms, trace publication 0.0387/0.0453 ms; each process emitted JIT feedback/optimized publication and trace feedback/publication, zero observed compile failures/rejections. The short async work durations do not explain concurrent p95 shift; startup elapsed values differ by ~12 ms, so no causal claim. No gate credit. Evidence: evidence/native-arm64-p2-trace-publication-fix-20261104-local/promotion-timing-comparison.json.",
+    {
+      "id": "P2-source-generation-invalidation-ReleaseFast",
+      "path": "evidence/native-arm64-p2-source-generation-invalidation-20261104-local/releasefast-result.json",
+      "producerSha256": "6d7511ee3105b1babfc12daafd048891f41b9e0057e3f72fc2223a9f5fcd27f4",
+      "reason": "On macOS ARM64 ReleaseFast producer 6d7511..., the real Blog API generation-retirement race passed on source, checked-program, and AOT. Each lane completed 80 validated warmups, an admitted authenticated POST returned a complete validated HTTP 201 after old-generation optimized dispatch was disabled, and replacement health matched. All three sanitized 16-table database projections passed SQLite integrity, each had one test post/revision, and all semantic hashes matched. Broader failure/cancellation correlation and full P2 optimization acceptance remain open; no performance or Node.js comparison was run.",
+      "status": "same-producer source/program/AOT correctness passed; partial only; no GA gate credit"
+    },
+    {
+      "id": "P2-current-ReleaseFast-service-correctness",
+      "path": "evidence/native-arm64-p2-current-releasefast-service-correctness-20261104-local/result.json",
+      "producerSha256": "6d7511ee3105b1babfc12daafd048891f41b9e0057e3f72fc2223a9f5fcd27f4",
+      "reason": "Native macOS ARM64 ReleaseFast source/program/AOT service checks passed 40 Express and 98 Blog response oracles per lane; canonical response and sanitized 16-table DB projections matched; SQLite integrity passed; authenticated active database-write cancellation and recovery passed all lanes; 12 tier observations reconciled. Acquisition is hash-authenticated and within budget. This is scoped correctness/coverage only; full replacement gate remains false, complete workload/error/input and shutdown-race coverage remain open, and no performance or Node.js comparison was run.",
+      "status": "partial; no gate credit"
+    },
+    {
+      "id": "candidate-4b-prerequisite-source-freshness",
+      "path": "evidence/candidate-4b-prerequisite-reauth-audit-20261104-local/result.json",
+      "producerSha256": "4b64d97464018d556b271308d922a77390c60530f9b947626f0283dce2cdb487",
+      "reason": "Read-only reauthentication with the candidate’s exact recorded binary reached the current source-inventory predicate and failed: 3,975 candidate entries versus 4,151 current entries, 20 changed inputs, no missing entries, and 176 additional generated libsodium target files. Existing paired correctness evidence cannot be combined with current 6d7511 diagnostics. No comparison ran and no gate credit was added.",
+      "status": "diagnostic; current candidate prerequisite stale; no gate credit"
+    },
+    {
+      "id": "P2-candidate-4b-snapshot-service-correctness",
+      "path": "evidence/candidate-4b-source-snapshot-service-correctness-20261104-local/result.json",
+      "producerSha256": "4b64d97464018d556b271308d922a77390c60530f9b947626f0283dce2cdb487",
+      "reason": "The exact saved 3,975-input candidate snapshot was rehydrated from its authenticated 4b64 archive and matched the inventory with zero missing, added or changed paths. On the isolated snapshot root, source/program/AOT passed 40 Express + 98 Blog response oracles per lane, canonical response and sanitized 16-table DB parity, SQLite integrity, authenticated database-write cancellation/recovery and tier-accounting replay for 12 observations. Evidence is within budget and byte-authenticated. This is scoped correctness/coverage only; full VJ and paired roles plus Blog concurrency remain to be reacquired on the same root. No Node comparison, performance result, or GA gate credit.",
+      "status": "partial; no gate credit"
+    },
+    {
+      "id": "P1-P2-vjblog-source-category-concurrency-pool-saturation",
+      "path": "evidence/candidate-4b-blog-concurrency-correctness-20261104-local/failure-analysis.json",
+      "producerSha256": "4b64d97464018d556b271308d922a77390c60530f9b947626f0283dce2cdb487",
+      "reason": "Native ARM64 correctness-only Blog public-read/admin-read passed 131072 independently replayed VJ/Node responses. Source category-edit concurrency 16 failed in 4b64 and reproduced under 6d7511 at a later request with SQLite_pool_has_no_available_connection. Node concurrency 16 and all concurrency-1 lanes passed; source failure stopped later program/AOT concurrency-16 runs. Pool-wide bounded admission remains unimplemented. No GA gate credit and no performance comparison.",
+      "resolutionEvidence": "evidence/current-admission-fix-macos11-blog-concurrency-20261104-local/root-cause-and-acceptance.json",
+      "resultSha256": "cf7ee07bf79e323781a808eeda94cd3a04ec8fbdc4e7091343a4c07befd0f5ea",
+      "status": "historical failure reproduced; fixed and passed on producer 585d8f; cumulative X05 credited; frozen 4b64 candidate remains unqualified"
+    },
+    {
+      "id": "X05-current-macos11-blog-concurrency",
+      "path": "evidence/current-admission-fix-macos11-blog-concurrency-20261104-local/validation-result.json",
+      "producerSha256": "585d8f542f6257f69151a67d3074967bbca65db11fa55638042d35dc5d002f93",
+      "reason": "Native macOS ARM64 target-matched producer passed four Blog profiles, Node-equivalent/source/program/AOT lanes at concurrency 1 and 16: 262,144 validated responses, 32 independently replayed lane runs, 32 database archive integrity/committed-state checks, and clean shutdowns. Generated fixture hashes and raw DB files were removed after replay; evidence manifest is authenticated. X05 contributes cumulative verified gate coverage only; the frozen 4b64 producer remains unqualified. No Node.js performance comparison or performance statistics.",
+      "status": "passed cumulative X05; no latest-candidate qualification"
+    },
+    {
+      "id": "P2-current-producer-counterbalanced-promotion-phase",
+      "path": "docs/plan/evidence/native-arm64-p2-current-producer-promotion-counterbalanced-7d43-20261104-local/analysis.json",
+      "producerSha256": "7d43ac527ed254c9d19b4987e7cce3731952a099d64362aa63e54d2753ed3cb4",
+      "reason": "ABBA source/program/AOT VJ-only 10-round phase comparison, fully response-replayed; p95 intervals include zero and time/order variance is material. Does not prove an implementation benefit or change the frozen candidate qualification.",
+      "status": "diagnostic complete; no gate credit"
+    },
+    {
+      "id": "P2-arm64-candidate-equivalent-node-promotion-cohort-v139",
+      "path": "docs/plan/evidence/native-arm64-p2-promotion-equivalent-node-cohort-v139-20261106-local/analysis.json",
+      "producerSha256": "2e1978bf35badad701443506bfac9f127e0f041df51a33dc18e3090a7bbb2a04",
+      "reason": "Matched Node/source/program/AOT cohort and 655360 response replays passed. Paired post-warmup/initial p95 intervals overlap 1 in all VJ lanes; block drift and missing in-run system telemetry preclude a promotion benefit claim. The compared ARM64 candidate differs from the declared x86_64 GA1 binary and receives no GA credit.",
+      "status": "diagnostic complete; no gate credit"
+    }
+  ],
+  "policy": {
+    "canonicalDisplay": "Show only the master module ledger percentage as overall GA progress. This file reports the release-gate family subtotal; candidate qualification reports unresolved gates and release decision without another overall percentage.",
+    "currentCandidateQualification": "Tracked separately and may change when the frozen producer, target, source, or criteria change. It does not overwrite cumulative progress.",
+    "floorRule": "Never remove a previously credited gate. If its evidence is later invalidated, preserve the historical cumulative record and add an explicit invalidation/qualification note; do not silently decrement the percentage.",
+    "formula": "For release-gate subtotal only: count(gate IDs with authenticated passing evidence) / 26",
+    "metric": "release-gate family status included in the master GA module ledger",
+    "monotonic": true,
+    "releaseMeaning": "Cumulative coverage is a progress measure, not release authorization. Release requires all applicable gates to pass on the exact release artifacts and declared targets."
+  },
+  "previousFrozenCandidateSnapshot": {
+    "note": "Older rc.1 freeze snapshot; retained for history and not used as the latest progress value.",
+    "passed": 8,
+    "passedGateIds": [
+      "C01",
+      "C02",
+      "C03",
+      "C04",
+      "C05",
+      "C06",
+      "C07",
+      "C08"
+    ],
+    "path": "vj-ga-release-readiness-inventory-20261103-rc1.json",
+    "percent": 30.77,
+    "producerSha256": "95c9ce25890c8e0c343e4f2b72d7ec250455cc6f59b11659ad95679fc4657141",
+    "releaseDecision": "not-ready",
+    "sha256": "ae385e56f9079d720791cba26fe16d4938d540aea9511b3e8aca089bee8a4e7b",
+    "target": "aarch64-macos.27.2...27.2-none (native)",
+    "total": 26
+  },
+  "progressNotes": [
+    "C09 is now credited in cumulative verified gate coverage from an exact Linux ARM64 producer. The latest macOS candidate remains 11/26; cumulative evidence across target-specific candidates is 12/26.",
+    "The historical 83.06% engineering score remains a separate rubric.",
+    "Native opcode-attempt accounting is implemented and its Linux ARM64 cursor/profile serialization tests pass. This partial result does not close a GA gate or an optimization contract; cumulative progress remains 12/26 (46.15%), latest macOS candidate qualification remains 11/26, and release remains not ready.",
+    "2026-11-04: P6 schema-v24 counter semantics and 12-profile replay pass; ARM64 cursor failure assertions pass; host-effect failure counters now emit v24 across source/program/AOT. Cancel/drain checks retain nine v24 observations but have incomplete optimized coverage in source/program. No GA gate was credited. Canonical cumulative progress remains 12/26 (46.15%); release remains not ready.",
+    "2026-11-04 P4 route-isolated source profiling correlated 360 HTTP responses to scheduler, response, transport-write and exact-count DB spans. It narrowed the dominant interval to handler/runtime/async progression but did not identify a specific optimization owner; no GA gate credited. Canonical cumulative GA progress remains 12/26 (46.15%), follow-up optimization acceptance 0/7, release not ready.",
+    "2026-11-04 P4 refinement: route-isolated request traces show the residual is mainly within admitted handler/runtime execution, and process CPU profiles identify native-call parameter transfer (including authenticated reference-bearing owner-copy) as a candidate. Per-request p95 causality and an optimization are not yet proven; no GA gate credited. Canonical cumulative progress remains 12/26 (46.15%).",
+    "2026-11-04 P4 v26 request-level attribution: native macOS ARM64 source-lane Blog workload validated and paired 360 responses. Mean parameter-transfer CPU was 92.042/78.270/31.045 us per health/posts/metadata request; diagnostic-only and not a performance gain or gate credit. Canonical cumulative gate progress remains 12/26 (46.15%); follow-up optimization acceptance remains 0/7; Node.js performance ratio remains unknown.",
+    "2026-11-04 P2 v26: source/program JIT feedback promotion and optimized instructions were observed across Express, Blog API, migration, and worker; cross-lane responses and DB state matched; dependency invalidation passed. This does not provide before/after benefit, Node ratio, CI, or full replacement correctness. No gate credited; canonical GA progress remains 12/26 (46.15%), follow-up contracts 0/7.",
+    "2026-11-04 P3 v26: source/program/AOT Blog worker trace cancellation and accounting passed; 4 attempts/exits, 2 completed trace instructions per lane, zero orphans, graceful shutdown. Numeric threshold, failure/deopt, side-effect parity, and benefit remain unknown. No gate credited; canonical overall GA progress remains 12/26 (46.15%), follow-up contracts 0/7.",
+    "2026-11-04 P3 addendum: guarded ARM64 ReleaseFast trace-array ABI tests passed direct/serialized helper, cursor, budget, and handoff cases. Full checked product-owner resumption and runtime invalidation remain open; no gate credit. Canonical overall progress remains 12/26 (46.15%).",
+    "2026-11-04 P3 extension: 5-second Blog worker trace window produced 20 attempts and 10 completed trace instructions per source/program/AOT lane. Redacted 16-table DB projections match with integrity ok; this remains coverage/correctness evidence, not speedup. Runtime invalidation/deopt-to-checked remains open; no gate credit.",
+    "2026-11-04 P4 unprofiled baseline: exact v26 native macOS ARM64 source lane completed 10 rounds × 2,048 validated responses. Mean p95 2.574 ms, SD 0.085 ms, 95% CI [2.513, 2.635] ms; p99 3.403 ms, throughput 10,753/s. Startup phase fields remain unknown. No after-change comparison or Node.js performance ratio; no GA gate credit. Overall remains 12/26 = 46.15%, follow-up acceptance 0/7, release not ready.",
+    "2026-11-04 P4 CPU stack attribution: native macOS ARM64 sample overlapped 65,536 validated VJ Blog source-lane requests; stacks point to the event loop, baseline-code entry, and native helper callbacks. Same-producer serial request-transfer correlation shows transfer explains at most 7.04% of slow-decile lifecycle growth, so it is not the main tail cause. Generated frames remain partly unsymbolized and the p95 root cause is not confirmed; no code change or GA credit. Overall remains 12/26 = 46.15%, follow-up acceptance 0/7, release not ready.",
+    "2026-11-04 P2 lane acquisition: 30 rounds/245760 validated responses in each initial-load and natural post-warmup phase across source/program/AOT. Replay and normalized response/side-effect parity pass. No product optimization or before/after gain was evaluated; Node.js lane omitted; P2 remains 0/1, no gate credited. Canonical GA progress remains 12/26 (46.15%); latest candidate remains not ready.",
+    "2026-11-04 P2/P4 cost attribution: on producer 3c7692..., all 20480 measured source requests joined client and server spans; mean across round p95 was 1.941ms client, 1.502ms server, 1.494ms handler, 0.666ms client/server residual. Admission and response-write p95 were about 0.004ms each. Source/program/AOT component profiles identified route hot functions; phase categories overlap and no before/after gain or tier-specific causal attribution is proven. Node.js workload was not run. No GA gate credited; canonical cumulative GA remains 12/26 (46.15%), follow-up optimization acceptance 0/7.",
+    "2026-11-04 P2 same-producer source/program/AOT ReleaseFast generation-retirement race: producer 6d7511... built the program/AOT artifacts and exercised all three lanes. Each lane completed 80 warmups, validated the old-generation authenticated POST after optimized dispatch was disabled, and returned matching replacement health. All 3 sanitized database semantic hashes matched and SQLite integrity passed. This is partial P2 correctness evidence, no performance/Node.js comparison and no GA gate credit. Overall remains 12/26 (46.15%), follow-up acceptance 0/7, release not ready. Evidence: evidence/native-arm64-p2-source-generation-invalidation-20261104-local/releasefast-result.json.",
+    "2026-11-04 P2 current ReleaseFast service correctness: source/program/AOT each passed 40 Express and 98 Blog validated responses; canonical response and sanitized 16-table DB projections matched; authenticated blocked-write cancellation/recovery passed; tier diagnostics reconciled. Evidence manifest verified (599 files including manifest, 84,441,912 bytes, within 128 MiB). Scoped only; full correctness gate false, no performance/Node comparison, no GA gate credit. Overall remains 12/26 = 46.15%, candidate 11/26, follow-up 0/7.",
+    "2026-11-04 candidate correctness freshness audit: current verifier rejects saved 4b64 prerequisite because source input inventory drifted (20 changed product inputs and 176 generated libsodium target files added; none missing). The previous Node correctness cohorts cannot be combined with producer 6d7511. Freeze one exact source+producer identity and reacquire/rebind VJ plus paired cohorts, including 262,144-response Blog concurrency, before full gate. No gate credit; cumulative remains 12/26 (46.15%), candidate 11/26, follow-up 0/7.",
+    "2026-11-04 candidate 4b source snapshot: exact 3,975 program inputs recovered from the archived authenticated input packet and matched with zero drift; source/program/AOT service correctness passed 40 Express + 98 Blog per lane, 16-table semantic parity, cancellation/recovery and 12 tier observations. No Node comparison or performance. Remaining VJ and paired roles, including 262,144-response concurrency, need same-root reacquisition. No gate credit; cumulative remains 12/26 (46.15%), candidate 11/26, follow-up 0/7.",
+    "2026-11-04 X05 cumulative verification: native macOS ARM64 producer 585d8f542f6257f69151a67d3074967bbca65db11fa55638042d35dc5d002f93 passed independently replayed Blog concurrency across public-read/admin-read/category-edit/post-edit, Node-equivalent/source/program/AOT, and concurrency 1/16: 262144 validated responses, 32 lane runs, 32 database archives, clean shutdowns. Raw database files and generated fixture password hashes were removed after checker success; 134 retained evidence files are hash-authenticated. This verifies X05 cumulatively but does not qualify the frozen 4b64 candidate, whose X05 remains unresolved. Canonical overall GA progress is now 13/26 = 50.00%; latest candidate remains not ready with 15 unresolved gates; follow-up optimization acceptance remains 0/7; Node.js performance ratio remains unknown.",
+    "2026-11-04 P1 current-producer profile: scoped source/program/AOT correctness and tier audit passed across 12 workload observations. 36 typed-slot CALL_HOST dispatches / 562,568 native opcode attempts (0.006399% event ratio); no eligibility rejects, fallbacks, or deoptimizations in the successful cohort. Bytes scalar calls already have a checked native host executor path; no safe bypass opportunity was established. No product change, timing, Node.js performance comparison, or optimization credit. Canonical cumulative progress remains 13/26 (50.00%); frozen candidate has 15 unresolved gates; follow-up optimization acceptance 0/7.",
+    "2026-11-04 P2 evidence reconciliation: current ARM64 ReleaseFast source/program fixture had 0 optimized instructions after 16 checked warmups and 483 each after 64; separate source/program/AOT service and generation-retirement runs passed scoped response/DB/invalidation checks on identified producers. This establishes feedback reach and scoped correctness only, not speedup or same-candidate GA qualification. No Node.js performance comparison. P2 remains 0/1 accepted; canonical cumulative progress remains 13/26 (50.00%).",
+    "2026-11-04 P2 current producer 585d8f54 real VJ Blog generation race: source, checked-program, and AOT lanes each passed the 80-response warmup, authenticated old-generation HTTP 201 completion after optimized dispatch retirement, replacement health parity, and isolated DB integrity. Each lane added exactly one test post and revision; sanitized 16-table semantic digest 0d65db7d33689075a6834c18def98be97fb9e6693f2552821c947585cbd9fe86 matched across lanes. Source/program/AOT borrowed tier counts were [44271,634,1232], [44405,634,1073], and [0,0,38348]. No performance or Node.js comparison; explicit test promotion means this does not verify automatic feedback trigger. No cumulative gate credit: progress remains 13/26 (50.00%), P2 0/1, follow-up 0/7.",
+    "2026-11-04 P2 current producer 7d43ac52 counterbalanced promotion-phase acquisition: source/program/AOT, 10 rounds × 8,192 per phase/lane, 16 concurrency, ABBA phase order. Replay passed 245,760 responses per phase; DB stable, shutdown clean. Post-warmup p95 point estimates lower by 0.296/0.365/0.236 ms, but 95% paired CIs [-0.765,0.172], [-0.753,0.022], [-0.946,0.474] include zero. Later block improved regardless of phase, indicating material time/order variance. No Node server/performance comparison; P2 no gate credit, 0/1. Canonical cumulative progress remains 13/26 (50.00%), candidate unresolved 15, optimization acceptance 0/7.",
+    "2026-11-04 P4 request-level correlation clock correction: producer 3adc5d17a274a2a5e36755448124d1209fa1df8a7e043191ee21d77883a5a38a paired 98 completed HTTP/scheduler requests per source/program/AOT lane. The scheduler metric is CLOCK_THREAD_CPUTIME_ID thread CPU time; earlier wall-time, handler residual, and time-share interpretations are withdrawn. Corrected CPU/handler-wall p95: 1.688/3.011ms, 1.710/2.823ms, 0.692/1.999ms. Pearson values 0.959/0.923/0.873 are descriptive across clock domains and not causal. No gate credit. Cumulative progress remains 13/26 (50.00%); follow-up contracts 1/7; candidate has 15 unresolved gates. Evidence: docs/plan/evidence/native-arm64-p4-request-scheduler-span-20261104-local/.",
+    "2026-11-04 P4 global-owner borrow candidate rejected: current-tree producer fd06b4354d8155ad9151598ebb35f9db3abb388e496b0ddeb60188c8e099b50f was compared with candidate 67aeaf40d40735a747b041f77f0e7b9ad3aca2de49adef004efb511d593a3128 in 5/5/5/5 ABBA blocks, 10 rounds per source/program/AOT lane per producer, 8192 validated requests per round. All response evidence replayed; candidate source/program/AOT GC-stressed service correctness and normalized cross-lane parity passed. Source p95 candidate/base=1.01384, 95% CI [1.00210,1.02559]; throughput ratio 0.98782 [0.97896,0.99667]. Change rolled back; guarded ReleaseFast rebuild restored exact baseline hash. No Node comparison, no gate credit. Overall remains 13/26=50.00%, follow-up 1/7, 15 frozen candidate gates unresolved; release not ready. Evidence docs/plan/evidence/native-arm64-p4-native-global-owner-borrow-20261104-local/.",
+    "2026-11-05 P6 v30 tier-statistics contract: current ARM64 ReleaseFast producer 7b441bdea79f820f0a99d4eb77d99ab06abd65807208379af2f6f170c92ae8c9 reconciles trace attempts/completions/exits across 12 source/program/AOT service profiles. Current product and ledger tests pass positive checked-fallback and lifecycle counter cases. Historical 0-attempt/9,940-instruction aggregate lacks producer/schema identity and is excluded. P6 tier-statistics acceptance is 1/1; no performance comparison or GA gate credit. Cumulative GA remains 13/26 (50.00%), follow-up optimization 2/7, macOS candidate 11/26 with 15 unresolved, release not ready. Evidence: docs/plan/evidence/native-arm64-p6-tier-statistics-acceptance-v133-20261105/acceptance-decision.json.",
+    "2026-11-05 P3 v73-v76 trace profile and candidate rejection: the natural Express-shaped route profile recorded 40,220 completed trace instructions per lane. The matched v74 trace-on/not-admitted ABBA found no p95 improvement; source initial-load p95 ratio was 1.007 [95% CI 0.990–1.024] and throughput was lower in 5/6 lane-phase pairs. The v75 checked trace-region batching candidate passed scoped source/program/AOT correctness, but v76 measured lower throughput in all six lane-phase pairs and significant p95 regressions for source/AOT initial load; it was reverted to producer 02fc1a9257fa790134e3ea7d3e10d0f1b27eebd7564e9c5fac6e31f768621d88. No causal runtime cost attribution or Node.js comparison is available. P3 remains 0/1 with no GA credit; overall remains 13/26 (50.00%), follow-up optimization 2/7, macOS candidate 11/26 with 15 unresolved, release not ready. Evidence: docs/plan/evidence/native-arm64-p3-express-natural-trace-current-v73-20261105-local/result.json, docs/plan/evidence/native-arm64-p3-trace-enabled-vs-not-admitted-current-v74-20261105-local/result.json, docs/plan/evidence/native-arm64-p3-trace-region-batching-performance-v76-20261105-local/result.json.",
+    "2026-11-05 P2 v46 baseline sealed and v134 host preflight: the old producer fd39d72f969b3100dd0cca9d3ceeb1306d90d6feb44581075405bd41cdf15634 completed seven ABBA phase blocks, five rounds per lane and phase; independent replay passed 7 reports, 30 server rounds and 122880 responses. Post-warmup minus initial-load p95 deltas were +0.285 ms [95% CI +0.128,+0.443] source, +0.574 ms [+0.291,+0.856] program and +0.149 ms [+0.049,+0.248] AOT. This is a phase contrast, not a promotion before/after result. Its SHA256 manifest verifies 179 files and 180031339 bytes within the 256 MiB budget. Current v134 host preflight measured 1.038 visible process CPU cores on 10 logical CPUs and load average 2.09 to 2.21, with no thermal/performance warning; it missed the predeclared cohort admission rule, so no timing cohort ran. P2 remains 0/1; overall remains 13/26 (50.00%), follow-up optimization 2/7, macOS candidate 11/26 with 15 unresolved, release not ready. Evidence: docs/plan/evidence/native-arm64-p2-promotion-benefit-abba-v46-20261105-local/baseline-analysis.json, docs/plan/evidence/native-arm64-p2-promotion-benefit-abba-v46-20261105-local/evidence-files.sha256.json, docs/plan/evidence/native-arm64-p2-promotion-host-preflight-v134-20261105-local/result.json.",
+    "2026-11-06 P2 v139 exact-producer matched cohort: current ARM64 macOS 27.2 ReleaseFast producer 2e1978bf35badad701443506bfac9f127e0f041df51a33dc18e3090a7bbb2a04; Node v24.14.1; source package tree 45b7bbf45b39831dec471318b7291830264501a5427101cf2fdfd7ba0c4e79a1; 80 server rounds and 655360 independently replayed responses. Cross-lane normalized HTTP response and database state checks passed. Initial Node/VJ p95 ratios were 1.484 [1.377,1.839] source, 1.707 [1.257,2.112] program, 2.016 [1.772,2.369] AOT; post-warmup ratios were 1.287 [1.149,1.520], 1.224 [1.143,1.530], and 1.320 [1.239,1.781]. These are matched workload comparisons, not promotion effects. Post-warmup/initial p95 ratios were 0.947 [0.670,1.277] source, 1.175 [0.766,1.275] program, and 1.212 [0.930,1.333] AOT; all include 1. Initial-phase block-2 drift was 1.018x/1.288x/1.213x for source/program/AOT and there is no phase-bracketed host telemetry. No standalone promotion-startup latency or in-phase tier-event signal. P2 remains 0/1; GA remains 13/26=50.00%, follow-up 2/7, candidate 11/26 with 15 unresolved; release not ready. Evidence: docs/plan/evidence/native-arm64-p2-promotion-equivalent-node-cohort-v139-20261106-local/. Same-producer v104 diagnostic evidence observed 11408 optimized completions each in Blog API source/program and 2110 each in Express, but did not retain feedback-event fields; v139 warmup therefore cannot be aligned with its promotion threshold crossing. Producer scope correction: 2e1978bf is an ARM64 macOS candidate, not declared GA1 SHA 837224c9; the declared x86_64 GA artifact and its three reports are absent from this worktree. This acquisition has no GA qualification or progress credit.",
+    "2026-11-06 P6 current ARM64 macOS 27.2 producer revalidation: 12 source/program/AOT profiles pass request plus unattributed/process reconciliation and independent lifecycle promotion reconciliation; 40 Express and 98 Blog responses per lane and 16-table semantic state match; ReleaseFast ledger, product, cost-profile and 58 Python oracle/sealer tests pass. P6 remains 1/1 scoped; no GA gate or performance credit. Overall remains 13/26 (50.00%), follow-up 2/7, macOS candidate 11/26 with 15 unresolved, release not ready. Historical 0-attempt/9,940 trace-instruction record remains unauthenticated. Evidence: docs/plan/evidence/native-arm64-p6-cross-lane-current-producer-v144-20261106-local/.",
+    "2026-11-06 P1 exact-current-producer profile: 12 typed-slot CALL_HOST dispatches per source/program/AOT lane reconcile one-for-one with HostDeferred handoffs; event ratios against successful native commits are 0.008884%/0.008883%/0.009746%. No pure-op hotspot, safe expansion, implementation or performance gain was demonstrated. P1 remains 0/1 and this ARM64 candidate evidence adds no GA credit; overall remains 13/26 (50.00%).",
+    "2026-11-06 P2 v146 current-producer ABBA phase diagnostic: 20 rounds per lane/concurrency/cohort, 240 clean server rounds and 1,966,080 replayed responses. Source/program p95 and throughput show no stable post-warmup gain; AOT c16 changes are small and host-confounded without tier-event instrumentation. No code change or P2 acceptance. GA remains 13/26 (50.00%), follow-up optimization 2/7, P6 1/1 scoped, macOS candidate 11/26 with 15 unresolved.",
+    "2026-11-06 P3 v147 current-producer trace attribution: 12 ReleaseFast profiles confirm trace activity across Express, Blog API, migration and worker for source/program/AOT. Blog API dominates; migration and worker traces are shallow. Trigger threshold and compile duration granularity are incomplete, no per-function cost or benefit is measured, and no code change is justified. P3 remains 0/1; GA remains 13/26 (50.00%), follow-up 2/7, release not ready.",
+    "2026-11-06 P3 v148 function profile: 12 current ARM64 ReleaseFast source/program/AOT profiles pass scoped response and semantic database parity plus trace/request-process counter reconciliation. JSON parse/validation CPU is 382.455/347.250/345.661 us across 98 Blog responses; JWT tracing mixes parsing and crypto host effects, while Express/migration/worker traces remain shallow or host-effect bounded. No code change or measured P3 gain; acceptance remains 0/1 and GA remains 13/26 (50.00%).",
+    {
+      "date": "2026-11-08",
+      "gate": "D01",
+      "result": "Closed after packaging current macOS candidate installation, upgrade and rollback documentation into a formal release-stage archive and replaying install/candidate-replacement/rollback with exact executable identity restoration.",
+      "rootCause": "Earlier no-doc finding used a component-runtime archive, not the formal release package.",
+      "evidence": "docs/plan/evidence/candidate-current-macos-d01-20261108-local/d01-disposition.json",
+      "overallProgress": "17/26 = 65.38%"
+    },
+    "2026-11-08 L01 current ARM64 RC1: transitive re-export with an invalid uncalled body is rejected before main output in source-run, checked-program build and native executable build; valid control passes after admission. Scoped cumulative evidence only; latest frozen candidate qualification and release readiness remain separate. Overall cumulative GA coverage is 18/26 (69.23%). Evidence: docs/plan/evidence/candidate-current-macos-l01-20261108-local/.",
+    "2026-11-08 R02/R05 triage: current candidate remains v1.0.0-rc.1 and only v1.0.0-ga1 tag exists; no GA identity is inferred. The supported-build-matrix check fails because the documented four-target production matrix and current three-target build graph disagree, the release-macos wrapper is absent, and target triples drift. No gate credit; R05 needs matrix/build reconciliation and target validation.",
+    "2026-11-08 R05 root-cause repair: release target registration now includes the declared macOS x86_64 GA target while the candidate subset remains three targets; added the missing make release-macos wrapper, pinned Linux GA matrix rows to glibc 2.35, and updated release matrix checks to inspect the build owner and exact ABI. make check-release-supported-build-matrix passes. The target build is still blocked on this ARM64 host because LLVM-18 is arm64-only, and Intel native validation is unavailable; R05 remains open and overall GA progress stays 18/26 (69.23%).",
+    "2026-11-08 P2 saturated-feedback CAS ABBA diagnostic: ARM64 macOS ReleaseFast baseline/candidate groups each replayed 245,760 source/program/AOT public-read responses; all four groups passed. Candidate p95 median ratios were 1.004 [0.982, 1.035] source, 0.994 [0.984, 1.004] checked-program, and 0.995 [0.988, 1.002] AOT; no stable gain demonstrated. P2 remains 0/1; no GA credit; overall remains 18/26 (69.23%). Evidence: docs/plan/evidence/p2-saturated-feedback-cas-abba-20261108-local/.",
+    "2026-11-08 P1 BytesSlice root-cause correction: the ARM64 macOS 27.2 ReleaseFast authenticated MP4 upload/delete path recorded one inline identity-28 completion and zero checked native-call fallbacks per source/program/AOT lane. 40 Express and 104 Blog API responses passed per lane; cross-lane canonical responses and database states matched; tier coverage reconciliation passed. This closes the local BytesSlice service deferral root check only; no safe pure-op native-baseline expansion or matched performance gain was established. P1 remains 0/1 and receives no GA gate credit; overall GA remains 18/26 (69.23%), follow-up optimization 2/7. Evidence: docs/plan/evidence/native-arm64-p1-mp4-signature-service-20261108-local/result.json.",
+    "2026-11-08 P1 BytesSlice same-workload root confirmation: ARM64 ReleaseFast baseline and candidate differed only in the BytesSlice inline allowlist source line; service checker input path sets matched across 4,155 entries, with only that source file, producer binary, and generated stdlib package outputs differing. Source/program/AOT passed the same authenticated MP4 upload/delete workload and cross-lane response/database checks. Each lane reduced typed-slot CALL_HOST dispatches and HostDeferred reason-10 events from 5 to 4; identity 28 inline completions changed 0 to 1; signatureMatches checkedExecutionCounter changed 1 to 0. Dispatch evidence only, no performance, Node ratio, or GA1 x86 qualification. P1 remains 0/1; overall GA remains 18/26 (69.23%). Evidence: docs/plan/evidence/native-arm64-p1-mp4-signature-baseline-20261108-local/result.json.",
+    "2026-11-09 P7 current ARM64 ReleaseFast shared-environment contract passed through the full Python/Node/C++/VJ checker, including Express, Blog, worker, source/program/AOT, precedence and redaction. Root cause of the initial failure was a stale installed stdlib.vjp/stdlib.vjsi producer identity; rebuilding through build_stdlib_package.py with the consuming executable fixed it. P7 is accepted for this scoped producer; follow-up contracts 3/7. No overall GA gate credit; cumulative progress remains 18/26 (69.23%).",
+    "2026-11-09 P1 native-x86 common-counter replay: the exact 180-request GA1 Express workload passed on GA1 and the x86-native v35 candidate with all route response hashes identical. GA1 recorded 33,809 checked instructions and 4,465 native instructions; the candidate recorded 26,575 checked-loop budget quanta and zero native attempts/completions. The candidate trace records 17 JIT attempts failing as Unknown with no native baseline publication, showing that the earlier no-LLVM cross-build was not the sole blocker. P1 remains 0/1; no ratio, performance claim, or GA credit. Evidence: docs/plan/evidence/native-x86-p1-common-counter-replay-20261109-local/result.json.",
+    "2026-11-10 P1 exact-current-producer Node.js public-read cohort: x86_64 GNU 2.31 ReleaseFast producer c8eef1a1812b5e1cea1bb40879e524373ce316a747e194c96731f691d73efa25 versus Node v24.14.1; 10 rounds per source/program/AOT lane, 327,680 replay-validated responses. VJ/Node throughput ratios 1.668x/1.587x/1.646x, p95 latency 0.464x/0.526x/0.470x, and conservative tick-adjusted CPU/response 0.558x/0.590x/0.571x; all 95% CIs favor VJ. Current-producer comparison only: P1 remains 0/1, follow-up optimization 3/7, cumulative GA 18/26 (69.23%); no gate credit. Evidence: docs/plan/evidence/native-x86-p1-current-candidate-node-equivalent-cohort-20261110-local/.",
+    "2026-11-10 P1 native x86 JIT failure root-cause replay: on native Linux x86_64, the exact 180-request GA1 Express fixture returned identical route response hashes on GA1 and diagnostic producer 225abc6ea910c4e76601c743a48b02f98c1ac388eeea5f7ad60bcc8d7c0cf03b (GNU 2.31 ReleaseFast LLVM). The LLVM candidate published 19 async JIT entries with zero failures; the previously archived no-LLVM candidate recorded 18 failed/unknown entries and zero native runs. The observed failure is isolated to producer/build variant, but its underlying exception remains unknown. The same-source no-LLVM diagnostic control is next. Counter units are not comparable; no performance claim, P1/GA credit. P1 0/1, follow-up 3/7, GA 18/26 (69.23%). Evidence: docs/plan/evidence/native-x86-p1-jit-failure-root-cause-20261110-local/root-cause-summary.json.",
+    "2026-11-10 P1 native x86 JIT failure root cause: the no-LLVM GNU 2.31 x86_64 artifact 7a51c91fb125d996d295b38368a28ee6cbe455243efd2da2b5bc206ad28e9676 was cross-built on ARM64 macOS without a target C++ compiler. build/runtime.zig therefore linked component_baseline_unavailable.cpp; the retained binary contains its exact baseline/optimized-unavailable strings. Native Linux/amd64 build 225abc6ea910c4e76601c743a48b02f98c1ac388eeea5f7ad60bcc8d7c0cf03b selected the direct x86 emitter and passed the exact 180-request GA1 response replay, publishing 19 async JIT entries with no failures. Root cause is build-host/target compiler capability, not simply the absence of LLVM. Counter units remain incomparable; P1 0/1, follow-up 3/7, GA 18/26 (69.23%), zero GA credit. Evidence: docs/plan/evidence/native-x86-p1-jit-failure-root-cause-20261110-local/root-cause-summary.json.",
+    "2026-11-10 P1 common-counter comparison on the fixed 180-request GA1 Express replay: source increment boundaries establish checkedInstructions (GA1 v5) and checkedLoopSteps (candidate v35) count the same checked-loop budget quantum including terminators; nativeInstructions in both records consumed native execution budget. GA1 checked/native counts were 33,809/4,465 (7.572:1); exact candidate 225abc6ea910c4e76601c743a48b02f98c1ac388eeea5f7ad60bcc8d7c0cf03b recorded 183/25,546 (0.00716:1), with exact route response parity, 0 fallback and 0 deoptimization. Checked share declined 88.33% to 0.71%; combined budget steps declined 32.78%. Diagnostic counters are not timing. P1 remains 0/1 pending exact-producer independent performance and remaining gates; overall GA 18/26 (69.23%), no gate credit. Evidence: docs/plan/evidence/native-x86-p1-jit-failure-root-cause-20261110-local/root-cause-summary.json.",
+    "2026-11-10 P2 native image accounting: emitted image function catalogs, code, CFI and relocation vectors now allocate through the candidate memory owner; decoded images are copied into that owner when retained, removing the prior estimated external charge. Guarded ARM64 macOS Debug build and test-component-product passed; the candidate-memory owner assertions passed and the maintained suite reported 8,452,216 peak requested bytes. This closes native image vector ownership only. Original-program closure-caller cache growth and x86_64 Linux ReleaseFast service peak remain unverified; P2 0/1, follow-up 4/7, overall GA 18/26 (69.23%), no credit. See docs/plan/vj-ga-followup-progress-control-2026-11-03.md.",
+    "2026-11-10 P2 latest status: the ARM64 macOS ReleaseFast eight-block same-target comparison replayed 1,310,720 responses; program p50 ratio was 0.981 (95% block-paired interval 0.971–0.992), while source/program/AOT p95 intervals include parity, so no stable performance acceptance or GA credit is claimed. The separate native x86_64 Linux ReleaseFast run validated 16,384 responses and recorded a 58,093,295-byte final registered-owner peak against 67,108,864 bytes; x86 provides correctness and resource-bound evidence only. The static audit still excludes unregistered diagnostic/platform allocations. P2 remains 0/1, follow-up contracts 4/7, and cumulative GA remains 18/26 (69.23%). ARM64 comparison: docs/plan/evidence/native-arm64-p2-currentproducer-releasefast-abba-20261110-local/comparison.json. x86 lifetime evidence: docs/plan/evidence/native-x86-p2-lifetime-refresh-20261110-local/runtime-memory-lifetime-result.json.",
+    "2026-11-10 P2 ARM64 ABBA extension: added eight counterbalanced ARM64 ReleaseFast blocks to the prior eight and independently replayed all 2,621,440 responses. Eight block-pair estimates per lane: program p50 candidate/control 0.990 (95% CI 0.981-0.999), but program p95 0.981 (0.929-1.034); source and AOT p95 and all VJ throughput intervals also cross parity. All 20 lane-round response signatures match across 16 blocks. This narrows uncertainty but does not establish stable tail-latency benefit; x86 is correctness/resource evidence only. P2 remains 0/1, GA remains 18/26 (69.23%), follow-up optimization remains 4/7, and no GA credit is added.",
+    "2026-11-10 bounded ARM64 source/program promotion diagnostic: exact current ReleaseFast candidate and same-source control were profiled at 120 measured and 120 preload requests/lane. All 244 request-tier events per VJ lane were retained with zero drops; async JIT attribution was complete with zero dropped/pending tickets. Source/program optimized-tier attempts were positive for both producers; candidate counts were 40,574/39,031. All 960 responses replayed, semantic lane responses matched after normalizing runtime paths and excluding transport headers, and all eight DB archive hashes and before/after row counts matched. Instrumented correctness evidence only; no timing, stable promotion benefit, or P2 gate credit. Follow-up remains 4/7 and GA 18/26 (69.23%). Evidence: docs/plan/evidence/native-arm64-source-program-promotion-tier-profile-bounded-20261110-local/tier_profile_summary.json.",
+    "2026-11-10 ARM64 P1 current-producer typed-slot attribution: the bounded public-read profile recorded three checked operations per source/program/AOT lane, all CALL_HOST with HostDeferred. Host IDs map to std.http.HttpServe, std.crypto.CryptoLoadSigningKey and std.crypto.CryptoLoadVerificationKey. Candidate source/program checked dispatch to native completed-op event ratios were 0.0014691% and 0.0014812% (not time shares). These required host-effect boundaries provide no safe pure-op baseline expansion; no matched P1 gain or GA credit. Evidence: docs/plan/evidence/native-arm64-source-program-promotion-tier-profile-bounded-20261110-local/tier_profile_summary.json.",
+    "2026-11-10: Current ARM64 ReleaseFast producer passed seven source/program/AOT promotion-invalidation correctness cases, including old program/AOT immutability and rebuilt-AOT dependency refresh. This is correctness/tier lifecycle only; P2 remains 0/1, follow-up optimization 4/7, and cumulative GA 18/26 (69.23%).",
+    "2026-11-10: Exact current ARM64 ReleaseFast producer refreshed 12 P3 source/program/AOT function profiles; 432 responses and all database states matched. The largest trace is in mixed token verification, while policy/routing traces cross host-effect boundaries. No safe isolated candidate; no runtime change or GA credit. P3 remains 0/1, follow-up 4/7, GA 18/26.",
+    "2026-11-10: ARM64 P2 p95 sensitivity reanalysis found a common minimum-ratio pair across source/program/AOT (median ratios 0.995/0.990/0.990; MAD 0.008/0.009/0.008). The pair coincides with 43.80% vs 39.68% observed host busy time under fixed block order. This suggests, but does not prove, shared-host/order influence; no observations were excluded and P2 remains inconclusive at 0/1.",
+    "2026-11-11 progress reconciliation: x86_64 performance remains correctness-only and is excluded from ARM64 optimization acceptance. Checkpoint 1.5 is open, follow-up contracts are 3/7, scoped checkpoint status is 20/35, and cumulative GA remains 18/26 (69.23%). The exact ARM64 request-ID edge-case correctness follow-up passed 12 responses but adds no gate or performance credit. No safe hot checked-dispatch expansion target emerged from the current cross-workload attribution. P1/P2 stay open pending same-target performance and memory/lifecycle acceptance.",
+    "2026-11-11 P1 exact-target ARM64 RSS ABBA: identity-validated process high-water snapshots captured over 16 paired blocks; 2,621,440 responses replay-verified. Candidate peak RSS exceeded GA1 by 1.684x source, 1.872x checked program, and 1.281x AOT; excess was largely present before measured load. Observed RSS is not a total-memory bound or typed-slot attribution. P1 remains 0/1; canonical GA remains 18/26 (69.23%), no gate credit. x86 remains correctness-only.",
+    "2026-11-11 P1 exact-target ARM64 GA1/candidate counter reconciliation: across source/program/AOT, checked-slot work fell from 79,635/79,634/661 GA1 checked instructions to 14/5/5 candidate checked-loop budget quanta (99.9824%/99.9937%/99.2436%). Counter units were source-audited; candidate checked-dispatch counts remain separate, trace opcodes excluded, borrowed remains null. This is work-count attribution, not timing or speedup; exact-target ABBA and candidate total-memory bound remain open. P1 0/1; overall remains 18/26 = 69.23%; no gate credit. Evidence: docs/plan/evidence/native-arm64-p1-ga1-target271-matched-tier-counters-20261111-local/",
+    "2026-11-11 P2 current-producer promotion invalidation: exact ARM64 ReleaseFast candidate fbbb4e04 passed the 7-case feedback-promotion/dependency-mutation oracle. Source and checked-program lanes published optimized code after feedback; source reloaded a changed dependency while retained program/AOT outputs stayed immutable and rebuilt AOT observed the update. Correctness only: P2 remains 0/1 pending performance and total-memory acceptance; cumulative GA remains 18/26 (69.23%), no gate credit. Evidence: docs/plan/evidence/native-arm64-p2-promotion-invalidation-currentproducer-target271-20261111-local/.",
+    "2026-11-11 P3 exact-producer trace attribution: ARM64 ReleaseFast fbbb4e04 traced Express httpRouter::dispatch across source/program/AOT (18 attempts, 108 completed instructions, 18 expected Return/Await/Continue exits per lane; compile/publish 0.082/0.120/0.120ms). Quiet-host 8-pair ABBA p95 and throughput CIs versus the pre-fix producer cross parity for all lanes; candidate p95 remains below Node-equivalent in this workload. The dispatcher is async and crosses route-handler awaits; no trace-attributable product gain is established. P3 remains 0/1, overall GA 18/26 (69.23%), no gate credit. Evidence: docs/plan/evidence/native-arm64-p1-async-resume-feedback-inheritance-20261111-local and docs/plan/evidence/native-arm64-p1-async-resume-feedback-abba-quiet-host-20261111-local/comparison.json."
+  ],
+  "schema": "vj.ga-cumulative-verified-progress.v1",
+  "latestP2OwnershipStage": {
+    "evidence": "docs/plan/evidence/native-x86-p2-lifetime-refresh-20261110-local/runtime-memory-lifetime-result.json",
+    "evidenceManifest": "docs/plan/evidence/native-x86-p2-lifetime-refresh-20261110-local/evidence-manifest.json",
+    "stage": "2026-11-10 native x86 final candidate-owner lifetime measurement",
+    "target": "x86_64-linux.5.10...6.19-gnu.2.31 / native x86_64 Linux / ReleaseFast; correctness and registered-memory evidence only",
+    "releaseFastProducerSha256": "8534af9376d97f5d6dc2ba33e1c6e87e03df68c987238a597737ad6d8efa2273",
+    "formalAcceptance": "Four scoped source-lane rounds validated 16,384 responses and unchanged databases. Final monotonic owner peaks were 58,093,292–58,093,295 bytes (86.566% of 64 MiB). This verifies correctness and the registered owner bound for the exercised x86 lane only; it is not an x86 performance result or complete unregistered-allocation audit.",
+    "p2Acceptance": "0/1; bounded total allocation audit and stable ARM64 ReleaseFast performance acceptance remain open",
+    "followupOptimizationAcceptance": "3/7",
+    "overallGaProgress": "18/26 (69.23%)",
+    "gaProgressCredit": 0,
+    "releaseReady": false
+  },
+  "latestP2PerformanceEvidence": {
+    "evidence": "docs/plan/evidence/native-arm64-p2-currentproducer-releasefast-abba-extended-20261110-local/comparison.json",
+    "acquisitionPlan": "docs/plan/evidence/native-arm64-p2-currentproducer-releasefast-abba-extended-20261110-local/acquisition-plan.json",
+    "evidenceManifest": "docs/plan/evidence/native-arm64-p2-currentproducer-releasefast-abba-extended-20261110-local/evidence-manifest.json",
+    "producerSha256": "ce66318662801d5f4a44418f6c85ac608367b7179c2e51bf19869b2711e39e7a",
+    "controlProducerSha256": "592f958e758f322bf4a496f15bad2867b6053c58ce90b7fdc09f24c5e510ae66",
+    "target": "aarch64-macos.11.0...15.6-none / Apple M4 / ReleaseFast",
+    "sourceSnapshotManifestSha256": "4bc0ef758f4e4907fa33db0933e3e609fa6f07cdd844b1ef0873490abbd901b2",
+    "workloadSourceManifestSha256": "103b5c2f9a151ec20013241ebd9b77cbc86d2900823a0c2ad6d205e83b44e8ec",
+    "validatedResponses": 2621440,
+    "blockPairs": 8,
+    "overallCumulativeProgress": "18/26 = 69.23%",
+    "followupOptimizationAcceptance": "3/7",
+    "p2Acceptance": "0/1",
+    "macosCandidate": "12/26; 14 unresolved",
+    "releaseReady": false,
+    "overallProgressCredit": 0,
+    "status": "All 16 ARM64 ReleaseFast blocks passed independent response replay and cross-block response parity. Eight block-paired estimates narrow uncertainty. Program p50 is 0.990x control (95% CI 0.981-0.999); source and AOT p50 are also about 1% lower. Source, program and AOT p95 intervals still cross parity, as do throughput intervals. P2 performance acceptance remains inconclusive.",
+    "gaQualification": "Same-source ARM64 control/candidate evidence only. No x86 timing comparison. No P2 gate credit because stable tail-latency acceptance and bounded total candidate memory remain open.",
+    "priorComparison": "docs/plan/evidence/native-arm64-p2-currentproducer-releasefast-abba-20261110-local/comparison.json",
+    "priorEvidenceManifestSha256": "828ada1b2c9e20f5b36a36140388c57b8ea6c282cb3f8bfe925e06a7709df4c5",
+    "extensionComparisonSha256": "43cfc3367c82db2b5458785ead7af4da76cccbf975fd88df190b62ade6c72d8a",
+    "extensionEvidenceManifestSha256": "5a7cc042ed3ef5aeaaff40a0a3f33bb14843465c3775c55a989155a3cf05b80f",
+    "blocks": 16
+  },
+  "latestP1BaselineDisposition": {
+    "evidence": "docs/plan/evidence/native-x86-p1-common-counter-replay-20261109-local/attempt-004-acquisition-plan.json",
+    "analysis": "docs/plan/evidence/native-x86-p1-common-counter-replay-20261109-local/result.json",
+    "producerSha256": "45602aadb4544e753094d69dd6d995025f99876dae20918f0c8be0bdfdfaab75",
+    "baselineProducerSha256": "837224c9bb40e267913558f6919c95056f72d620306c0a5c52a22e3ea2cee272",
+    "acceptance": "0/1; exact 180-request Linux x86 replay is behaviorally identical, but the candidate records no native execution and the separate performance/Node.js comparison remains open",
+    "overallCumulativeProgress": "69.23% (18/26)",
+    "gaProgressCredit": 0,
+    "status": "On native x86_64 Linux, GA1 and the x86-native v35 candidate each served the same 180 Express requests with matching route response hashes and exit code 0. GA1 recorded 33,809 checked instructions and 4,465 native instructions; the candidate recorded 26,575 checked-loop quanta but zero native attempts/completions. Its trace records 17 background JIT failures as Unknown and no native baseline publication. This rules out the earlier no-LLVM cross-build as the sole cause and localizes the next root-cause step to the swallowed JIT compile exception; no typed/native ratio or performance claim is valid.",
+    "compileTimeEligibilityRejections": "none observed; 17 background JIT attempts reached the catch-all Unknown failure path, whose current diagnostic drops the exception details"
+  },
+  "latestP3TraceEvidence": {
+    "evidence": "docs/plan/evidence/native-arm64-p3-current-producer-function-timing-v148-20261106-local/analysis-summary.md",
+    "analysis": "docs/plan/evidence/native-arm64-p3-current-producer-function-timing-v148-20261106-local/analysis.json",
+    "manifest": "docs/plan/evidence/native-arm64-p3-current-producer-function-timing-v148-20261106-local/evidence-files.sha256.json",
+    "producerSha256": "52fe97025c9e8e1aba4f7359114fa6b3aa8eeac30b8470cf7b17a240c478032d",
+    "target": "aarch64-macos.27.2...27.2-none / Apple M4 / ReleaseFast",
+    "profileEvidence": "docs/plan/evidence/native-arm64-p3-current-producer-function-timing-v148-20261106-local/service/acceptance.json",
+    "traceThresholdAndCompileEvidence": "docs/plan/evidence/native-arm64-p3-current-producer-trace-distribution-v147-20261106-local/trace-analysis-summary.md",
+    "workloadPackageTreeSha256": "45b7bbf45b39831dec471318b7291830264501a5427101cf2fdfd7ba0c4e79a1",
+    "sourceRevision": "544aa9a080e627c1afa60073fd5e70310614a2dd",
+    "p3Acceptance": "0/1",
+    "overallCumulativeProgress": "13/26 = 50.00%",
+    "followupOptimizationAcceptance": "2/7",
+    "macosCandidate": "11/26; 15 unresolved",
+    "releaseReady": false,
+    "overallProgressCredit": 0,
+    "status": "v148 reconciles trace event and request/process attribution across 12 current-producer profiles and attributes host JSON CPU by identity. Traces in Express/migration/worker are shallow or host-effect bounded; Blog API token verification mixes JSON, base64url and crypto. No pure code path or benefit is established, so no runtime change and P3 remains open."
+  },
+  "latestP7CrossTargetVerification": {
+    "date": "2026-11-07",
+    "status": "passed-scoped",
+    "overallGaProgress": "61.54% (16/26)",
+    "targets": {
+      "aarch64-macos.27.2...27.2-none": {
+        "producerSha256": "59065541784be0889f1c3ce1b8e0214332771723fe40e0fc37587e2dc43f8101",
+        "receipt": "docs/plan/evidence/native-arm64-shared-env-current3-20261107-local/receipt/receipt.json"
+      },
+      "x86_64-linux-gnu-emulated": {
+        "producerSha256": "8f703b6e50ecf16755e2a6c7c7db00195e1e9dca5c90e2aef24e9b2d7b1b6004",
+        "receipt": "docs/plan/evidence/native-x86-shared-env-current-20261107-local/receipt/receipt.json"
+      }
+    },
+    "scope": "Shared Python, Node, C++ and VJ environment checker, including Express, Blog, worker, source/program/AOT and failure boundaries. Synthetic secret sentinel was absent from retained process and payload outputs.",
+    "limitations": "Does not establish the full correctness gate, native x86 performance, or a new overall GA gate."
+  },
+  "latestD01DocumentationEvidence": {
+    "evidence": "docs/plan/evidence/candidate-current-macos-d01-20261108-local/result.json",
+    "disposition": "docs/plan/evidence/candidate-current-macos-d01-20261108-local/d01-disposition.json",
+    "producerSha256": "2c0f75dbc1539c7ae9fb995fe15e44dffa4e79c82ad012ec08a11105dc9ed3a6",
+    "archiveSha256": "6671d7e6e110959d85623781e3d03c2e44b7342575c681992eeba0be79f7d81b",
+    "status": "passed-scoped; local candidate only",
+    "overallCumulativeProgress": "17/26 = 65.38%"
+  },
+  "latestL01SemanticAdmissionEvidence": {
+    "evidence": "docs/plan/evidence/candidate-current-macos-l01-20261108-local/result.json",
+    "disposition": "docs/plan/evidence/candidate-current-macos-l01-20261108-local/l01-disposition.json",
+    "producerSha256": "2c0f75dbc1539c7ae9fb995fe15e44dffa4e79c82ad012ec08a11105dc9ed3a",
+    "executableSha256": "4e58c95a2bd7d738fdb2767dd39b975501bddc474607077b3ccf8cc40c6fe09b",
+    "status": "passed-scoped; local candidate only",
+    "overallCumulativeProgress": "18/26 = 69.23%"
+  },
+  "remainingPriorityAsOf": {
+    "date": "2026-11-08",
+    "sortBasis": "Current acceptance effort and dependency order; retain blocked gates in order, but work on the next feasible item when a required release decision or target platform is unavailable. No blocked item receives credit.",
+    "easiestToHardest": [
+      "R02",
+      "R05",
+      "R03",
+      "L02",
+      "L03",
+      "P01",
+      "P02",
+      "D02"
+    ],
+    "nextAction": "R02 cannot close without the final GA identity/tag/release metadata. R05 matrix/build-graph reconciliation is implemented and its aggregate check passes, but native Intel validation is unavailable on this ARM64 host. R03 awaits formal GA release provenance. Next feasible ordered work is L02: freeze the supported language/public-API subset from current product direction before building its conformance suite; do not infer the contract from historical language documentation.",
+    "blockers": {
+      "R02": "Current candidate is v1.0.0-rc.1; only v1.0.0-ga1 tag exists. No final GA identity/tag/release metadata for this candidate.",
+      "R05": "The four-target GA matrix and three-target candidate subset now reconcile in the build graph; make check-release-supported-build-matrix passes. R05 still requires native macOS x86_64 build/runtime validation, blocked here by ARM64-only LLVM and no native Intel host.",
+      "R03": "Formal release acceptance and source provenance require the final GA release identity and metadata; the available source is still the v1.0.0-rc.1 candidate.",
+      "L02": "No current GA language/public-API subset is declared. The language reference is explicitly historical and the accepted product direction leaves the syntax/API contract open. Freeze the supported subset before deriving and authenticating a conformance suite."
+    }
+  },
+  "latestP2EventAttributionDiagnostic": {
+    "date": "2026-11-08",
+    "evidence": "docs/plan/evidence/p2-auto-pump-event-attribution-20261108-local/analysis-summary.md",
+    "manifest": "docs/plan/evidence/p2-auto-pump-event-attribution-20261108-local/evidence-files.sha256.json",
+    "producerSha256": "2c0f75dbc1539c7ae9fb995fe15e44dffa4e79c82ad012ec08a11105dc9ed3a6",
+    "target": "aarch64-macos.11.0...15.6-none; native Apple Silicon host; ReleaseFast producer",
+    "validatedResponses": 197364,
+    "candidateGeneration": {
+      "source": "1 submitted, 1 published, 0 failed",
+      "program": "1 submitted, 1 published, 0 failed",
+      "aot": "0 submitted, 0 published, 0 failed"
+    },
+    "mappedSampleHotPath": "same-PID one-second sample addresses map to publicPostListRoutes::handlePosts, publicPostListRoutes::response, and httpPolicies::applyApiPolicies on source/program/AOT main-thread stacks",
+    "phaseProfile": "scheduler about 234 ms; await about 187-191 ms; collection about 135 ms per lane; instrumented inclusive scopes overlap and are not latency shares",
+    "limitations": "Bounded request attribution is now complete without increasing ledger capacity. High-volume samples remain diagnostic only; per-generation submit-to-publish duration, uninstrumented performance comparison and total candidate-memory acceptance remain open.",
+    "p2Acceptance": "0/1",
+    "overallProgressCredit": 0,
+    "status": "bounded request-attribution diagnostic complete; P2 remains open with no overall GA credit",
+    "attributionRetentionRootCause": "The benchmark adds four successful setup requests (readiness plus three qualification routes) to the same fixed 256-entry ledger. The 256-load cohort overflowed by four; 252 measured requests fill the cohort exactly with no drops. No runtime capacity increase was made.",
+    "validatedResponsesByAcquisition": {
+      "highVolumeLiveSample": 196608,
+      "boundedAttributionCohort": 756
+    },
+    "boundedAttributionCohortResult": "docs/plan/evidence/p2-auto-pump-event-attribution-20261108-local/payload/request-attribution-252/result.json",
+    "boundedCohortRequestTierAttribution": "source/program/AOT all complete; 256 retained events per lane; zero drops; 252 measured load requests plus four readiness/qualification requests",
+    "boundedCohortAsyncJitAttribution": "all 59 source and 62 program request IDs mapped to retained request identities; AOT none"
+  },
+  "latestP1NodeComparison": {
+    "date": "2026-11-10",
+    "evidence": "docs/plan/evidence/native-x86-p1-current-candidate-node-equivalent-cohort-20261110-local/result.json",
+    "analysis": "docs/plan/evidence/native-x86-p1-current-candidate-node-equivalent-cohort-20261110-local/analysis.json",
+    "manifest": "docs/plan/evidence/native-x86-p1-current-candidate-node-equivalent-cohort-20261110-local/evidence-files.sha256.json",
+    "producerSha256": "c8eef1a1812b5e1cea1bb40879e524373ce316a747e194c96731f691d73efa25",
+    "target": "x86_64-linux.5.10...6.19-gnu.2.31 / native Linux x86_64 / ReleaseFast",
+    "node": "v24.14.1",
+    "validatedResponses": 327680,
+    "lanes": {
+      "source": {
+        "throughputRatioVjOverNode": 1.668,
+        "throughput95CI": [
+          1.59,
+          1.743
+        ],
+        "p95LatencyRatioVjOverNode": 0.464,
+        "p95Latency95CI": [
+          0.433,
+          0.488
+        ],
+        "cpuPerResponseRatioVjOverNodeTickAdjusted": 0.558,
+        "cpuPerResponse95CITickAdjusted": [
+          0.531,
+          0.588
+        ]
+      },
+      "program": {
+        "throughputRatioVjOverNode": 1.587,
+        "throughput95CI": [
+          1.525,
+          1.687
+        ],
+        "p95LatencyRatioVjOverNode": 0.526,
+        "p95Latency95CI": [
+          0.466,
+          0.55
+        ],
+        "cpuPerResponseRatioVjOverNodeTickAdjusted": 0.59,
+        "cpuPerResponse95CITickAdjusted": [
+          0.55,
+          0.615
+        ]
+      },
+      "aot": {
+        "throughputRatioVjOverNode": 1.646,
+        "throughput95CI": [
+          1.569,
+          1.754
+        ],
+        "p95LatencyRatioVjOverNode": 0.47,
+        "p95Latency95CI": [
+          0.43,
+          0.51
+        ],
+        "cpuPerResponseRatioVjOverNodeTickAdjusted": 0.571,
+        "cpuPerResponse95CITickAdjusted": [
+          0.542,
+          0.591
+        ]
+      }
+    },
+    "p1Acceptance": "0/1; current-producer Node screen only, matched before/after tier evidence and total candidate memory bound remain open",
+    "followupOptimizationAcceptance": "3/7",
+    "overallCumulativeProgress": "18/26 = 69.23%",
+    "overallProgressCredit": 0
+  },
+  "latestP1JitFailureRootCause": {
+    "date": "2026-11-10",
+    "evidence": "docs/plan/evidence/native-x86-p1-jit-failure-root-cause-20261110-local/root-cause-summary.json",
+    "acquisition": "docs/plan/evidence/native-x86-p1-jit-failure-root-cause-20261110-local/acquisition-plan.json",
+    "baselineProducerSha256": "837224c9bb40e267913558f6919c95056f72d620306c0a5c52a22e3ea2cee272",
+    "failedCrossBuildProducerSha256": "7a51c91fb125d996d295b38368a28ee6cbe455243efd2da2b5bc206ad28e9676",
+    "nativeLinuxProducerSha256": "225abc6ea910c4e76601c743a48b02f98c1ac388eeea5f7ad60bcc8d7c0cf03b",
+    "finding": "Root cause: the no-LLVM x86_64 GNU 2.31 candidate was cross-built on ARM64 macOS without a target C++ compiler, so build/runtime.zig selected component_baseline_unavailable.cpp. The retained binary contains that exact fallback owner’s baseline/optimized-unavailable strings. The native Linux/amd64 producer selected the direct x86 emitter; its 180-request replay matched all GA1 route response hashes and published 19 async JIT entries with no failures.",
+    "limitations": "Common-unit tier-work comparison comes from a diagnostic 180-request replay, not timing. The exact producer still needs independent uninstrumented performance acceptance; P1 stays 0/1 and there is no GA gate credit.",
+    "overallGaProgress": "69.23% (18/26)",
+    "followupOptimizationAcceptance": "3/7",
+    "p1Acceptance": "0/1",
+    "gaProgressCredit": 0,
+    "releaseReady": false,
+    "counterComparison": {
+      "ga1Checked": 33809,
+      "ga1Native": 4465,
+      "candidateChecked": 183,
+      "candidateNative": 25546,
+      "ga1CheckedNativeRatio": 7.572004479283315,
+      "candidateCheckedNativeRatio": 0.00716354810929304,
+      "checkedShareGa1": 0.8833411715524899,
+      "checkedShareCandidate": 0.007112596680788215,
+      "combinedBudgetStepReductionPercent": 32.77681977321419
+    }
+  },
+  "latestSourceProgramPromotionDiagnostic": {
+    "date": "2026-11-10",
+    "evidence": "docs/plan/evidence/native-arm64-source-program-promotion-tier-profile-bounded-20261110-local/tier_profile_summary.json",
+    "acquisitionPlan": "docs/plan/evidence/native-arm64-source-program-promotion-tier-profile-bounded-20261110-local/acquisition-plan.json",
+    "manifest": "docs/plan/evidence/native-arm64-source-program-promotion-tier-profile-bounded-20261110-local/evidence-manifest.json",
+    "target": "aarch64-macos.11.0...15.6-none / Apple M4 / ReleaseFast",
+    "candidateProducerSha256": "ce66318662801d5f4a44418f6c85ac608367b7179c2e51bf19869b2711e39e7a",
+    "controlProducerSha256": "592f958e758f322bf4a496f15bad2867b6053c58ce90b7fdc09f24c5e510ae66",
+    "validatedResponses": 960,
+    "sourceProgramOptimizedTier": "candidate source 40,574 / program 39,031 attempts; same-source control also positive in both",
+    "requestTierAndAsyncJitAttribution": "complete at 244 events per VJ lane; zero dropped or pending entries",
+    "responseAndDatabaseParity": "normalized application responses equal across four lanes and both producers; all eight database archives identical and stable",
+    "p2Acceptance": "0/1",
+    "followupOptimizationAcceptance": "3/7",
+    "overallCumulativeProgress": "18/26 = 69.23%",
+    "gaProgressCredit": 0,
+    "status": "promotion path observed and fully attributed in bounded instrumented correctness run; no timing or promotion benefit established"
+  },
+  "latestP1Arm64TypedSlotAttribution": {
+    "date": "2026-11-11",
+    "evidence": "docs/plan/evidence/native-arm64-p1-typedslot-function-opcode-20261111-local",
+    "analysis": "counter-ratio-comparison.json; function-opcode-attribution.json",
+    "manifest": "docs/plan/evidence/native-arm64-p1-typedslot-function-opcode-20261111-local/evidence-files.manifest.json",
+    "manifestSha256": "653ad660b031c5f9d7b385887f32b79a1407675faf27728be9809762a4f138dc",
+    "target": "aarch64-macos.27.2.1...27.2.1-none / native Apple M4 / ReleaseFast",
+    "producerSha256": "fbbb4e04af92ce5c20f7d05ffae846b9cac5c5a00adfc7da63022ea349f3b445",
+    "scope": "40 Express and 136 Blog responses per lane; source/program/AOT, 528 responses total; service correctness and cross-lane state/response parity passed",
+    "checkedDispatches": "Express: source 9 (8 scalar/local operations in the serveWithMiddleware closure plus 1 CallHost in http::serve); program 1 CallHost; AOT 1 CallHost. Blog API: 4 checked steps per lane. Blog worker and migration: zero checked steps per lane.",
+    "rootCause": "Program/AOT Express residual dispatch is the http::serve CallHost effect boundary. The source-only closure is eight operations and does not justify expanding native eligibility by itself. No per-site eligibility rejection reason was emitted.",
+    "counterBoundary": "checked loop budget quanta / native instruction counters; no CPU-time attribution or elapsed-time comparison",
+    "p1Acceptance": "0/1; exact-target ARM64 timing and Node screen acquired, but comparable typed-slot/native attribution and total candidate peak-memory bound remain open",
+    "overallCumulativeProgress": "18/26 = 69.23%",
+    "gaProgressCredit": 0,
+    "nextAction": "Use this exact-target comparison only as checked-work attribution. P1 still requires a candidate total-memory bound and causal elapsed-time attribution; retain CallHost effect boundaries and do not expand native eligibility from dispatch residuals alone.",
+    "crossTargetReferenceAudit": "GA1 reference aarch64-macos.27.2...27.2-none differs from candidate aarch64-macos.27.2.1...27.2.1-none; raw counter comparison is excluded from P1 before/after evidence.",
+    "sameTargetArm64Ga1Abba": {
+      "evidence": "docs/plan/evidence/native-arm64-p1-ga1-target271-abba-20261111-local/result.json",
+      "analysis": "docs/plan/evidence/native-arm64-p1-ga1-target271-abba-20261111-local/comparison.json",
+      "target": "aarch64-macos.27.2.1...27.2.1-none / Apple M4 / ReleaseFast / static LLVM 18.1.8 / no sanitizer",
+      "baselineProducerSha256": "cb35a6e7076372c74008e8e1f41355e23f27bb04587a6a8ba51908a97b091bd8",
+      "candidateProducerSha256": "fbbb4e04af92ce5c20f7d05ffae846b9cac5c5a00adfc7da63022ea349f3b445",
+      "pairedBlocks": 8,
+      "validatedResponses": 2621440,
+      "responseParity": "passed for all producer/lane/round signatures and fixture states",
+      "candidateOverGa1P95": {
+        "source": {
+          "candidateOverBaselineGeometricRatio": 0.6069782981744,
+          "pairedGeometricRatio95CI": [
+            0.4762174547830492,
+            0.7736437435342085
+          ],
+          "favorablePairs": 7,
+          "pairs": 8
+        },
+        "program": {
+          "candidateOverBaselineGeometricRatio": 0.5824124740535676,
+          "pairedGeometricRatio95CI": [
+            0.5453735456824024,
+            0.6219668933680417
+          ],
+          "favorablePairs": 8,
+          "pairs": 8
+        },
+        "aot": {
+          "candidateOverBaselineGeometricRatio": 0.6352055649450559,
+          "pairedGeometricRatio95CI": [
+            0.5361072597310625,
+            0.7526219845252159
+          ],
+          "favorablePairs": 8,
+          "pairs": 8
+        }
+      },
+      "candidateOverGa1Throughput": {
+        "source": {
+          "candidateOverBaselineGeometricRatio": 1.3942259440424434,
+          "pairedGeometricRatio95CI": [
+            1.2938020790583538,
+            1.5024446277407544
+          ],
+          "favorablePairs": 8,
+          "pairs": 8
+        },
+        "program": {
+          "candidateOverBaselineGeometricRatio": 1.4521408781315222,
+          "pairedGeometricRatio95CI": [
+            1.4121390242819407,
+            1.4932758699256605
+          ],
+          "favorablePairs": 8,
+          "pairs": 8
+        },
+        "aot": {
+          "candidateOverBaselineGeometricRatio": 1.2475121852952824,
+          "pairedGeometricRatio95CI": [
+            1.185978727532522,
+            1.312238252112776
+          ],
+          "favorablePairs": 8,
+          "pairs": 8
+        }
+      },
+      "candidateOverGa1CpuPerResponse": {
+        "source": {
+          "candidateOverBaselineGeometricRatio": 0.7662031474783331,
+          "pairedGeometricRatio95CI": [
+            0.6984597449946569,
+            0.8405169623772594
+          ],
+          "favorablePairs": 8,
+          "pairs": 8
+        },
+        "program": {
+          "candidateOverBaselineGeometricRatio": 0.7500555432385063,
+          "pairedGeometricRatio95CI": [
+            0.7251211253138969,
+            0.7758473699125434
+          ],
+          "favorablePairs": 8,
+          "pairs": 8
+        },
+        "aot": {
+          "candidateOverBaselineGeometricRatio": 0.8324222375444466,
+          "pairedGeometricRatio95CI": [
+            0.7835084479460784,
+            0.8843896748975331
+          ],
+          "favorablePairs": 8,
+          "pairs": 8
+        }
+      },
+      "candidateOverNodeP95": {
+        "source": {
+          "vjOverNodeGeometricMeanRatio": 0.6289853380048208,
+          "pairedGeometricRatio95CI": [
+            0.48670116740173613,
+            0.8128654335001447
+          ],
+          "interpretation": "vj-better"
+        },
+        "program": {
+          "vjOverNodeGeometricMeanRatio": 0.6147250892630566,
+          "pairedGeometricRatio95CI": [
+            0.45377663631724563,
+            0.8327597878029213
+          ],
+          "interpretation": "vj-better"
+        },
+        "aot": {
+          "vjOverNodeGeometricMeanRatio": 0.6308917887940444,
+          "pairedGeometricRatio95CI": [
+            0.46483897639883964,
+            0.8562630703889974
+          ],
+          "interpretation": "vj-better"
+        }
+      },
+      "candidateOverNodeThroughput": {
+        "source": {
+          "vjOverNodeGeometricMeanRatio": 1.0724243475073103,
+          "pairedGeometricRatio95CI": [
+            1.0138608427874796,
+            1.1343706479130267
+          ],
+          "interpretation": "vj-better"
+        },
+        "program": {
+          "vjOverNodeGeometricMeanRatio": 1.0933618003144192,
+          "pairedGeometricRatio95CI": [
+            1.0039483047126312,
+            1.1907386274525054
+          ],
+          "interpretation": "vj-better"
+        },
+        "aot": {
+          "vjOverNodeGeometricMeanRatio": 1.0823677456170986,
+          "pairedGeometricRatio95CI": [
+            1.0015146467875027,
+            1.1697481814270547
+          ],
+          "interpretation": "vj-better"
+        }
+      },
+      "memoryBoundary": "RSS end-of-load only; no peak-memory bound",
+      "hostAdmission": "No separate pre-run admission sample; block telemetry and Node-control sensitivity retained",
+      "interpretation": "End-to-end performance comparison only; no typed-slot causal claim."
+    },
+    "matchedSameTargetCounterEvidence": "docs/plan/evidence/native-arm64-p1-ga1-target271-matched-tier-counters-20261111-local/comparison.json",
+    "matchedSameTargetCounterManifestSha256": "a58104bb1ca5d688fa81e817af30649f2a91b5eff76c73ed122431d3163c7d05"
+  },
+  "latestArm64PromotionInvalidationCorrectness": {
+    "date": "2026-11-11",
+    "evidence": "docs/plan/evidence/native-arm64-p2-promotion-invalidation-currentproducer-target271-20261111-local/acquisition-plan.json",
+    "manifest": "docs/plan/evidence/native-arm64-p2-promotion-invalidation-currentproducer-target271-20261111-local/evidence-files.sha256.json",
+    "target": "aarch64-macos.27.2.1...27.2.1-none / native Apple M4 / ReleaseFast / static LLVM 18.1.8 / no sanitizer",
+    "producerSha256": "fbbb4e04af92ce5c20f7d05ffae846b9cac5c5a00adfc7da63022ea349f3b445",
+    "cases": "7/7 expected outputs; source and checked-program lanes reached checked-feedback optimized publication; changed source dependency returned to source; retained program/AOT kept old output; rebuilt AOT reflected dependency change",
+    "scope": "Current-producer correctness/invalidation only; generated fixture, no external services. No performance timing or Node comparison.",
+    "p2Acceptance": "0/1",
+    "followupOptimizationAcceptance": "3/7",
+    "overallCumulativeProgress": "18/26 = 69.23%",
+    "gaProgressCredit": 0,
+    "previousEvidence": "docs/plan/evidence/native-arm64-promotion-invalidation-currentproducer-20261110-local/acquisition-plan.json",
+    "previousProducerSha256": "ce66318662801d5f4a44418f6c85ac608367b7179c2e51bf19869b2711e39e7a",
+    "manifestSha256": "3b01ed85c35467983ab46366c1d798de86e616de5174899ad50198363522feac"
+  },
+  "latestP3CurrentProducerAttribution": {
+    "date": "2026-11-11",
+    "target": "aarch64-macos.27.2.1...27.2.1-none / native Apple M4 / ReleaseFast / static LLVM 18.1.8",
+    "candidateProducerSha256": "fbbb4e04af92ce5c20f7d05ffae846b9cac5c5a00adfc7da63022ea349f3b445",
+    "preFixProducerSha256": "f4980906ee616c8fb2d01413f3fba0576875a38ce5a05f2d70fc96b150b91bb7",
+    "traceEvidence": "docs/plan/evidence/native-arm64-p1-async-resume-feedback-inheritance-20261111-local/result.json",
+    "traceAcquisitionPlan": "docs/plan/evidence/native-arm64-p1-async-resume-feedback-inheritance-20261111-local/acquisition-plan.json",
+    "performanceEvidence": "docs/plan/evidence/native-arm64-p1-async-resume-feedback-abba-quiet-host-20261111-local/comparison.json",
+    "performanceManifest": "docs/plan/evidence/native-arm64-p1-async-resume-feedback-abba-quiet-host-20261111-local/evidence-manifest.json",
+    "pairedBlocks": 8,
+    "validatedResponses": 2621440,
+    "profiles": {
+      "source": {
+        "traceAttempts": 18,
+        "traceCompletedInstructions": 108,
+        "traceExits": 18,
+        "traceExitReasons": {
+          "2": 6,
+          "3": 6,
+          "7": 6
+        },
+        "traceCompileAndPublishDurationMs": 0.082125,
+        "candidateOverPreFixP95": {
+          "geometricRatio": 0.9785754174334275,
+          "ci95": [
+            0.9519376881334747,
+            1.0059585407135774
+          ]
+        },
+        "candidateOverPreFixThroughput": {
+          "geometricRatio": 1.0006645045787217,
+          "ci95": [
+            0.9910033605392516,
+            1.0104198336713086
+          ]
+        },
+        "candidateOverNodeP95": {
+          "geometricRatio": 0.7688404726890117,
+          "ci95": [
+            0.7471424986207619,
+            0.7911685836850035
+          ]
+        },
+        "candidateOverNodeThroughput": {
+          "geometricRatio": 1.0168361799357861,
+          "ci95": [
+            1.0051568317409205,
+            1.0286512354849169
+          ]
+        }
+      },
+      "program": {
+        "traceAttempts": 18,
+        "traceCompletedInstructions": 108,
+        "traceExits": 18,
+        "traceExitReasons": {
+          "2": 6,
+          "3": 6,
+          "7": 6
+        },
+        "traceCompileAndPublishDurationMs": 0.120292,
+        "candidateOverPreFixP95": {
+          "geometricRatio": 0.9909579646398817,
+          "ci95": [
+            0.9525338813045274,
+            1.0309320297755056
+          ]
+        },
+        "candidateOverPreFixThroughput": {
+          "geometricRatio": 0.9982731388208412,
+          "ci95": [
+            0.9880041079854434,
+            1.0086489030123518
+          ]
+        },
+        "candidateOverNodeP95": {
+          "geometricRatio": 0.7729707420444176,
+          "ci95": [
+            0.7582439663967415,
+            0.7879835442621536
+          ]
+        },
+        "candidateOverNodeThroughput": {
+          "geometricRatio": 1.017383617145673,
+          "ci95": [
+            1.0095750102278191,
+            1.0252526201127352
+          ]
+        }
+      },
+      "aot": {
+        "traceAttempts": 18,
+        "traceCompletedInstructions": 108,
+        "traceExits": 18,
+        "traceExitReasons": {
+          "2": 6,
+          "3": 6,
+          "7": 6
+        },
+        "traceCompileAndPublishDurationMs": 0.12,
+        "candidateOverPreFixP95": {
+          "geometricRatio": 0.9934518459451089,
+          "ci95": [
+            0.9274424804462078,
+            1.0641593317322582
+          ]
+        },
+        "candidateOverPreFixThroughput": {
+          "geometricRatio": 1.0012031372097134,
+          "ci95": [
+            0.9835620846772407,
+            1.0191605975615825
+          ]
+        },
+        "candidateOverNodeP95": {
+          "geometricRatio": 0.7854821013625255,
+          "ci95": [
+            0.7581528365794958,
+            0.8137965088206792
+          ]
+        },
+        "candidateOverNodeThroughput": {
+          "geometricRatio": 1.0110160635119265,
+          "ci95": [
+            1.000699479845246,
+            1.0214390046822286
+          ]
+        }
+      }
+    },
+    "sourceBoundary": "engine/stdlib/std/httpRouter.vj dispatch is async: route-index matching precedes route-handler awaits; this service path reaches async/host boundaries and yielded six completed trace instructions per recorded attempt.",
+    "traceExitCodes": "ComponentNativeExit values: 2=Return, 3=Await, 7=Continue; all observed reasons are expected exits, not invalid-cursor/helper-rejected deopts.",
+    "interpretation": "Feedback inheritance yields threshold events and trace execution in source/program, but the tested dispatch trace is shallow and exits at expected async/control boundaries. Quiet-host ABBA p95 and throughput intervals versus the pre-fix producer cross parity in all lanes; current candidate remains faster than the Node-equivalent p95 in this workload. This does not prove a trace-attributable service gain or a universal pure hot path.",
+    "p3Acceptance": "0/1",
+    "overallCumulativeProgress": "18/26 = 69.23%",
+    "gaProgressCredit": 0,
+    "nextAction": "Do not expand the async dispatcher trace. P3 needs a separately attributable pure-computation hot path with measured benefit; preserve Return/Await/Continue exits and checked fallback."
+  },
+  "latestP2P95JitterSensitivity": {
+    "date": "2026-11-10",
+    "evidence": "docs/plan/evidence/native-arm64-p2-currentproducer-releasefast-abba-extended-20261110-local/p95-jitter-sensitivity.json",
+    "target": "aarch64-macos.11.0...15.6-none",
+    "candidateProducerSha256": "ce66318662801d5f4a44418f6c85ac608367b7179c2e51bf19869b2711e39e7a",
+    "controlProducerSha256": "592f958e758f322bf4a496f15bad2867b6053c58ce90b7fdc09f24c5e510ae66",
+    "blockPairs": 8,
+    "vJLaneP95MedianRatios": {
+      "source": 0.995,
+      "program": 0.99,
+      "aot": 0.99
+    },
+    "commonOutlierPair": [
+      "block9-baseline-control",
+      "block10-candidate"
+    ],
+    "hostLoadDifference": "control busy 43.80%; candidate busy 39.68%",
+    "interpretation": "Host/order influence is plausible but unproven; medians are near parity. No pair excluded and no stable p95 gain claimed.",
+    "p2Acceptance": "0/1",
+    "gaProgressCredit": 0
+  },
+  "latestP1RequestIdCorrectnessFollowup": {
+    "date": "2026-11-11",
+    "evidence": "docs/plan/evidence/native-arm64-p1-safe-request-id-abba-20261110-local/request-id-invalid-correctness-20261111-local/result.json",
+    "acquisitionPlan": "docs/plan/evidence/native-arm64-p1-safe-request-id-abba-20261110-local/request-id-invalid-correctness-20261111-local/acquisition-plan.json",
+    "manifest": "docs/plan/evidence/native-arm64-p1-safe-request-id-abba-20261110-local/request-id-invalid-correctness-20261111-local/evidence-files.sha256.json",
+    "target": "aarch64-macos.11.0...15.6-none / native ARM64 / ReleaseFast",
+    "producerSha256": "d1bc391d050cf71ac30cf52f63250939dcea11ba42b30dfa3ac071ab6d7cddb2",
+    "validatedResponses": 12,
+    "cases": "valid 36-byte ASCII, empty ID with valid correlation fallback, disallowed ASCII with/without correlation fallback, 128/129-byte boundary",
+    "result": "Baseline and candidate response status/body/application headers and request-ID behavior matched; database copies stayed byte-identical to the seed.",
+    "boundary": "Correctness only; no timing, P1 acceptance, or GA credit.",
+    "p1Acceptance": "0/1",
+    "followupOptimizationAcceptance": "3/7",
+    "overallCumulativeProgress": "18/26 = 69.23%",
+    "gaProgressCredit": 0
+  },
+  "latestP1AsyncResumeFeedbackABBA": {
+    "date": "2026-11-11",
+    "evidence": "docs/plan/evidence/native-arm64-p1-async-resume-feedback-abba-20261111-local/result.json",
+    "analysis": "docs/plan/evidence/native-arm64-p1-async-resume-feedback-abba-20261111-local/comparison.json",
+    "acquisitionPlan": "docs/plan/evidence/native-arm64-p1-async-resume-feedback-abba-20261111-local/acquisition-plan.json",
+    "manifest": "docs/plan/evidence/native-arm64-p1-async-resume-feedback-abba-20261111-local/evidence-files.sha256.json",
+    "target": "aarch64-macos.27.2.1...27.2.1-none / Apple M4 / ReleaseFast / static LLVM / no sanitizer",
+    "baselineProducerSha256": "f4980906ee616c8fb2d01413f3fba0576875a38ce5a05f2d70fc96b150b91bb7",
+    "candidateProducerSha256": "fbbb4e04af92ce5c20f7d05ffae846b9cac5c5a00adfc7da63022ea349f3b445",
+    "blockPairs": 8,
+    "validatedResponses": 2621440,
+    "responseParity": "All lane/round response signatures and fixture states match across baseline and candidate.",
+    "programP95CandidateOverBaseline": {
+      "ratio": 1.2301,
+      "ci95": [
+        0.7155,
+        2.1148
+      ]
+    },
+    "programThroughputCandidateOverBaseline": {
+      "ratio": 0.9607,
+      "ci95": [
+        0.8642,
+        1.0681
+      ]
+    },
+    "programThroughputNodeControlAdjustedSensitivity": {
+      "ratio": 0.8855,
+      "ci95": [
+        0.7965,
+        0.9844
+      ],
+      "favorablePairs": 1,
+      "pairs": 8,
+      "interpretation": "candidate-worse; exploratory sensitivity only"
+    },
+    "hostAdmission": "Not established for primary performance credit: observed one-minute mean load varied across blocks and aggregate busy percentage reached 63.2%.",
+    "p1Acceptance": "0/1",
+    "overallCumulativeProgress": "18/26 = 69.23%",
+    "overallProgressCredit": 0,
+    "status": "Correctness and cross-producer response parity passed. Every primary 95% paired performance interval crosses parity, so this run establishes no performance gain or loss. The Node-control-adjusted program throughput sensitivity is negative and requires investigation under suitable host admission."
+  },
+  "latestP1AsyncResumeFeedbackQuietHostABBA": {
+    "date": "2026-11-11",
+    "evidence": "docs/plan/evidence/native-arm64-p1-async-resume-feedback-abba-quiet-host-20261111-local/result.json",
+    "analysis": "docs/plan/evidence/native-arm64-p1-async-resume-feedback-abba-quiet-host-20261111-local/comparison.json",
+    "acquisitionPlan": "docs/plan/evidence/native-arm64-p1-async-resume-feedback-abba-quiet-host-20261111-local/acquisition-plan.json",
+    "target": "aarch64-macos.27.2.1...27.2.1-none / Apple M4 / ReleaseFast / static LLVM / no sanitizer",
+    "baselineProducerSha256": "f4980906ee616c8fb2d01413f3fba0576875a38ce5a05f2d70fc96b150b91bb7",
+    "candidateProducerSha256": "fbbb4e04af92ce5c20f7d05ffae846b9cac5c5a00adfc7da63022ea349f3b445",
+    "blockPairs": 8,
+    "validatedResponses": 2621440,
+    "responseParity": "All lane/round signatures and fixture states match across all baseline and candidate blocks.",
+    "programP95CandidateOverBaseline": {
+      "candidateOverBaselineGeometricRatio": 0.9909579646398817,
+      "paired95CI": [
+        0.9525338813045274,
+        1.0309320297755056
+      ],
+      "favorablePairs": 2,
+      "pairs": 8
+    },
+    "programThroughputCandidateOverBaseline": {
+      "candidateOverBaselineGeometricRatio": 0.9982731388208412,
+      "paired95CI": [
+        0.9880041079854434,
+        1.0086489030123518
+      ],
+      "favorablePairs": 1,
+      "pairs": 8
+    },
+    "programThroughputNodeControlAdjustedSensitivity": {
+      "ratio": 0.9793825108794711,
+      "ci95": [
+        0.9619174256799417,
+        0.9971647014696334
+      ],
+      "favorablePairs": 0,
+      "pairs": 8,
+      "interpretation": "candidate-worse; exploratory sensitivity only"
+    },
+    "hostAdmission": {
+      "oneMinuteLoadAverage": 4.91,
+      "cpuIdlePercent": 81.38,
+      "systemWideMemoryFreePercent": 54,
+      "admissionThresholds": {
+        "oneMinuteLoadAverageBelow": 5,
+        "cpuIdlePercentAbove": 70,
+        "memoryFreePercentAbove": 50
+      },
+      "admitted": true,
+      "note": "Sample taken after build activity subsided and immediately before the 16-block ABBA. Every block remains included regardless of later host load.",
+      "perBlockOneMinuteLoadMeanRange": [
+        2.004443359375,
+        5.07490234375
+      ],
+      "perBlockBusyPercentMeanRange": [
+        25.051159867454206,
+        44.70477996120105
+      ],
+      "allBlocksIncludedRegardlessOfLaterLoad": true
+    },
+    "traceDiagnostic": {
+      "candidateTraceOpcodeCompletions": 108,
+      "candidateTraceExits": {
+        "return": 6,
+        "await": 6,
+        "continue": 6
+      },
+      "baselineTraceOpcodeCompletions": 0,
+      "baselineTraceExits": {},
+      "interpretation": "The 18 candidate trace exits are normal native control exits after completed trace instructions, not failed trace builds. This confirms inherited feedback enabled trace execution in the program lane; it does not establish a service-level speedup or prove the exploratory throughput sensitivity is caused by the traces."
+    },
+    "p1Acceptance": "0/1",
+    "overallCumulativeProgress": "18/26 = 69.23%",
+    "overallProgressCredit": 0,
+    "status": "Quiet-host replication passed correctness and response parity. Primary program p95 ratio 0.9910 (95% CI 0.9525-1.0309); throughput ratio 0.9983 (95% CI 0.9880-1.0086), both inconclusive. Node-control sensitivity remains about 2.1% adverse (0/8 favorable pairs), exploratory only. Candidate program-lane Express trace instructions completed and exited normally (Return/Await/Continue), not failed compiles. Archive includes 840 evidence files plus the exact 45,115-byte runner input, all hashes verified; baseline worktree retired. No performance credit; cumulative score unchanged.",
+    "evidenceManifest": "docs/plan/evidence/native-arm64-p1-async-resume-feedback-abba-quiet-host-20261111-local/evidence-files.sha256.json",
+    "archiveVerification": "docs/plan/evidence/native-arm64-p1-async-resume-feedback-abba-quiet-host-20261111-local/archive-verification.json",
+    "runnerInputSha256": "e454c4bde345b9a25a9f854ec4d637031b6e79fb79039061468070f3cfae53e1",
+    "runnerInputBytes": 45115
+  },
+  "latestP1Arm64Ga1Target271ABBA": {
+    "date": "2026-11-11",
+    "evidence": "docs/plan/evidence/native-arm64-p1-ga1-target271-abba-20261111-local/result.json",
+    "analysis": "docs/plan/evidence/native-arm64-p1-ga1-target271-abba-20261111-local/comparison.json",
+    "acquisitionPlan": "docs/plan/evidence/native-arm64-p1-ga1-target271-abba-20261111-local/acquisition-plan.json",
+    "manifest": "docs/plan/evidence/native-arm64-p1-ga1-target271-abba-20261111-local/evidence-files.sha256.json",
+    "target": "aarch64-macos.27.2.1...27.2.1-none / native Apple M4 / ReleaseFast / static LLVM 18.1.8",
+    "baselineProducerSha256": "cb35a6e7076372c74008e8e1f41355e23f27bb04587a6a8ba51908a97b091bd8",
+    "candidateProducerSha256": "fbbb4e04af92ce5c20f7d05ffae846b9cac5c5a00adfc7da63022ea349f3b445",
+    "pairedBlocks": 8,
+    "validatedResponses": 2621440,
+    "responseParity": "all lane/round responses and fixture states matched after declared runtime-specific canonicalization",
+    "candidateOverGa1P95": {
+      "source": {
+        "candidateOverBaselineGeometricRatio": 0.6069782981744,
+        "pairedGeometricRatio95CI": [
+          0.4762174547830492,
+          0.7736437435342085
+        ],
+        "favorablePairs": 7,
+        "pairs": 8
+      },
+      "program": {
+        "candidateOverBaselineGeometricRatio": 0.5824124740535676,
+        "pairedGeometricRatio95CI": [
+          0.5453735456824024,
+          0.6219668933680417
+        ],
+        "favorablePairs": 8,
+        "pairs": 8
+      },
+      "aot": {
+        "candidateOverBaselineGeometricRatio": 0.6352055649450559,
+        "pairedGeometricRatio95CI": [
+          0.5361072597310625,
+          0.7526219845252159
+        ],
+        "favorablePairs": 8,
+        "pairs": 8
+      }
+    },
+    "candidateOverGa1P50": {
+      "source": {
+        "candidateOverBaselineGeometricRatio": 0.8323820461539019,
+        "pairedGeometricRatio95CI": [
+          0.7799271919887988,
+          0.8883648087619277
+        ],
+        "favorablePairs": 8,
+        "pairs": 8
+      },
+      "program": {
+        "candidateOverBaselineGeometricRatio": 0.8086413245591042,
+        "pairedGeometricRatio95CI": [
+          0.7764190778295356,
+          0.8422008300113768
+        ],
+        "favorablePairs": 8,
+        "pairs": 8
+      },
+      "aot": {
+        "candidateOverBaselineGeometricRatio": 0.9206928839789748,
+        "pairedGeometricRatio95CI": [
+          0.8283255681595783,
+          1.023360160779458
+        ],
+        "favorablePairs": 7,
+        "pairs": 8
+      }
+    },
+    "candidateOverGa1P99": {
+      "source": {
+        "candidateOverBaselineGeometricRatio": 0.9606210159530088,
+        "pairedGeometricRatio95CI": [
+          0.6960579503584442,
+          1.3257412487212976
+        ],
+        "favorablePairs": 5,
+        "pairs": 8
+      },
+      "program": {
+        "candidateOverBaselineGeometricRatio": 0.8449716222168268,
+        "pairedGeometricRatio95CI": [
+          0.7117514329593246,
+          1.0031269475400386
+        ],
+        "favorablePairs": 6,
+        "pairs": 8
+      },
+      "aot": {
+        "candidateOverBaselineGeometricRatio": 0.8802003264000586,
+        "pairedGeometricRatio95CI": [
+          0.5874314073529787,
+          1.3188818386233008
+        ],
+        "favorablePairs": 3,
+        "pairs": 8
+      }
+    },
+    "candidateOverGa1Throughput": {
+      "source": {
+        "candidateOverBaselineGeometricRatio": 1.3942259440424434,
+        "pairedGeometricRatio95CI": [
+          1.2938020790583538,
+          1.5024446277407544
+        ],
+        "favorablePairs": 8,
+        "pairs": 8
+      },
+      "program": {
+        "candidateOverBaselineGeometricRatio": 1.4521408781315222,
+        "pairedGeometricRatio95CI": [
+          1.4121390242819407,
+          1.4932758699256605
+        ],
+        "favorablePairs": 8,
+        "pairs": 8
+      },
+      "aot": {
+        "candidateOverBaselineGeometricRatio": 1.2475121852952824,
+        "pairedGeometricRatio95CI": [
+          1.185978727532522,
+          1.312238252112776
+        ],
+        "favorablePairs": 8,
+        "pairs": 8
+      }
+    },
+    "candidateOverGa1CpuPerResponse": {
+      "source": {
+        "candidateOverBaselineGeometricRatio": 0.7662031474783331,
+        "pairedGeometricRatio95CI": [
+          0.6984597449946569,
+          0.8405169623772594
+        ],
+        "favorablePairs": 8,
+        "pairs": 8
+      },
+      "program": {
+        "candidateOverBaselineGeometricRatio": 0.7500555432385063,
+        "pairedGeometricRatio95CI": [
+          0.7251211253138969,
+          0.7758473699125434
+        ],
+        "favorablePairs": 8,
+        "pairs": 8
+      },
+      "aot": {
+        "candidateOverBaselineGeometricRatio": 0.8324222375444466,
+        "pairedGeometricRatio95CI": [
+          0.7835084479460784,
+          0.8843896748975331
+        ],
+        "favorablePairs": 8,
+        "pairs": 8
+      }
+    },
+    "candidateOverNode": {
+      "source": {
+        "p95": {
+          "vjOverNodeGeometricMeanRatio": 0.6289853380048208,
+          "pairedGeometricRatio95CI": [
+            0.48670116740173613,
+            0.8128654335001447
+          ],
+          "interpretation": "vj-better"
+        },
+        "p99": {
+          "vjOverNodeGeometricMeanRatio": 0.6135312705177519,
+          "pairedGeometricRatio95CI": [
+            0.4475527442212347,
+            0.8410642650803507
+          ],
+          "interpretation": "vj-better"
+        },
+        "throughputRequestsPerSecond": {
+          "vjOverNodeGeometricMeanRatio": 1.0724243475073103,
+          "pairedGeometricRatio95CI": [
+            1.0138608427874796,
+            1.1343706479130267
+          ],
+          "interpretation": "vj-better"
+        },
+        "cpuMsPerValidatedResponse": {
+          "vjOverNodeGeometricMeanRatio": 0.7027096100287753,
+          "pairedGeometricRatio95CI": [
+            0.6672435069385326,
+            0.7400608486884579
+          ],
+          "interpretation": "vj-better"
+        }
+      },
+      "program": {
+        "p95": {
+          "vjOverNodeGeometricMeanRatio": 0.6147250892630566,
+          "pairedGeometricRatio95CI": [
+            0.45377663631724563,
+            0.8327597878029213
+          ],
+          "interpretation": "vj-better"
+        },
+        "p99": {
+          "vjOverNodeGeometricMeanRatio": 0.5801093319081425,
+          "pairedGeometricRatio95CI": [
+            0.40491326378589665,
+            0.8311084547352702
+          ],
+          "interpretation": "vj-better"
+        },
+        "throughputRequestsPerSecond": {
+          "vjOverNodeGeometricMeanRatio": 1.0933618003144192,
+          "pairedGeometricRatio95CI": [
+            1.0039483047126312,
+            1.1907386274525054
+          ],
+          "interpretation": "vj-better"
+        },
+        "cpuMsPerValidatedResponse": {
+          "vjOverNodeGeometricMeanRatio": 0.6993655925613248,
+          "pairedGeometricRatio95CI": [
+            0.6560943564852962,
+            0.7454906862464599
+          ],
+          "interpretation": "vj-better"
+        }
+      },
+      "aot": {
+        "p95": {
+          "vjOverNodeGeometricMeanRatio": 0.6308917887940444,
+          "pairedGeometricRatio95CI": [
+            0.46483897639883964,
+            0.8562630703889974
+          ],
+          "interpretation": "vj-better"
+        },
+        "p99": {
+          "vjOverNodeGeometricMeanRatio": 0.5945624589063795,
+          "pairedGeometricRatio95CI": [
+            0.4107099185255904,
+            0.8607158035283098
+          ],
+          "interpretation": "vj-better"
+        },
+        "throughputRequestsPerSecond": {
+          "vjOverNodeGeometricMeanRatio": 1.0823677456170986,
+          "pairedGeometricRatio95CI": [
+            1.0015146467875027,
+            1.1697481814270547
+          ],
+          "interpretation": "vj-better"
+        },
+        "cpuMsPerValidatedResponse": {
+          "vjOverNodeGeometricMeanRatio": 0.7021952258975132,
+          "pairedGeometricRatio95CI": [
+            0.6623554664363698,
+            0.7444312914425503
+          ],
+          "interpretation": "vj-better"
+        }
+      }
+    },
+    "hostTelemetry": {
+      "baseline": {
+        "meanOneMinuteLoadRange": [
+          3.159521484375,
+          6.3673095703125
+        ],
+        "meanAggregateBusyPercentRange": [
+          25.2107377534611,
+          40.459214211125676
+        ]
+      },
+      "candidate": {
+        "meanOneMinuteLoadRange": [
+          2.8697265625,
+          7.1970703125
+        ],
+        "meanAggregateBusyPercentRange": [
+          28.797479225527823,
+          63.90112402198942
+        ]
+      }
+    },
+    "memoryBoundary": "not established by this acquisition; peakRssBytesBeforeShutdown is absent in the reports, and rssEndBytes is not a peak",
+    "p1Acceptance": "0/1; exact-target ARM64 timing and Node screen acquired, but comparable typed-slot/native attribution and total candidate peak-memory bound remain open",
+    "overallCumulativeProgress": "18/26 = 69.23%",
+    "gaProgressCredit": 0,
+    "status": "Exact-target end-to-end performance improves vs GA1 and Node-equivalent across the primary p95, throughput and CPU measures; attribution and total memory bound remain open.",
+    "manifestSha256": "1fee2b67740af17e88cb51e2293da0e17380f09aeeedaa8be277c531a1228e72",
+    "archiveVerification": "docs/plan/evidence/native-arm64-p1-ga1-target271-abba-20261111-local/archive-verification.json",
+    "archiveVerifiedEntries": 2240,
+    "archiveBytes": 686844498
+  },
+  "latestP1Arm64Ga1Target271RssABBA": {
+    "date": "2026-11-11",
+    "evidence": "docs/plan/evidence/native-arm64-p1-ga1-target271-rss-abba-20261111-local/result.json",
+    "analysis": "docs/plan/evidence/native-arm64-p1-ga1-target271-rss-abba-20261111-local/comparison.json",
+    "acquisitionPlan": "docs/plan/evidence/native-arm64-p1-ga1-target271-rss-abba-20261111-local/acquisition-plan.json",
+    "manifest": "docs/plan/evidence/native-arm64-p1-ga1-target271-rss-abba-20261111-local/evidence-files.sha256.json",
+    "manifestSha256": "aa9de739551fdec3296d86c7bd798295a4cd33a6339a16edd5616963c0cdbf9a",
+    "target": "aarch64-macos.27.2.1...27.2.1-none / native Apple M4 / ReleaseFast / static LLVM 18.1.8",
+    "baselineProducerSha256": "cb35a6e7076372c74008e8e1f41355e23f27bb04587a6a8ba51908a97b091bd8",
+    "candidateProducerSha256": "fbbb4e04af92ce5c20f7d05ffae846b9cac5c5a00adfc7da63022ea349f3b445",
+    "pairedBlocks": 8,
+    "validatedResponses": 2621440,
+    "candidateOverGa1P95": {
+      "source": {
+        "baselineBlockMean": 2.7701626,
+        "candidateBlockMean": 2.2144114999999998,
+        "candidateOverBaselineBlockRatioMean": 0.7863341785119787,
+        "candidateOverBaselineGeometricMeanRatio": 0.6997535489560958,
+        "pairedLogRatio95CI": [
+          -0.7310184410636805,
+          0.016964283362046473
+        ],
+        "pairedGeometricRatio95CI": [
+          0.48141844402426676,
+          1.0171089939627844
+        ],
+        "pairedRatios": [
+          0.5600330988452638,
+          2.093927180818362,
+          0.663093916948768,
+          0.5773035235143101,
+          0.5676162460911933,
+          0.620308911480196,
+          0.5674291475554677,
+          0.6409614028422693
+        ],
+        "pairs": 8,
+        "favorablePairs": 7
+      },
+      "program": {
+        "baselineBlockMean": 2.77907505,
+        "candidateBlockMean": 1.89312915,
+        "candidateOverBaselineBlockRatioMean": 0.6811790467541463,
+        "candidateOverBaselineGeometricMeanRatio": 0.6433958370357058,
+        "pairedLogRatio95CI": [
+          -0.7124656312660161,
+          -0.16952463764719383
+        ],
+        "pairedGeometricRatio95CI": [
+          0.4904334773639773,
+          0.8440659584248886
+        ],
+        "pairedRatios": [
+          0.547243229376395,
+          1.4239922113397474,
+          0.587998488596786,
+          0.5628025531721034,
+          0.5680100940365712,
+          0.5426311917048952,
+          0.5822599104849263,
+          0.6344946953217456
+        ],
+        "pairs": 8,
+        "favorablePairs": 7
+      },
+      "aot": {
+        "baselineBlockMean": 2.36396675,
+        "candidateBlockMean": 2.224367675,
+        "candidateOverBaselineBlockRatioMean": 0.9490561924524797,
+        "candidateOverBaselineGeometricMeanRatio": 0.7982148846992738,
+        "pairedLogRatio95CI": [
+          -0.669841593234483,
+          0.21908671581516587
+        ],
+        "pairedGeometricRatio95CI": [
+          0.5117896423076518,
+          1.2449392279269054
+        ],
+        "pairedRatios": [
+          0.6491512101443214,
+          2.9460749259528485,
+          0.7127361081220677,
+          0.7281394583445965,
+          0.6590039532394307,
+          0.5868563461674431,
+          0.6550583553390692,
+          0.6554291823100606
+        ],
+        "pairs": 8,
+        "favorablePairs": 7
+      }
+    },
+    "candidateOverGa1PeakRss": {
+      "source": {
+        "ratio": 1.684437344493359,
+        "pairedGeometricRatio95CI": [
+          1.676109096495538,
+          1.692806973875517
+        ],
+        "baselineMeanBytes": 94152704,
+        "candidateMeanBytes": 158597120,
+        "candidateMaximumObservedBytes": 160169984
+      },
+      "program": {
+        "ratio": 1.8716158520379271,
+        "pairedGeometricRatio95CI": [
+          1.8617801155613292,
+          1.8815035504574145
+        ],
+        "baselineMeanBytes": 65048576,
+        "candidateMeanBytes": 121745408,
+        "candidateMaximumObservedBytes": 122454016
+      },
+      "aot": {
+        "ratio": 1.2810927478411889,
+        "pairedGeometricRatio95CI": [
+          1.276128068737522,
+          1.2860767416509624
+        ],
+        "baselineMeanBytes": 91944960,
+        "candidateMeanBytes": 117790720,
+        "candidateMaximumObservedBytes": 118865920
+      }
+    },
+    "processRssByPhase": {
+      "source": {
+        "baseline": {
+          "readiness": {
+            "meanResidentSetBytes": 90471628.8,
+            "maximumResidentSetBytes": 91078656,
+            "observations": 40
+          },
+          "beforeMeasuredLoad": {
+            "meanResidentSetBytes": 92968550.4,
+            "maximumResidentSetBytes": 93339648,
+            "observations": 40
+          },
+          "afterMeasuredLoad": {
+            "meanResidentSetBytes": 93981900.8,
+            "maximumResidentSetBytes": 94355456,
+            "observations": 40
+          },
+          "beforeShutdown": {
+            "meanResidentSetBytes": 93981900.8,
+            "maximumResidentSetBytes": 94355456,
+            "observations": 40
+          }
+        },
+        "candidate": {
+          "readiness": {
+            "meanResidentSetBytes": 101060608,
+            "maximumResidentSetBytes": 101695488,
+            "observations": 40
+          },
+          "beforeMeasuredLoad": {
+            "meanResidentSetBytes": 156236595.2,
+            "maximumResidentSetBytes": 158597120,
+            "observations": 40
+          },
+          "afterMeasuredLoad": {
+            "meanResidentSetBytes": 154835353.6,
+            "maximumResidentSetBytes": 160169984,
+            "observations": 40
+          },
+          "beforeShutdown": {
+            "meanResidentSetBytes": 154835353.6,
+            "maximumResidentSetBytes": 160169984,
+            "observations": 40
+          }
+        }
+      },
+      "program": {
+        "baseline": {
+          "readiness": {
+            "meanResidentSetBytes": 61927014.4,
+            "maximumResidentSetBytes": 63062016,
+            "observations": 40
+          },
+          "beforeMeasuredLoad": {
+            "meanResidentSetBytes": 63741132.8,
+            "maximumResidentSetBytes": 64995328,
+            "observations": 40
+          },
+          "afterMeasuredLoad": {
+            "meanResidentSetBytes": 64510771.2,
+            "maximumResidentSetBytes": 65716224,
+            "observations": 40
+          },
+          "beforeShutdown": {
+            "meanResidentSetBytes": 64510771.2,
+            "maximumResidentSetBytes": 65716224,
+            "observations": 40
+          }
+        },
+        "candidate": {
+          "readiness": {
+            "meanResidentSetBytes": 103975731.2,
+            "maximumResidentSetBytes": 109953024,
+            "observations": 40
+          },
+          "beforeMeasuredLoad": {
+            "meanResidentSetBytes": 119584358.4,
+            "maximumResidentSetBytes": 120832000,
+            "observations": 40
+          },
+          "afterMeasuredLoad": {
+            "meanResidentSetBytes": 121064243.2,
+            "maximumResidentSetBytes": 122454016,
+            "observations": 40
+          },
+          "beforeShutdown": {
+            "meanResidentSetBytes": 121064243.2,
+            "maximumResidentSetBytes": 122454016,
+            "observations": 40
+          }
+        }
+      },
+      "aot": {
+        "baseline": {
+          "readiness": {
+            "meanResidentSetBytes": 88624332.8,
+            "maximumResidentSetBytes": 90046464,
+            "observations": 40
+          },
+          "beforeMeasuredLoad": {
+            "meanResidentSetBytes": 90036224,
+            "maximumResidentSetBytes": 91619328,
+            "observations": 40
+          },
+          "afterMeasuredLoad": {
+            "meanResidentSetBytes": 90741964.8,
+            "maximumResidentSetBytes": 92225536,
+            "observations": 40
+          },
+          "beforeShutdown": {
+            "meanResidentSetBytes": 90741964.8,
+            "maximumResidentSetBytes": 92225536,
+            "observations": 40
+          }
+        },
+        "candidate": {
+          "readiness": {
+            "meanResidentSetBytes": 106634035.2,
+            "maximumResidentSetBytes": 109199360,
+            "observations": 40
+          },
+          "beforeMeasuredLoad": {
+            "meanResidentSetBytes": 115451084.8,
+            "maximumResidentSetBytes": 117915648,
+            "observations": 40
+          },
+          "afterMeasuredLoad": {
+            "meanResidentSetBytes": 116446822.4,
+            "maximumResidentSetBytes": 118865920,
+            "observations": 40
+          },
+          "beforeShutdown": {
+            "meanResidentSetBytes": 116446822.4,
+            "maximumResidentSetBytes": 118865920,
+            "observations": 40
+          }
+        }
+      },
+      "node-equivalent": {
+        "baseline": {
+          "readiness": {
+            "meanResidentSetBytes": 77390233.6,
+            "maximumResidentSetBytes": 77676544,
+            "observations": 40
+          },
+          "beforeMeasuredLoad": {
+            "meanResidentSetBytes": 172985958.4,
+            "maximumResidentSetBytes": 181469184,
+            "observations": 40
+          },
+          "afterMeasuredLoad": {
+            "meanResidentSetBytes": 238820966.4,
+            "maximumResidentSetBytes": 255000576,
+            "observations": 40
+          },
+          "beforeShutdown": {
+            "meanResidentSetBytes": 238820966.4,
+            "maximumResidentSetBytes": 255000576,
+            "observations": 40
+          }
+        },
+        "candidate": {
+          "readiness": {
+            "meanResidentSetBytes": 77401702.4,
+            "maximumResidentSetBytes": 77578240,
+            "observations": 40
+          },
+          "beforeMeasuredLoad": {
+            "meanResidentSetBytes": 172810240,
+            "maximumResidentSetBytes": 182026240,
+            "observations": 40
+          },
+          "afterMeasuredLoad": {
+            "meanResidentSetBytes": 240284876.8,
+            "maximumResidentSetBytes": 256606208,
+            "observations": 40
+          },
+          "beforeShutdown": {
+            "meanResidentSetBytes": 240276275.2,
+            "maximumResidentSetBytes": 256606208,
+            "observations": 40
+          }
+        }
+      }
+    },
+    "acceptance": "P1 remains 0/1; observed workload RSS does not establish total candidate memory bound or typed-slot causal attribution. No GA credit; overall GA stays 18/26 (69.23%).",
+    "nextAction": "Investigate the candidate memory increase that is already present before measured load (source +60.3 MiB, program +53.2 MiB, AOT +24.2 MiB mean RSS over GA1) at the load-start snapshot, while separately retaining the required total-memory bound and comparable typed-slot/native attribution gates."
+  },
+  "latestP1Arm64Ga1Target271MatchedTierCounters": {
+    "date": "2026-11-11",
+    "evidence": "docs/plan/evidence/native-arm64-p1-ga1-target271-matched-tier-counters-20261111-local",
+    "result": "docs/plan/evidence/native-arm64-p1-ga1-target271-matched-tier-counters-20261111-local/result.json",
+    "comparison": "docs/plan/evidence/native-arm64-p1-ga1-target271-matched-tier-counters-20261111-local/comparison.json",
+    "acquisitionPlan": "docs/plan/evidence/native-arm64-p1-ga1-target271-matched-tier-counters-20261111-local/acquisition-plan.json",
+    "manifest": "docs/plan/evidence/native-arm64-p1-ga1-target271-matched-tier-counters-20261111-local/evidence-files.sha256.json",
+    "manifestSha256": "a58104bb1ca5d688fa81e817af30649f2a91b5eff76c73ed122431d3163c7d05",
+    "archiveVerification": "docs/plan/evidence/native-arm64-p1-ga1-target271-matched-tier-counters-20261111-local/archive-verification.json",
+    "archiveVerifiedEntries": 4,
+    "archiveBytes": 59062,
+    "target": "aarch64-macos.27.2.1...27.2.1-none / native Apple M4 / ReleaseFast / static LLVM 18.1.8 / no sanitizer",
+    "ga1ProducerSha256": "cb35a6e7076372c74008e8e1f41355e23f27bb04587a6a8ba51908a97b091bd8",
+    "candidateProducerSha256": "fbbb4e04af92ce5c20f7d05ffae846b9cac5c5a00adfc7da63022ea349f3b445",
+    "scope": "Source/program/AOT; Express, Blog API, worker and migration; exact workload acquisition, 40 Express + 136 Blog responses per candidate lane; source acquisition parity passed",
+    "aggregates": {
+      "source": {
+        "ga1CheckedInstructions": 79635,
+        "candidateCheckedLoopQuanta": 14,
+        "reductionPercent": 99.9824197902932,
+        "ga1TypedSharePercent": 18.47435489970004,
+        "candidateTypedSharePercent": 0.005661872947571056
+      },
+      "program": {
+        "ga1CheckedInstructions": 79634,
+        "candidateCheckedLoopQuanta": 5,
+        "reductionPercent": 99.99372127483235,
+        "ga1TypedSharePercent": 18.474122911819084,
+        "candidateTypedSharePercent": 0.002162021922902298
+      },
+      "aot": {
+        "ga1CheckedInstructions": 661,
+        "candidateCheckedLoopQuanta": 5,
+        "reductionPercent": 99.24357034795764,
+        "ga1TypedSharePercent": 0.18315018315018314,
+        "candidateTypedSharePercent": 0.0022863727610694736
+      }
+    },
+    "counterUnitBoundary": "GA1 checkedInstructions and candidate checkedLoopSteps are checked-loop budget quanta including terminators; candidate validated checkedDispatchSteps is a distinct unit. Trace completed-opcode counts are excluded from native budget-step denominators; borrowed count is null, not zero.",
+    "performanceLimit": "Counter-work ratios only, not elapsed time, CPU time or speedup. Exact-target ABBA and total candidate memory bound remain the P1 gates.",
+    "p1Acceptance": "0/1",
+    "overallCumulativeProgress": "18/26 = 69.23%",
+    "gaProgressCredit": 0,
+    "status": "matched-target diagnostic counter comparison complete; no GA credit",
+    "sourceInputIdentityComparison": "124 non-zig-out source/workload paths and hashes exactly match; target-specific generated outputs excluded and producer binaries separately pinned"
+  },
+  "latestP2CurrentProducerFeedbackPromotionCorrectness": {
+    "date": "2026-11-11",
+    "evidence": "docs/plan/evidence/native-arm64-p2-promotion-invalidation-currentproducer-target271-20261111-local",
+    "result": "docs/plan/evidence/native-arm64-p2-promotion-invalidation-currentproducer-target271-20261111-local/result.json",
+    "acquisitionPlan": "docs/plan/evidence/native-arm64-p2-promotion-invalidation-currentproducer-target271-20261111-local/acquisition-plan.json",
+    "manifest": "docs/plan/evidence/native-arm64-p2-promotion-invalidation-currentproducer-target271-20261111-local/evidence-files.sha256.json",
+    "manifestSha256": "3b01ed85c35467983ab46366c1d798de86e616de5174899ad50198363522feac",
+    "archiveVerification": "docs/plan/evidence/native-arm64-p2-promotion-invalidation-currentproducer-target271-20261111-local/archive-verification.json",
+    "archiveVerifiedEntries": 33,
+    "archiveBytes": 6480927,
+    "target": "aarch64-macos.27.2.1...27.2.1-none / native Apple M4 / ReleaseFast / static LLVM 18.1.8 / no sanitizer",
+    "producerSha256": "fbbb4e04af92ce5c20f7d05ffae846b9cac5c5a00adfc7da63022ea349f3b445",
+    "cases": "7/7 expected outputs; source and checked-program lanes reached checked-feedback optimized publication; changed source dependency returned to source; retained program/AOT kept old output; rebuilt AOT reflected dependency change",
+    "scope": "Current-producer correctness/invalidation only; generated fixture, no external services. No performance timing or Node comparison.",
+    "p2Acceptance": "0/1",
+    "followupOptimizationAcceptance": "3/7",
+    "overallCumulativeProgress": "18/26 = 69.23%",
+    "gaProgressCredit": 0,
+    "status": "current-producer feedback-promotion and dependency-invalidation correctness passed; P2 performance and total-memory acceptance remain open"
+  },
+  "latestP3ExactArm64AsyncResumeTrace": {
+    "date": "2026-11-11",
+    "evidence": "docs/plan/evidence/native-arm64-p1-async-resume-feedback-inheritance-20261111-local/result.json",
+    "performanceEvidence": "docs/plan/evidence/native-arm64-p1-async-resume-feedback-abba-quiet-host-20261111-local/comparison.json",
+    "candidateProducerSha256": "fbbb4e04af92ce5c20f7d05ffae846b9cac5c5a00adfc7da63022ea349f3b445",
+    "sourceOverlayManifestSha256": "1225a9f7b71c68f9c49406e888adbaccd42d9be968621b0f806448bce75977fa",
+    "p3Acceptance": "0/1",
+    "overallCumulativeProgress": "18/26 = 69.23%",
+    "gaProgressCredit": 0,
+    "status": "Feedback inheritance yields threshold events and trace execution in source/program, but the tested dispatch trace is shallow and exits at expected async/control boundaries. Quiet-host ABBA p95 and throughput intervals versus the pre-fix producer cross parity in all lanes; current candidate remains faster than the Node-equivalent p95 in this workload. This does not prove a trace-attributable service gain or a universal pure hot path."
+  }
+}

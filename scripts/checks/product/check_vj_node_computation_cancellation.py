@@ -30,7 +30,7 @@ def trace_rows(payload: Cohort, prefix: str) -> list[dict[str, Any]]:
 
 
 def observe(payload: Cohort, prefix: str, lane: str, scenario: str, owner: str,
-            expected_command: list[str]) -> dict[str, Any]:
+            expected_command: list[str], *, isolated_work: bool = False) -> dict[str, Any]:
     """Derive the contract from original output, responses and request events."""
     require(lane in LANES and scenario in SCENARIOS and owner in {"vj", "node"}, "unknown observation scope")
     record = payload.read(prefix + "observation.json")
@@ -47,7 +47,13 @@ def observe(payload: Cohort, prefix: str, lane: str, scenario: str, owner: str,
             type(record.get("limit")) is int and record["limit"] ==
             (10000000 if scenario == "drainComplete" else 1000000000), "computation workload differs")
     limit, pid = record["limit"], command["pid"]
-    rows = trace_rows(payload, prefix)
+    if owner == "node" and isolated_work:
+        raw_stdout = payload.bytes(prefix + "stdout")
+        require(raw_stdout.endswith(b"\n"), "Node stdout has an incomplete writer tail")
+        rows = [decode(line) for line in raw_stdout.splitlines() if line.startswith(b"{")]
+        require(bool(rows) and all(isinstance(row, dict) for row in rows), "Node trace must contain objects")
+    else:
+        rows = trace_rows(payload, prefix)
     require(all("metric" not in row or isinstance(row["metric"], str) and
                 (not row["metric"].startswith("cpp.http.request.") or row["metric"] in REQUIRED)
                 for row in rows), "unknown request metric vocabulary")
@@ -57,7 +63,8 @@ def observe(payload: Cohort, prefix: str, lane: str, scenario: str, owner: str,
             type(row.get("observed_unix_us")) is int and row["observed_unix_us"] > 0
             for row in events), "foreign or invalid raw request event")
     admissions = [row for row in events if row["metric"].endswith(".admitted")]
-    roles = ["ready", "finite", "invalid", "pending", "independent"]
+    roles = (["ready", "pending", "independent"] if isolated_work else
+             ["ready", "finite", "invalid", "pending", "independent"])
     if scenario == "cancel":
         roles.append("afterReset")
     require(len(admissions) == len(roles) and len({row["value"] for row in admissions}) == len(roles),
@@ -68,7 +75,7 @@ def observe(payload: Cohort, prefix: str, lane: str, scenario: str, owner: str,
     stamp = record.get("actionStartedUnixUs")
     pending = record.get("admitted")
     require(type(stamp) is int and stamp > 0 and isinstance(pending, dict) and
-            service.json_equal(pending, admissions[3]) and pending["observed_unix_us"] < stamp,
+            service.json_equal(pending, admissions[roles.index("pending")]) and pending["observed_unix_us"] < stamp,
             "pending witness is unbound or late")
     sequences = {}
     for role, identity in identities.items():
@@ -86,7 +93,8 @@ def observe(payload: Cohort, prefix: str, lane: str, scenario: str, owner: str,
                 require(service.json_equal(record.get("aborted"), sequence[-1]) and
                         sequence[1]["observed_unix_us"] >= stamp, "abort is unbound or precedes action")
     positions = {id(row): index for index, row in enumerate(events)}
-    for first, second in zip(("ready", "finite", "invalid"), ("finite", "invalid", "pending")):
+    sequential = ("ready", "pending") if isolated_work else ("ready", "finite", "invalid", "pending")
+    for first, second in zip(sequential, sequential[1:]):
         completed, admitted = sequences[first][-1], sequences[second][0]
         require(positions[id(completed)] < positions[id(admitted)] and
                 completed["observed_unix_us"] <= admitted["observed_unix_us"],
@@ -113,7 +121,8 @@ def observe(payload: Cohort, prefix: str, lane: str, scenario: str, owner: str,
     stdout = payload.bytes(prefix + "stdout")
     require(payload.bytes(prefix + "stderr") == b"", "computation stderr is not empty")
     lines = stdout.splitlines()
-    expected_effects = [b"work-started:1000", b"work-finished:1000", b"work-started:" + str(limit).encode()]
+    expected_effects = ([] if isolated_work else [b"work-started:1000", b"work-finished:1000"])
+    expected_effects.append(b"work-started:" + str(limit).encode())
     if scenario == "drainComplete":
         expected_effects.append(b"work-finished:" + str(limit).encode())
     require([line for line in lines if line.startswith((b"work-started:", b"work-finished:"))] == expected_effects,
@@ -141,7 +150,7 @@ def observe(payload: Cohort, prefix: str, lane: str, scenario: str, owner: str,
                         "unexpected Node stdout effect")
     else:
         require(lines == expected_effects, "unexpected VJ stdout effect")
-    response_roles = {"ready", "finite", "invalid", "independent"}
+    response_roles = {"ready", "independent"} if isolated_work else {"ready", "finite", "invalid", "independent"}
     if scenario == "cancel":
         response_roles.add("afterReset")
     if scenario == "drainComplete":

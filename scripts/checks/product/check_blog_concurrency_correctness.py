@@ -6,9 +6,14 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import subprocess
+import sys
 
 from correctness_evidence import ROOT, digest, require
 from blog_concurrency_packet import PROFILES, PacketContext, validate_acquisition
+from correctness_module_pins import pin_receipt
+
+sys.path.insert(0, str(ROOT / 'scripts/maintenance'))
+from acquire_correctness_receipt import verify_receipt
 
 REQUIRED_SCRIPTS = (
     'scripts/benchmarks/run_vjblog_api_baseline.mjs',
@@ -72,16 +77,16 @@ def authenticate_payload(evidence, reference):
 def authenticate_profile_payloads(evidence, reference, metadata_root):
     """Bind each independently acquired profile without rewriting its paths."""
     profiles = reference.get('profilePayloads')
-    if profiles is None:
-        return {name: metadata_root for name in PROFILES}
     require(isinstance(profiles, dict) and set(profiles) == set(PROFILES),
             'Blog concurrency profile payload population differs')
     roots = {}
+    authenticated = {}
     total = sum(path.stat().st_size for path in metadata_root.rglob('*') if path.is_file())
     for name in PROFILES:
         item = profiles[name]
         require(isinstance(item, dict) and set(item) == {'root', 'inventory'},
                 'Blog concurrency profile payload reference differs')
+        require(item['root'] not in authenticated, 'Blog concurrency profile roots must be independent')
         inventory = evidence.reference(item['inventory'])
         require(isinstance(inventory, dict) and all(isinstance(row, dict)
                 and type(row.get('bytes')) is int and row['bytes'] >= 0 for row in inventory.values()),
@@ -89,7 +94,8 @@ def authenticate_profile_payloads(evidence, reference, metadata_root):
         total += sum(row['bytes'] for row in inventory.values())
         require(total <= 134217728, 'Blog concurrency profile payloads exceed quota')
         roots[name] = authenticate_payload(evidence, {**item, 'contract': reference['contract']})
-    all_roots = [metadata_root, *roots.values()]
+        authenticated[item['root']] = (item, roots[name])
+    all_roots = [metadata_root, *(root for _, root in authenticated.values())]
     require(all(not a.is_relative_to(b) and not b.is_relative_to(a)
                 for i, a in enumerate(all_roots) for b in all_roots[i + 1:]),
             'Blog concurrency payload roots overlap')
@@ -175,14 +181,31 @@ def runtime_identity(evidence, contract):
     return path, guard
 
 
-def check(evidence):
+def check(evidence, *, package_root=None):
     reference = evidence.manifest.get('blogConcurrency')
     require(isinstance(reference, dict), 'required Blog concurrency evidence is missing')
-    require(set(reference) in ({'root', 'inventory', 'contract'},
-                               {'root', 'inventory', 'contract', 'profilePayloads'}),
+    require(set(reference) == {'root', 'inventory', 'contract', 'profilePayloads', 'profileReceipts', 'snapshots'},
             'required Blog concurrency evidence is missing')
     root = authenticate_payload(evidence, {key: reference[key] for key in ('root', 'inventory', 'contract')})
     profile_roots = authenticate_profile_payloads(evidence, reference, root)
+    snapshots = evidence.reference(reference['snapshots'])
+    package = package_root or ROOT / 'vjblog'
+    require(set(reference['profileReceipts']) == set(PROFILES), 'Blog profile receipt population differs')
+    for profile in PROFILES:
+        ref = reference['profileReceipts'][profile]
+        receipt, command = pin_receipt(evidence, ref, snapshots)
+        verify_receipt(Path(ref['path']), evidence.binary, retained_tool_snapshots=snapshots, evidence=evidence)
+        require(Path(receipt['payloadRoot']) == profile_roots[profile] and
+                len(command) > 1 and Path(command[1]).resolve() == ROOT / 'scripts/maintenance/acquire_current_arm64_blog_concurrency.py' and
+                command.count('--profile') == 1 and command[command.index('--profile') + 1] == profile and
+                command.count('--stage') == 1 and Path(command[command.index('--stage') + 1]).resolve() == profile_roots[profile],
+                'Blog profile acquisition ownership differs')
+        if '--package-root' in command:
+            require(command.count('--package-root') == 1 and
+                    Path(command[command.index('--package-root') + 1]).resolve(strict=True) == package,
+                    'Blog profile acquisition package differs')
+        else:
+            require(package == ROOT / 'vjblog', 'frozen Blog profile package missing')
     contract = evidence.reference(reference['contract'])
     state = read_json(root / 'state.json')
     require(state.get('producerSha256') == evidence.producer_sha256
@@ -215,7 +238,7 @@ def check(evidence):
     for profile in PROFILES:
         stage = profile_roots[profile]
         runtime = PacketContext(ROOT, stage, evidence.binary, node, contract['node']['version'],
-                                guard.validate_execution, generations)
+                                guard.validate_execution, generations, package)
         report_path = stage / profile / 'results.json'
         report = read_json(report_path)
         result = subprocess.run([str(node), str(collector), '--replay', str(report_path)],

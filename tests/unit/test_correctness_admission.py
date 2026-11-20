@@ -20,6 +20,22 @@ import check_vjblog_worker_equivalence as worker
 
 
 class AdmissionTests(unittest.TestCase):
+    def test_explicit_module_admission_does_not_mutate_default(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            gate, default, module = root / 'gate.json', root / 'default.json', root / 'module.json'
+            gate.write_text('{}')
+            default.write_text(json.dumps({'schema': 1, 'state': 'suspended', 'reason': 'other target'}))
+            module.write_text(json.dumps({'schema': 1, 'state': 'admitted', 'gate': str(gate.resolve()),
+                                         'gateSha256': hashlib.sha256(gate.read_bytes()).hexdigest()}))
+            with patch.object(admission, 'ADMISSION', default):
+                admission.require_current_admission(gate, admission=module)
+                with self.assertRaisesRegex(ValueError, 'other target'):
+                    admission.require_current_admission(gate)
+                gate.write_text('{"changed": true}')
+                with self.assertRaisesRegex(ValueError, 'different gate'):
+                    admission.require_current_admission(gate, admission=module)
+
     def test_blog_node_entry_rejects_candidate_bypass(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

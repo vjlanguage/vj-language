@@ -2,14 +2,15 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
+package_root="${VJBLOG_PACKAGE_ROOT:-$repo_root/vjblog}"
 artifact_root="${VJ_ARTIFACT_ROOT:-}"
 if [[ -z "$artifact_root" ]]; then
     echo "VJ_ARTIFACT_ROOT is required" >&2
     exit 1
 fi
 
-api_binary="$repo_root/vjblog/.vjbuild/api"
-migration_binary="$repo_root/vjblog/.vjbuild/migrate"
+api_binary="${VJBLOG_API_BINARY:-$repo_root/vjblog/.vjbuild/api}"
+migration_binary="${VJBLOG_MIGRATE_BINARY:-$repo_root/vjblog/.vjbuild/migrate}"
 vj_binary="$artifact_root/bin/vj"
 if [[ ! -f "$api_binary" || ! -f "$migration_binary" || ! -x "$vj_binary" ]]; then
     echo "VJBlog native API and migration artifacts are required" >&2
@@ -17,7 +18,7 @@ if [[ ! -f "$api_binary" || ! -f "$migration_binary" || ! -x "$vj_binary" ]]; th
     exit 1
 fi
 
-check_root="$(mktemp -d /tmp/vjblog-route-boundary-check.XXXXXX)"
+check_root="$(mktemp -d "${TMPDIR:-/tmp}/vjblog-route-boundary-check.XXXXXX")"
 log_file="$check_root/server.log"
 body_file="$check_root/posts.json"
 missing_body_file="$check_root/missing.json"
@@ -34,9 +35,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-VJBLOG_ROOT="$check_root/root" VJBLOG_PORT="$port" VJ_ENV=development \
+VJBLOG_PACKAGE_ROOT="$package_root" VJBLOG_ROOT="$check_root/root" VJBLOG_PORT="$port" VJ_ENV=development \
     VJ_NATIVE_ROUTE_PLAN_DEBUG=1 "$vj_binary" run "$migration_binary"
-VJBLOG_ROOT="$check_root/root" VJBLOG_PORT="$port" VJ_ENV=development \
+VJBLOG_PACKAGE_ROOT="$package_root" VJBLOG_ROOT="$check_root/root" VJBLOG_PORT="$port" VJ_ENV=development \
     VJ_NATIVE_ROUTE_PLAN_DEBUG=1 VJ_HTTP_PROFILE=1 VJ_NATIVE_ASYNC_TRACE=1 \
     "$vj_binary" run "$api_binary" >"$log_file" 2>&1 &
 api_pid=$!

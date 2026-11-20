@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+selected_lane="${VJBLOG_GA_LANE:-}"
+case "$selected_lane" in source|program|aot) ;; *) echo "VJBLOG_GA_LANE must select source, program or aot" >&2; exit 2 ;; esac
+
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
 artifact_root="${VJ_ARTIFACT_ROOT:-$(cd "$repo_root" && scripts/lib/artifacts/resolve_root.sh)}"
 candidate_vj="${VJ_CANDIDATE_BIN:-$artifact_root/bin/vj}"
@@ -77,7 +80,5 @@ run_lane() {
     fi
 }
 
-run_lane source
-run_lane program
-run_lane aot
-printf '%s\n' 'VJBlog publish worker loop: source/program/AOT database and timer effects, SIGTERM cancellation and clean shutdown PASS'
+run_lane "$selected_lane"
+printf '%s\n' "VJBlog publish worker loop ($selected_lane): database and timer effects, SIGTERM cancellation and clean shutdown PASS"

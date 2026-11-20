@@ -25,20 +25,42 @@ def write_json(path: Path, value: Any) -> None:
     path.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
 
 
-def source_promotion_observed(phases: set[str]) -> bool:
-    """Accept any published coordinated tier after feedback is enabled."""
-    published = {
-        "cpp.component-tier.jit-published",
-        "cpp.component-tier.native-optimized-published",
-        "cpp.component-tier.trace-published",
-    }
-    return "cpp.component-tier.promotion-enabled" in phases and bool(phases & published)
+def optimized_promotion_observed(phases: set[str]) -> bool:
+    """Require checked feedback to publish the optimized tier, not any tier."""
+    threshold = "cpp.component-tier.optimized-feedback-threshold"
+    feedback_threshold = threshold in phases or any(
+        isinstance(phase, str) and phase.startswith(f"{threshold}.function.") for phase in phases
+    )
+    return ("cpp.component-tier.promotion-enabled" in phases and
+            feedback_threshold and
+            "cpp.component-tier.native-optimized-published" in phases)
+
+
+def optimized_execution_observed(profile: dict[str, Any], function_name: str = "echo") -> bool:
+    """Require completed optimized work in the named checked function."""
+    completed = profile.get("execution", {}).get("nativeOpcodeCompletionsByTier", {}).get("optimized")
+    if type(completed) is not int or completed <= 0:
+        return False
+    for row in profile.get("functions", []):
+        try:
+            name = bytes.fromhex(row.get("nameHex", "")).decode("utf-8").split("::")[-1]
+        except (ValueError, UnicodeDecodeError):
+            continue
+        if name != function_name:
+            continue
+        for key in ("rootedTierCompletedInstructions", "borrowedTierCompletedInstructions"):
+            counts = row.get(key)
+            if (isinstance(counts, list) and len(counts) == 3 and
+                    all(type(value) is int and value >= 0 for value in counts) and counts[2] > 0):
+                return True
+    return False
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--evidence", required=True, type=Path)
+    parser.add_argument("--lane", choices=("source", "program", "aot"))
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
     evidence = args.evidence.resolve()
@@ -125,34 +147,52 @@ def main() -> int:
             ["build", str(service / "factory.vj"), "--emit", "semantic-interface",
              "-o", str(service / "interfaces/provider.vjsi")],
         ).returncode == 0
-        steps["app-program"] = run(
-            "app-program", root,
-            ["build", str(entry), "--emit", "program", "-o", str(program)],
-        ).returncode == 0
-        steps["app-aot"] = run(
-            "app-aot", root,
-            ["build", str(entry), "--emit", "program", "--aot", "-o", str(aot)],
-        ).returncode == 0
+        if args.lane in (None, "program"):
+            steps["app-program"] = run(
+                "app-program", root,
+                ["build", str(entry), "--emit", "program", "-o", str(program)],
+            ).returncode == 0
+        if args.lane in (None, "aot"):
+            steps["app-aot"] = run(
+                "app-aot", root,
+                ["build", str(entry), "--emit", "program", "--aot", "-o", str(aot)],
+            ).returncode == 0
         expected = "BODY\n"
-        before = run("source-before", root, ["run", str(entry)])
-        steps["source-before"] = before.returncode == 0 and before.stdout == expected and not before.stderr
-        source_before = next(command for command in commands if command["label"] == "source-before")
-        source_phases = set(source_before.get("tracePhases", []))
-        steps["source-promotion-before-mutation"] = source_promotion_observed(source_phases)
+        if args.lane in (None, "source"):
+            before = run("source-before", root, ["run", str(entry)])
+            steps["source-before"] = before.returncode == 0 and before.stdout == expected and not before.stderr
+            source_before = next(command for command in commands if command["label"] == "source-before")
+            source_phases = set(source_before.get("tracePhases", []))
+            source_cost = root / "source-before.cost.json"
+            steps["source-optimized-promotion-before-mutation"] = (
+                optimized_promotion_observed(source_phases) and source_cost.is_file() and
+                optimized_execution_observed(json.loads(source_cost.read_text()))
+            )
         original = provider.read_bytes()
         provider.write_bytes(original.replace(b"return input;", b"return input; // MUTATED"))
-        stale = run("source-after-provider-mutation", root, ["run", str(entry)])
-        steps["source-rejects-stale-provider"] = (
-            stale.returncode == 1 and stale.stdout == "" and
-            "Declared checked provider rejected before execution" in stale.stderr
-        )
-        program_run = run("program-after-provider-mutation", root, ["run", str(program)])
-        aot_run = run("aot-after-provider-mutation", root, ["run", str(aot)])
-        steps["program-artifact-immutable"] = program_run.returncode == 0 and program_run.stdout == expected and not program_run.stderr
-        steps["aot-artifact-immutable"] = aot_run.returncode == 0 and aot_run.stdout == expected and not aot_run.stderr
+        if args.lane in (None, "source"):
+            stale = run("source-after-provider-mutation", root, ["run", str(entry)])
+            steps["source-rejects-stale-provider"] = (
+                stale.returncode == 1 and stale.stdout == "" and
+                "Declared checked provider rejected before execution" in stale.stderr
+            )
+        if args.lane in (None, "program"):
+            program_run = run("program-after-provider-mutation", root, ["run", str(program)])
+            program_phases = set(next(command for command in commands
+                                      if command["label"] == "program-after-provider-mutation")["tracePhases"])
+            program_cost = root / "program-after-provider-mutation.cost.json"
+            steps["program-optimized-promotion"] = (
+                optimized_promotion_observed(program_phases) and program_cost.is_file() and
+                optimized_execution_observed(json.loads(program_cost.read_text()))
+            )
+            steps["program-artifact-immutable"] = program_run.returncode == 0 and program_run.stdout == expected and not program_run.stderr
+        if args.lane in (None, "aot"):
+            aot_run = run("aot-after-provider-mutation", root, ["run", str(aot)])
+            steps["aot-artifact-immutable"] = aot_run.returncode == 0 and aot_run.stdout == expected and not aot_run.stderr
         provider.write_bytes(original)
-        restored = run("source-after-restore", root, ["run", str(entry)])
-        steps["source-restores"] = restored.returncode == 0 and restored.stdout == expected and not restored.stderr
+        if args.lane in (None, "source"):
+            restored = run("source-after-restore", root, ["run", str(entry)])
+            steps["source-restores"] = restored.returncode == 0 and restored.stdout == expected and not restored.stderr
         if digest(binary) != producer:
             raise RuntimeError("producer changed during acquisition")
 
@@ -168,6 +208,7 @@ def main() -> int:
             "schema": "vj.combined-provider-invalidation.v1",
             "status": "passed-scoped" if all(steps.values()) else "failed",
             "producerSha256": producer,
+            "lane": args.lane,
             "steps": steps,
             "nodeComparisons": "not run",
             "performanceAcceptance": "unknown",

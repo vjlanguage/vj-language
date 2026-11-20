@@ -20,15 +20,35 @@ import time
 from check_http_application_equivalence import input_inventory
 from check_vj_service_correctness import Client, Process, Response, REPOSITORY_ROOT as ROOT, digest, json_equal, require, validate_response, verify_lane_trace, write_json
 from check_vjblog_application_equivalence import Flow, POLICIES
-from correctness_admission import qualify_gate
+from correctness_admission import finish_candidate_correctness, qualify_gate
 from check_vjblog_worker_equivalence import inventory
 from check_vjblog_worker_ownership import exclusive, interrupted, snapshot
 
 CASES = ("drainComplete", "clientCancel", "drainCancel")
+LANES = ("source", "program", "aot")
+
+
+def selected_matrix(lane: str | None, case: str | None) -> tuple[tuple[str, str], ...]:
+    """Select independent lane/case pairs without changing their owners."""
+    if lane is not None and lane not in LANES:
+        raise ValueError(f"unknown HTTP drain lane: {lane}")
+    if case is not None and case not in CASES:
+        raise ValueError(f"unknown HTTP drain case: {case}")
+    return tuple((selected_lane, selected_case)
+                 for selected_lane in LANES if lane is None or selected_lane == lane
+                 for selected_case in CASES if case is None or selected_case == case)
+
+
 BODY = {"title": "Drain post", "slug": "drain-post", "excerpt": "Drain effect", "body_source": "# Drain", "status": "draft", "category_ids": [], "tag_ids": []}
 # Keep the ordinary insert path unchanged while giving the cancellation/drain
 # witness enough bounded work to observe an active transaction on fast builds.
 TRIGGER = "CREATE TRIGGER pending_post_insert BEFORE INSERT ON posts BEGIN SELECT (WITH RECURSIVE counter(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM counter WHERE n<200000000) SELECT sum(n) FROM counter); END;"
+
+
+def completion_status(matrix: tuple[tuple[str, str], ...], vj_only: bool) -> str:
+    complete = matrix == tuple((lane, case) for lane in LANES for case in CASES)
+    prefix = "passed-vj-only-http-drain" if vj_only else "passed-bounded-http-drain"
+    return prefix if complete else prefix + "-module"
 
 
 def wait_listener_refused(port: int, record: dict) -> int:
@@ -137,13 +157,13 @@ def pending_writer(database: Path, connection: socket.socket, process: Process, 
         time.sleep(.02)
 
 
-def observe(owner: str, directory: Path, binary: Path, node: Path, seed: Path, program: Path, lane: str, case: str, *, gate: Path | None) -> dict:
+def observe(owner: str, directory: Path, binary: Path, node: Path, seed: Path, program: Path, lane: str, case: str, *, gate: Path | None, package_root: Path = ROOT / "vjblog") -> dict:
     runtime = directory / "runtime"
     shutil.copytree(seed, runtime)
     database = runtime / "data/vjblog.db"
     with closing(sqlite3.connect(database)) as db:
         db.execute("DROP TRIGGER IF EXISTS pending_post_insert")
-    flow = Flow(owner, directory / "process", runtime, binary, str(node), program=program,
+    flow = Flow(owner, directory / "process", runtime, binary, str(node), program=program, package_root=package_root,
                 correctness_gate=gate,
                 candidate_mode=os.environ.get("VJ_ALLOW_CANDIDATE_CORRECTNESS") == "1")
     record = {"status": "acquiring", "owner": owner, "case": case, "lane": lane}
@@ -218,41 +238,68 @@ def main() -> None:
     parser.add_argument("binary", type=Path)
     parser.add_argument("--gate", type=Path)
     parser.add_argument("--seed", type=Path, required=True)
+    parser.add_argument("--package-root", type=Path, default=ROOT / "vjblog")
     parser.add_argument("--evidence", type=Path, required=True)
+    parser.add_argument("--lane", choices=LANES,
+                        help="run one execution lane; omit to run all lanes")
+    parser.add_argument("--case", choices=CASES,
+                        help="run one drain scenario; omit to run all scenarios")
     parser.add_argument("--vj-only", action="store_true", help="run only the current VJ lanes without starting Node or changing comparison admission")
+    parser.add_argument("--candidate-correctness", action="store_true")
+    parser.add_argument("--prerequisite-lease", type=Path)
+    parser.add_argument("--lease-snapshots", type=Path)
     args = parser.parse_args()
+    require(args.lane is not None and args.case is not None, "one lane and scenario are required")
+    if args.candidate_correctness:
+        os.environ["VJ_ALLOW_CANDIDATE_CORRECTNESS"] = "1"
     binary, seed, directory = args.binary.resolve(), args.seed.resolve(), args.evidence.resolve()
+    package_root = args.package_root.resolve(strict=True)
+    entry = package_root / "api.vj"
+    require(entry.is_file() and (package_root / "vj.json").is_file(), "Blog package inputs are missing")
+    matrix = selected_matrix(args.lane, args.case)
     node = Path(shutil.which("node") or "node").resolve()
     require(args.vj_only or args.gate is not None, "--gate is required unless --vj-only is selected")
     if not args.vj_only:
         qualify_gate(args.gate.resolve(), binary,
-                     candidate_mode=os.environ.get("VJ_ALLOW_CANDIDATE_CORRECTNESS") == "1")
+                     candidate_mode=os.environ.get("VJ_ALLOW_CANDIDATE_CORRECTNESS") == "1",
+                     lease_receipt=args.prerequisite_lease, lease_snapshots=args.lease_snapshots)
     directory.mkdir(parents=True, exist_ok=False)
     owners = ("vj",) if args.vj_only else ("vj", "node")
     paths = {binary, Path(sys.executable).resolve(), Path(__file__).resolve(), ROOT / "vj.json", ROOT / "scripts/lib/maintenance/with_vj_build_lock.py"}
     if args.gate is not None:
         paths.add(args.gate.resolve())
+    if args.prerequisite_lease is not None:
+        paths.add(args.prerequisite_lease.resolve(strict=True))
+    if args.lease_snapshots is not None:
+        paths.add(args.lease_snapshots.resolve(strict=True))
     if not args.vj_only:
         paths.add(node)
         paths.update(p for p in (ROOT / "benchmarks/http").iterdir() if p.is_file() and p.suffix in {".mjs", ".cjs", ".json"})
-    paths.update(p for p in (ROOT / "vjblog").rglob("*.vj"))
+    paths.add(package_root / "vj.json")
+    paths.update(package_root.rglob("*.vj"))
     paths.update(ROOT / "scripts/checks/product" / name for name in ("check_vj_service_correctness.py", "check_vjblog_application_equivalence.py", "check_vjblog_worker_equivalence.py", "check_vjblog_worker_ownership.py", "check_http_application_equivalence.py", "check_vj_http_computation_cancellation.py"))
     dependencies = [seed, ROOT / "benchmarks/http/node_modules", Path(cryptography.__file__).parent, binary.parent.parent / "stdlib", binary.parent.parent / "cpp-runtime/stdlib"]
     identities = input_inventory(paths, dependencies); write_json(directory / "inputs.json", identities)
-    generated, report = {}, {"status": "acquiring", "pairs": {}, "fullBlogEquivalence": False, "performance": "unknown"}
+    generated, report = {}, {"status": "acquiring", "scope": {"lanes": sorted({lane for lane, _ in matrix}),
+        "cases": sorted({case for _, case in matrix})}, "pairs": {}, "fullBlogEquivalence": False,
+        "performance": "unknown"}
     try:
-        for lane in ("source", "program", "aot"):
-            program = ROOT / "vjblog/api.vj"
+        for lane in dict.fromkeys(selected_lane for selected_lane, _ in matrix):
+            program = entry
             if lane != "source":
                 program = directory / (lane + ".vjp")
-                command = [str(binary), "build", str(ROOT / "vjblog/api.vj"), "--emit", "program", "-o", str(program)] + (["--aot"] if lane == "aot" else [])
-                with Process(directory / (lane + "-build"), command, {"VJ_ARTIFACT_ROOT": str(binary.parent.parent)}) as build: build.finish(120)
+                command = [str(binary), "build", str(entry), "--emit", "program", "-o", str(program)] + (["--aot"] if lane == "aot" else [])
+                build_env = {"VJ_ARTIFACT_ROOT": str(binary.parent.parent), "VJBLOG_PACKAGE_ROOT": str(package_root)}
+                with Process(directory / (lane + "-build"), command, build_env) as build: build.finish(120)
                 for artifact in program.parent.glob(program.name + "*"):
                     if artifact.is_file(): generated[str(artifact)] = digest(artifact)
                 write_json(directory / "generated-inputs.json", generated)
-            for case in CASES:
+            for selected_lane, case in matrix:
+                if selected_lane != lane:
+                    continue
                 observed = {owner: observe(owner, directory / lane / case / owner, binary, node, seed, program, lane, case,
-                                            gate=args.gate.resolve() if args.gate is not None else None) for owner in owners}
+                                            gate=args.gate.resolve() if args.gate is not None else None,
+                                            package_root=package_root) for owner in owners}
                 if not args.vj_only:
                     require(json_equal(observed["vj"], observed["node"]), "pending write effects or response differs: " + lane + "/" + case)
                     report["pairs"][lane + "/" + case] = {"status": "matched", "mismatches": 0}
@@ -261,11 +308,15 @@ def main() -> None:
                 write_json(directory / "acceptance.json", report)
         require(input_inventory(paths, dependencies) == identities and all(digest(Path(name)) == sha for name, sha in generated.items()), "consumed inputs changed")
         if not args.vj_only:
-            qualify_gate(args.gate.resolve(), binary,
-                         candidate_mode=os.environ.get("VJ_ALLOW_CANDIDATE_CORRECTNESS") == "1")
-            report.update(status="passed-bounded-http-drain", matchingCasePairs=9, mismatches=0, inputStability="verified")
+            finish_candidate_correctness(args.gate.resolve(), binary)
+            report.update(status=completion_status(matrix, False),
+                          matchingCasePairs=len(report["pairs"]), mismatches=0,
+                          inputStability="verified")
         else:
-            report.update(status="passed-vj-only-http-drain", matchingCasePairs=None, mismatches="unknown", inputStability="verified", nodeComparisons="not run")
+            report.update(status=completion_status(matrix, True),
+                          matchingCasePairs=None, selectedScenarios=len(report["pairs"]),
+                          mismatches="unknown",
+                          inputStability="verified", nodeComparisons="not run")
     except BaseException as error:
         report.update(status="failed", error=repr(error)); raise
     finally:

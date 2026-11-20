@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+selected_lane="${VJBLOG_GA_LANE:-}"
+case "$selected_lane" in source|program|aot) ;; *) echo "VJBLOG_GA_LANE must select source, program or aot" >&2; exit 2 ;; esac
+
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
 artifact_root="${VJ_ARTIFACT_ROOT:-$(cd "$repo_root" && scripts/lib/artifacts/resolve_root.sh)}"
 candidate_vj="${VJ_CANDIDATE_BIN:-$artifact_root/bin/vj}"
@@ -39,13 +42,14 @@ run_lane() {
     fi
 }
 
-run_lane source
-run_lane program
-run_lane aot
+evidence_lanes="[\"$selected_lane\"]"
+
+run_lane "$selected_lane"
 if [[ -n "$evidence_dir" ]]; then
     cp "$fixture" "$evidence_dir/hostEffectsProductContract.vj"
-    cp "$work_root/program-build.log" "$evidence_dir/program-build.log"
-    cp "$work_root/aot-build.log" "$evidence_dir/aot-build.log"
+    for build_log in "$work_root"/*-build.log; do
+        [[ -f "$build_log" ]] && cp "$build_log" "$evidence_dir/$(basename "$build_log")"
+    done
     python3 - "$candidate_vj" "$fixture" > "$evidence_dir/identities.sha256" <<'PYCODE'
 import hashlib
 import sys
@@ -57,6 +61,6 @@ for name in sys.argv[1:]:
             digest.update(block)
     print(f"{digest.hexdigest()}  {name}")
 PYCODE
-    printf '%s\n' '{"schema":"vjblog-host-effects/v2","status":"passed","lanes":["source","program","aot"],"cleanupVerified":true,"nodeComparisons":"not run","performance":"unknown"}' > "$evidence_dir/result.json"
+    printf '{"schema":"vjblog-host-effects/v2","status":"passed","lanes":%s,"cleanupVerified":true,"nodeComparisons":"not run","performance":"unknown"}\n' "$evidence_lanes" > "$evidence_dir/result.json"
 fi
-printf '%s\n' 'VJBlog host effects: source/program/AOT async filesystem, crypto signing and cleanup PASS'
+printf '%s\n' "VJBlog host effects ($selected_lane): async filesystem, crypto signing and cleanup PASS"

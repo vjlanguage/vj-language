@@ -2,15 +2,17 @@
 
 Snapshot 2026-11-03 (rc.1 update). Subject: **v1.0.0-rc.1**, commit `5413d15e` on
 `release/v1.0.0-rc`, producer `95c9ce25…7141`, target `aarch64-macos.27.2...27.2-none`
-(native). Release decision: **not ready**. For the 26 provisional minimum gates:
-**8 passed, 0 failed, 18 unverified**; evidence closure
-**8/26 = 30.77%**.
+(native). Release decision: **not ready**. For the 25 active gates:
+**8 passed, 0 failed, 17 unverified**; evidence closure
+**8/25 = 32.00%**.
 
 The previous snapshot measured the historical GA1 binary (`837224c9…`):
 1 passed, 3 failed, 22 unknown. GA1 cannot become GA
-because it reports `beta.1`, its source provenance is not accepted, and it fails C08.
-The frozen rc.1 candidate replaces it as subject with the same 26 gates and
-criteria. No producer-specific result was inherited: every rc.1 pass below was
+because it reports `beta.1`, source provenance has not been independently
+established, and it fails C08. The `false` flags in its `CPP-BUILD.json`
+are a scope declaration for a runtime-input receipt; they do not themselves
+prove formal release rejection or source-provenance failure.
+The frozen rc.1 candidate replaces it as subject with the current GitHub Release gate catalog. No producer-specific result was inherited: every rc.1 pass below was
 re-established on the rc.1 binary. The GA1 snapshot is preserved unchanged in
 [its JSON record](metrics/vj-ga-release-readiness-inventory-20261103.json).
 
@@ -33,11 +35,10 @@ pass claims until reverified. Record each evidence identity and verifier output.
 |---|---|---|---|---|
 | R01 | Release | Declared GA asset and binary hash verified | unknown | rc.1 binary and stdlib hashes recorded; no release archive staged or verified yet. GA1 asset result does not transfer. [Evidence](evidence/rc-freeze-20261103-local/identity.json) |
 | R02 | Release | GA version agrees across binary, tag and release metadata | unknown | Binary, VERSION, CHANGELOG and VERSION-NOTES all report v1.0.0-rc.1; no tag or release metadata created yet. Version-sync check also flags two missing docs/CONTRIBUTING.md lines. [Evidence](evidence/rc-freeze-20261103-local/identity.json) |
-| R03 | Release | Formal release and source provenance accepted | unknown | Source commit 5413d15e recorded on release/v1.0.0-rc; formal release acceptance not yet decided. [Evidence](evidence/rc-freeze-20261103-local/identity.json) |
 | R04 | Release | Frozen source, build recipe and producer identity reproducible | unknown | Source commit, tree, toolchain and build configuration recorded; reproducibility not yet shown by an independent rebuild yielding the same hash. [Evidence](evidence/rc-freeze-20261103-local/identity.json) |
 | R05 | Release | Supported target matrix explicitly fixed and native target validation complete | unknown | Only aarch64-macos.27.2...27.2-none (native) is built and verified; supported target matrix not yet fixed. [Evidence](evidence/rc-freeze-20261103-local/identity.json) |
 | L01 | Language | Transitive semantic checking and no effects before admission | unknown | No complete same-release evidence authenticated. |
-| L02 | Language | Language and public API conformance for declared supported subset | unknown | Define subset and authenticate the conformance suite. |
+| L02 | Language | Language and public API conformance for declared supported subset | blocked | No current GA language/API subset is declared. The retained language reference is explicitly historical; the accepted agent-first direction calls for a bounded language core and backend plus automation validation but does not select the supported syntax/API contract. Freeze that scope before deriving a conformance suite. [Direction](../design/vj-agent-first-direction-2026-10-02.md) · [Reference status](../reference/language-reference.md). |
 | L03 | Language | Declared standard library and package public contract | unknown | Full declared scope and evidence not authenticated. |
 | C01 | VJ correctness | Source/program/AOT service responses and effects | passed | Service gate: source/program/AOT, 8 Express and 98 Blog validated responses per lane, input stability verified. Target scope: aarch64-macos.27.2...27.2-none (native). [Evidence](evidence/rc1-arm64-vj-prerequisite-20261103-local/gate.json) |
 | C02 | VJ correctness | Blog application source/program/AOT execution | passed | Blog gate: 75 cases per lane across 42 routes, 0 mismatches, source/program/AOT. Target scope: aarch64-macos.27.2...27.2-none (native). [Evidence](evidence/rc1-arm64-vj-prerequisite-20261103-local/gate.json) |

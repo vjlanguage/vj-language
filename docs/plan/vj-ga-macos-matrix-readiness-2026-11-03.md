@@ -1,0 +1,15 @@
+# macOS ARM64 matrix producer: GA evidence snapshot
+
+> **Superseded by provenance audit:** The prior 8/26 snapshot relied on assembler-generated pre/post acquisition identity and retirement fields. The audit reduced the independently supported snapshot to [3/26](metrics/vj-ga-release-readiness-inventory-20261103-macos-provenance-audit.json); the [4/26 snapshot](metrics/vj-ga-release-readiness-inventory-20261103-macos-owned-receipts.json) added separately acquired cleanup and drain evidence, and a [5/26 snapshot](metrics/vj-ga-release-readiness-inventory-20261103-macos-provider-receipt.json) added provider invalidation, and the [4/26 snapshot](metrics/vj-ga-release-readiness-inventory-20261103-macos-cancellation-replay.json) added cancellation replay while moving two earlier receipts to unknown after verifier changes; the [6/26 snapshot](metrics/vj-ga-release-readiness-inventory-20261103-macos-owned-gate.json) restores cleanup and provider evidence, and the [8/26 snapshot](metrics/vj-ga-release-readiness-inventory-20261103-macos-hermetic-shell.json) added host and package checks with a restricted, byte-pinned shell PATH. After a test-source fix, the [post-fix 6/26 snapshot](metrics/vj-ga-release-readiness-inventory-20261103-macos-post-test-fix.json) retained host/package as unknown; the [current 8/26 snapshot](metrics/vj-ga-release-readiness-inventory-20261103-macos-post-test-hermetic.json) restores them after fresh restricted-toolchain acquisition. See the [audit](evidence/rc1-matrix-macos-lifecycle-20261103-local/provenance-audit.json). The prior text remains as a historical record.
+
+This is a provisional 26-gate release-evidence inventory, not an estimate of engineering effort or an exhaustive definition of GA. The subject is the macOS ARM64 release-matrix producer `0bf28421f9f26f0ca2faeae397c618321d397a6132543bbda626792215ec4d16`, target `aarch64-macos.11.0...15.6-none` on a native ARM64 host. The original host producer is a different binary.
+
+The independently reauthenticated VJ-only prerequisite gate establishes C01–C08 for this producer. Eight of 26 provisional gates pass, zero fail, and 18 remain unknown: **30.77% of listed gates have current passing evidence**. Unknown does not mean failed or completed. The full replacement correctness gate, Node performance, release acceptance, and other native targets remain unverified.
+
+The matrix build records source base `5413d15e` plus release-matrix changes; exact independent rebuild provenance is not yet established. Both Linux cross-built bundles are incomplete and do not establish native Linux acceptance.
+
+- Machine-readable inventory: [macOS matrix inventory](metrics/vj-ga-release-readiness-inventory-20261103-macos-matrix.json).
+- VJ-only prerequisite: [gate](evidence/rc1-matrix-macos-lifecycle-20261103-local/gate-canonical.json).
+- Build boundaries: [matrix record](evidence/rc1-release-matrix-20261103-local/matrix.json).
+
+A release requires every applicable gate to pass on the exact released artifacts and declared targets, plus reconciliation of the product scope and criteria. The current result does not authorize release.

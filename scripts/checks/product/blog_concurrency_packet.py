@@ -15,6 +15,7 @@ PROFILES = ('public-read', 'admin-read', 'category-edit', 'post-edit')
 LANES = ('node-equivalent', 'source', 'program', 'aot')
 REQUESTS = 8192
 CONCURRENCIES = [1, 16]
+MAX_RESPONSE_BYTES = 64 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -26,6 +27,7 @@ class PacketContext:
     node_version: str
     validate_execution: Callable
     process_generations: set[tuple[int, str]] = field(default_factory=set, compare=False)
+    package_root: Path | None = None
 
 
 def bind_process(context: PacketContext, command: str, arguments: list[str], observations: list[dict], pid: int) -> None:
@@ -134,6 +136,9 @@ def validate_acquisition(runtime: PacketContext, report: dict, profile: str, com
             and report.get('repoRoot') == str(runtime.root)
             and report.get('performance') == 'not acquired', 'Blog correctness report identity differs')
     config = report['configuration']
+    package = runtime.package_root or runtime.root / 'vjblog'
+    require(config.get('packageRoot', str(runtime.root / 'vjblog')) == str(package),
+            'Blog package root differs')
     require(config['mode'] == 'correctness' and config['profile'] == profile
             and type(config['rounds']) is int and config['rounds'] == 1
             and type(config['requests']) is int and config['requests'] == REQUESTS
@@ -181,7 +186,7 @@ def validate_acquisition(runtime: PacketContext, report: dict, profile: str, com
         keys.add(key)
         command = str(runtime.node) if lane == 'node-equivalent' else str(runtime.binary)
         arguments = ([str(runtime.root / 'benchmarks/http/nodeVjblogExpressEquivalentServer.mjs')]
-                     if lane == 'node-equivalent' else ['run', str(runtime.root / 'vjblog/api.vj')
+                     if lane == 'node-equivalent' else ['run', str(package / 'api.vj')
                      if lane == 'source' else artifacts[lane]['path']])
         expected_runtime = 'node-vjblog-equivalent' if lane == 'node-equivalent' else 'vjblog-api-' + lane
         require(row['schema'] == 'vj-blog-server-round/v2' and row['runtime'] == expected_runtime
@@ -202,8 +207,8 @@ def validate_acquisition(runtime: PacketContext, report: dict, profile: str, com
                 'Blog lossless response archive differs')
         require(json.loads((path.parent / 'result.json').read_bytes()) == row, 'Blog retained row differs')
         with gzip.open(path, 'rb') as stream:
-            data = stream.read(16777217)
-        require(len(data) <= 16777216, 'Blog response expansion quota exceeded')
+            data = stream.read(MAX_RESPONSE_BYTES + 1)
+        require(len(data) <= MAX_RESPONSE_BYTES, 'Blog response expansion quota exceeded')
         payload = json.loads(data)
         require(payload['schema'] == 'vj-blog-response-evidence/v1'
                 and all(payload[k] == row[k] for k in ('mode', 'profile', 'lane', 'round', 'concurrency', 'requests')),

@@ -4,34 +4,14 @@ from __future__ import annotations
 
 import argparse
 import json
-import hashlib
-import errno
-import stat
 import shutil
 from pathlib import Path
 from typing import Any
 
-from check_vj_service_correctness import Process, acquisition_inputs, digest, require, write_json
+from check_vj_service_correctness import (Process, acquisition_inputs, digest,
+                                          require, verify_tier_profile, write_json)
 from correctness_admission import qualify_gate
-
-FAILURE_MARKER = "VJ_HOST_EFFECT_FAILURE_BEGIN\n"
-
-def expected_failure(record: dict[str, Any]) -> bool:
-    """A controlled mkdir failure must not be confused with success or a crash."""
-    before, after = record.get("rootBefore"), record.get("rootAfter")
-    diagnostics = {"vj": f"[component-http] filesystem_native_operation_failed:_{errno.ENOTDIR}\n"
-                         f"Error: filesystem native operation failed: {errno.ENOTDIR}\n",
-                   "node": "ENOTDIR\n"}
-    return (type(record.get("exitCode")) is int and record["exitCode"] == 1 and
-            record.get("rootIsFile") is True and record.get("childExists") is False and
-            record.get("stdout") == FAILURE_MARKER and record.get("owner") in diagnostics and
-            record.get("stderr") == diagnostics[record["owner"]] and
-            isinstance(before, dict) and before == after and
-            set(before) == {"device", "inode", "mode", "bytesSha256"} and
-            all(type(before[key]) is int for key in ("device", "inode", "mode")) and
-            stat.S_ISREG(before["mode"]) and
-            before["bytesSha256"] == hashlib.sha256(b"root-file").hexdigest())
-
+from host_effect_failure_oracle import FAILURE_MARKER, expected_failure
 
 def fingerprint(path: Path) -> dict[str, Any]:
     """Preserve the original file identity and bytes across the failed effect."""
@@ -44,7 +24,9 @@ def capture(directory: Path, command: list[str], environment: dict[str, str], ex
     """Retain output and verified process retirement even for expected failures."""
     with Process(directory, command, environment) as process:
         process.finish(120, expected_exit=expected_exit)
-    return {"exitCode": expected_exit, "stdout": (directory / "stdout").read_text(),
+        process_id = process.process.pid
+    return {"exitCode": expected_exit, "processId": process_id,
+            "stdout": (directory / "stdout").read_text(),
             "stderr": (directory / "stderr").read_text()}
 
 
@@ -53,8 +35,10 @@ def main() -> int:
     parser.add_argument("--vj", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--vj-only", action="store_true")
+    parser.add_argument("--lane", choices=("source", "program", "aot"))
     parser.add_argument("--gate", type=Path)
     args = parser.parse_args()
+    require(not args.lane or args.vj_only, "--lane requires --vj-only")
     binary, output = args.vj.resolve(strict=True), args.output.resolve()
     require(args.vj_only or args.gate is not None, "--gate is required unless --vj-only is selected")
     if not args.vj_only:
@@ -115,13 +99,17 @@ try {
                               "producerSha256":digest(binary), "nodeComparisons":"not run" if args.vj_only else "correctness-only",
                               "performance":"unknown", "records":records}
     try:
-        owners = ["source", "program", "aot"] if args.vj_only else ["node", "source", "program", "aot"]
+        owners = ([args.lane] if args.lane else ["source", "program", "aot"]) if args.vj_only else ["node", "source", "program", "aot"]
         for lane in owners:
             lane_root = output / (lane + "-root")
             lane_root.write_text("root-file")
             before = fingerprint(lane_root)
             environment = {"VJ_ENV":"test", "VJBLOG_ROOT":str(lane_root),
                            "VJ_ARTIFACT_ROOT":str(binary.parent.parent)}
+            cost_profile = output / lane / "process" / "cost.json"
+            if lane != "node":
+                environment["VJ_COMPONENT_COST_PROFILE_FILE"] = str(cost_profile)
+                environment["VJ_COMPONENT_COST_SAMPLE_PERIOD"] = "1"
             if lane == "node":
                 qualify_gate(args.gate.resolve(), binary)
                 command = [str(node_binary), str(node)]
@@ -133,7 +121,10 @@ try {
                     if lane == "aot":
                         build.append("--aot")
                     build.extend(["-o", str(program)])
-                    capture(output / "build" / lane, build, environment, 0)
+                    build_environment = {key: value for key, value in environment.items()
+                                         if key not in {"VJ_COMPONENT_COST_PROFILE_FILE",
+                                                        "VJ_COMPONENT_COST_SAMPLE_PERIOD"}}
+                    capture(output / "build" / lane, build, build_environment, 0)
                     generated[str(program)] = digest(program)
                 command = [str(binary), "run", str(program)]
             record = capture(output / lane / "process", command, environment, 1)
@@ -141,18 +132,34 @@ try {
             record.update(rootIsFile=lane_root.is_file(), childExists=(lane_root / "host-effects").exists())
             record.update(rootBefore=before, rootAfter=fingerprint(lane_root))
             require(expected_failure(record), "host-effect failure outcome differs: " + lane)
+            if lane != "node":
+                require(cost_profile.is_file(), "VJ host-effect failure did not emit its diagnostic tier profile")
+                profile = json.loads(cost_profile.read_text())
+                observation = verify_tier_profile(profile, record["processId"])
+                execution = profile["execution"]
+                require(execution.get("nativeTraceOrphanExits") == 0 and
+                        execution.get("nativeTraceOrphanCompletions") == 0,
+                        "host-effect failure produced orphan trace accounting")
+                record["tierProfile"] = {
+                    "path": str(cost_profile.relative_to(output)),
+                    "sha256": digest(cost_profile),
+                    "schema": profile["schema"],
+                    "tiers": observation["tiers"],
+                    "nativeTraceOrphanExits": execution["nativeTraceOrphanExits"],
+                    "nativeTraceOrphanCompletions": execution["nativeTraceOrphanCompletions"],
+                }
             records[lane] = record
             write_json(output / (lane + ".json"), record)
         require(all(digest(Path(name)) == expected for name, expected in inputs.items()), "host-effect inputs changed")
         require(all(digest(Path(name)) == expected for name, expected in generated.items()), "host-effect artifact changed")
-        report.update(status="passed", lanes=["source","program","aot"])
+        report.update(status="passed", lanes=owners if args.vj_only else ["source", "program", "aot"])
     except BaseException as error:
         report.update(status="failed", error=repr(error))
         raise
     finally:
         write_json(output / "generated-inputs.json", generated)
         write_json(output / "result.json", report)
-    print(json.dumps({"status":report["status"], "lanes":3, "nodeComparisons":report["nodeComparisons"]}))
+    print(json.dumps({"status":report["status"], "lanes":len(report["lanes"]), "nodeComparisons":report["nodeComparisons"]}))
     return 0
 
 

@@ -23,6 +23,16 @@ VJ_ENV=test VJBLOG_ROOT="$runtime_root" "$candidate_vj" run "$repo_root/vjblog/m
 VJ_ENV=test VJBLOG_ROOT="$runtime_root" "$candidate_vj" run "$repo_root/vjblog/api.vj"
 sqlite3 "$runtime_root/data/vjblog.db" "INSERT OR REPLACE INTO site_settings (key, value) VALUES ('operations_recovery_probe', 'preserved');"
 printf 'recovery-media' > "$runtime_root/media/uploads/operations-recovery.txt"
+sqlite3 "$runtime_root/data/vjblog.db" <<'SQL'
+INSERT INTO media(storage_path, original_name, mime_type, size_bytes)
+VALUES ('/media/oss/operations/recovery.png', 'recovery.png', 'image/png', 9);
+INSERT INTO media_storage(media_id, provider, object_key)
+SELECT id, 'oss', 'operations/recovery.png' FROM media WHERE storage_path='/media/oss/operations/recovery.png';
+UPDATE posts SET cover_media_id=(SELECT id FROM media WHERE storage_path='/media/oss/operations/recovery.png'),
+    status='scheduled', published_at='2000-01-02 03:04:05'
+WHERE slug='hello-vjblog';
+UPDATE posts SET status='scheduled', published_at='2999-01-01 00:00:00' WHERE slug='scheduled-example';
+SQL
 
 backup_output="$(bash "$repo_root/scripts/product/vjblog/vjblog_backup.sh" "$runtime_root" "$backup_parent")"
 backup_dir="${backup_output#vjblog_backup=}"
@@ -32,4 +42,17 @@ bash "$repo_root/scripts/product/vjblog/vjblog_restore.sh" "$backup_dir" "$runti
 
 test "$(sqlite3 "$runtime_root/data/vjblog.db" "SELECT value FROM site_settings WHERE key='operations_recovery_probe';")" = "preserved"
 test "$(cat "$runtime_root/media/uploads/operations-recovery.txt")" = "recovery-media"
+test "$(sqlite3 "$runtime_root/data/vjblog.db" "SELECT media.storage_path || '|' || media_storage.object_key FROM posts JOIN media ON media.id=posts.cover_media_id JOIN media_storage ON media_storage.media_id=media.id WHERE posts.slug='hello-vjblog' AND media_storage.provider='oss';")" = "/media/oss/operations/recovery.png|operations/recovery.png"
+
+VJ_ENV=test VJBLOG_ROOT="$runtime_root" VJBLOG_WORKER_INTERVAL_MS="" "$candidate_vj" run "$repo_root/vjblog/worker.vj"
+test "$(sqlite3 "$runtime_root/data/vjblog.db" "SELECT status || '|' || published_at FROM posts WHERE slug='hello-vjblog';")" = "published|2000-01-02 03:04:05"
+test "$(sqlite3 "$runtime_root/data/vjblog.db" "SELECT status FROM posts WHERE slug='scheduled-example';")" = "scheduled"
+second_pass="$(VJ_ENV=test VJBLOG_ROOT="$runtime_root" VJBLOG_WORKER_INTERVAL_MS="" "$candidate_vj" run "$repo_root/vjblog/worker.vj")"
+case "$second_pass" in
+    *'"published_count":0'*) ;;
+    *) printf '%s\n' "$second_pass" >&2; exit 1 ;;
+esac
+printf 'vjblog_recovery_local_media=restored\n'
+printf 'vjblog_recovery_oss_reference=restored\n'
+printf 'vjblog_recovery_scheduled_publication=verified\n'
 printf 'vjblog_operations_recovery_status=OK\n'

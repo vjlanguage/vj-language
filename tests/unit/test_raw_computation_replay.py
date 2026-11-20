@@ -95,6 +95,23 @@ class RawReplayTests(unittest.TestCase):
         self.assertIn({'metric':'cpp.http.request.aborted','request':'pending'},value['events'])
         self.assertEqual(value['observedIds']['pending'],14)
 
+    def test_isolated_work_replays_without_unrelated_requests(self):
+        self.rows = [row for row in self.rows if row['value'] not in (12, 13)]
+        self.record['responses'].pop('finite')
+        self.record['responses'].pop('invalid')
+        self.payload.put(self.prefix+'observation.json', self.record)
+        self.sync()
+        def observe():
+            return replay.observe(self.payload, self.prefix, 'source', 'cancel', 'node',
+                                  ['/node', '/application.mjs'], isolated_work=True)
+        value = observe()
+        self.assertEqual(set(value['responses']), {'ready', 'independent', 'afterReset'})
+        self.assertEqual(value['observedIds']['pending'], 14)
+        original = self.payload.read(self.prefix+'request-0003.json')
+        self.payload.put(self.prefix+'request-0003.json', {**original, 'headers': []})
+        with self.assertRaises(ValueError):
+            observe()
+
     def test_status_only_input_is_rejected(self):
         self.payload.values={self.prefix+'observation.json':b'{"status":"passed-exact-request-shape"}'}
         with self.assertRaises((KeyError,ValueError)):

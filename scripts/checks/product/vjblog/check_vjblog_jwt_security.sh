@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
+set -euo pipefail
+
 artifact_script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$artifact_script_dir/../../../lib/artifacts/require_root.sh"
-set -euo pipefail
 
 repo_root="$(cd "$artifact_script_dir/../../../../" && pwd)"
 

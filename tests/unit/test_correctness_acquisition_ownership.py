@@ -15,7 +15,9 @@ sys.path.insert(0, str(ROOT / "scripts/checks/product"))
 import check_vjblog_worker_equivalence as worker
 import check_vj_http_computation_cancellation as computation
 import check_vj_host_effect_failure_equivalence as failure
+import check_vj_service_correctness as service
 import check_vj_complete_correctness_gate as prerequisite
+import check_vjblog_http_drain as drain
 
 
 class StopAcquisition(Exception):
@@ -23,6 +25,30 @@ class StopAcquisition(Exception):
 
 
 class OwnershipTests(unittest.TestCase):
+    def test_http_drain_acceptance_can_run_one_lane_case_pair(self) -> None:
+        expected = tuple((lane, case) for lane in drain.LANES for case in drain.CASES)
+        self.assertEqual(drain.selected_matrix(None, None), expected)
+        for lane, case in expected:
+            self.assertEqual(drain.selected_matrix(lane, case), ((lane, case),))
+        self.assertEqual(drain.selected_matrix("program", None),
+                         tuple(("program", case) for case in drain.CASES))
+        self.assertEqual(drain.selected_matrix(None, "clientCancel"),
+                         tuple((lane, "clientCancel") for lane in drain.LANES))
+        self.assertEqual(drain.completion_status(expected, False), "passed-bounded-http-drain")
+        self.assertEqual(drain.completion_status((expected[0],), False),
+                         "passed-bounded-http-drain-module")
+        self.assertEqual(drain.completion_status((expected[0],), True),
+                         "passed-vj-only-http-drain-module")
+        with self.assertRaisesRegex(ValueError, "unknown HTTP drain lane"):
+            drain.selected_matrix("unknown", None)
+        with self.assertRaisesRegex(ValueError, "unknown HTTP drain case"):
+            drain.selected_matrix(None, "unknown")
+
+    def test_host_failure_uses_the_shared_tier_profile_validator(self) -> None:
+        self.assertIs(failure.verify_tier_profile, service.verify_tier_profile)
+        for schema in ("vj-component-cost/v40", "vj-component-cost/v41", "vj-component-cost/v46", "vj-component-cost/v47", "vj-component-cost/v48", "vj-component-cost/v49"):
+            self.assertIn(schema, service.SUPPORTED_TIER_PROFILE_SCHEMAS)
+
     def test_vj_only_worker_does_not_read_node_dependencies(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

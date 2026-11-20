@@ -2,6 +2,7 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
+package_root="${VJBLOG_PACKAGE_ROOT:-$repo_root/vjblog}"
 api_binary="${VJBLOG_API_BINARY:-$repo_root/vjblog/.vjbuild/api}"
 migrate_binary="${VJBLOG_MIGRATE_BINARY:-$repo_root/vjblog/.vjbuild/migrate}"
 vj_binary="${VJ_BIN:-${VJ_ARTIFACT_ROOT:-}/bin/vj}"
@@ -44,7 +45,7 @@ mkdir -p "$runtime_root"
 started_ns="$(now_ns)"
 
 if ! VJ_ENV=development \
-    VJBLOG_PACKAGE_ROOT="$repo_root/vjblog" \
+    VJBLOG_PACKAGE_ROOT="$package_root" \
     VJBLOG_ROOT="$runtime_root" \
     VJBLOG_JWT_ALLOW_EPHEMERAL=1 \
     "$vj_binary" run "$migrate_binary" >"$run_root/migrate.log" 2>&1; then
@@ -55,7 +56,7 @@ fi
 migration_ready_ns="$(now_ns)"
 
 VJ_ENV=development \
-VJBLOG_PACKAGE_ROOT="$repo_root/vjblog" \
+VJBLOG_PACKAGE_ROOT="$package_root" \
 VJBLOG_ROOT="$runtime_root" \
 VJBLOG_JWT_ALLOW_EPHEMERAL=1 \
 VJBLOG_PORT="$port" \

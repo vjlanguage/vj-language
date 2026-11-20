@@ -2,9 +2,11 @@
 # Convenience wrapper around Zig build system
 
 .PHONY: check-cpp20-source-residue check-cpp20-public-api-docs check-canonical-progress
+.PHONY: check-vj-ga-module-score update-vj-ga-module-score
 .PHONY: vjblog-native-full check-vjblog-split-native check-vjblog-native-artifact-startup check-vjblog-route-boundary-reason check-vjblog-health-typed-status-lowering check-vjblog-taxonomy-typed-row-lowering check-vjblog-nested-json-response-lowering check-vjblog-direct-response-array-lowering check-vj-startup-trace check-vj-native-feedback-trace-budget check-vj-native-feedback-trace-runtime check-vj-tier-accounting check-vj-portable-module-cache check-vj-component-tiers check-vj-http-representative-contract check-vj-http-async-route-dispatch check-vj-http-async-route-contract check-vj-http-middleware-contract check-vj-http-cutover check-vj-checked-package-invalidation check-vj-package-cycle-rejection
 .PHONY: bench-vj-native-tier bench-vj-baseline-tier
 .PHONY: check-vjblog-jwt-http check-vjblog-graceful-shutdown check-vjblog-schema-lifecycle check-vjblog-publish-worker check-vjblog-publish-worker-loop check-vjblog-host-effects check-server-core-dependency-boundary
+.PHONY: check-vjblog-ga check-vjblog-ga-module check-vjblog-ga-list check-vjblog-ga-status
 
 .PHONY: all build clean test test-vjfmt test-vj-editor-parity run help install format format-cpp format-cpp-check generate-compile-commands tidy-cpp tidy-cpp-fix-safe tidy-cpp-remove-unused-includes docs debug release examples coverage coverage-html coverage-clean wasm-check wasm-run wasm-clone check-links check-namespaces check-script-namespaces check-workflow-test-namespaces check-vj-language-complexity-budget check-vj-language-foundation-contract check-vj-build-entrypoints check-vj-live-build-ownership check-vj-component-product-owner vj-dev-resource-report vj-dev-resource-check vj-dev-resource-prune vj-dev-resource-throttle vj-dev-resource-maintain vj-dev-resource-docker-prune vj-dev-resource-schedule-install vj-dev-resource-schedule-uninstall vj-dev-resource-schedule-status loop-auto stage9-loop-auto stage9-loop-logs stage9-loop-events stage9-loop-status stage10-loop-auto stage10-loop-logs stage10-loop-events stage10-loop-status stage11-loop-auto stage11-loop-logs stage11-loop-events stage11-loop-status stage12_1-loop-auto stage12_1-loop-logs stage12_1-loop-events stage12_1-loop-status stage12_1-html-guardrail stage12_2-loop-auto stage12_2-loop-logs stage12_2-loop-events stage12_2-loop-status release-candidate-matrix check-release-candidate-build-matrix check-release-candidate-matrix-binaries check-release-package-channel-contract check-workflow-connector-effect-bridge check-workflow-connector-public-sdk check-vjblog-jwt-local check-vjblog-ga-local clean-vjblog-local check-docs-english
 
@@ -89,10 +91,16 @@ check-vj-checked-package-invalidation:
 check-vj-package-cycle-rejection:
 	@VJ_ARTIFACT_ROOT="$${VJ_ARTIFACT_ROOT:-$$(scripts/lib/artifacts/resolve_root.sh)}" bash scripts/checks/product/check_vj_package_cycle_rejection.sh
 
-# Verify the single, immutable overall-progress contract against the exact
-# target/configuration artifact supplied by VJ_ARTIFACT_ROOT.
-check-canonical-progress:
-	@python3 scripts/checks/product/check_canonical_progress.py "$(VJ_BIN)"
+# Verify the single one-point-per-module GA score and its source catalogs.
+check-vj-ga-module-score:
+	@python3 scripts/checks/product/check_vj_ga_module_score.py
+	@python3 scripts/checks/product/check_vj_ga_remaining_modules.py
+
+update-vj-ga-module-score:
+	@python3 scripts/checks/product/check_vj_ga_module_score.py --refresh
+
+# Kept as a command alias for existing build scripts; it uses the module ledger.
+check-canonical-progress: check-vj-ga-module-score
 
 # Cross-platform release builds
 release-all:
@@ -118,6 +126,10 @@ release-linux:
 release-linux-arm:
 	@echo "Building vjlanguage for Linux ARM64..."
 	@$(VJ_BUILD) release-linux-aarch64
+
+release-macos:
+	@echo "Building vjlanguage for macOS x86_64..."
+	@$(VJ_BUILD) release-macos-x86_64
 
 release-macos-arm:
 	@echo "Building vjlanguage for macOS ARM64..."
@@ -1722,8 +1734,21 @@ check-vjblog-api-http:
 check-vjblog-jwt-http:
 	@bash vjblog/tests/integration/test_jwt_api_http.sh
 
+.PHONY: check-vjblog-jwt-http check-vjblog-jwt-security-source
+check-vjblog-jwt-security-source:
+	@python3 scripts/checks/product/vjblog/check_vjblog_jwt_security.py
+
 check-vjblog-ga:
-	@bash scripts/checks/product/vjblog/check_vjblog_ga.sh
+	@test -n "$(MODULE)" || (echo 'MODULE is required; use check-vjblog-ga-list to see module IDs' >&2; exit 2)
+	@bash scripts/checks/product/vjblog/check_vjblog_ga.sh --module "$(MODULE)" $(if $(filter 1 true yes,$(FORCE)),--force,)
+
+check-vjblog-ga-module: check-vjblog-ga
+
+check-vjblog-ga-list:
+	@bash scripts/checks/product/vjblog/check_vjblog_ga.sh --list
+
+check-vjblog-ga-status:
+	@bash scripts/checks/product/vjblog/check_vjblog_ga.sh --status
 
 check-vjblog-operations-recovery:
 	@bash scripts/checks/product/vjblog/check_vjblog_operations_recovery.sh
@@ -1745,6 +1770,10 @@ check-vjblog-jwt-migration-rehearsal:
 
 check-vjblog-jwt-security:
 	@bash scripts/checks/product/vjblog/check_vjblog_jwt_security.sh
+
+.PHONY: vjblog-dev
+vjblog-dev:
+	@bash scripts/product/vjblog/run_local_native_full.sh --build
 
 vjblog-native-full:
 	@bash scripts/product/vjblog/run_local_native_full.sh
@@ -1805,7 +1834,8 @@ check-vjblog-jwt-local:
 	@bash scripts/product/vjblog/run_local_checks.sh jwt
 
 check-vjblog-ga-local:
-	@bash scripts/product/vjblog/run_local_checks.sh ga
+	@test -n "$(MODULE)" || (echo 'MODULE is required; use check-vjblog-ga-list to see module IDs' >&2; exit 2)
+	@bash scripts/product/vjblog/run_local_checks.sh ga "$(MODULE)"
 
 clean-vjblog-local:
 	@bash scripts/product/vjblog/clean_local.sh
@@ -2016,6 +2046,7 @@ help:
 	@echo "  make release-all       - Build all four Linux/macOS release targets"
 	@echo "  make release-linux     - Build Linux x86_64"
 	@echo "  make release-linux-arm - Build Linux ARM64"
+	@echo "  make release-macos     - Build macOS x86_64"
 	@echo "  make release-macos-arm - Build macOS ARM64"
 	@echo "  make platform-info     - Show available targets"
 	@echo ""
@@ -2028,7 +2059,7 @@ help:
 	@echo "  make docs-open - Generate docs and open in browser"
 	@echo "  make check-vjblog-split-native - Verify VJBlog split-TU native compilation"
 	@echo "  make check-vjblog-jwt-local - Run local JWT migration/security checks"
-	@echo "  make check-vjblog-ga-local - Run the complete local VJBlog GA gate"
+	@echo "  make check-vjblog-ga-local MODULE=<id> - Run one local VJBlog GA module"
 	@echo "  make clean-vjblog-local - Remove VJBlog/client generated caches"
 	@echo "  make benchmark - Run all benchmarks"
 	@echo "  make wasm-check - Check wasm runtimes (wasmtime/wasmer)"

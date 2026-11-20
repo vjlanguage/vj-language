@@ -20,6 +20,20 @@ import check_vj_service_correctness as gate
 ROOT = Path(__file__).resolve().parents[3]
 FIXTURE = ROOT / "tests/integration/http/computeCancellation.vj"
 JSON = Any
+LANES = ("source", "program", "aot")
+SCENARIOS = ("cancel", "drainAbort", "drainComplete")
+MODULES = {f"{lane}-{scenario}": (lane, scenario)
+           for lane in LANES for scenario in SCENARIOS}
+
+
+def module_selection(module_id: str | None) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Return the exact lane and scenario owned by a selectable module."""
+    if module_id is None:
+        return LANES, SCENARIOS
+    if module_id not in MODULES:
+        raise ValueError("unknown cancellation module: " + module_id)
+    lane, scenario = MODULES[module_id]
+    return (lane,), (scenario,)
 
 
 class ComputationClient(gate.Client):
@@ -46,19 +60,22 @@ class ComputationClient(gate.Client):
 
 
 def wait_listener_closed(port: int, record: dict[str, JSON]) -> int:
-    """Require refusal; a reset or accepted handshake is not closure proof."""
+    """Require refusal; a reset, timeout or accepted handshake is inconclusive."""
     deadline = time.monotonic() + 5
     probes = record["listenerCloseProbes"] = []
     while True:
-        gate.require(time.monotonic() < deadline, "shutdown did not stop admission")
+        now = time.monotonic()
+        gate.require(now < deadline, "shutdown did not stop admission")
         outcome = "connected"
         try:
-            with socket.create_connection(("127.0.0.1", port), timeout=.1):
+            with socket.create_connection(("127.0.0.1", port), timeout=min(.1, deadline - now)):
                 pass
         except ConnectionResetError:
             outcome = "reset"
         except ConnectionRefusedError:
             outcome = "refused"
+        except TimeoutError:
+            outcome = "timeout"
         observed = time.time_ns() // 1000
         probes.append({"outcome": outcome, "observedUnixUs": observed})
         if outcome == "refused":
@@ -130,10 +147,12 @@ class TraceCursor:
                 time.sleep(.001)
 
 
-def computation_execution(summary: dict[str, JSON], lane: str) -> dict[str, JSON]:
+def computation_execution(summary: dict[str, JSON], lane: str,
+                          target_name: str = "total") -> dict[str, JSON]:
     """Publication or another function's work cannot prove target execution."""
     gate.require(lane in {"source", "program", "aot"}, "unknown computation lane")
-    targets = [row for row in summary["functions"] if row["name"].split("::")[-1] == "total"]
+    gate.require(target_name in {"total", "work"}, "unknown computation target function")
+    targets = [row for row in summary["functions"] if row["name"].split("::")[-1] == target_name]
     gate.require(len(targets) == 1, "computation must have one exact physical function")
     rooted = targets[0]["rootedTierInstructions"]
     borrowed = targets[0].get("borrowedTierInstructions", [0, 0, 0])
@@ -143,13 +162,15 @@ def computation_execution(summary: dict[str, JSON], lane: str) -> dict[str, JSON
     jit_work = (rooted[1] > 0 or borrowed[1] > 0) if lane != "aot" else False
     optimized_work = rooted[2] > 0 or borrowed[2] > 0
     gate.require(jit_work or optimized_work or trace_work > 0,
-                 "actual computation promoted execution missing")
+                 "actual computation promoted execution missing for " + target_name)
     return targets[0]
 
 
-def validate_request_jit_snapshot(cost: dict[str, JSON], request: int, function: int) -> dict[str, JSON]:
-    """Require completed JIT work for the exact request before its abort."""
-    gate.require(type(request) is int and request > 0 and type(function) is int and function >= 0,
+def validate_request_jit_snapshot(cost: dict[str, JSON], request: int, function: int,
+                                  required_tier: str = "jit") -> dict[str, JSON]:
+    """Require completed work at one exact tier for the request before abort."""
+    gate.require(type(request) is int and request > 0 and type(function) is int and function >= 0
+                 and required_tier in {"jit", "optimized"},
                  "invalid request or checked function identity")
     attribution = cost.get("requestTierAttribution")
     gate.require(isinstance(attribution, dict) and attribution.get("incomplete") is False
@@ -175,8 +196,9 @@ def validate_request_jit_snapshot(cost: dict[str, JSON], request: int, function:
     gate.require(all(before <= final for before, final in zip(row["abortInstructions"], row["instructions"]))
                  and all(before <= final for before, final in zip(row["abortBorrowedInstructions"], row["borrowedInstructions"])),
                  "abort snapshot exceeds completed work")
-    gate.require(row["abortInstructions"][1] > 0 or row["abortBorrowedInstructions"][1] > 0,
-                 "request did not execute JIT before abort")
+    tier = 1 if required_tier == "jit" else 2
+    gate.require(row["abortInstructions"][tier] > 0 or row["abortBorrowedInstructions"][tier] > 0,
+                 "request did not execute required " + required_tier + " tier before abort")
     return row
 
 
@@ -194,8 +216,9 @@ def validate_single_work_output(output: str, limit: int, scenario: str) -> None:
 
 def verify_warmed_request_jit(directory: Path, record: dict[str, JSON], *,
                               producer: Path | None = None, program: Path | None = None,
+                              entry: Path | None = None,
                               producer_sha256: str | None = None, program_sha256: str | None = None) -> dict[str, JSON]:
-    """Replay response, lifecycle and pre-abort JIT evidence from raw files."""
+    """Replay response, lifecycle and pre-abort tier evidence from raw files."""
     gate.require(record.get("lane") in {"source", "program"}, "invalid warmed JIT lane")
     warmups = record.get("warmupCompleted")
     gate.require(isinstance(warmups, list) and 0 < len(warmups) <= 128
@@ -205,10 +228,12 @@ def verify_warmed_request_jit(directory: Path, record: dict[str, JSON], *,
     command, exit_record = read("command.json"), read("exit.json")
     gate.require(producer is not None and program is not None and producer_sha256 is not None and program_sha256 is not None,
                  "producer and program identity required for warmed replay")
+    entry = entry or program
     args = command.get("command")
     gate.require(isinstance(args, list) and len(args) == 5 and args[0] == str(producer)
-                 and args[1:3] == ["run", "--env-file"] and args[4] == str(program)
-                 and gate.digest(producer) == producer_sha256 and gate.digest(program) == program_sha256,
+                 and args[1:3] == ["run", "--env-file"] and args[4] == str(entry)
+                 and gate.digest(producer) == producer_sha256 and gate.digest(program) == program_sha256
+                 and gate.digest(entry) == record.get("entrySha256", gate.digest(entry)),
                  "warmed producer or program identity differs")
     gate.require(type(command.get("pid")) is int and command["pid"] > 0
                  and type(exit_record.get("exit")) is int and exit_record["exit"] == 0
@@ -240,9 +265,13 @@ def verify_warmed_request_jit(directory: Path, record: dict[str, JSON], *,
         gate.validate_response(response, 200, lambda value, expected=expected: gate.json_equal(value, expected))
     observed = gate.inspect_lane_trace(directory, record["lane"], diagnostic_tiers=True)
     gate.require(read("tier-observations.json") == observed, "warmed tier observation differs")
-    target = computation_execution(observed, record["lane"])
-    snapshot = validate_request_jit_snapshot(read("cost.json"), record["admitted"]["value"], target["id"])
-    gate.require(snapshot == record.get("requestJitSnapshot"), "retained JIT snapshot differs")
+    target_name = "work" if record.get("requiredTier") == "optimized" else "total"
+    target = computation_execution(observed, record["lane"], target_name)
+    required_tier = record.get("requiredTier", "jit")
+    snapshot = validate_request_jit_snapshot(read("cost.json"), record["admitted"]["value"],
+                                             target["id"], required_tier)
+    retained = record.get("requestTierSnapshot", record.get("requestJitSnapshot"))
+    gate.require(snapshot == retained, "retained request tier snapshot differs")
     return {"request": record["admitted"]["value"], "function": target["id"],
             "warmupResponses": len(warmups), "validatedResponses": len(requests) + 1}
 
@@ -502,13 +531,27 @@ def main() -> None:
                         help="sealed v3 source manifest for cross-runtime evidence")
     parser.add_argument("--vj-only", action="store_true",
                         help="acquire only current-producer VJ source/program/AOT evidence; never run Node")
+    parser.add_argument("--module", choices=tuple(MODULES),
+                        help="run one isolated VJ lane/scenario module and write its own acceptance receipt")
+    parser.add_argument("--artifact-root", type=Path,
+                        help="write generated VJP products outside the evidence directory")
     args = parser.parse_args()
     if not args.vj_only and args.source_evidence_manifest is None:
         parser.error("--source-evidence-manifest is required unless --vj-only is selected")
+    if args.module is not None and not args.vj_only:
+        parser.error("--module requires --vj-only")
     output, binary = args.evidence.resolve(), args.binary.resolve()
     output.mkdir(parents=True, exist_ok=False)
+    artifact_root = output
+    if args.artifact_root is not None:
+        artifact_root = args.artifact_root.resolve()
+        gate.require(artifact_root != output, "artifact root must be separate from evidence")
+        artifact_root.mkdir(parents=True, exist_ok=False)
     report: dict[str, JSON] = {"status": "in-progress", "performance": "unknown", "nodeComparisons": "not run",
                                "fullReplacementGate": False, "observations": []}
+    report["artifactRoot"] = str(artifact_root)
+    if args.module is not None:
+        report.update(moduleId=args.module, moduleScope="one-lane-one-scenario")
     try:
         identities = gate.acquisition_inputs(binary)
         for file in (Path(__file__).resolve(), Path(__file__).with_name("correctness_evidence.py"),
@@ -530,9 +573,14 @@ def main() -> None:
             from correctness_evidence import retain_input_reference
             retain_input_reference(args.source_evidence_manifest, binary, output, identities)
         gate.write_json(output / "identities.json", identities)
-        programs = {"source": FIXTURE}
-        for lane in ("program", "aot"):
-            artifact = output / (lane + ".vjp")
+        lanes, scenarios = module_selection(args.module)
+        programs: dict[str, Path] = {}
+        if "source" in lanes:
+            programs["source"] = FIXTURE
+        for lane in lanes:
+            if lane == "source":
+                continue
+            artifact = artifact_root / (lane + ".vjp")
             with gate.Process(output / "build" / lane, [str(binary), "build", str(FIXTURE), "--emit", "program", *(["--aot"] if lane == "aot" else []), "-o", str(artifact)], {}) as process:
                 process.finish(120)
             programs[lane] = artifact
@@ -540,7 +588,7 @@ def main() -> None:
         gate.write_json(output / "artifacts.json", artifacts)
         report["artifacts"] = artifacts
         for lane, program in programs.items():
-            for scenario in ("cancel", "drainAbort", "drainComplete"):
+            for scenario in scenarios:
                 report["observations"].append(run_observation(binary, program, output / lane / scenario, lane, scenario))
         gate.require(all(gate.digest(Path(file)) == expected for file, expected in identities.items()), "acquisition inputs changed")
         gate.require(all(gate.digest(Path(file)) == expected for file, expected in artifacts.items()), "generated artifacts changed")
@@ -551,16 +599,40 @@ def main() -> None:
         # without that isolation cannot establish a request's executing tier.
         attributed = bool(report["observations"]) and all(row.get("tierExecutionRequestAttribution") == "isolated-single-work-activation"
                          for row in report["observations"])
-        jit_lanes = {row["lane"] for row in report["observations"]
-                     if row.get("scenario") == "cancel" and
-                     (row.get("computation", {}).get("rootedTierInstructions", [0, 0, 0])[1] > 0
-                      or row.get("computation", {}).get("borrowedTierInstructions", [0, 0, 0])[1] > 0)}
-        jit_complete = {"source", "program"} <= jit_lanes
-        report.update(status=("passed-vj-only" if args.vj_only else "passed-scoped") if attributed and jit_complete
-                      else "incomplete-jit-coverage" if attributed else "incomplete-request-tier-attribution",
-                      mode="vj-only" if args.vj_only else "cross-runtime-ready",
+        def tier_observed(row: dict[str, JSON], index: int) -> bool:
+            computation = row.get("computation", {})
+            return any(isinstance(computation.get(field), list) and len(computation[field]) == 3
+                       and type(computation[field][index]) is int and computation[field][index] > 0
+                       for field in ("rootedTierInstructions", "borrowedTierInstructions"))
+
+        cancellation_rows = [row for row in report["observations"] if row.get("scenario") == "cancel"]
+        jit_lanes = {row["lane"] for row in cancellation_rows if tier_observed(row, 1)}
+        optimized_lanes = {row["lane"] for row in cancellation_rows if tier_observed(row, 2)}
+        trace_lanes = {row["lane"] for row in cancellation_rows
+                       if type(row.get("computation", {}).get("nativeTraceInstructions")) is int
+                       and row["computation"]["nativeTraceInstructions"] > 0}
+        promoted_lanes = jit_lanes | optimized_lanes | trace_lanes
+        cancellation_tier_complete = {"source", "program", "aot"} <= promoted_lanes
+        optimized_complete = {"source", "program"} <= optimized_lanes
+        module_lane, module_scenario = MODULES[args.module] if args.module is not None else (None, None)
+        module_cancellation_tier_complete = (module_scenario != "cancel"
+                                             or module_lane in promoted_lanes)
+        acceptance_complete = (attributed and
+                               (module_cancellation_tier_complete if args.module is not None
+                                else cancellation_tier_complete))
+        report.update(status=("passed-vj-module" if args.module is not None else
+                              "passed-vj-only" if args.vj_only else "passed-scoped")
+                      if acceptance_complete
+                      else "incomplete-promoted-tier-cancellation" if attributed
+                      else "incomplete-request-tier-attribution",
+                      mode="vj-only-module" if args.module is not None else
+                      "vj-only" if args.vj_only else "cross-runtime-ready",
                       tierExecutionRequestAttribution="isolated-single-work-activation" if attributed else "unknown",
+                      cancellationTierCoverageLanes=sorted(promoted_lanes),
                       jitCoverageLanes=sorted(jit_lanes),
+                      optimizedCoverageLanes=sorted(optimized_lanes),
+                      optimizedCoverageStatus="complete" if optimized_complete else "partial",
+                      traceCoverageLanes=sorted(trace_lanes),
                       validatedResponses=sum(row["validatedResponses"] for row in report["observations"]),
                       producerSha256=gate.digest(binary), originalHistoricalReset="unresolved; not attributed by this acquisition")
     except BaseException as error:
@@ -568,7 +640,8 @@ def main() -> None:
         raise
     finally:
         gate.write_json(output / "acceptance.json", report)
-    print(json.dumps({"status": report["status"], "observations": len(report["observations"]),
+    print(json.dumps({"status": report["status"], "moduleId": report.get("moduleId"),
+                      "observations": len(report["observations"]),
                       "validatedResponses": report["validatedResponses"], "performance": "unknown"}))
     if report["status"].startswith("incomplete-"):
         raise SystemExit(1)

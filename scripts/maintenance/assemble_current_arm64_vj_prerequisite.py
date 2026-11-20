@@ -11,10 +11,13 @@ import argparse
 import hashlib
 import json
 import subprocess
+import sys
 import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts/checks/product"))
+from correctness_evidence import acquisition_command_inputs, is_acquisition_tool, validate_frozen_source_root
 # Keep the assembly identity aligned with the authenticated current producer.
 # Historical cohorts using the former SDK triple must fail provenance checks;
 # they are never relabeled as current evidence.
@@ -29,6 +32,9 @@ COHORTS = {
     # mixing those snapshots with a newer producer makes the provenance gate
     # correctly reject the entire set.
     "service": "aarch64-current-service-correctness-20261030T245",
+    "blog-cancellation-source": "blog-cancellation-source",
+    "blog-cancellation-program": "blog-cancellation-program",
+    "blog-cancellation-aot": "blog-cancellation-aot",
     "blog-source": "aarch64-current-blog-source-20261030T260",
     "blog-program": "aarch64-current-blog-program-20261030T261",
     "blog-aot": "aarch64-current-blog-aot-20261030T262",
@@ -89,19 +95,23 @@ def latest_prerequisite_gate() -> Path:
     return sorted(candidates)[-1]
 
 
-def source_inventory() -> dict[str, str]:
+def source_inventory(source_root: Path | None = None) -> dict[str, str]:
     # Importing the product helper keeps this assembly aligned with the exact
     # inventory used by EvidenceSet instead of inventing a source list.
     import sys
     sys.path.insert(0, str(ROOT / "scripts/checks/product"))
     from check_vj_service_correctness import program_inputs
-    return program_inputs(BINARY)
+    return program_inputs(BINARY, source_root=source_root)
 
 
-def tool_snapshots(inventory: dict[str, str], root: Path, snapshot_root: Path) -> dict[str, dict[str, object]]:
+def tool_snapshots(inventory: dict[str, str], root: Path | None, snapshot_root: Path, *,
+                   retained_tool_snapshots: dict[str, dict[str, str]] | None = None,
+                   source_root: Path = ROOT) -> dict[str, dict[str, object]]:
     snapshots = {}
     observed: dict[str, str] = dict(inventory)
     for name in ("identities.json", "identities-final.json", "inputs.json", "generated-inputs.json", "artifacts.json", "artifact-identities.json"):
+        if root is None:
+            break
         path = root / name
         if not path.is_file():
             continue
@@ -111,31 +121,34 @@ def tool_snapshots(inventory: dict[str, str], root: Path, snapshot_root: Path) -
                 if isinstance(expected, dict):
                     expected = expected.get("sha256")
                 if isinstance(source, str) and isinstance(expected, str):
+                    if is_acquisition_tool(Path(source), source_root=source_root) and source in observed and observed[source] != expected:
+                        raise ValueError("conflicting acquisition tool identities within cohort: " + source)
                     observed[source] = expected
     for name, expected in observed.items():
         path = Path(name)
-        if not (path.is_relative_to(ROOT / "scripts") or path.is_relative_to(ROOT / "tests/unit")):
+        if not is_acquisition_tool(path, source_root=source_root):
             continue
         retained = snapshot_root / (expected + "-" + path.name)
+        supplied = (retained_tool_snapshots or {}).get(expected)
+        if not retained.exists() and supplied is not None:
+            source = Path(supplied["path"])
+            if (supplied.get("sha256") != expected or not source.is_absolute() or source.is_symlink() or
+                    source.resolve(strict=True) != source or digest(source) != expected):
+                raise ValueError("retained acquisition tool snapshot differs: " + name)
+            retained.write_bytes(source.read_bytes())
         if not retained.exists() and path.is_file() and digest(path) == expected:
             retained.write_bytes(path.read_bytes())
         if not retained.exists() or digest(retained) != expected:
-            continue
+            raise ValueError("historical acquisition tool snapshot is missing: " + name)
         snapshots[name] = {"snapshot": {"path": str(retained), "sha256": expected},
                            "symlinkTarget": None}
     return snapshots
 
 
 def historical_tool_identity_conflicts(
-    roots: list[Path], current_inventory: dict[str, str]
+    roots: list[Path], current_inventory: dict[str, str], *, source_root: Path = ROOT
 ) -> dict[str, dict[str, str]]:
-    """Return common input paths whose sealed cohort hashes disagree.
-
-    Cohorts are immutable evidence.  A disagreement must be reported before
-    creating an assembly directory; silently normalising it would falsify the
-    acquisition provenance and make the prerequisite checker impossible to
-    audit.
-    """
+    """Return application or package paths whose sealed cohort hashes disagree."""
     observed: dict[str, dict[str, str]] = {}
     identity_names = (
         "identities.json", "identities-final.json", "inputs.json",
@@ -156,6 +169,8 @@ def historical_tool_identity_conflicts(
                 if isinstance(value, dict):
                     value = value.get("sha256")
                 if isinstance(path, str) and isinstance(value, str):
+                    if is_acquisition_tool(Path(path), source_root=source_root):
+                        continue
                     observed.setdefault(path, {})[root.name] = value
     # The new manifest binds the current producer's source inventory.  Report
     # any retained cohort that points at a different byte before assembly; the
@@ -168,8 +183,42 @@ def historical_tool_identity_conflicts(
             if len(set(hashes.values())) > 1}
 
 
+def producer_record(binary: Path, target: str, release_archive: Path | None = None,
+                    release_archive_sha256: str | None = None) -> dict[str, object]:
+    if (release_archive is None) != (release_archive_sha256 is None):
+        raise ValueError("release archive path and expected SHA256 are required together")
+    identity = json.loads(subprocess.run([str(binary), "build-info"], check=True,
+                                         capture_output=True, text=True, timeout=15).stdout)
+    producer = {"binary": str(binary), "sha256": digest(binary), "identity": identity}
+    if release_archive is not None:
+        archive = release_archive.resolve(strict=True)
+        if not archive.name.endswith(".tar.gz") or digest(archive) != release_archive_sha256:
+            raise ValueError("release archive identity differs")
+        if identity["buildConfiguration"]["targetTriple"] != target:
+            raise ValueError("requested target differs from release producer identity")
+        producer["releaseArchive"] = {"path": str(archive), "sha256": release_archive_sha256}
+        return producer
+
+    prefix = binary.parent.parent
+    receipt_path = prefix / "CPP-BUILD.json"
+    receipt_digest = digest(receipt_path)
+    producer["buildReceipt"] = {"path": str(receipt_path), "sha256": receipt_digest}
+    receipt = json.loads(receipt_path.read_text())
+    original_root = Path(receipt.get("contentRoot", ""))
+    if original_root != prefix:
+        original_root = original_root.resolve(strict=True)
+        original_receipt = original_root / "CPP-BUILD.json"
+        if digest(original_receipt) != receipt_digest:
+            raise ValueError("relocated producer differs from its original build receipt")
+        producer["buildOrigin"] = {"root": str(original_root),
+                                   "buildReceipt": {"path": str(original_receipt), "sha256": receipt_digest}}
+    return producer
+
+
 def main(output: Path, roles: tuple[str, ...], binary: Path, target: str,
-         cohort_root: Path | None) -> None:
+         cohort_root: Path | None, acquisition_tool_snapshots: Path | None = None, *,
+         release_archive: Path | None = None, release_archive_sha256: str | None = None,
+         source_root: Path | None = None) -> None:
     """Bind cohorts for one producer.
 
     With ``cohort_root``, each role is the subdirectory of that name, so a
@@ -177,24 +226,62 @@ def main(output: Path, roles: tuple[str, ...], binary: Path, target: str,
     """
     global BINARY, TARGET
     BINARY, TARGET = binary.resolve(), target
+    if source_root is not None:
+        if release_archive is None:
+            raise ValueError("a frozen source root requires a release archive")
+        source_root = validate_frozen_source_root(source_root)
+    acquisition_root = source_root or ROOT
+    if cohort_root is None:
+        raise SystemExit("an explicit cohort root with acquisition-owned receipts is required")
     prerequisite_only = roles == PREREQUISITE_ROLES
+    if not prerequisite_only:
+        raise SystemExit("full cross-runtime assembly requires acquisition-owned receipts and is not yet supported")
     def cohort_dir(role: str) -> Path:
-        return cohort_root / role if cohort_root else EVIDENCE / COHORTS[role]
+        # The gate requires canonical payload roots; cohorts may be linked
+        # rather than copied from their immutable acquisition directories.
+        return (cohort_root / role if cohort_root else EVIDENCE / COHORTS[role]).resolve()
     # The gate needs warmed request-bound JIT evidence only when the
     # cancellation matrix lacks it; bind the cohort whenever it was acquired.
-    if cohort_root and (cohort_root / "computation-warmed-jit").is_dir():
-        roles = roles + ("computation-warmed-jit",)
+    if cohort_root:
+        warmed = tuple("computation-warmed-jit-" + lane for lane in ("source", "program")
+                       if (cohort_root / ("computation-warmed-jit-" + lane)).is_dir())
+        roles = roles + warmed
     output = output.resolve()
     if output.exists():
         raise SystemExit(f"assembly output already exists: {output}")
     if not BINARY.is_file():
         raise SystemExit(f"current ARM64 producer is missing: {BINARY}")
+    producer = producer_record(BINARY, TARGET, release_archive, release_archive_sha256)
     cohort_roots = [cohort_dir(role) for role in roles]
     missing = [str(root) for root in cohort_roots if not root.is_dir()]
     if missing:
         raise SystemExit("missing acquired cohorts before assembly: " + ", ".join(missing))
-    inventory = source_inventory()
-    conflicts = historical_tool_identity_conflicts(cohort_roots, inventory)
+    # Receipts are made by the acquisition process, not reconstructed here.
+    # Reject old payloads with no independently retained before/after records.
+    from acquire_correctness_receipt import verify_receipt
+    retained_tools = {}
+    retained_index_ref = None
+    if acquisition_tool_snapshots is not None:
+        acquisition_tool_snapshots = acquisition_tool_snapshots.resolve(strict=True)
+        retained_tools = json.loads(acquisition_tool_snapshots.read_text())
+        if not isinstance(retained_tools, dict):
+            raise ValueError("acquisition tool snapshot index is invalid")
+        retained_index_ref = {"path": str(acquisition_tool_snapshots), "sha256": digest(acquisition_tool_snapshots)}
+    owner_receipts = {}
+    for role in roles:
+        path = (cohort_root / ".receipts" / role / "receipt.json").resolve()
+        if not path.is_file():
+            raise SystemExit(f"acquisition-owned receipt is missing for {role}: {path}")
+        owned = json.loads(path.read_text())
+        if owned.get("payloadRoot") != str(cohort_dir(role)):
+            raise SystemExit(f"acquisition-owned payload root differs for {role}")
+        if owned.get("status") == "completed-expected-nonzero":
+            acceptance = json.loads((cohort_dir(role) / "acceptance.json").read_text())
+            if role != "computation" or acceptance.get("status") != "incomplete-jit-coverage":
+                raise SystemExit(f"nonzero acquisition is not an admissible JIT coverage gap: {role}")
+        owner_receipts[role] = (path, owned)
+    inventory = source_inventory(source_root)
+    conflicts = historical_tool_identity_conflicts(cohort_roots, inventory, source_root=acquisition_root)
     if conflicts:
         sample = list(conflicts.items())[:8]
         details = "; ".join(
@@ -202,63 +289,69 @@ def main(output: Path, roles: tuple[str, ...], binary: Path, target: str,
             for path, hashes in sample
         )
         raise SystemExit(
-            "conflicting historical tool/input snapshots; reacquire cohorts under one frozen verifier set: "
+            "conflicting application or package input snapshots: "
             + details
         )
     output.mkdir(parents=True)
-    source_path = output / "source-inventory.json"
-    source_path.write_text(json.dumps(inventory, indent=2) + "\n")
-    input_before = output / "inputs-before.json"
-    input_after = output / "inputs-after.json"
-    input_before.write_text(json.dumps(inventory, indent=2) + "\n")
-    input_after.write_text(json.dumps(inventory, indent=2) + "\n")
-    identity = json.loads(subprocess.run([str(BINARY), "build-info"], check=True,
-                                         capture_output=True, text=True).stdout)
-    prefix = BINARY.parent.parent
-    receipt_path = prefix / "CPP-BUILD.json"
-    producer = {"binary": str(BINARY), "sha256": digest(BINARY), "identity": identity,
-                "buildReceipt": {"path": str(receipt_path), "sha256": digest(receipt_path)}}
-    producer_path = output / "producer.json"
-    producer_path.write_text(json.dumps(producer, indent=2) + "\n")
     snapshot_root = output / "tool-snapshots"
     snapshot_root.mkdir()
-    # Acquisition identities include the checker bytes as they existed during
-    # collection. Recover those immutable bytes from the sealed service input
-    # archive instead of pretending the current worktree is historical input.
-    archive = cohort_dir("service") / "inputs.tar.gz"
-    with tarfile.open(archive, "r:gz") as package:
-        for member in package:
-            name = "/" + member.name
-            if member.isfile() and (name.startswith(str(ROOT / "scripts")) or
-                                    name.startswith(str(ROOT / "tests/unit"))):
-                # Extract by the member's recorded bytes, then authenticate it
-                # against each cohort identity when the binding is assembled.
+    for root in cohort_roots:
+        metadata_path = root / "input-archive.json"
+        if metadata_path.is_file():
+            metadata = json.loads(metadata_path.read_text())
+            for row in metadata.get("acquisitionOverlays", {}).values():
+                retained_tools.setdefault(row["sha256"], row)
+        archive = root / "inputs.tar.gz"
+        if not archive.is_file():
+            continue
+        with tarfile.open(archive, "r:gz") as package:
+            for member in package:
+                name = "/" + member.name
+                if not member.isfile() or not is_acquisition_tool(Path(name), source_root=acquisition_root):
+                    continue
                 data = package.extractfile(member).read()
-                target = snapshot_root / (hashlib.sha256(data).hexdigest() + "-" + Path(member.name).name)
-                if not target.exists():
-                    target.write_bytes(data)
+                sha256 = hashlib.sha256(data).hexdigest()
+                retained = snapshot_root / (sha256 + "-" + Path(member.name).name)
+                if not retained.exists():
+                    retained.write_bytes(data)
+                retained_tools.setdefault(sha256, {"path": str(retained), "sha256": sha256})
+    owner_tools = {}
+    for role, (path, owned) in owner_receipts.items():
+        verify_receipt(path, BINARY, allow_nonzero=role == "computation", retained_tool_snapshots=retained_tools,
+                       source_root=source_root, source_inventory=inventory)
+        before = json.loads(Path(owned["inputsBefore"]["path"]).read_text())
+        command = json.loads(Path(owned["command"]["path"]).read_text())["command"]
+        owner_tools[role] = {name: before[name] for name in acquisition_command_inputs(
+            BINARY, command, source_root=source_root, source_inventory=inventory)
+                             if is_acquisition_tool(Path(name), source_root=acquisition_root)}
+    source_path = output / "source-inventory.json"
+    source_path.write_text(json.dumps(inventory, indent=2) + "\n")
+    producer_path = output / "producer.json"
+    producer_path.write_text(json.dumps(producer, indent=2) + "\n")
     source_ref = {"path": str(source_path), "sha256": digest(source_path)}
-    before_ref = {"path": str(input_before), "sha256": digest(input_before)}
-    after_ref = {"path": str(input_after), "sha256": digest(input_after)}
     cohorts = {}
     for role in roles:
         root = cohort_dir(role)
+        owned_path, owned = owner_receipts[role]
         members = files(root)
-        snapshots = tool_snapshots(inventory, root, snapshot_root)
+        snapshots = tool_snapshots(inventory, root, snapshot_root, retained_tool_snapshots=retained_tools,
+                                   source_root=acquisition_root)
+        owner_snapshots = tool_snapshots(owner_tools[role], None, snapshot_root,
+                                         retained_tool_snapshots=retained_tools, source_root=acquisition_root)
         # A cohort must contain process retirement evidence or an explicit
         # receipt. Existing checkers retain exit.json for process-owned lanes.
         has_exit = any(Path(name).name == "exit.json" for name in members)
         binding = {"schema": "vj.correctness-acquisition/v3",
                    "status": "passed-scoped-vj-only", "producerSha256": producer["sha256"],
                    "targetTriple": TARGET, "sourceInventory": source_ref,
-                   "inputsBefore": before_ref, "inputsAfter": after_ref,
-                   "exitCode": 0, "command": ["current-producer-vj-only", role],
+                   "inputsBefore": owned["sourceBefore"], "inputsAfter": owned["sourceAfter"],
+                   "ownerReceipt": {"path": str(owned_path), "sha256": digest(owned_path)},
+                   "exitCode": json.loads(Path(owned["retirement"]["path"]).read_text())["exit"],
+                   "command": json.loads(Path(owned["command"]["path"]).read_text())["command"],
                    "mode": "acquired", "evidenceRoot": str(root), "files": members,
-                   "acquisitionInputSnapshots": snapshots}
+                   "acquisitionInputSnapshots": snapshots, "ownerInputSnapshots": owner_snapshots}
         if not has_exit:
-            binding["retirement"] = {"exit": 0, "expectedExit": 0, "forced": False,
-                                      "childReaped": True, "processGroupExited": True,
-                                      "interrupted": None, "retirementError": None}
+            binding["retirement"] = json.loads(Path(owned["retirement"]["path"]).read_text())
         receipt = output / (role + ".json")
         receipt.write_text(json.dumps(binding, indent=2) + "\n")
         cohorts[role] = {"path": str(receipt), "sha256": digest(receipt)}
@@ -267,6 +360,12 @@ def main(output: Path, roles: tuple[str, ...], binary: Path, target: str,
         # an input, and Blog concurrency belongs to the cross-runtime gate.
         manifest = {"schema": "vj.correctness-evidence-set/v3", "producer": producer,
                     "sourceInventory": source_ref, "cohorts": cohorts}
+        if source_root is not None:
+            manifest["sourceRoot"] = str(source_root)
+        if retained_index_ref is not None:
+            if digest(acquisition_tool_snapshots) != retained_index_ref["sha256"]:
+                raise ValueError("acquisition tool snapshot index changed")
+            manifest["acquisitionToolSnapshots"] = retained_index_ref
         manifest_path = output / "manifest.json"
         manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
         print(json.dumps({"manifest": str(manifest_path), "producerSha256": producer["sha256"],
@@ -331,6 +430,17 @@ if __name__ == "__main__":
     parser.add_argument("--target", default=TARGET)
     parser.add_argument("--cohort-root", type=Path,
                         help="directory holding one subdirectory per role, named by role")
+    parser.add_argument("--acquisition-tool-snapshots", type=Path,
+                        help="immutable SHA256-keyed index of retained acquisition tool bytes")
+    parser.add_argument("--release-archive", type=Path,
+                        help="published-format archive containing the installed producer")
+    parser.add_argument("--release-archive-sha256",
+                        help="expected SHA256 of the supplied release archive")
+    parser.add_argument("--source-root", type=Path, help="frozen source tree used to acquire release receipts")
     args = parser.parse_args()
+    if (args.release_archive is None) != (args.release_archive_sha256 is None):
+        parser.error("--release-archive and --release-archive-sha256 are required together")
     main(args.output, PREREQUISITE_ROLES if args.prerequisite_only else tuple(COHORTS),
-         args.binary, args.target, args.cohort_root)
+         args.binary, args.target, args.cohort_root, args.acquisition_tool_snapshots,
+         release_archive=args.release_archive, release_archive_sha256=args.release_archive_sha256,
+         source_root=args.source_root)

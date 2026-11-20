@@ -21,17 +21,17 @@
       "unknown": 22
     }
   },
-  "subjectChange": "GA1 cannot become GA (reports beta.1, source provenance not accepted, C08 failed). The frozen rc.1 candidate replaces it as subject. Same 26 gates and criteria; producer-specific results were re-established for rc.1, not inherited.",
+  "subjectChange": "GA1 reports beta.1, independent source provenance is not established, and the C08 fixture failed. Its runtime-input receipt flags define receipt scope and are not a release rejection. The frozen rc.1 candidate replaces it as subject with the current GitHub Release gate catalog; producer-specific results were re-established for rc.1, not inherited.",
   "denominatorPolicy": "Version inventory before changing criteria. Unknown never counts as pass. Equal gate counts measure acceptance evidence only, not effort, defect count, elapsed time or readiness of a different producer.",
   "releaseDecision": "not-ready",
   "releaseRule": "Every applicable gate passed for the same frozen release candidate and declared target; complete scope and thresholds independently reconciled, actual release artifacts match, and no outstanding GA blocker.",
   "counts": {
     "passed": 8,
     "failed": 0,
-    "unknown": 18
+    "unknown": 17
   },
-  "total": 26,
-  "passedPercent": 30.76923076923077,
+  "total": 25,
+  "passedPercent": 32.0,
   "items": [
     {
       "id": "R01",
@@ -46,16 +46,8 @@
       "area": "Release",
       "criterion": "GA version agrees across binary, tag and release metadata",
       "status": "unknown",
-      "evidence": "evidence/rc-freeze-20261103-local/identity.json",
-      "detail": "Binary, VERSION, CHANGELOG and VERSION-NOTES all report v1.0.0-rc.1; no tag or release metadata created yet. Version-sync check also flags two missing docs/CONTRIBUTING.md lines."
-    },
-    {
-      "id": "R03",
-      "area": "Release",
-      "criterion": "Formal release and source provenance accepted",
-      "status": "unknown",
-      "evidence": "evidence/rc-freeze-20261103-local/identity.json",
-      "detail": "Source commit 5413d15e recorded on release/v1.0.0-rc; formal release acceptance not yet decided."
+      "evidence": "docs/plan/evidence/ga-modules/release-gates/R02/macos-arm64-clean-rc1-version-replay-20261119/remote-version-binding.json",
+      "detail": "The installed macOS ARM64 archive and frozen source agree on v1.0.0-rc.1. The remote rc.1 tag and release metadata are absent. The visible GA1 tag names a source tree with VERSION v1.0.0-beta.1."
     },
     {
       "id": "R04",
@@ -71,7 +63,7 @@
       "criterion": "Supported target matrix explicitly fixed and native target validation complete",
       "status": "unknown",
       "evidence": "evidence/rc-freeze-20261103-local/identity.json",
-      "detail": "Only aarch64-macos.27.2...27.2-none (native) is built and verified; supported target matrix not yet fixed."
+      "detail": "The current candidate build declares macos-aarch64, linux-aarch64, and linux-x86_64. The frozen subject has native macOS ARM64 identity evidence. The R05 Linux ARM64 runtime and Linux x86_64 Docker basic correctness receipts are scoped to local bundles. The three target receipts still need to be reconciled to the same frozen release source and staged artifacts."
     },
     {
       "id": "L01",
@@ -85,9 +77,9 @@
       "id": "L02",
       "area": "Language",
       "criterion": "Language and public API conformance for declared supported subset",
-      "status": "unknown",
-      "evidence": null,
-      "detail": "Define subset and authenticate the conformance suite."
+      "status": "passed",
+      "evidence": "docs/plan/evidence/ga-modules/release-gates/L02/macos-arm64-rc1-clean-conformance-20261119/conformance-index.json",
+      "detail": "The installed v1.0.0-rc.1 macOS ARM64 candidate passed the declared language and public API conformance suite."
     },
     {
       "id": "L03",
@@ -237,9 +229,9 @@
       "id": "D02",
       "area": "Delivery",
       "criterion": "Release blockers and evidence closure independently replayed",
-      "status": "unknown",
-      "evidence": null,
-      "detail": "Full original report is missing and no same-producer full replay exists. Not yet run for rc.1."
+      "status": "passed",
+      "evidence": "docs/plan/evidence/ga-modules/release-gates/D02/macos-arm64-combined-rc1-final-assembly-20261119/verified-tool-snapshots-retry/full-correctness-gate.json",
+      "detail": "The native ARM64 macOS release archive passed the full same-producer correctness replay."
     }
   ]
 }

@@ -16,9 +16,33 @@ SPEC = importlib.util.spec_from_file_location(
 MODULE = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = MODULE
 SPEC.loader.exec_module(MODULE)
+WARM_SPEC = importlib.util.spec_from_file_location(
+    "warmed_request_jit_acquisition", ROOT / "scripts/maintenance/acquire_warmed_request_jit.py")
+WARM_MODULE = importlib.util.module_from_spec(WARM_SPEC)
+sys.modules[WARM_SPEC.name] = WARM_MODULE
+WARM_SPEC.loader.exec_module(WARM_MODULE)
 
 
 class ComputationOracleTests(unittest.TestCase):
+    def test_warmed_request_acquisition_selects_one_isolated_lane(self):
+        self.assertEqual(WARM_MODULE.module_selection("source"), ("source",))
+        self.assertEqual(WARM_MODULE.module_selection("program"), ("program",))
+        self.assertNotEqual(WARM_MODULE.module_selection("source"),
+                            WARM_MODULE.module_selection("program"))
+        with self.assertRaises(ValueError):
+            WARM_MODULE.module_selection("all")
+
+    def test_module_selection_owns_one_lane_and_scenario(self):
+        self.assertEqual(MODULE.module_selection(None), (MODULE.LANES, MODULE.SCENARIOS))
+        self.assertEqual(set(MODULE.MODULES), {
+            f"{lane}-{scenario}" for lane in MODULE.LANES for scenario in MODULE.SCENARIOS
+        })
+        for module_id, (lane, scenario) in MODULE.MODULES.items():
+            with self.subTest(module_id=module_id):
+                self.assertEqual(MODULE.module_selection(module_id), ((lane,), (scenario,)))
+        with self.assertRaises(ValueError):
+            MODULE.module_selection("all-lanes")
+
     def test_warmed_replay_rejects_invalid_warmup_histories(self):
         for warmups in ([], [2, 1], [True], [0], [1] * 129):
             with self.subTest(warmups=warmups), self.assertRaises(MODULE.gate.CheckFailure):
@@ -42,6 +66,36 @@ class ComputationOracleTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(MODULE.gate.CheckFailure):
                 MODULE.validate_request_jit_snapshot(bad, 4, 8)
 
+    def test_request_snapshot_can_require_optimized_work_without_accepting_jit_only(self):
+        row = {"request": 5, "owner": 3, "slot": 1, "generation": 2, "function": 8,
+               "instructions": [0, 7, 11], "borrowedInstructions": [0, 13, 17],
+               "abortCaptured": True, "abortInstructions": [0, 6, 9],
+               "abortBorrowedInstructions": [0, 12, 15]}
+        cost = {"requestTierAttribution": {"incomplete": False, "entries": [row]}}
+        self.assertEqual(MODULE.validate_request_jit_snapshot(cost, 5, 8, "optimized"), row)
+        jit_only = {"requestTierAttribution": {"incomplete": False, "entries": [
+            {**row, "instructions": [0, 7, 0], "borrowedInstructions": [0, 13, 0],
+             "abortInstructions": [0, 6, 0], "abortBorrowedInstructions": [0, 12, 0]}]}}
+        with self.assertRaises(MODULE.gate.CheckFailure):
+            MODULE.validate_request_jit_snapshot(jit_only, 5, 8, "optimized")
+        incomplete = {"requestTierAttribution": {"incomplete": True, "entries": [row]}}
+        with self.assertRaises(MODULE.gate.CheckFailure):
+            MODULE.validate_request_jit_snapshot(incomplete, 5, 8, "optimized")
+
+    def test_other_function_jit_does_not_qualify_cancelled_target(self):
+        target = {"request": 10, "owner": 4, "slot": 1, "generation": 18, "function": 2,
+                  "instructions": [0, 0, 696947], "borrowedInstructions": [65432, 0, 0],
+                  "abortCaptured": True, "abortInstructions": [0, 0, 696947],
+                  "abortBorrowedInstructions": [65432, 0, 0]}
+        unrelated = {**target, "function": 199, "instructions": [0, 0, 0],
+                     "borrowedInstructions": [8, 4, 0], "abortInstructions": [0, 0, 0],
+                     "abortBorrowedInstructions": [8, 4, 0]}
+        cost = {"requestTierAttribution": {"incomplete": False, "entries": [target, unrelated]}}
+        with self.assertRaises(MODULE.gate.CheckFailure):
+            MODULE.validate_request_jit_snapshot(cost, 10, 2, "jit")
+        self.assertEqual(MODULE.validate_request_jit_snapshot(cost, 10, 2, "optimized"), target)
+        self.assertEqual(MODULE.validate_request_jit_snapshot(cost, 10, 199, "jit"), unrelated)
+
     def setUp(self):
         self.admitted = {"metric": "cpp.http.request.admitted", "value": 31,
                          "trace_pid": 123, "observed_unix_us": 100}
@@ -57,12 +111,12 @@ class ComputationOracleTests(unittest.TestCase):
     def test_listener_reset_requires_later_refusal(self):
         record = {}
         with mock.patch.object(MODULE.socket, "create_connection", side_effect=[
-                ConnectionResetError(54, "reset"), mock.MagicMock(), ConnectionRefusedError(61, "refused")]), \
+                TimeoutError("timed out"), ConnectionResetError(54, "reset"), mock.MagicMock(), ConnectionRefusedError(61, "refused")]), \
                 mock.patch.object(MODULE.time, "monotonic", return_value=0), \
                 mock.patch.object(MODULE.time, "time_ns", return_value=12345000), \
                 mock.patch.object(MODULE.time, "sleep"):
             self.assertEqual(MODULE.wait_listener_closed(1234, record), 12345)
-        self.assertEqual([x["outcome"] for x in record["listenerCloseProbes"]], ["reset", "connected", "refused"])
+        self.assertEqual([x["outcome"] for x in record["listenerCloseProbes"]], ["timeout", "reset", "connected", "refused"])
 
     def test_stdout_cursor_retains_real_publication_and_work_observations(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -250,7 +304,7 @@ class ComputationOracleTests(unittest.TestCase):
             self.assertEqual(report["tierExecutionRequestAttribution"], "unknown")
             self.assertEqual(len(report["observations"]), 9)
 
-    def test_jit_work_in_drain_does_not_prove_jit_cancellation(self):
+    def test_optimized_work_in_drain_does_not_prove_optimized_cancellation(self):
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary) / "evidence"
             class Build:
@@ -262,7 +316,7 @@ class ComputationOracleTests(unittest.TestCase):
                 return {"program": str(program), "programSha256": "digest", "lane": lane,
                         "scenario": scenario, "validatedResponses": 1,
                         "tierExecutionRequestAttribution": "isolated-single-work-activation",
-                        "computation": {"rootedTierInstructions": [0, 0 if scenario == "cancel" else 7, 1]}}
+                        "computation": {"rootedTierInstructions": [0, 7 if scenario != "cancel" else 0, 0]}}
             args = ["check", str(Path(temporary) / "vj"), "--evidence", str(output), "--vj-only"]
             with mock.patch.object(sys, "argv", args), \
                     mock.patch.object(MODULE.gate, "acquisition_inputs", return_value={}), \
@@ -273,7 +327,65 @@ class ComputationOracleTests(unittest.TestCase):
                     MODULE.main()
             self.assertEqual(stopped.exception.code, 1)
             report = json.loads((output / "acceptance.json").read_text())
-            self.assertEqual(report["status"], "incomplete-jit-coverage")
+            self.assertEqual(report["status"], "incomplete-promoted-tier-cancellation")
+            self.assertEqual(report["cancellationTierCoverageLanes"], [])
+            self.assertEqual(report["jitCoverageLanes"], [])
+            self.assertEqual(report["optimizedCoverageLanes"], [])
+            self.assertEqual(report["optimizedCoverageStatus"], "partial")
+
+    def test_trace_cancellation_passes_without_claiming_optimized_coverage(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "evidence"
+            class Build:
+                def __init__(self, *args, **kwargs): pass
+                def __enter__(self): return self
+                def __exit__(self, *args): return False
+                def finish(self, timeout): pass
+            def observe(binary, program, directory, lane, scenario):
+                return {"program": str(program), "programSha256": "digest", "lane": lane,
+                        "scenario": scenario, "validatedResponses": 1,
+                        "tierExecutionRequestAttribution": "isolated-single-work-activation",
+                        "computation": {"rootedTierInstructions": [0, 0, 0],
+                                        "borrowedTierInstructions": [0, 0, 0],
+                                        "nativeTraceInstructions": 11 if scenario == "cancel" else 0}}
+            args = ["check", str(Path(temporary) / "vj"), "--evidence", str(output), "--vj-only"]
+            with mock.patch.object(sys, "argv", args), \
+                    mock.patch.object(MODULE.gate, "acquisition_inputs", return_value={}), \
+                    mock.patch.object(MODULE.gate, "digest", return_value="digest"), \
+                    mock.patch.object(MODULE.gate, "Process", Build), \
+                    mock.patch.object(MODULE, "run_observation", side_effect=observe):
+                MODULE.main()
+            report = json.loads((output / "acceptance.json").read_text())
+            self.assertEqual(report["status"], "passed-vj-only")
+            self.assertEqual(report["cancellationTierCoverageLanes"], ["aot", "program", "source"])
+            self.assertEqual(report["optimizedCoverageLanes"], [])
+            self.assertEqual(report["optimizedCoverageStatus"], "partial")
+            self.assertEqual(report["traceCoverageLanes"], ["aot", "program", "source"])
+
+    def test_request_attributed_optimized_work_qualifies_source_program_cancellation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "evidence"
+            class Build:
+                def __init__(self, *args, **kwargs): pass
+                def __enter__(self): return self
+                def __exit__(self, *args): return False
+                def finish(self, timeout): pass
+            def observe(binary, program, directory, lane, scenario):
+                return {"program": str(program), "programSha256": "digest", "lane": lane,
+                        "scenario": scenario, "validatedResponses": 1,
+                        "tierExecutionRequestAttribution": "isolated-single-work-activation",
+                        "computation": {"rootedTierInstructions": [0, 0, 3],
+                                        "borrowedTierInstructions": [0, 0, 0]}}
+            args = ["check", str(Path(temporary) / "vj"), "--evidence", str(output), "--vj-only"]
+            with mock.patch.object(sys, "argv", args), \
+                    mock.patch.object(MODULE.gate, "acquisition_inputs", return_value={}), \
+                    mock.patch.object(MODULE.gate, "digest", return_value="digest"), \
+                    mock.patch.object(MODULE.gate, "Process", Build), \
+                    mock.patch.object(MODULE, "run_observation", side_effect=observe):
+                MODULE.main()
+            report = json.loads((output / "acceptance.json").read_text())
+            self.assertEqual(report["status"], "passed-vj-only")
+            self.assertEqual(report["optimizedCoverageLanes"], ["aot", "program", "source"])
             self.assertEqual(report["jitCoverageLanes"], [])
 
     def test_boolean_exit_is_not_clean_exit(self):

@@ -8,6 +8,8 @@ from pathlib import Path
 import shutil
 import subprocess
 
+from acquire_correctness_receipt import verify_receipt
+
 ROOT = Path(__file__).resolve().parents[2]
 REQUIRED = (
     "scripts/benchmarks/run_vjblog_api_baseline.mjs",
@@ -52,19 +54,44 @@ def main() -> None:
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--prerequisite-root", type=Path, required=True)
+    parser.add_argument("--prerequisite-receipt", type=Path, required=True)
+    parser.add_argument("--profile-receipt", type=Path, action="append", required=True)
+    parser.add_argument("--snapshots", type=Path, required=True)
     args = parser.parse_args()
     stage = args.stage.resolve(strict=True)
     output_dir = (args.output_dir or stage.parent).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
     prerequisite_root = args.prerequisite_root.resolve(strict=True)
     gate_path = prerequisite_root / "gate.json"
-    if not gate_path.exists():
-        shutil.copy2(prerequisite_root / "vj-prerequisite.json", gate_path)
     binary = args.binary.resolve(strict=True)
     node = args.node.resolve(strict=True)
     manifest = json.loads(args.manifest.read_text())
     source_ref = manifest["sourceInventory"]
-    source_inventory = json.loads(Path(source_ref["path"]).read_text())
+    owner_path = args.prerequisite_receipt.resolve(strict=True)
+    snapshots_by_sha = json.loads(args.snapshots.read_text())
+    verify_receipt(owner_path, binary, retained_tool_snapshots=snapshots_by_sha)
+    owned = json.loads(owner_path.read_text())
+    if owned["payloadRoot"] != str(prerequisite_root) or not gate_path.is_file():
+        raise ValueError("prerequisite receipt does not own the supplied gate")
+    profile_payloads, profile_receipts = {}, {}
+    for path in args.profile_receipt:
+        path = path.resolve(strict=True)
+        verify_receipt(path, binary, retained_tool_snapshots=snapshots_by_sha)
+        item = json.loads(path.read_text())
+        command = json.loads(Path(item["command"]["path"]).read_text())["command"]
+        if command.count("--profile") != 1 or command.count("--stage") != 1:
+            raise ValueError("profile acquisition command differs")
+        profile = command[command.index("--profile") + 1]
+        payload = Path(item["payloadRoot"]).resolve(strict=True)
+        if (profile not in ("public-read", "admin-read", "category-edit", "post-edit") or
+                profile in profile_payloads or Path(command[command.index("--stage") + 1]).resolve() != payload):
+            raise ValueError("profile acquisition ownership differs")
+        profile_inventory_path = output_dir / ("blog-concurrency-" + profile + "-inventory.json")
+        profile_inventory_path.write_text(json.dumps(inventory(payload), indent=2) + "\n")
+        profile_payloads[profile] = {"root": str(payload), "inventory": ref(profile_inventory_path)}
+        profile_receipts[profile] = ref(path)
+    if set(profile_payloads) != {"public-read", "admin-read", "category-edit", "post-edit"}:
+        raise ValueError("independent profile receipts are incomplete")
     applications = {}
     application_root = ROOT / "benchmarks/http"
     for path in application_root.rglob("*"):
@@ -126,25 +153,10 @@ def main() -> None:
                "root": str(stage), "inventory": ref(inventory_path), "contract": ref(contract_path)}
     receipt_path = output_dir / "blog-concurrency.json"
     receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
-    prerequisite_files = {name: record["sha256"] for name, record in inventory(prerequisite_root).items()}
-    prerequisite_inventory_path = output_dir / "prerequisite-inventory.json"
-    prerequisite_inventory_path.write_text(json.dumps(prerequisite_files, indent=2) + "\n")
-    prerequisite_receipt = {"schema": "vj.correctness-acquisition/v3", "status": "passed-scoped-vj-only",
-                            "producerSha256": digest(binary), "targetTriple": state["targetTriple"],
-                            "sourceInventory": source_ref, "inputsBefore": source_ref, "inputsAfter": source_ref,
-                            "exitCode": 0, "command": ["current-producer-vj-only", "prerequisite"],
-                            "mode": "acquired", "evidenceRoot": str(prerequisite_root), "files": prerequisite_files}
-    prerequisite_receipt["acquisitionInputSnapshots"] = {}
-    prerequisite_receipt["retirement"] = {"exit": 0, "expectedExit": 0, "forced": False,
-                                           "childReaped": True, "processGroupExited": True,
-                                           "interrupted": None, "retirementError": None}
-    prerequisite_receipt_path = output_dir / "prerequisite.json"
-    prerequisite_receipt_path.write_text(json.dumps(prerequisite_receipt, indent=2) + "\n")
     updated = dict(manifest)
-    updated["blogConcurrency"] = {"root": str(stage), "inventory": ref(inventory_path), "contract": ref(contract_path)}
-    cohorts = dict(updated["cohorts"])
-    cohorts["prerequisite"] = ref(prerequisite_receipt_path)
-    updated["cohorts"] = cohorts
+    updated["blogConcurrency"] = {"root": str(stage), "inventory": ref(inventory_path), "contract": ref(contract_path),
+                                  "profilePayloads": profile_payloads, "profileReceipts": profile_receipts,
+                                  "snapshots": ref(args.snapshots)}
     output = output_dir / "manifest.json"
     output.write_text(json.dumps(updated, indent=2) + "\n")
     print(json.dumps({"manifest": str(output), "receipt": str(receipt_path), "validatedResponses": 262144}))

@@ -33,11 +33,16 @@ def main() -> None:
                         help="repeat aborted requests so the same checked handler can reach promotion")
     parser.add_argument("--gc-stress", action="store_true",
                         help="force collection on every scheduler drain and require all root-domain traces")
+    parser.add_argument("--lane", choices=("source", "program", "aot"))
+    parser.add_argument("--case", choices=("early-return", "normal-completion", "nested-lifo-cancellation"))
     args = parser.parse_args()
+    if (args.lane is None) != (args.case is None):
+        parser.error("--lane and --case must be supplied together")
     binary, output = args.binary.resolve(), args.evidence.resolve()
     output.mkdir(parents=True, exist_ok=False)
-    artifacts: dict[str, Path] = {"source": FIXTURE}
-    for lane in ("program", "aot"):
+    selected_lanes = (args.lane,) if args.lane else ("source", "program", "aot")
+    artifacts: dict[str, Path] = {"source": FIXTURE} if "source" in selected_lanes else {}
+    for lane in (lane for lane in selected_lanes if lane != "source"):
         artifact = output / (lane + ".vjp")
         command = [str(binary), "build", str(FIXTURE), "--emit", "program"]
         if lane == "aot":
@@ -80,6 +85,10 @@ def main() -> None:
             scenarios = [("early", b'{"status":"early"}', 202, False),
                          ("complete", b'{"status":"complete"}', 200, False),
                          ("cancel", payload, None, True)]
+            scenario_names = {"early": "early-return", "complete": "normal-completion",
+                              "cancel": "nested-lifo-cancellation"}
+            if args.case:
+                scenarios = [scenario for scenario in scenarios if scenario_names[scenario[0]] == args.case]
             for mode, scenario_payload, expected_status, abort in scenarios:
                 iterations = 512 if args.promoted and abort else 1
                 for iteration in range(iterations):
@@ -160,7 +169,7 @@ def main() -> None:
         jit_failed = sum(1 for event in tier_events
                          if event.get("phase") == "cpp.component-tier.jit-failed")
         record.update(status="passed-scoped", iterations=512 if args.promoted else 1,
-                      scenarios=["early-return", "normal-completion", "nested-lifo-cancellation"],
+                      scenarios=[scenario_names[scenario[0]] for scenario in scenarios],
                       promotionProbe=args.promoted, cleanupBegin=True, cleanupComplete=True,
                       gcStress=args.gc_stress, gcRootDomains=(sorted(p for p in tier_phases if p and p.startswith("cpp.component-gc.roots."))
                                                             if args.gc_stress else []),
@@ -172,7 +181,8 @@ def main() -> None:
         (directory / "result.json").write_text(json.dumps(record, indent=2) + "\n")
         report["lanes"][lane] = record
         (output / "acceptance.json").write_text(json.dumps(report, indent=2) + "\n")
-    report.update(status="passed-vj-only", lanes=len(report["lanes"]))
+    report.update(status="passed-vj-only-cleanup-module" if args.case else "passed-vj-only",
+                  lanes=len(report["lanes"]))
     (output / "acceptance.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report))
 
