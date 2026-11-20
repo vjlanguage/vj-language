@@ -5,6 +5,8 @@ import http.client
 import json
 import os
 import signal
+import shlex
+import shutil
 import sqlite3
 import socket
 import time
@@ -25,6 +27,7 @@ EXPECTED = {
     "ENV_CONTRACT_LITERAL": "${ENV_CONTRACT_PLAIN}", "ENV_CONTRACT_OVERRIDE": "file",
     "__proto__": "literal", "constructor": "plain",
 }
+SECRET_SENTINEL = "VJ_ENV_TEST_SECRET_SENTINEL_6f49d2"
 
 
 def checked(command: list[str], environment: dict[str, str], *, cwd: Path = ROOT) -> str:
@@ -158,6 +161,27 @@ def check_vjblog_api_env_file(binary: Path, environment: dict[str, str], directo
         assert process.returncode == 0, process.stderr.read()
 
 
+def check_cpp_env_loader(environment: dict[str, str], directory: Path, fixture: Path) -> None:
+    """Compile and run the standalone C++ loader against the shared fixture."""
+    compiler = shlex.split(os.environ.get("CXX", "c++"))
+    if not compiler or shutil.which(compiler[0]) is None:
+        raise AssertionError("C++ compiler is unavailable for the shared environment contract")
+    executable = directory / "shared-env-loader-probe"
+    malformed = directory / "cpp-malformed.env"
+    malformed.write_text(
+        f"ENV_CPP_SECRET={SECRET_SENTINEL}\nBROKEN\n", encoding="utf-8"
+    )
+    checked(compiler + [
+        "-std=c++20", "-Wall", "-Wextra", "-Wpedantic",
+        "-I", str(ROOT / "include"), "-I", str(ROOT / "engine/cpp/include"),
+        str(ROOT / "tests/unit/shared_env_loader_probe.cpp"), "-o", str(executable),
+    ], environment)
+    cpp_environment = dict(environment)
+    cpp_environment.pop("ENV_CPP_PARTIAL", None)
+    cpp_environment.pop("ENV_CPP_SECRET", None)
+    checked([str(executable), str(fixture), str(malformed)], cpp_environment)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
@@ -165,6 +189,12 @@ def main() -> None:
     binary = args.binary.resolve()
     fixture = ROOT / "tests/fixtures/env/portable.env"
     assert parse_env(fixture.read_text(encoding="utf-8")) == EXPECTED
+    try:
+        parse_env("ENV_CONTRACT_NUL=value\0tail")
+    except ValueError as error:
+        assert str(error) == "environment file contains NUL"
+    else:
+        raise AssertionError("Python parser accepted NUL in environment data")
     assert parse_env("export =ordinary\nexport KEY=exported\n") == {"export": "ordinary", "KEY": "exported"}
     special_keys = "__proto__=literal\nconstructor=plain\n"
     assert parse_env(special_keys) == {"__proto__": "literal", "constructor": "plain"}
@@ -181,6 +211,19 @@ def main() -> None:
         assert str(error) == "invalid environment assignment at line 2"
     else:
         raise AssertionError("malformed assignment did not produce a diagnostic")
+    with tempfile.TemporaryDirectory(prefix="vj-env-secret-diagnostic-") as temporary:
+        secret_path = Path(temporary) / "secret.env"
+        secret_path.write_text(
+            f"ENV_CONTRACT_SECRET={SECRET_SENTINEL}\nBROKEN\n", encoding="utf-8")
+        secret_environment: dict[str, str] = {"UNRELATED": "kept"}
+        try:
+            load_env(secret_path, environment=secret_environment)
+        except ValueError as error:
+            assert str(error) == "invalid environment assignment at line 2"
+            assert SECRET_SENTINEL not in str(error)
+            assert secret_environment == {"UNRELATED": "kept"}
+        else:
+            raise AssertionError("Python loader accepted malformed secret-bearing environment data")
     target = {"ENV_CONTRACT_OVERRIDE": "process", "ENV_CONTRACT_EMPTY": ""}
     load_env(fixture, environment=target)
     assert target == dict(EXPECTED, ENV_CONTRACT_OVERRIDE="process")
@@ -231,17 +274,30 @@ def main() -> None:
                        "catch (error) { if (error.message !== 'invalid environment assignment at line 2') process.exitCode = 1; }")
     assert checked(["node", "--input-type=module", "-e", node_diagnostic], environment) == ""
     with tempfile.TemporaryDirectory(prefix="vj-invalid-utf8-env-") as temporary:
+        secret_env = Path(temporary) / "secret.env"
+        secret_env.write_text(
+            f"ENV_CONTRACT_SECRET={SECRET_SENTINEL}\nBROKEN\n", encoding="utf-8")
+        node_secret = (f"import {{loadEnvFile}} from '{node_loader}';"
+                       "let diagnostic='';"
+                       "try { loadEnvFile(process.argv[1]); process.exitCode=1; }"
+                       "catch (error) { diagnostic=error.message; }"
+                       "if (diagnostic!=='invalid environment assignment at line 2'||"
+                       f"diagnostic.includes('{SECRET_SENTINEL}')||"
+                       "Object.hasOwn(process.env,'ENV_CONTRACT_SECRET')) process.exitCode=1;")
+        assert checked(["node", "--input-type=module", "-e", node_secret,
+                        str(secret_env)], environment) == ""
         invalid_utf8 = Path(temporary) / "invalid.env"
         invalid_utf8.write_bytes(b"ENV_CONTRACT_UTF8_PARTIAL=must-not-install\nBROKEN=\xff\n")
         node_invalid_utf8 = (f"import {{loadEnvFile}} from '{node_loader}';"
-                             "try { loadEnvFile(process.argv[1]); process.exitCode = 1; } catch (_) {}"
+                             "try { loadEnvFile(process.argv[1]); process.exitCode = 1; } catch (error) {"
+                             "if (error.message !== 'environment file is not valid UTF-8') process.exitCode = 1; }"
                              "if ('ENV_CONTRACT_UTF8_PARTIAL' in process.env) process.exitCode = 1;")
         assert checked(["node", "--input-type=module", "-e", node_invalid_utf8,
                         str(invalid_utf8)], environment) == ""
         try:
             load_env(invalid_utf8, environment={})
-        except UnicodeDecodeError:
-            pass
+        except ValueError as error:
+            assert str(error) == "environment file is not valid UTF-8"
         else:
             raise AssertionError("Python accepted invalid UTF-8 environment data")
     package_node = (f"import {{loadPackageEnv}} from '{node_loader}';"
@@ -269,6 +325,7 @@ def main() -> None:
                                sys.executable, "-c", python], environment)) == expected_host
     with tempfile.TemporaryDirectory(prefix="vj-env-contract-") as temporary:
         directory = Path(temporary)
+        check_cpp_env_loader(environment, directory, fixture)
         (directory / "vj.json").write_text('{"manifestVersion":1,"workspace":{"members":[]}}\n')
         env_path = directory / ".env"
         env_path.write_bytes(fixture.read_bytes())
@@ -276,22 +333,59 @@ def main() -> None:
         output_lines = "\n".join(f'io.print(env.get("{key}"));' for key in EXPECTED)
         entry.write_text('import env from "std.env"\nimport io from "std.io"\n'
                          f'func main() -> int {{ io.print("env-contract-begin"); {output_lines} io.print("env-contract-end"); return 0; }}\n')
+        for raw, diagnostic in ((b"ENV_CONTRACT_NUL=value\0tail\n", "environment file contains NUL"),
+                                (b"ENV_CONTRACT_UTF8=\xff\n", "environment file is not valid UTF-8")):
+            malformed_env = directory / "malformed.env"
+            malformed_env.write_bytes(raw)
+            malformed = subprocess.run(
+                [str(binary), "run", "--env-file", str(malformed_env), str(entry)],
+                cwd=ROOT, env=environment, capture_output=True, text=True, timeout=60,
+            )
+            assert malformed.returncode != 0 and malformed.stdout == ""
+            assert diagnostic in malformed.stderr
         wanted = "".join(value + "\n" for value in expected.values())
         actual = checked_vj([str(binary), "run", str(entry)], environment)
         assert actual == wanted, f"non-secret fixture output: {actual!r}; expected: {wanted!r}"
         assert checked_vj([str(binary), "run", "--env-file", str(fixture), str(entry)], environment) == wanted
+        priority_probe = directory / "envPriorityProbe.vj"
+        priority_probe.write_text('import env from "std.env"\nimport io from "std.io"\n'
+                                  'func main() -> int { io.print("env-contract-begin"); '
+                                  'io.print(env.get("ENV_CONTRACT_OVERRIDE")); '
+                                  'io.print("env-contract-end"); return 0; }\n')
+        cli_env = directory / "cli-priority.env"
+        cli_env.write_text("ENV_CONTRACT_OVERRIDE=cli-file\n", encoding="utf-8")
+        selected_env = directory / "selected-priority.env"
+        selected_env.write_text("ENV_CONTRACT_OVERRIDE=selected-file\n", encoding="utf-8")
+        selected_file_environment = dict(environment, VJ_ENV_FILE=str(selected_env))
+        selected_file_environment.pop("ENV_CONTRACT_OVERRIDE", None)
+        assert checked_vj([str(binary), "run", "--env-file", str(cli_env), str(priority_probe)],
+                          selected_file_environment) == "cli-file\n"
+        process_override_environment = dict(selected_file_environment, ENV_CONTRACT_OVERRIDE="process")
+        assert checked_vj([str(binary), "run", "--env-file", str(cli_env), str(priority_probe)],
+                          process_override_environment) == "process\n"
+        empty_process_override_environment = dict(selected_file_environment, ENV_CONTRACT_OVERRIDE="")
+        assert checked_vj([str(binary), "run", "--env-file", str(cli_env), str(priority_probe)],
+                          empty_process_override_environment) == "\n"
+        disabled_environment = dict(environment, VJ_ENV_FILE=str(selected_env))
+        disabled_environment.pop("ENV_CONTRACT_OVERRIDE", None)
+        assert checked_vj([str(binary), "run", "--no-env", "--env-file", str(cli_env),
+                           str(priority_probe)], disabled_environment) == "\n"
+        disabled_with_process_environment = dict(disabled_environment, ENV_CONTRACT_OVERRIDE="process")
+        assert checked_vj([str(binary), "run", "--no-env", "--env-file", str(cli_env),
+                           str(priority_probe)], disabled_with_process_environment) == "process\n"
         lookup_fixture = ROOT / "tests/fixtures/stdEnvLookup.vj"
         lookup_environment = dict(environment, VJ_ENV_LOOKUP_EMPTY="")
         lookup_environment.pop("VJ_ENV_LOOKUP_MISSING", None)
         checked([str(binary), "run", str(lookup_fixture)], lookup_environment)
         lookup_artifact = directory / ".vjbuild/stdEnvLookup.vjp"
+        lookup_artifact.parent.mkdir(parents=True, exist_ok=True)
         checked([str(binary), "build", str(lookup_fixture), "--emit", "program", "-o",
                  str(lookup_artifact)], lookup_environment)
         checked([str(binary), "run", str(lookup_artifact)], lookup_environment)
         checked([str(binary), "run", "--aot", str(lookup_fixture)], lookup_environment)
         checked([str(binary), "run", "--aot", str(lookup_artifact)], lookup_environment)
         artifact = directory / ".vjbuild/envProbe"
-        artifact.parent.mkdir()
+        artifact.parent.mkdir(parents=True, exist_ok=True)
         checked([str(binary), "build", str(entry), "--emit", "program", "-o", str(artifact)], environment)
         assert checked_vj([str(binary), "run", str(artifact)], environment) == wanted
         # Exercise the real VJ Blog worker through source, checked-program,
@@ -323,11 +417,12 @@ def main() -> None:
         empty_override = dict(environment, ENV_CONTRACT_OVERRIDE="")
         assert checked_vj([str(binary), "run", str(entry)], empty_override) == "".join(
             ("" if key == "ENV_CONTRACT_OVERRIDE" else value) + "\n" for key, value in expected.items())
-        env_path.write_text("VALID=ok\nBROKEN\n")
+        env_path.write_text(f"ENV_CONTRACT_SECRET={SECRET_SENTINEL}\nBROKEN\n")
         invalid = subprocess.run([str(binary), "run", str(entry)], env=environment,
                                  capture_output=True, text=True, timeout=60)
         assert invalid.returncode != 0 and invalid.stdout == ""
         assert "line 2" in invalid.stderr
+        assert SECRET_SENTINEL not in invalid.stdout and SECRET_SENTINEL not in invalid.stderr
         assert checked_vj([str(binary), "run", "--no-env", str(entry)], environment) == "".join(
             ("process" if key == "ENV_CONTRACT_OVERRIDE" else "") + "\n" for key in EXPECTED)
         unchanged = {"UNRELATED": "kept"}
@@ -342,6 +437,9 @@ def main() -> None:
                                          sys.executable, "-c", "print('application-ready')"],
                                         env=environment, capture_output=True, timeout=60)
         assert python_invalid.returncode != 0 and python_invalid.stdout == b""
+        assert python_invalid.stderr == b"invalid environment assignment at line 2\n"
+        assert SECRET_SENTINEL.encode() not in python_invalid.stdout
+        assert SECRET_SENTINEL.encode() not in python_invalid.stderr
         env_path.write_bytes(b'A="left\rright"\n')
         try:
             load_env(env_path, environment={})

@@ -4,11 +4,12 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/env"))
-from env_file import lookup_env, require_env  # noqa: E402
+from env_file import load_env, lookup_env, parse_env, require_env  # noqa: E402
 
 
 class SharedEnvironmentLookupTest(unittest.TestCase):
@@ -41,6 +42,39 @@ class SharedEnvironmentLookupTest(unittest.TestCase):
             text=True,
             timeout=10,
         )
+
+    def test_python_and_node_share_nul_and_invalid_utf8_diagnostics(self) -> None:
+        with self.assertRaisesRegex(ValueError, "^environment file contains NUL$"):
+            parse_env("KEY=value\0tail")
+        with tempfile.TemporaryDirectory(prefix="vj-env-utf8-diagnostic-") as temporary:
+            invalid = Path(temporary) / "invalid.env"
+            invalid.write_bytes(b"ENV_PARTIAL=must-not-install\nBROKEN=\xff\n")
+            with self.assertRaisesRegex(ValueError, "^environment file is not valid UTF-8$"):
+                load_env(invalid, environment={})
+
+            module = (ROOT / "vjblog/scripts/env-file.mjs").as_uri()
+            program = (
+                f"import {{loadEnvFile,parseEnvFile}} from {json.dumps(module)};"
+                "const diagnostics={};"
+                "try{parseEnvFile('KEY=value\\u0000tail');}"
+                "catch(error){diagnostics.nul=error.message;}"
+                "try{loadEnvFile(process.argv[1]);}"
+                "catch(error){diagnostics.utf8=error.message;}"
+                "if(Object.hasOwn(process.env,'ENV_PARTIAL'))process.exitCode=1;"
+                "console.log(JSON.stringify(diagnostics));"
+            )
+            output = subprocess.run(
+                ["node", "--input-type=module", "-e", program, str(invalid)],
+                cwd=ROOT,
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            ).stdout
+            self.assertEqual(json.loads(output), {
+                "nul": "environment file contains NUL",
+                "utf8": "environment file is not valid UTF-8",
+            })
 
 
 if __name__ == "__main__":

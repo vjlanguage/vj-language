@@ -20,5 +20,3 @@ func main() {
             "require returns the shared missing-variable diagnostic"),
     }
 }
-
-main()

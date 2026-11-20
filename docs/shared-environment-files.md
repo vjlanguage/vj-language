@@ -68,6 +68,11 @@ begins a comment; quoted hash/equal signs and spaces are literal. Double-quoted
 invalid UTF-8, NUL, lone carriage returns and malformed assignments fail before
 any parsed values are installed.
 
+The shared parser diagnostics for invalid input are `environment file contains
+NUL` and `environment file is not valid UTF-8`. Malformed assignments use
+`invalid environment assignment at line N`; file-loading entry points may add
+the selected path around these shared messages.
+
 Every accepted identifier is treated as a literal key, including JavaScript
 prototype names such as `__proto__` and `constructor`; these names do not alter
 object prototypes or shadow environment-file defaults through inheritance.

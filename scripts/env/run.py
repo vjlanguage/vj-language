@@ -19,9 +19,19 @@ def main() -> int:
         parser.error("a command is required after --")
     try:
         load_env(args.env_file if args.env_file is not None else ".env", required=args.env_file is not None)
+    except UnicodeError:
+        print("Environment values could not be encoded for this process.", file=sys.stderr)
+        return 1
+    except ValueError as error:
+        print(error, file=sys.stderr)
+        return 1
+    except OSError:
+        print("Environment file could not be loaded; check path and permissions.", file=sys.stderr)
+        return 1
+    try:
         os.execvpe(command[0], command, os.environ)
-    except (OSError, ValueError, UnicodeError):
-        print("Environment file or executable could not be loaded; check path and format.", file=sys.stderr)
+    except (OSError, ValueError):
+        print("Executable could not be launched; check path and permissions.", file=sys.stderr)
         return 1
     return 0
 

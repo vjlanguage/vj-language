@@ -27,9 +27,8 @@ inline std::optional<std::string> require_environment_variable(std::string_view 
 // Parse first, then install defaults on the startup thread. Never evaluate text.
 inline bool parse_env_file(std::string_view text,std::map<std::string,std::string>& values,std::string& error) {
     error.clear();values.clear();
-    if(text.find('\0')!=text.npos || !vj::engine::cpp::utf8_scalar_count(text)) {
-        error="environment file requires UTF-8 without NUL";return false;
-    }
+    if(text.find('\0')!=text.npos){error="environment file contains NUL";return false;}
+    if(!vj::engine::cpp::utf8_scalar_count(text)){error="environment file is not valid UTF-8";return false;}
     if(text.starts_with("\xef\xbb\xbf"))text.remove_prefix(3);
     std::string normalized;
     for(std::size_t i=0;i<text.size();++i){if(text[i]=='\r' && i+1<text.size() && text[i+1]=='\n')continue;normalized+=text[i];}

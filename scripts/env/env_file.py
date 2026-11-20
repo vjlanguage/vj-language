@@ -91,6 +91,8 @@ def load_env(path: Path | str = ".env", *, required: bool = False,
         if required:
             raise
         return
+    except UnicodeDecodeError as error:
+        raise ValueError("environment file is not valid UTF-8") from error
     values = parse_env(text)
     target = os.environ if environment is None else environment
     for key, value in values.items():
