@@ -29,7 +29,7 @@ ROUTES = ("/health", "/api/posts", "/api/metadata")
 CHILDREN: set[subprocess.Popen] = set()
 PROFILE_REQUEST_SPAN = re.compile(
     r"\[VJ_HTTP_PROFILE\] owner=component-http-transport "
-    r"request_id_hash=([0-9a-f]{16}) request_span_us=(\d+) "
+    r"transport_id=(\d+) request_id_hash=([0-9a-f]{16}) request_span_us=(\d+) "
     r"admission_us=(\d+) handler_response_us=(\d+) response_write_us=(\d+)\Z")
 
 
@@ -117,16 +117,21 @@ def request_id_fingerprint(value: str) -> str:
     return f"{result:016x}"
 
 
+def benchmark_request_id(sequence: int) -> str:
+    return f"00000000-0000-4000-8000-{sequence:012x}"
+
+
 def correlate_request_spans(http_profile_lines: list[str], responses: list[dict]) -> dict:
     server_spans: dict[str, dict[str, float]] = {}
     for line in http_profile_lines:
         match = PROFILE_REQUEST_SPAN.fullmatch(line)
         if not match:
             continue
-        request_hash, elapsed_us, admission_us, handler_response_us, response_write_us = match.groups()
+        transport_id, request_hash, elapsed_us, admission_us, handler_response_us, response_write_us = match.groups()
         if request_hash in server_spans:
             raise ValueError("HTTP profile contains a duplicate request ID fingerprint")
         server_spans[request_hash] = {
+            "transportId": int(transport_id),
             "serverMs": int(elapsed_us) / 1000.0,
             "serverAdmissionMs": int(admission_us) / 1000.0,
             "handlerResponseMs": int(handler_response_us) / 1000.0,
@@ -246,24 +251,30 @@ def read_startup_trace(path: Path) -> dict:
     }
 
 
-def issue(connection: http.client.HTTPConnection, path: str) -> dict:
+def issue(connection: http.client.HTTPConnection, path: str, request_id: str | None = None) -> dict:
+    expected_request_id = request_id
     started = time.perf_counter_ns()
-    connection.request("GET", path, headers={"Connection": "keep-alive"})
+    headers = {"Connection": "keep-alive"}
+    if request_id is not None:
+        headers["X-Request-ID"] = request_id
+    connection.request("GET", path, headers=headers)
     request_sent = time.perf_counter_ns()
     response = connection.getresponse()
     headers_received = time.perf_counter_ns()
     headers = response.getheaders()
-    request_id = response.getheader("x-request-id")
+    response_request_id = response.getheader("x-request-id")
     body = response.read()
     body_read = time.perf_counter_ns()
     validation_started = body_read
     check_headers(path, headers)
     check_response(path, response.status, body)
+    if expected_request_id is not None and response_request_id != expected_request_id:
+        raise AssertionError("server did not preserve the supplied valid request ID")
     validation_ended = time.perf_counter_ns()
     return {
         "path": path, "status": response.status,
         "bodySha256": hashlib.sha256(body).hexdigest(),
-        "requestIdHash": request_id_fingerprint(request_id or ""),
+        "requestIdHash": request_id_fingerprint(response_request_id or ""),
         "headersValidated": True, "bodyValidated": True,
         "latencyMs": (body_read - started) / 1_000_000,
         "requestWriteMs": (request_sent - started) / 1_000_000,
@@ -347,6 +358,10 @@ def run_round(args: argparse.Namespace, index: int, source_hash: str) -> dict:
     if args.http_profile:
         env["VJ_HTTP_PROFILE"] = "1"
         env["VJ_HTTP_PROFILE_WINDOW_REQUESTS"] = str(args.requests)
+    component_cost_path = round_dir / "component-cost.json"
+    if args.component_cost_profile:
+        env["VJ_COMPONENT_COST_PROFILE_FILE"] = str(component_cost_path)
+        env["VJ_COMPONENT_COST_SAMPLE_PERIOD"] = "1"
     child = subprocess.Popen(
         [str(args.binary), "run", str(args.package_root / "api.vj")],
         cwd=args.repo, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
@@ -369,7 +384,25 @@ def run_round(args: argparse.Namespace, index: int, source_hash: str) -> dict:
     deadline = time.monotonic() + args.ready_timeout
     while time.monotonic() < deadline:
         if child.poll() is not None:
-            raise RuntimeError(f"VJ exited before readiness: {child.returncode}")
+            stderr_done.wait(2)
+            stderr = b"".join(stderr_chunks)
+            failure = {
+                "schema": "vj-blog-vj-only-python-failure/v1",
+                "round": index,
+                "failure": "process_exit_before_readiness",
+                "exitCode": child.returncode,
+                "binary": str(args.binary),
+                "binarySha256": digest(args.binary),
+                "packageRoot": str(args.package_root),
+                "sourceVjSha256": source_hash,
+                "seedSha256": db_before,
+                "stderrSha256": hashlib.sha256(stderr).hexdigest(),
+                "stderrTailRedacted": safe_diagnostic(stderr),
+                "nodeComparison": "not run",
+            }
+            (round_dir / "failure.json").write_text(json.dumps(failure, indent=2) + "\n")
+            CHILDREN.discard(child)
+            raise RuntimeError(f"VJ exited before readiness; failure details: {round_dir / 'failure.json'}")
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
         try:
             first = issue(connection, "/health")
@@ -405,10 +438,14 @@ def run_round(args: argparse.Namespace, index: int, source_hash: str) -> dict:
     readiness_rss = process_rss(child.pid)
 
     # Match the workload's route mix while warming the same source-lane process.
+    warmup_started = time.perf_counter_ns()
     warm_connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     for n in range(args.warmup):
-        issue(warm_connection, ROUTES[n % len(ROUTES)])
+        issue(warm_connection, ROUTES[n % len(ROUTES)], benchmark_request_id(n))
     warm_connection.close()
+    remaining_ms = args.warmup_settle_ms - (time.perf_counter_ns() - warmup_started) / 1_000_000
+    if remaining_ms > 0:
+        time.sleep(remaining_ms / 1000)
 
     rss_peak = process_rss(child.pid)
     rss_lock = threading.Lock()
@@ -443,7 +480,8 @@ def run_round(args: argparse.Namespace, index: int, source_hash: str) -> dict:
                 if current >= args.requests:
                     return
                 try:
-                    result = issue(connection, ROUTES[current % len(ROUTES)])
+                    result = issue(connection, ROUTES[current % len(ROUTES)],
+                                   benchmark_request_id(args.warmup + current))
                     with next_lock:
                         results.append(result)
                 except Exception as error:
@@ -483,7 +521,7 @@ def run_round(args: argparse.Namespace, index: int, source_hash: str) -> dict:
         "seedSha256": db_before, "command": [str(args.binary), "run", str(args.package_root / "api.vj")],
         "readinessMsToFirstValidatedHealth": ready_ms,
         "startupTrace": read_startup_trace(startup_trace_path) if args.startup_trace else None,
-        "firstResponse": first, "warmupRequests": args.warmup,
+        "firstResponse": first, "warmupRequests": args.warmup, "warmupSettleMs": args.warmup_settle_ms,
         "requests": args.requests, "concurrency": args.concurrency,
         "validatedBodies": len(results), "validatedHeaders": len(results),
         "latencyMs": summarize(latencies), "loadDurationMs": load_ms,
@@ -508,6 +546,8 @@ def run_round(args: argparse.Namespace, index: int, source_hash: str) -> dict:
                                            if line.startswith((b"[semantic-validation-cost]",
                                                                b"[semantic-detail]"))][-4096:],
         "responseEvidence": results,
+        "componentCostProfile": ({"path": str(component_cost_path), "sha256": digest(component_cost_path)}
+                                 if args.component_cost_profile else None),
     }
     (round_dir / "round.json").write_text(json.dumps(report, indent=2) + "\n")
     return report
@@ -526,11 +566,15 @@ def main() -> None:
     parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument("--requests", type=int, default=2048)
     parser.add_argument("--warmup", type=int, default=2048)
+    parser.add_argument("--warmup-settle-ms", type=int, default=0,
+                        help="minimum elapsed warmup window before measured requests")
     parser.add_argument("--concurrency", type=int, default=16)
     parser.add_argument("--port-base", type=int, default=43200)
     parser.add_argument("--ready-timeout", type=int, default=120)
     parser.add_argument("--http-profile", action="store_true",
                         help="explicitly enable server HTTP transport profiling")
+    parser.add_argument("--component-cost-profile", action="store_true",
+                        help="retain request-tier and component cost diagnostics")
     parser.add_argument("--startup-trace", action="store_true",
                         help="enable bounded startup tracing for phase attribution only")
     parser.add_argument("--startup-trace-max-bytes", type=int, default=4 * 1024 * 1024,
@@ -548,7 +592,7 @@ def main() -> None:
     assert "/targets/" in str(args.binary), "binary must be below target-isolated artifact root"
     assert re.fullmatch(r"[0-9a-f]{64}", args.expected_seed_sha256), "expected seed SHA-256 must be 64 lowercase hex characters"
     assert digest(args.seed) == args.expected_seed_sha256, "seed bytes do not match the acquisition's expected SHA-256"
-    assert args.rounds >= 2 and args.requests > 0 and args.concurrency > 0 and args.warmup >= 0
+    assert args.rounds >= 2 and args.requests > 0 and args.concurrency > 0 and args.warmup >= 0 and args.warmup_settle_ms >= 0
     args.output.mkdir(parents=True, exist_ok=False)
     source_hash = source_fingerprint(args.package_root)
     rounds = [run_round(args, index, source_hash) for index in range(1, args.rounds + 1)]

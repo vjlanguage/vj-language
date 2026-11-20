@@ -79,10 +79,29 @@ async function listPosts(readAll, readOne, request) {
     total_items: String(total), total_pages: String(pages) };
 }
 
-async function metadata(readAll) {
-  const values = { site_title: "", site_tagline: "", site_description: "", site_about_url: "", site_github_url: "", site_x_url: "" };
-  const rows = await readAll("SELECT key, value FROM site_settings WHERE key IN ('site_title','site_tagline','site_description','site_about_url','site_github_url','site_x_url') ORDER BY key");
-  for (const row of rows) values[row.key] = row.value;
+async function metadata(readAll, readOne) {
+  const values = {
+    site_title: "", site_tagline: "", site_description: "", site_about_url: "", site_github_url: "", site_x_url: "",
+    site_footer_text: "", site_logo_storage_path: "", site_logo_alt_text: "", site_favicon_storage_path: "",
+    home_page_slug: "", public_theme: "default",
+  };
+  const rows = await readAll(`SELECT key, value FROM site_settings WHERE key IN ('site_title','site_tagline','site_description',
+    'site_about_url','site_github_url','site_x_url','site_footer_text','site_logo_media_id','site_favicon_media_id','home_page_id','public_theme')`);
+  const settings = Object.fromEntries(rows.map(({ key, value }) => [key, value]));
+  for (const key of Object.keys(values)) if (key in settings) values[key] = settings[key];
+  if (Number(settings.site_logo_media_id) > 0) {
+    const image = await readOne("SELECT storage_path, alt_text FROM media WHERE id = ?", [settings.site_logo_media_id]);
+    values.site_logo_storage_path = image?.storage_path ?? "";
+    values.site_logo_alt_text = image?.alt_text ?? "";
+  }
+  if (Number(settings.site_favicon_media_id) > 0) {
+    const image = await readOne("SELECT storage_path FROM media WHERE id = ?", [settings.site_favicon_media_id]);
+    values.site_favicon_storage_path = image?.storage_path ?? "";
+  }
+  if (Number(settings.home_page_id) > 0) {
+    const page = await readOne("SELECT slug FROM pages WHERE id = ? AND status = 'published'", [settings.home_page_id]);
+    values.home_page_slug = page?.slug ?? "";
+  }
   return values;
 }
 
@@ -110,6 +129,7 @@ async function postDetail(readOne, readAll, slug) {
   const row = await readOne(`SELECT ${SUMMARY_COLUMNS}, posts.body_html,
       COALESCE(media.original_name, '') AS cover_original_name,
       COALESCE(media.size_bytes, 0) AS cover_size_bytes,
+      COALESCE(media.caption, '') AS cover_caption,
       posts.created_at
     ${SUMMARY_FROM}
     WHERE posts.slug = ? AND ${PUBLIC_POST}
@@ -128,13 +148,14 @@ async function postDetail(readOne, readAll, slug) {
     ...summary(row), body_html: row.body_html ?? "", created_at: row.created_at ?? "",
     cover_original_name: row.cover_original_name ?? "",
     cover_size_bytes: String(row.cover_size_bytes ?? 0),
+    cover_caption: row.cover_caption ?? "",
     categories: taxonomy(categories), tags: taxonomy(tags),
   } };
 }
 
 export function registerPublicReadHandlers(app, { readAll, readOne }) {
   app.get("/api/posts", async (request, response) => response.json(await listPosts(readAll, readOne, request)));
-  app.get("/api/metadata", async (_request, response) => response.json(await metadata(readAll)));
+  app.get("/api/metadata", async (_request, response) => response.json(await metadata(readAll, readOne)));
   app.get("/api/archive/:year/:month", async (request, response) => {
     const year = String(request.params.year ?? "").trim();
     const rawMonth = String(request.params.month ?? "").trim();
@@ -218,6 +239,7 @@ export function registerPublicReadHandlers(app, { readAll, readOne }) {
         COALESCE(media.storage_path, '') AS cover_storage_path,
         COALESCE(media.alt_text, '') AS cover_alt_text,
         COALESCE(media.mime_type, '') AS cover_mime_type,
+        COALESCE(media.caption, '') AS cover_caption,
         pages.seo_title, pages.seo_description, pages.created_at, pages.updated_at
       FROM pages LEFT JOIN media ON media.id = pages.cover_media_id
       WHERE pages.slug = ? AND pages.status = 'published' LIMIT 1`, [slug]);
@@ -229,6 +251,7 @@ export function registerPublicReadHandlers(app, { readAll, readOne }) {
       cover_media_id: String(row.cover_media_id ?? 0),
       cover_storage_path: row.cover_storage_path ?? "", cover_alt_text: row.cover_alt_text ?? "",
       cover_mime_type: row.cover_mime_type ?? "", seo_title: row.seo_title ?? "",
+      cover_caption: row.cover_caption ?? "",
       seo_description: row.seo_description ?? "", created_at: row.created_at ?? "",
       updated_at: row.updated_at ?? "",
     } });

@@ -206,7 +206,8 @@ test("public feed uses metadata precedence and the ordered visible-post summary 
     assert.deepEqual(metadata.body, {
       site_title: "Example Site", site_tagline: "Fallback tagline",
       site_description: "Primary description", site_about_url: "",
-      site_github_url: "", site_x_url: "",
+      site_github_url: "", site_x_url: "", site_footer_text: "", site_logo_storage_path: "",
+      site_logo_alt_text: "", site_favicon_storage_path: "", home_page_slug: "", public_theme: "default",
     });
   } finally {
     feedDatabase.close();
@@ -284,13 +285,13 @@ test("public post and page details preserve response shape, related taxonomies, 
       seo_title TEXT, seo_description TEXT, created_at TEXT, updated_at TEXT, status TEXT
     );
     CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, display_name TEXT);
-    CREATE TABLE media (id INTEGER PRIMARY KEY, storage_path TEXT, alt_text TEXT, mime_type TEXT, original_name TEXT, size_bytes INTEGER);
+    CREATE TABLE media (id INTEGER PRIMARY KEY, storage_path TEXT, alt_text TEXT, mime_type TEXT, original_name TEXT, size_bytes INTEGER, caption TEXT);
     CREATE TABLE categories (id INTEGER PRIMARY KEY, name TEXT, slug TEXT, description TEXT);
     CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT, slug TEXT);
     CREATE TABLE post_categories (category_id INTEGER, post_id INTEGER);
     CREATE TABLE post_tags (tag_id INTEGER, post_id INTEGER);
     INSERT INTO users VALUES (1, 'writer', 'Writer Name');
-    INSERT INTO media VALUES (7, 'uploads/cover.webp', 'Cover text', 'image/webp', 'cover.webp', 1234);
+    INSERT INTO media VALUES (7, 'uploads/cover.webp', 'Cover text', 'image/webp', 'cover.webp', 1234, 'Overlooking the valley');
     INSERT INTO posts VALUES (1, 'published', NULL, '2025-03-01', 'Hello', 'hello', 'Excerpt', 1, 7, '2025-03-02', '<p>Body</p>', 'Body');
     INSERT INTO pages VALUES (2, 'About', 'about', 'About excerpt', '<p>About body</p>', 1, 2, 'About us', 7, 'SEO title', 'SEO description', '2025-02-01', '2025-02-02', 'published');
     INSERT INTO categories VALUES (20, 'News', 'news', 'Public category');
@@ -315,6 +316,7 @@ test("public post and page details preserve response shape, related taxonomies, 
       id: "1", title: "Hello", slug: "hello", excerpt: "Excerpt", published_at: "2025-03-01",
       author_username: "writer", author_display_name: "Writer Name", cover_media_id: "7",
       cover_storage_path: "uploads/cover.webp", cover_alt_text: "Cover text", cover_mime_type: "image/webp",
+      cover_caption: "Overlooking the valley",
       updated_at: "2025-03-02", body_html: "<p>Body</p>", created_at: "2025-03-01",
       cover_original_name: "cover.webp", cover_size_bytes: "1234",
       categories: [{ id: "20", name: "News", slug: "news", description: "Public category" }],
@@ -326,6 +328,7 @@ test("public post and page details preserve response shape, related taxonomies, 
       id: "2", title: "About", slug: "about", excerpt: "About excerpt", body_html: "<p>About body</p>",
       show_in_nav: "1", nav_order: "2", nav_label: "About us", cover_media_id: "7",
       cover_storage_path: "uploads/cover.webp", cover_alt_text: "Cover text", cover_mime_type: "image/webp",
+      cover_caption: "Overlooking the valley",
       seo_title: "SEO title", seo_description: "SEO description", created_at: "2025-02-01", updated_at: "2025-02-02",
     } });
     assert.equal((await invoke("/api/posts/:slug", "missing")).statusCode, 404);

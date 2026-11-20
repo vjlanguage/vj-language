@@ -126,7 +126,7 @@ function health() {
     if (requiredTablesPresent && Number(tables.migrations) > 0) {
       counts = db.prepare(`
         SELECT
-          (SELECT COUNT(*) FROM users WHERE username = 'admin' AND role = 'admin') AS admin_user_count,
+          (SELECT COUNT(*) FROM users WHERE role = 'admin') AS admin_user_count,
           (SELECT COUNT(*) FROM posts WHERE status = 'published'
             OR (status = 'scheduled' AND published_at IS NOT NULL AND published_at <= CURRENT_TIMESTAMP)) AS published_post_count,
           (SELECT COUNT(*) FROM site_settings WHERE key = 'site_title' AND value <> '') AS site_title_count,

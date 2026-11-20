@@ -7,6 +7,8 @@ import http from "node:http";
 import { gzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { configuration, commandLine, descriptor, validateResponse, request, packageIdentity, requireCleanShutdown, replayResponses, validateFixtureManifest, bindFixtureAuthentication, parseLinuxMemory } from "./run_vjblog_api_baseline.mjs";
+import { configuration as currentConfiguration, descriptor as currentDescriptor,
+  validateFixtureManifest as validateCurrentFixtureManifest } from "./run_vjblog_api_promotion_lanes_vj_only_current.mjs";
 import { createRequire } from "node:module";
 import { DatabaseSync } from "node:sqlite";
 
@@ -44,6 +46,16 @@ test("Linux RSS and HWM retain their units and missing observations remain unkno
 
 test("ordinary configuration has a correctness-only default and rejects retired runtime/acquisition selectors", () => {
   const config = configuration(base); assert.equal(config.mode, "correctness"); assert.equal(config.rounds, 1); assert.equal(config.requests, 32);
+  const currentDefaults = currentConfiguration(base);
+  assert.deepEqual(currentDefaults.lanes, ["source", "program", "aot", "node-equivalent"]);
+  const programLane = currentConfiguration({ ...base, BENCHMARK_LANES: "program" });
+  assert.deepEqual(programLane.lanes, ["program"]);
+  assert.throws(() => currentConfiguration({ ...base, BENCHMARK_LANES: "program,program" }), /lane selection/);
+  assert.throws(() => currentConfiguration({ ...base, BENCHMARK_LANES: "node" }), /lane selection/);
+  const splitRoots = currentConfiguration({ ...base, BENCHMARK_ARTIFACT_ROOT: "/fixture/target-artifacts" });
+  assert.equal(splitRoots.parent, "/fixture/products");
+  assert.equal(splitRoots.artifactRoot, "/fixture/target-artifacts");
+  assert.equal(currentConfiguration(base).artifactRoot, base.BENCHMARK_RUN_ROOT_PARENT);
   for (const key of ["BENCHMARK_NODE_DB_MODE", "BENCHMARK_NODE_DB_AB", "BENCHMARK_BASELINE_TIER", "BENCHMARK_VJBLOG_LANE", "BENCHMARK_SOURCE_CACHE", "VJ_VM_BASELINE_TIER", "VJ_NATIVE_INTEGRATED", "VJ_COMPONENT_COST_PROFILE_FILE", "VJ_RUN_USE_ADJACENT_ARTIFACT"]) {
     assert.throws(() => configuration({ ...base, [key]: "1" }), /setting/);
   }
@@ -52,6 +64,14 @@ test("ordinary configuration has a correctness-only default and rejects retired 
   assert.throws(() => configuration({ ...base, BENCHMARK_CONCURRENCIES: "1,1" }));
   assert.throws(() => configuration({ ...base, BENCHMARK_REQUESTS: "1" }));
   assert.throws(() => configuration({ ...base, BENCHMARK_WORKLOAD_PROFILE: "reduced-read" }));
+});
+
+test("an explicit SQLite pool size is retained for effective connection verification", () => {
+  assert.equal(currentConfiguration(base).expectedSqliteConnections, null);
+  assert.equal(currentConfiguration({ ...base, VJBLOG_DB_CONNECTIONS: "8" }).expectedSqliteConnections, 8);
+  for (const invalid of ["", "0", "1.5", "NaN"]) {
+    assert.throws(() => currentConfiguration({ ...base, VJBLOG_DB_CONNECTIONS: invalid }), /Invalid VJBLOG_DB_CONNECTIONS/);
+  }
 });
 
 test("the workload descriptor preserves real methods,bodies and deterministic per-client writes", () => {
@@ -63,6 +83,28 @@ test("the workload descriptor preserves real methods,bodies and deterministic pe
   const post = descriptor("post-edit", 123, 2, 3);
   assert.equal(post.method, "PATCH"); assert.equal(post.path, "/api/v1/admin/posts/30002");
   assert.match(JSON.parse(post.body).body_source, /^# Post writer/);
+});
+
+test("the current public-search profile is an unauthenticated fixed-route workload", () => {
+  const config = currentConfiguration({ ...base, BENCHMARK_WORKLOAD_PROFILE: "public-search" });
+  assert.equal(config.profile, "public-search");
+  const seed = Buffer.from("fixed public search seed");
+  validateCurrentFixtureManifest({ schema: "vj.fixed-blog-fixture/v1", profile: "public-search",
+    authentication: null, seed: { bytes: seed.length, sha256: createHash("sha256").update(seed).digest("hex") } },
+  config.profile, seed);
+  assert.deepEqual(currentDescriptor("public-search", 17, 4, 2), {
+    path: "/api/search?q=Quoted", method: "GET", body: "",
+  });
+});
+
+test("Darwin performance acquisitions require a pinned process resource observer", () => {
+  if (process.platform !== "darwin") return;
+  assert.throws(() => currentConfiguration({ ...base, BENCHMARK_MODE: "performance" }),
+    /requires a pinned process resource observer/);
+  const config = currentConfiguration({ ...base, BENCHMARK_MODE: "performance",
+    BENCHMARK_PROCESS_METRICS_OBSERVER: process.execPath });
+  assert.equal(config.processResourceObserver, process.execPath);
+  assert.match(config.processResourceObserverSha256, /^[a-f0-9]{64}$/);
 });
 
 test("every category response requires its full business body,status and required headers", () => {

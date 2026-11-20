@@ -23,6 +23,7 @@ before(() => {
       cover_media_id INTEGER, seo_title TEXT NOT NULL DEFAULT '', seo_description TEXT NOT NULL DEFAULT '',
       author_id INTEGER, published_at TEXT, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
+    CREATE TABLE post_trash (post_id INTEGER PRIMARY KEY);
     CREATE TABLE post_categories (post_id INTEGER NOT NULL, category_id INTEGER NOT NULL, PRIMARY KEY(post_id, category_id));
     CREATE TABLE post_tags (post_id INTEGER NOT NULL, tag_id INTEGER NOT NULL, PRIMARY KEY(post_id, tag_id));
     CREATE TABLE post_revisions (
@@ -43,6 +44,20 @@ before(() => {
     (path, handler) => routes.set(`${method} ${path}`, handler)]));
   registerPostMutationHandlers(app, {
     transaction: async steps => transactionOwner.runTransactionBatch(database, steps),
+    withTransaction: async callback => {
+      database.exec("BEGIN IMMEDIATE");
+      try {
+        const result = await callback({
+          get: (sql, params) => database.prepare(sql).get(...params),
+          run: (sql, params) => database.prepare(sql).run(...params),
+        });
+        database.exec("COMMIT");
+        return result;
+      } catch (error) {
+        database.exec("ROLLBACK");
+        throw error;
+      }
+    },
     readOne: async (sql, params = []) => database.prepare(sql).get(...params),
     write: async (sql, params = []) => database.prepare(sql).run(...params),
     requireAuthenticatedUser(request, response) {
@@ -101,7 +116,15 @@ test("post create validates normalized records and writes content, taxonomy, and
 
 test("post update replaces taxonomy and delete detaches all associations", async () => {
   const updated = await call("patch", "/api/v1/admin/posts/:id", { id: "9", body: { ...postForm, title: "Updated", slug: "updated", status: "draft", category_ids: [8], tag_ids: [] } });
-  assert.deepEqual(updated.body, { post: { id: "9", slug: "updated", status: "draft" } });
+  const version = database.prepare("SELECT updated_at FROM posts WHERE id = 9").get().updated_at;
+  assert.match(version, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}$/);
+  assert.deepEqual(updated.body, { post: { id: "9", slug: "updated", status: "draft", updated_at: version } });
+  const stale = await call("patch", "/api/v1/admin/posts/:id", {
+    id: "9", body: { ...postForm, slug: "stale-edit", expected_updated_at: "2000-01-01 00:00:00.000" },
+  });
+  assert.equal(stale.statusCode, 409);
+  assert.equal(stale.body.error, "content_conflict");
+  assert.equal(database.prepare("SELECT COUNT(*) AS count FROM post_revisions WHERE post_id = 9").get().count, 1);
   assert.equal(database.prepare("SELECT published_at FROM posts WHERE id = 9").get().published_at, null);
   assert.deepEqual((await call("delete", "/api/v1/admin/posts/:id", { id: "invalid" })).body,
     { error: "not_found", message: "Post not found." });

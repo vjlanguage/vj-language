@@ -42,6 +42,12 @@ before(() => {
     INSERT INTO posts VALUES (4, 'Post', 'post', 'Excerpt', 'draft', NULL,
       '2026-02-01 00:00:00', '2026-02-02 00:00:00', 'source', '<p>body</p>', 8,
       'SEO title', 'SEO description', 3);
+    CREATE TABLE post_trash (post_id INTEGER PRIMARY KEY);
+    CREATE TABLE post_discussion (post_id INTEGER PRIMARY KEY);
+    CREATE TABLE post_categories (post_id INTEGER, category_id INTEGER);
+    CREATE TABLE post_tags (post_id INTEGER, tag_id INTEGER);
+    INSERT INTO post_categories VALUES (4, 12), (4, 6);
+    INSERT INTO post_tags VALUES (4, 7);
     INSERT INTO pages VALUES (5, 'About', 'about', 'About excerpt', 'page source', '<p>about</p>',
       'published', 1, 2, 'About', 8, 'About SEO', 'About description',
       '2026-01-01 00:00:00', '2026-02-01 00:00:00');
@@ -88,15 +94,19 @@ async function call(path, { id, authenticated = true } = {}) {
 
 test("admin list and detail routes match VJ row shapes and string identifiers", async () => {
   const posts = await call("/api/v1/admin/posts");
-  assert.deepEqual(posts.body.items[0], {
+  assert.deepEqual(posts.body, {
+    items: [{ id: "4", title: "Post", slug: "post", status: "draft", updated_at: "2026-02-02 00:00:00", accepting_comments: "0" }],
+    page: "1", page_size: "20", total_items: "1", total_pages: "1",
+  });
+  assert.deepEqual((await call("/api/v1/admin/posts/:id", { id: "4" })).body.post, {
     id: "4", title: "Post", slug: "post", excerpt: "Excerpt", status: "draft",
     published_at: "", created_at: "2026-02-01 00:00:00", updated_at: "2026-02-02 00:00:00",
     body_source: "source", body_html: "<p>body</p>", cover_media_id: "8",
     cover_storage_path: "media/logo.png", cover_alt_text: "site logo", cover_original_name: "logo.png",
     seo_title: "SEO title", seo_description: "SEO description", author_username: "writer",
     author_display_name: "Writer",
+    category_ids: ["6", "12"], tag_ids: ["7"],
   });
-  assert.deepEqual((await call("/api/v1/admin/posts/:id", { id: "4" })).body.post, posts.body.items[0]);
 
   const pages = await call("/api/v1/admin/pages");
   assert.deepEqual(pages.body.items[0], {
@@ -133,7 +143,8 @@ test("admin settings apply VJ defaults, database overrides, and media paths", as
     site_footer_text: "Built with the VJ Language for a real publishing workflow.",
     site_about_url: "/about", site_github_url: "", site_x_url: "", site_logo_media_id: "8",
     site_favicon_media_id: "0", site_logo_storage_path: "media/logo.png",
-    site_favicon_storage_path: "", public_theme: "default",
+    site_favicon_storage_path: "", public_theme: "default", public_article_page_size: "10", home_page_id: "0",
+    author_display_name: "", author_bio: "", author_website_url: "", author_github_url: "", author_x_url: "", author_avatar_media_id: "0",
   });
 });
 
@@ -171,6 +182,7 @@ test("admin list and settings retain VJ repository fallbacks after database read
     site_footer_text: "Built with the VJ Language for a real publishing workflow.",
     site_about_url: "/about", site_github_url: "", site_x_url: "", site_logo_media_id: "0",
     site_favicon_media_id: "0", site_logo_storage_path: "", site_favicon_storage_path: "",
-    public_theme: "default",
+    public_theme: "default", public_article_page_size: "10", home_page_id: "0",
+    author_display_name: "", author_bio: "", author_website_url: "", author_github_url: "", author_x_url: "", author_avatar_media_id: "0",
   });
 });

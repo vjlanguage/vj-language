@@ -16,7 +16,9 @@ function prepare(db) {
     CREATE TABLE pages(id INTEGER PRIMARY KEY);
     CREATE TABLE site_settings(key TEXT, value TEXT);
     CREATE TABLE vjblog_schema_migrations(id INTEGER, version INTEGER);
-    INSERT INTO users VALUES(1, 'admin', 'Admin', 'admin');
+    INSERT INTO users VALUES
+      (1, 'release-admin', 'Release Administrator', 'admin'),
+      (2, 'admin', 'Editor', 'editor');
     INSERT INTO site_settings VALUES('site_title', 'Fixture');
     INSERT INTO vjblog_schema_migrations VALUES(1, 1);
     INSERT INTO posts(id, status, published_at) VALUES

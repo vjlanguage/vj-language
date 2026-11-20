@@ -173,9 +173,17 @@ export function resetPostMutationFixture(databasePath, clients) {
   } finally { db.close(); }
 }
 
-export function validatePostMutationBody(spec, body, status) {
+export function validatePostMutationBody(spec, body, status, { requireEditVersion = false } = {}) {
   assert.equal(status, 200, `Post write status: ${spec.path}`);
-  assert.deepStrictEqual(JSON.parse(body), { post: spec.expected.post }, `Post write body: ${spec.path}`);
+  const actual = JSON.parse(body);
+  let expected = { post: spec.expected.post };
+  if (requireEditVersion) {
+    const version = actual.post?.updated_at;
+    assert.equal(typeof version, "string", `Post write version: ${spec.path}`);
+    assert.match(version, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}$/, `Post write version: ${spec.path}`);
+    expected = { post: { ...spec.expected.post, updated_at: version } };
+  }
+  assert.deepStrictEqual(actual, expected, `Post write body: ${spec.path}`);
 }
 
 export function validatePostMutationPersistence(databasePath, expectedItems) {

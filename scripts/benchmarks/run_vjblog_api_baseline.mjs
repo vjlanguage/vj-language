@@ -17,24 +17,37 @@ import { qualifyHealthReadiness, seedResponseFixture, validateFixtureHeaders, va
 import { adminReadCredentials, adminReadPaths, resetAdminReadFixture, validateAdminReadResponse } from "./vjblog_admin_read_contract.mjs";
 import { mutationCredentials, mutationRequest, postMutationRequest, resetMutationFixture, resetPostMutationFixture,
   validateMutationBody, validateMutationPersistence, validateMutationPublicRead, validatePostMutationBody, validatePostMutationPersistence } from "./vjblog_mutation_contract.mjs";
-import { prepareSqliteFixture, qualifySqliteProfile } from "./sqlite_profile_contract.mjs";
+import { parseDatabaseAsyncProfile, prepareSqliteFixture, qualifySqliteProfile } from "./sqlite_profile_contract.mjs";
 
 const compress = promisify(gzip);
 const decompress = promisify(gunzip);
 const dependency = createRequire(new URL("../../benchmarks/http/package.json", import.meta.url));
 const scriptPath = fileURLToPath(import.meta.url);
 const repoRoot = resolve(dirname(scriptPath), "../..");
-const application = resolve(repoRoot, "vjblog/api.vj");
 const nodeApplication = resolve(repoRoot, "benchmarks/http/nodeVjblogExpressEquivalentServer.mjs");
 const lanes = ["node-equivalent", "source", "program", "aot"];
 const profiles = ["public-read", "admin-read", "category-edit", "post-edit"];
 const acceptedSettings = new Set(["BENCHMARK_MODE", "BENCHMARK_WORKLOAD_PROFILE", "BENCHMARK_OUTPUT", "BENCHMARK_RUN_ROOT_PARENT",
-  "BENCHMARK_REQUESTS", "BENCHMARK_ROUNDS", "BENCHMARK_CONCURRENCIES", "BENCHMARK_PROMOTION_PRELOAD_MS", "BENCHMARK_FIXTURE_MANIFEST"]);
+  "BENCHMARK_REQUESTS", "BENCHMARK_ROUNDS", "BENCHMARK_CONCURRENCIES", "BENCHMARK_PROMOTION_PRELOAD_MS", "BENCHMARK_FIXTURE_MANIFEST",
+  "BENCHMARK_BLOG_PACKAGE_ROOT", "BENCHMARK_LANE"]);
 const now = () => process.hrtime.bigint();
 const milliseconds = (start, end = now()) => Number(end - start) / 1e6;
 const pause = duration => new Promise(done => setTimeout(done, duration));
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 const persist = (path, value) => writeFile(path, `${JSON.stringify(value)}\n`, { flag: "wx" });
+
+export function failureReceipt({ error, port, shutdown, stdout, stderr, logOverflow,
+  failingRequest, responseEvidence }) {
+  const request = failingRequest && Object.fromEntries(
+    ["index", "client", "version", "path", "method", "statusCode"]
+      .filter(key => failingRequest[key] !== undefined)
+      .map(key => [key, failingRequest[key]]));
+  return {
+    message: error?.message ?? String(error), port, shutdown, stdout, stderr, logOverflow,
+    ...(request ? { failingRequest: request } : {}),
+    ...(responseEvidence ? { responseEvidence } : {})
+  };
+}
 
 export function configuration(environment) {
   for (const key of Object.keys(environment)) {
@@ -45,6 +58,7 @@ export function configuration(environment) {
   }
   const mode = environment.BENCHMARK_MODE ?? "correctness";
   const profile = environment.BENCHMARK_WORKLOAD_PROFILE ?? "public-read";
+  const selectedLane = environment.BENCHMARK_LANE;
   const count = (key, fallback) => {
     const value = Number(environment[key] ?? fallback);
     assert.ok(Number.isSafeInteger(value) && value > 0, `Invalid ${key}`);
@@ -52,16 +66,19 @@ export function configuration(environment) {
   };
   assert.ok(["correctness", "performance"].includes(mode), "Acquisition mode must be correctness or performance");
   assert.ok(profiles.includes(profile), "Unknown ordinary Blog workload");
+  assert.ok(selectedLane === undefined || lanes.includes(selectedLane), "Unknown benchmark lane");
   const concurrencies = String(environment.BENCHMARK_CONCURRENCIES ?? "1,16").split(",").map(Number);
   assert.ok(concurrencies.length > 0 && new Set(concurrencies).size === concurrencies.length && concurrencies.every(n => Number.isSafeInteger(n) && n > 0 && n <= 64), "Invalid concurrency matrix");
   const preloadMs = Number(environment.BENCHMARK_PROMOTION_PRELOAD_MS ?? 0);
   assert.ok([0, 2000].includes(preloadMs), "Only initial-load or explicit post-warmup acquisition is supported");
   assert.ok(environment.VJ_BINARY && environment.BENCHMARK_OUTPUT && environment.BENCHMARK_RUN_ROOT_PARENT && environment.BENCHMARK_FIXTURE_MANIFEST, "Explicit producer,fixed fixture and owned output roots are required");
   assert.ok(count("BENCHMARK_REQUESTS", mode === "performance" ? 8192 : 32) >= Math.max(...concurrencies), "Every client must perform measured work");
-  return { mode, profile, rounds: count("BENCHMARK_ROUNDS", mode === "performance" ? 10 : 1),
+  return { mode, profile, lanes: selectedLane ? [selectedLane] : lanes,
+    rounds: count("BENCHMARK_ROUNDS", mode === "performance" ? 10 : 1),
     requests: count("BENCHMARK_REQUESTS", mode === "performance" ? 8192 : 32), concurrencies, preloadMs,
     phase: preloadMs === 0 ? "initial-load" : "post-warmup", binary: resolve(environment.VJ_BINARY),
-    output: resolve(environment.BENCHMARK_OUTPUT), parent: resolve(environment.BENCHMARK_RUN_ROOT_PARENT), fixtureManifest: resolve(environment.BENCHMARK_FIXTURE_MANIFEST) };
+    output: resolve(environment.BENCHMARK_OUTPUT), parent: resolve(environment.BENCHMARK_RUN_ROOT_PARENT), fixtureManifest: resolve(environment.BENCHMARK_FIXTURE_MANIFEST),
+    packageRoot: resolve(environment.BENCHMARK_BLOG_PACKAGE_ROOT ?? resolve(repoRoot, "vjblog")) };
 }
 
 export function validateFixtureManifest(value, profile, seedBytes) {
@@ -97,59 +114,6 @@ function parseHttpProfile(text) {
   const match = String(text ?? "").match(/\[VJ_HTTP_PROFILE\] owner=component-http-transport count=(\d+) request_span_p50_ms=([0-9.]+) request_span_p95_ms=([0-9.]+) request_span_p99_ms=([0-9.]+) request_span_overflow_count=(\d+)/);
   if (!match) return null;
   return { count: Number(match[1]), p50Ms: Number(match[2]), p95Ms: Number(match[3]), p99Ms: Number(match[4]), overflowCount: Number(match[5]) };
-}
-
-function summarizeDiagnosticSamples(values) {
-  if (values.length === 0) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  const percentile = p => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))];
-  return {
-    count: sorted.length,
-    meanMs: sorted.reduce((sum, value) => sum + value, 0) / sorted.length,
-    p50Ms: percentile(.50),
-    p95Ms: percentile(.95),
-    p99Ms: percentile(.99),
-    maxMs: sorted.at(-1),
-  };
-}
-
-function parseDatabaseAsyncProfile(text) {
-  const queue = [], acquire = [], worker = [], ownerAfter = [];
-  const generic = new Map();
-  for (const line of String(text ?? "").split("\n")) {
-    const pair = line.match(/\[VJ_HTTP_PROFILE\] native_db_i64_pair queue_ms=([0-9.]+) acquire_ms=([0-9.]+) worker_ms=([0-9.]+)/);
-    if (pair && queue.length < 4096) {
-      queue.push(Number(pair[1])); acquire.push(Number(pair[2])); worker.push(Number(pair[3]));
-      continue;
-    }
-    const async = line.match(/\[VJ_HTTP_PROFILE\] (?:native_db_async|component_db_async) owner=([a-z_]+) queue_ms=([0-9.]+) acquire_ms=([0-9.]+) worker_ms=([0-9.]+) owner_after_ms=([0-9.]+)/);
-    if (async && generic.size < 8) {
-      const values = generic.get(async[1]) ?? { queue: [], acquire: [], worker: [], ownerAfter: [] };
-      if (values.queue.length < 4096) {
-        values.queue.push(Number(async[2])); values.acquire.push(Number(async[3]));
-        values.worker.push(Number(async[4])); values.ownerAfter.push(Number(async[5]));
-      }
-      generic.set(async[1], values);
-      continue;
-    }
-    const after = line.match(/\[VJ_HTTP_PROFILE\] native_db_i64_pair owner_after_ms=([0-9.]+)/);
-    if (after && ownerAfter.length < 4096) ownerAfter.push(Number(after[1]));
-  }
-  const profile = {
-    queue: summarizeDiagnosticSamples(queue),
-    acquire: summarizeDiagnosticSamples(acquire),
-    worker: summarizeDiagnosticSamples(worker),
-    ownerAfter: summarizeDiagnosticSamples(ownerAfter),
-  };
-  for (const [owner, values] of generic) {
-    profile[owner] = {
-      queue: summarizeDiagnosticSamples(values.queue),
-      acquire: summarizeDiagnosticSamples(values.acquire),
-      worker: summarizeDiagnosticSamples(values.worker),
-      ownerAfter: summarizeDiagnosticSamples(values.ownerAfter),
-    };
-  }
-  return Object.values(profile).some(Boolean) ? profile : null;
 }
 
 function memory(pid) {
@@ -190,7 +154,10 @@ export async function replayResponses(report) {
     assert.ok(profiles.includes(row.profile) && lanes.includes(row.lane) && ["correctness", "performance"].includes(row.mode));
     const raw = await readFile(row.responseEvidence.path);
     assert.equal(sha(raw), row.responseEvidence.sha256, "Retained response bytes differ");
-    const payload = JSON.parse((await decompress(raw, { maxOutputLength: 16777216 })).toString("utf8"));
+    // A valid multi-round cohort may retain more than 16 MiB of response
+    // samples for one server round. Keep replay bounded while accepting those
+    // larger evidence records.
+    const payload = JSON.parse((await decompress(raw, { maxOutputLength: 64 * 1024 * 1024 })).toString("utf8"));
     assert.equal(payload.schema, "vj-blog-response-evidence/v1");
     for (const key of ["mode", "profile", "lane", "round", "concurrency", "requests"]) assert.equal(payload[key], row[key]);
     assert.equal(payload.samples.length, row.requests);
@@ -315,6 +282,8 @@ function databaseState(database, profile, finalItems) {
 
 async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roundNumber, concurrency, port) {
   const caseRoot = resolve(workRoot, `${lane}-c${concurrency}-r${roundNumber}`);
+  let failingRequest = null;
+  let responseEvidence = null;
   const runtimeRoot = resolve(caseRoot, "runtime"); const database = resolve(runtimeRoot, "data/vjblog.db");
   await mkdir(dirname(database), { recursive: true }); await copyFile(seed, database);
   if (config.profile === "category-edit") resetMutationFixture(database, concurrency);
@@ -324,15 +293,16 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
   prepareSqliteFixture("rollback-full", database);
   const seedSha256 = sha(await readFile(database));
   const command = lane === "node-equivalent" ? process.execPath : config.binary;
-  const arguments_ = lane === "node-equivalent" ? [nodeApplication] : ["run", lane === "source" ? application : artifacts[lane].path];
+  const arguments_ = lane === "node-equivalent" ? [nodeApplication] : ["run", lane === "source" ? resolve(config.packageRoot, "api.vj") : artifacts[lane].path];
   await assertPortAvailable(port);
   const diagnosticCostPath = process.env.VJ_HTTP_PROFILE && lane !== "node-equivalent"
     ? resolve(caseRoot, "component-cost.json") : null;
-  const environment = { ...process.env, VJ_ENV: "development", VJBLOG_ROOT: runtimeRoot, VJBLOG_PACKAGE_ROOT: resolve(repoRoot, "vjblog"),
+  const environment = { ...process.env, VJ_ENV: "development", VJBLOG_ROOT: runtimeRoot, VJBLOG_PACKAGE_ROOT: config.packageRoot,
     VJBLOG_PORT: String(port), VJBLOG_CORS_ORIGIN: "", VJBLOG_REQUEST_LOG: "0", VJBLOG_SQLITE_PROFILE: "rollback-full",
     VJBLOG_SQLITE_DIAGNOSTIC: "1", VJBLOG_RATE_LIMIT_MAX_REQUESTS: String(Math.max(config.requests * 2 + 256, 100)),
     ...(diagnosticCostPath ? { VJ_COMPONENT_COST_PROFILE_FILE: diagnosticCostPath } : {}),
     ...(lane === "source" ? { VJ_RUN_USE_ADJACENT_ARTIFACT: "0" } : {}) };
+  delete environment.VJ_STARTUP_TRACE_FILE;
   const started = now(); const child = spawn(command, arguments_, { cwd: repoRoot, env: environment, stdio: ["ignore", "pipe", "pipe"] });
   let stdout = ""; let stderr = ""; let logOverflow = false; let spawnError;
   child.once("error", error => { spawnError = error; });
@@ -392,15 +362,22 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
         if (index >= config.requests) return;
         const spec = descriptor(config.profile, index, client, version);
         const requestStartedFromLoadMs = milliseconds(loadStart);
+        let statusCode = null;
         try {
           const response = await request(port, spec, agent, authorization);
+          statusCode = response.statusCode;
           samples.push({ index, client, version, path: spec.path, method: spec.method, requestBody: spec.body,
             statusCode: response.statusCode, body: response.body, rawHeaders: response.rawHeaders,
             ...(config.mode === "performance" ? { requestStartedFromLoadMs, latencyMs: response.latencyMs } : {}) });
           validateResponse(config.profile, spec, response);
           firstLoadResponseMs ??= milliseconds(started, response.completedAtNs);
           if (writeProfile) finalItems[client] = config.profile === "post-edit" ? spec.expected.persistence : spec.expected.item;
-        } catch (error) { failure = error; }
+        } catch (error) {
+          if (!failure) {
+            failure = error;
+            failingRequest = { index, client, version, path: spec.path, method: spec.method, statusCode };
+          }
+        }
       }
     }
     await Promise.all(Array.from({ length: concurrency }, (_, client) => worker(client)));
@@ -412,6 +389,7 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
     const raw = await compress(Buffer.from(`${JSON.stringify({ schema: "vj-blog-response-evidence/v1", mode: config.mode, profile: config.profile,
       lane, round: roundNumber, concurrency, requests: config.requests, samples })}\n`));
     await writeFile(rawPath, raw, { flag: "wx" });
+    responseEvidence = { path: rawPath, sha256: sha(raw), codec: "gzip-json", records: samples.length };
     if (nodeExecution) {
       nodeExecution.after = requireNodeExecution(child.pid, command, arguments_);
       assert.equal(nodeExecution.before.startTicksBefore, nodeExecution.after.startTicksBefore);
@@ -445,7 +423,7 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
       ...(parseHttpProfile(stderr) ? { httpTransportProfile: parseHttpProfile(stderr) } : {}),
       ...(databaseAsyncProfile ? { databaseAsyncProfile } : {}),
       ...(componentCostProfile ? { componentCostProfile } : {}),
-      responseEvidence: { path: rawPath, sha256: sha(raw), codec: "gzip-json", records: samples.length },
+      responseEvidence,
       metrics: config.mode !== "performance" ? null : { timeToApplicationReadyMs: readiness.applicationReadyMs, timeToFirstValidResponseMs: readiness.firstValidMs,
         timeToAllPathsReadyMs: allPathsReadyMs, timeToFirstLoadResponseMs: firstLoadResponseMs, readinessRssBytes: readyMemory.rssBytes,
         loadStartRssBytes: loadStartMemory.rssBytes, rssEndBytes: loadEndMemory.rssBytes, peakRssBytesThroughLoad: loadEndMemory.peakRssBytes,
@@ -460,7 +438,8 @@ async function round(config, workRoot, seed, fixedFixture, artifacts, lane, roun
     return result;
   } catch (error) {
     const shutdown = termination ?? (retired ? null : await stop(child)); retired = true;
-    await persist(resolve(caseRoot, "failure.json"), { message: error.message, port, shutdown, stdout, stderr, logOverflow });
+    await persist(resolve(caseRoot, "failure.json"), failureReceipt({ error, port, shutdown, stdout, stderr,
+      logOverflow, failingRequest, responseEvidence }));
     throw error;
   } finally { if (!retired) await stop(child); agent.destroy(); }
 }
@@ -480,7 +459,7 @@ export async function main(environment = process.env) {
     assert.ok(producerHeaderBytes >= 8 && producerHeader.subarray(0, 4).equals(Buffer.from([0xcf, 0xfa, 0xed, 0xfe])), "Native VJ Mach-O identity is required");
     assert.equal(producerHeader.readUInt32LE(4), collectorExecution.elfIdentity.machine, "VJ and Node must execute on the same native architecture");
   }
-  const networkPortPlan = nativeServerPortPlan(config.rounds * config.concurrencies.length * lanes.length);
+  const networkPortPlan = nativeServerPortPlan(config.rounds * config.concurrencies.length * config.lanes.length);
   execFileSync("lsof", ["-v"], { stdio: "pipe" });
   await mkdir(config.parent, { recursive: true }); await mkdir(dirname(config.output), { recursive: true });
   const workRoot = await mkdtemp(resolve(config.parent, `blog-${config.profile}-`));
@@ -490,19 +469,19 @@ export async function main(environment = process.env) {
   const fixedFixture = JSON.parse(await readFile(config.fixtureManifest, "utf8"));
   const seedBytes = await readFile(fixedFixture.seed.path); validateFixtureManifest(fixedFixture, config.profile, seedBytes);
   await mkdir(dirname(seed), { recursive: true }); await writeFile(seed, seedBytes, { flag: "wx" });
-  const fixtureEnvironment = { ...environment, VJ_ENV: "development", VJBLOG_ROOT: fixture, VJBLOG_PACKAGE_ROOT: resolve(repoRoot, "vjblog"), VJBLOG_CORS_ORIGIN: "" };
+  const fixtureEnvironment = { ...environment, VJ_ENV: "development", VJBLOG_ROOT: fixture, VJBLOG_PACKAGE_ROOT: config.packageRoot, VJBLOG_CORS_ORIGIN: "" };
   await seedResponseFixture(seed);
   assert.equal(sha(await readFile(seed)), fixedFixture.seed.sha256, "Validated fixed seed cannot change during preparation");
   const artifacts = {};
-  for (const lane of ["program", "aot"]) {
+  for (const lane of config.lanes.filter(lane => lane === "program" || lane === "aot")) {
     const path = resolve(workRoot, lane + ".vjp");
-    execFileSync(config.binary, ["build", ...(lane === "aot" ? ["--aot"] : []), "--emit", "program", application, "-o", path],
+    execFileSync(config.binary, ["build", ...(lane === "aot" ? ["--aot"] : []), "--emit", "program", resolve(config.packageRoot, "api.vj"), "-o", path],
       { cwd: repoRoot, env: fixtureEnvironment, stdio: "pipe", timeout: 120000 });
     artifacts[lane] = packageIdentity(path, lane);
   }
   const results = []; let sequence = 0;
   for (const concurrency of config.concurrencies) for (let roundNumber = 1; roundNumber <= config.rounds; roundNumber++) {
-    for (const lane of roundNumber % 2 ? lanes : lanes.toReversed()) {
+    for (const lane of roundNumber % 2 ? config.lanes : config.lanes.toReversed()) {
       results.push(await round(config, workRoot, seed, fixedFixture, artifacts, lane, roundNumber, concurrency, networkPortPlan.ports[sequence++]));
     }
   }

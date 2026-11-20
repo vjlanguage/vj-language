@@ -42,9 +42,12 @@ def startup_end(path: Path) -> dict:
 
 def confidence95(values: list[float]) -> dict:
     mean = sum(values) / len(values)
-    sd = statistics.stdev(values) if len(values) > 1 else 0.0
+    if len(values) == 1:
+        return {"meanMs": mean, "sampleSdMs": None, "ci95Ms": None,
+                "roundValuesMs": values}
+    sd = statistics.stdev(values)
     # Two-sided Student t critical values for common small acquisition sizes.
-    # Larger cohorts use the conservative normal approximation.
+    # Larger cohorts use the 30-sample critical value conservatively.
     t95 = {
         2: 12.706, 3: 4.303, 4: 3.182, 5: 2.776, 6: 2.571,
         7: 2.447, 8: 2.365, 9: 2.306, 10: 2.262, 11: 2.228,
@@ -52,20 +55,28 @@ def confidence95(values: list[float]) -> dict:
         17: 2.120, 18: 2.110, 19: 2.101, 20: 2.093, 21: 2.086,
         22: 2.080, 23: 2.074, 24: 2.069, 25: 2.064, 26: 2.060,
         27: 2.056, 28: 2.052, 29: 2.048, 30: 2.045,
-    }.get(len(values) - 1, 1.96)
+    }.get(len(values), 2.045)
     margin = t95 * sd / (len(values) ** 0.5)
     return {"meanMs": mean, "sampleSdMs": sd,
             "ci95Ms": [mean - margin, mean + margin],
             "roundValuesMs": values}
 
 
-def run_once(binary: Path, fixture: Path, evidence: Path, index: int, startup_trace: bool) -> dict:
+def run_once(
+    binary: Path, fixture: Path, evidence: Path, index: int, startup_trace: bool,
+    package_root: Path | None = None,
+) -> dict:
+    package_root = (package_root or (ROOT / "vjblog")).resolve(strict=True)
     run_dir = evidence / f"round-{index:02d}"
     run_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=f"vj-source-cold-{index}-") as temporary:
         temp_root = Path(temporary)
         runtime_root = temp_root / "runtime"
-        runtime_root.mkdir()
+        home_root = temp_root / "home"
+        runtime_tmp = temp_root / "tmp"
+        run_cache = temp_root / "run-cache"
+        for directory in (runtime_root, home_root, runtime_tmp, run_cache):
+            directory.mkdir()
         env_file = temp_root / "shared.env"
         env_file.write_text(
             "VJ_ENV=development\n"
@@ -81,13 +92,22 @@ def run_once(binary: Path, fixture: Path, evidence: Path, index: int, startup_tr
         stdout_file = run_dir / "stdout"
         stderr_file = run_dir / "stderr"
         environment = os.environ.copy()
+        for variable in tuple(environment):
+            if variable.startswith(("VJ_", "VJBLOG_")):
+                environment.pop(variable)
+        environment["HOME"] = str(home_root)
+        environment["TMPDIR"] = str(runtime_tmp)
+        environment["TMP"] = str(runtime_tmp)
+        environment["TEMP"] = str(runtime_tmp)
+        environment["VJ_ARTIFACT_ROOT"] = str(binary.parent.parent)
+        environment["VJ_RUN_CACHE_DIR"] = str(run_cache)
         environment["VJ_RUN_USE_ADJACENT_ARTIFACT"] = "0"
+        environment["VJBLOG_PACKAGE_ROOT"] = str(package_root)
         # A caller's diagnostic environment must not silently change the
-        # declared ordinary cohort. Trace is opt-in for this acquisition.
-        environment.pop("VJ_STARTUP_TRACE_FILE", None)
+        # declared ordinary cohort. Each round also gets private runtime,
+        # temporary and prepared-run cache roots.
         if startup_trace:
             environment["VJ_STARTUP_TRACE_FILE"] = str(startup_file)
-        environment["VJ_ARTIFACT_ROOT"] = str(binary.parent.parent)
         started = time.perf_counter_ns()
         result = subprocess.run(
             [str(binary), "run", "--env-file", str(env_file), str(fixture)],
@@ -114,6 +134,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--fixture", type=Path, default=DEFAULT_FIXTURE)
+    parser.add_argument("--package-root", type=Path, default=ROOT / "vjblog")
     parser.add_argument("--iterations", type=int, default=5)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
@@ -124,14 +145,28 @@ def main() -> int:
     args = parser.parse_args()
     if args.iterations < 1:
         raise SystemExit("--iterations must be positive")
+    args.binary = args.binary.resolve(strict=True)
+    args.fixture = args.fixture.resolve(strict=True)
+    args.package_root = args.package_root.resolve(strict=True)
+    if not args.package_root.is_dir():
+        raise SystemExit("--package-root must be a directory")
+    fixture_path = args.fixture.relative_to(ROOT)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     binary_path = args.binary.resolve()
     parts = binary_path.parts
     if "targets" not in parts or parts.index("targets") + 1 >= len(parts):
         raise SystemExit("--binary must be inside a target-isolated zig-out/targets/<triple> root")
     target_triple = parts[parts.index("targets") + 1]
+    build_info = json.loads(subprocess.run(
+        [str(args.binary), "build-info"], check=True, capture_output=True, text=True,
+    ).stdout)
+    if build_info["buildConfiguration"]["targetTriple"] != target_triple:
+        raise SystemExit("producer target identity differs from its target root")
     rounds = [
-        run_once(args.binary, args.fixture, args.output.parent, i, args.startup_trace)
+        run_once(
+            args.binary, args.fixture, args.output.parent, i, args.startup_trace,
+            args.package_root,
+        )
         for i in range(1, args.iterations + 1)
     ]
     startup_phase_summary = None
@@ -158,10 +193,11 @@ def main() -> int:
         "machine": platform.machine(),
         "targetTriple": target_triple,
         "binarySha256": sha256(args.binary),
-        "fixture": {"path": str(args.fixture.relative_to(ROOT)), "sha256": sha256(args.fixture)},
+        "fixture": {"path": str(fixture_path), "sha256": sha256(args.fixture)},
+        "packageRoot": str(args.package_root),
         "command": [str(args.binary), "run", "--env-file", "<isolated.env>", str(args.fixture)],
         "startupTrace": args.startup_trace,
-        "cachePolicy": "adjacent checked artifacts disabled; unique runtime root per round; OS file-cache state is not forcibly changed",
+        "cachePolicy": "adjacent checked artifacts disabled; unique runtime, temporary, home and prepared-run cache roots per round; OS file-cache state is not forcibly changed",
         "nodeComparison": "not run",
         "iterations": args.iterations,
         "elapsed": confidence95([round_result["elapsedMs"] for round_result in rounds]),

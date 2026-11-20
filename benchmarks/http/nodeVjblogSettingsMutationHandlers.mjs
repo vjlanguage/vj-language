@@ -45,6 +45,19 @@ export function registerSettingsMutationHandler(app, { readAll, readOne, write, 
     if (values.public_theme !== "default" && values.public_theme !== "classic") {
       return error(response, 400, "validation_error", "Public theme must be default or classic.");
     }
+    for (const [key, min, max] of [["home_page_id", 0, Number.MAX_SAFE_INTEGER], ["public_article_page_size", 1, 50]]) {
+      if (!Object.hasOwn(body, key)) continue;
+      const value = parseInteger(bodyString(body, key));
+      if (value < min || value > max) {
+        return key === "home_page_id"
+          ? error(response, 400, "validation_error", "Choose a published homepage or the article index.")
+          : error(response, 400, "validation_error", "Articles per page must be between 1 and 50.");
+      }
+      if (key === "home_page_id" && value > 0 && !await readOne("SELECT id FROM pages WHERE id = ? AND status = 'published'", [value])) {
+        return error(response, 400, "validation_error", "Homepage must be a published page.");
+      }
+      values[key] = String(value);
+    }
     const avatarMediaId = bodyString(body, "author_avatar_media_id").trim();
     for (const mediaId of [values.site_logo_media_id, values.site_favicon_media_id, avatarMediaId]) {
       if (!mediaId || mediaId === "0") continue;
@@ -69,15 +82,18 @@ export function registerSettingsMutationHandler(app, { readAll, readOne, write, 
     }
 
     try {
-      await write(`UPDATE users SET display_name = ?, bio = ?, website_url = ?, github_url = ?, x_url = ?, avatar_media_id = ? WHERE id = ?`, [
-        bodyString(body, "author_display_name"), bodyString(body, "author_bio"),
-        bodyString(body, "author_website_url"), bodyString(body, "author_github_url"),
-        bodyString(body, "author_x_url"), Math.max(0, parseInteger(avatarMediaId)), user.id,
+      const profileValue = (key) => Object.hasOwn(body, key) ? bodyString(body, key) : null;
+      await write(`UPDATE users SET display_name = COALESCE(?, display_name), bio = COALESCE(?, bio),
+        website_url = COALESCE(?, website_url), github_url = COALESCE(?, github_url),
+        x_url = COALESCE(?, x_url), avatar_media_id = COALESCE(?, avatar_media_id) WHERE id = ?`, [
+        profileValue("author_display_name"), profileValue("author_bio"), profileValue("author_website_url"),
+        profileValue("author_github_url"), profileValue("author_x_url"),
+        Object.hasOwn(body, "author_avatar_media_id") ? Math.max(0, parseInteger(avatarMediaId)) : null, user.id,
       ]);
     } catch {
       return error(response, 500, "internal_error", "Could not persist the author profile contract.");
     }
 
-    return response.json({ settings: await baselineSettings(readAll, readOne) });
+    return response.json({ settings: await baselineSettings(readAll, readOne, user.id) });
   });
 }

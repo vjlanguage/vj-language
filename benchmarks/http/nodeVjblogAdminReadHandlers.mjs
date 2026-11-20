@@ -79,7 +79,7 @@ function adminMedia(row) {
   };
 }
 
-export async function baselineSettings(readAll, readOne) {
+export async function baselineSettings(readAll, readOne, userId) {
   const result = {
     site_title: "VJ Blog",
     site_tagline: "A real blog and CMS built on the VJ Language.",
@@ -87,12 +87,12 @@ export async function baselineSettings(readAll, readOne) {
     site_footer_text: "Built with the VJ Language for a real publishing workflow.",
     site_about_url: "/about", site_github_url: "", site_x_url: "",
     site_logo_media_id: "0", site_favicon_media_id: "0",
-    site_logo_storage_path: "", site_favicon_storage_path: "", public_theme: "default",
+    site_logo_storage_path: "", site_favicon_storage_path: "", public_theme: "default", public_article_page_size: "10", home_page_id: "0",
   };
   const rows = await readAll(`SELECT key, value FROM site_settings
     WHERE key IN ('site_title','site_tagline','site_description','site_footer_text',
       'site_about_url','site_github_url','site_x_url','site_logo_media_id',
-      'site_favicon_media_id','public_theme') ORDER BY key`);
+      'site_favicon_media_id','public_theme','public_article_page_size','home_page_id') ORDER BY key`);
   for (const row of rows) result[row.key] = row.value;
   for (const [idKey, pathKey] of [
     ["site_logo_media_id", "site_logo_storage_path"],
@@ -102,6 +102,13 @@ export async function baselineSettings(readAll, readOne) {
     if (!id || id === "0") continue;
     const media = await readOne("SELECT storage_path FROM media WHERE id = ? LIMIT 1", [id]);
     result[pathKey] = media?.storage_path ?? "";
+  }
+  if (result.home_page_id !== "0" && !await readOne("SELECT id FROM pages WHERE id = ? AND status = 'published'", [result.home_page_id])) {
+    result.home_page_id = "0";
+  }
+  const author = await readOne("SELECT display_name, bio, website_url, github_url, x_url, avatar_media_id FROM users WHERE id = ?", [userId]);
+  for (const key of ["display_name", "bio", "website_url", "github_url", "x_url", "avatar_media_id"]) {
+    result[`author_${key}`] = String(author?.[key] ?? (key === "avatar_media_id" ? "0" : ""));
   }
   return result;
 }
@@ -120,9 +127,15 @@ export function registerAdminReadHandlers(app, { readAll, readOne, requireAuthen
 
   app.get("/api/v1/admin/posts", async (request, response) => {
     if (!await authenticated(request, response)) return;
-    const rows = await all(`SELECT ${POST_COLUMNS} ${POST_FROM}
-      ORDER BY datetime(posts.created_at) DESC, posts.id DESC LIMIT 1000000 OFFSET 0`);
-    return response.json({ items: rows.map(adminPost) });
+    const rows = await all(`SELECT CAST(id AS TEXT) AS id, title, slug, status, updated_at,
+      CAST(EXISTS (SELECT 1 FROM post_discussion WHERE post_id = posts.id) AS TEXT) AS accepting_comments, COUNT(*) OVER() AS total
+      FROM posts WHERE NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id)
+      ORDER BY updated_at DESC, posts.id DESC LIMIT 20`);
+    const total = rows[0]?.total ?? 0;
+    return response.json({
+      items: rows.map(({ total: _total, ...item }) => item),
+      page: "1", page_size: "20", total_items: String(total), total_pages: String(Math.max(1, Math.ceil(Number(total) / 20))),
+    });
   });
 
   app.get("/api/v1/admin/posts/:id", async (request, response) => {
@@ -130,7 +143,23 @@ export function registerAdminReadHandlers(app, { readAll, readOne, requireAuthen
     const id = idFromRoute(request.params.id);
     const row = id ? await one(`SELECT ${POST_COLUMNS} ${POST_FROM} WHERE posts.id = ? LIMIT 1`, [id]) : null;
     if (!row) return error(response, 404, "not_found", "Post not found.");
-    return response.json({ post: adminPost(row) });
+    try {
+      if (await readOne("SELECT 1 FROM post_trash WHERE post_id = ?", [id])) {
+        return error(response, 409, "post_trashed", "Recover this post from Trash before editing.");
+      }
+    } catch {
+      return error(response, 500, "internal_error", "Post status could not be loaded.");
+    }
+    try {
+      const associations = await readAll(`SELECT kind, CAST(term_id AS TEXT) AS term_id FROM (
+        SELECT 'category_ids' AS kind, category_id AS term_id FROM post_categories WHERE post_id = ?
+        UNION ALL SELECT 'tag_ids', tag_id FROM post_tags WHERE post_id = ?) AS associations ORDER BY kind, associations.term_id`, [id, id]);
+      const post = { ...adminPost(row), category_ids: [], tag_ids: [] };
+      for (const { kind, term_id } of associations) post[kind].push(term_id);
+      return response.json({ post });
+    } catch {
+      return error(response, 500, "internal_error", "Post associations could not be loaded.");
+    }
   });
 
   app.get("/api/v1/admin/pages", async (request, response) => {
@@ -169,8 +198,9 @@ export function registerAdminReadHandlers(app, { readAll, readOne, requireAuthen
   });
 
   app.get("/api/v1/admin/settings", async (request, response) => {
-    if (!await authenticated(request, response)) return;
-    return response.json({ settings: await baselineSettings(all, one) });
+    const user = await requireAuthenticatedUser(request, response);
+    if (!user) return;
+    return response.json({ settings: await baselineSettings(all, one, user.id) });
   });
 
   app.get("/api/v1/admin/media/:id/preview", async (request, response) => {

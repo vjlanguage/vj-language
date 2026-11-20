@@ -91,10 +91,17 @@ test("settings mutation validates media IDs, persists the baseline and author pr
     site_title: "VJ Press", site_tagline: "Tagline", site_description: "Description", site_footer_text: "Footer",
     site_about_url: "/about", site_github_url: "https://github.com/vj", site_x_url: "",
     site_logo_media_id: "3", site_favicon_media_id: "0", site_logo_storage_path: "media/logo.svg",
-    site_favicon_storage_path: "", public_theme: "classic",
+    site_favicon_storage_path: "", public_theme: "classic", public_article_page_size: "10", home_page_id: "0",
+    author_display_name: "Editor", author_bio: "Bio", author_website_url: "https://example.test",
+    author_github_url: "https://github.com/editor", author_x_url: "@editor", author_avatar_media_id: "3",
   });
   assert.deepEqual({ ...database.prepare("SELECT display_name, bio, website_url, github_url, x_url, avatar_media_id FROM users WHERE id = 7").get() }, {
     display_name: "Editor", bio: "Bio", website_url: "https://example.test", github_url: "https://github.com/editor",
     x_url: "@editor", avatar_media_id: 3,
   });
+  const siteOnly = await call({ site_title: "Renamed", public_theme: "default", home_page_id: "0", public_article_page_size: "25" });
+  assert.equal(siteOnly.statusCode, 200);
+  assert.equal(siteOnly.body.settings.author_bio, "Bio");
+  assert.equal(siteOnly.body.settings.public_article_page_size, "25");
+
 });

@@ -3,6 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
+import { compareHostProcessSnapshots, parseHostProcessSnapshot } from "./run_vjblog_api_promotion_lanes_vj_only_current.mjs";
 import { parseProcessResourceSnapshot, prepareProcessResourceObserver, readProcessResourceSnapshot, validateProcessResourceSequence } from "./process_metrics.mjs";
 
 const raw = overrides => ({
@@ -39,6 +40,64 @@ test("resource snapshots reject malformed schema, PID, integers, bounds and time
 
 test("resource arithmetic rejects unsafe nanosecond conversion", () => {
   assert.throws(() => decode({ userTicks: "9007199254740991" }), /unsafe/);
+});
+
+test("host process snapshots retain bounded names and compute only same-PID cumulative CPU deltas", () => {
+  const before = parseHostProcessSnapshot([
+    " 501 1 12.5 4096 00:01 00:00.10 vj",
+    " 502 1 8.0 2048 00:02 00:00.40 background worker",
+    " 504 1 7.0 2048 00:03 86:34.05 long-lived worker",
+    " invalid row",
+  ].join("\n"), "2026-11-05T00:00:00.000Z");
+  const after = parseHostProcessSnapshot([
+    " 501 1 13.0 5120 00:02 00:00.35 vj",
+    " 502 1 9.0 3072 00:03 00:00.90 background worker",
+    " 504 1 8.0 2048 00:04 86:34.55 long-lived worker",
+    " 503 1 100.0 1024 00:01 00:01.00 replaced process",
+  ].join("\n"), "2026-11-05T00:00:01.000Z");
+  const delta = compareHostProcessSnapshots(before, after);
+  assert.equal(before.processCount, 3);
+  assert.equal(before.processes.find(row => row.pid === 502).command, "background worker");
+  assert.equal(delta.matchedProcessCount, 3);
+  assert.deepEqual(delta.topCpuTimeDeltas.map(row => row.pid), [502, 504, 501]);
+  assert.ok(Math.abs(delta.topCpuTimeDeltas[0].cpuTimeDeltaSeconds - 0.5) < 1e-9);
+  assert.ok(Math.abs(delta.topCpuTimeDeltas[1].cpuTimeDeltaSeconds - 0.5) < 1e-9);
+  assert.ok(Math.abs(delta.topCpuTimeDeltas[2].cpuTimeDeltaSeconds - 0.25) < 1e-9);
+  assert.equal(delta.topCpuTimeDeltas[0].rssAfterBytes, 3072 * 1024);
+});
+
+test("host process snapshots sort and cap rows and ignore reused PID counters", () => {
+  const rows = Array.from({ length: 300 }, (_, index) =>
+    `${1000 + index} 1 ${index}.5 1024 00:01 00:00.50 process-${index}`).join("\n");
+  const snapshot = parseHostProcessSnapshot(rows, "t0");
+  assert.equal(snapshot.processCount, 300);
+  assert.equal(snapshot.retainedTopCount, 256);
+  assert.equal(snapshot.omittedProcessCount, 44);
+  assert.equal(snapshot.processes[0].pid, 1299);
+  const pinned = parseHostProcessSnapshot(rows, "t0", [1000]);
+  assert.ok(pinned.processes.some(row => row.pid === 1000));
+  assert.deepEqual(pinned.requiredPids, [1000]);
+  assert.equal(pinned.omittedProcessCount, 43);
+  const changed = parseHostProcessSnapshot("1299 1 299.5 1024 00:01 00:00.01 changed-process", "t1");
+  assert.equal(compareHostProcessSnapshots(snapshot, changed).matchedProcessCount, 0);
+});
+
+test("host process deltas retain exact required PIDs beyond the ranked-process cap", () => {
+  const beforeRows = Array.from({ length: 300 }, (_, index) =>
+    `${2000 + index} 1 ${index}.5 1024 00:01 00:00.50 process-${index}`).join("\n");
+  const afterRows = Array.from({ length: 300 }, (_, index) =>
+    `${2000 + index} 1 ${index}.5 2048 00:02 ${index < 2 ? "00:00.51" : "00:01.00"} process-${index}`).join("\n");
+  const before = parseHostProcessSnapshot(beforeRows, "t0", [2000, 2001]);
+  const after = parseHostProcessSnapshot(afterRows, "t1", [2000, 2001]);
+  const delta = compareHostProcessSnapshots(before, after);
+  assert.equal(delta.matchedProcessCount, 258);
+  assert.equal(delta.retainedDeltaCount, 258);
+  assert.equal(delta.omittedDeltaCount, 0);
+  assert.ok(delta.topCpuTimeDeltas.some(row => row.pid === 2000));
+  assert.ok(delta.topCpuTimeDeltas.some(row => row.pid === 2001));
+  assert.deepEqual(delta.requiredPids, [2000, 2001]);
+  assert.ok(delta.topCpuTimeDeltas.find(row => row.pid === 2000).cpuTimeDeltaSeconds < 0.02);
+  assert.ok(delta.topCpuTimeDeltas.find(row => row.pid === 2001).cpuTimeDeltaSeconds < 0.02);
 });
 
 test("sequences reject PID reuse, changed timebase, reordered queries and accounting regression", () => {

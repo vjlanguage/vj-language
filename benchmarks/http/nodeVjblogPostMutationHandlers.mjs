@@ -113,7 +113,7 @@ function routeId(request) {
   return parseIntField(request.params.id);
 }
 
-export function registerPostMutationHandlers(app, { readOne, write, transaction, requireAuthenticatedUser }) {
+export function registerPostMutationHandlers(app, { readOne, write, transaction, withTransaction, requireAuthenticatedUser }) {
   app.post("/api/v1/admin/posts", async (request, response) => {
     const user = await requireAuthenticatedUser(request, response);
     if (!user) return;
@@ -150,31 +150,51 @@ export function registerPostMutationHandlers(app, { readOne, write, transaction,
     const user = await requireAuthenticatedUser(request, response);
     if (!user) return;
     const id = routeId(request);
-    if (id <= 0 || !await readOne("SELECT id FROM posts WHERE id = ?", [id])) {
-      return error(response, 404, "not_found", "Post not found.");
-    }
+    const current = id > 0 && await readOne(
+      "SELECT EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id) AS trashed FROM posts WHERE id = ?", [id]);
+    if (!current) return error(response, 404, "not_found", "Post not found.");
+    if (current.trashed) return error(response, 409, "post_trashed", "Recover this post before editing it.");
     if (!formObject(request)) return error(response, 400, "invalid_request", "A JSON object is required.");
     const form = normalizePost(request.body);
     const invalid = await validatePost({ readOne, form, excludeId: id });
     if (invalid) return error(response, invalid.status, "validation_error", invalid.message);
     const categories = csvIds(request.body, "category_ids");
     const tags = csvIds(request.body, "tag_ids");
+    const expectedVersion = stringField(request.body, "expected_updated_at");
+    const versionCondition = expectedVersion ? " AND updated_at = ?" : "";
+    const params = [form.title, form.slug, form.excerpt, form.body_source, renderVjblogMarkdown(form.body_source),
+      form.status, Math.max(0, form.cover_media_id), form.seo_title, form.seo_description, form.published_at || null, id];
+    if (expectedVersion) params.push(expectedVersion);
+    let post;
     try {
-      await transaction([{ kind: "run", sql: `UPDATE posts SET title = ?, slug = ?, excerpt = ?, body_source = ?, body_html = ?,
-        status = ?, cover_media_id = ?, seo_title = ?, seo_description = ?, published_at = ?,
-        updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-        params: [form.title, form.slug, form.excerpt, form.body_source, renderVjblogMarkdown(form.body_source),
-          form.status, Math.max(0, form.cover_media_id), form.seo_title, form.seo_description,
-          form.published_at || null, id] },
-        ...taxonomySteps("post_categories", "category_id", id, categories),
-        ...taxonomySteps("post_tags", "tag_id", id, tags)]);
+      post = await withTransaction(async lease => {
+        const updated = await lease.get(`UPDATE posts SET title = ?, slug = ?, excerpt = ?, body_source = ?, body_html = ?,
+          status = ?, cover_media_id = ?, seo_title = ?, seo_description = ?, published_at = ?,
+          updated_at = MAX(strftime('%Y-%m-%d %H:%M:%f', 'now'), strftime('%Y-%m-%d %H:%M:%f', updated_at, '+0.001 seconds'))
+          WHERE id = ? AND NOT EXISTS (SELECT 1 FROM post_trash WHERE post_id = posts.id)${versionCondition}
+          RETURNING id, slug, status, updated_at`, params);
+        if (!updated) return null;
+        for (const step of [...taxonomySteps("post_categories", "category_id", id, categories),
+          ...taxonomySteps("post_tags", "tag_id", id, tags)]) {
+          await lease.run(step.sql, step.params);
+        }
+        const revision = await lease.run(`INSERT INTO post_revisions
+          (post_id, title, slug, excerpt, body_source, body_html, status, cover_media_id,
+           seo_title, seo_description, published_at, category_ids_csv, tag_ids_csv,
+           editor_user_id, editor_username, editor_display_name)
+          SELECT p.id, p.title, p.slug, p.excerpt, p.body_source, p.body_html, p.status, COALESCE(p.cover_media_id, 0),
+           p.seo_title, p.seo_description, COALESCE(p.published_at, ''),
+           COALESCE((SELECT group_concat(category_id) FROM post_categories WHERE post_id = p.id), ''),
+           COALESCE((SELECT group_concat(tag_id) FROM post_tags WHERE post_id = p.id), ''),
+           u.id, u.username, u.display_name FROM posts p JOIN users u ON u.id = ? WHERE p.id = ?`, [user.id, id]);
+        if (revision.changes !== 1) throw new Error("The post revision could not be saved.");
+        return updated;
+      });
     } catch {
       return error(response, 500, "internal_error", "The post could not be updated.");
     }
-    await writeRevision({ write, readOne, postId: id, form, categories, tags, userId: user.id });
-    const post = await readOne("SELECT id, slug, status FROM posts WHERE id = ?", [id]);
-    if (!post) return error(response, 500, "internal_error", "The updated post could not be loaded.");
-    return response.json({ post: { id: String(post.id), slug: post.slug, status: post.status } });
+    if (!post) return error(response, 409, "content_conflict", "The saved post changed in another session. Reopen the post before saving.");
+    return response.json({ post: { id: String(post.id), slug: post.slug, status: post.status, updated_at: post.updated_at } });
   });
 
   app.delete("/api/v1/admin/posts/:id", async (request, response) => {

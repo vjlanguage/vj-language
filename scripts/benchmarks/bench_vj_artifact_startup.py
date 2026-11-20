@@ -33,6 +33,15 @@ def main() -> int:
     args = parser.parse_args()
     if args.iterations < 1:
         raise SystemExit("--iterations must be positive")
+    args.binary = args.binary.resolve(strict=True)
+    args.artifact = args.artifact.resolve(strict=True)
+    build_info = json.loads(subprocess.run(
+        [str(args.binary), "build-info"], check=True, capture_output=True, text=True,
+    ).stdout)
+    target_triple = build_info["buildConfiguration"]["targetTriple"]
+    declared_target = os.environ.get("VJ_TARGET_TRIPLE")
+    if declared_target and declared_target != target_triple:
+        raise SystemExit("declared target differs from producer target identity")
     rounds = []
     for index in range(1, args.iterations + 1):
         run_dir = args.output.parent / f"round-{index:02d}"
@@ -84,7 +93,7 @@ def main() -> int:
         "schema": "vj.checked-artifact-startup.v1",
         "target": platform.platform(),
         "machine": platform.machine(),
-        "targetTriple": os.environ.get("VJ_TARGET_TRIPLE") or args.binary.parent.parent.parent.name,
+        "targetTriple": target_triple,
         "binarySha256": digest(args.binary),
         "artifactSha256": digest(args.artifact),
         "command": [str(args.binary), "run", "--env-file", "<isolated.env>", str(args.artifact)],

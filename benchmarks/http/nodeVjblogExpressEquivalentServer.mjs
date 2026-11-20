@@ -118,7 +118,7 @@ registerAdminReadHandlers(registered, {
 registerTaxonomyMutationHandlers(registered, { readOne, write, requireAuthenticatedUser: auth.requireAuthenticatedUser });
 registerSettingsMutationHandler(registered, { readAll, readOne, write, requireAuthenticatedUser: auth.requireAuthenticatedUser });
 registerPageMutationHandlers(registered, { readOne, write, requireAuthenticatedUser: auth.requireAuthenticatedUser });
-registerPostMutationHandlers(registered, { readOne, write, transaction, requireAuthenticatedUser: auth.requireAuthenticatedUser });
+registerPostMutationHandlers(registered, { readOne, write, transaction, withTransaction, requireAuthenticatedUser: auth.requireAuthenticatedUser });
 registerMediaMutationHandlers(registered, { root, readOne, write, requireAuthenticatedUser: auth.requireAuthenticatedUser });
 registered.finish();
 app.use((error, _request, response, _next) => {

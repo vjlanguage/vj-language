@@ -12,6 +12,11 @@ export const adminReadPaths = [
 ];
 
 const credentials = { username: "admin", password: "vjblog-fixture-admin-read" };
+const settingsMediaTimestamp = "2020-01-01 00:00:00";
+const settingsMediaFixture = Object.freeze({
+  logo: { id: 9002, storagePath: "media/admin-read-logo.png", originalName: "admin-read-logo.png" },
+  favicon: { id: 9003, storagePath: "media/admin-read-favicon.png", originalName: "admin-read-favicon.png" },
+});
 const requireBenchmarkDependency = createRequire(new URL("../../benchmarks/http/package.json", import.meta.url));
 let fixturePasswordHash;
 
@@ -28,6 +33,13 @@ export function resetAdminReadFixture(databasePath) {
     db.prepare("UPDATE users SET password_hash = ?, is_active = 1, auth_version = 0 WHERE id = ?")
       .run(fixturePasswordHash, admin.id);
     db.prepare("DELETE FROM refresh_tokens WHERE user_id = ?").run(admin.id);
+    const media = db.prepare(`INSERT INTO media (id, storage_path, original_name, mime_type, size_bytes, created_at)
+      VALUES (?, ?, ?, 'image/png', 0, ?)`);
+    const setting = db.prepare("INSERT OR REPLACE INTO site_settings (key, value, updated_at) VALUES (?, ?, ?)");
+    for (const [key, value] of Object.entries(settingsMediaFixture)) {
+      media.run(value.id, value.storagePath, value.originalName, settingsMediaTimestamp);
+      setting.run(`site_${key}_media_id`, String(value.id), settingsMediaTimestamp);
+    }
   } finally { db.close(); }
 }
 
@@ -58,8 +70,11 @@ export function validateAdminReadResponse(path, body, status = 200, rawHeaders =
   ] } : path === "/api/v1/admin/settings" ? { settings: {
     site_title: 'Fixture "title"', site_tagline: "line one\nline two",
     site_description: "Escapes: \\ / < > &", site_footer_text: "Built with the VJ Language for a real publishing workflow.",
-    site_about_url: "/about", site_github_url: "", site_x_url: "", site_logo_media_id: "0",
-    site_favicon_media_id: "0", site_logo_storage_path: "", site_favicon_storage_path: "", public_theme: "default",
+    site_about_url: "/about", site_github_url: "", site_x_url: "",
+    site_logo_media_id: String(settingsMediaFixture.logo.id),
+    site_favicon_media_id: String(settingsMediaFixture.favicon.id),
+    site_logo_storage_path: settingsMediaFixture.logo.storagePath,
+    site_favicon_storage_path: settingsMediaFixture.favicon.storagePath, public_theme: "default",
   } } : null;
   assert.ok(expected, `No admin-read fixture oracle for ${path}`);
   assert.deepStrictEqual(actual, expected, `Admin read response contract: ${path}`);

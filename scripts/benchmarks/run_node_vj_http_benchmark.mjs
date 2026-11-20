@@ -18,6 +18,7 @@ import {
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(process.env.VJ_BENCHMARK_REPO_ROOT ?? resolve(scriptDir, "../.."));
+const childWorkingDirectory = resolve(process.env.BENCHMARK_WORKING_DIRECTORY ?? repoRoot);
 const collectorExecution = requireCollectorExecution(import.meta.url);
 const processObserver = process.env.BENCHMARK_PROCESS_METRICS_OBSERVER
   ? resolve(process.env.BENCHMARK_PROCESS_METRICS_OBSERVER) : null;
@@ -335,7 +336,7 @@ async function runRound(name, command, args, port, round, concurrency, environme
   await assertPortAvailable(port);
   const started = nowNs();
   const child = spawn(command, args, {
-    cwd: repoRoot,
+    cwd: childWorkingDirectory,
     env: { ...process.env, BENCHMARK_PORT: String(port), ...environment },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -697,7 +698,7 @@ async function main() {
     // native executable or integrated transport lanes from this benchmark.
     if (laneEnabled("program")) {
       execFileSync(vjBinary, ["build", vjServer, "--emit", "program", "-o", programArtifact], {
-        cwd: repoRoot,
+        cwd: childWorkingDirectory,
         env: process.env,
         stdio: "pipe",
       });
@@ -708,7 +709,7 @@ async function main() {
       // then start each round with ordinary `vj run <artifact>`. The HTTP
       // load below does not call a benchmark-only runtime entry point.
       execFileSync(vjBinary, ["build", "--aot", "--emit", "program", "-o", aotArtifact, vjServer], {
-        cwd: repoRoot,
+        cwd: childWorkingDirectory,
         env: process.env,
         stdio: "pipe",
       });
